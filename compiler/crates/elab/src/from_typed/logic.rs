@@ -618,6 +618,25 @@ impl Types<'_> {
         ))
     }
 
+    /// The function the callee `callee`, a logical member of a trait,
+    /// names (`core.check.trait`), as a function of the member's
+    /// arguments.
+    pub(super) fn member_fn(&self, node: t::NodeId, callee: &t::Callee) -> R<c::Tm> {
+        let path = self.d.path_of(callee.item);
+        let Some(m) = self.env.members.get(path) else {
+            return unsupported(node, "a logical member this stage did not lower");
+        };
+        let Some(iface) = self.env.interfaces.get(&m.r#trait) else {
+            return unsupported(node, "a logical member of a trait this stage did not lower");
+        };
+        self.member_at(node, m, iface, callee)
+    }
+
+    /// The model of the value `at`, of `ty` (`logic.model`).
+    pub(super) fn model_at(&self, node: t::NodeId, ty: t::TyId, at: c::Tm) -> R<c::Tm> {
+        self.model_of(node, ty, at)
+    }
+
     /// The function a call of the logical member `m` names
     /// (`core.check.trait`): at a known implementation, the logic fn that
     /// implements it; through a bound `a: I`, that member of the bound's

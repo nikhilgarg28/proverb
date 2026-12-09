@@ -5716,9 +5716,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.absorb(value);
             value
         };
-        // the iterator is chosen at the head: a number whose type nothing
-        // has fixed by then takes its default, as `0..8` is a `Range<i32>`
-        // (`types.primitive`, `ops.range`)
+        // a range whose ends nothing has fixed yet steps by its ends' type
+        // (`ops.range`: each integer type implements `Iterator` for a
+        // `Range` of it), which the body's uses of the item or the default
+        // fix later; its calls are resolved when the body is done
+        if let Some(item) = self.unsettled_range(receiver) {
+            self.for_iterator = Some(receiver);
+            return Some(item);
+        }
+        // otherwise the iterator is chosen at the head: a number whose type
+        // nothing has fixed by then takes its default (`types.primitive`)
         self.settle_numbers(receiver);
         let receiver = self.zonk(receiver);
         let found = crate::queries::iteration_item(
@@ -5769,6 +5776,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             ("next", Some(n)),
             ("within_start", n.child(K::For)),
             ("within_step", n.child(K::In)),
+            ("within", n.children().find(|c| is_pattern(c.kind()))),
         ];
         for (name, key) in keys {
             let Some(key) = key else { continue };
@@ -5783,8 +5791,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     && let Some(at) = n.child(K::In)
                 {
                     let ret = self.cx.sigs.fns[fid.0 as usize].ret;
+                    // resolved when the body is done, when the iterator's
+                    // type is
                     let ret = self.tys.subst(ret, &[iter]);
-                    let ret = self.resolved_type(ret);
                     self.exprs.push((at.index(), ret));
                 }
             }
@@ -5831,6 +5840,26 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// Give each number in `t` whose type nothing has fixed its default:
     /// `i32`, or `f64` (`types.primitive`).
+    /// The ends' type of `t`, a `Range` whose ends are a number nothing
+    /// has fixed yet.
+    fn unsettled_range(&mut self, t: Ty) -> Option<Ty> {
+        let t = self.shallow(t);
+        let Kind::Adt(id, l) = self.tys.kind(t) else {
+            return None;
+        };
+        if !self.cx.reader.resolved.world.is_lang(id, "range") {
+            return None;
+        }
+        let [end] = self.tys.list(l) else {
+            return None;
+        };
+        let end = self.shallow(*end);
+        match self.tys.kind(end) {
+            Kind::Var(i) if matches!(self.vars[i as usize].kind, VarKind::Int) => Some(end),
+            _ => None,
+        }
+    }
+
     fn settle_numbers(&mut self, t: Ty) {
         let t = self.shallow(t);
         match self.tys.kind(t) {
@@ -6313,8 +6342,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             _ => {
                 self.absorb(bty);
-                let t = self.check(idx, None);
-                self.absorb(t);
+                // a range index is a form of the index operation, not a
+                // `Range` value (`ops.range`)
+                let parts = if idx.kind() == K::RangeExpr {
+                    exprs(idx)
+                } else {
+                    vec![idx]
+                };
+                for e in parts {
+                    let t = self.check(e, None);
+                    self.absorb(t);
+                }
                 self.unknown()
             }
         }

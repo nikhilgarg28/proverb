@@ -522,62 +522,62 @@ fn std::ops::impl#2::step	elaboration: a logical value of this type is not suppo
 fn std::ops::impl#2::within	elaboration: a logical value of this type is not supported yet
 fn std::ops::impl#2::within_start	elaboration: a logical value of this type is not supported yet
 fn std::ops::impl#2::within_step	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#2::next	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#2::next	elaboration: an operand of this type is not supported yet
 fn std::ops::impl#3::step	elaboration: a logical value of this type is not supported yet
 fn std::ops::impl#3::within	elaboration: a logical value of this type is not supported yet
 fn std::ops::impl#3::within_start	elaboration: a logical value of this type is not supported yet
 fn std::ops::impl#3::within_step	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#3::next	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#3::next	elaboration: an operand of this type is not supported yet
 fn std::ops::impl#4::step	elaboration: a logical value of this type is not supported yet
 fn std::ops::impl#4::within	elaboration: a logical value of this type is not supported yet
 fn std::ops::impl#4::within_start	elaboration: a logical value of this type is not supported yet
 fn std::ops::impl#4::within_step	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#4::next	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#4::next	elaboration: an operand of this type is not supported yet
 fn std::ops::impl#5::step	elaboration: a logical value of this type is not supported yet
 fn std::ops::impl#5::within	elaboration: a logical value of this type is not supported yet
 fn std::ops::impl#5::within_start	elaboration: a logical value of this type is not supported yet
 fn std::ops::impl#5::within_step	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#5::next	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#5::next	elaboration: an operand of this type is not supported yet
 fn std::ops::impl#6::step	elaboration: a logical value of this type is not supported yet
 fn std::ops::impl#6::within	elaboration: a logical value of this type is not supported yet
 fn std::ops::impl#6::within_start	elaboration: a logical value of this type is not supported yet
 fn std::ops::impl#6::within_step	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#6::next	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#6::next	elaboration: an operand of this type is not supported yet
 fn std::ops::impl#7::step	elaboration: a logical value of this type is not supported yet
 fn std::ops::impl#7::within	elaboration: a logical value of this type is not supported yet
 fn std::ops::impl#7::within_start	elaboration: a logical value of this type is not supported yet
 fn std::ops::impl#7::within_step	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#7::next	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#7::next	elaboration: an operand of this type is not supported yet
 fn std::ops::impl#8::step	elaboration: a logical value of this type is not supported yet
 fn std::ops::impl#8::within	elaboration: a logical value of this type is not supported yet
 fn std::ops::impl#8::within_start	elaboration: a logical value of this type is not supported yet
 fn std::ops::impl#8::within_step	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#8::next	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#8::next	elaboration: an operand of this type is not supported yet
 fn std::ops::impl#9::step	elaboration: a logical value of this type is not supported yet
 fn std::ops::impl#9::within	elaboration: a logical value of this type is not supported yet
 fn std::ops::impl#9::within_start	elaboration: a logical value of this type is not supported yet
 fn std::ops::impl#9::within_step	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#9::next	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#9::next	elaboration: an operand of this type is not supported yet
 fn std::ops::impl#10::step	elaboration: a logical value of this type is not supported yet
 fn std::ops::impl#10::within	elaboration: a logical value of this type is not supported yet
 fn std::ops::impl#10::within_start	elaboration: a logical value of this type is not supported yet
 fn std::ops::impl#10::within_step	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#10::next	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#10::next	elaboration: an operand of this type is not supported yet
 fn std::ops::impl#11::step	elaboration: a logical value of this type is not supported yet
 fn std::ops::impl#11::within	elaboration: a logical value of this type is not supported yet
 fn std::ops::impl#11::within_start	elaboration: a logical value of this type is not supported yet
 fn std::ops::impl#11::within_step	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#11::next	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#11::next	elaboration: an operand of this type is not supported yet
 fn std::ops::impl#12::step	elaboration: a logical value of this type is not supported yet
 fn std::ops::impl#12::within	elaboration: a logical value of this type is not supported yet
 fn std::ops::impl#12::within_start	elaboration: a logical value of this type is not supported yet
 fn std::ops::impl#12::within_step	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#12::next	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#12::next	elaboration: an operand of this type is not supported yet
 fn std::ops::impl#13::step	elaboration: a logical value of this type is not supported yet
 fn std::ops::impl#13::within	elaboration: a logical value of this type is not supported yet
 fn std::ops::impl#13::within_start	elaboration: a logical value of this type is not supported yet
 fn std::ops::impl#13::within_step	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#13::next	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#13::next	elaboration: an operand of this type is not supported yet
 fn std::option::Option::is_some	uses: it uses `std::logical::Model`, which is not covered
 fn std::option::Option::is_none	uses: it uses `std::logical::Model`, which is not covered
 fn std::option::Option::unwrap	typed trees: a call of a runtime function in logical code

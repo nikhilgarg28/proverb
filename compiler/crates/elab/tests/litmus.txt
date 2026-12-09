@@ -133,6 +133,14 @@ ops-using/using-in-loop.accept.prvb: 1 left out
 ops-using/using-key-escapes.reject.prvb: 1 left out
 ops-using/using-place-held.reject.prvb: 1 left out
 perm-record/declared.accept.prvb: 6 left out
+range-loops/for-range-bound-past.reject.prvb: 6 left out
+range-loops/for-range-bound.accept.prvb: 6 left out
+range-loops/not-restated.reject.prvb: P0200
+range-loops/range-value.accept.prvb: 1 left out
+range-loops/restated-concrete.accept.prvb: 6 left out
+range-loops/restated-generic.reject.prvb: 3 left out
+range-loops/restated-stronger.reject.prvb: P0200
+range-loops/within-unproved.reject.prvb: 5 left out
 static-class/static-linear.reject.prvb: 1 left out
 static-mut/static-mut-acquire.accept.prvb: 2 left out
 static-mut/static-mut-initial-value.reject.prvb: 2 left out

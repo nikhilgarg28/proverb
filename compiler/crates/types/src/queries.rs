@@ -1059,23 +1059,22 @@ pub(crate) fn iteration_item(
     builder.require(Dependency::Trait(iterator));
     builder.finish()?;
     let mut env = Environment::new(&builder.program);
-    let (item, consumed) = if let Some(item) =
-        project(&mut env, &context, iterator, receiver.clone(), "Item")?
-    {
-        (item, false)
-    } else {
-        let consume = standard_trait("Consume")?;
-        builder.require(Dependency::Trait(consume));
-        builder.finish()?;
-        let mut env = Environment::new(&builder.program);
-        let Some(iter) = project(&mut env, &context, consume, receiver, "IntoIter")? else {
-            return Ok(None);
+    let (item, consumed) =
+        if let Some(item) = project(&mut env, &context, iterator, receiver.clone(), "Item")? {
+            (item, false)
+        } else {
+            let consume = standard_trait("Consume")?;
+            builder.require(Dependency::Trait(consume));
+            builder.finish()?;
+            let mut env = Environment::new(&builder.program);
+            let Some(iter) = project(&mut env, &context, consume, receiver, "IntoIter")? else {
+                return Ok(None);
+            };
+            let Some(item) = project(&mut env, &context, iterator, iter, "Item")? else {
+                return Ok(None);
+            };
+            (item, true)
         };
-        let Some(item) = project(&mut env, &context, iterator, iter, "Item")? else {
-            return Ok(None);
-        };
-        (item, true)
-    };
     Ok(Some((decode(store, sigs, &item, trait_scope)?, consumed)))
 }
 

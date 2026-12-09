@@ -1547,6 +1547,13 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       let result := Ty.slice t
       expect n result exp
       return result
+    -- a range index is a form of the index operation, not a `Range`
+    -- value (`ops.range`)
+    if f.kind i == "RangeExpr" then
+      for endpoint in f.nodes i do
+        let _ ← expr endpoint (some idx)
+      expect n t exp
+      return t
     let _ ← expr parts[1]! (some idx)
     expect n t exp
     return t
@@ -2010,6 +2017,19 @@ partial def settleNumbers (t : Ty) : B Unit := do
   | .array e _ | .slice e => settleNumbers e
   | _ => pure ()
 
+/-- A `Range` whose ends nothing has fixed yet steps by its ends' type
+(`ops.range`: each integer type implements `Iterator` for a `Range` of it),
+which the loop's body or the default fixes later. -/
+partial def unsettledRange (r : Ty) : B (Option Ty) := do
+  let some k := (← read).w.lang.get? "range" | return none
+  match ← shallow r with
+  | .adt k' [t] =>
+    if k' != k then return none
+    match ← shallow t with
+    | .var i => return (if (← get).vkinds[i]! matches .int then some (.var i) else none)
+    | _ => return none
+  | _ => return none
+
 private partial def iterationItem (head : Nat) (receiver : Ty) : B Ty := do
   let receiver ← zonk receiver
   let .ok direct ← iterationProjection receiver "Iterator" "Item" | return .unknown
@@ -2037,6 +2057,7 @@ partial def forExpr (n : Nat) (exp : Option Ty) : B Ty := do
         -- (`ops.for.place`); any other borrowed head lends (`ops.for.lend`)
         let t ← expr (f.nodes h)[0]! none
         if f.has h "Mut" then
+          if let some item ← unsettledRange t then pure item else
           settleNumbers t
           let r ← zonk t
           match ← iterationProjection r "Iterator" "Item" with
@@ -2045,8 +2066,10 @@ partial def forExpr (n : Nat) (exp : Option Ty) : B Ty := do
         else pure .unknown
       else
         -- the iterator is chosen at the head: a number nothing has fixed
-        -- takes its default (`types.primitive`, `ops.range`)
+        -- takes its default (`types.primitive`, `ops.range`), but for a
+        -- range's ends, which its item's uses may fix
         let r ← expr h none
+        if let some item ← unsettledRange r then pure item else
         settleNumbers r
         iterationItem h r
     | none => pure .unknown

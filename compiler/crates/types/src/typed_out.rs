@@ -2227,9 +2227,6 @@ impl<'a> Emit<'a> {
     /// iterator, the loop's own local or the place of `&mut it`, stepped by
     /// `let Some(pat) = Iterator::next(&mut it)` before each pass.
     fn for_expr(&mut self, n: Node<'a>) -> R<t::ExprKind> {
-        if n.child(K::PermBinds).is_some() {
-            return unsupported(n, "names for a `for` loop's step");
-        }
         let Some(pat_node) = n.children().find(|c| is_pattern(c.kind())) else {
             return unsupported(n, "a `for` loop with no pattern");
         };
@@ -2280,6 +2277,16 @@ impl<'a> Emit<'a> {
                 needs,
             },
         );
+        let item = self.declare(in_tok, "item", item_ty, false);
+        let item_read = t::Expr {
+            node: t::NodeId(in_tok.index()),
+            ty: item_ty,
+            role: t::Role::Runtime,
+            kind: t::ExprKind::Use {
+                mode: t::UseMode::Move,
+                place: Box::new(self.node_expr(in_tok, item_ty, t::ExprKind::Local(item))),
+            },
+        };
         let gives = self.loop_gives(n)?;
         let pat = self.pattern(pat_node)?;
         let step = t::Link::Let {
@@ -2291,20 +2298,75 @@ impl<'a> Emit<'a> {
                     fields: vec![pat],
                 },
             },
-            value: next,
+            value: item_read,
         };
+        let within = self.for_within(n, pat_node)?;
         let body = self.loop_block(n, body)?;
         let (els, else_entries) = self.loop_else(n, els)?;
         Ok(t::ExprKind::For {
             label: None,
             head: Box::new(head),
             iter,
+            item,
+            next: Box::new(next),
             step: Box::new(step),
             gives,
             body,
             els,
             else_entries,
+            within,
         })
+    }
+
+    /// The `Iterator` members by which a `for` loop knows where its
+    /// iterator has been (`gen.std.iter.within`), which the typer kept by
+    /// the loop's pattern, `for` and `in`; and the names `# (st, w)`.
+    fn for_within(&mut self, n: Node<'a>, pat_node: Node<'a>) -> R<Option<Box<t::ForWithin>>> {
+        let (Some(for_tok), Some(in_tok)) = (n.child(K::For), n.child(K::In)) else {
+            return Ok(None);
+        };
+        let keyed = |k: Node<'_>| self.body.calls.contains_key(&k.index());
+        if !(keyed(pat_node) && keyed(for_tok) && keyed(in_tok)) {
+            return Ok(None);
+        }
+        let (_, within) = self.any_callee(pat_node)?;
+        let (_, start) = self.any_callee(for_tok)?;
+        let (_, step) = self.any_callee(in_tok)?;
+        // `# (st, w)`: proofs whose propositions the loop states
+        let mut names = n
+            .child(K::PermBinds)
+            .into_iter()
+            .flat_map(|b| b.children().filter(|t| t.kind() == K::Ident));
+        let name = |this: &mut Self, h: Option<Node<'a>>| {
+            h.map(|h| {
+                let hole = this.prop_hole(h);
+                this.proof_local(h, hole)
+            })
+        };
+        let (st, w) = (names.next(), names.next());
+        if let Some(extra) = names.next() {
+            return unsupported(extra, "a third name for a `for` loop's step");
+        }
+        let st = name(self, st);
+        let w = name(self, w);
+        Ok(Some(Box::new(t::ForWithin {
+            within,
+            start,
+            step,
+            st,
+            w,
+        })))
+    }
+
+    /// A proposition left for elaboration to state, at `n`.
+    fn prop_hole(&mut self, n: Node<'_>) -> t::Expr {
+        let ty = self.intern(t::Ty::Prop);
+        t::Expr {
+            node: t::NodeId(n.index()),
+            ty,
+            role: t::Role::Prop,
+            kind: t::ExprKind::Hole,
+        }
     }
 
     /// A loop's body, where its `break`s pass the entries of its `gives`.

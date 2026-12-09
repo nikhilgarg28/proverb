@@ -1715,6 +1715,9 @@ enum Frame {
         /// `[(z, @False)]` for a loop no `break` leaves, so the code after
         /// it ends with `absurd z` (`core.check.absurd`); otherwise empty.
         exit_params: Vec<(String, c::LogicalTy)>,
+        /// What the loop carries round (`Carried`), and what it enters with.
+        params: Vec<(String, c::LogicalTy)>,
+        inits: Vec<c::LArg>,
         body: Closed,
     },
 }
@@ -1765,13 +1768,15 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                     listed,
                     exit_listed,
                     exit_params,
+                    params,
+                    inits,
                     body: (b, bchain),
                 } => (
                     c::Stmt::Loop {
                         l,
                         listed,
-                        params: vec![],
-                        inits: vec![],
+                        params,
+                        inits,
                         exit_listed,
                         exit_params,
                         body: Box::new(b),
@@ -1851,6 +1856,50 @@ struct LoopCx {
     /// (`ops.loop.gives`), lowered at each exit so that each reads the
     /// current values there.
     gives: Vec<t::TermId>,
+    /// The proof each `continue` passes as the loop's carried one
+    /// (`Carried`), once the pass has made it.
+    carry: Option<String>,
+}
+
+/// A `for` loop's parts (`t::ExprKind::For`).
+struct ForLoop<'e> {
+    label: &'e Option<String>,
+    head: &'e t::Expr,
+    iter: Option<t::LocalId>,
+    item: t::LocalId,
+    next: &'e t::Expr,
+    step: &'e t::Link,
+    gives: &'e [t::LoopGive],
+    body: &'e t::Block,
+    els: Option<&'e t::Block>,
+    else_entries: &'e [t::Entry],
+    within: Option<&'e t::ForWithin>,
+}
+
+/// What each pass of a `for` loop needs to make its `within` proof: the
+/// iterator's local, it₁, `within`, `within_step`, the iterator's model
+/// type, the carried proof's name and the user's name for the step.
+struct PassFacts {
+    it: String,
+    origin: c::Tm,
+    within: c::Tm,
+    step: c::Tm,
+    model_ty: c::Tm,
+    param: String,
+    st: Option<t::LocalId>,
+}
+
+/// A proof a loop carries from one pass to the next (`gen.std.iter.within`):
+/// the head's parameter `param`, a proof of `prop` applied to the model of
+/// the value `local`, of `ty`, has at the head. The loop enters with `init`
+/// and each `continue` passes its pass's `LoopCx::carry`.
+struct Carried {
+    param: String,
+    prop: c::Tm,
+    local: String,
+    node: t::NodeId,
+    ty: t::TyId,
+    init: c::Tm,
 }
 
 /// How an arm ends when its code does not.
@@ -2893,48 +2942,30 @@ impl<'a> Body<'a> {
                 label,
                 head,
                 iter,
+                item,
+                next,
                 step,
                 gives,
                 body,
                 els,
                 else_entries,
-            } => {
-                // `for x in e` = `let mut it = e; while let Some(x) = it.next()`
-                // (`ops.for.iter`); the place form `&mut it` names its own
-                // iterator and has no hidden local
-                let depth = self.seg.flow.scope.len();
-                if let Some(it) = iter {
-                    let x = self.local(*it);
-                    let ty = self.tys.ty(head.node, head.ty)?;
-                    self.declare(x.clone(), ty);
-                    self.expr_into(head, Dest::Place(c::Place::Loc { x }, head.node))?;
-                    if self.ended() {
-                        return Ok(());
-                    }
-                }
-                let into = if els.is_some() {
-                    dest.clone()
-                } else {
-                    Dest::Discard
-                };
-                self.loop_(label, into, gives, |fx, i| {
-                    let ce = ChainEnd::While {
-                        body,
-                        i,
-                        name: None,
-                        els: els.as_ref(),
-                        else_entries,
-                    };
-                    fx.chain(std::slice::from_ref(&**step), &ce, &mut vec![])
-                })?;
-                if els.is_none() {
-                    self.unit_into(dest);
-                }
-                if !self.ended() {
-                    self.end_to(depth)?;
-                }
-                Ok(())
-            }
+                within,
+            } => self.for_loop(
+                ForLoop {
+                    label,
+                    head,
+                    iter: *iter,
+                    item: *item,
+                    next,
+                    step,
+                    gives,
+                    body,
+                    els: els.as_ref(),
+                    else_entries,
+                    within: within.as_deref(),
+                },
+                dest,
+            ),
             K::Loop { label, body, gives } => self.loop_(label, dest, gives, |fx, i| {
                 fx.block(body, Dest::Discard)?;
                 fx.continue_(i)
@@ -3091,7 +3122,13 @@ impl<'a> Body<'a> {
         self.end_to(self.loops[i].depth)?;
         self.loops[i].conts.push(self.seg.flow.clone());
         let l = self.loops[i].l.clone();
-        self.end_with(c::Stmt::Continue { l, args: vec![] }, vec![]);
+        let args = match &self.loops[i].carry {
+            Some(x) => vec![c::LArg::Term {
+                t: c::Tm::Var { x: x.clone() },
+            }],
+            None => vec![],
+        };
+        self.end_with(c::Stmt::Continue { l, args }, vec![]);
         Ok(())
     }
 
@@ -3279,11 +3316,214 @@ impl<'a> Body<'a> {
     /// A loop whose body `body` builds, on the path of the loop's own:
     /// the locals whole at its head are found by running it again until
     /// the arrivals agree with what it assumed.
+    /// `for x in e { b }` is `let mut it = e;` then a loop whose every pass
+    /// calls `it.next()` and runs `b` when it gives `Some(x)` (`ops.for.iter`);
+    /// the place form `&mut it` steps `it` itself (`ops.for.place`). The loop
+    /// knows where `it` has been from where it started: `within(it₁, it)`,
+    /// made by `within_start(it₁)` before the loop and carried round, each
+    /// pass making the next by `within_step` after its call of `next`
+    /// (`gen.std.iter.within`).
+    fn for_loop(&mut self, f: ForLoop<'_>, dest: Dest) -> R<()> {
+        let depth = self.seg.flow.scope.len();
+        let (node, ty) = (f.head.node, f.head.ty);
+        let it = match f.iter {
+            Some(it) => {
+                let x = self.local(it);
+                let core_ty = self.tys.ty(node, ty)?;
+                self.declare(x.clone(), core_ty);
+                self.expr_into(f.head, Dest::Place(c::Place::Loc { x: x.clone() }, node))?;
+                if self.ended() {
+                    return Ok(());
+                }
+                Some(x)
+            }
+            None => match self.place(f.head)? {
+                c::Place::Loc { x } => Some(x),
+                _ => None,
+            },
+        };
+        // it₁, `within(it₁, it₁)` and the functions the passes apply
+        let mut facts = None;
+        let mut carried = None;
+        if let Some(wi) = f.within {
+            let Some(it) = &it else {
+                return unsupported(node, "a `for` loop stepping a place that is not a local");
+            };
+            let within = self.tys.member_fn(node, &wi.within)?;
+            let start = self.tys.member_fn(node, &wi.start)?;
+            let step = self.tys.member_fn(node, &wi.step)?;
+            let model_ty = self.tys.model_type(node, ty)?;
+            let now = self.now(it);
+            let value = self.tys.model_at(node, ty, now)?;
+            let o = self.fresh("origin");
+            self.push(Frame::LetE {
+                x: o.clone(),
+                ty: c::LogicalTy::Ty {
+                    r#type: model_ty.clone(),
+                },
+                value,
+            });
+            let origin = c::Tm::Var { x: o };
+            let w0 = self.fresh("within");
+            self.push(Frame::LetE {
+                x: w0.clone(),
+                ty: c::LogicalTy::Ty {
+                    r#type: c::kernel::apps(within.clone(), vec![origin.clone(), origin.clone()]),
+                },
+                value: c::kernel::apps(start, vec![origin.clone()]),
+            });
+            let param = match wi.w {
+                Some(w) => {
+                    if !self.contract.contains(&w) {
+                        self.contract.push(w);
+                    }
+                    self.local(w)
+                }
+                None => self.fresh("within"),
+            };
+            if let Some(st) = wi.st
+                && !self.contract.contains(&st)
+            {
+                self.contract.push(st);
+            }
+            let prop = c::kernel::apps(within.clone(), vec![origin.clone()]);
+            carried = Some(Carried {
+                param: param.clone(),
+                prop,
+                local: it.clone(),
+                node,
+                ty,
+                init: c::Tm::Var { x: w0 },
+            });
+            facts = Some(PassFacts {
+                it: it.clone(),
+                origin,
+                within,
+                step,
+                model_ty,
+                param,
+                st: wi.st,
+            });
+        }
+        let into = if f.els.is_some() {
+            dest.clone()
+        } else {
+            Dest::Discard
+        };
+        self.loop_carrying(f.label, into, f.gives, carried, |fx, i| {
+            fx.for_pass(&f, facts.as_ref(), i)
+        })?;
+        if f.els.is_none() {
+            self.unit_into(dest);
+        }
+        if !self.ended() {
+            self.end_to(depth)?;
+        }
+        Ok(())
+    }
+
+    /// One pass of a `for` loop: it₀, `item = it.next()` with the step its
+    /// `gives` proves, `within(it₁, it)` by `within_step`, then the body on
+    /// `Some(x)` and the `else` block on `None`.
+    fn for_pass(&mut self, f: &ForLoop<'_>, facts: Option<&PassFacts>, i: usize) -> R<()> {
+        let (node, ty) = (f.head.node, f.head.ty);
+        let before = match facts {
+            Some(p) => {
+                let now = self.now(&p.it);
+                let value = self.tys.model_at(node, ty, now)?;
+                let b = self.fresh("before");
+                self.push(Frame::LetE {
+                    x: b.clone(),
+                    ty: c::LogicalTy::Ty {
+                        r#type: p.model_ty.clone(),
+                    },
+                    value,
+                });
+                Some(c::Tm::Var { x: b })
+            }
+            None => None,
+        };
+        let x = self.local(f.item);
+        let item_ty = self.tys.ty(f.next.node, f.next.ty)?;
+        self.declare(x.clone(), item_ty);
+        let mut rv = self.rval(f.next)?;
+        let mut step_proof = None;
+        if let c::RVal::Call { binds, .. } = &mut rv {
+            if let (Some(st), Some(b)) = (facts.and_then(|p| p.st), binds.first_mut()) {
+                *b = self.names[st.0 as usize].clone();
+            }
+            step_proof = binds.first().cloned();
+        }
+        self.write_at(f.next.node, c::Place::Loc { x: x.clone() }, rv);
+        if self.ended() {
+            return Ok(());
+        }
+        if let (Some(p), Some(before)) = (facts, before) {
+            let Some(st) = step_proof else {
+                return unsupported(f.next.node, "an iterator whose `next` gives no step");
+            };
+            let now = self.now(&p.it);
+            let after = self.tys.model_at(node, ty, now)?;
+            let now = self.now(&p.it);
+            let after_again = self.tys.model_at(node, ty, now)?;
+            let now = self.now(&x);
+            let item = self.tys.model_at(f.next.node, f.next.ty, now)?;
+            let w = self.fresh("within");
+            self.push(Frame::LetE {
+                x: w.clone(),
+                ty: c::LogicalTy::Ty {
+                    r#type: c::kernel::apps(p.within.clone(), vec![p.origin.clone(), after]),
+                },
+                value: c::kernel::apps(
+                    p.step.clone(),
+                    vec![
+                        p.origin.clone(),
+                        before,
+                        item,
+                        after_again,
+                        c::Tm::Var { x: p.param.clone() },
+                        c::Tm::Var { x: st },
+                    ],
+                ),
+            });
+            self.loops[i].carry = Some(w);
+        }
+        let ce = ChainEnd::While {
+            body: f.body,
+            i,
+            name: None,
+            els: f.els,
+            else_entries: f.else_entries,
+        };
+        self.chain(std::slice::from_ref(f.step), &ce, &mut vec![])
+    }
+
+    /// A term for the value `x` holds here, which the checker reads.
+    fn now(&mut self, x: &str) -> c::Tm {
+        let id = self.next_id;
+        self.next_id += 1;
+        c::Tm::Now {
+            id,
+            x: x.to_string(),
+        }
+    }
+
     fn loop_(
         &mut self,
         label: &Option<String>,
         dest: Dest,
         gives: &[t::LoopGive],
+        body: impl Fn(&mut Self, usize) -> R<()>,
+    ) -> R<()> {
+        self.loop_carrying(label, dest, gives, None, body)
+    }
+
+    fn loop_carrying(
+        &mut self,
+        label: &Option<String>,
+        dest: Dest,
+        gives: &[t::LoopGive],
+        carried: Option<Carried>,
         body: impl Fn(&mut Self, usize) -> R<()>,
     ) -> R<()> {
         // what the loop gives: its exit's parameters, which the code after
@@ -3322,6 +3562,7 @@ impl<'a> Body<'a> {
                 conts: vec![],
                 breaks: vec![],
                 gives: gives_terms.clone(),
+                carry: None,
             });
             let i = self.loops.len() - 1;
             let child = Seg::new(head.clone());
@@ -3361,11 +3602,30 @@ impl<'a> Body<'a> {
                 (z.clone(), c::LogicalTy::Ty { r#type })
             }))
             .collect();
+        // the carried proof's proposition, at the head's value of its local
+        let (params, inits) = match carried {
+            Some(cr) => {
+                let Some((_, v)) = listed.iter().find(|(x, _)| *x == cr.local) else {
+                    return unsupported(cr.node, "a loop that does not step its iterator");
+                };
+                let m = self
+                    .tys
+                    .model_at(cr.node, cr.ty, c::Tm::Var { x: v.clone() })?;
+                let r#type = c::kernel::apps(cr.prop, vec![m]);
+                (
+                    vec![(cr.param, c::LogicalTy::Ty { r#type })],
+                    vec![c::LArg::Term { t: cr.init }],
+                )
+            }
+            None => (vec![], vec![]),
+        };
         self.push(Frame::Loop {
             l,
             listed,
             exit_listed,
             exit_params,
+            params,
+            inits,
             body: stmt,
         });
         self.seg.flow = flow;
