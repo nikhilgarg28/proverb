@@ -871,12 +871,16 @@ impl Types<'_> {
                 r#trait,
                 name,
                 args,
-            } => c::Ty::Assoc {
+                indices,
+            } if indices.is_empty() => c::Ty::Assoc {
                 r#trait: self.path(*r#trait),
                 name: name.clone(),
                 args: tys(args)?,
                 indices: vec![],
             },
+            t::Ty::Assoc { .. } => {
+                return unsupported(node, "an associated type with index terms");
+            }
             t::Ty::FnPtr { modes, params, ret } => c::Ty::FnPtr {
                 modes: modes.iter().map(|m| mode(*m)).collect(),
                 params: tys(params)?,
