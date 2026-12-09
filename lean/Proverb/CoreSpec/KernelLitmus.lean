@@ -1,4 +1,5 @@
 import Proverb.CoreSpec.DeedLitmus
+import Proverb.CoreSpec.Pointers
 
 /-!
 # Chapter 13 programs whose proofs are kernel terms
@@ -320,6 +321,29 @@ def wrapOptBody (proof : KTm) : S :=
   .var "o" optTy (.assign (.loc "o") (.variant optTy "Some" [.copy (loc "b")] [])
     (.ret (.move (loc "o")) [.term proof]))
 
+/-! ## Pointers (`core.syntax.types`: `Ptr T` is `Copy` and plain) -/
+
+def ptrBool : Ty := .ptr .bool
+def ptrSnap : KTm := .app (c "Ptr" []) boolTy
+
+/-- `fn same(p: Ptr<bool>) -> (Ptr<bool>; pf: @(result = p))`: a pointer
+copied twice, the second copy returned. -/
+def samePtrSig (expected : KTm) : Sig :=
+  { params := [("p", .val, ptrBool)], ret := .owned ptrBool
+    gives := [("pf", .ty (eq ptrSnap (v "result") expected))] }
+def samePtrBody : S :=
+  .var "q" ptrBool (.assign (.loc "q") (.use (.copy (loc "p")))
+    (.ret (.copy (loc "p")) [.term (refl ptrSnap (v "p"))]))
+
+/-- `fn addr(p: Ptr<bool>, q: Ptr<bool>) -> (Ptr<bool>; pf: @(result.addr = q.addr))`:
+returns `p`, so nothing proves it; distinct parameters are not known equal. -/
+def addrSig : Sig :=
+  { params := [("p", .val, ptrBool), ("q", .val, ptrBool)], ret := .owned ptrBool
+    gives := [("pf", .ty (eq (c "Addr" []) (apps (c "Ptr.addr" []) [boolTy, v "result"])
+      (apps (c "Ptr.addr" []) [boolTy, v "q"])))] }
+def addrBody : S :=
+  .ret (.copy (loc "p")) [.term (refl (c "Addr" []) (apps (c "Ptr.addr" []) [boolTy, v "q"]))]
+
 structure Case where
   name : String
   sig : Sig
@@ -370,6 +394,8 @@ def cases : List Case := [
     "fn.erase.body"⟩,
   ⟨"an erased function that aborts", erasedRoundSig, erasedAborts, "fn.erase.body"⟩,
   ⟨"the address of an erased function", addressSig, addressBody, "fn.erase.signature"⟩,
+  ⟨"a pointer is copied and returned", samePtrSig (v "p"), samePtrBody, "ok"⟩,
+  ⟨"two pointers are not known to share an address", addrSig, addrBody, "core.check.join"⟩,
   ⟨"a payload read in its arm", peekSig, peekBody false, "ok"⟩,
   ⟨"a payload read in another variant's arm", peekSig, peekBody true, "core.check.select"⟩,
   ⟨"a payload read through the place is the arm's name", lookSig, lookBody, "ok"⟩,
