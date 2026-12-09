@@ -1,3 +1,4 @@
+//~ exit 42
 // Proofs a logic fn's body leaves to the search: a call's `needs` proved
 // by the caller's own `needs`, or by the condition of the `if` around it.
 logic fn pred(n: Nat) -> Nat needs(@(1 <= n)) { n }
