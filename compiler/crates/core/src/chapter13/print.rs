@@ -92,6 +92,7 @@ fn closed(t: &Tm) -> bool {
         Tm::Cases { s, t, r, arms } => {
             shape_closed(s) && closed(t) && closed(r) && arms.iter().all(closed)
         }
+        Tm::Model { t, r } => closed(t) && closed(r),
         _ => true,
     }
 }
@@ -143,6 +144,7 @@ fn raw(t: &Tm) -> String {
             atom(r),
             commas(arms.iter().map(term))
         ),
+        Tm::Model { t, r } => format!("model {} : {}", atom(t), atom(r)),
         Tm::Unrepresented { what } => format!("unrepresented({what})"),
         Tm::Hole { id } => format!("?{id}"),
         Tm::Now { id, x } => format!("now{id}({x})"),
