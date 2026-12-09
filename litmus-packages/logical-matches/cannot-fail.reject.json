@@ -1,0 +1,17 @@
+{
+  "question": "Is a `matches!` whose pattern cannot fail rejected?",
+  "spec": [
+    "logic.matches"
+  ],
+  "rfc": "0039",
+  "issue": "issues/logical-matches.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "logic fn always(n: Nat) -> Prop { matches!(n, k) }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "this pattern matches every value"
+  }
+}

@@ -8,9 +8,9 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "enum Shape { Dot, Line(u32, u32) }\nfn long(s: Shape) -> u32 needs(@(matches!(s, Shape::Line(a, b) if a < b))) { 1 }\nfn f(s: Shape) -> u32 {\n    match s {\n        Shape::Line(a, b) if a < b => long(s),\n        _ => 0,\n    }\n}\n"
+    "app/src/lib.prvb": "enum Shape { Dot, Line(Nat, Nat) }\nlogic fn long(s: Shape) -> Prop { matches!(s, Shape::Line(a, b) if a < b) }\n"
   },
   "unparsed": {
-    "app/src/lib.prvb": "`matches!` takes a pattern, which the parser does not read yet (RFC 0039)"
+    "app/src/lib.prvb": "`matches!` takes a pattern and an optional guard, which the parser does not read yet: it reads the arguments as expressions (RFC 0039)"
   }
 }
