@@ -245,6 +245,15 @@ impl Tm {
                 s: shape.subst(s),
                 values: values.iter().map(|v| v.subst(s)).collect(),
             },
+            Tm::Variant {
+                s: shape,
+                v,
+                values,
+            } => Tm::Variant {
+                s: shape.subst(s),
+                v: v.clone(),
+                values: values.iter().map(|v| v.subst(s)).collect(),
+            },
             Tm::IsBool { t, value } => Tm::IsBool {
                 t: b(t),
                 value: *value,
@@ -264,7 +273,9 @@ impl Tm {
             Tm::LetE { ty, value, body } => ty.any_var(p) || value.any_var(p) || body.any_var(p),
             Tm::Field { t, .. } | Tm::IsBool { t, .. } => t.any_var(p),
             Tm::SetField { t, v, .. } => t.any_var(p) || v.any_var(p),
-            Tm::Record { s, values } => s.any_var(p) || values.iter().any(|v| v.any_var(p)),
+            Tm::Record { s, values } | Tm::Variant { s, values, .. } => {
+                s.any_var(p) || values.iter().any(|v| v.any_var(p))
+            }
             Tm::ShapeTy { s } => s.any_var(p),
             _ => false,
         }
@@ -284,13 +295,23 @@ impl Shape {
                     .map(|(f, x)| (f.clone(), x.subst(s)))
                     .collect(),
             },
+            Shape::Enum { name, variants } => Shape::Enum {
+                name: name.clone(),
+                variants: variants
+                    .iter()
+                    .map(|(f, x)| (f.clone(), x.subst(s)))
+                    .collect(),
+            },
         }
     }
 
     fn any_var(&self, p: &dyn Fn(&str) -> bool) -> bool {
         match self {
             Shape::Scalar { r#type } => r#type.any_var(p),
-            Shape::Record { fields, .. } => fields.iter().any(|(_, x)| x.any_var(p)),
+            Shape::Record { fields, .. }
+            | Shape::Enum {
+                variants: fields, ..
+            } => fields.iter().any(|(_, x)| x.any_var(p)),
         }
     }
 
@@ -495,6 +516,36 @@ impl<'p> Kernel<'p> {
         )
     }
 
+    /// The variants of an enum at type arguments (`EnumDecl.variantsAt`).
+    fn variants_at(
+        &self,
+        image: &dyn Fn(&Ty) -> Tm,
+        d: &super::EnumDecl,
+        types: &[Ty],
+    ) -> Option<Vec<(String, Vec<Ty>)>> {
+        let fits = types.len() == d.type_params.len()
+            && d.type_params
+                .iter()
+                .zip(types)
+                .all(|(q, t)| q.bounds.iter().all(|b| self.implements(t, b)));
+        if !fits {
+            return None;
+        }
+        let types: Vec<(String, Ty)> = d
+            .type_params
+            .iter()
+            .map(|q| q.name.clone())
+            .zip(types.iter().cloned())
+            .collect();
+        let s = self.type_terms(image, &types);
+        Some(
+            d.variants
+                .iter()
+                .map(|(v, us)| (v.clone(), us.iter().map(|u| u.subst(&types, &s)).collect()))
+                .collect(),
+        )
+    }
+
     fn shape_of_ty_fuel(&self, fuel: u32, t: &Ty) -> Option<Shape> {
         let scalar = |t: Tm| {
             Some(Shape::Scalar {
@@ -512,11 +563,36 @@ impl<'p> Kernel<'p> {
                 ty: LogicalTy::Perm { .. },
             } => scalar(unit_ty()),
             Ty::Param { name } => scalar(Tm::Var { x: name.clone() }),
+            Ty::Tuple { elems } if fuel > 0 => {
+                let shapes = elems
+                    .iter()
+                    .map(|u| self.shape_of_ty_fuel(fuel - 1, u))
+                    .collect::<Option<Vec<_>>>()?;
+                Some(positional("()", shapes))
+            }
             Ty::Named {
                 name,
                 args,
                 indices,
             } if fuel > 0 => {
+                if let Some(e) = self.program.enums.iter().find(|d| &d.name == name) {
+                    let image = |t: &Ty| Shape::as_type(self.shape_of_ty_fuel(fuel - 1, t));
+                    let vs = self.variants_at(&image, e, args)?;
+                    let variants = vs
+                        .iter()
+                        .map(|(v, us)| {
+                            let ps = us
+                                .iter()
+                                .map(|u| self.shape_of_ty_fuel(fuel - 1, u))
+                                .collect::<Option<Vec<_>>>()?;
+                            Some((v.clone(), positional(&format!("{name}::{v}"), ps)))
+                        })
+                        .collect::<Option<Vec<_>>>()?;
+                    return Some(Shape::Enum {
+                        name: name.clone(),
+                        variants,
+                    });
+                }
                 let d = self.program.structs.iter().find(|d| &d.name == name)?;
                 let image = |t: &Ty| Shape::as_type(self.shape_of_ty_fuel(fuel - 1, t));
                 let fields = self.fields_at(&image, d, args, indices)?;
@@ -755,16 +831,47 @@ impl<'p> Kernel<'p> {
     }
 
     pub fn part(&self, t: &Tm, j: &RProj) -> Tm {
-        match j {
-            RProj::Field(f) => Tm::Field {
+        match (t, j) {
+            (
+                Tm::Record {
+                    s: Shape::Record { fields, .. },
+                    values,
+                },
+                RProj::Field(f),
+            ) => match fields.iter().zip(values).find(|e| &e.0.0 == f) {
+                Some(e) => e.1.clone(),
+                None => Tm::Unrepresented {
+                    what: format!("no field {f}"),
+                },
+            },
+            (_, RProj::Field(f)) => Tm::Field {
                 t: Box::new(t.clone()),
                 f: f.clone(),
             },
-            RProj::Elem(_) | RProj::Range(..) => Tm::Unrepresented {
+            (_, RProj::Elem(_) | RProj::Range(..)) => Tm::Unrepresented {
                 what: "an element of a sequence".into(),
             },
-            RProj::Payload(_) => Tm::Unrepresented {
-                what: "the payload of a variant".into(),
+            (
+                Tm::Variant {
+                    s: Shape::Enum { variants, .. },
+                    v,
+                    values,
+                },
+                RProj::Payload(w),
+            ) => match lookup(variants, v.as_str()) {
+                Some(ps) if v == w => Tm::Record {
+                    s: ps.clone(),
+                    values: values.clone(),
+                },
+                Some(_) => Tm::Unrepresented {
+                    what: "the payload of another variant".into(),
+                },
+                None => Tm::Unrepresented {
+                    what: "the payload of a variant".into(),
+                },
+            },
+            (_, RProj::Payload(_)) => Tm::Unrepresented {
+                what: "the payload of a value whose variant no case has bound".into(),
             },
         }
     }
@@ -819,9 +926,46 @@ impl<'p> Kernel<'p> {
         }
     }
 
-    pub fn variant(&self) -> Tm {
-        Tm::Unrepresented {
-            what: "an enum value".into(),
+    pub fn variant(&self, t: &Ty, v: &str, ys: Vec<Tm>) -> Tm {
+        match (t, self.shape_of_ty(t)) {
+            (Ty::Bool, _) => c(
+                if v == "true" {
+                    "Bool.true"
+                } else {
+                    "Bool.false"
+                },
+                &[],
+            ),
+            (_, Some(s @ Shape::Enum { .. })) => Tm::Variant {
+                s,
+                v: v.into(),
+                values: ys,
+            },
+            _ => Tm::Unrepresented {
+                what: "an enum value".into(),
+            },
+        }
+    }
+
+    /// `@(t === V(y..))` (`Logic.variantEq`).
+    pub fn variant_eq(&self, ty: &Ty, t: &Tm, v: &str, ys: Vec<Tm>) -> LogicalTy {
+        match (ty, self.shape_of_ty(ty)) {
+            (Ty::Bool, _) => self.is_variant(t, v),
+            (_, Some(s @ Shape::Enum { .. })) => LogicalTy::Ty {
+                r#type: apps(
+                    c("Eq", &[1]),
+                    [
+                        Tm::ShapeTy { s: s.clone() },
+                        t.clone(),
+                        Tm::Variant {
+                            s,
+                            v: v.into(),
+                            values: ys,
+                        },
+                    ],
+                ),
+            },
+            _ => LogicalTy::None,
         }
     }
 
@@ -980,6 +1124,10 @@ impl<'p> Kernel<'p> {
     pub fn variants(&self, t: &Ty) -> Option<Vec<(String, Vec<Ty>)>> {
         match t {
             Ty::Bool => Some(vec![("true".into(), vec![]), ("false".into(), vec![])]),
+            Ty::Named { name, args, .. } => {
+                let e = self.program.enums.iter().find(|d| &d.name == name)?;
+                self.variants_at(&|t| self.image(t), e, args)
+            }
             _ => None,
         }
     }
@@ -1184,7 +1332,7 @@ fn shape_of(l: &[(String, LogicalTy)], t: &Tm) -> Result<Shape, String> {
                 .ok_or_else(|| format!("no field {f}"))
         }
         Tm::SetField { t, .. } => shape_of(l, t),
-        Tm::Record { s, .. } => Ok(s.clone()),
+        Tm::Record { s, .. } | Tm::Variant { s, .. } => Ok(s.clone()),
         _ => Err("the type of this term is not a struct's snapshot type".into()),
     }
 }
@@ -1292,6 +1440,24 @@ fn lower(l: &[(String, LogicalTy)], names: &[String], depth: u32, t: &Tm) -> Res
             let (tail, unit) = runtime_model::marker(&origin(name))?;
             runtime_model::product_value(&types, tail, &values, unit)?
         }
+        Tm::Variant { s, v, values } => {
+            let Shape::Enum { variants, .. } = s else {
+                return Err("an enum value of a type that is not an enum".into());
+            };
+            let i = variants
+                .iter()
+                .position(|e| &e.0 == v)
+                .ok_or_else(|| format!("no variant {v}"))?;
+            let payloads = variants
+                .iter()
+                .map(|e| payload_types(l, names, depth, &e.1))
+                .collect::<Result<Vec<_>, _>>()?;
+            let values = values
+                .iter()
+                .map(|v| lower(l, names, depth, v))
+                .collect::<Result<Vec<_>, _>>()?;
+            runtime_model::enum_payload_value(&payloads, i, &values)?
+        }
         Tm::IsBool { t: inner, value } => kapps(
             kc("Eq", &[1]),
             [
@@ -1322,7 +1488,30 @@ fn lower_shape(
                 .collect::<Result<Vec<_>, _>>()?;
             runtime_model::product_type(&types, runtime_model::marker(&origin(name))?.0)
         }
+        Shape::Enum { variants, .. } => {
+            let payloads = variants
+                .iter()
+                .map(|e| payload_types(l, names, depth, &e.1))
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(runtime_model::enum_payload_type(&payloads)?)
+        }
     }
+}
+
+/// The types of a payload's components.
+fn payload_types(
+    l: &[(String, LogicalTy)],
+    names: &[String],
+    depth: u32,
+    s: &Shape,
+) -> Result<Vec<Term>, String> {
+    let Shape::Record { fields, .. } = s else {
+        return Err("a payload that is not a record".into());
+    };
+    fields
+        .iter()
+        .map(|e| lower_shape(l, names, depth, &e.1))
+        .collect()
 }
 
 fn lower_ty(
@@ -1354,4 +1543,17 @@ fn telescope(l: &[(String, LogicalTy)]) -> (Vec<String>, Vec<Term>) {
         }
     }
     (names, types)
+}
+
+/// The record shape of a tuple or a payload: its components named by
+/// position (`Kernel.positional`).
+fn positional(name: &str, shapes: Vec<Shape>) -> Shape {
+    Shape::Record {
+        name: name.into(),
+        fields: shapes
+            .into_iter()
+            .enumerate()
+            .map(|(i, s)| (i.to_string(), s))
+            .collect(),
+    }
 }
