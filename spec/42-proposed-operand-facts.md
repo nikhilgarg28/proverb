@@ -1,8 +1,8 @@
 # 42. Proposed: facts of left operands, and their names (RFC 0042)
 
 **Every rule in this chapter is from
-[RFC 0042](../design/rfcs/0042-operand-facts.md), proposed. None is
-accepted or implemented.** When accepted, the revised
+[RFC 0042](../design/rfcs/0042-operand-facts.md), which the owner accepted on
+2026-12-09. None is implemented yet.** When it is built, the revised
 `logic.facts.flow` replaces the rule in chapter 5, and
 `logic.facts.flow.named` follows it there.
 
