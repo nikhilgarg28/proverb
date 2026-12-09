@@ -1,0 +1,17 @@
+{
+  "question": "May an associated type be defined through an associated type of an associated type?",
+  "spec": [
+    "core.check.impl.founded.assoc"
+  ],
+  "rfc": "0044",
+  "issue": "issues/impl-termination.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Shape { type Inner; }\nstruct Wrap<T> { v: T }\nimpl<T: Shape> Shape for Wrap<T> { type Inner = <T::Inner as Shape>::Inner; }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "associated type of an associated type"
+  }
+}

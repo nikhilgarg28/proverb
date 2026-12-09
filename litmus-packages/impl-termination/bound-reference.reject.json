@@ -1,0 +1,17 @@
+{
+  "question": "May an implementation be bounded on a reference to its parameter when that is not smaller?",
+  "spec": [
+    "core.check.impl.founded"
+  ],
+  "rfc": "0044",
+  "issue": "issues/impl-termination.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait P {}\nstruct Wrap<T> { value: T }\nimpl<T> P for Wrap<T> where &T: P {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "is not smaller than"
+  }
+}
