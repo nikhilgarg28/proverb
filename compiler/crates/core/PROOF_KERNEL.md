@@ -34,7 +34,9 @@ non-recursive type (a structure) is admitted without Lean's structure eta and
 projections, so this kernel accepts fewer conversions on it than Lean's.
 Natural division and remainder (`Nat.div`, `Nat.mod`) and the bit operations
 (`Nat.land`, `Nat.lor`, `Nat.xor`) compute on numerals only,
-as Lean's kernel does, with `n / 0 = 0` and `n % 0 = n`. The deciders
+as Lean's kernel does, with `n / 0 = 0` and `n % 0 = n`. The power `Nat.pow`
+computes on numerals (an exponent below `2^24`, Lean's limit) and otherwise
+takes Lean's defining equations, `m ^ 0 = 1` and `m ^ (n+1) = m ^ n * m`. The deciders
 `Nat.beq` and `Nat.ble` (`Nat -> Nat -> Bool`) compute on numerals and take
 Lean's defining equations on constructors (`beq (n+1) (m+1) = beq n m`,
 `ble 0 m = true`, and so on), which is what the prelude's reflection lemmas
