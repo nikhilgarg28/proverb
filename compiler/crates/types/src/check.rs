@@ -783,86 +783,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // model); a projection whose implementation is known exactly,
             // as for `direct_evidence`, still has that implementation's value
             Err(_) => {
-                let result = self.direct_projection(t, 0);
+                let result = crate::projection::direct(self.cx.sigs, &mut self.tys, self.f.owner, t);
                 self.normalizations.insert(t, result);
                 result
             }
-        }
-    }
-
-    /// Each projection in `t` whose implementation is a single
-    /// non-generic implementation, or the one being checked, replaced by
-    /// the value that implementation gives it.
-    fn direct_projection(&mut self, t: Ty, depth: usize) -> Ty {
-        if depth > 64 {
-            return t;
-        }
-        let each = |cx: &mut Self, l: List| {
-            let ts: Vec<Ty> = cx.tys.list(l).to_vec();
-            let ts: Vec<Ty> = ts
-                .into_iter()
-                .map(|t| cx.direct_projection(t, depth + 1))
-                .collect();
-            cx.tys.mk_list(&ts)
-        };
-        match self.tys.kind(t) {
-            Kind::Associated(id, member, l) => {
-                let l = each(self, l);
-                let parts: Vec<Ty> = self.tys.list(l).to_vec();
-                let goal = TraitApplication {
-                    interface: id,
-                    receiver: parts[0],
-                    arguments: parts[1..].to_vec(),
-                };
-                let sigs = self.cx.sigs;
-                let name = sigs
-                    .traits
-                    .get(&id)
-                    .and_then(|tr| tr.associated.iter().find(|a| a.token == member))
-                    .map(|a| a.name.as_str());
-                let mut heads = sigs.impls.iter().enumerate().filter(|(i, imp)| {
-                    (imp.generics.is_empty() || self.f.owner == Some(ImplId(*i as u32)))
-                        && imp.application().as_ref() == Some(&goal)
-                });
-                let value = match (heads.next(), heads.next(), name) {
-                    (Some((_, imp)), None, Some(name)) => imp
-                        .associated
-                        .iter()
-                        .find(|a| a.name == name)
-                        .and_then(|a| a.value),
-                    _ => None,
-                };
-                match value {
-                    Some(v) => self.direct_projection(v, depth + 1),
-                    None => self.mk(Kind::Associated(id, member, l)),
-                }
-            }
-            Kind::Tuple(l) => {
-                let l = each(self, l);
-                self.mk(Kind::Tuple(l))
-            }
-            Kind::Adt(id, l) => {
-                let l = each(self, l);
-                self.mk(Kind::Adt(id, l))
-            }
-            Kind::Std(s, l) => {
-                let l = each(self, l);
-                self.mk(Kind::Std(s, l))
-            }
-            Kind::Array(e, n) => {
-                let e = self.direct_projection(e, depth + 1);
-                self.mk(Kind::Array(e, n))
-            }
-            Kind::Slice(e) => {
-                let e = self.direct_projection(e, depth + 1);
-                self.mk(Kind::Slice(e))
-            }
-            Kind::Arrow(a, b) => {
-                let a = self.direct_projection(a, depth + 1);
-                let b = self.direct_projection(b, depth + 1);
-                self.mk(Kind::Arrow(a, b))
-            }
-            _ => t,
         }
     }
 

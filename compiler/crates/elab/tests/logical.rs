@@ -244,7 +244,7 @@ fn logical_associated_outputs_follow_the_selected_witness() {
     );
     let (_, diagnostics) = elaborate(&wrong_output);
     assert!(
-        diagnostics.contains("P0200") && diagnostics.contains("signature does not match"),
+        diagnostics.contains("P0200") && diagnostics.contains("returns `Nat` here, and `bool`"),
         "{diagnostics}"
     );
 
@@ -3189,7 +3189,7 @@ fn a_pure_fungible_implementation_proves_snapshot_equality() {
     let wrong_mode = source.replace("a: &Self", "a: Self");
     let (_, diagnostics) = elaborate(&wrong_mode);
     assert!(
-        diagnostics.contains("borrowed Self signature"),
+        diagnostics.contains("takes `a` by value here, and by `&`"),
         "{diagnostics}"
     );
 
