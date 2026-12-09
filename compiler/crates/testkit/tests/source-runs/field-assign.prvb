@@ -1,0 +1,23 @@
+// Assignments to fields: nested, through `&mut`, and into a field
+// moved out, after which the struct is whole again.
+//~ exit 40
+struct S { v: u32 }
+struct P { a: u32, s: S }
+struct Q { p: P, c: u32 }
+
+fn bump(q: &mut Q) {
+    q.p.a = q.c;
+    q.c = 7u32;
+}
+
+fn take(p: P) -> u32 { p.s.v }
+
+fn main() -> u32 {
+    let mut p = P { a: 1u32, s: S { v: 2u32 } };
+    let old = p.s;
+    p.s = S { v: 40u32 };
+    let mut q = Q { p: p, c: 0u32 };
+    bump(&mut q);
+    let r = take(q.p);
+    if old.v == 2u32 { r } else { 0u32 }
+}
