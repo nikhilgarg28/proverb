@@ -1,5 +1,4 @@
-type std::alloc::AllocId	typed trees: a struct with logical, proof or permission fields
-type std::lifetime::Lifetime	typed trees: a struct with logical, proof or permission fields
+type std::lifetime::Lifetime	elaboration: a logical value of this type is not supported yet
 type std::lifetime::Ref	typed trees: a declaration with a logical or const parameter
 type std::lifetime::RefMut	typed trees: a declaration with a logical or const parameter
 type std::perm::Asset	typed trees: a declaration with bounds on its parameters
@@ -457,6 +456,7 @@ fn std::lifetime::end_live	typed trees: a type of the standard library's permiss
 fn std::lifetime::certify_death	typed trees: a type of the standard library's permissions
 fn std::lifetime::end_with_proof	typed trees: a type of the standard library's permissions
 fn std::logical::Model::model	typed trees: a type this stage does not check yet
+fn std::logical::to_nat	elaboration: a logic fn with `needs` or `gives` is not supported yet
 fn std::logical::bit_not	elaboration: a logic fn without a body is not supported yet
 fn std::logical::bit	elaboration: a logic fn without a body is not supported yet
 fn std::logical::count_finite	elaboration: a recursive call that is not structural is not supported yet
@@ -588,6 +588,9 @@ fn std::prim::impl#0::wrapping_shr	elaboration: a `gives` on a primitive operati
 fn std::prim::impl#0::checked_shr	typed trees: a value whose model is not computed yet
 fn std::prim::impl#0::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#0::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#0::leading_zeros	elaboration: a call of a logic fn with `needs` is not supported yet
+fn std::prim::impl#0::rotate_left	elaboration: a call of a logic fn with `needs` is not supported yet
+fn std::prim::impl#0::swap_bytes	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#0::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#0::from_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#0::to_le_bytes	typed trees: this logical expression (IndexExpr)
@@ -656,6 +659,9 @@ fn std::prim::impl#28::wrapping_shr	elaboration: a `gives` on a primitive operat
 fn std::prim::impl#28::checked_shr	typed trees: a value whose model is not computed yet
 fn std::prim::impl#28::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#28::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#28::leading_zeros	elaboration: a call of a logic fn with `needs` is not supported yet
+fn std::prim::impl#28::rotate_left	elaboration: a call of a logic fn with `needs` is not supported yet
+fn std::prim::impl#28::swap_bytes	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#28::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#28::from_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#28::to_le_bytes	typed trees: this logical expression (IndexExpr)
@@ -724,6 +730,9 @@ fn std::prim::impl#56::wrapping_shr	elaboration: a `gives` on a primitive operat
 fn std::prim::impl#56::checked_shr	typed trees: a value whose model is not computed yet
 fn std::prim::impl#56::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#56::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#56::leading_zeros	elaboration: a call of a logic fn with `needs` is not supported yet
+fn std::prim::impl#56::rotate_left	elaboration: a call of a logic fn with `needs` is not supported yet
+fn std::prim::impl#56::swap_bytes	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#56::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#56::from_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#56::to_le_bytes	typed trees: this logical expression (IndexExpr)
@@ -792,6 +801,9 @@ fn std::prim::impl#84::wrapping_shr	elaboration: a `gives` on a primitive operat
 fn std::prim::impl#84::checked_shr	typed trees: a value whose model is not computed yet
 fn std::prim::impl#84::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#84::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#84::leading_zeros	elaboration: a call of a logic fn with `needs` is not supported yet
+fn std::prim::impl#84::rotate_left	elaboration: a call of a logic fn with `needs` is not supported yet
+fn std::prim::impl#84::swap_bytes	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#84::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#84::from_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#84::to_le_bytes	typed trees: this logical expression (IndexExpr)
@@ -860,6 +872,9 @@ fn std::prim::impl#112::wrapping_shr	elaboration: a `gives` on a primitive opera
 fn std::prim::impl#112::checked_shr	typed trees: a value whose model is not computed yet
 fn std::prim::impl#112::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#112::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#112::leading_zeros	elaboration: a call of a logic fn with `needs` is not supported yet
+fn std::prim::impl#112::rotate_left	elaboration: a call of a logic fn with `needs` is not supported yet
+fn std::prim::impl#112::swap_bytes	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#112::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#112::from_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#112::to_le_bytes	typed trees: this logical expression (IndexExpr)
@@ -928,6 +943,9 @@ fn std::prim::impl#140::wrapping_shr	elaboration: a `gives` on a primitive opera
 fn std::prim::impl#140::checked_shr	typed trees: a value whose model is not computed yet
 fn std::prim::impl#140::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#140::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#140::leading_zeros	elaboration: a call of a logic fn with `needs` is not supported yet
+fn std::prim::impl#140::rotate_left	elaboration: a call of a logic fn with `needs` is not supported yet
+fn std::prim::impl#140::swap_bytes	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#140::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#140::from_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#140::to_le_bytes	typed trees: this logical expression (IndexExpr)
@@ -996,6 +1014,9 @@ fn std::prim::impl#168::wrapping_shr	elaboration: a `gives` on a primitive opera
 fn std::prim::impl#168::checked_shr	typed trees: a value whose model is not computed yet
 fn std::prim::impl#168::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#168::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#168::leading_zeros	elaboration: a call of a logic fn with `needs` is not supported yet
+fn std::prim::impl#168::rotate_left	elaboration: a call of a logic fn with `needs` is not supported yet
+fn std::prim::impl#168::swap_bytes	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#168::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#168::from_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#168::to_le_bytes	typed trees: this logical expression (IndexExpr)
@@ -1062,6 +1083,9 @@ fn std::prim::impl#195::wrapping_shr	elaboration: a `gives` on a primitive opera
 fn std::prim::impl#195::checked_shr	typed trees: a value whose model is not computed yet
 fn std::prim::impl#195::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#195::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#195::leading_zeros	elaboration: a call of a logic fn with `needs` is not supported yet
+fn std::prim::impl#195::rotate_left	elaboration: a call of a logic fn with `needs` is not supported yet
+fn std::prim::impl#195::swap_bytes	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#195::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#195::from_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#195::to_le_bytes	typed trees: this logical expression (IndexExpr)
@@ -1128,6 +1152,9 @@ fn std::prim::impl#222::wrapping_shr	elaboration: a `gives` on a primitive opera
 fn std::prim::impl#222::checked_shr	typed trees: a value whose model is not computed yet
 fn std::prim::impl#222::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#222::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#222::leading_zeros	elaboration: a call of a logic fn with `needs` is not supported yet
+fn std::prim::impl#222::rotate_left	elaboration: a call of a logic fn with `needs` is not supported yet
+fn std::prim::impl#222::swap_bytes	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#222::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#222::from_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#222::to_le_bytes	typed trees: this logical expression (IndexExpr)
@@ -1194,6 +1221,9 @@ fn std::prim::impl#249::wrapping_shr	elaboration: a `gives` on a primitive opera
 fn std::prim::impl#249::checked_shr	typed trees: a value whose model is not computed yet
 fn std::prim::impl#249::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#249::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#249::leading_zeros	elaboration: a call of a logic fn with `needs` is not supported yet
+fn std::prim::impl#249::rotate_left	elaboration: a call of a logic fn with `needs` is not supported yet
+fn std::prim::impl#249::swap_bytes	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#249::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#249::from_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#249::to_le_bytes	typed trees: this logical expression (IndexExpr)
@@ -1260,6 +1290,9 @@ fn std::prim::impl#276::wrapping_shr	elaboration: a `gives` on a primitive opera
 fn std::prim::impl#276::checked_shr	typed trees: a value whose model is not computed yet
 fn std::prim::impl#276::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#276::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#276::leading_zeros	elaboration: a call of a logic fn with `needs` is not supported yet
+fn std::prim::impl#276::rotate_left	elaboration: a call of a logic fn with `needs` is not supported yet
+fn std::prim::impl#276::swap_bytes	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#276::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#276::from_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#276::to_le_bytes	typed trees: this logical expression (IndexExpr)
@@ -1326,6 +1359,9 @@ fn std::prim::impl#303::wrapping_shr	elaboration: a `gives` on a primitive opera
 fn std::prim::impl#303::checked_shr	typed trees: a value whose model is not computed yet
 fn std::prim::impl#303::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#303::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#303::leading_zeros	elaboration: a call of a logic fn with `needs` is not supported yet
+fn std::prim::impl#303::rotate_left	elaboration: a call of a logic fn with `needs` is not supported yet
+fn std::prim::impl#303::swap_bytes	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#303::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#303::from_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#303::to_le_bytes	typed trees: this logical expression (IndexExpr)

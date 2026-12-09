@@ -1,4 +1,4 @@
-trees: 1522
+trees: 1525
 137: a type this stage does not check yet
 110: a value whose model is not computed yet
 72: this logical expression (IndexExpr)
@@ -11,7 +11,6 @@ trees: 1522
 3: an accessor
 3: this logical expression (ClosureExpr)
 2: a call of a runtime function in logical code
-2: a struct with logical, proof or permission fields
 2: a type parameter out of place
 2: this logical expression (SnapExpr)
 1: a declaration with bounds on its parameters
