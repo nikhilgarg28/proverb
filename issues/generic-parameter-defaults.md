@@ -28,7 +28,7 @@ questions 1 to 6 below.
 
 | # | Question | Options | Recommended |
 |---|---|---|---|
-| D1 | May an ordinary logical parameter declare a default (`fn read<T>(p: Ptr<T>, f: Frac = 1)`)? Blocks `litmus-packages/gen-default/ordinary-logical-parameter.open.json` | (a) Yes, trailing, for erased parameters only. (b) No; declare the parameter generic (`fn read<T, f: Frac = 1>`) | (b): the generic form already has the default, and default arguments are a larger question |
+| D1 | May an ordinary logical parameter declare a default (`fn read<T>(p: Ptr<T>, f: Frac = 1)`)? Blocks `litmus-packages/gen-default/ordinary-logical-parameter.open.json` | (a) Yes, trailing, for erased parameters only. (b) No; declare the parameter generic (`fn read<T, f: Frac = 1>`) | (b): the generic form already has the default, and default arguments are a larger question. **Decided (b)** |
 
 ## Questions it must answer
 
@@ -81,3 +81,8 @@ default at a call; explicit ones take it after inference and before
 literal fallback, and only type parameters outside entries are fixed by
 inference; defaults see the whole list and reject forward references.
 Traits, implementation members and associated types were stated.
+
+### 2026-12-09, D1 decided
+
+The owner chose (b): defaults only on generic parameters, never on a
+function's ordinary inputs. The D1 case is now a rejection.

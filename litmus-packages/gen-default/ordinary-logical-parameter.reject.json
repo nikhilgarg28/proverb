@@ -1,7 +1,7 @@
 {
-  "question": "May an ordinary logical parameter declare a default (D1)?",
+  "question": "Is a default on an ordinary logical parameter rejected (D1: defaults only on generic parameters)?",
   "spec": [
-    "gen.param.default.call"
+    "gen.param.default"
   ],
   "rfc": "0027",
   "entry": "app",
@@ -12,5 +12,8 @@
   "unparsed": {
     "app/src/lib.prvb": "RFC 0027 value defaults for const and logical parameters are not parsed yet; this is paper source."
   },
-  "issue": "generic-parameter-defaults"
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "default"
+  }
 }

@@ -17,6 +17,7 @@ constant (`types.param.logical`). A trait's parameter may default to
 `Self`. The parameters of an `impl` header, the member functions of a
 trait implementation, and the parameters of an associated type take no
 default; an implementation's member takes the defaults its trait declares.
+A function's ordinary parameters, logical or not, take no default.
 
 r[gen.param.default.order]
 Every parameter of the list is in scope in a default

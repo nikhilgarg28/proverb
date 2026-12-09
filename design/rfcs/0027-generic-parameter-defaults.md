@@ -203,7 +203,7 @@ default for such a parameter, `fn read<T>(p: Ptr<T>, f: Frac = 1)`.
 Recommended: **(b)**. The generic form already gives the default, the
 two ways would otherwise be two spellings of one thing, and default
 arguments are a larger question than this RFC. The case
-`litmus-packages/gen-default/ordinary-logical-parameter.open.json` waits
+`litmus-packages/gen-default/ordinary-logical-parameter.reject.json` waits
 on D1.
 
 ### Where it lands in the compiler
@@ -227,16 +227,15 @@ on D1.
 
 | Rule | Examples |
 |---|---|
-| `gen.param.default` | `litmus-packages/gen-default/type-default-filled.accept.json`, `litmus-packages/gen-default/const-default.accept.json`, `litmus-packages/gen-default/default-on-impl.reject.json`, `litmus-packages/gen-default/impl-member-default.reject.json` |
+| `gen.param.default` | `litmus-packages/gen-default/type-default-filled.accept.json`, `litmus-packages/gen-default/const-default.accept.json`, `litmus-packages/gen-default/default-on-impl.reject.json`, `litmus-packages/gen-default/impl-member-default.reject.json`, `litmus-packages/gen-default/ordinary-logical-parameter.reject.json` |
 | `gen.param.default.order` | `litmus-packages/gen-default/earlier-parameter.accept.json`, `litmus-packages/gen-default/later-parameter.reject.json`, `litmus-packages/gen-default/default-gap.reject.json`, `litmus-packages/gen-default/function-forward-default.reject.json` |
 | `gen.param.default.check` | `litmus-packages/gen-default/type-default-filled.accept.json`, `litmus-packages/gen-default/default-violates-bound.reject.json`, `litmus-packages/gen-default/default-abstract-parameter.reject.json`, `litmus-packages/gen-default/const-default-out-of-range.reject.json` |
 | `gen.param.default.type` | `litmus-packages/gen-default/type-default-filled.accept.json`, `litmus-packages/gen-default/bound-filled.accept.json`, `litmus-packages/gen-default/type-default-mismatch.reject.json`, `litmus-packages/gen-default/too-few-arguments.reject.json` |
-| `gen.param.default.call` | `litmus-packages/gen-default/call-takes-default.accept.json`, `litmus-packages/gen-default/determined-not-default.accept.json`, `litmus-packages/gen-default/inference-before-default.accept.json`, `litmus-packages/gen-default/logical-default-in-contract.accept.json`, `litmus-packages/gen-default/logical-default-fails-contract.reject.json`, `litmus-packages/gen-default/written-overrides.reject.json`, `litmus-packages/gen-default/expected-type-not-for-entry.reject.json`, `litmus-packages/gen-default/conflicting-defaults.reject.json`, `litmus-packages/gen-default/ordinary-logical-parameter.open.json` |
+| `gen.param.default.call` | `litmus-packages/gen-default/call-takes-default.accept.json`, `litmus-packages/gen-default/determined-not-default.accept.json`, `litmus-packages/gen-default/inference-before-default.accept.json`, `litmus-packages/gen-default/logical-default-in-contract.accept.json`, `litmus-packages/gen-default/logical-default-fails-contract.reject.json`, `litmus-packages/gen-default/written-overrides.reject.json`, `litmus-packages/gen-default/expected-type-not-for-entry.reject.json`, `litmus-packages/gen-default/conflicting-defaults.reject.json` |
 | `types.param.const` | `litmus-packages/gen-default/const-default.accept.json`, `litmus-packages/gen-default/const-default-out-of-range.reject.json` |
 | `gen.param.scope` | `litmus-packages/gen-default/earlier-parameter.accept.json`, `litmus-packages/gen-default/later-parameter.reject.json` |
 
-`gen.param.scope` and `types.param.const` are revised as chapter 29 gives. The open case waits on D1.
-
+`gen.param.scope` and `types.param.const` are revised as chapter 29 gives. 
 ## Interactions
 
 | Area | Effect |
@@ -293,8 +292,7 @@ only is simpler and matches Rust.
 
 ## Unresolved questions
 
-**D1.** Defaults for ordinary logical parameters: (a) allowed, trailing,
-erased only; (b) not allowed. Recommended (b). Blocks only the open case.
+None. D1 was decided (b) by the owner on 2026-12-09.
 
 Implementation, after acceptance, as one vertical slice: parser, then
 resolution, then type checking with the fill and fallback, then
