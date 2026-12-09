@@ -1,0 +1,21 @@
+// A permission entry of a trait member, `needs(&Self::Needs)`, at a call
+// on a concrete type is the implementation's value, here `()`.
+pub trait Step {
+    type Needs;
+    fn step(&mut self) -> u32 needs(&Self::Needs);
+}
+
+pub struct Counter {
+    n: u32,
+}
+
+impl Step for Counter {
+    type Needs = ();
+    fn step(&mut self) -> u32 needs(&()) { 0 }
+}
+
+pub fn twice(c: &mut Counter) -> u32 {
+    let a = c.step();
+    let b = Counter::step(&mut c);
+    a
+}
