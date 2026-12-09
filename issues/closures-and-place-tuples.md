@@ -1,7 +1,8 @@
 # Closures as generics, and tuples of places in the core
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner’s acceptance of RFC 0024 on 2026-12-09, recorded on PR #128
 - **Blocks:** RFC 0024; the core-conformance stage that completes the core (closures and tuples of places), and elaboration of closures
 - **Rules:** `core.check.place-tuple`, `core.decls.closure-trait`, `elab.closure.type`, `elab.closure.param`, `elab.closure.call`, `elab.closure`, `elab.closure.facts`, `elab.closure.value`, `elab.closure.captures`, `elab.closure.local`, `core.place-tuple.runtime`, `core.syntax.statements`, `core.check.closure`, `core.syntax.places`, `elab.table`
 
@@ -42,3 +43,8 @@ unmarked is moved, and `&g` or `&mut g` lends it. The owner also agreed to
 no built-in `Fn`/`FnMut`/`FnOnce` traits: the receiver of a one-method
 trait gives those behaviours. The RFC stays `proposed` until the owner
 records its acceptance.
+
+### 2026-12-09, accepted
+
+The owner accepted RFC 0024 (2026-12-09, 02:20 UTC), with no further
+decision on tuples of places.

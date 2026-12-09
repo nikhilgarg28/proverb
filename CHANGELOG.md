@@ -5,6 +5,19 @@ only the current rules; the history lives here.
 
 ## 2026-12-09
 
+### Closures as generics, and tuples of places in the core (RFC 0024)
+
+- The core has no closure value. A closure without `move` elaborates to a
+  type argument bounded by a trait generated for its closure type, a
+  struct with no fields and an implementation, with its captures lent as
+  a tuple of places by `&` and one by `&mut`. Its body knows the facts
+  about the places it reads, not those it changes.
+- `&(p, ..)` and `&mut (p, ..)` are checked by `core.check.place-tuple`; a
+  borrowed tuple is one pointer per component at run time.
+- A `move` closure passed where a closure type is expected is moved, and
+  `&g` or `&mut g` lends it. There are no built-in `Fn` traits.
+- The owner accepted the RFC on PR #128 (2026-12-09).
+
 ### Erased functions in place of permission steps (RFC 0023)
 
 - A function that takes, gives or borrows permissions and has no runtime

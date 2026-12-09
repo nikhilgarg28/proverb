@@ -1,9 +1,9 @@
 # 26. Proposed: closures as generics, and tuples of places in the core (RFC 0024)
 
-**Every rule in this chapter is proposed by
-[RFC 0024](../design/rfcs/0024-closures-and-place-tuples.md). None is
-accepted and none is implemented.** If the RFC is accepted, the `elab.closure`
-rules move to chapter 14, `core.check.place-tuple`,
+**Every rule in this chapter is from
+[RFC 0024](../design/rfcs/0024-closures-and-place-tuples.md), which the
+owner accepted on 2026-12-09. None is implemented yet.** The `elab.closure`
+rules are to move to chapter 14, `core.check.place-tuple`,
 `core.place-tuple.runtime` and `core.decls.closure-trait` move to chapter
 13, and the existing rules listed at the end of this chapter are revised or
 withdrawn as it says.
@@ -152,8 +152,9 @@ rejected where the body changes a capture.
 
 ## Existing rules this chapter would revise
 
-These revisions are not in force. The rules named keep their accepted text
-until the owner decides the RFC.
+The owner accepted RFC 0024 on 2026-12-09, so these revisions are in force.
+Where a rule named below still shows its earlier text in its own chapter,
+the revision here governs until that chapter is rewritten to match.
 
 | Rule | Revision |
 |---|---|

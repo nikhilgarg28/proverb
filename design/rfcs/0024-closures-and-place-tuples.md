@@ -1,6 +1,6 @@
 # RFC 0024: Closures as generics, and tuples of places in the core
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/closures-and-place-tuples.md
 - **Supersedes:** none
 
