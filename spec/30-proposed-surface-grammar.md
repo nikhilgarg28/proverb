@@ -123,7 +123,8 @@ the ones the specification defines; any other is an error, not ignored:
 | Attribute | Rule |
 |---|---|
 | `#[derive(..)]`, at most one list; a derive may take arguments | `gen.derive`, `gen.derive.args` |
-| `#[cfg(p)]`, `#[cfg(p => attributes)]` | `cfg.placement`, `cfg.helpers` |
+| `#[cfg(p)]` | `cfg.placement` |
+| `#[when(p, attributes)]` | `cfg.helpers` |
 | `#[test]`, `#[test(ignore)]`, `#[test(ignore = "..")]` | `test.declaration`, `test.selection` |
 | `#[path = ".."]` | `mod.path` |
 | `#[decreases(..)]` | `logic.fn.total` |
@@ -131,7 +132,7 @@ the ones the specification defines; any other is an error, not ignored:
 
 *(change)* `#[cfg_attr(p, a)]`, `#[ignore]` and `#[model(derive(..))]` are
 not attributes. Each is an error that names its new form:
-`#[cfg(p => a)]`, `#[test(ignore)]` and `#[derive(Model(derive(..)))]`.
+`#[when(p, a)]`, `#[test(ignore)]` and `#[derive(Model(derive(..)))]`.
 
 A future accepted RFC adds to this table; until then an attribute outside
 it is rejected where it is written.
@@ -421,13 +422,13 @@ operand of `&&` is checked knowing the left is true; the right operand of
 `text.search`: the example's quantifiers `forall j: Nat. ..` are written
 `forall |j: Nat| ..`, the only spelling of a quantifier.
 
-`cfg.helpers`: its attribute is written `#[cfg(predicate => attributes...)]`,
+`cfg.helpers`: its attribute is written `#[when(predicate, attributes...)]`,
 not `#[cfg_attr(predicate, attributes...)]`: "The attribute
-`#[cfg(predicate => attributes...)]` supplies its listed attributes in place
+`#[when(predicate, attributes...)]` supplies its listed attributes in place
 when the predicate is true and supplies none when it is false. Supplied
-attributes, including a nested `cfg(.. => ..)`, must use supported syntax
-and be valid for that position." The rest of the rule reads `cfg` with
-attributes where it read `cfg_attr`.
+attributes, including a nested `when`, must use supported syntax
+and be valid for that position." The rest of the rule reads `when` where
+it read `cfg_attr`.
 
 `test.selection`: "Mark ignored tests with `#[test(ignore)]` or
 `#[test(ignore = "reason")]`", in place of `#[ignore]` and
