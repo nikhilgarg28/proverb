@@ -113,7 +113,7 @@ structure Logic (Tm LT : Type) where
   /-- The type mentions `final x` for some `x`. -/
   mentionsFinal : LT → Bool
   /-- Two logical types are equal given the proofs in scope and the proofs
-  written (`core.check.call`, `core.check.step`). -/
+  written (`core.check.call`). -/
   conv : List (String × LT) → List Tm → LT → LT → Prop
   /-- Two runtime types are equal up to their indices, likewise
   (`core.check.pack`). -/
@@ -177,14 +177,6 @@ def elems : CTy Tm LT → Tm → Option (CTy Tm LT × Tm)
 
 end Logic
 
-/-- A permission step `g` (`core.syntax.steps`): its generic parameters, its
-arguments and what it gives. -/
-structure StepSig (LT : Type) where
-  typeParams : List TyParam := []
-  generic : List (String × LT) := []
-  args : List (NeedsParam LT)
-  gives : List (String × LT) := []
-
 /-- The declarations the rules consult (`core.syntax.decls`). For the body of
 a generic function, `D` is the program's declarations with the bounds of
 that function's type parameters: `implements`, `copy` and `plain` answer for
@@ -194,7 +186,6 @@ structure Decls (Tm LT : Type) where
   /-- The signature of a function, a primitive operation or a trait member;
   a member's has Self and the trait's arguments replaced. -/
   sig : Callee Tm LT → Option (FnSig Tm LT)
-  steps : Callee Tm LT → Option (StepSig LT)
   implements : CTy Tm LT → String → Prop
   copy : CTy Tm LT → Prop
   /-- `core.ctx.own.cell`: discarded with no action. -/
@@ -224,6 +215,12 @@ structure Decls (Tm LT : Type) where
   usize : Nat
   /-- A complete type for the C ABI (`core.check.foreign`). -/
   complete : CTy Tm LT → Prop
+  /-- A value of the type exists only in checking: a logical type, `()`,
+  or a struct whose fields all are (`fn.erase.body`). -/
+  erasable : CTy Tm LT → Prop
+  /-- A root permission type (`perm.root`): what an erased function takes
+  only by `&` (`fn.erase.signature`). -/
+  root : LT → Prop
 
 /-- The fields of a struct type, or the components of a tuple by position. -/
 def Decls.fieldsOf (D : Decls Tm LT) : CTy Tm LT → Option (List (String × CTy Tm LT))
@@ -562,7 +559,8 @@ inductive OperandOk : State Tm LT → Operand Tm LT → CTy Tm LT → Tm → Sta
       OperandOk S (.move p) T t S'
   | const {S c T} : ConstOk c T → OperandOk S (.const c) T (K.const c) S
   | fnAddr {S g types indices sig R σ} :
-      D.sig (.fn g) = some sig → sig.needs = [] → sig.gives = [] → sig.ret = .owned R →
+      D.sig (.fn g) = some sig → sig.erased = false → sig.needs = [] → sig.gives = [] →
+      sig.ret = .owned R →
       Instantiates K D S.logic sig.typeParams sig.generic ⟨.fn g, types, indices⟩ σ →
       OperandOk S (.fnAddr g types indices)
         (if sig.cAbi then

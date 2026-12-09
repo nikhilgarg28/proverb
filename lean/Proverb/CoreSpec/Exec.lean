@@ -48,6 +48,8 @@ structure Oracle (Tm LT : Type) where
   dependedOn : CTy Tm LT → String → Bool
   destructible : CTy Tm LT → Bool
   complete : CTy Tm LT → Bool
+  erasable : CTy Tm LT → Bool
+  root : LT → Bool
 
 /-- A rejection, with the rule that rejects. -/
 abbrev Chk := Except String
@@ -328,6 +330,7 @@ def operand (S : State Tm LT) : Operand Tm LT → Chk (CTy Tm LT × Tm × State 
     pure (T, K.const c, S)
   | .fnAddr g types idx => do
     let some sig := D.sig (.fn g) | throw s!"core.check.fn-address: no function {g}"
+    need (!sig.erased) "fn.erase.signature: an erased function has no address"
     need (sig.needs.isEmpty && sig.gives.isEmpty)
       "core.check.fn-address: the function has a needs or gives block"
     let .owned R := sig.ret | throw "core.check.fn-address: the function yields places"
@@ -404,62 +407,62 @@ def permHeld (S : State Tm LT) (k : String) (exclusiveOnly : Bool) : Bool :=
   S.holds.any fun h => h.perms.any fun e => e.1 == k && (!exclusiveOnly || e.2 == .mut)
 
 /-- `LArgsOk`. -/
-def largs (step : Bool) (S : State Tm LT) : List (LArg Tm LT) → List (NeedsParam LT) → Inst Tm LT →
+def largs (erased : Bool) (S : State Tm LT) : List (LArg Tm LT) → List (NeedsParam LT) → Inst Tm LT →
     M (State Tm LT × Inst Tm LT × List (RPlace Tm × Tm) × List (RPlace Tm × Mode) ×
       List (String × Mode))
   | [], [], σ => pure (S, σ, [], [], [])
   | .term t :: as, q :: qs, σ => do
     need (!q.perm) s!"core.check.call: {q.name} is a permission and a term is passed"
     need (O.hasType S.logic t (K.subst σ q.ty))
-      s!"core.check.{if step then "step" else "call"}: the term for {q.name} does not check"
-    largs step S as qs (σ.bind q.name t)
+      s!"core.check.call: the term for {q.name} does not check"
+    largs erased S as qs (σ.bind q.name t)
   | .perm k .val :: as, q :: qs, σ => do
     need (q.perm && q.mode == .val) s!"core.check.call: {q.name} is not a permission taken by value"
-    let some pv := S.perms.lookup k | throw s!"core.check.step: no permission {k} in L"
-    need pv.lent.isNone s!"core.check.step: the permission {k} is borrowed and is not passed by value"
-    need (O.conv S.logic [] pv.ty (K.subst σ q.ty)) s!"core.check.step: the permission {k} has another type"
+    let some pv := S.perms.lookup k | throw s!"core.check.call: no permission {k} in L"
+    need pv.lent.isNone s!"core.check.call: the permission {k} is borrowed and is not passed by value"
+    need (O.conv S.logic [] pv.ty (K.subst σ q.ty)) s!"core.check.call: the permission {k} has another type"
     need (!pinned S k) s!"core.check.enter.pinned: the pinned permission {k} is passed by value"
     need (!permHeld S k false) s!"core.check.hold: the permission {k} is held"
-    let (S2, σ2, ws, used, pu) ← largs step (S.removePerm k) as qs (σ.bind q.name pv.snap)
+    let (S2, σ2, ws, used, pu) ← largs erased (S.removePerm k) as qs (σ.bind q.name pv.snap)
     pure (S2, σ2, ws, used, (k, .val) :: pu)
   | .perm k .shr :: as, q :: qs, σ => do
     need (q.perm && q.mode == .shr) s!"core.check.call: {q.name} is not a permission taken by &"
-    let some pv := S.perms.lookup k | throw s!"core.check.step: no permission {k} in L"
-    need (O.conv S.logic [] pv.ty (K.subst σ q.ty)) s!"core.check.step: the permission {k} has another type"
-    need (!step || !pinned S k) s!"core.check.enter.pinned: the pinned permission {k} is an argument of a step"
+    let some pv := S.perms.lookup k | throw s!"core.check.call: no permission {k} in L"
+    need (O.conv S.logic [] pv.ty (K.subst σ q.ty)) s!"core.check.call: the permission {k} has another type"
+    need (!erased || !pinned S k) s!"core.check.enter.pinned: the pinned permission {k} is an argument of an erased call"
     need (!permHeld S k true) s!"core.check.hold: the permission {k} is held by &mut"
-    let (S2, σ2, ws, used, pu) ← largs step S as qs (σ.bind q.name pv.snap)
+    let (S2, σ2, ws, used, pu) ← largs erased S as qs (σ.bind q.name pv.snap)
     pure (S2, σ2, ws, used, (k, .shr) :: pu)
   | .perm k .mut :: as, q :: qs, σ => do
     need (q.perm && q.mode == .mut) s!"core.check.call: {q.name} is not a permission taken by &mut"
-    let some pv := S.perms.lookup k | throw s!"core.check.step: no permission {k} in L"
-    need (pv.lent != some false) s!"core.check.step: the permission {k} is borrowed by &"
-    need (O.conv S.logic [] pv.ty (K.subst σ q.ty)) s!"core.check.step: the permission {k} has another type"
-    need (!step || !pinned S k) s!"core.check.enter.pinned: the pinned permission {k} is an argument of a step"
+    let some pv := S.perms.lookup k | throw s!"core.check.call: no permission {k} in L"
+    need (pv.lent != some false) s!"core.check.call: the permission {k} is borrowed by &"
+    need (O.conv S.logic [] pv.ty (K.subst σ q.ty)) s!"core.check.call: the permission {k} has another type"
+    need (!erased || !pinned S k) s!"core.check.enter.pinned: the pinned permission {k} is an argument of an erased call"
     need (!permHeld S k false) s!"core.check.hold: the permission {k} is held"
     let v ← fresh S
     let after := (q.after.map (K.subst σ)).getD pv.ty
     let (S2, σ2, ws, used, pu) ←
-      largs step ((S.setPerm k { pv with ty := after, snap := K.var v }).addLogic
+      largs erased ((S.setPerm k { pv with ty := after, snap := K.var v }).addLogic
           [(v, K.permSnap after)]) as qs
         ((σ.bind q.name pv.snap).bind (finalName q.name) (K.var v))
     pure (S2, σ2, ws, used, (k, .mut) :: pu)
   | .place p ex :: as, q :: qs, σ => do
     need (q.perm && q.mode == modeOf ex) s!"core.check.call: {q.name} is not a permission taken by that mode"
     let (rp, T, c) ← place K D O S p
-    let .logical A := T | throw "core.check.step: the place does not hold a permission"
-    let .whole t := c | throw "core.check.step: the place holding the permission is not whole"
-    need (O.conv S.logic [] A (K.subst σ q.ty)) s!"core.check.step: the permission for {q.name} has another type"
+    let .logical A := T | throw "core.check.call: the place does not hold a permission"
+    let .whole t := c | throw "core.check.call: the place holding the permission is not whole"
+    need (O.conv S.logic [] A (K.subst σ q.ty)) s!"core.check.call: the permission for {q.name} has another type"
     if ex then
       need (canWrite K S rp) "core.check.hold: the place is held, or is not exclusive"
       let v ← fresh S
       let (S2, σ2, ws, used, pu) ←
-        largs step (S.addLogic [(v, K.permSnap A)]) as qs
+        largs erased (S.addLogic [(v, K.permSnap A)]) as qs
           ((σ.bind q.name t).bind (finalName q.name) (K.var v))
       pure (S2, σ2, (rp, K.var v) :: ws, (rp, .mut) :: used, pu)
     else
       need (canRead K S rp) "core.check.hold: the place is held by &mut"
-      let (S2, σ2, ws, used, pu) ← largs step S as qs (σ.bind q.name t)
+      let (S2, σ2, ws, used, pu) ← largs erased S as qs (σ.bind q.name t)
       pure (S2, σ2, ws, (rp, .shr) :: used, pu)
   | _, _, _ => throw "core.check.call: the logical arguments do not match the needs block"
 
@@ -491,9 +494,9 @@ def passes (S : State Tm LT) (f : Target Tm LT) (as : List (Arg Tm LT)) (ls : Li
   let some fs := D.sig f.callee | throw "core.check.call: no such function"
   let σ0 ← instantiate K O S.logic fs.typeParams fs.generic f
   let (S1, σ1, ws, used) ← args K D O S as fs.params σ0
-  let (S2, σ2, lws, lused, pu) ← largs K D O false S1 ls fs.needs σ1
+  let (S2, σ2, lws, lused, pu) ← largs K D O fs.erased S1 ls fs.needs σ1
   apartAll K O S.logic (used ++ lused) us
-  need (permsApart pu) "core.check.step: one permission is passed twice and not both by &"
+  need (permsApart pu) "core.check.call: one permission is passed twice and not both by &"
   pure (fs, σ2, S2, ws ++ lws, used ++ lused, pu)
 
 /-- `JumpArgsOk`. -/
@@ -506,9 +509,9 @@ def jumpArgs (S : State Tm LT) : Inst Tm LT → List (LArg Tm LT) → List (Stri
     jumpArgs S (σ.bind y t) as ps
   | σ, .perm k .val :: as, (y, A) :: ps => do
     need (K.isPerm A) s!"core.check.join: {y} is not a permission"
-    let some pv := S.perms.lookup k | throw s!"core.check.step: no permission {k} in L"
-    need pv.lent.isNone s!"core.check.step: the permission {k} is borrowed and is not passed by value"
-    need (O.conv S.logic [] pv.ty (K.subst σ A)) s!"core.check.step: the permission {k} has another type"
+    let some pv := S.perms.lookup k | throw s!"core.check.call: no permission {k} in L"
+    need pv.lent.isNone s!"core.check.call: the permission {k} is borrowed and is not passed by value"
+    need (O.conv S.logic [] pv.ty (K.subst σ A)) s!"core.check.call: the permission {k} has another type"
     need (!pinned S k) s!"core.check.enter.pinned: the pinned permission {k} is an argument of a jump or return"
     need (!permHeld S k false) s!"core.check.hold: the permission {k} is held"
     jumpArgs (S.removePerm k) (σ.bind y pv.snap) as ps
@@ -611,7 +614,7 @@ def rval (S : State Tm LT) : RVal Tm LT → M (CTy Tm LT × Tm × State Tm LT)
       let some h := S.holds.find? (·.name == x) | throw s!"core.check.enter.pinned: {x} is not a hold"
       need (h.entered && h.pinned == some pin && h.exitFn == some f)
         "core.check.enter.pinned: the permission is not the one pinned to this hold, or the function is not its exit"
-      need (S.perms.lookup pin).isSome s!"core.check.step: no permission {pin} in L"
+      need (S.perms.lookup pin).isSome s!"core.check.call: no permission {pin} in L"
       let r ← fresh S
       pure (R, K.var r,
         { S with
@@ -838,15 +841,6 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     need (!K.isPerm A) "core.syntax.terms: a term never has a permission type"
     need (O.hasType S.logic t A) s!"core.syntax.terms: the term bound to {x} does not check"
     checkStmt sig J (S.addLogic [(x, A)]) s
-  | .step xs g ls s => do
-    let some ss := D.steps g.callee | throw "core.check.step: no such permission step"
-    let σ0 ← instantiate K O S.logic ss.typeParams ss.generic g
-    let (S1, σ, ws, used, pu) ← largs K D O true S ls ss.args σ0
-    apartAll K O S.logic used []
-    need (permsApart pu) "core.check.step: one permission is passed twice and not both by &"
-    let S2 ← writesAll K D O S1 ws
-    let (S3, _) ← gives K S2 σ xs ss.gives
-    checkStmt sig J S3 s
   | .take k p s => do
     let (rp, T, c) ← place K D O S p
     let .logical A := T | throw "core.check.take: the place does not hold a permission"
@@ -1102,8 +1096,61 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
           else h' } s
 termination_by s => sizeOf s
 
+/-- `ErasedSig`. -/
+def erasedSig (fs : FnSig Tm LT) : Chk Unit := do
+  for q in fs.params do
+    need (O.erasable q.2.2) s!"fn.erase.signature: the parameter {q.1} has a runtime type"
+  let .owned R := fs.ret | throw "fn.erase.signature: an erased function yields no places"
+  need (O.erasable R) "fn.erase.signature: the result has a runtime type"
+  for q in fs.needs do
+    need (!(q.perm && O.root q.ty) || q.mode == .shr)
+      s!"fn.erase.signature: the root {q.name} is taken by value or by &mut"
+  for g in fs.gives do
+    need (!O.root g.2) s!"fn.erase.signature: the root {g.1} is given"
+  need (!fs.cAbi && !fs.scopeEnter && !fs.scopeExit && !fs.dropDef)
+    "fn.erase.signature: an erased function has no C ABI and implements no scope or drop"
+
+def noStatic (b : Bool) : Chk Unit :=
+  need b "fn.erase.body: a static or a function address in an erased body"
+
+/-- `ErasedRVal`. -/
+def erasedRVal : RVal Tm LT → Chk Unit
+  | .use o => noStatic o.noStatic
+  | .call f as ls _ _ => do
+    let some fs := D.sig f.callee | throw "core.check.call: no such function"
+    need fs.erased "fn.erase.body: a call of a function that is not erased"
+    noStatic (as.all (·.noStatic) && ls.all (·.noStatic))
+  | .callPtr .. => throw "fn.erase.body: a call through a pointer"
+  | .struct _ fs _ => noStatic (fs.all (·.2.noStatic))
+  | .variant _ _ os _ | .tuple os | .array _ os => noStatic (os.all (·.noStatic))
+  | .repeated o _ => noStatic o.noStatic
+  | .len p => noStatic p.noStatic
+
+/-- `ErasedBody`. -/
+partial def erasedBody : Stmt Tm LT → Chk Unit
+  | .var x T s => do
+    need (O.erasable T) s!"fn.erase.body: the local {x} has a runtime type"
+    erasedBody s
+  | .assign p r s => do noStatic p.noStatic; erasedRVal D r; erasedBody s
+  | .letE _ _ _ s | .endE _ s | .release _ _ s => erasedBody s
+  | .take _ p s | .put p _ s | .unpack p s | .destruct p s | .pack p _ s | .select p _ _ s
+  | .hold _ _ p _ s => do noStatic p.noStatic; erasedBody s
+  | .case o _ arms => do noStatic o.noStatic; for a in arms do erasedBody a.2.2
+  | .casePlace _ p _ arms => do noStatic p.noStatic; for a in arms do erasedBody a.2
+  | .join _ _ _ b s => do erasedBody b; erasedBody s
+  | .jump _ as => noStatic (as.all (·.noStatic))
+  | .ret o gs => noStatic (o.noStatic && gs.all (·.noStatic))
+  | .loop .. | .continue .. | .break .. => throw "fn.erase.body: a loop in an erased body"
+  | .abort => throw "fn.erase.body: abort in an erased body"
+  | .retPlaces .. => throw "fn.erase.signature: an erased function yields no places"
+  | .holdCall .. => throw "fn.erase.body: an accessor call in an erased body"
+  | .enter .. => throw "fn.erase.body: enter in an erased body"
+
 /-- `FnChecks`. -/
-def checkFn (sig : FnSig Tm LT) (body : Stmt Tm LT) : Chk Unit :=
+def checkFn (sig : FnSig Tm LT) (body : Stmt Tm LT) : Chk Unit := do
+  if sig.erased then
+    erasedSig O sig
+    erasedBody D O body
   (checkStmt K D O sig []
     { locals := sig.params.map fun q =>
         (q.1, { ty := q.2.2

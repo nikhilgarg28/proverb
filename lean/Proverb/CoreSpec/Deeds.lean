@@ -2,12 +2,13 @@ import Proverb.CoreSpec.Kernel
 import Proverb.LogicalWitness
 
 /-!
-# The deed rules as permission steps
+# The deed rules as erased functions
 
 `perm.rules` and `perm.rules.validate-two.borrowed` give six trusted steps
 over the one primitive permission type `Deed<C>(asset, stake)`. Here each
-is a step signature of `core.syntax.steps`, checked by `core.check.step`
-like any other step: the core has no deed form of its own.
+is the signature of a trusted erased function (RFC 0023), called by the
+core's one call form, `core.check.call`: the core has no deed form of its
+own.
 
 A charter is its carrier with a witness of `Charter`: `join`, `valid`,
 `empty` and the five laws, as `LogicalWitness.charterInterface` lays them
@@ -15,7 +16,7 @@ out. The deed type is indexed by the carrier, the witness, the asset and
 the stake, so deeds of two witnesses for one carrier are never confused.
 `Asset` is an opaque family, one type per carrier (`perm.asset`).
 
-`std/perm/perm.prvb` declares the same six as trusted `logic fn`s of
+`std/perm/perm.prvb` declares the same six as trusted erased `fn`s of
 `Deed<C>(prior, old)`; these are their signatures after elaboration, with
 the implementation of `Charter` for `C` passed as the witness.
 -/
@@ -81,58 +82,65 @@ private def shared (name : String) (ty : KTy) : NeedsParam KTy :=
   { name, mode := .shr, ty, perm := true }
 
 /-- `create<C; v>(h: @valid(v)) -> (asset: Asset<C>, k: Deed<C>(asset, v))` -/
-def create : StepSig KTy :=
+def create : FnSig KTm KTy :=
   { generic := generic [("v", C)]
-    args := [{ name := "h", ty := .ty (valid C w (v "v")) }]
+    erased := true
+    needs := [{ name := "h", ty := .ty (valid C w (v "v")) }]
     gives := [("asset", .ty (asset C)), ("k", deed C w (v "asset") (v "v"))] }
 
 /-- `split<C; x, a, b>(k: Deed<C>(x, join(a, b))) -> (Deed<C>(x, a), Deed<C>(x, b))` -/
-def split : StepSig KTy :=
+def split : FnSig KTm KTy :=
   { generic := generic [("x", asset C), ("a", C), ("b", C)]
-    args := [owned "k" (deed C w (v "x") (join C w (v "a") (v "b")))]
+    erased := true
+    needs := [owned "k" (deed C w (v "x") (join C w (v "a") (v "b")))]
     gives := [("first", deed C w (v "x") (v "a")), ("second", deed C w (v "x") (v "b"))] }
 
 /-- `join<C; x, a, b>(Deed<C>(x, a), Deed<C>(x, b)) -> Deed<C>(x, join(a, b))` -/
-def joinRule : StepSig KTy :=
+def joinRule : FnSig KTm KTy :=
   { generic := generic [("x", asset C), ("a", C), ("b", C)]
-    args := [owned "first" (deed C w (v "x") (v "a")), owned "second" (deed C w (v "x") (v "b"))]
+    erased := true
+    needs := [owned "first" (deed C w (v "x") (v "a")), owned "second" (deed C w (v "x") (v "b"))]
     gives := [("k", deed C w (v "x") (join C w (v "a") (v "b")))] }
 
 /-- `validate<C; x, a>(&Deed<C>(x, a)) -> @valid(a)` -/
-def validate : StepSig KTy :=
+def validate : FnSig KTm KTy :=
   { generic := generic [("x", asset C), ("a", C)]
-    args := [shared "k" (deed C w (v "x") (v "a"))]
+    erased := true
+    needs := [shared "k" (deed C w (v "x") (v "a"))]
     gives := [("h", .ty (valid C w (v "a")))] }
 
 /-- `update<C; x, a, b>(Deed<C>(x, a), frame) -> Deed<C>(x, b)`, where
 `frame : forall f, valid(join(a, f)) ==> valid(join(b, f))`. -/
-def update : StepSig KTy :=
+def update : FnSig KTm KTy :=
   let framed (s : KTm) : KTm := valid C w (join C w s (.bound 0))
   { generic := generic [("x", asset C), ("a", C), ("b", C)]
-    args := [owned "k" (deed C w (v "x") (v "a")),
+    erased := true
+    needs := [owned "k" (deed C w (v "x") (v "a")),
       { name := "frame", ty := .ty (.pi C (.pi (framed (v "a")) (valid C w (join C w (v "b") (.bound 1))))) }]
     gives := [("k2", deed C w (v "x") (v "b"))] }
 
 /-- `validate_two<C; x, a, b>(&Deed<C>(x, a), &Deed<C>(x, b), ne: @(a !== b)) -> @valid(join(a, b))` -/
-def validateTwo : StepSig KTy :=
+def validateTwo : FnSig KTm KTy :=
   { generic := generic [("x", asset C), ("a", C), ("b", C)]
-    args := [shared "first" (deed C w (v "x") (v "a")), shared "second" (deed C w (v "x") (v "b")),
+    erased := true
+    needs := [shared "first" (deed C w (v "x") (v "a")), shared "second" (deed C w (v "x") (v "b")),
       { name := "ne", ty := .ty (.pi (eq C (v "a") (v "b")) (c "False")) }]
     gives := [("h", .ty (valid C w (join C w (v "a") (v "b"))))] }
 
-/-- `cast` on a deed (`core.syntax.steps`, `perm.index-eq`): a deed at
+/-- `cast` on a deed (`fn.erase.generated`, `perm.index-eq`): a deed at
 indices proved equal to its own.
 `cast<C; x, a, y, b>(k: Deed<C>(x, a), @(x === y), @(a === b)) -> Deed<C>(y, b)` -/
-def cast : StepSig KTy :=
+def cast : FnSig KTm KTy :=
   { generic := generic [("x", asset C), ("a", C), ("y", asset C), ("b", C)]
-    args := [owned "k" (deed C w (v "x") (v "a")),
+    erased := true
+    needs := [owned "k" (deed C w (v "x") (v "a")),
       { name := "asset", ty := .ty (eq (asset C) (v "x") (v "y")) },
       { name := "stake", ty := .ty (eq C (v "a") (v "b")) }]
     gives := [("k2", deed C w (v "y") (v "b"))] }
 
 /-- The whole trusted interface to deeds (`perm.rules`), under the names
 `std` gives them. -/
-def rules : List (String × StepSig KTy) :=
+def rules : List (String × FnSig KTm KTy) :=
   [("Deed::create", create), ("Deed::split", split), ("Deed::join", joinRule),
    ("Deed::validate", validate), ("Deed::update", update), ("Deed::validate_two", validateTwo)]
 
@@ -144,6 +152,6 @@ def withDeeds (P : Program) : Program :=
     definitions := assetDefinition :: charterDefinitions P.env ++ P.definitions
     traits := { name := "Charter", interface := c "Charter" } :: P.traits
     perms := ("Deed", false) :: P.perms
-    steps := rules ++ [("Deed::cast", cast)] ++ P.steps }
+    trusted := rules ++ [("Deed::cast", cast)] ++ P.trusted }
 
 end Proverb.CoreSpec.Kernel.Deeds
