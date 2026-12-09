@@ -56,7 +56,7 @@ def prelude : List (String × String) :=
 /-- The error codes this reference reports. The comparison leaves out the
 others. -/
 def codes : List String :=
-  ["P0100", "P0101", "P0102", "P0103", "P0104", "P0105", "P0106", "P0107", "P0108", "P0109", "P0110", "P0111", "P0112", "P0114", "P0115", "P0116", "P0119"]
+  ["P0100", "P0101", "P0102", "P0103", "P0104", "P0105", "P0106", "P0107", "P0108", "P0109", "P0110", "P0111", "P0112", "P0114", "P0115", "P0116", "P0119", "P0120"]
 
 def itemKinds : List String :=
   ["FnItem", "StructItem", "EnumItem", "UnionItem", "TraitItem", "TypeItem",
@@ -479,6 +479,10 @@ structure St where
   /-- the names not found, each with its first use -/
   missing : Array (String × Nat) := #[]
   unsupported : Array String := #[]
+  /-- the names one condition binds so far, `if h:` and `(h: c)` alike,
+  from where the condition began (`logic.facts.flow.named`) -/
+  condNames : Array String := #[]
+  condStart : Option Nat := none
 
 abbrev M := ReaderT Ctx (StateM St)
 
@@ -547,6 +551,45 @@ def declare (name : String) (d : Def) : M Unit :=
   modify fun s => match s.scopes with
     | sc :: rest => { s with scopes := sc.push (name, d) :: rest }
     | [] => { s with scopes := [#[(name, d)]] }
+
+/-- A name's scope ends before the scope it was declared in does: the name
+of an operand, at the end of its chain (`logic.facts.flow.named`). -/
+def forget (d : Def) : M Unit :=
+  modify fun s => { s with scopes := s.scopes.map (·.filter (·.2 != d)) }
+
+/-- Begin the names of one condition; what `endCondition` takes back. -/
+def beginCondition : M (Option Nat) := do
+  let s ← get
+  set { s with condStart := some s.condNames.size }
+  return s.condStart
+
+def endCondition (outer : Option Nat) : M Unit :=
+  modify fun s =>
+    let names := match s.condStart with
+      | some start => s.condNames.extract 0 start
+      | none => s.condNames
+    { s with condNames := names, condStart := outer }
+
+/-- A name one condition binds: once only (`logic.facts.flow.named`). -/
+def conditionName (tok : Nat) : M Unit := do
+  let f := (← read).f
+  let s ← get
+  let start := s.condStart.getD s.condNames.size
+  if (s.condNames.extract start s.condNames.size).contains (f.text tok) then report "P0101" tok
+  modify fun st => { st with condNames := st.condNames.push (f.text tok) }
+
+/-- The operator of a chain whose operands may be named: `&&`, `||` or
+`==>` (`logic.facts.flow`). -/
+def chainOp (f : SFile) (n : Nat) : Option String :=
+  let op := ((f.children n).filter (f.isToken ·)).foldl (fun acc t => acc ++ f.text t) ""
+  if ["&&", "||", "==>"].contains op then some op else none
+
+/-- The operands of a chain of one operator, read without regard to
+associativity; a parenthesized operand is a chain of its own. -/
+partial def chainOperands (f : SFile) (n : Nat) (op : String) : Array Nat :=
+  (f.nodes n).foldl (fun acc c =>
+    if f.kind c == "BinExpr" && chainOp f c == some op then acc ++ chainOperands f c op
+    else acc.push c) #[]
 
 /-- Declare the names of one list: the parameters of a function, the
 generic parameters of a declaration, the names of one pattern. A name may
@@ -1187,6 +1230,33 @@ partial def hasLetLink (f : SFile) (c : Nat) : Bool :=
   | "BinExpr" => (f.nodes c).any (hasLetLink f)
   | _ => false
 
+/-- `(h: c) && d`: `h` is in scope in the later operands of its chain
+only (`logic.facts.flow.named`). -/
+partial def chain (n : Nat) (op : String) : M Unit := do
+  let f := (← read).f
+  let operands := chainOperands f n op
+  let outer := (← get).condStart
+  let opened := outer.isNone
+  if opened then discard beginCondition
+  let mut named := #[]
+  for i in [0:operands.size] do
+    let o := operands[i]!
+    if f.kind o != "NamedCond" then
+      visit o
+    else
+      for c in f.nodes o do visit c
+      match f.child o "Ident" with
+      | some h =>
+        if i + 1 < operands.size then
+          conditionName h
+          declare (f.text h) (.loc h "held")
+          named := named.push h
+        else report "P0120" o
+      | none => report "P0120" o
+  if opened then endCondition outer
+  -- the names end with the chain; a `let` link's names do not
+  for h in named do forget (.loc h "held")
+
 /-- `if c { a } else { b }` and `while c { a }`: the `let` links of `c`
 bind in the links after them and in `a`, not in `b` (`ops.match.if-let`);
 `if h: c` binds `h` in `a` and `b`, not in `c` (`ops.match.named`). -/
@@ -1199,7 +1269,10 @@ partial def conditional (n : Nat) : M Unit := do
   if let some g := f.child n "Gives" then visit g
   let name := f.child n "Ident"
   push
+  let outer ← beginCondition
+  if let some h := name then conditionName h
   visit cond
+  endCondition outer
   if let some h := name then declare (f.text h) (.loc h "held")
   visit first
   pop
@@ -1298,6 +1371,14 @@ partial def visit (n : Nat) : M Unit := do
     pop
   | "LetStmt" => letStmt n
   | "IfExpr" | "WhileExpr" => conditional n
+  | "BinExpr" =>
+    match chainOp f n with
+    | some op => chain n op
+    | none => for c in f.nodes n do visit c
+  | "NamedCond" =>
+    -- a name anywhere but on a non-last operand of a chain
+    report "P0120" n
+    for c in f.nodes n do visit c
   | "LetExpr" =>
     -- a `let` link: its value sees what the links before it bind; its
     -- pattern binds for those after it
@@ -1349,6 +1430,8 @@ partial def visit (n : Nat) : M Unit := do
     -- `h: p if g =>`: `h` proves the guard too, so it is in scope in the
     -- body only (`ops.match.named`)
     push
+    let outer ← beginCondition
+    if let some h := f.child n "Ident" then conditionName h
     let parts := f.nodes n
     if let some p := parts[0]? then
       if isPattern (f.kind p) then declareAll (← pattern p "let")
@@ -1356,8 +1439,10 @@ partial def visit (n : Nat) : M Unit := do
     let rest := parts.extract 1 parts.size
     for i in [0:rest.size] do
       if i + 1 == rest.size then
+        endCondition outer
         if let some h := f.child n "Ident" then declare (f.text h) (.loc h "held")
       visit rest[i]!
+    if rest.isEmpty then endCondition outer
     pop
   | "MatchesExpr" =>
     -- `matches!(e, p if g)`: `p`'s names are in scope in the guard only
