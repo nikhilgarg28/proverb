@@ -1,7 +1,7 @@
 //! Type checking against packages written for it, against the litmus
 //! programs, and against damaged programs.
 
-use proverb_resolve::{PackageSource, resolve};
+use proverb_resolve::{PackageSource, parse_all, resolve, resolve_parsed, with_std};
 use proverb_types::{check, check_with_locals, codes};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -84,30 +84,104 @@ fn packages_check_as_recorded() {
     }
 }
 
-/// What is found does not depend on how many threads look.
+/// Resolution and type checking at `threads` threads, written out in full:
+/// every error, every use, every signature, and every type found in every
+/// body. Two runs agree exactly when the texts are byte-identical.
+fn everything_at(sources: &[PackageSource], threads: usize) -> Vec<u8> {
+    let sources = with_std(sources.to_vec());
+    let parsed = parse_all(&sources, threads);
+    let resolved = resolve_parsed(sources, parsed, threads);
+    let checked = check_with_locals(&resolved, threads);
+    let mut out = String::new();
+    out += &resolved.render();
+    for (i, names) in resolved.files.iter().enumerate() {
+        out += &format!("file {i}: {:?}\n", names.uses);
+    }
+    out += &checked.render(&resolved);
+    out += &checked.dump(&resolved);
+    for (i, body) in checked.bodies.iter().enumerate() {
+        let Some(body) = body else { continue };
+        let mut exprs: Vec<_> = body.exprs.iter().collect();
+        exprs.sort();
+        let mut locals: Vec<_> = body
+            .locals
+            .iter()
+            .map(|(k, v)| (k, format!("{v:?}")))
+            .collect();
+        locals.sort();
+        let mut calls: Vec<_> = body
+            .calls
+            .iter()
+            .map(|(k, v)| (k, format!("{v:?}")))
+            .collect();
+        calls.sort();
+        let mut inputs: Vec<_> = body.call_input_indices.iter().collect();
+        inputs.sort();
+        let mut lends: Vec<_> = body
+            .lends
+            .iter()
+            .map(|(k, v)| (k, format!("{v:?}")))
+            .collect();
+        lends.sort();
+        out += &format!(
+            "body {i}: {exprs:?} {locals:?} {calls:?} {:?} {inputs:?} {lends:?}\n",
+            body.implementations
+        );
+    }
+    let mut bytes = out.into_bytes();
+    bytes.extend(postcard::to_allocvec(&checked.sigs).unwrap());
+    for body in checked.bodies.iter().flatten() {
+        bytes.extend(postcard::to_allocvec(&body.local).unwrap());
+    }
+    bytes
+}
+
+/// What is found does not depend on how many threads look: resolution and
+/// type checking give byte-identical output at one thread and at many, for
+/// every test package and every litmus program.
 #[test]
 fn threads_do_not_change_what_is_found() {
-    for case in sorted(&here().join("tests/ui")) {
-        let sources: Vec<PackageSource> = sorted(&case)
-            .into_iter()
-            .filter(|p| p.is_dir())
-            .map(|dir| PackageSource::read(&dir).unwrap())
-            .collect();
-        let resolved = resolve(sources);
-        let one = check_with_locals(&resolved, 1);
-        let many = check_with_locals(&resolved, 8);
-        assert_eq!(
-            one.render(&resolved),
-            many.render(&resolved),
-            "{}",
-            case.display()
-        );
-        assert_eq!(
-            one.dump(&resolved),
-            many.dump(&resolved),
-            "{}",
-            case.display()
-        );
+    let mut cases: Vec<(String, Vec<PackageSource>)> = sorted(&here().join("tests/ui"))
+        .into_iter()
+        .map(|case| {
+            let sources = sorted(&case)
+                .into_iter()
+                .filter(|p| p.is_dir())
+                .map(|dir| PackageSource::read(&dir).unwrap())
+                .collect();
+            (case.display().to_string(), sources)
+        })
+        .collect();
+    for path in litmus() {
+        let text = fs::read_to_string(&path).unwrap();
+        cases.push((
+            path.display().to_string(),
+            PackageSource::from_example(&text),
+        ));
+    }
+    for (name, sources) in cases {
+        let one = everything_at(&sources, 1);
+        for threads in [2, 8] {
+            let other = everything_at(&sources, threads);
+            if let Some(at) = one.iter().zip(&other).position(|(a, b)| a != b) {
+                let around = |bytes: &[u8]| {
+                    String::from_utf8_lossy(
+                        &bytes[at.saturating_sub(200)..(at + 100).min(bytes.len())],
+                    )
+                    .into_owned()
+                };
+                panic!(
+                    "{name}: output at 1 thread and at {threads} threads differs at byte {at}:\n{}\n----\n{}",
+                    around(&one),
+                    around(&other)
+                );
+            }
+            assert_eq!(
+                one.len(),
+                other.len(),
+                "{name}: output at 1 and {threads} threads differs in length"
+            );
+        }
     }
 }
 
