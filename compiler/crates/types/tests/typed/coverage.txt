@@ -1,19 +1,19 @@
-trees: 265
+trees: 269
 28: a declaration with a logical or const parameter
 26: a type this stage does not check yet
 12: a call this stage did not resolve to a function
+11: an operator on a type that is not primitive
 9: a value whose model is not computed yet
-7: an operator on a type that is not primitive
-6: a struct with logical, proof or permission fields
-5: a proposition named by its declaration
 4: this expression (RefExpr)
 3: a field of a value that is not a place
 3: an accessor
 3: this expression (UsingExpr)
 2: a call whose implementations this stage did not find
+2: a permission field
 2: this name as a value
 1: `#` after something that is not a call
 1: a `match` with nothing to match
+1: a call of a runtime function in logical code
 1: a declaration with bounds on its parameters
 1: a permission this stage did not type
 1: an assignment to something that is not a local or field

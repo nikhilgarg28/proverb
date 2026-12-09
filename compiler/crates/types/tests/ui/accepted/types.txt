@@ -113,12 +113,12 @@ std/lifetime/lifetime.prvb:
   578:40 live: Deed<State>
   581:9 ended: Deed<State>
 std/logical/mod.prvb:
-  32:27 a: Int
-  32:35 w: Nat
-  116:36 a: A
-  118:42 a: Nat
-  119:42 a: Int
-  120:42 a: Nat
+  38:27 a: Int
+  38:35 w: Nat
+  122:36 a: A
+  124:42 a: Nat
+  125:42 a: Int
+  126:42 a: Nat
 std/ops/ops.prvb:
   7:20 p: @(..)
   37:39 b: @(..)

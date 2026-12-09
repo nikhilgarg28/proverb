@@ -1,4 +1,4 @@
-trees: 442
+trees: 450
 93: a value whose model is not computed yet
 72: this logical expression (IndexExpr)
 25: a declaration with a logical or const parameter
@@ -7,14 +7,11 @@ trees: 442
 4: a type of the standard library's permissions
 4: a type this stage does not check yet
 3: an accessor
-3: an associated type with bounds or indices
 3: this logical expression (ClosureExpr)
 2: a call of a runtime function in logical code
-2: a proposition named by its declaration
 2: a type parameter out of place
-2: an associated type with indices
 2: this logical expression (SnapExpr)
 1: a declaration with bounds on its parameters
 1: a logical function type
-1: a struct with logical, proof or permission fields
+1: a proposition named by its declaration
 1: this statement

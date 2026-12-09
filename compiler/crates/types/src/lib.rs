@@ -29,8 +29,9 @@ pub use queries::{
 };
 pub use ty::{IntTy, Kind, List, Std, Ty, View};
 
+use crate::ty::FastMap;
 use items::Reader;
-use proverb_resolve::{FileId, Resolved, in_parallel};
+use proverb_resolve::{FileId, ItemId, Resolved, in_parallel};
 use proverb_syntax::{Diagnostic, Source, Span};
 
 /// What type checking found in one file.
@@ -55,6 +56,13 @@ pub struct Checked {
     /// as runtime code, the types found in its signature's logical code,
     /// if they were kept and it has any
     pub logical: Vec<Option<Body>>,
+    /// one per implementation of `sigs`, one per associated type of it:
+    /// the types found in the logical code of its value, if they were kept
+    /// and it has any (`type Bound<p: Prop> = @p;`)
+    pub associated: Vec<Vec<Option<Body>>>,
+    /// for each struct whose field types hold logical code, the types found
+    /// in it (`small: @(n < 100)`), if they were kept
+    pub structs: FastMap<ItemId, Body>,
     /// Present for bodies checked with source artifact reuse.
     pub revisions: Vec<Option<replay::Revision>>,
 }
@@ -181,6 +189,16 @@ fn run(
         }
         (body, counted.then_some((key, Some(false))))
     });
+    let associated_results = in_parallel(sigs.impls.len(), threads, |i| {
+        (0..sigs.impls[i].associated.len())
+            .map(|k| check::check_associated(&cx, ImplId(i as u32), k))
+            .collect::<Vec<_>>()
+    });
+    let mut struct_items: Vec<ItemId> = sigs.adts.keys().copied().collect();
+    struct_items.sort_by_key(|id| id.0);
+    let struct_results = in_parallel(struct_items.len(), threads, |i| {
+        check::check_struct(&cx, struct_items[i])
+    });
     let mut files: Vec<FileTypes> = resolved
         .world
         .files
@@ -222,6 +240,26 @@ fn run(
         bodies.push(r.body);
         logical.push(r.logical);
     }
+    let mut associated = Vec::with_capacity(associated_results.len());
+    for results in associated_results {
+        let mut bodies = Vec::with_capacity(results.len());
+        for r in results {
+            for (file, d) in r.diags {
+                files[file.0 as usize].diags.push(d);
+            }
+            bodies.push(r.logical);
+        }
+        associated.push(bodies);
+    }
+    let mut structs = FastMap::default();
+    for (item, r) in struct_items.iter().zip(struct_results) {
+        for (file, d) in r.diags {
+            files[file.0 as usize].diags.push(d);
+        }
+        if let Some(body) = r.logical {
+            structs.insert(*item, body);
+        }
+    }
     for f in &mut files {
         f.diags.sort_by_key(|d| d.primary.span.start);
         // a declaration's error is found at each use that expands it
@@ -234,6 +272,8 @@ fn run(
             sigs,
             bodies,
             logical,
+            associated,
+            structs,
             revisions,
         },
         SourceReuse {
