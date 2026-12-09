@@ -196,8 +196,8 @@ inductive Stmt (Tm LT : Type) where
       (binds : List String) (apart : List Tm) (rest : Stmt Tm LT)
   /-- `release x -> (z..); s` -/
   | release (x : String) (binds : List String) (rest : Stmt Tm LT)
-  /-- `enter v := f(&x) -> (key, deed); s` -/
-  | enter (v : String) (f : Target Tm LT) (x : String) (key deed : String) (rest : Stmt Tm LT)
+  /-- `enter v := f(&x) -> (key, pin); s` -/
+  | enter (v : String) (f : Target Tm LT) (x : String) (key pin : String) (rest : Stmt Tm LT)
 
 /-- A parameter of a `needs` block or an argument of a permission step: a
 pure logical parameter, or a permission with its mode

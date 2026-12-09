@@ -82,8 +82,8 @@ must equal the declared one given the proofs in scope. A variable passed by
 value leaves `L`. One passed by `&` is unchanged. One passed by `&mut` gets a
 fresh snapshot, bound to `final x`, and the type the step gives back. A
 permission in a whole place is borrowed where it is. `step` is true for a
-step, which never takes a pinned deed in any mode; a call may borrow one
-(`core.check.enter.deed`). No argument is used against a hold in force. -/
+step, which never takes a pinned permission in any mode; a call may borrow one
+(`core.check.enter.pinned`). No argument is used against a hold in force. -/
 inductive LArgsOk (step : Bool) : State Tm LT → Inst Tm LT → List (LArg Tm LT) →
     List (NeedsParam LT) → State Tm LT → Inst Tm LT → List (RPlace Tm × Tm) →
     List (RPlace Tm × Mode) → List (String × Mode) → Prop
@@ -169,7 +169,7 @@ inductive Passes : State Tm LT → Target Tm LT → List (Arg Tm LT) → List (L
 /-- The arguments of a `jump`, `continue`, `break` or `return` against
 logical parameters: terms checked by the kernel, permissions passed by value
 and never pinned (`core.check.join`, `core.check.return`,
-`core.check.enter.deed`). -/
+`core.check.enter.pinned`). -/
 inductive JumpArgsOk : State Tm LT → Inst Tm LT → List (LArg Tm LT) → List (String × LT) →
     State Tm LT → Prop
   | nil {S σ} : JumpArgsOk S σ [] [] S
@@ -271,19 +271,19 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
       GivesOk K (S3.addLogic [(r, K.snap (K.substTy σ R))]) (σ.bind fs.result (K.var r))
         binds fs.gives S4 σ' →
       RValOk S (.call f args largs binds us) (K.substTy σ R) (K.var r) S4
-  /-- `core.check.enter.deed`: `exit` takes the pinned deed by value, with
+  /-- `core.check.enter.pinned`: `exit` takes the pinned permission by value, with
   `&x` for the hold it is pinned to, and only the function the same
   implementation names for `exit`. -/
-  | exitCall {S f fs x deed h pv R r} :
+  | exitCall {S f fs x pin h pv R r} :
       D.sig f.callee = some fs → fs.scopeExit = true → fs.ret = .owned R →
-      h ∈ S.holds → h.name = x → h.entered = true → h.deed = some deed →
-      h.exitFn = some f → S.perms.lookup deed = some pv → S.fresh r →
-      RValOk S (.call f [.shr (.loc x)] [.perm deed .val] [] []) R (K.var r)
+      h ∈ S.holds → h.name = x → h.entered = true → h.pinned = some pin →
+      h.exitFn = some f → S.perms.lookup pin = some pv → S.fresh r →
+      RValOk S (.call f [.shr (.loc x)] [.perm pin .val] [] []) R (K.var r)
         { S with
           logic := S.logic ++ [(r, K.snap R)]
-          perms := S.perms.filter (·.1 ≠ deed)
+          perms := S.perms.filter (·.1 ≠ pin)
           holds := S.holds.map fun h' =>
-            if h'.name = x then { h' with deed := none, exited := true } else h' }
+            if h'.name = x then { h' with pinned := none, exited := true } else h' }
   /-- `core.check.call-pointer`: nothing is passed in a `needs` block and
   nothing is given; no two arguments overlap unless both are `&`. -/
   | callPtr {S S1 S2 S3 o args ms Ts R c σ ws used r} :
@@ -335,8 +335,8 @@ inductive YieldedWhole : Content Tm LT → List Tm → Prop
   | many {fs ob ts} : Forall₂ (fun (e : String × CTy Tm LT × Content Tm LT) t =>
       e.2.2 = .whole t) fs ts → YieldedWhole (.opened fs ob) ts
 
-/-- The hold `x` may end: no hold derived from it is in force, and a deed
-pinned to it has gone to `exit` (`core.check.release`). -/
+/-- The hold `x` may end: no hold derived from it is in force, and a
+permission pinned to it has gone to `exit` (`core.check.release`). -/
 def Free (S : State Tm LT) (x : String) (h : Hold Tm LT) : Prop :=
   (∀ e ∈ S.held, e.1.root ≠ .loc x) ∧ (h.entered = true → h.exited = true)
 
@@ -500,7 +500,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       Checks J { S1 with perms := S1.perms ++ [(k, { ty := A, snap := t })] } s →
       Checks J S (.take k p s)
   /-- `core.check.put` into a permission local: its declared type equals the
-  permission's. Never a pinned deed (`core.check.enter.deed`). -/
+  permission's. Never a pinned permission (`core.check.enter.pinned`). -/
   | put {J S S1 p rp k pv A s} :
       PlaceOk K D S p rp (.logical A) .moved → rp.path = [] →
       S.perms.lookup k = some pv → pv.lent = none → K.conv S.logic [] pv.ty A →
@@ -689,9 +689,9 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       Releases K D S x zs S1 → Checks J S1 s →
       Checks J S (.release x zs s)
   /-- `core.check.enter`: `x` is bound by a hold of mode `&` not entered
-  before; `v` is the runtime result; the key and the deed are bound as for
-  a call, and the deed is pinned to the hold. -/
-  | enter {J S S1 v f fs x key deed h l t self P R σ0 σ' s} :
+  before; `v` is the runtime result; the key and the permission are bound as
+  for a call, and the permission is pinned to the hold. -/
+  | enter {J S S1 v f fs x key pin h l t self P R σ0 σ' s} :
       D.sig f.callee = some fs → fs.scopeEnter = true →
       Instantiates K D S.logic fs.typeParams fs.generic f σ0 →
       h ∈ S.holds → h.name = x → h.entered = false →
@@ -702,15 +702,15 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
         { S with
           locals := S.locals ++ [(v, { ty := K.substTy σ0 R, content := .whole (K.var v) })]
           logic := S.logic ++ [(v, K.snap (K.substTy σ0 R))] }
-        ((σ0.bind self t).bind fs.result (K.var v)) [key, deed] fs.gives S1 σ' →
-      S1.perms.lookup deed ≠ none →
+        ((σ0.bind self t).bind fs.result (K.var v)) [key, pin] fs.gives S1 σ' →
+      S1.perms.lookup pin ≠ none →
       Checks J
         { S1 with
           holds := S1.holds.map fun h' =>
             if h'.name = x then
-              { h' with entered := true, deed := some deed, exitFn := D.exitOf f }
+              { h' with entered := true, pinned := some pin, exitFn := D.exitOf f }
             else h' } s →
-      Checks J S (.enter v f x key deed s)
+      Checks J S (.enter v f x key pin s)
 
 /-- A function's body checks against its signature, starting from its
 parameters whole at their own names and its `needs` block in `L`

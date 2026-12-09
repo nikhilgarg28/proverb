@@ -218,7 +218,7 @@ structure Decls (Tm LT : Type) where
   initializer (`core.check.static`). -/
   statics : String → Option (CTy Tm LT × Tm)
   /-- For a function implementing `Scope::enter`, the function the same
-  implementation names for `exit` (`core.check.enter.deed`). -/
+  implementation names for `exit` (`core.check.enter.pinned`). -/
   exitOf : Target Tm LT → Option (Target Tm LT)
   /-- The width of `usize` on the target (`core.syntax.types`). -/
   usize : Nat
@@ -277,15 +277,15 @@ inductive HoldKind (Tm LT : Type) where
 
 /-- A hold in force (`core.check.hold`): the places and the permission
 variables it keeps held, each with its mode, and what `enter` recorded on it
-(`core.check.enter`, `core.check.enter.deed`). -/
+(`core.check.enter`, `core.check.enter.pinned`). -/
 structure Hold (Tm LT : Type) where
   name : String
   held : List (RPlace Tm × Mode)
   perms : List (String × Mode) := []
   kind : HoldKind Tm LT := .path
   entered : Bool := false
-  /-- The deed pinned to this hold, until `exit` takes it. -/
-  deed : Option String := none
+  /-- The permission pinned to this hold, until `exit` takes it. -/
+  pinned : Option String := none
   exitFn : Option (Target Tm LT) := none
   exited : Bool := false
 
@@ -340,8 +340,8 @@ def removePerm (S : State Tm LT) (k : String) : State Tm LT :=
 def setPerm (S : State Tm LT) (k : String) (v : PermVar Tm LT) : State Tm LT :=
   { S with perms := S.perms.map fun e => if e.1 = k then (k, v) else e }
 
-/-- A permission pinned to a hold by `enter` (`core.check.enter.deed`). -/
-def pinned (S : State Tm LT) (k : String) : Prop := ∃ h ∈ S.holds, h.deed = some k
+/-- A permission pinned to a hold by `enter` (`core.check.enter.pinned`). -/
+def pinned (S : State Tm LT) (k : String) : Prop := ∃ h ∈ S.holds, h.pinned = some k
 
 /-- A hold in force keeps the permission `k` held (`core.check.accessor`). -/
 def permHeld (S : State Tm LT) (k : String) (exclusiveOnly : Bool) : Prop :=
