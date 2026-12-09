@@ -1,0 +1,16 @@
+{
+  "question": "Is a fact from an earlier guard not known in that arm's own failure?",
+  "spec": [
+    "match.facts"
+  ],
+  "rfc": "0029",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(n: u32, d: u32) -> u32 {\n    match n {\n        0 if d != 0 => n / d,\n        _ => n / d,\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove"
+  }
+}

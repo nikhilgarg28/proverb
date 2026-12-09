@@ -1,0 +1,19 @@
+{
+  "question": "Is a range pattern that matches nothing rejected?",
+  "spec": [
+    "pat.range"
+  ],
+  "rfc": "0029",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(age: u32) -> u32 {\n    match age {\n        20..=13 => 0,\n        _ => 1,\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`20..=13` matches nothing"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0029 pattern and matching grammar awaits implementation; paper source."
+  }
+}

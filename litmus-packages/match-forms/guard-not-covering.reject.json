@@ -1,0 +1,16 @@
+{
+  "question": "Is a match whose only cover is guarded rejected?",
+  "spec": [
+    "match.exhaustive"
+  ],
+  "rfc": "0029",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(n: u32) -> u32 {\n    match n {\n        x if x > 0 => 1,\n        0 => 0,\n        x if x == 0 => 2,\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "is not matched"
+  }
+}
