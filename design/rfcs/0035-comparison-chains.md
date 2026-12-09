@@ -1,6 +1,6 @@
 # RFC 0035: Comparison chains
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/comparison-chains.md
 - **Supersedes:** none
 

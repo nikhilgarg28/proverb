@@ -5,18 +5,15 @@ only the current rules; the history lives here.
 
 ## 2026-12-09
 
-### The surface grammar (RFC 0028)
+### Comparison chains (RFC 0035)
 
-- Chapter 30 states the grammar: words and marks, declarations, types,
-  patterns, statements and expressions, each production naming its rule.
-- The attributes are a closed set: `derive`, `cfg`, `test`, `path`,
-  `decreases`, `attr` and `when`. `#[cfg_attr(p, a)]` is now
-  `#[when(p, a)]`, `#[ignore]` is `#[test(ignore)]`, and
-  `#[model(derive(..))]` is `#[derive(Model(derive(..)))]`, since a derive
-  may take arguments (`gen.derive.args`). An unknown attribute is an error.
-- `@true` and `@false` are proof types; ranges do not chain; an `else`
-  branch knows the negation of its condition (`logic.facts.flow`).
-- The owner accepted the RFC on PR #140 (2026-12-09).
+- Comparisons chain in one direction: `0 <= i < n` is `0 <= i && i < n`,
+  `a == b == c` is `a == b && b == c`. A chain holds `<`, `<=` and `==`,
+  or `>`, `>=` and `==` (`===` as `==`); `!=` and `!==` never chain, and
+  a mixed direction is an error.
+- Each operand is evaluated at most once, left to right, stopping at the
+  first false link; a middle place is borrowed until its second link.
+- The owner accepted the RFC on PR #141 (2026-12-09).
 
 ## 2026-12-08
 
