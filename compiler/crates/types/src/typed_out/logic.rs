@@ -283,6 +283,8 @@ impl<'a> Emit<'a> {
                 return self.term(inner);
             }
             K::BinExpr => self.logic_binary(n)?,
+            // `f(..)#(p)`: the call with the proofs given (`fn.contract.explicit`)
+            K::WithPerms => return self.with_givens(n),
             K::ChainExpr => self.logic_chain(n)?,
             K::PrefixExpr if self.negative_lit_at(n) => return self.lit_term(n),
             K::PrefixExpr => self.logic_prefix(n)?,
@@ -856,6 +858,9 @@ impl<'a> Emit<'a> {
             return unsupported(n, "an operator with a missing operand");
         };
         let token = self.operator_token(n).unwrap_or("");
+        if let Some(operands) = self.named_chain(n, token) {
+            return self.logic_named_chain(n, token, &operands);
+        }
         let (op, props) = match token {
             "&&" => (L::And, true),
             "||" => (L::Or, true),
@@ -887,6 +892,81 @@ impl<'a> Emit<'a> {
             vec![self.term(a)?, self.term(b)?]
         };
         Ok(t::ExprKind::LogicOp { op, args })
+    }
+
+    /// A chain of `&&`, `||` or `==>` that names an operand, right-nested
+    /// (`logic.facts.flow.named`): `(h: c) op d` is `op[Named{h, c}, d]`,
+    /// `h` proving `c`, or `!c` under `||`, in `d`.
+    fn logic_named_chain(
+        &mut self,
+        n: Node<'a>,
+        token: &str,
+        operands: &[Node<'a>],
+    ) -> R<t::ExprKind> {
+        use t::LogicOp as L;
+        let op = match token {
+            "&&" => L::And,
+            "||" => L::Or,
+            _ => L::Implies,
+        };
+        let prop = self.intern(t::Ty::Prop);
+        let node = t::NodeId(n.index());
+        let mut firsts = Vec::with_capacity(operands.len());
+        let (last, before) = operands.split_last().expect("a chain has operands");
+        for &o in before {
+            let named = match (o.kind(), o.child(K::Ident)) {
+                (K::NamedCond, Some(h)) => Some(h),
+                _ => None,
+            };
+            let Some(h) = named else {
+                firsts.push(self.prop(o)?);
+                continue;
+            };
+            let Some(inner) = o.children().find(|c| !c.is_token()) else {
+                return unsupported(o, "a name on nothing");
+            };
+            let cond = self.prop(inner)?;
+            let proves = if op == L::Or {
+                t::Expr {
+                    node: cond.node,
+                    ty: prop,
+                    role: t::Role::Prop,
+                    kind: t::ExprKind::LogicOp {
+                        op: L::Not,
+                        args: vec![cond.clone()],
+                    },
+                }
+            } else {
+                cond.clone()
+            };
+            let local = self.proof_local(h, proves);
+            firsts.push(t::Expr {
+                node: t::NodeId(o.index()),
+                ty: prop,
+                role: t::Role::Prop,
+                kind: t::ExprKind::Named {
+                    local,
+                    cond: Box::new(cond),
+                },
+            });
+        }
+        let mut acc = self.prop(*last)?;
+        while let Some(first) = firsts.pop() {
+            let kind = t::ExprKind::LogicOp {
+                op,
+                args: vec![first, acc],
+            };
+            if firsts.is_empty() {
+                return Ok(kind);
+            }
+            acc = t::Expr {
+                node,
+                ty: prop,
+                role: t::Role::Prop,
+                kind,
+            };
+        }
+        unsupported(n, "a chain with one operand")
     }
 
     /// A comparison chain in logical code: the conjunction of its links

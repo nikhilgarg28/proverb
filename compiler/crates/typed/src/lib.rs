@@ -435,6 +435,10 @@ pub enum Link {
     Test(Expr),
     /// `let pat = value`: the chain goes on when the value matches.
     Let { pat: Pat, value: Expr },
+    /// `(h: c)` (`logic.facts.flow.named`): a Boolean link, `h` proving
+    /// it in the later links only; `h` is typed `Proof(t)`, `terms[t]`
+    /// what the link states.
+    Named { local: LocalId, test: Expr },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -565,6 +569,15 @@ pub enum ExprKind {
         scrutinee: Box<Expr>,
         pat: Pat,
         guard: Option<Box<Expr>>,
+    },
+    /// `(h: c)` in logic (`logic.facts.flow.named`): only as the first
+    /// argument of `LogicOp::{And, Or, Implies}`, which are right-nested
+    /// over a chain that names an operand. `local` is typed `Proof(t)`:
+    /// `terms[t]` is `cond` under `And` and `Implies`, `!cond` under `Or`;
+    /// it is in scope in the second argument.
+    Named {
+        local: LocalId,
+        cond: Box<Expr>,
     },
     Loop {
         label: Option<String>,

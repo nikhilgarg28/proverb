@@ -3544,6 +3544,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Some(e) => self.check(e, None),
                 None => self.unknown(),
             },
+            // `(h: c)`: of the type of `c`; `h` proves it, or its negation
+            // under `||`, in the later operands of its chain
+            // (`logic.facts.flow.named`), where resolution scopes it
+            K::NamedCond => {
+                let t = match first_expr(n) {
+                    Some(e) => self.check(e, None),
+                    None => self.unknown(),
+                };
+                if let Some(h) = n.child(K::Ident) {
+                    let proof = self.mk(Kind::Proof);
+                    self.bind(h, proof, false, Mode::Val);
+                }
+                t
+            }
             K::ParenExpr | K::TupleExpr => {
                 let parts: Vec<Ty> = exprs(n).into_iter().map(|e| self.check(e, None)).collect();
                 if n.kind() == K::ParenExpr && parts.len() == 1 {

@@ -827,7 +827,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     pub(super) fn states_prop(&self, n: Node<'r>) -> bool {
         match n.kind() {
             K::Lit | K::PathExpr | K::FieldExpr | K::MatchesExpr | K::ChainExpr => true,
-            K::ParenExpr | K::PrefixExpr => n
+            K::ParenExpr | K::NamedCond | K::PrefixExpr => n
                 .children()
                 .find(|c| !c.is_token())
                 .is_some_and(|c| self.states_prop(c)),

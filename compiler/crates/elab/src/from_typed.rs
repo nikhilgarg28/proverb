@@ -4305,6 +4305,7 @@ impl<'a> Body<'a> {
             };
         };
         match link {
+            t::Link::Named { test, .. } => unsupported(test.node, "a named link of a condition"),
             t::Link::Test(cond) => {
                 let o = self.operand(cond)?;
                 if self.ended() {
