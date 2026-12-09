@@ -1,0 +1,46 @@
+// Ranges (`ops.range`, RFC 0040), and how each integer type steps
+// through one. `range.prvb` is made from this file by `cargo xtask std`:
+// the lines after `//#each` once for each integer type, with the
+// placeholders of `prim/int.template`.
+
+use std::option::Option;
+use std::iter::Iterator;
+use std::logical::ModelOf;
+
+// The integers from `start` up to, not including, `end`: what `a..b`
+// builds as an expression. `for i in a..b` steps it like any iterator
+// (`ops.for.iter`); `let mut r = a..b; for i in &mut r` steps `r` in place,
+// so the loop can state facts about `r` (`ops.for.place`).
+#[attr(Lang { item: "range" })]
+pub struct Range<T> {
+    pub start: T,
+    pub end: T,
+}
+//#each
+
+// A range of `{T}`s counts up by one (`ops.range`, RFC 0040): a step
+// takes `start` and moves it on, until `start` reaches `end`.
+impl Iterator for Range<{T}> {
+    type Item = {T};
+    type Needs = ();
+    logic fn step(b: ModelOf<Self>, item: ModelOf<Option<{T}>>, a: ModelOf<Self>) -> Prop {
+        if b.start < b.end {
+            item === Some(b.start) && a.start === b.start + 1 && a.end === b.end
+        } else {
+            item === None && a === b
+        }
+    }
+    fn next(&mut self) -> (item: Option<{T}>)
+        needs(&())
+        gives(@(Self::step(self, item, final!(self))))
+    {
+        if h: self.start < self.end {
+            let i = self.start;
+            // proved: `start < end <= MAX`, so `start + 1` fits
+            self.start = self.start + 1;
+            Some(i)
+        } else {
+            None
+        }
+    }
+}

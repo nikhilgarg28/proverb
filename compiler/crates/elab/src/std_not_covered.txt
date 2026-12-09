@@ -8,6 +8,8 @@ trait std::cmp::PartialEq	uses: it uses `std::cmp::PartialEq::eq`, which is not 
 trait std::cmp::Eq	uses: it uses `std::cmp::PartialEq`, which is not covered
 trait std::cmp::PartialOrd	uses: it uses `std::cmp::PartialEq`, which is not covered
 trait std::cmp::Ord	uses: it uses `std::cmp::Eq`, which is not covered
+trait std::iter::Iterator	uses: it uses `std::iter::Iterator::step`, which is not covered
+trait std::iter::Consume	uses: it uses `std::iter::Iterator`, which is not covered
 trait std::logical::Model	uses: it uses `std::logical::Model::model`, which is not covered
 trait std::ops::Assurance	uses: it uses `std::ops::Assurance::weaken`, which is not covered
 trait std::ops::Add	uses: it uses `std::ops::Add::add_ok`, which is not covered
@@ -41,30 +43,23 @@ impl std::lifetime::Ref	typed trees: a declaration with a logical or const param
 impl std::lifetime::RefMut	typed trees: a declaration with a logical or const parameter
 impl std::lifetime::State	uses: it uses `std::lifetime::State::cases`, which is not covered
 impl std::lifetime::impl#4	uses: it uses `std::perm::Charter`, which is not covered
-impl std::logical::impl#3	uses: it uses `std::logical::impl#3::sum`, which is not covered
-impl std::logical::impl#4	uses: it uses `std::logical::impl#4::difference`, which is not covered
-impl std::logical::impl#5	uses: it uses `std::logical::impl#5::product`, which is not covered
-impl std::logical::impl#6	uses: it uses `std::logical::impl#6::quotient`, which is not covered
-impl std::logical::impl#7	uses: it uses `std::logical::impl#7::remainder`, which is not covered
-impl std::logical::impl#8	uses: it uses `std::logical::impl#8::intersection`, which is not covered
-impl std::logical::impl#9	uses: it uses `std::logical::impl#9::unite`, which is not covered
-impl std::logical::impl#10	uses: it uses `std::logical::impl#10::symmetric_difference`, which is not covered
-impl std::logical::impl#11	uses: it uses `std::logical::impl#11::shift_left`, which is not covered
-impl std::logical::impl#12	uses: it uses `std::logical::impl#12::shift_right`, which is not covered
-impl std::logical::impl#13	uses: it uses `std::logical::impl#13::sum`, which is not covered
-impl std::logical::impl#14	uses: it uses `std::logical::impl#14::difference`, which is not covered
-impl std::logical::impl#15	uses: it uses `std::logical::impl#15::product`, which is not covered
-impl std::logical::impl#16	uses: it uses `std::logical::impl#16::quotient`, which is not covered
-impl std::logical::impl#17	uses: it uses `std::logical::impl#17::remainder`, which is not covered
-impl std::logical::impl#18	uses: it uses `std::logical::impl#18::negation`, which is not covered
-impl std::logical::impl#19	uses: it uses `std::logical::impl#19::intersection`, which is not covered
-impl std::logical::impl#20	uses: it uses `std::logical::impl#20::unite`, which is not covered
-impl std::logical::impl#21	uses: it uses `std::logical::impl#21::symmetric_difference`, which is not covered
-impl std::logical::impl#22	uses: it uses `std::logical::impl#22::shift_left`, which is not covered
-impl std::logical::impl#23	uses: it uses `std::logical::impl#23::shift_right`, which is not covered
-impl std::logical::impl#24	uses: it uses `std::logical::impl#24::complement`, which is not covered
-impl std::ops::impl#0	uses: it uses `std::ops::Assurance`, which is not covered
-impl std::ops::impl#1	uses: it uses `std::ops::Assurance`, which is not covered
+impl std::logical::impl#0	uses: it uses `std::logical::impl#0::widen`, which is not covered
+impl std::logical::impl#1	uses: it uses `std::logical::impl#1::widen`, which is not covered
+impl std::logical::impl#2	uses: it uses `std::logical::impl#2::widen`, which is not covered
+impl std::ops::impl#0	elaboration: a logical member at a run-time type is not supported yet
+impl std::ops::impl#1	elaboration: a logical member at a run-time type is not supported yet
+impl std::ops::impl#2	uses: it uses `std::iter::Iterator`, which is not covered
+impl std::ops::impl#3	uses: it uses `std::iter::Iterator`, which is not covered
+impl std::ops::impl#4	uses: it uses `std::iter::Iterator`, which is not covered
+impl std::ops::impl#5	uses: it uses `std::iter::Iterator`, which is not covered
+impl std::ops::impl#6	uses: it uses `std::iter::Iterator`, which is not covered
+impl std::ops::impl#7	uses: it uses `std::iter::Iterator`, which is not covered
+impl std::ops::impl#8	uses: it uses `std::iter::Iterator`, which is not covered
+impl std::ops::impl#9	uses: it uses `std::iter::Iterator`, which is not covered
+impl std::ops::impl#10	uses: it uses `std::iter::Iterator`, which is not covered
+impl std::ops::impl#11	uses: it uses `std::iter::Iterator`, which is not covered
+impl std::ops::impl#12	uses: it uses `std::iter::Iterator`, which is not covered
+impl std::ops::impl#13	uses: it uses `std::iter::Iterator`, which is not covered
 impl std::option::Option	uses: it uses `std::option::Option::is_some`, which is not covered
 impl std::option::impl#1	uses: it uses `std::cmp::PartialEq`, which is not covered
 impl std::option::impl#2	uses: it uses `std::cmp::Eq`, which is not covered
@@ -416,6 +411,9 @@ fn std::cmp::PartialOrd::le	uses: it uses `std::cmp::PartialOrd`, which is not c
 fn std::cmp::PartialOrd::gt	uses: it uses `std::cmp::PartialOrd`, which is not covered
 fn std::cmp::PartialOrd::ge	uses: it uses `std::cmp::PartialOrd`, which is not covered
 fn std::cmp::Ord::cmp	typed trees: a value whose model is not computed yet
+fn std::iter::Iterator::step	typed trees: a type this stage does not check yet
+fn std::iter::Iterator::next	typed trees: this expression (FinalExpr)
+fn std::iter::Consume::into_iter	uses: it uses `std::iter::Consume`, which is not covered
 fn std::lifetime::read	typed trees: a declaration with a logical or const parameter
 fn std::lifetime::Ref::get	typed trees: a declaration with a logical or const parameter
 fn std::lifetime::Ref::deref	typed trees: a declaration with a logical or const parameter
@@ -545,6 +543,30 @@ fn std::ops::impl#0::weaken	typed trees: a declaration with a logical or const p
 fn std::ops::impl#0::fail	typed trees: a declaration with a logical or const parameter
 fn std::ops::impl#1::weaken	typed trees: a declaration with a logical or const parameter
 fn std::ops::impl#1::fail	typed trees: a declaration with a logical or const parameter
+fn std::ops::impl#2::step	typed trees: a type this stage does not check yet
+fn std::ops::impl#2::next	typed trees: a `()` entry in `needs`
+fn std::ops::impl#3::step	typed trees: a type this stage does not check yet
+fn std::ops::impl#3::next	typed trees: a `()` entry in `needs`
+fn std::ops::impl#4::step	typed trees: a type this stage does not check yet
+fn std::ops::impl#4::next	typed trees: a `()` entry in `needs`
+fn std::ops::impl#5::step	typed trees: a type this stage does not check yet
+fn std::ops::impl#5::next	typed trees: a `()` entry in `needs`
+fn std::ops::impl#6::step	typed trees: a type this stage does not check yet
+fn std::ops::impl#6::next	typed trees: a `()` entry in `needs`
+fn std::ops::impl#7::step	typed trees: a type this stage does not check yet
+fn std::ops::impl#7::next	typed trees: a `()` entry in `needs`
+fn std::ops::impl#8::step	typed trees: a type this stage does not check yet
+fn std::ops::impl#8::next	typed trees: a `()` entry in `needs`
+fn std::ops::impl#9::step	typed trees: a type this stage does not check yet
+fn std::ops::impl#9::next	typed trees: a `()` entry in `needs`
+fn std::ops::impl#10::step	typed trees: a type this stage does not check yet
+fn std::ops::impl#10::next	typed trees: a `()` entry in `needs`
+fn std::ops::impl#11::step	typed trees: a type this stage does not check yet
+fn std::ops::impl#11::next	typed trees: a `()` entry in `needs`
+fn std::ops::impl#12::step	typed trees: a type this stage does not check yet
+fn std::ops::impl#12::next	typed trees: a `()` entry in `needs`
+fn std::ops::impl#13::step	typed trees: a type this stage does not check yet
+fn std::ops::impl#13::next	typed trees: a `()` entry in `needs`
 fn std::option::Option::is_some	typed trees: a value whose model is not computed yet
 fn std::option::Option::is_none	typed trees: a value whose model is not computed yet
 fn std::option::Option::unwrap	typed trees: a call of a runtime function in logical code
