@@ -1302,6 +1302,59 @@ pub(crate) fn parameter_requirements(
     verdict
 }
 
+/// A class a type is asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Class {
+    Copy,
+    Discard,
+}
+
+/// The first of the asked classes that `t` is not known to have.
+fn missing_class(
+    env: &mut Environment<'_>,
+    context: &Scope,
+    t: &core::Ty,
+    copy: bool,
+    discard: bool,
+) -> Result<Option<Class>> {
+    if !copy && !discard {
+        return Ok(None);
+    }
+    let c = env.classes(context, t)?;
+    Ok(if copy && !c.copy {
+        Some(Class::Copy)
+    } else if discard && !c.discard {
+        Some(Class::Discard)
+    } else {
+        None
+    })
+}
+
+/// The class an implementation's associated value `ty` lacks of those its
+/// trait declares for it (`gen.assoc.discard`); the implementation's
+/// parameters are abstract under its bounds.
+pub(crate) fn associated_value_classes(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &impl Store,
+    (file, generics, assumed): (FileId, &[Generic], &[TraitApplication]),
+    ty: Ty,
+    copy: bool,
+    discard: bool,
+) -> Result<Option<Class>> {
+    let mut b = Builder::new(reader, sigs, store);
+    b.generic_bounds(file, generics)?;
+    let context = Scope {
+        parameters: parameters(generics, false)?,
+        bounds: b.bounds(assumed, false)?,
+        ..Scope::default()
+    };
+    let t = b.encode(ty, false)?;
+    b.finish()?;
+    let mut env = Environment::new(&b.program);
+    missing_class(&mut env, &context, &t, copy, discard)
+}
+
 /// Whether `ty`, the default of a declaration's parameter `index`, meets
 /// that parameter's class and `goals`, its bounds with `ty` in its place;
 /// the other parameters are abstract under `assumed`
@@ -1332,14 +1385,10 @@ pub(crate) fn default_requirements(
     if env.well_formed(&context, &t).is_err() {
         return Ok(Some(RequirementFailure::TypeArgument(index)));
     }
-    if p.copy || !p.maybe_linear {
-        let c = env.classes(&context, &t)?;
-        if p.copy && !c.copy {
-            return Ok(Some(RequirementFailure::Copy(index)));
-        }
-        if !p.maybe_linear && !c.discard {
-            return Ok(Some(RequirementFailure::Discard(index)));
-        }
+    match missing_class(&mut env, &context, &t, p.copy, !p.maybe_linear)? {
+        Some(Class::Copy) => return Ok(Some(RequirementFailure::Copy(index))),
+        Some(Class::Discard) => return Ok(Some(RequirementFailure::Discard(index))),
+        None => {}
     }
     for (i, goal) in goals.iter().enumerate() {
         if env.evidence(&context, goal).is_err() {

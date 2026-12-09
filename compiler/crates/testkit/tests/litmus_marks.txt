@@ -33,7 +33,7 @@ fn-pointer/fn-pointer-result-fact.reject.prvb:8 P0312: not yet: a value of a typ
 gen-assoc/abstract-in-generic.reject.prvb:11 P0200: reported
 gen-assoc/definition-names-itself.reject.prvb:10 P0236: reported
 gen-assoc/definitions-name-each-other.reject.prvb:11 P0236: reported
-gen-assoc/linear-item-undeclared.reject.prvb:18 P0225: stopped: P0200 on line 24
+gen-assoc/linear-item-undeclared.reject.prvb:18 P0225: reported
 gen-assoc/two-bounds-two-types.reject.prvb:15 P0200: reported
 gen-impl/identity-differs.reject.prvb:16 P0225: not yet: a struct or enum with unsupported value parameters
 gen-impl/overlapping.reject.prvb:10 P0235: reported
