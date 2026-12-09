@@ -2790,6 +2790,10 @@ partial def pattern (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
   match f.kind n with
   | "IdentPat" =>
     let some tok := f.child n "Ident" | return
+    let declare : B Unit := do
+      let l : Local := { ty := t, mode, mutable := f.has n "Mut" || mode == .mut }
+      modify fun s => { s with locals := s.locals.insert tok l }
+      for sub in f.nodes n do pattern sub t mode
     match ← nameOf tok with
     | .item key =>
       -- a constant matched against
@@ -2802,12 +2806,10 @@ partial def pattern (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
     -- a later alternative's name for the first's local (`ops.pat.or`):
     -- the same type in each
     | .loc d _ =>
-      if let some first := (← get).locals[d]? then
+      if d == tok then declare
+      else if let some first := (← get).locals[d]? then
         if !(← unify first.ty t) then report "P0200" tok
-    | _ =>
-      let l : Local := { ty := t, mode, mutable := f.has n "Mut" || mode == .mut }
-      modify fun s => { s with locals := s.locals.insert tok l }
-      for sub in f.nodes n do pattern sub t mode
+    | _ => declare
   | "WildPat" | "RestPat" => pure ()
   | "ParenPat" | "OrPat" => for s in patternsIn f n do pattern s t mode
   | "BindPat" =>

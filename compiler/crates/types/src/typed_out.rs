@@ -1678,6 +1678,30 @@ impl<'a> Emit<'a> {
                     .collect::<R<Vec<_>>>()?;
                 t::ExprKind::Tuple(parts)
             }
+            K::ArrayExpr => {
+                let elems = n
+                    .children()
+                    .filter(|c| !c.is_token())
+                    .map(|c| self.value(c))
+                    .collect::<R<Vec<_>>>()?;
+                t::ExprKind::Array(elems)
+            }
+            K::RepeatExpr => {
+                let value = n.children().find(|c| !c.is_token()).unwrap();
+                let value = Box::new(self.value(value)?);
+                let ty = self.expr_ty(n)?;
+                let t::Ty::Array {
+                    len: t::LenKey::Lit(len),
+                    ..
+                } = self.tys[ty.0 as usize]
+                else {
+                    return unsupported(
+                        n,
+                        "an array repeated a number of times that is not a literal",
+                    );
+                };
+                t::ExprKind::Repeat { value, len }
+            }
             K::Block => t::ExprKind::Block(self.block(n)?),
             K::IfExpr => self.if_expr(n)?,
             K::WhileExpr => {
@@ -2516,6 +2540,8 @@ fn is_expr(k: K) -> bool {
             | K::PathExpr
             | K::ParenExpr
             | K::TupleExpr
+            | K::ArrayExpr
+            | K::RepeatExpr
             | K::Block
             | K::IfExpr
             | K::WhileExpr

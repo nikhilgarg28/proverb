@@ -12,6 +12,10 @@ std/lifetime/lifetime.prvb:
   84:44 live: @(..)
   85:9 ended: @(..)
   85:44 conflict: @(..)
+  88:13 arm: @(..)
+  92:13 arm: @(..)
+  96:13 arm: @(..)
+  100:13 arm: @(..)
   108:25 b: State
   111:26 a: State
   119:28 b: State
@@ -38,8 +42,12 @@ std/lifetime/lifetime.prvb:
   373:36 c: State
   400:29 f: State
   400:39 live: @(..)
+  403:13 arm: @(..)
+  411:13 arm: @(..)
   417:21 impossible: @(..)
+  420:13 arm: @(..)
   426:21 impossible: @(..)
+  429:13 arm: @(..)
   435:21 impossible: @(..)
   440:39 f: State
   452:19 a: State
@@ -54,6 +62,10 @@ std/lifetime/lifetime.prvb:
   518:25 a: State
   518:34 b: State
   518:43 v: @(..)
+  520:13 arm: @(..)
+  526:13 arm: @(..)
+  532:13 arm: @(..)
+  538:13 arm: @(..)
   544:21 impossible: @(..)
   560:10 asset: _
   560:17 deed: Deed<State>
