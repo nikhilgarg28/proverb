@@ -30,6 +30,21 @@ enum Class {
 
 const PREFIX: u8 = 29;
 
+/// Which way a comparison points, for chains (`ops.compare.chain`).
+#[derive(Clone, Copy, PartialEq)]
+enum Direction {
+    Up,
+    Down,
+    Equal,
+    Unequal,
+}
+
+impl Direction {
+    fn ordered(self) -> bool {
+        matches!(self, Direction::Up | Direction::Down)
+    }
+}
+
 impl P<'_> {
     /// The operator at the current token, if one is there.
     fn infix(&self) -> Option<Infix> {
@@ -147,13 +162,13 @@ impl P<'_> {
             self.expr_bp(min);
             return Some(self.close(attributed, AttributedForm));
         }
+        // a range is not a bound of a range (`ops.precedence.chain`)
+        let mut ranged = self.at_any(&[DotDot, DotDotEq]).then(|| self.op_span(1));
         let mut lhs = self.prefix_expr()?;
-        let mut compared: Option<Span> = None;
         while let Some(op) = self.infix() {
             if op.left < min || (op.class == Class::Cast && self.no_cast) {
                 break;
             }
-            let op_span = Span::new(self.tok(0).start, self.tok(op.tokens - 1).end);
             let m = self.open_before(lhs);
             match op.class {
                 Class::Cast => {
@@ -163,6 +178,20 @@ impl P<'_> {
                     continue;
                 }
                 Class::Range => {
+                    let span = self.op_span(1);
+                    if let Some(first) = ranged {
+                        self.report(|_| {
+                            Diagnostic::new(
+                                codes::CHAINED_RANGE,
+                                "a range cannot be a bound of another range",
+                                span,
+                                "the second range",
+                            )
+                            .also(first, "the first range")
+                            .help("put the range that is a bound in parentheses")
+                        });
+                    }
+                    ranged = Some(span);
                     self.bump();
                     // `a..` has no right side
                     if self.at_expr_start() && !(self.no_struct && self.at(LBrace)) {
@@ -171,32 +200,14 @@ impl P<'_> {
                     lhs = self.close(m, RangeExpr);
                     continue;
                 }
-                _ => {}
-            }
-            if op.class == Class::Compare {
-                if let Some(first) = compared {
-                    self.report(|p| {
-                        let one = &p.text[first.start as usize..first.end as usize];
-                        let two = &p.text[op_span.start as usize..op_span.end as usize];
-                        Diagnostic::new(
-                            codes::CHAINED_COMPARISON,
-                            "a comparison cannot be compared again",
-                            op_span,
-                            "the second comparison",
-                        )
-                        .also(first, "the first comparison")
-                        .note(format!(
-                            "`a {one} b {two} c` would compare the `bool` that `a {one} b` gives with `c`"
-                        ))
-                        .help(format!(
-                            "to compare both pairs, join two comparisons: `a {one} b && b {two} c`"
-                        ))
-                    });
+                Class::Compare => {
+                    lhs = self.comparisons(m, op, min);
+                    ranged = None;
+                    continue;
                 }
-                compared = Some(op_span);
-            } else {
-                compared = None;
+                Class::Assign | Class::Other => {}
             }
+            ranged = None;
             self.bump_n(op.tokens);
             if self.expr_bp(op.right).is_none() {
                 // the right side is missing; it has been reported
@@ -207,11 +218,86 @@ impl P<'_> {
                 BinExpr
             };
             lhs = self.close(m, kind);
-            if op.class != Class::Compare {
-                compared = None;
-            }
         }
         Some(lhs)
+    }
+
+    /// The span of the operator of `tokens` tokens at the current token.
+    fn op_span(&self, tokens: usize) -> Span {
+        Span::new(self.tok(0).start, self.tok(tokens - 1).end)
+    }
+
+    /// A comparison, or a chain of them in one direction
+    /// (`ops.compare.chain`): `a < b` is a `BinExpr`, and `0 <= i < n` one
+    /// `ChainExpr` of its operands and operators in order. A chain that
+    /// mixes `<` with `>`, or holds `!=` or `!==`, is reported, and read as
+    /// a chain all the same.
+    fn comparisons(&mut self, m: crate::parser::Open, first: Infix, min: u8) -> Closed {
+        let mut ops: Vec<(Direction, Span)> = Vec::new();
+        let mut op = first;
+        loop {
+            let span = self.op_span(op.tokens);
+            let direction = self.direction();
+            if let Some(&(earlier, earlier_span)) = ops.first() {
+                let wrong = if direction == Direction::Unequal {
+                    Some(span)
+                } else if ops.len() == 1 && earlier == Direction::Unequal {
+                    Some(earlier_span)
+                } else {
+                    let set = ops.iter().map(|(d, _)| *d).find(|d| d.ordered());
+                    set.filter(|d| direction.ordered() && *d != direction)
+                        .map(|_| span)
+                };
+                if let Some(at) = wrong {
+                    let text = |s: Span| self.text[s.start as usize..s.end as usize].to_string();
+                    let message = if self.text_at(at).starts_with('!') {
+                        format!("`{}` does not chain", self.text_at(at))
+                    } else {
+                        let other = ops
+                            .iter()
+                            .find(|(d, _)| d.ordered() && *d != direction)
+                            .map(|(_, s)| text(*s))
+                            .unwrap_or_default();
+                        format!("`{}` and `{}` cannot be in one chain", other, text(span))
+                    };
+                    let reading = ops
+                        .iter()
+                        .map(|(_, s)| text(*s))
+                        .chain([text(span)])
+                        .collect::<Vec<_>>();
+                    self.report(|_| {
+                        Diagnostic::new(codes::CHAINED_COMPARISON, message, at, "here")
+                            .note("comparisons chain only in one direction: `<`, `<=` and `==`, or `>`, `>=` and `==`")
+                            .help(format!(
+                                "join the comparisons with `&&`: `a {} b && b {} c`",
+                                reading[0], reading[1]
+                            ))
+                    });
+                }
+            }
+            ops.push((direction, span));
+            self.bump_n(op.tokens);
+            self.expr_bp(op.right);
+            match self.infix() {
+                Some(next) if next.class == Class::Compare && next.left >= min => op = next,
+                _ => break,
+            }
+        }
+        self.close(m, if ops.len() == 1 { BinExpr } else { ChainExpr })
+    }
+
+    fn text_at(&self, s: Span) -> &str {
+        &self.text[s.start as usize..s.end as usize]
+    }
+
+    /// The direction of the comparison at the current token.
+    fn direction(&self) -> Direction {
+        match self.nth(0) {
+            Lt => Direction::Up,
+            Gt => Direction::Down,
+            EqEq | EqEqEq => Direction::Equal,
+            _ => Direction::Unequal,
+        }
     }
 
     fn prefix_expr(&mut self) -> Option<Closed> {

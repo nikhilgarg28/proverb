@@ -1,20 +1,35 @@
-error[P0014]: a comparison cannot be compared again
+error[P0014]: `<` and `>` cannot be in one chain
  --> chained-comparison.prvb:2:11
   |
-2 |     a < b < c
-  |       - the first comparison
-  |           ^ the second comparison
+2 |     a < b > c
+  |           ^ here
   |
-  = `a < b < c` would compare the `bool` that `a < b` gives with `c`
-help: to compare both pairs, join two comparisons: `a < b && b < c`
+  = comparisons chain only in one direction: `<`, `<=` and `==`, or `>`, `>=` and `==`
+help: join the comparisons with `&&`: `a < b && b > c`
 
-error[P0014]: a comparison cannot be compared again
- --> chained-comparison.prvb:5:50
+error[P0014]: `!=` does not chain
+ --> chained-comparison.prvb:5:54
   |
-5 | fn same(a: u32, b: u32, c: u32) -> bool { a == b == c }
-  |                                             -- the first comparison
-  |                                                  ^^ the second comparison
+5 | fn distinct(a: u32, b: u32, c: u32) -> bool { a != b != c }
+  |                                                      ^^ here
   |
-  = `a == b == c` would compare the `bool` that `a == b` gives with `c`
-help: to compare both pairs, join two comparisons: `a == b && b == c`
+  = comparisons chain only in one direction: `<`, `<=` and `==`, or `>`, `>=` and `==`
+help: join the comparisons with `&&`: `a != b && b != c`
+
+error[P0014]: `!=` does not chain
+ --> chained-comparison.prvb:7:46
+  |
+7 | fn first(a: u32, b: u32, c: u32) -> bool { a != b < c }
+  |                                              ^^ here
+  |
+  = comparisons chain only in one direction: `<`, `<=` and `==`, or `>`, `>=` and `==`
+help: join the comparisons with `&&`: `a != b && b < c`
+
+error[P0019]: a range cannot be a bound of another range
+  --> chained-comparison.prvb:11:26
+   |
+11 | fn range() { let r = 1..2..3; }
+   |                       -- the first range
+   |                          ^^ the second range
+help: put the range that is a bound in parentheses
 

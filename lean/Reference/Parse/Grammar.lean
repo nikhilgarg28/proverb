@@ -79,6 +79,7 @@ def UNCLOSED := 11
 def STRAY := 12
 def MISSING_SEMI := 13
 def CHAINED := 14
+def CHAINED_RANGE := 19
 def TURBOFISH := 15
 def RUST_WORD := 16
 def OLD_SPELLING := 17
@@ -941,6 +942,10 @@ partial def tyNoArrow : P Nat := do
     | "At" =>
       bump
       if ← at_ "LParen" then parenExpr
+      else if ← atAny ["True", "False"] then
+        let l ← openN
+        bump
+        discard <| close l "Lit"
       else if (← at_ "Ident") || (← anchored) then
         let p ← openN
         pathTypeHere
@@ -1106,12 +1111,12 @@ partial def exprBp (min : Nat) : P Nat := do
     attributes
     discard <| exprBp min
     return ← close a "AttributedForm"
+  -- a range is not a bound of a range (`ops.precedence.chain`)
+  let mut ranged ← atAny ["DotDot", "DotDotEq"]
   let mut lhs ← prefixExpr
-  let mut compared := false
   repeat
     let some op ← infixOp | break
     if op.left < min || (op.cls == "Cast" && (← get).noCast) then break
-    let opStart := (← tok 0).start
     let m ← openBefore lhs
     if op.cls == "Cast" then
       bump
@@ -1119,19 +1124,52 @@ partial def exprBp (min : Nat) : P Nat := do
       lhs ← close m "CastExpr"
       continue
     if op.cls == "Range" then
+      if ranged then fail CHAINED_RANGE (← tok 0).start
+      ranged := true
       bump
       if (← atExprStart) && !((← noStruct) && (← at_ "LBrace")) then
         discard <| exprBp op.right
       lhs ← close m "RangeExpr"
       continue
+    ranged := false
     if op.cls == "Compare" then
-      if compared then fail CHAINED opStart
-      compared := true
-    else compared := false
+      lhs ← comparisons m op min
+      continue
     bumpN op.tokens
     discard <| exprBp op.right
     lhs ← close m (if op.cls == "Assign" then "AssignExpr" else "BinExpr")
   return lhs
+
+/-- The direction of the comparison at the current token: 0 up, 1 down,
+2 equal, 3 unequal (`ops.compare.chain`). -/
+partial def direction : P Nat := do
+  match ← nth 0 with
+  | "Lt" => pure 0
+  | "Gt" => pure 1
+  | "EqEq" | "EqEqEq" => pure 2
+  | _ => pure 3
+
+/-- A comparison, or a chain of them in one direction: a `BinExpr` for one
+operator, a `ChainExpr` for more. The first wrong operator is an error:
+`!=` or `!==` in a chain, or a direction against the chain's. -/
+partial def comparisons (m : Nat) (first : Infix) (min : Nat) : P Nat := do
+  let mut ops : Array (Nat × Nat) := #[]
+  let mut op := first
+  repeat
+    let at_ := (← tok 0).start
+    let d ← direction
+    if h : 0 < ops.size then
+      let (d0, at0) := ops[0]
+      if d == 3 then fail CHAINED at_
+      if ops.size == 1 && d0 == 3 then fail CHAINED at0
+      if d < 2 && ops.any (fun (e, _) => e < 2 && e != d) then fail CHAINED at_
+    ops := ops.push (d, at_)
+    bumpN op.tokens
+    discard <| exprBp op.right
+    match ← infixOp with
+    | some next => if next.cls == "Compare" && next.left >= min then op := next else break
+    | none => break
+  close m (if ops.size == 1 then "BinExpr" else "ChainExpr")
 
 partial def prefixExpr : P Nat := do
   let m ← openN

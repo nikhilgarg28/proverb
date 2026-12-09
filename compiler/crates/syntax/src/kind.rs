@@ -300,6 +300,7 @@ kinds! {
         PrefixExpr,
         RefExpr,
         BinExpr,
+        ChainExpr,
         AssignExpr,
         RangeExpr,
         CastExpr,
