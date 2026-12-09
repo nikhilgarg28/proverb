@@ -1,0 +1,97 @@
+// Patterns and matching (`ops.pat.*`, `ops.match.*`, RFC 0029).
+enum Shape { Dot(u32), Line(u32, u32), Empty }
+const LIMIT: u32 = 10;
+
+fn alternatives(s: Shape) -> u32 {
+    match s {
+        Shape::Dot(x) | Shape::Line(x, _) => x,
+        Shape::Empty => 0,
+    }
+}
+
+fn mismatched(a: (u32, bool)) -> u32 {
+    match a {
+        (x, true) | (_, x) => 0,
+    }
+}
+
+fn ages(age: u32) -> u32 {
+    match age {
+        0..=12 => 1,
+        13..20 => 2,
+        20 | 21 => 3,
+        _ => 4,
+    }
+}
+
+fn bytes(b: u8) -> u32 {
+    match b { 0..=127 => 1, 128..=255 => 2 }
+}
+
+fn gap(b: u8) -> u32 {
+    match b { 0..=127 => 1, 129..=255 => 2 }
+}
+
+fn empty(n: u32) -> u32 {
+    match n { 20..=13 => 0, 3..3 => 1, _ => 2 }
+}
+
+fn constants(n: u32) -> u32 {
+    match n { 0..LIMIT => 0, LIMIT => 1, LIMIT.. => 2 }
+}
+
+fn first_wins(n: u32) -> u32 {
+    match n { _ => 0, 3 => 1 }
+}
+
+fn alternative_unreachable(n: u32) -> u32 {
+    match n { 0..=9 => 0, 5 | 10 => 1, _ => 2 }
+}
+
+fn slices(v: [u32; 3]) -> u32 {
+    match v { [first, .., last] => first + last }
+}
+
+fn slice_lengths(v: &[bool]) -> u32 {
+    match v { [] => 0, [_] => 1, [_, _, ..] => 2 }
+}
+
+fn slice_gap(v: &[bool]) -> u32 {
+    match v { [] => 0, [_, _, ..] => 2 }
+}
+
+fn wrong_length(v: [u32; 3]) -> u32 {
+    match v { [a, b] => a + b, _ => 0 }
+}
+
+fn rest_binding(v: [u32; 4]) -> u32 {
+    match v { [first, rest @ ..] => first }
+}
+
+fn binding(n: u32) -> u32 {
+    match n { small @ 0..=9 => small, _ => 0 }
+}
+
+fn sizes(n: usize) -> u32 {
+    match n { 0..=18446744073709551615 => 0 }
+}
+
+fn open_size(n: usize) -> u32 {
+    match n { 0 => 0, 1.. => 1 }
+}
+
+fn chars(c: char) -> u32 {
+    match c { '\0'..='\u{D7FF}' => 0, '\u{E000}'..='\u{10FFFF}' => 1 }
+}
+
+fn not_a_range(p: (u32, u32)) -> u32 {
+    match p { 1..=2 => 0, _ => 1 }
+}
+
+fn strings(s: &str) -> u32 {
+    match s { "a" => 0, "a" => 1, _ => 2 }
+}
+
+fn tuples(p: (bool, bool)) -> u32 {
+    match p { (true, _) => 0, (_, true) => 1 }
+}
