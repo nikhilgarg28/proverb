@@ -34,3 +34,4 @@ constructor examples are open on T1.
 The owner took T1 (a): the name of a tuple struct whose fields are all
 runtime fields is its constructor where a function pointer is expected,
 as in Rust (2026-12-09).
+The owner took T2 (b): a tuple struct is not `extern` (2026-12-09).
