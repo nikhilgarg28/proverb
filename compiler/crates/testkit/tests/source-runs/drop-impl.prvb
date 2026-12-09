@@ -1,5 +1,7 @@
 // Values whose types implement Drop, dropped at the end of `main`: the
-// drop of `Outer` ends its field `g`, whose type implements Drop too.
+// drop of `Outer` ends its field `g`, whose type implements Drop too. The
+// old path does not cover Drop implementations.
+//~ exit: 5
 struct Guard { n: u32 }
 
 impl Drop for Guard {
