@@ -1,6 +1,6 @@
 # RFC 0039: `matches!` in logic, and named arms of any shape
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/logical-matches.md
 - **Supersedes:** none
 
