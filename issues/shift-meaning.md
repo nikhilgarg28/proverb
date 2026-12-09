@@ -1,7 +1,8 @@
 # Shifts by their mathematical meaning at the source level
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner’s acceptance of RFC 0033 on 2026-12-09, recorded on PR #137
 - **Blocks:** acceptance of RFC 0033; elaboration of `<<`, `>>` and the shift methods to chapter 13 primitive operations
 - **Rules:** `ops.int.bits`, `ops.int.shift-methods`, `ops.split`, `ops.result-facts`, `logic.runtime-arith`
 
@@ -46,3 +47,11 @@ folded into the RFC's text; S1 and S2 remain.
 The first S1 recommendation (keep `u32`) rested on a wrong account of
 Rust, whose operators accept an amount of any integer type. The
 recommendation is now (b).
+
+### 2026-12-09, accepted
+
+The owner accepted RFC 0033 with S1 (b) and S2 as recommended
+(2026-12-09, 05:17 UTC): `<<` and `>>` take an amount of any unsigned
+integer type, the shift methods keep `u32`, and `checked_shr` and
+`overflowing_shr` stay. Its rules bind; the runtime side is built on
+PR #132.
