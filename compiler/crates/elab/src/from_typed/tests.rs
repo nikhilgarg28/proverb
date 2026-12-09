@@ -3234,3 +3234,81 @@ fn a_logic_match_on_a_recursive_type_skips_the_hypothesis() {
     );
     assert_eq!(d.value, k::lower_closed(&value).unwrap());
 }
+
+/// `struct Account { bal: u32, credits: Credits }` with `Credits` logical,
+/// and `fn open(a: u32) -> Account { Account { bal: a, credits: Credits {
+/// n: 3 } } }`: the logical field is a term of the struct value.
+#[test]
+fn a_logical_field_of_a_runtime_struct_is_a_term() {
+    use c::kernel as k;
+    let mut b = B::default();
+    let u32 = b.u32();
+    let credits = b.adt("app::Credits");
+    let path = b.path("app::Account");
+    let account_decl = t::TypedDecl {
+        path,
+        paths: b.paths.clone(),
+        file: 0,
+        node: NodeId(0),
+        tys: b.tys.clone(),
+        terms: vec![],
+        kind: t::DeclKind::Struct(t::StructDecl {
+            type_params: vec![],
+            indices: vec![],
+            fields: vec![
+                t::FieldDecl {
+                    name: "bal".into(),
+                    ty: u32,
+                    public: true,
+                },
+                t::FieldDecl {
+                    name: "credits".into(),
+                    ty: credits,
+                    public: true,
+                },
+            ],
+            tuple: false,
+            logical: false,
+            copy: false,
+            linear: false,
+            drops: false,
+            drop: None,
+        }),
+    };
+    let mut b = B::default();
+    let u32 = b.u32();
+    let credits = b.adt("app::Credits");
+    let account = b.adt("app::Account");
+    let a = b.local("a", u32);
+    let three = b.nat_lit(3);
+    let made = b.logic(
+        credits,
+        Role::Term,
+        K::Struct {
+            fields: vec![("n".into(), three)],
+            base: None,
+        },
+    );
+    let bal = b.copy(a);
+    let value = b.e(
+        account,
+        K::Struct {
+            fields: vec![("bal".into(), bal), ("credits".into(), made)],
+            base: None,
+        },
+    );
+    let body = b.block(account, vec![], Some(value));
+    let open = b.func("app::open", vec![(a, t::Mode::Val)], account, body);
+    let p = checks(&[logical_adt(false), account_decl, open]);
+    let s = p.structs.iter().find(|s| s.name == "app::Account").unwrap();
+    assert_eq!(
+        s.fields[1].1,
+        c::Ty::Logical {
+            ty: c::LogicalTy::Ty {
+                r#type: k::c("app::Credits", &[])
+            }
+        }
+    );
+    let text = format!("{:?}", body_of(&p, "app::open"));
+    assert!(text.contains("app::Credits.mk"), "{text}");
+}

@@ -856,6 +856,15 @@ impl Types<'_> {
             t::Ty::Ptr(e) => c::Ty::Ptr {
                 target: Box::new(self.ty(node, *e)?),
             },
+            t::Ty::Adt { path, .. }
+                if self.env.logical_adts.contains_key(self.d.path_of(*path)) =>
+            {
+                c::Ty::Logical {
+                    ty: c::LogicalTy::Ty {
+                        r#type: self.logical_type(node, id)?,
+                    },
+                }
+            }
             t::Ty::Adt {
                 path,
                 args,
@@ -890,9 +899,14 @@ impl Types<'_> {
                 ret: Box::new(self.ty(node, *ret)?),
             },
             t::Ty::Closure(_) => return unsupported(node, "a closure"),
-            t::Ty::Nat | t::Ty::IntLogic | t::Ty::Prop | t::Ty::Proof(_) => {
-                return unsupported(node, "a logical type");
-            }
+            // A logical value in a run-time position (a field, a
+            // parameter): its logical type (`core.syntax.types`).
+            t::Ty::Nat | t::Ty::IntLogic | t::Ty::Prop => c::Ty::Logical {
+                ty: c::LogicalTy::Ty {
+                    r#type: self.logical_type(node, id)?,
+                },
+            },
+            t::Ty::Proof(_) => return unsupported(node, "a proof in this position"),
         })
     }
 
@@ -2785,24 +2799,24 @@ impl<'a> Body<'a> {
                 let Some(decl) = self.tys.env.structs.get(name) else {
                     return unsupported(e.node, "a struct of this type");
                 };
-                let mut given = vec![];
-                for (f, v) in fields {
-                    given.push((f.clone(), self.operand(v)?));
-                }
+                // Run-time fields are operands, logical ones terms, each
+                // in declaration order (`core.syntax.rvalues`).
                 let mut ordered = vec![];
-                for (f, logical) in &decl.fields {
-                    if *logical {
-                        return unsupported(e.node, "a struct with logical fields");
-                    }
-                    match given.iter().position(|g| g.0 == *f) {
-                        Some(i) => ordered.push(given.swap_remove(i)),
-                        None => return unsupported(e.node, "a struct with a field left out"),
+                let mut logical = vec![];
+                for (f, is_logical) in &decl.fields {
+                    let Some((_, v)) = fields.iter().find(|(g, _)| g == f) else {
+                        return unsupported(e.node, "a struct with a field left out");
+                    };
+                    if *is_logical {
+                        logical.push((f.clone(), self.logic_term(v)?));
+                    } else {
+                        ordered.push((f.clone(), self.operand(v)?));
                     }
                 }
                 c::RVal::Struct {
                     ty,
                     fields: ordered,
-                    logical: vec![],
+                    logical,
                 }
             }
             K::Variant { variant, fields } => c::RVal::Variant {
