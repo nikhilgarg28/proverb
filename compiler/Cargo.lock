@@ -627,6 +627,7 @@ dependencies = [
 name = "proverb-erase"
 version = "0.0.0"
 dependencies = [
+ "proverb-codegen",
  "proverb-core",
  "proverb-target",
  "serde",
