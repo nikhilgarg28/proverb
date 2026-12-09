@@ -467,7 +467,11 @@ impl Types<'_> {
                     bounds.push(order(false, self.lit_at(p.node, p.ty, lo)?, at(s, level))?);
                 }
                 if let Some(hi) = hi {
-                    bounds.push(order(!inclusive, at(s, level), self.lit_at(p.node, p.ty, hi)?)?);
+                    bounds.push(order(
+                        !inclusive,
+                        at(s, level),
+                        self.lit_at(p.node, p.ty, hi)?,
+                    )?);
                 }
                 let mut whole = rest(s)?;
                 for b in bounds.into_iter().rev() {
@@ -500,7 +504,10 @@ impl Types<'_> {
                     // the field patterns, in declaration order, or none
                     // when this constructor is not the pattern's
                     let parts: Option<Vec<Option<&t::Pat>>> = match &p.kind {
-                        t::PatKind::Variant { variant, fields: ps } if variant == ctor => {
+                        t::PatKind::Variant {
+                            variant,
+                            fields: ps,
+                        } if variant == ctor => {
                             if ps.len() != fields.len() {
                                 return unsupported(p.node, "this pattern in logic");
                             }
@@ -516,7 +523,8 @@ impl Types<'_> {
                     };
                     let recursive = fields.iter().filter(|(_, ty)| *ty == whole_decl).count();
                     let base = s.binders.len();
-                    s.binders.extend(std::iter::repeat_n(None, fields.len() + recursive));
+                    s.binders
+                        .extend(std::iter::repeat_n(None, fields.len() + recursive));
                     let body = match &parts {
                         None => Ok(k::c("False", &[])),
                         Some(parts) => self.fields_prop(base, parts, prop, s, rest),

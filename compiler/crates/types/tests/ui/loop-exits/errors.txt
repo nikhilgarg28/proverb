@@ -1,0 +1,13 @@
+error[P0201]: this loop gives 2 entries, and this `break` passes 1
+  --> app/main.prvb:23:29
+   |
+23 |         if j == 3 { break # (_); }
+   |                             ^^^ expected 2 entries
+
+error[P0201]: this loop has no `gives`, so a `break` passes it nothing
+  --> app/main.prvb:27:15
+   |
+27 |         break # (_);
+   |               ^^^^^ entries passed here
+help: state what the loop gives: `while c gives(h: @P) { .. }`
+

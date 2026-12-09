@@ -2390,7 +2390,9 @@ impl<'a> Emit<'a> {
                 inclusive: *inclusive,
             },
             t::PatKind::Tuple(ps) => t::PatKind::Tuple(
-                ps.iter().map(|q| self.model_pattern(q, ties)).collect::<R<Vec<_>>>()?,
+                ps.iter()
+                    .map(|q| self.model_pattern(q, ties))
+                    .collect::<R<Vec<_>>>()?,
             ),
             t::PatKind::Struct { fields, rest } => t::PatKind::Struct {
                 fields: fields
@@ -2407,7 +2409,9 @@ impl<'a> Emit<'a> {
                     .collect::<R<Vec<_>>>()?,
             },
             t::PatKind::Or(ps) => t::PatKind::Or(
-                ps.iter().map(|q| self.model_pattern(q, ties)).collect::<R<Vec<_>>>()?,
+                ps.iter()
+                    .map(|q| self.model_pattern(q, ties))
+                    .collect::<R<Vec<_>>>()?,
             ),
             t::PatKind::Slice { .. } => {
                 return Err(Unsupported {
@@ -2957,7 +2961,11 @@ impl<'a> Emit<'a> {
         if !is_pattern(p.kind()) {
             return unsupported(n, "a `matches!` with no pattern");
         }
-        let scrutinee = if self.logic { self.term(e)? } else { self.scrutinee(e, false)? };
+        let scrutinee = if self.logic {
+            self.term(e)?
+        } else {
+            self.scrutinee(e, false)?
+        };
         let pat = self.pattern(p)?;
         let guard = match parts.next() {
             Some(g) if self.logic => Some(Box::new(self.term(g)?)),

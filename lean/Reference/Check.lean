@@ -63,6 +63,8 @@ structure BSt where
   value -/
   loops : List (Option Nat) := []
   broke : List Bool := []
+  /-- the `gives` block of each loop around, innermost first (`ops.loop.gives`) -/
+  loopGives : List (Option Nat) := []
   /-- the expression about to be checked is the function's result: an
   accessor's may end in a borrow (`fn.accessor`) -/
   result : Bool := false
@@ -1345,16 +1347,20 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     return t
   | "IfExpr" => ifExpr n exp res
   | "WhileExpr" =>
+    -- a loop's `gives` stands between the condition and the body
+    let parts := parts.filter (fun c => f.kind c != "Gives")
     let _ ← expr parts[0]! (some .bool)
     conditionLinks n parts[0]!
-    loopBody parts[1]! none
-    let t := unit
+    let t ← loopValue n parts[1]? parts[2]? exp
     expect n t exp
     return t
   | "LoopExpr" =>
+    let gives := f.child n "Gives"
+    if let some g := gives then loopGives g
+    let parts := parts.filter (fun c => f.kind c != "Gives")
     let v ← fresh
     let id := match v with | .var i => some i | _ => none
-    let (broke, _) ← withLoop id (do let _ ← expr parts[0]! (some unit))
+    let (broke, _) ← withLoop id gives (do let _ ← expr parts[0]! (some unit))
     let t := if broke then v else .never
     expect n t exp
     return t
@@ -1373,29 +1379,37 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
   | "ForExpr" => forExpr n exp
   | "LetExpr" =>
     -- a `let` link (`ops.match.if-let`)
-    let value := parts.find? (fun c => !isPatternKind (f.kind c))
+    let value := parts.find? (fun c => !isPatternKind (f.kind c) && f.kind c != "PermBinds")
     let (t, mode) ← scrutineeOf value
     if let some p := parts.find? (fun c => isPatternKind (f.kind c)) then
       pattern p t mode
       requireConsumedKept value mode p t
       modify fun st => { st with linkTypes := st.linkTypes.push (n, t) }
+    -- `let p # (st) = it.next()`: its call's proofs (`ops.for.place`)
+    bindProofNames (f.child n "PermBinds")
     expect n .bool exp
     return .bool
   | "BreakExpr" =>
+    -- `break v # (p)`: the value, and the loop's `gives` entries
+    -- (`ops.loop.gives`)
+    let (value, entries) := match parts[0]? with
+      | some w =>
+        if f.kind w == "WithPerms" then
+          ((f.nodes w).find? (fun c => !["Args", "NamedPerms"].contains (f.kind c)), some w)
+        else (some w, none)
+      | none => (none, none)
+    if let some w := entries then breakEntries w
     match (← get).loops with
     | [] =>
       report "P0212" n
-      for p in parts do let _ ← expr p none
+      if let some p := value then let _ ← expr p none
     | some v :: _ =>
       modify fun s => { s with broke := true :: s.broke.tail }
-      match parts[0]? with
+      match value with
       | some p => let _ ← expr p (some (.var v))
       | none => let _ ← unify (.var v) unit
     | none :: _ =>
-      -- only `loop` has a value
-      if let some p := parts[0]? then
-        report "P0212" n
-        let _ ← expr p none
+      if let some p := value then let _ ← expr p none
     return .never
   | "ContinueExpr" =>
     if (← get).loops.isEmpty then report "P0212" n
@@ -1726,6 +1740,10 @@ partial def letStmt (n : Nat) : B Bool := do
     if init.isNone then
       if let some tok := f.child p "Ident" then
         modify fun s => { s with locals := s.locals.modify tok fun l => { l with later := true } }
+  -- `let r # (e) = loop gives(..) { .. };`: the loop's proofs (`ops.loop.gives`)
+  if let some e := init then
+    if ["LoopExpr", "WhileExpr", "ForExpr"].contains (f.kind e) then
+      bindProofNames (f.child n "PermBinds")
   -- `h: let p = e else { .. };` (`ops.match.named.let`)
   if let some h := f.child n "Ident" then
     modify fun s => { s with locals := s.locals.insert h { ty := .proof, mode := .val, mutable := false } }
@@ -1750,15 +1768,75 @@ partial def ifExpr (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     let _ ← exprR els (some (exp.getD a)) res
     return a
 
-partial def loopBody (body : Nat) (marker : Option Nat) : B Unit := do
-  let _ ← withLoop marker (do let _ ← expr body (some unit))
-
-partial def withLoop (id : Option Nat) (k : B Unit) : B (Bool × Unit) := do
-  modify fun s => { s with loops := id :: s.loops, broke := false :: s.broke }
+partial def withLoop (id : Option Nat) (gives : Option Nat) (k : B Unit) : B (Bool × Unit) := do
+  modify fun s => { s with loops := id :: s.loops, broke := false :: s.broke,
+                           loopGives := gives :: s.loopGives }
   k
   let broke := (← get).broke.head!
-  modify fun s => { s with loops := s.loops.tail, broke := s.broke.tail }
+  modify fun s => { s with loops := s.loops.tail, broke := s.broke.tail,
+                           loopGives := s.loopGives.tail }
   return (broke, ())
+
+/-- The body of `while` or `for` and its `else` block: the loop's value is
+what its `break`s give and what the `else` block gives, `()` with none
+(`ops.loop.gives`). -/
+partial def loopValue (n : Nat) (body els : Option Nat) (exp : Option Ty) : B Ty := do
+  let f ← file
+  let gives := f.child n "Gives"
+  if let some g := gives then loopGives g
+  let v ← fresh
+  if let some t := exp then let _ ← unify v t
+  let id := match v with | .var i => some i | _ => none
+  let (broke, _) ← withLoop id gives (do if let some b := body then let _ ← expr b (some unit))
+  let set := exp.isSome || broke
+  match els with
+  | some e =>
+    if set then
+      let t ← expr e (some v)
+      if (← shallow v) == .never then return t
+      return v
+    else expr e none
+  | none =>
+    if set then
+      expect n unit (some v)
+      -- a value only a `break` gave is not the loop's
+      return if exp.isSome then v else unit
+    else return unit
+
+/-- A loop's `gives`: each proof's proposition (`ops.loop.gives`). -/
+partial def loopGives (g : Nat) : B Unit := do
+  let f ← file
+  for entry in (f.nodes g).filter (fun c => f.kind c == "ContractItem") do
+    if let some t := (f.nodes entry).find? (fun c => isType (f.kind c)) then propositions t
+
+/-- `break # (p, ..)` or `break # {h: p}`: entries of the loop's `gives`,
+each a proof (`ops.loop.gives`). -/
+partial def breakEntries (w : Nat) : B Unit := do
+  let f ← file
+  let some (some g) := (← get).loopGives.head? | report "P0201" w
+  let expected := ((f.nodes g).filter (fun c => f.kind c == "ContractItem")).size
+  let args ← match f.child w "Args" with
+    | some list =>
+      let args := f.nodes list
+      if args.size != expected then report "P0201" list
+      pure args
+    | none => pure <| match f.child w "NamedPerms" with
+      | some l => ((f.nodes l).filter (fun e => f.kind e == "PermEntry")).filterMap
+          (fun e => (f.nodes e)[0]?)
+      | none => #[]
+  for a in args do logical do let _ ← expr a (some .proof)
+
+/-- The names `# (..)` binds after a `for` pattern, in a `let` link, or
+after a loop's `let`: each a proof. -/
+partial def bindProofNames (b : Option Nat) : B Unit := do
+  let f ← file
+  let some b := b | return
+  let named := match f.child b "NamedPerms" with
+    | some l => ((f.nodes l).filter (fun e => f.kind e == "PermEntry")).filterMap
+        (fun e => ((f.children e).filter (fun t => f.kind t == "Ident"))[1]?)
+    | none => #[]
+  for t in (f.children b).filter (fun t => f.kind t == "Ident") ++ named do
+    modify fun s => { s with locals := s.locals.insert t { ty := .proof, mode := .val, mutable := false } }
 
 /-- Select the declared standard trait before asking the ordinary evidence
 and normalization query for its associated value. -/
@@ -1786,8 +1864,11 @@ partial def forExpr (n : Nat) (exp : Option Ty) : B Ty := do
   let f ← file
   let parts := f.nodes n
   let pat := parts.find? (fun c => isPatternKind (f.kind c))
-  let body := parts.back?.filter (fun c => f.kind c == "Block")
-  let head := parts.find? (fun c => some c != pat && some c != body)
+  -- after the head: the body, then the `else` block
+  let rest := parts.filter (fun c => some c != pat && !["Gives", "PermBinds"].contains (f.kind c))
+  let head := rest[0]?
+  let body := rest[1]?
+  let els := rest[2]?
   let elem ← match head with
     | some h =>
       if f.kind h == "RefExpr" then
@@ -1807,8 +1888,9 @@ partial def forExpr (n : Nat) (exp : Option Ty) : B Ty := do
     pattern p elem .val
     requireKept p elem true
     requireIrrefutable p elem
-  if let some b := body then loopBody b none
-  let t := unit
+  -- `for x # (st) in ..`: the step's proof (`ops.for.place`)
+  bindProofNames (f.child n "PermBinds")
+  let t ← loopValue n body els exp
   expect n t exp
   return t
 

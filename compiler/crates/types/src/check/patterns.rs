@@ -806,9 +806,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.pattern(p, t, mode);
             self.require_refutable(p, t, "the rest of `matches!`");
         }
-        let result = if logic { self.mk(Kind::Prop) } else { self.bool() };
+        let result = if logic {
+            self.mk(Kind::Prop)
+        } else {
+            self.bool()
+        };
         if let Some(g) = g {
-            let exp = super::Exp { ty: result, why: None };
+            let exp = super::Exp {
+                ty: result,
+                why: None,
+            };
             self.check(g, Some(&exp));
         }
         result
@@ -844,9 +851,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::RefPat => Some("a reference pattern"),
             K::WitnessPat => Some("a proof pattern"),
             K::IdentPat if p.child(K::Mut).is_some() => Some("a binding mode"),
-            K::LitPat if p.children().any(|t| t.kind() == K::Str) => {
-                Some("a string literal")
-            }
+            K::LitPat if p.children().any(|t| t.kind() == K::Str) => Some("a string literal"),
             _ => None,
         };
         if let Some(what) = what {
@@ -861,7 +866,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             );
             return;
         }
-        for c in p.children().filter(|c| is_pattern(c.kind()) || c.kind() == K::FieldPat) {
+        for c in p
+            .children()
+            .filter(|c| is_pattern(c.kind()) || c.kind() == K::FieldPat)
+        {
             if c.kind() == K::FieldPat {
                 for f in c.children().filter(|f| is_pattern(f.kind())) {
                     self.logical_pattern(f);
