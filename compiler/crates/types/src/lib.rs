@@ -55,6 +55,10 @@ pub struct Checked {
     /// as runtime code, the types found in its signature's logical code,
     /// if they were kept and it has any
     pub logical: Vec<Option<Body>>,
+    /// one per implementation of `sigs`, one per associated type of it:
+    /// the types found in the logical code of its value, if they were kept
+    /// and it has any (`type Bound<p: Prop> = @p;`)
+    pub associated: Vec<Vec<Option<Body>>>,
     /// Present for bodies checked with source artifact reuse.
     pub revisions: Vec<Option<replay::Revision>>,
 }
@@ -181,6 +185,11 @@ fn run(
         }
         (body, counted.then_some((key, Some(false))))
     });
+    let associated_results = in_parallel(sigs.impls.len(), threads, |i| {
+        (0..sigs.impls[i].associated.len())
+            .map(|k| check::check_associated(&cx, ImplId(i as u32), k))
+            .collect::<Vec<_>>()
+    });
     let mut files: Vec<FileTypes> = resolved
         .world
         .files
@@ -222,6 +231,17 @@ fn run(
         bodies.push(r.body);
         logical.push(r.logical);
     }
+    let mut associated = Vec::with_capacity(associated_results.len());
+    for results in associated_results {
+        let mut bodies = Vec::with_capacity(results.len());
+        for r in results {
+            for (file, d) in r.diags {
+                files[file.0 as usize].diags.push(d);
+            }
+            bodies.push(r.logical);
+        }
+        associated.push(bodies);
+    }
     for f in &mut files {
         f.diags.sort_by_key(|d| d.primary.span.start);
         // a declaration's error is found at each use that expands it
@@ -234,6 +254,7 @@ fn run(
             sigs,
             bodies,
             logical,
+            associated,
             revisions,
         },
         SourceReuse {
@@ -560,22 +581,6 @@ fn associated_classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnost
             let Some(declared) = tr.associated.iter().find(|d| d.name == a.name) else {
                 continue;
             };
-            if declared.proof && !is_proof_type(sigs, &imp.generics, value) {
-                let shown = show(reader, sigs, &imp.generics, value);
-                out.push((
-                    imp.file,
-                    associated_failure(
-                        reader,
-                        (imp, a, tr, declared),
-                        format!(
-                            "`{shown}` is not a proof type, and `{}` is declared `Proof`",
-                            a.name
-                        ),
-                        format!("`{shown}` is not a proof type"),
-                    ),
-                ));
-                continue;
-            }
             let missing = queries::associated_value_classes(
                 reader,
                 sigs,
@@ -597,58 +602,30 @@ fn associated_classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnost
                 Ok(None) | Err(_) => None,
             };
             let Some((what, why)) = failure else { continue };
+            let tree = reader.tree(imp.file);
+            let member = tree.node(a.node);
+            let span = member
+                .children()
+                .find(|c| items::is_type_node(c.kind()))
+                .map_or(member.span(), |t| t.span());
             let shown = show(reader, sigs, &imp.generics, value);
-            out.push((
-                imp.file,
-                associated_failure(
-                    reader,
-                    (imp, a, tr, declared),
-                    format!("`{shown}` {what}, and {why}"),
-                    format!("`{shown}` {what}"),
-                ),
-            ));
+            let d = Diagnostic::new(
+                codes::GENERIC_REQUIREMENT,
+                format!("`{shown}` {what}, and {why}"),
+                span,
+                format!("`{shown}` {what}"),
+            );
+            let at = reader.tree(tr.file).node(declared.node).span();
+            let d = if tr.file == imp.file {
+                d.also(at, "declared here")
+            } else {
+                let f = reader.resolved.world.file(tr.file);
+                d.related(&Source::new(&f.path, &f.text), at, "declared here")
+            };
+            out.push((imp.file, d));
         }
     }
     out
-}
-
-/// An associated value that lacks a class its declaration asks for,
-/// reported at the value and pointing at the declaration.
-fn associated_failure(
-    reader: &Reader<'_>,
-    (imp, a, tr, declared): (&ImplSig, &AssociatedSig, &items::TraitSig, &AssociatedSig),
-    message: String,
-    label: String,
-) -> Diagnostic {
-    let tree = reader.tree(imp.file);
-    let member = tree.node(a.node);
-    let span = member
-        .children()
-        .find(|c| items::is_type_node(c.kind()))
-        .map_or(member.span(), |t| t.span());
-    let d = Diagnostic::new(codes::GENERIC_REQUIREMENT, message, span, label);
-    let at = reader.tree(tr.file).node(declared.node).span();
-    if tr.file == imp.file {
-        d.also(at, "declared here")
-    } else {
-        let f = reader.resolved.world.file(tr.file);
-        d.related(&Source::new(&f.path, &f.text), at, "declared here")
-    }
-}
-
-/// Whether `t` is a proof type (`types.class.proof`): `@P`, or a type
-/// parameter or associated type declared `Proof`.
-pub(crate) fn is_proof_type(sigs: &Sigs, generics: &[Generic], t: Ty) -> bool {
-    match sigs.interner.global_kind(t) {
-        Kind::Proof => true,
-        Kind::Param(i) => generics.get(i as usize).is_some_and(|g| g.proof),
-        Kind::Associated(id, member, _) => sigs
-            .traits
-            .get(&id)
-            .and_then(|tr| tr.associated.iter().find(|a| a.token == member))
-            .is_some_and(|a| a.proof),
-        _ => false,
-    }
 }
 
 /// Two own methods of a type with one name: an error at the later

@@ -149,7 +149,6 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
         bound_nodes: Vec::new(),
         default: None,
         in_contract: false,
-        proof: false,
     }];
     scope.extend(tr.generics.iter().cloned());
     let mut e = Emit::new(resolved, sigs, &empty, &scope, tr.file);
@@ -164,10 +163,31 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
     }
     let mut type_params = e.type_params(decl, &scope, &own)?;
     type_params.remove(0);
+    let mut assoc_decls = Vec::new();
     for a in &tr.associated {
-        if a.indexed || a.logical || !a.bounds.is_empty() {
-            return unsupported(decl, "an associated type with bounds or indices");
+        if a.logical {
+            return unsupported(decl, "a logical associated type");
         }
+        // a plain one is its name alone
+        if a.indices.is_empty() && !a.copy && a.discard && a.bounds.is_empty() {
+            continue;
+        }
+        let member = e.node(a.node);
+        let mut indices = Vec::new();
+        for index in &a.indices {
+            indices.push((index.name.clone(), e.ty(member, index.ty)?));
+        }
+        let mut bounds = Vec::new();
+        for b in &a.bounds {
+            bounds.push(e.trait_ref(member, b)?);
+        }
+        assoc_decls.push(t::AssocDecl {
+            name: a.name.clone(),
+            indices,
+            copy: a.copy,
+            maybe_linear: !a.discard,
+            bounds,
+        });
     }
     let assocs = tr.associated.iter().map(|a| a.name.clone()).collect();
     let mut members = Vec::new();
@@ -180,12 +200,21 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
         supertraits,
         assocs,
         members,
+        assoc_decls,
     });
     Ok(e.finish(path, tr.file, tr.node, kind))
 }
 
 /// The typed tree of an `impl` block: inherent or of a trait.
-pub fn emit_impl(resolved: &Resolved, sigs: &Sigs, id: crate::items::ImplId) -> R<t::TypedDecl> {
+///
+/// `associated` holds, for each associated type of the implementation,
+/// what checking found in the logical code of its value.
+pub fn emit_impl(
+    resolved: &Resolved,
+    sigs: &Sigs,
+    associated: &[Option<Body>],
+    id: crate::items::ImplId,
+) -> R<t::TypedDecl> {
     let imp = &sigs.impls[id.0 as usize];
     let decl = resolved.world.file(imp.file).parsed.tree.node(imp.node);
     let empty = Body::default();
@@ -216,14 +245,51 @@ pub fn emit_impl(resolved: &Resolved, sigs: &Sigs, id: crate::items::ImplId) -> 
     };
     let self_ty = e.ty(decl, imp.self_ty)?;
     let mut assoc_tys = Vec::new();
-    for a in &imp.associated {
+    let mut assoc_values = Vec::new();
+    for (k, a) in imp.associated.iter().enumerate() {
         let Some(value) = a.value else {
             return unsupported(decl, "an associated type with no definition");
         };
-        if a.indexed || a.logical {
-            return unsupported(decl, "an associated type with indices");
+        if a.logical {
+            return unsupported(decl, "a logical associated type");
         }
-        assoc_tys.push((a.name.clone(), e.ty(decl, value)?));
+        if !a.indexed {
+            assoc_tys.push((a.name.clone(), e.ty(decl, value)?));
+            continue;
+        }
+        // its indices are the locals of its value, which may name them
+        let member = e.node(a.node);
+        let Some(written) = member.children().find(|c| crate::items::is_type_node(c.kind())) else {
+            return unsupported(member, "an associated type with no definition");
+        };
+        let body = associated.get(k).and_then(|b| b.as_ref()).unwrap_or(&empty);
+        let outer = std::mem::replace(&mut e.body, body);
+        let outer_locals = std::mem::take(&mut e.locals);
+        let outer_index = std::mem::take(&mut e.local_index);
+        let mut indices = Vec::new();
+        let mut emitted = Ok(());
+        for index in &a.indices {
+            match e.ty(member, index.ty) {
+                Ok(ty) => {
+                    let token = e.node(index.decl);
+                    indices.push(e.declare(token, &index.name, ty, false));
+                }
+                Err(err) => {
+                    emitted = Err(err);
+                    break;
+                }
+            }
+        }
+        let value = emitted.and_then(|()| e.written_ty(written, value));
+        e.body = outer;
+        let locals = std::mem::replace(&mut e.locals, outer_locals);
+        e.local_index = outer_index;
+        assoc_values.push(t::AssocValue {
+            name: a.name.clone(),
+            indices,
+            locals,
+            value: value?,
+        });
     }
     let mut members = Vec::new();
     for &m in &imp.methods {
@@ -236,6 +302,7 @@ pub fn emit_impl(resolved: &Resolved, sigs: &Sigs, id: crate::items::ImplId) -> 
         self_ty,
         assoc_tys,
         members,
+        assoc_values,
     });
     Ok(e.finish(path, imp.file, imp.node, kind))
 }
@@ -536,6 +603,11 @@ impl<'a> Emit<'a> {
     }
 
     // ---- the declaration ---------------------------------------------
+
+    /// The node `index` of the declaration's file.
+    fn node(&self, index: u32) -> Node<'a> {
+        self.resolved.world.file(self.file).parsed.tree.node(index)
+    }
 
     fn declare(&mut self, token: Node<'_>, name: &str, ty: t::TyId, mutable: bool) -> t::LocalId {
         let id = t::LocalId(self.locals.len() as u32);
@@ -909,9 +981,8 @@ impl<'a> Emit<'a> {
             }
         };
         for (i, entry) in crate::items::contract_entries(callee_decl, K::Needs).enumerate() {
-            let proof = sig.proof_entry(self.sigs, entry);
             if let Some(&Some(given)) = givens.get(i) {
-                if !proof {
+                if entry.child(K::ProofType).is_none() {
                     return unsupported(given, "a permission passed with `#`");
                 }
                 out.push(match given.kind() {
@@ -930,7 +1001,7 @@ impl<'a> Emit<'a> {
                 return unsupported(n, "a call of a function with an entry with no type");
             };
             out.push(match written.kind() {
-                _ if proof => t::Entry::Hole,
+                K::ProofType => t::Entry::Hole,
                 _ => {
                     let (mode, ty) = self.permission_ty(n, sig, entry, Some(types))?;
                     t::Entry::Perm { ty, mode }
@@ -2518,7 +2589,7 @@ fn emit_where(
             out.push((
                 imp.file.0,
                 format!("impl {}", impl_path(resolved, sigs, id)),
-                emit_impl(resolved, sigs, id),
+                emit_impl(resolved, sigs, &checked.associated[i], id),
             ));
         }
     }

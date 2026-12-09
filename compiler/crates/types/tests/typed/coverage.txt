@@ -1,11 +1,10 @@
-trees: 263
+trees: 264
 28: a declaration with a logical or const parameter
 25: a type this stage does not check yet
 12: a call this stage did not resolve to a function
+11: an operator on a type that is not primitive
 9: a value whose model is not computed yet
-7: an operator on a type that is not primitive
 6: a struct with logical, proof or permission fields
-5: a proposition named by its declaration
 4: this expression (RefExpr)
 3: a field of a value that is not a place
 3: an accessor

@@ -56,9 +56,6 @@ pub struct Generic {
     /// call's inference does not fix it (`gen.param.default.call`).
     #[serde(default)]
     pub in_contract: bool,
-    /// `T: Proof`: a proof type (`types.class.proof`)
-    #[serde(default)]
-    pub proof: bool,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -143,13 +140,21 @@ pub struct AssociatedSig {
     pub discard: bool,
     /// The declaration supplies an erased type in its checked logical witness.
     pub logical: bool,
-    /// Declared `Proof`: each implementation's value is a proof type
-    /// (`types.class.proof`).
+    /// The member's own logical parameters, `type Bound<p: Prop>`.
     #[serde(default)]
-    pub proof: bool,
+    pub indices: Vec<AssociatedIndex>,
     pub indexed: bool,
     pub bounds: Vec<TraitApplication>,
     pub value: Option<Ty>,
+}
+
+/// A logical parameter of an associated type member.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct AssociatedIndex {
+    pub name: String,
+    /// the token that declares it
+    pub decl: u32,
+    pub ty: Ty,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -225,23 +230,6 @@ pub struct RecordEntry {
     pub node: u32,
     pub mode: Mode,
     pub ty: Ty,
-}
-
-impl FnSig {
-    /// Whether contract entry `entry` of this function is a proof entry
-    /// (`types.class.proof`): written `@(..)`, or of a type declared
-    /// `Proof`. A proof entry is filled as a hole or passed by name, and
-    /// erased; any other is a permission.
-    pub fn proof_entry(&self, sigs: &Sigs, entry: Node<'_>) -> bool {
-        entry.child(K::ProofType).is_some()
-            || self
-                .contract_tys
-                .iter()
-                .find(|e| e.node == entry.index())
-                .is_some_and(|e| {
-                    e.mode == Mode::Val && crate::is_proof_type(sigs, &self.generics, e.ty)
-                })
-    }
 }
 
 pub fn unit_need(entry: Node<'_>) -> Option<Mode> {
@@ -1062,7 +1050,6 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             let mut copy = false;
             let mut discard = true;
             let mut logical = false;
-            let mut proof = false;
             let nodes = member
                 .child(K::Bounds)
                 .into_iter()
@@ -1081,7 +1068,6 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                     Some("Copy") => copy = true,
                     Some("Discard") if bound.child(K::Question).is_some() => discard = false,
                     Some("Logical") => logical = true,
-                    Some("Proof") => proof = true,
                     _ => {}
                 }
             }
@@ -1099,14 +1085,40 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             } else {
                 vec![]
             };
+            // the member's own logical parameters, `type Bound<p: Prop>`:
+            // each one's name, declaring token and type
+            let indices = member
+                .child(K::Generics)
+                .into_iter()
+                .flat_map(|g| g.children())
+                .filter(|c| !c.is_token())
+                .filter_map(|p| {
+                    let name = p.child(K::Ident)?;
+                    let ty = match p
+                        .child(K::Bounds)
+                        .into_iter()
+                        .flat_map(|b| b.children())
+                        .filter(|b| b.kind() == K::Bound)
+                        .find_map(|b| b.child(K::PathType))
+                    {
+                        Some(bound) => self.ty(bound),
+                        None => self.unknown(),
+                    };
+                    Some(AssociatedIndex {
+                        name: name.text(self.reader.text(self.file)).into(),
+                        decl: name.index(),
+                        ty,
+                    })
+                })
+                .collect();
             out.push(AssociatedSig {
+                indices,
                 name: token.text(self.reader.text(self.file)).into(),
                 node: member.index(),
                 token: token.index(),
                 copy,
                 discard,
                 logical,
-                proof,
                 indexed: member.child(K::Generics).is_some() || member.child(K::Params).is_some(),
                 bounds,
                 value,
@@ -1730,7 +1742,6 @@ pub(crate) fn read_generics(
                 .collect(),
             default: generic_default(p).map(|d| d.index()),
             in_contract: false,
-            proof: false,
         };
         if p.kind() == K::GenericParam
             && let Some(bounds) = p.child(K::Bounds)
@@ -1754,8 +1765,6 @@ pub(crate) fn read_generics(
                             generic.maybe_linear = true;
                         } else if std == "Copy" {
                             generic.copy = true;
-                        } else if std == "Proof" {
-                            generic.proof = true;
                         }
                     }
                     Some(d) if logical_bound(reader, d) => {
@@ -1791,7 +1800,6 @@ pub(crate) fn self_generic() -> Generic {
         bound_nodes: Vec::new(),
         default: None,
         in_contract: false,
-        proof: false,
     }
 }
 
@@ -1842,24 +1850,6 @@ fn derive_arguments(
 ) {
     if let Some(bounds) = decl.child(K::Bounds) {
         derive_list_arguments(reader, file, bounds, diags);
-        // a proof type is written `@P`, never derived (`types.class.proof`)
-        for bound in bounds.children().filter(|b| b.kind() == K::Bound) {
-            let Some(last) = bound.child(K::PathType).and_then(last_segment) else {
-                continue;
-            };
-            if std_name(reader.def(file, last.index())).is_some_and(|(n, _, _)| n == "Proof") {
-                diags.push((
-                    file,
-                    Diagnostic::new(
-                        codes::CLASS_IMPLEMENTED,
-                        "`Proof` is never derived",
-                        last.span(),
-                        "the class of proof types",
-                    )
-                    .note("a proof type is `@P`, or a type parameter or associated type declared `Proof`"),
-                ));
-            }
-        }
     }
 }
 
@@ -2341,7 +2331,6 @@ fn collect_file(
             bound_nodes: vec![],
             default: None,
             in_contract: false,
-            proof: false,
         }];
         outer.extend(generics.clone());
         let self_ty = sigs.interner.mk(Kind::Param(0));
@@ -2606,6 +2595,9 @@ fn merge(
                 }
                 for a in &mut imp.associated {
                     a.value = a.value.map(&mut mv);
+                    for index in &mut a.indices {
+                        index.ty = mv(index.ty);
+                    }
                     for b in &mut a.bounds {
                         b.receiver = mv(b.receiver);
                         for argument in &mut b.arguments {
@@ -2627,6 +2619,9 @@ fn merge(
                 }
                 for a in &mut tr.associated {
                     a.value = a.value.map(&mut mv);
+                    for index in &mut a.indices {
+                        index.ty = mv(index.ty);
+                    }
                     for b in &mut a.bounds {
                         b.receiver = mv(b.receiver);
                         for argument in &mut b.arguments {
@@ -2829,22 +2824,15 @@ fn implementation(
         && let Some((class, _, _)) = interface
             .as_ref()
             .and_then(|(d, _)| std_name(Some(*d)))
-            .filter(|(name, _, _)| matches!(*name, "Copy" | "Discard" | "Logical" | "Proof"))
+            .filter(|(name, _, _)| matches!(*name, "Copy" | "Discard" | "Logical"))
     {
-        let d = if class == "Proof" {
-            Diagnostic::new(
-                codes::CLASS_IMPLEMENTED,
-                "`Proof` is not implemented",
-                i.span(),
-                "the class of proof types",
-            )
-            .note("a proof type is `@P`, or a type parameter or associated type declared `Proof`")
+        let help = if class == "Discard" {
+            "every type is `Discard` unless it is declared `#[derive(!Discard)]`".to_string()
         } else {
-            let help = if class == "Discard" {
-                "every type is `Discard` unless it is declared `#[derive(!Discard)]`".to_string()
-            } else {
-                format!("write `#[derive({class})]` on the type's declaration")
-            };
+            format!("write `#[derive({class})]` on the type's declaration")
+        };
+        sigs.diags.push((
+            file,
             Diagnostic::new(
                 codes::CLASS_IMPLEMENTED,
                 format!("`{class}` is derived, not implemented"),
@@ -2852,9 +2840,8 @@ fn implementation(
                 "a class",
             )
             .help(help)
-            .note("the compiler derives `Copy`, `Logical` and `!Discard`, and checks what each requires of the fields")
-        };
-        sigs.diags.push((file, d));
+            .note("the compiler derives `Copy`, `Logical` and `!Discard`, and checks what each requires of the fields"),
+        ));
     }
     let id = ImplId(sigs.impls.len() as u32);
     sigs.impls.push(ImplSig {
@@ -2946,7 +2933,6 @@ fn function(
                     bound_nodes: Vec::new(),
                     default: None,
                     in_contract: false,
-                    proof: false,
                 });
             }
         }

@@ -7,9 +7,8 @@ trait std::cmp::PartialEq	uses: it uses `std::cmp::PartialEq::eq`, which is not 
 trait std::cmp::Eq	uses: it uses `std::cmp::PartialEq`, which is not covered
 trait std::cmp::PartialOrd	uses: it uses `std::cmp::PartialEq`, which is not covered
 trait std::cmp::Ord	uses: it uses `std::cmp::Eq`, which is not covered
-trait std::iter::Consume	typed trees: an associated type with bounds or indices
 trait std::logical::Model	uses: it uses `std::logical::Model::model`, which is not covered
-trait std::ops::Assurance	typed trees: an associated type with bounds or indices
+trait std::ops::Assurance	uses: it uses `std::ops::Assurance::weaken`, which is not covered
 trait std::ops::Add	uses: it uses `std::ops::Add::add_ok`, which is not covered
 trait std::ops::Sub	uses: it uses `std::ops::Sub::sub_ok`, which is not covered
 trait std::ops::Mul	uses: it uses `std::ops::Mul::mul_ok`, which is not covered
@@ -32,7 +31,7 @@ trait std::ops::BitOrAssign	uses: it uses `std::ops::BitOrAssign::bitor_assign_o
 trait std::ops::BitXorAssign	uses: it uses `std::ops::BitXorAssign::bitxor_assign_ok`, which is not covered
 trait std::ops::ShlAssign	uses: it uses `std::ops::ShlAssign::shl_assign_ok`, which is not covered
 trait std::ops::ShrAssign	uses: it uses `std::ops::ShrAssign::shr_assign_ok`, which is not covered
-trait std::ops::Index	typed trees: an associated type with bounds or indices
+trait std::ops::Index	uses: it uses `std::ops::Index::in_bounds`, which is not covered
 trait std::ops::IndexMut	uses: it uses `std::ops::Index`, which is not covered
 trait std::perm::Fungible	uses: it uses `std::perm::Fungible::same`, which is not covered
 trait std::perm::Charter	uses: it uses `std::perm::Charter::assoc`, which is not covered
@@ -44,8 +43,8 @@ impl std::lifetime::impl#4	uses: it uses `std::perm::Charter`, which is not cove
 impl std::logical::impl#0	uses: it uses `std::logical::impl#0::widen`, which is not covered
 impl std::logical::impl#1	uses: it uses `std::logical::impl#1::widen`, which is not covered
 impl std::logical::impl#2	uses: it uses `std::logical::impl#2::widen`, which is not covered
-impl std::ops::impl#0	uses: it uses `std::ops::Assurance`, which is not covered
-impl std::ops::impl#1	uses: it uses `std::ops::Assurance`, which is not covered
+impl std::ops::impl#0	elaboration: a logical member at a run-time type is not supported yet
+impl std::ops::impl#1	elaboration: a logical member at a run-time type is not supported yet
 impl std::option::Option	uses: it uses `std::option::Option::is_some`, which is not covered
 impl std::option::impl#1	uses: it uses `std::cmp::PartialEq`, which is not covered
 impl std::option::impl#2	uses: it uses `std::cmp::Eq`, which is not covered
@@ -397,7 +396,6 @@ fn std::cmp::PartialOrd::le	uses: it uses `std::cmp::PartialOrd`, which is not c
 fn std::cmp::PartialOrd::gt	uses: it uses `std::cmp::PartialOrd`, which is not covered
 fn std::cmp::PartialOrd::ge	uses: it uses `std::cmp::PartialOrd`, which is not covered
 fn std::cmp::Ord::cmp	typed trees: a value whose model is not computed yet
-fn std::iter::Consume::into_iter	uses: it uses `std::iter::Consume`, which is not covered
 fn std::lifetime::read	typed trees: a declaration with a logical or const parameter
 fn std::lifetime::Ref::get	typed trees: a declaration with a logical or const parameter
 fn std::lifetime::Ref::deref	typed trees: a declaration with a logical or const parameter
@@ -451,7 +449,7 @@ fn std::logical::len	typed trees: a value whose model is not computed yet
 fn std::logical::get	typed trees: a type this stage does not check yet
 fn std::mem::replace	typed trees: a value whose model is not computed yet
 fn std::mem::swap	typed trees: a value whose model is not computed yet
-fn std::ops::Assurance::bound	elaboration: a logic fn without a body is not supported yet
+fn std::ops::Assurance::bound	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::ops::Assurance::weaken	typed trees: a declaration with a logical or const parameter
 fn std::ops::Assurance::fail	typed trees: a declaration with a logical or const parameter
 fn std::ops::Add::add_ok	typed trees: a type this stage does not check yet
@@ -504,7 +502,6 @@ fn std::ops::Index::index_value	typed trees: a type this stage does not check ye
 fn std::ops::Index::index	typed trees: an accessor
 fn std::ops::IndexMut::index_mut	typed trees: an accessor
 fn std::ops::unreachable	typed trees: a proposition named by its declaration
-fn std::ops::assert	typed trees: a proposition named by its declaration
 fn std::ops::impl#0::weaken	typed trees: a declaration with a logical or const parameter
 fn std::ops::impl#0::fail	typed trees: a declaration with a logical or const parameter
 fn std::ops::impl#1::weaken	typed trees: a declaration with a logical or const parameter
