@@ -526,6 +526,9 @@ pub struct NeedsParam {
 pub struct TyParam {
     pub name: String,
     pub bounds: Vec<String>,
+    /// Marked `?Discard` (`types.param.discard`): no `drop` exists for it.
+    #[serde(default)]
+    pub maybe_linear: bool,
 }
 
 /// An owned result, or the places an accessor yields with their modes
@@ -608,11 +611,23 @@ pub enum OpMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Intrinsic {
-    Arith { op: ArithOp, mode: OpMode },
-    Cmp { op: CmpOp },
+    Arith {
+        op: ArithOp,
+        mode: OpMode,
+    },
+    Cmp {
+        op: CmpOp,
+    },
     Not,
-    Neg { mode: OpMode },
-    Convert { mode: OpMode },
+    Neg {
+        mode: OpMode,
+    },
+    Convert {
+        mode: OpMode,
+    },
+    /// `drop<T>(move p)` (`core.ctx.drop`): ends a whole value of a type
+    /// that is `Discard` and not plain.
+    Drop,
 }
 
 /// An enum: each variant with its payload types, which may mention the

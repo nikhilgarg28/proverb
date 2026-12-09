@@ -83,6 +83,8 @@ pub enum Rule {
     CheckUnpack,
     #[serde(rename = "core.ctx")]
     Ctx,
+    #[serde(rename = "core.ctx.drop")]
+    CtxDrop,
     #[serde(rename = "core.ctx.unsized")]
     CtxUnsized,
     #[serde(rename = "core.syntax.functions")]
@@ -142,6 +144,7 @@ impl Rule {
             Rule::CheckTrait => "core.check.trait",
             Rule::CheckUnpack => "core.check.unpack",
             Rule::Ctx => "core.ctx",
+            Rule::CtxDrop => "core.ctx.drop",
             Rule::CtxUnsized => "core.ctx.unsized",
             Rule::SyntaxFunctions => "core.syntax.functions",
             Rule::SyntaxPlaces => "core.syntax.places",

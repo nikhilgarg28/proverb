@@ -296,7 +296,12 @@ and the operation's types. A shift's amount may be any integer type. Its
 def intrinsicOk (i : Intrinsic) (sig : FnSig Tm LT) : Bool :=
   let proofs (m : OpMode) := if m == .proved then 1 else 0
   let ins := sig.params.map (·.2)
-  ins.all (·.1 == .val) && sig.needs.isEmpty && sig.typeParams.isEmpty && !sig.erased &&
+  ins.all (·.1 == .val) && sig.needs.isEmpty && !sig.erased &&
+  match i, sig.typeParams, ins.map (·.2), sig.ret with
+  | .drop, [T], [CTy.param a], .owned (.tuple []) =>
+    a == T.name && T.bounds.isEmpty && sig.generic.isEmpty && sig.gives.isEmpty
+  | _, _ :: _, _, _ => false
+  | _, [], _, _ =>
   match i, ins.map (·.2), sig.ret with
   | .arith op m, [a, b], .owned r =>
     a.intOf?.isSome && sameScalar r a && sig.generic.length == proofs m &&
@@ -607,6 +612,8 @@ def passes (S : State Tm LT) (f : Target Tm LT) (as : List (Arg Tm LT)) (ls : Li
       List (RPlace Tm × Mode) × List (String × Mode)) := do
   let some fs := D.sig f.callee | throw (noSig f.callee)
   let σ0 ← instantiate K O S.logic fs.typeParams fs.generic f
+  need (fs.intrinsic != some .drop || f.types.all O.droppable)
+    (err "core.ctx.drop" "no drop exists for the type")
   let (S1, σ1, ws, used) ← args K D O S as fs.params σ0
   let (S2, σ2, lws, lused, pu) ← largs K D O fs.erased S1 ls fs.needs σ1
   apartAll K O S.logic (used ++ lused) us

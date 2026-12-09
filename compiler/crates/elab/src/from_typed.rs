@@ -58,6 +58,42 @@ pub struct Env {
     /// Each enum's variants in declaration order, with the number of
     /// runtime fields of each.
     pub enums: BTreeMap<String, Vec<(String, usize)>>,
+    /// The structs and enums as Core declares them, for deciding which
+    /// values need a drop (`core.ctx.drop`).
+    pub adts: (Vec<c::StructDecl>, Vec<c::EnumDecl>),
+}
+
+/// The name of the drop primitive in an elaborated program
+/// (`core.ctx.drop`); `$` keeps it apart from every source name.
+pub const DROP: &str = "$drop";
+
+/// `drop<T>(x: T)`, the primitive that ends a value of a type parameter by
+/// the drop its class provides.
+pub fn drop_sig() -> c::FnSig {
+    c::FnSig {
+        type_params: vec![c::TyParam {
+            name: "T".into(),
+            bounds: vec![],
+            maybe_linear: false,
+        }],
+        generic: vec![],
+        params: vec![(
+            "x".into(),
+            (c::Mode::Val, c::Ty::Param { name: "T".into() }),
+        )],
+        needs: vec![],
+        ret: c::FnResult::Owned {
+            ty: c::Ty::Tuple { elems: vec![] },
+        },
+        result: "result".into(),
+        gives: vec![],
+        scope_enter: false,
+        scope_exit: false,
+        c_abi: false,
+        drop_def: false,
+        erased: false,
+        intrinsic: Some(c::Intrinsic::Drop),
+    }
 }
 
 impl Env {
@@ -69,6 +105,7 @@ impl Env {
             structs: BTreeMap::new(),
             perms: BTreeSet::new(),
             enums: BTreeMap::new(),
+            adts: (vec![], vec![]),
         };
         for d in decls {
             if let t::DeclKind::Perm(_) = d.kind {
@@ -112,7 +149,22 @@ impl Env {
                 _ => {}
             }
         }
+        let mut adts = (vec![], vec![]);
+        for d in decls {
+            match elaborate(&env, d) {
+                Ok(Elaborated::Struct(s)) => adts.0.push(s),
+                Ok(Elaborated::Enum(e)) => adts.1.push(e),
+                _ => {}
+            }
+        }
+        env.adts = adts;
         env
+    }
+
+    /// `core`'s plain, over the declarations as Core has them; an
+    /// associated type is not looked through.
+    fn plain(&self, t: &c::Ty) -> bool {
+        c::kernel::is_plain(&self.adts.0, &self.adts.1, &|t| t.clone(), t)
     }
 
     /// A value of the type exists only in checking.
@@ -173,7 +225,7 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             let sig = tys.sig(f, &names)?;
             let (body, origins) = match &f.body {
                 Some(b) => {
-                    let (s, chain) = Body::new(tys, f, names, d.node).run(b)?;
+                    let (s, chain) = Body::new(tys, f, names, d.node)?.run(b)?;
                     (Some(s), Origins { chain })
                 }
                 None => (None, Origins::default()),
@@ -229,6 +281,7 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
 /// Elaborate a set of declarations into one program, in their order.
 pub fn elaborate_program(env: &Env, decls: &[t::TypedDecl]) -> R<c::Program> {
     let mut p = c::Program::default();
+    p.fns.push((DROP.into(), drop_sig()));
     for d in decls {
         match elaborate(env, d)? {
             Elaborated::Fn(f) => {
@@ -387,6 +440,8 @@ impl Types<'_> {
                 Ok(c::TyParam {
                     name: p.name.clone(),
                     bounds,
+                    // The typed tree does not yet say `?Discard`.
+                    maybe_linear: false,
                 })
             })
             .collect()
@@ -640,6 +695,9 @@ struct Body<'a> {
     fresh: u32,
     seg: Seg,
     loops: Vec<LoopCx>,
+    /// The type of each owned local: by-value parameters, declared locals
+    /// and temporaries. A parameter held by `&` or `&mut` is not dropped.
+    owned: BTreeMap<String, c::Ty>,
 }
 
 /// Temporaries and elaboration's own names start with `$`, which no source
@@ -660,17 +718,23 @@ fn root(p: &c::Place) -> Option<&str> {
 }
 
 impl<'a> Body<'a> {
-    fn new(tys: Types<'a>, f: &'a t::FnDecl, names: Vec<String>, at: t::NodeId) -> Body<'a> {
+    fn new(tys: Types<'a>, f: &'a t::FnDecl, names: Vec<String>, at: t::NodeId) -> R<Body<'a>> {
         let params: Vec<String> = f
             .params
             .iter()
             .map(|p| names[p.local.0 as usize].clone())
             .collect();
+        let mut owned = BTreeMap::new();
+        for (p, x) in f.params.iter().zip(&params) {
+            if p.mode == t::Mode::Val {
+                owned.insert(x.clone(), tys.ty(at, p.ty)?);
+            }
+        }
         let flow = Flow {
             whole: params.iter().cloned().collect(),
             scope: params,
         };
-        Body {
+        Ok(Body {
             tys,
             at,
             locals: &f.locals,
@@ -678,7 +742,8 @@ impl<'a> Body<'a> {
             fresh: 0,
             seg: Seg::new(flow),
             loops: vec![],
-        }
+            owned,
+        })
     }
 
     fn run(mut self, b: &t::Block) -> R<Closed> {
@@ -692,6 +757,7 @@ impl<'a> Body<'a> {
             };
             if self.seg.tail.is_none() {
                 self.at = b.tail.as_ref().map_or(b.node, |e| e.node);
+                self.drop_all()?;
                 self.end_with(c::Stmt::Ret { o, gives: vec![] }, vec![]);
             }
         }
@@ -734,6 +800,7 @@ impl<'a> Body<'a> {
     // -- frames -------------------------------------------------------------
 
     fn declare(&mut self, x: String, ty: c::Ty) {
+        self.owned.insert(x.clone(), ty.clone());
         self.seg.flow.scope.push(x.clone());
         self.push(Frame::Var { x, ty });
     }
@@ -761,30 +828,124 @@ impl<'a> Body<'a> {
         self.at = outer;
     }
 
-    fn end(&mut self, x: &str) {
+    fn end(&mut self, x: &str) -> R<()> {
+        self.drop_local(x)?;
         self.seg.flow.scope.retain(|y| y != x);
-        self.seg.flow.whole.remove(x);
         self.push(Frame::End { x: x.to_string() });
+        Ok(())
     }
 
-    /// End every local declared after the first `depth`, latest first.
-    fn end_to(&mut self, depth: usize) {
-        let xs: Vec<String> = self.seg.flow.scope[depth..].to_vec();
-        for x in xs.iter().rev() {
-            self.end(x);
+    /// Drop `x` if it is an owned local, whole, of a type that is not plain
+    /// (`elab.table`: a place going out of scope).
+    fn drop_local(&mut self, x: &str) -> R<()> {
+        if !self.seg.flow.whole.contains(x) {
+            return Ok(());
+        }
+        self.seg.flow.whole.remove(x);
+        match self.owned.get(x).cloned() {
+            Some(ty) => self.drop_value(c::Place::Loc { x: x.to_string() }, &ty),
+            None => Ok(()),
         }
     }
 
+    /// Drop every owned local in scope, latest first, before a return.
+    fn drop_all(&mut self) -> R<()> {
+        let xs: Vec<String> = self.seg.flow.scope.clone();
+        for x in xs.iter().rev() {
+            self.drop_local(x)?;
+        }
+        Ok(())
+    }
+
+    /// The drop of the whole value in `p` (`elab.table`): nothing for a
+    /// plain type; `drop<T>` for a type parameter; the drops of the fields,
+    /// after opening the place, for a struct or tuple.
+    fn drop_value(&mut self, p: c::Place, ty: &c::Ty) -> R<()> {
+        if self.tys.env.plain(ty) {
+            return Ok(());
+        }
+        match ty {
+            c::Ty::Param { .. } => {
+                let u = self.temp(c::Ty::Tuple { elems: vec![] });
+                let call = c::RVal::Call {
+                    f: c::Target {
+                        callee: c::Callee::Fn { g: DROP.into() },
+                        types: vec![ty.clone()],
+                        indices: vec![],
+                    },
+                    args: vec![c::Arg::Val {
+                        o: c::Operand::Move { p },
+                    }],
+                    largs: vec![],
+                    binds: vec![],
+                    apart: vec![],
+                };
+                self.push(Frame::Assign {
+                    p: c::Place::Loc { x: u.clone() },
+                    r: call,
+                });
+                self.end(&u)
+            }
+            c::Ty::Tuple { elems } => {
+                self.push(Frame::Unpack { p: p.clone() });
+                for (i, u) in elems.iter().enumerate() {
+                    let f = c::Place::Field {
+                        p: Box::new(p.clone()),
+                        f: i.to_string(),
+                    };
+                    self.drop_value(f, u)?;
+                }
+                Ok(())
+            }
+            c::Ty::Named { name, args, .. } => {
+                let Some(d) = self.tys.env.adts.0.iter().find(|d| d.name == *name) else {
+                    return unsupported(self.at, "dropping a value of an enum that needs a drop");
+                };
+                let sigma: Vec<(String, c::Ty)> = d
+                    .type_params
+                    .iter()
+                    .map(|q| q.name.clone())
+                    .zip(args.iter().cloned())
+                    .collect();
+                let fields: Vec<(String, c::Ty)> = d
+                    .fields
+                    .iter()
+                    .map(|(f, u)| (f.clone(), u.subst(&sigma, &[])))
+                    .collect();
+                self.push(Frame::Unpack { p: p.clone() });
+                for (f, u) in fields {
+                    let fp = c::Place::Field {
+                        p: Box::new(p.clone()),
+                        f,
+                    };
+                    self.drop_value(fp, &u)?;
+                }
+                Ok(())
+            }
+            _ => unsupported(self.at, "dropping a value of this type"),
+        }
+    }
+
+    /// End every local declared after the first `depth`, latest first.
+    fn end_to(&mut self, depth: usize) -> R<()> {
+        let xs: Vec<String> = self.seg.flow.scope[depth..].to_vec();
+        for x in xs.iter().rev() {
+            self.end(x)?;
+        }
+        Ok(())
+    }
+
     /// End the temporaries declared after the first `depth`.
-    fn end_temps(&mut self, depth: usize) {
+    fn end_temps(&mut self, depth: usize) -> R<()> {
         let xs: Vec<String> = self.seg.flow.scope[depth..]
             .iter()
             .filter(|x| is_temp(x))
             .cloned()
             .collect();
         for x in xs.iter().rev() {
-            self.end(x);
+            self.end(x)?;
         }
+        Ok(())
     }
 
     /// Run `f` on a path of its own that starts from the current flow and
@@ -798,11 +959,11 @@ impl<'a> Body<'a> {
     ) -> R<(Closed, Option<Flow>, BTreeSet<String>)> {
         let child = Seg::new(self.seg.flow.clone());
         let parent = mem::replace(&mut self.seg, child);
-        let r = f(self).map(|()| {
+        let r = f(self).and_then(|()| {
             if self.ended() {
-                return None;
+                return Ok(None);
             }
-            self.end_to(depth);
+            self.end_to(depth)?;
             let flow = self.seg.flow.clone();
             let s = match exit {
                 Exit::Jump(j) => c::Stmt::Jump { j, args: vec![] },
@@ -812,7 +973,7 @@ impl<'a> Body<'a> {
                 },
             };
             self.end_with(s, vec![]);
-            Some(flow)
+            Ok(Some(flow))
         });
         let mut child = mem::replace(&mut self.seg, parent);
         let arrives = r?;
@@ -875,7 +1036,7 @@ impl<'a> Body<'a> {
             t::Stmt::Expr(e) => self.expr_into(e, Dest::Discard)?,
         }
         if !self.ended() {
-            self.end_temps(depth);
+            self.end_temps(depth)?;
         }
         Ok(())
     }
@@ -890,7 +1051,7 @@ impl<'a> Body<'a> {
             None => self.unit_into(dest),
         }
         if !self.ended() {
-            self.end_to(depth);
+            self.end_to(depth)?;
         }
         Ok(())
     }
@@ -927,8 +1088,7 @@ impl<'a> Body<'a> {
             K::If { cond, then, els } => self.if_(cond, then, els.as_deref(), dest),
             K::Loop { label, body } => self.loop_(label, dest, |fx, i| {
                 fx.block(body, Dest::Discard)?;
-                fx.continue_(i);
-                Ok(())
+                fx.continue_(i)
             }),
             K::While { label, cond, body } => {
                 self.loop_(label, Dest::Discard, |fx, i| fx.while_body(i, cond, body))?;
@@ -944,7 +1104,7 @@ impl<'a> Body<'a> {
                 if self.ended() {
                     return Ok(());
                 }
-                self.end_to(self.loops[i].depth);
+                self.end_to(self.loops[i].depth)?;
                 self.loops[i].breaks.push(self.seg.flow.clone());
                 let l = self.loops[i].l.clone();
                 self.end_with(c::Stmt::Break { l, args: vec![] }, vec![]);
@@ -952,7 +1112,7 @@ impl<'a> Body<'a> {
             }
             K::Continue { label } => {
                 let i = self.loop_of(e.node, label)?;
-                self.continue_(i);
+                self.continue_(i)?;
                 Ok(())
             }
             K::Return(v) => {
@@ -961,6 +1121,7 @@ impl<'a> Body<'a> {
                     None => c::Operand::Const { c: c::Const::Unit },
                 };
                 if !self.ended() {
+                    self.drop_all()?;
                     self.end_with(c::Stmt::Ret { o, gives: vec![] }, vec![]);
                 }
                 Ok(())
@@ -1002,14 +1163,15 @@ impl<'a> Body<'a> {
     }
 
     /// Go back to the head of loop `i`, where the path has not ended.
-    fn continue_(&mut self, i: usize) {
+    fn continue_(&mut self, i: usize) -> R<()> {
         if self.ended() {
-            return;
+            return Ok(());
         }
-        self.end_to(self.loops[i].depth);
+        self.end_to(self.loops[i].depth)?;
         self.loops[i].conts.push(self.seg.flow.clone());
         let l = self.loops[i].l.clone();
         self.end_with(c::Stmt::Continue { l, args: vec![] }, vec![]);
+        Ok(())
     }
 
     fn loop_of(&self, node: t::NodeId, label: &Option<String>) -> R<usize> {
@@ -1158,7 +1320,7 @@ impl<'a> Body<'a> {
         }
         let mut exit = Seg::new(self.seg.flow.clone());
         mem::swap(&mut self.seg, &mut exit);
-        self.end_to(depth);
+        self.end_to(depth)?;
         self.loops[i].breaks.push(self.seg.flow.clone());
         mem::swap(&mut self.seg, &mut exit);
         let brk = c::Stmt::Break {
@@ -1613,7 +1775,7 @@ impl<'a> Body<'a> {
             let r = (|| {
                 self.at = arms[i].body.node;
                 self.expr_into(&arms[i].body, dest.clone())?;
-                self.leave_to(inner_depth, depth, &end, &mut arrivals);
+                self.leave_to(inner_depth, depth, &end, &mut arrivals)?;
                 Ok(())
             })();
             let mut child = mem::replace(&mut self.seg, parent);
@@ -1673,12 +1835,12 @@ impl<'a> Body<'a> {
         outer: usize,
         end: &str,
         arrivals: &mut Vec<(String, Flow)>,
-    ) {
+    ) -> R<()> {
         if self.ended() {
-            return;
+            return Ok(());
         }
-        self.end_to(inner);
-        self.end_to(outer);
+        self.end_to(inner)?;
+        self.end_to(outer)?;
         arrivals.push((end.to_string(), self.seg.flow.clone()));
         self.end_with(
             c::Stmt::Jump {
@@ -1687,6 +1849,7 @@ impl<'a> Body<'a> {
             },
             vec![],
         );
+        Ok(())
     }
 
     /// Split or-patterns, drop wildcards, pass through dereferences, and
@@ -1942,11 +2105,11 @@ impl<'a> Body<'a> {
             match &exits[row.arm] {
                 ArmExit::Inline => {
                     fx.expr_into(&arm.body, dest.clone())?;
-                    fx.leave_to(depth, depth, end, arrivals);
+                    fx.leave_to(depth, depth, end, arrivals)?;
                 }
                 ArmExit::Join(j) => {
                     if !fx.ended() {
-                        fx.end_to(depth);
+                        fx.end_to(depth)?;
                         arrivals.push((j.clone(), fx.seg.flow.clone()));
                         fx.end_with(
                             c::Stmt::Jump {
@@ -1981,8 +2144,9 @@ impl<'a> Body<'a> {
         let fail = {
             let child = Seg::new(self.seg.flow.clone());
             let parent = mem::replace(&mut self.seg, child);
-            self.end_to(bound_from);
-            let r = self.tree(rows[1..].to_vec(), arms, exits, end, depth, dest, arrivals);
+            let r = self.end_to(bound_from).and_then(|()| {
+                self.tree(rows[1..].to_vec(), arms, exits, end, depth, dest, arrivals)
+            });
             let mut child = mem::replace(&mut self.seg, parent);
             r?;
             self.seg.written.extend(child.written.iter().cloned());

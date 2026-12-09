@@ -580,6 +580,36 @@ def primCases : List TraitCase :=
     prim "a primitive operation with a body" (primSig (.arith .add .checked) [u8, u8] u8)
       [("op", .ret (.copy (loc "a0")) [])] (expect := "core.check.prim") ]
 
+/-- `drop<T>(move p)` (`core.ctx.drop`), a primitive with one type parameter. -/
+def dropPrimSig : Sig :=
+  { typeParams := [{ name := "T" }], params := [("x", .val, .param "T")], ret := .owned (.tuple [])
+    intrinsic := some .drop }
+
+/-- `fn main<T>(x: T)` (or `T: ?Discard`, or `x: u8`), ending `x` by a drop
+or, with `drops := false`, leaving it whole at the return. -/
+def ignoreSig (maybeLinear : Bool) (T : Ty := .param "T") : Sig :=
+  { typeParams := [{ name := "T", maybeLinear }], params := [("x", .val, T)], ret := .owned (.tuple []) }
+def ignoreBody (T : Ty := .param "T") (drops := true) : S :=
+  let done : S := .ret (.const .unit) []
+  if drops then
+    .var "u" (.tuple []) (.assign (.loc "u")
+      (.call { callee := .fn "drop", types := [T] } [.val (.move (loc "x"))] [] [] []) done)
+  else done
+
+/-- Drops (`core.ctx.drop`): a value of a type parameter that is not
+`?Discard` is ended by the drop its class provides. -/
+def dropCases : List TraitCase :=
+  let drop (name : String) (sig : Sig) (body : S) (expect : String) (prim := dropPrimSig) : TraitCase :=
+    { name, fns := [("pair_get", pairGetSig), ("drop", prim)], bodies := [("pair_get", pairGetBody)],
+      sig, body, expect }
+  [ drop "a value of a type parameter dropped" (ignoreSig false) (ignoreBody) "ok",
+    drop "a value of a type parameter left whole at the return" (ignoreSig false)
+      (ignoreBody (drops := false)) "core.check.return",
+    drop "a value of a ?Discard type parameter dropped" (ignoreSig true) (ignoreBody) "core.ctx.drop",
+    drop "a value of a plain type dropped" (ignoreSig false u8) (ignoreBody u8) "core.ctx.drop",
+    drop "a drop with a bound on its parameter" (ignoreSig false) (ignoreBody) "core.check.prim"
+      (prim := { dropPrimSig with typeParams := [{ name := "T", bounds := ["Flag"] }] }) ]
+
 structure Case where
   name : String
   sig : Sig
@@ -712,6 +742,7 @@ def programs (base : Program) : List (String × Program) :=
   traitCases.map (fun t => (s!"trait members, {t.name}", traitProgram P t)) ++
   staticCases.map (fun t => (s!"statics, {t.name}", traitProgram P t)) ++
   primCases.map (fun t => (s!"primitive operations, {t.name}", traitProgram P t)) ++
-  joinCases.map fun t => (s!"joins, {t.name}", traitProgram P t)
+  joinCases.map (fun t => (s!"joins, {t.name}", traitProgram P t)) ++
+  dropCases.map fun t => (s!"drops, {t.name}", traitProgram P t)
 
 end Proverb.CoreSpec.Kernel.KernelLitmus
