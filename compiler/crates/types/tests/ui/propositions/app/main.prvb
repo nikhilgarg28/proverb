@@ -16,3 +16,16 @@ fn not_a_proposition(x: u32) needs(@(x + 1)) {}
 fn not_a_proof(x: u32) {
     let k = prove!(x > 0) by 3;
 }
+
+// `ops.trait.logic`: bits of `Nat` and `Int`, `!` complements an `Int`
+fn bits(a: i32, b: u8) -> (r: i32)
+    gives(@(!a === -a - 1), @((b & 3) <= 3), @(b << 2 === b * 4), @(!(b > 2) || b > 2))
+{
+    a
+}
+fn no_complement(b: u8) gives(@(!b === 0)) {}
+
+// on a value whose model is not computed yet, the operator is not checked
+pub trait Sum2<Rhs> {
+    fn add(self, rhs: Rhs) -> (r: u32) gives(@(r === self + rhs));
+}
