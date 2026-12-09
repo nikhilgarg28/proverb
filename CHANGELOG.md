@@ -15,6 +15,7 @@ only the current rules; the history lives here.
 - A type parameter bounded `Copy` is plain. A Copy type has no cleanup:
   declaring a type `Copy` together with `!Discard` or `Drop`, or a
   parameter `Copy` together with `?Discard`, is an error.
+  `types.class.copy` states the same for source types.
 
 ## 2026-12-08
 
