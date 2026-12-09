@@ -27,7 +27,7 @@ decided the shape of the answer: a primitive operation takes a proof with
 (`add<Proved>`, `add<Asserted>`, and the operator interfaces for
 non-primitive types) are built on top of that.
 
-Accepting this RFC authorizes the proposed chapter 37 and its 21 package
+Accepting this RFC authorizes the proposed chapter 37 and its 22 package
 examples. Nothing has run. Every example is marked `unparsed` until the
 parser reads `by` after an operation.
 
@@ -70,7 +70,12 @@ The rules are in
 **The form.** `e by p` puts the proof `p` in the slot of the operation
 `e`. `p` is any proof expression, or a block whose value is a proof, or
 `compute` or `linear` to name one procedure, as after `prove!`. `by _` is
-a hole, the same as writing nothing. A proof given with `by` is checked
+a hole, the same as writing nothing. The proof is a single tight operand
+(a name, a path, a call, `_`, or something in parentheses or braces), so
+`a + b by h > c` gives `h` to the `+` and then compares. In the head of
+an `if`, `while`, `for` or `match`, a proof block goes in parentheses,
+as a struct literal does there. `prove!(P) by e` keeps its own meaning
+(`logic.prove`), since `prove!` is not an operation. A proof given with `by` is checked
 by the kernel like any other proof. No search runs for that operation.
 
 ```
@@ -155,7 +160,7 @@ which have no `needs` list.
 
 | Rule | Examples |
 |---|---|
-| `ops.by` | `litmus-packages/proof-slots/explicit-proof.accept.json`, `litmus-packages/proof-slots/hole-without-by.accept.json`, `litmus-packages/proof-slots/by-underscore.accept.json`, `litmus-packages/proof-slots/by-procedure.accept.json`, `litmus-packages/proof-slots/wrong-proposition.reject.json` |
+| `ops.by` | `litmus-packages/proof-slots/explicit-proof.accept.json`, `litmus-packages/proof-slots/hole-without-by.accept.json`, `litmus-packages/proof-slots/by-underscore.accept.json`, `litmus-packages/proof-slots/by-procedure.accept.json`, `litmus-packages/proof-slots/proof-then-compare.accept.json`, `litmus-packages/proof-slots/wrong-proposition.reject.json` |
 | `ops.by.ops` | `litmus-packages/proof-slots/division.accept.json`, `litmus-packages/proof-slots/narrowing-as.accept.json`, `litmus-packages/proof-slots/compound-assignment.accept.json`, `litmus-packages/proof-slots/no-obligation.reject.json`, `litmus-packages/proof-slots/comparison-no-obligation.reject.json`, `litmus-packages/proof-slots/logical-arithmetic.reject.json` |
 | `ops.by.prop` | `litmus-packages/proof-slots/explicit-proof.accept.json`, `litmus-packages/proof-slots/division.accept.json`, `litmus-packages/proof-slots/narrowing-as.accept.json`, `litmus-packages/proof-slots/wrong-proposition.reject.json`, `litmus-packages/proof-slots/signed-division.reject.json` |
 | `ops.by.operands` | `litmus-packages/proof-slots/outermost-only.accept.json`, `litmus-packages/proof-slots/call-operand-local.accept.json`, `litmus-packages/proof-slots/call-operand.reject.json` |
