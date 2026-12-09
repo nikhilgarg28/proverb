@@ -2422,30 +2422,33 @@ impl<'k, 'p> Checker<'k, 'p> {
                         fail!(Rule::CheckCase, "no such variant")
                     };
                     let payload: Vec<&Ty> = us.iter().filter(|u| !u.is_logical()).collect();
-                    let fresh = binds
+                    let listed: &[String] = binds.as_deref().unwrap_or(&[]);
+                    let fresh = listed
                         .iter()
                         .enumerate()
-                        .all(|(i, x)| !binds[i + 1..].contains(x))
-                        && !binds.contains(h)
-                        && binds.iter().all(|x| !s1.has_name(x));
+                        .all(|(i, x)| !listed[i + 1..].contains(x))
+                        && !listed.contains(h)
+                        && listed.iter().all(|x| !s1.has_name(x));
                     need!(
-                        binds.is_empty() || (binds.len() == payload.len() && fresh),
+                        binds.is_none() || (listed.len() == payload.len() && fresh),
                         Rule::CheckCase,
                         "the names an arm binds are not fresh, or differ in number from the payload"
                     );
                     let ys = payload_names(h, us.len());
                     need!(
-                        ys.iter().all(|y| !s.has_name(y) && !binds.contains(y)),
+                        ys.iter().all(|y| !s.has_name(y) && !listed.contains(y)),
                         Rule::CheckCase,
                         "the payload names of {h} are not fresh"
                     );
                     let facts = arm_facts(k, &t, &v, h, variant, us);
-                    let arm = if binds.is_empty() {
+                    // An arm with a binder list, even an empty one, moves the
+                    // operand and takes the payload's permissions (RFC 0034).
+                    let arm = if binds.is_none() {
                         s.clone().add_logic(facts)
                     } else {
                         let mut a = s1.clone();
                         let runtime = ys.iter().zip(us.iter()).filter(|e| !e.1.is_logical());
-                        for (x, (y, u)) in binds.iter().zip(runtime) {
+                        for (x, (y, u)) in listed.iter().zip(runtime) {
                             a.locals.push((
                                 x.clone(),
                                 Local {
@@ -2455,7 +2458,23 @@ impl<'k, 'p> Checker<'k, 'p> {
                                 },
                             ));
                         }
-                        a.add_logic(facts)
+                        let mut a = a.add_logic(facts);
+                        for (y, u) in ys.iter().zip(us.iter()) {
+                            if let Ty::Logical {
+                                ty: lt @ LogicalTy::Perm { .. },
+                            } = u
+                            {
+                                a.perms.push((
+                                    y.clone(),
+                                    PermVar {
+                                        ty: lt.clone(),
+                                        snap: var(y),
+                                        lent: None,
+                                    },
+                                ));
+                            }
+                        }
+                        a
                     };
                     self.check_stmt(sig, j, arm, body)
                         .map_err(|e| e.here().child(i as u32))?;

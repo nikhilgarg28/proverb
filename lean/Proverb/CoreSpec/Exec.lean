@@ -1080,10 +1080,12 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
       let some Us := vs.lookup a.1.1 | throw (err "core.check.case" "no such variant")
       let payload := Us.filter fun U => !U.isLogical
       let binds := a.1.2.1
-      need (binds.isEmpty || (binds.length == payload.length && decide binds.Nodup &&
-          !binds.contains h && binds.all fun x => decide (x ∉ S1.names)))
+      need (match binds with
+          | none => true
+          | some xs => xs.length == payload.length && decide xs.Nodup &&
+              !xs.contains h && xs.all fun x => decide (x ∉ S1.names))
         (err "core.check.case" "the names an arm binds are not fresh, or differ in number from the payload")
-      need ((payloadNames h Us.length).all fun y => decide (y ∉ S.names) && !binds.contains y)
+      need ((payloadNames h Us.length).all fun y => decide (y ∉ S.names) && !(binds.getD []).contains y)
         (err "core.check.case" s!"the payload names of {h} are not fresh")
       inChild i <| checkStmt sig J (armState K S S1 T t h a.1.1 binds Us) a.1.2.2
       i := i + 1

@@ -534,10 +534,9 @@ pub fn stmt(out: &mut String, d: usize, mut s: &Stmt) {
             Stmt::Case { o, h, arms } => {
                 line(out, d, &format!("case {} as {h} of {{", operand(o)));
                 for (v, (xs, body)) in arms {
-                    let head = if xs.is_empty() {
-                        v.clone()
-                    } else {
-                        format!("{v}({})", xs.join(", "))
+                    let head = match xs {
+                        None => v.clone(),
+                        Some(xs) => format!("{v}({})", xs.join(", ")),
                     };
                     arm(out, d, &head, body);
                 }
