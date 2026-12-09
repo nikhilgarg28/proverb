@@ -147,6 +147,42 @@ impl P<'_> {
         self.no_struct = before;
     }
 
+    /// The condition of `if` or `while`: links joined by `&&`, each a
+    /// Boolean expression or `let p = e` (`ops.match.if-let`).
+    fn condition(&mut self) {
+        let before = std::mem::replace(&mut self.no_struct, true);
+        self.link = true;
+        self.expr();
+        self.link = false;
+        self.no_struct = before;
+    }
+
+    /// `let p = e` in a condition. The expression holds no `&&` or `||`
+    /// outside brackets. Read where it may not stand too, and reported.
+    fn let_link(&mut self, link: bool) -> Closed {
+        if !link {
+            self.report(|p| {
+                Diagnostic::new(
+                    codes::EXPECTED,
+                    "a `let` here is not a link of a condition",
+                    p.tok(0).span(),
+                    "not a link",
+                )
+                .note(
+                    "`let p = e` stands in the condition of `if` or `while`, \
+                     alone or joined to other links by `&&`, never in brackets or after `!`",
+                )
+            });
+        }
+        let m = self.open();
+        self.bump();
+        self.pat_top();
+        self.expect(Eq, "`=` and the value to match");
+        // above `&&`, so that `&&` and `||` end the value
+        self.expr_bp(13);
+        self.close(m, LetExpr)
+    }
+
     /// An expression inside brackets of its own, where `{` after a path is
     /// a struct literal again.
     pub(crate) fn expr_in_brackets(&mut self) {
@@ -164,10 +200,41 @@ impl P<'_> {
         }
         // a range is not a bound of a range (`ops.precedence.chain`)
         let mut ranged = self.at_any(&[DotDot, DotDotEq]).then(|| self.op_span(1));
-        let mut lhs = self.prefix_expr()?;
+        // a `let` link stands at the top of a condition, or after `&&` there
+        let link = std::mem::replace(&mut self.link, false);
+        let mut has_let = self.at(Let);
+        let mut lhs = if has_let {
+            self.let_link(link)
+        } else {
+            match self.prefix_expr() {
+                Some(lhs) => lhs,
+                None => {
+                    self.had_let = false;
+                    return None;
+                }
+            }
+        };
         while let Some(op) = self.infix() {
             if op.left < min || (op.class == Class::Cast && self.no_cast) {
                 break;
+            }
+            let and = op.class == Class::Other && self.at(Amp) && op.tokens == 2;
+            if !and && (has_let || self.nth(op.tokens) == Let) {
+                let span = self.op_span(op.tokens);
+                let text = self.text_at(span).to_string();
+                self.report(|_| {
+                    Diagnostic::new(
+                        codes::EXPECTED,
+                        format!("a `let` is not an operand of `{text}`"),
+                        span,
+                        "here",
+                    )
+                    .note("the links of a condition are joined by `&&` alone")
+                    .help("put the `let` in a condition of its own, or write a `match`")
+                });
+            }
+            if !and {
+                has_let = false;
             }
             let m = self.open_before(lhs);
             match op.class {
@@ -209,9 +276,11 @@ impl P<'_> {
             }
             ranged = None;
             self.bump_n(op.tokens);
+            self.link = link && and;
             if self.expr_bp(op.right).is_none() {
                 // the right side is missing; it has been reported
             }
+            has_let |= and && self.had_let;
             let kind = if op.class == Class::Assign {
                 AssignExpr
             } else {
@@ -219,6 +288,7 @@ impl P<'_> {
             };
             lhs = self.close(m, kind);
         }
+        self.had_let = has_let;
         Some(lhs)
     }
 
@@ -601,7 +671,7 @@ impl P<'_> {
             }
             While => {
                 self.bump();
-                self.head_expr();
+                self.condition();
                 self.body("the body of the loop");
                 WhileExpr
             }
@@ -612,7 +682,7 @@ impl P<'_> {
             }
             For => {
                 self.bump();
-                self.pat();
+                self.pat_top();
                 self.expect(In, "`in` and what to go through");
                 self.head_expr();
                 self.body("the body of the loop");
@@ -766,9 +836,28 @@ impl P<'_> {
         }
     }
 
+    /// `if c { a } else { b }`, and `if h: c` that names the proof of its
+    /// test (`ops.match.named`).
     fn if_expr(&mut self) {
         self.bump();
-        self.head_expr();
+        let named = (self.at(Ident) && self.nth(1) == Colon).then(|| self.op_span(2));
+        if named.is_some() {
+            self.bump_n(2);
+        }
+        self.condition();
+        if let Some(span) = named
+            && self.had_let
+        {
+            self.report(|_| {
+                Diagnostic::new(
+                    codes::EXPECTED,
+                    "a named branch tests a Boolean condition, with no `let`",
+                    span,
+                    "a name for a condition with a `let`",
+                )
+                .help("name the arms of a `match` instead: `h: pattern => ..`")
+            });
+        }
         self.body("what to do when it holds");
         if self.eat(Else) {
             if self.at(If) {
@@ -806,7 +895,7 @@ impl P<'_> {
             if self.at(Ident) && self.nth(1) == Colon {
                 self.bump_n(2);
             }
-            self.pat();
+            self.pat_top();
             if self.eat(If) {
                 self.expr();
             }
@@ -1157,7 +1246,7 @@ impl P<'_> {
         match self.nth(0) {
             Let => {
                 self.bump();
-                self.pat();
+                self.pat_top();
                 if self.eat(Hash) {
                     // the names of the permissions and proofs a call gives
                     let b = self.open();
@@ -1180,6 +1269,22 @@ impl P<'_> {
                 }
                 if self.eat(Eq) {
                     self.expr();
+                    // `let p = e else { .. };` (`ops.match.let-else`)
+                    if self.at(Else) {
+                        if self.pos > 0 && self.tok_before().kind == RBrace {
+                            self.report(|p| {
+                                Diagnostic::new(
+                                    codes::EXPECTED,
+                                    "the value of a `let .. else` cannot end with `}`",
+                                    p.tok(0).span(),
+                                    "read as the `else` of what comes before",
+                                )
+                                .help("put the value in parentheses")
+                            });
+                        }
+                        self.bump();
+                        self.body("what to do when the pattern does not match");
+                    }
                 }
                 self.end_of_stmt("after a `let`");
                 self.close(m, LetStmt);

@@ -556,7 +556,7 @@ impl Gen {
         if self.shallow() {
             return self.name();
         }
-        self.deeper(|g| match g.pick(14) {
+        self.deeper(|g| match g.pick(22) {
             0 => "_".into(),
             1 => g.one(&["1", "-2", "\"s\"", "'c'", "true", "1.5"]).into(),
             2 => format!("mut {}", g.name()),
@@ -569,6 +569,25 @@ impl Gen {
             9 => format!("{} {{ {}: {} }}", g.upper(), g.name(), g.pat()),
             10 => format!("{}({}) @ h", g.upper(), g.pat()),
             11 => format!("::{}::{}", g.name(), g.upper()),
+            // RFC 0029: alternatives, ranges, slices, bindings
+            12 => format!("{} | {}", g.pat(), g.pat()),
+            13 => format!(
+                "{}{}{}",
+                g.one(&["", "1", "-3", "'a'", "LIMIT", "u8::MAX"]),
+                g.one(&["..", "..=", "..."]),
+                g.one(&["", "9", "-1", "'z'", "N", "=>"])
+            ),
+            14 => format!(
+                "[{}]",
+                g.comma(4, |g| match g.pick(5) {
+                    0 => "..".into(),
+                    1 => format!("{} @ ..", g.name()),
+                    _ => g.pat(),
+                })
+            ),
+            15 => format!("{} @ {}", g.name(), g.pat()),
+            16 => format!("({})", g.pat()),
+            17 => format!("({}, .., {})", g.pat(), g.pat()),
             _ => g.name(),
         })
     }
@@ -606,8 +625,24 @@ impl Gen {
             3 => format!("rewrite {} => {} using h;", self.expr(), self.expr()),
             4 => ";".into(),
             5 if !self.shallow() => self.deeper(|g| g.item()),
-            6 => format!("if {} {} else {}", self.cond(), self.block(), self.block()),
-            7 => format!("while {} {}", self.cond(), self.block()),
+            6 => format!(
+                "if {} {} else {}",
+                self.condition(),
+                self.block(),
+                self.block()
+            ),
+            7 => format!("while {} {}", self.condition(), self.block()),
+            10 => format!(
+                "let {} = {} else {};",
+                self.pat(),
+                self.one(&[
+                    "m",
+                    "f(x)",
+                    "(if c { a } else { b })",
+                    "if c { a } else { b }"
+                ]),
+                self.block()
+            ),
             8 => format!("{} = {};", self.place(), self.expr()),
             9 => format!(
                 "{} {} {};",
@@ -625,6 +660,28 @@ impl Gen {
             1 => format!("{}[{}]", self.name(), self.name()),
             2 => format!("*{}", self.name()),
             _ => self.name(),
+        }
+    }
+
+    /// The condition of an `if` or a `while`: perhaps `let` links joined by
+    /// `&&`, perhaps named (RFC 0029), perhaps misplaced.
+    fn condition(&mut self) -> String {
+        let link = |g: &mut Gen| {
+            if g.chance(40) {
+                format!("let {} = {}", g.pat(), g.cond())
+            } else {
+                g.cond()
+            }
+        };
+        let mut c = link(self);
+        while self.chance(40) {
+            let op = self.one(&["&&", "&&", "||", "=="]);
+            c = format!("{c} {op} {}", link(self));
+        }
+        match self.pick(8) {
+            0 => format!("h: {c}"),
+            1 => format!("!({c})"),
+            _ => c,
         }
     }
 
@@ -661,9 +718,9 @@ impl Gen {
             7 => format!("[{}; {}]", g.expr(), g.expr()),
             8 => g.block(),
             9 => {
-                let mut s = format!("if {} {}", g.cond(), g.block());
+                let mut s = format!("if {} {}", g.condition(), g.block());
                 if g.chance(50) {
-                    s = format!("{s} else if {} {}", g.cond(), g.block());
+                    s = format!("{s} else if {} {}", g.condition(), g.block());
                 }
                 if g.chance(60) {
                     s = format!("{s} else {}", g.block());
