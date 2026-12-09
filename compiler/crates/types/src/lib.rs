@@ -340,8 +340,45 @@ fn linear(sigs: &Sigs, t: Ty) -> Option<bool> {
 
 /// What the class a struct or enum declares requires of its fields
 /// (`types.class.copy`, `types.class.discard.fields`).
+/// A parameter bounded both `Copy` and `?Discard`: a `Copy` value is
+/// always dropped freely (`types.class.copy`).
+fn copy_parameters(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+    let mut seen = std::collections::BTreeSet::new();
+    let lists = sigs
+        .adts
+        .values()
+        .map(|a| (a.file, &a.generics))
+        .chain(sigs.traits.values().map(|t| (t.file, &t.generics)))
+        .chain(sigs.impls.iter().map(|i| (i.file, &i.generics)))
+        .chain(sigs.fns.iter().map(|f| (f.file, &f.generics)));
+    for (file, generics) in lists {
+        for g in generics {
+            if g.copy && g.maybe_linear && g.decl != u32::MAX {
+                seen.insert((file.0, g.decl, g.name.clone()));
+            }
+        }
+    }
+    seen.into_iter()
+        .map(|(file, decl, name)| {
+            let file = FileId(file);
+            let span = reader.tree(file).node(decl).span();
+            (
+                file,
+                Diagnostic::new(
+                    codes::COPY_FIELD,
+                    format!("`{name}` is bounded both `Copy` and `?Discard`"),
+                    span,
+                    "a `Copy` parameter is always discardable",
+                )
+                .note("a `Copy` value is copied and dropped freely, so it cannot be linear")
+                .help("remove `Copy`, or remove `?Discard`"),
+            )
+        })
+        .collect()
+}
+
 fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
-    let mut out = Vec::new();
+    let mut out = copy_parameters(reader, sigs);
     let mut adts: Vec<&AdtSig> = sigs.adts.values().collect();
     adts.sort_by_key(|a| a.item.0);
     for adt in adts {
@@ -396,6 +433,34 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
             sigs.impls_of.get(&adt.item).into_iter().flatten().find(
                 |i| matches!(&sigs.impls[i.0 as usize].interface, Some((_, n)) if n == "Drop"),
             );
+        // a `Copy` value is duplicated and dropped freely, so it has no
+        // `drop` to run and is never linear (`types.class.copy`)
+        if adt.copy && (adt.not_discard || drops.is_some()) {
+            let (other, conflict) = if adt.not_discard {
+                ("`!Discard`", "declared `!Discard`")
+            } else {
+                ("`Drop`", "implements `Drop`")
+            };
+            let also = if adt.not_discard {
+                "be declared"
+            } else {
+                "implement"
+            };
+            out.push((
+                adt.file,
+                Diagnostic::new(
+                    codes::COPY_FIELD,
+                    format!("`{}` is declared `Copy` and also {conflict}", adt.name),
+                    adt.class_span,
+                    "declared `Copy` here",
+                )
+                .note(format!(
+                    "a `Copy` value is copied and dropped freely, so its type cannot also {also} {other}"
+                ))
+                .help(format!("remove `Copy`, or remove {other}")),
+            ));
+            continue;
+        }
         match (linear_parts.first(), adt.not_discard, drops) {
             (Some((name, span, ty, _)), false, None) => {
                 let what = if adt.kind == AdtKind::Enum {
