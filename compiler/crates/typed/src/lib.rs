@@ -190,6 +190,10 @@ pub struct StructDecl {
     pub fields: Vec<FieldDecl>,
     /// Declared `struct Name(..)` (RFC 0025): fields `0`, `1`, ..
     pub tuple: bool,
+    /// Where a field's type names fields, `small: @(n < 100)`: one local
+    /// per field, in order, which the terms of the field types read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locals: Vec<LocalDecl>,
     pub logical: bool,
     /// Declared `Copy`; a value is copied when its fields are `Copy` at
     /// its arguments.

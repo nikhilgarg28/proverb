@@ -6,7 +6,7 @@
 //! where a proposition is expected is `b === true`; a proof type carries
 //! its proposition as a term of the declaration's term table.
 
-use super::{Emit, R, unsupported};
+use super::{Emit, R, fn_path, unsupported};
 use crate::ty::Kind;
 use proverb_resolve::Def;
 use proverb_syntax::{Kind as K, Node};
@@ -62,7 +62,10 @@ impl<'a> Emit<'a> {
             node: t::NodeId(path.index()),
             ty: model,
             role: t::Role::Term,
-            kind: t::ExprKind::Model(Box::new(local)),
+            kind: t::ExprKind::Model(Box::new(t::Expr {
+                role: t::Role::Runtime,
+                ..local
+            })),
         };
         Ok(self.as_expected(path, read))
     }
@@ -180,6 +183,9 @@ impl<'a> Emit<'a> {
 
     /// `e` with the coercion the type checker found at `n`, if any.
     fn as_expected(&mut self, n: Node<'a>, mut e: t::Expr) -> t::Expr {
+        if self.body.to_nat.binary_search(&n.index()).is_ok() {
+            return self.convert_to_nat(n, e);
+        }
         if self.body.props.binary_search(&n.index()).is_err() {
             return e;
         }
@@ -194,6 +200,34 @@ impl<'a> Emit<'a> {
                 e
             }
             _ => self.as_prop(n, e),
+        }
+    }
+
+    /// An `Int` where a `Nat` is expected: a call of std's `to_nat`, whose
+    /// proof of `0 <= e` is a hole for search to fill
+    /// (issues/narrowing-conversions.md).
+    fn convert_to_nat(&mut self, n: Node<'a>, e: t::Expr) -> t::Expr {
+        let world = &self.resolved.world;
+        let function = world
+            .lang_item("int.to_nat")
+            .and_then(|item| self.sigs.fn_of_item.get(&item).copied())
+            .expect("the type checker converts only when std declares `to_nat`");
+        let item = self.path(fn_path(self.resolved, self.sigs, function));
+        let ty = self.intern(t::Ty::Nat);
+        t::Expr {
+            node: t::NodeId(n.index()),
+            ty,
+            role: t::Role::Term,
+            kind: t::ExprKind::Call {
+                callee: t::Callee {
+                    item,
+                    types: Vec::new(),
+                    logical: Vec::new(),
+                    impls: Vec::new(),
+                },
+                args: vec![e],
+                needs: vec![t::Entry::Hole],
+            },
         }
     }
 

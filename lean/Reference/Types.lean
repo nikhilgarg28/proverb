@@ -297,6 +297,9 @@ structure World where
   trait names retained for existing method-lookup coverage. -/
   comparisonIfaces : Std.HashMap String (Array (String × TraitInstance)) := {}
   intMethods : Std.HashMap String (Array Nat) := {}
+  /-- the language items `std` marks with `#[attr(Lang { item: ".." })]`
+  (`mod.std.lang`), by item name -/
+  lang : Std.HashSet String := {}
   intIfaceMethods : Std.HashMap String (Array Nat) := {}
   /-- constants and statics -/
   values : Std.HashMap String Ty
@@ -379,8 +382,16 @@ structure TyScope where
   traitContext : Option TraitApplication := none
   deriving Inhabited
 
-def logicalStd : List String :=
-  ["Nat", "Int", "Prop", "Set", "Lifetime", "AllocId", "Addr", "Asset", "Bool"]
+/-- The built-in logical types: the types of `std::logical` (`mod.std.builtin`).
+A declared logical type says so with `#[derive(Logical)]`. -/
+def logicalBuiltins : List String := ["Nat", "Int", "Set", "Prop", "Snap", "Held"]
+
+/-- Whether a name of `std` with no source is a logical type. -/
+def logicalStdDef : RDef → Bool
+  | .builtin "logical" name => logicalBuiltins.contains name
+  | _ => false
+
+def logicalStd : List String := logicalBuiltins
 
 /-- The names of a path written as `PathSeg` nodes, with the generic
 arguments of the last. -/
@@ -459,7 +470,7 @@ def hasClass (w : World) (fi n : Nat) (name : String) : Bool :=
 
 def logicalBound (w : World) (d : RDef) (fuel : Nat) : Bool :=
   match fuel, d with
-  | _, .builtin _ name | _, .planned _ name => logicalStd.contains name
+  | _, d@(.builtin _ _) | _, d@(.planned _ _) => logicalStdDef d
   | _, .loc _ "generic" => true
   | fuel + 1, .item key =>
     match w.locate key with
@@ -909,7 +920,7 @@ partial def logicalTy (w : World) (fi : Nat) (n : Nat) : Bool :=
         (w.locate key).any (fun (file,decl) =>
           ["StructItem", "EnumItem"].contains (w.files[file]!.src.kind decl) &&
           hasClass w file decl "Logical")
-      | _ => logicalStd.contains (f.text last)
+      | d => logicalStdDef d
     | none => false
   | _ => false
 
@@ -1054,11 +1065,28 @@ partial def nestedFunctions (f : SFile) (n : Nat) (inside : Bool := false) : Arr
     out := out ++ nestedFunctions f child (inside || f.kind child == "Block")
   return out
 
+/-- The item a declaration's `#[attr(Lang { item: ".." })]` names. -/
+def langAttr (f : SFile) (n : Nat) : Option String := Id.run do
+  for a in f.nodes n do
+    if f.kind a != "Attr" then continue
+    let t := String.mk ((f.text a).toList.filter (fun c => !c.isWhitespace))
+    let pre := "#[attr(Lang{item:\""
+    let post := "\"})]"
+    if t.startsWith pre && t.endsWith post then
+      return some ((t.drop pre.length).dropRight post.length).toString
+  return none
+
 def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
   let mut w : World := { files, pointerBits, byPath := {}, adts := {}, fns := #[], methods := {}, ifaceMethods := {}, localFns := {}, fnOf := {},
                          ifaces := {}, values := {}, kinds := {} }
   for fi in [0:files.size] do
     w := { w with byPath := w.byPath.insert s!"{files[fi]!.pkg}/{files[fi]!.path}" fi }
+  -- the language items std marks
+  for tf in files do
+    if !tf.standard then continue
+    for n in tf.src.nodes 0 do
+      if let some item := langAttr tf.src n then
+        w := { w with lang := w.lang.insert item }
   -- the kinds of declarations first, for reading types
   for fi in [0:files.size] do
     let tf := files[fi]!

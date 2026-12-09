@@ -722,32 +722,7 @@ impl<'a> Emit<'a> {
         if !world.in_std(world.file(self.file).module) {
             return None;
         }
-        decl.children()
-            .filter(|c| c.kind() == K::Attr)
-            .find_map(|attr| {
-                let toks: Vec<Node<'_>> = attr.children().collect();
-                let words = [
-                    (1, K::LBracket, None),
-                    (2, K::Ident, Some("attr")),
-                    (3, K::LParen, None),
-                    (4, K::Ident, Some("Lang")),
-                    (5, K::LBrace, None),
-                    (6, K::Ident, Some("item")),
-                    (7, K::Colon, None),
-                    (9, K::RBrace, None),
-                    (10, K::RParen, None),
-                    (11, K::RBracket, None),
-                ];
-                if toks.len() != 12
-                    || !words.iter().all(|&(i, k, text)| {
-                        toks[i].kind() == k && text.is_none_or(|w| toks[i].text(self.text) == w)
-                    })
-                    || toks[8].kind() != K::Str
-                {
-                    return None;
-                }
-                proverb_syntax::lex::string_value(toks[8].text(self.text))
-            })
+        proverb_resolve::lang_attr(decl, self.text)
     }
 
     /// The entries of `needs`, each a local: a proof of a proposition, or
@@ -2419,14 +2394,28 @@ fn is_pattern(k: K) -> bool {
 }
 
 /// The typed tree of a struct or enum declaration.
-pub fn emit_adt(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> R<t::TypedDecl> {
+///
+/// `fields` is what checking found in the logical code of a struct's field
+/// types, if it has any.
+pub fn emit_adt(
+    resolved: &Resolved,
+    sigs: &Sigs,
+    fields: Option<&Body>,
+    item: ItemId,
+) -> R<t::TypedDecl> {
     let adt = &sigs.adts[&item];
     let world = &resolved.world;
     let it = world.item(item);
     let file = world.file(it.file);
     let decl = file.parsed.tree.node(it.node);
     let empty = Body::default();
-    let mut e = Emit::new(resolved, sigs, &empty, &adt.generics, adt.file);
+    let mut e = Emit::new(
+        resolved,
+        sigs,
+        fields.unwrap_or(&empty),
+        &adt.generics,
+        adt.file,
+    );
     let path = e.path(item_path(resolved, item));
     let mut type_params = Vec::new();
     for g in &adt.generics {
@@ -2450,22 +2439,61 @@ pub fn emit_adt(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> R<t::TypedDec
     }
     let kind = match adt.kind {
         crate::items::AdtKind::Struct => {
-            if adt.fields.iter().any(|f| f.logical) {
-                return unsupported(decl, "a struct with logical, proof or permission fields");
+            // a field's type may name the fields: each is a local, in order
+            let named = crate::check::named_fields(decl);
+            let dependent = fields.is_some();
+            if dependent {
+                if named.len() != adt.fields.len() {
+                    return unsupported(decl, "a tuple struct with logical code in its fields");
+                }
+                for ((name, _), f) in named.iter().zip(&adt.fields) {
+                    let ty = if f.proof {
+                        e.intern(t::Ty::Prop)
+                    } else {
+                        e.ty(decl, f.ty)?
+                    };
+                    // a proof field's local is never read; its type is
+                    // given below
+                    e.declare(*name, &f.name, ty, false);
+                }
             }
-            let mut fields = Vec::new();
-            for f in &adt.fields {
-                fields.push(t::FieldDecl {
+            let mut out = Vec::new();
+            for (i, f) in adt.fields.iter().enumerate() {
+                let written = named.get(i).map(|&(_, ty)| ty);
+                let value = match e.view.kind(f.ty) {
+                    Kind::Adt(id, _) => sigs.adts.get(&id).is_some_and(|a| a.logical),
+                    k => k.logical(),
+                };
+                if f.logical && !f.proof && !value {
+                    let at = written.unwrap_or(decl);
+                    return unsupported(at, "a permission field");
+                }
+                let ty = match written {
+                    Some(w) if dependent => e.written_ty(w, f.ty)?,
+                    _ if f.proof => return unsupported(decl, "a proof field of a tuple struct"),
+                    _ => e.ty(decl, f.ty)?,
+                };
+                out.push(t::FieldDecl {
                     name: f.name.clone(),
-                    ty: e.ty(decl, f.ty)?,
+                    ty,
                     public: matches!(f.vis, proverb_resolve::Vis::Public),
                 });
             }
+            if dependent {
+                for (i, f) in adt.fields.iter().enumerate() {
+                    if f.proof {
+                        e.locals[i].ty = out[i].ty;
+                    }
+                }
+            }
+            let fields = out;
+            let locals = std::mem::take(&mut e.locals);
             t::DeclKind::Struct(t::StructDecl {
                 type_params,
                 indices: Vec::new(),
                 fields,
                 tuple: adt.tuple,
+                locals,
                 logical: adt.logical,
                 copy: adt.copy,
                 linear: adt.not_discard,
@@ -2570,7 +2598,7 @@ fn emit_where(
             out.push((
                 item.file.0,
                 format!("type {}", item_path(resolved, id)),
-                emit_adt(resolved, sigs, id),
+                emit_adt(resolved, sigs, checked.structs.get(&id), id),
             ));
         }
     }

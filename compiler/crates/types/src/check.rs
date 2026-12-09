@@ -206,6 +206,11 @@ pub struct Body {
     /// proposition is expected, and is the proposition `b === true`
     /// (`types.logical.bool`), sorted.
     pub props: Vec<u32>,
+    /// The expressions of logical code whose `Int` value stands where a
+    /// `Nat` is expected: each is converted by std's `to_nat`, its proof
+    /// left to search (`types.logical`; issues/narrowing-conversions.md),
+    /// sorted.
+    pub to_nat: Vec<u32>,
 }
 
 impl CallImpl {
@@ -363,6 +368,7 @@ struct Fcx<'c, 'r> {
     lends: FastMap<u32, Lending>,
     /// where a `bool` stands for a proposition
     props: Vec<u32>,
+    to_nat: Vec<u32>,
     lending_blocks: FastMap<u32, Span>,
     named_scope_keys: FastMap<u32, (u32, ItemId)>,
     lexical_block: Option<Span>,
@@ -539,6 +545,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             call_input_indices: FastMap::default(),
             lends: FastMap::default(),
             props: Vec::new(),
+            to_nat: Vec::new(),
             lending_blocks: FastMap::default(),
             named_scope_keys: FastMap::default(),
             lexical_block: None,
@@ -634,6 +641,106 @@ pub(crate) fn check_associated(cx: &Cx<'_>, id: ImplId, k: usize) -> FnResult {
                 mutable: false,
                 mode: Mode::Val,
                 span: tree.node(index.decl).span(),
+                deferred: false,
+                origin: Origin::Param,
+            },
+        );
+    }
+    for p in found {
+        fcx.proposition(p);
+    }
+    let mut result = fcx.finish();
+    result.logical = result.body.take();
+    result.locals.clear();
+    result
+}
+
+/// The named fields of a struct declaration: each one's name and the
+/// type written for it.
+pub(crate) fn named_fields<'t>(decl: Node<'t>) -> Vec<(Node<'t>, Node<'t>)> {
+    decl.children()
+        .filter(|c| c.kind() == K::FieldList)
+        .flat_map(|c| c.children())
+        .filter(|f| f.kind() == K::Field)
+        .filter_map(|f| {
+            Some((
+                f.child(K::Ident)?,
+                f.children().find(|x| is_type_node(x.kind()))?,
+            ))
+        })
+        .collect()
+}
+
+/// The logical code of a struct's field types, `small: @(n < 100)`:
+/// checked in the struct's scope, each field a value of its type
+/// (`types.struct.fields`).
+pub(crate) fn check_struct(cx: &Cx<'_>, item: ItemId) -> FnResult {
+    let adt = &cx.sigs.adts[&item];
+    if adt.kind != AdtKind::Struct {
+        return FnResult::default();
+    }
+    let node = cx.reader.resolved.world.item(item).node;
+    let decl = cx.reader.tree(adt.file).node(node);
+    if decl.kind() != K::StructItem {
+        return FnResult::default();
+    }
+    let names = |tok: u32| cx.reader.def(adt.file, tok);
+    let fields = named_fields(decl);
+    let mut found = Vec::new();
+    for &(_, ty) in &fields {
+        if ty.kind() == K::ProofType {
+            found.push(ty);
+        } else {
+            propositions_in(ty, &names, &mut found);
+        }
+    }
+    let Some(ret) = adt
+        .fields
+        .first()
+        .map(|f| f.ty)
+        .filter(|_| !found.is_empty())
+    else {
+        return FnResult::default();
+    };
+    // the struct's scope; it yields nothing, so its first field stands for
+    // the result
+    let scope = FnSig {
+        name: adt.name.clone(),
+        file: adt.file,
+        node,
+        name_span: adt.class_span,
+        vis: Vis::File,
+        visibility_file: adt.file,
+        generics: adt.generics.clone(),
+        logical_results: Vec::new(),
+        receiver: None,
+        written_receiver: None,
+        params: Vec::new(),
+        unit_needs: Vec::new(),
+        record_needs: Vec::new(),
+        record_gives: Vec::new(),
+        contract_tys: Vec::new(),
+        ret,
+        ret_mode: Mode::Val,
+        ret_span: None,
+        logic: true,
+        permission_step: false,
+        owner: None,
+        self_ty: None,
+        trait_owner: None,
+        bounds: adt.bounds.clone(),
+        filled: Vec::new(),
+    };
+    let mut fcx = Fcx::new(cx, &scope);
+    for ((name, _), field) in fields.iter().zip(&adt.fields) {
+        fcx.locals.insert(
+            name.index(),
+            Local {
+                name: field.name.clone(),
+                ty: field.ty,
+                mutable: false,
+                mode: Mode::Val,
+                span: name.span(),
                 deferred: false,
                 origin: Origin::Param,
             },
@@ -1274,6 +1381,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
         {
             self.props.push(n.index());
         }
+        // an `Int` where a `Nat` is expected is converted, with a proof
+        // that it is not negative (issues/narrowing-conversions.md)
+        if let Some(exp) = exp
+            && self.logic
+            && self.int_at_nat(found, exp.ty)
+            && self
+                .cx
+                .reader
+                .resolved
+                .world
+                .lang_item("int.to_nat")
+                .is_some()
+        {
+            self.to_nat.push(n.index());
+            return;
+        }
         if let Some(exp) = exp
             && self.shallow(found) != self.common.never
             && !self.by_model(found, exp.ty)
@@ -1543,13 +1666,26 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// Two numbers of logical code, both of known type.
-    fn numbers_known(&mut self, a: Ty, b: Ty) -> bool {
+    /// Whether `a` is an `Int` of logical code, or a signed integer whose
+    /// model is one, and `b` a `Nat`, both known.
+    fn int_at_nat(&mut self, a: Ty, b: Ty) -> bool {
         match (self.number(a), self.number(b)) {
             (Some(a), Some(b)) => {
-                !matches!(self.tys.kind(a), Kind::Var(_))
-                    && !matches!(self.tys.kind(b), Kind::Var(_))
+                self.tys.kind(a) == Kind::LogicInt && self.tys.kind(b) == Kind::Nat
             }
+            _ => false,
+        }
+    }
+
+    /// Whether a number of logical code of type `a` stands where one of
+    /// type `b` is expected, both known: a `Nat` widens to an `Int`, an
+    /// `Int` is not a `Nat` (`types.logical`).
+    fn numbers_known(&mut self, a: Ty, b: Ty) -> bool {
+        match (self.number(a), self.number(b)) {
+            (Some(a), Some(b)) => !matches!(
+                (self.tys.kind(a), self.tys.kind(b)),
+                (Kind::Var(_), _) | (_, Kind::Var(_)) | (Kind::LogicInt, Kind::Nat)
+            ),
             _ => false,
         }
     }
@@ -2073,6 +2209,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     props.sort_unstable();
                     props.dedup();
                     props
+                },
+                to_nat: {
+                    let mut to_nat = self.to_nat;
+                    to_nat.sort_unstable();
+                    to_nat.dedup();
+                    to_nat
                 },
             }),
             logical: None,
