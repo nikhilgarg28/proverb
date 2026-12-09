@@ -242,7 +242,8 @@ pub fn statement_count(s: &c::Stmt) -> usize {
         | S::Break { .. }
         | S::Ret { .. }
         | S::RetPlaces { .. }
-        | S::Abort => 0,
+        | S::Abort { .. }
+        | S::Absurd { .. } => 0,
     }
 }
 

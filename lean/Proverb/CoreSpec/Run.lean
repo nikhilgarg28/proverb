@@ -471,7 +471,9 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
   | .break l _ => pure (.brk l)
   | .ret o _ => do return .ret (← operand P fr o)
   | .retPlaces ps _ => do return .retPlaces (← ps.mapM (place P fr))
-  | .abort => throw .abort
+  | .abort _ => throw .abort
+  -- Unreachable: its proof of `False` says the run never gets here.
+  | .absurd _ => stuck "an absurd statement reached"
 
 end
 

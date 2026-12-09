@@ -121,7 +121,8 @@ s ::= var x: T; s                             declare a place, uninitialized
     | continue L(t..) | break L(t..)
     | return (o..; t..)                       return an owned result
     | return places (p..; t..)                 yield accessor components without moving them
-    | abort
+    | abort &k                                end the process; k is a permission of type Abort
+    | absurd t                                t proves False; no run reaches this point
     | end x; s                                the local x leaves scope; it must be moved-out or plain
     | hold x = M p apart (t..); s             hold the place p by mode M; x names it until released
     | hold x = f(arg..; a..) -> (y..) apart (t..); s
@@ -682,6 +683,18 @@ moved-out only after any explicit enclosing `!Discard` obligation has been
 consumed. After that consumption, plain remaining fields may be ended
 without runtime cleanup; nonplain fields retain their obligations.
 
+r[core.check.abort]
+`abort &k` requires a permission `k` in `L` of the root type `Abort`
+(`perm.root`, `ops.abort.authority`), not held by `&mut`. It borrows `k`
+and does not consume it.
+
+r[core.check.absurd]
+`absurd t` requires `t : @False` by the kernel. It ends the path as a
+result of type `!` does; nothing is compiled for it. A loop that no
+`break` leaves declares an exit parameter `@False`, which no `break` can
+supply, so the statement after it is `absurd` of that parameter. Source
+`unreachable(p)` (`logic.unreachable`) lowers to `absurd p`.
+
 r[core.check.end]
 `end x` requires `G(x)` to be moved-out, or `x` to be plain, and no hold in
 force on `x` or a part of it. It also accepts an open place whose enclosing
@@ -699,6 +712,17 @@ mathematical one. `+`, `-`, `*`, `<<`, negation and a conversion take each
 mode; division and remainder are only proved, since a zero divisor has no
 wrapped result; `&`, `|`, `^` and `>>` are only wrapping, which for them is
 exact.
+
+The type of a proved operation's proof parameter is the obligation the
+core states for the operation from its operand types, the proposition of
+`ops.by.prop` over the operands' models, up to the kernel's conversion: a
+proof of anything else is rejected. A `<` on `Nat` is stated as
+`Nat.le (Nat.succ a) b` and `!p` as `p -> False`. The core states the
+unsigned `+`, `-`, `*`, `/` and `%`, the signed `/`, `%` and negation, and a
+narrowing conversion from an unsigned type. Other proved operations are
+rejected until the kernel's prelude has the `Int` order and arithmetic and
+`pow2` their obligations need. A conversion that cannot fail owes nothing
+and is never proved.
 
 r[core.check.foreign]
 The core checker validates every defined C-ABI function against the
@@ -811,7 +835,7 @@ The remaining forms step as follows.
 | `return` | Pop the frame; deliver the result |
 | `end x` | Free the block of `x` |
 | A primitive | Compute: a proved one the mathematical result, a wrapping one the result modulo `2^W`, an overflowing one that and whether it differs |
-| `abort` | Go to the abort state |
+| `abort &k` | Go to the abort state |
 
 r[core.dyn.stuck]
 A state is *stuck* when no step applies and it is neither a return from the

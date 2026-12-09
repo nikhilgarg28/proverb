@@ -91,6 +91,8 @@ inductive KTy where
   | ty (type : KTm)
   | snap (s : Shape)
   | perm (name : String) (indices : KTms)
+  /-- A root permission type (`perm.root`). -/
+  | root (r : RootPerm)
   | none
   deriving DecidableEq, Inhabited
 
@@ -165,12 +167,14 @@ def KTy.subst (σ : List (String × KTm)) : KTy → KTy
   | .ty A => .ty (A.subst σ)
   | .snap s => .snap (s.subst σ)
   | .perm n is => .perm n (is.subst σ)
+  | .root r => .root r
   | .none => .none
 
 def KTy.anyVar (p : String → Bool) : KTy → Bool
   | .ty A => A.anyVar p
   | .snap s => s.anyVar p
   | .perm _ is => is.anyVar p
+  | .root _ => false
   | .none => false
 
 /-! ## Kernel vocabulary -/
@@ -230,6 +234,62 @@ def intConst (value : Int) (width : Nat) (signed : Bool) : KTm :=
       | .negSucc n => (.app (kc "Int.negSucc") (.nat (toString n)), n)
     else (.nat (toString value.toNat), value.toNat)
   embed (kapps (kc "PSigma.mk" [1, 0]) [domain, range, v, numeralLe magnitude max])
+
+/-! ## The obligation of a proved primitive -/
+
+/-- The model of an integer operand `x` (`ops.by.prop`): the value of its
+snapshot, a `Nat` when unsigned and an `Int` when signed. -/
+def intModel (width : Nat) (signed : Bool) (x : String) : KTm :=
+  let (domain, range) := intParts width signed
+  apps (c "PSigma.fst" [1, 0]) [embed domain, embed range, .var x]
+
+/-- `a < b` on `Nat`, which is `a + 1 <= b`. -/
+def natLt (a b : KTm) : KTm := apps (c "Nat.le") [.app (c "Nat.succ") a, b]
+
+/-- `!p`, which is `p -> False`. -/
+def notProp (p : KTm) : KTm := .pi p (c "False")
+
+def andProp (p q : KTm) : KTm := apps (c "And") [p, q]
+
+/-- The `Int` numeral `n`. -/
+def intLit : Int → KTm
+  | .ofNat n => .app (c "Int.ofNat") (.nat n)
+  | .negSucc n => .app (c "Int.negSucc") (.nat n)
+
+/-- The proposition a proved primitive owes (`core.check.prim`), over its
+operands' models (`ops.by.prop`, RFC 0036), or `none` when the core cannot
+state it: an obligation that needs `Int` order or arithmetic, or `pow2` of
+an operand, waits for those in the kernel's prelude, and a conversion that
+cannot fail owes nothing and so is not proved. -/
+def primBound (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (ret : CTy KTm KTy) : Option KTm :=
+  let pow2 (n : Nat) : KTm := .nat (2 ^ n)
+  match i, ins, ret with
+  | .arith op .proved, [(a, .int w false), (b, .int w' false)], _ =>
+    if w != w' then none else
+    let (x, y) := (intModel w false a, intModel w false b)
+    match op with
+    | .add => some (natLt (apps (c "Nat.add") [x, y]) (pow2 w))
+    | .sub => some (apps (c "Nat.le") [y, x])
+    | .mul => some (natLt (apps (c "Nat.mul") [x, y]) (pow2 w))
+    | .div | .rem => some (notProp (eq (c "Nat") y (.nat 0)))
+    | _ => none
+  | .arith op .proved, [(a, .int w true), (b, .int w' true)], _ =>
+    if w != w' then none else
+    let (x, y) := (intModel w true a, intModel w true b)
+    let min : KTm := intLit (-(2 ^ (w - 1) : Int))
+    match op with
+    | .div | .rem =>
+      some (andProp (notProp (eq (c "Int") y (intLit 0)))
+        (notProp (andProp (eq (c "Int") x min) (eq (c "Int") y (intLit (-1))))))
+    | _ => none
+  | .neg .proved, [(a, .int w true)], _ =>
+    some (notProp (eq (c "Int") (intModel w true a) (intLit (-(2 ^ (w - 1) : Int)))))
+  | .convert .proved, [(a, .int ws false)], .int wt signed =>
+    let x := intModel ws false a
+    if !signed && wt < ws then some (natLt x (pow2 wt))
+    else if signed && wt <= ws then some (natLt x (pow2 (wt - 1)))
+    else none
+  | _, _, _ => none
 
 /-! ## Programs -/
 
@@ -344,8 +404,6 @@ structure Program where
   /-- Erased functions that must have a body (RFC 0023). They call each
   other with no cycle (`fn.erase.body`). -/
   erasedFns : List (String × FnSig KTm KTy × Option (Stmt KTm KTy)) := []
-  /-- Root permission types (`perm.root`). -/
-  roots : List String := []
   /-- The bodies of the functions that have one. -/
   bodies : List (String × Stmt KTm KTy) := []
   statics : List StaticDecl := []
@@ -611,6 +669,7 @@ def lowerTy (L : List (String × KTy)) (names : List String) (depth : Nat) :
   | .ty A => lower L names depth A
   | .snap s => lowerShape L names depth s
   | .perm n _ => throw s!"the permission type {n} is not a type of the kernel"
+  | .root _ => throw "a root permission type is not a type of the kernel"
   | .none => throw "a type that is not represented in the kernel logic"
 
 /-- The context as a telescope: the names bound, outermost first, and the
@@ -665,6 +724,7 @@ def convertible (P : Program) (L : List (String × KTy)) (A B : KTy) : Except St
     let js ← js.toList.mapM (lower L names 0)
     unless is.length == js.length do throw "permission types with different numbers of indices"
     for (i, j) in is.zip js do sameTerm P types i j
+  | .root r, .root r' => unless r == r' do throw "different root permission types"
   | _, _ =>
     let a ← lowerTy L names 0 A
     let b ← lowerTy L names 0 B
@@ -689,7 +749,10 @@ def logic (P : Program) : Logic KTm KTy where
     | some s => .snap s
     | none => .none
   isPerm
-    | .perm _ _ => true
+    | .perm _ _ | .root _ => true
+    | _ => false
+  isAbort
+    | .root .abort => true
     | _ => false
   isLinear
     | .perm n _ =>
@@ -702,6 +765,7 @@ def logic (P : Program) : Logic KTm KTy where
       match P.records.find? (·.name == n) with
       | some r => .snap (r.shape is.toList)
       | none => .snap (.scalar unitTy)
+    | .root _ => .snap (.scalar unitTy)
     | _ => .none
   subst σ A := A.subst (typeTerms P (image P) σ.types ++ σ.terms)
   substTm σ t := t.subst (typeTerms P (image P) σ.types ++ σ.terms)
@@ -761,6 +825,7 @@ def logic (P : Program) : Logic KTm KTy where
     | _, some (.enum n vs) =>
       .ty (apps (.const "Eq" [1]) [.shapeTy (.enum n vs), t, .variant (.enum n vs) v (.ofList ys)])
     | _, _ => .none
+  falseProp := .ty (c "False")
   inBounds _ _ := .none
   rangeIn _ _ _ := .none
   ne _ _ := .none
@@ -876,8 +941,8 @@ partial def isErasable (P : Program) : Ty → Bool
     | none => false
   | _ => false
 
-def isRoot (P : Program) : KTy → Bool
-  | .perm n _ => P.roots.contains n
+def isRoot (_ : Program) : KTy → Bool
+  | .root _ => true
   | _ => false
 
 /-- A signature with type parameters replaced by types, and the logical
@@ -1056,6 +1121,20 @@ def Program.check (P : Program) : Chk Unit := do
         throw { decl := name, rule := "core.check.prim", detail := "the signature is not the primitive operation's" }
       if (P.bodies.lookup name).isSome then
         throw { decl := name, rule := "core.check.prim", detail := "a primitive operation has a body" }
+      -- A proved primitive's proof parameter has exactly the obligation the
+      -- core states for it, so the kernel checks what `ops.by.prop` owes.
+      if i.proved then
+        let ins := sig.params.map fun (x, _, T) => (x, T)
+        let some B := (match sig.ret with
+            | .owned r => primBound i ins r
+            | _ => none)
+          | throw { decl := name, rule := "core.check.prim",
+                    detail := "the core cannot state the obligation of this proved operation" }
+        let L := sig.params.map fun (x, _, T) => (x, (logic P).snap T)
+        for (_, A) in sig.generic do
+          unless accepted (convertible P L A (.ty B)) do
+            throw { decl := name, rule := "core.check.prim",
+                    detail := "the proof parameter does not have the operation's obligation" }
   for d in P.statics do
     let T ← (constTy d.init : Chk Ty)
     unless normTy P T == normTy P d.ty do

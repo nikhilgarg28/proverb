@@ -13,10 +13,10 @@ fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t
 
 fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
 
-fn main(o: &Opt) -> (result: val bool; pf: Eq.{1} Snap(Opt) o Opt::Some(result)) {
+fn main(o: &Opt; perm ab: &Abort) -> (result: val bool; pf: Eq.{1} Snap(Opt) o Opt::Some(result)) {
     case &o as h of {
         None => {
-            abort
+            abort &ab
         }
         Some => {
             var r: bool;

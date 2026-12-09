@@ -969,7 +969,10 @@ impl Fx<'_, '_> {
                     self.return_places(ps, out)?;
                     return Ok(None);
                 }
-                c::Stmt::Abort => {
+                // The permission an abort borrows is logical. An absurd
+                // statement is unreachable (its proof of `False`): it runs as
+                // an abort would, which no run reaches.
+                c::Stmt::Abort { .. } | c::Stmt::Absurd { .. } => {
                     let id = self.emit(Stmt::Abort);
                     out.push(id);
                     return Ok(None);

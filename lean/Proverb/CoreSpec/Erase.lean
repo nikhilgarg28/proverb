@@ -345,7 +345,7 @@ def statementCount {Tm LT : Type} : Stmt Tm LT → Nat
   | .casePlace _ _ _ arms => 1 + placeArmsCount arms
   | .join _ _ _ body rest | .loop _ _ _ _ _ _ body rest =>
     1 + statementCount body + statementCount rest
-  | .jump .. | .continue .. | .break .. | .ret .. | .retPlaces .. | .abort => 1
+  | .jump .. | .continue .. | .break .. | .ret .. | .retPlaces .. | .abort .. | .absurd .. => 1
 def armsCount {Tm LT : Type} : List (String × Option (List String) × Stmt Tm LT) → Nat
   | [] => 0
   | (_, _, b) :: r => statementCount b + armsCount r
@@ -1642,7 +1642,11 @@ partial def step : Stmt KTm KTy → LM Unit
     let o := (← operand P o).getD .unit
     emit (.ret o)
   | .retPlaces ps _ => returnPlaces P ps
-  | .abort => emit .abort
+  -- The permission it borrows is logical.
+  | .abort _ => emit .abort
+  -- Unreachable (its proof of `False`): it runs as an abort would, which
+  -- no run reaches.
+  | .absurd _ => emit .abort
 
 /-- `case o of ..` where `o` is dynamic, its address in `l`: an `if` on its
 tag per arm, each arm's names bound to its payload's places. The arms are

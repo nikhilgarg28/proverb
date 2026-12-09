@@ -168,6 +168,12 @@ pub fn logical_ty(a: &LogicalTy) -> String {
         LogicalTy::Perm { name, indices } => {
             format!("{name}({})", commas(indices.iter().map(term)))
         }
+        LogicalTy::Root { r } => match r {
+            crate::chapter13::RootPerm::Abort => "Abort",
+            crate::chapter13::RootPerm::Heap => "Heap",
+            crate::chapter13::RootPerm::Globals => "Globals",
+        }
+        .into(),
         LogicalTy::None => "none".into(),
     }
 }
@@ -651,8 +657,12 @@ pub fn stmt(out: &mut String, d: usize, mut s: &Stmt) {
                 line(out, d, &format!("return places {text}"));
                 return;
             }
-            Stmt::Abort => {
-                line(out, d, "abort");
+            Stmt::Abort { k } => {
+                line(out, d, &format!("abort &{k}"));
+                return;
+            }
+            Stmt::Absurd { t } => {
+                line(out, d, &format!("absurd {}", term(t)));
                 return;
             }
             Stmt::EndE { x, rest } => (format!("end {x};"), rest),
@@ -982,7 +992,6 @@ pub fn program(p: &Program) -> String {
             .map(|(n, l)| format!("{}perm {n};\n", if *l { "linear " } else { "" })),
     );
     decls.extend(p.records.iter().map(record));
-    decls.extend(p.roots.iter().map(|n| format!("root {n};\n")));
     decls.extend(p.structs.iter().map(struct_decl));
     decls.extend(p.enums.iter().map(enum_decl));
     decls.extend(p.traits.iter().map(trait_decl));

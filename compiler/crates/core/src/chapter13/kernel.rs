@@ -211,6 +211,80 @@ pub fn int_const(value: Integer, width: u32, signed: bool) -> Tm {
 }
 
 // ---------------------------------------------------------------------------
+// The obligation of a proved primitive (`Kernel.primBound`)
+
+/// The model of an integer operand `x` (`ops.by.prop`): the value of its
+/// snapshot, a `Nat` when unsigned and an `Int` when signed.
+pub fn int_model(width: u32, signed: bool, x: &str) -> Tm {
+    match runtime_model::integer_snapshot(width, signed) {
+        Ok((domain, range)) => apps(
+            c("PSigma.fst", &[1, 0]),
+            [embed(&domain), embed(&range), Tm::Var { x: x.to_string() }],
+        ),
+        Err(e) => Tm::Unrepresented { what: e },
+    }
+}
+
+/// The numeral `2^n`, for `n <= 128`.
+pub fn pow2(n: u32) -> Tm {
+    let n = match 1u128.checked_shl(n) {
+        Some(v) => v.to_string(),
+        None => "340282366920938463463374607431768211456".to_string(),
+    };
+    Tm::Nat { n }
+}
+
+pub fn nat(n: u128) -> Tm {
+    Tm::Nat { n: n.to_string() }
+}
+
+/// `a = b` at `A`, a type in `Type`.
+pub fn eq(a_ty: Tm, a: Tm, b: Tm) -> Tm {
+    apps(c("Eq", &[1]), [a_ty, a, b])
+}
+
+/// `a < b` on `Nat`, which is `a + 1 <= b`.
+pub fn nat_lt(a: Tm, b: Tm) -> Tm {
+    apps(c("Nat.le", &[]), [app(c("Nat.succ", &[]), a), b])
+}
+
+pub fn nat_le(a: Tm, b: Tm) -> Tm {
+    apps(c("Nat.le", &[]), [a, b])
+}
+
+pub fn nat_op(op: &str, a: Tm, b: Tm) -> Tm {
+    apps(c(op, &[]), [a, b])
+}
+
+/// `!p`, which is `p -> False`.
+pub fn not_prop(p: Tm) -> Tm {
+    Tm::Pi {
+        domain: Box::new(p),
+        body: Box::new(c("False", &[])),
+    }
+}
+
+pub fn and_prop(p: Tm, q: Tm) -> Tm {
+    apps(c("And", &[]), [p, q])
+}
+
+/// The `Int` numeral `n`.
+pub fn int_lit(n: i128) -> Tm {
+    if n >= 0 {
+        app(c("Int.ofNat", &[]), nat(n as u128))
+    } else {
+        app(c("Int.negSucc", &[]), nat(n.unsigned_abs() - 1))
+    }
+}
+
+/// `-2^(w - 1)` as an `Int` numeral, for `w <= 128`.
+pub fn int_min(width: u32) -> Tm {
+    // `Int.negSucc (2^(w-1) - 1)`
+    let m = (1u128 << (width - 1)) - 1;
+    app(c("Int.negSucc", &[]), nat(m))
+}
+
+// ---------------------------------------------------------------------------
 // Substitution
 
 impl Tm {
@@ -341,6 +415,7 @@ impl LogicalTy {
                 name: name.clone(),
                 indices: indices.iter().map(|t| t.subst(s)).collect(),
             },
+            LogicalTy::Root { r } => LogicalTy::Root { r: *r },
             LogicalTy::None => LogicalTy::None,
         }
     }
@@ -350,6 +425,7 @@ impl LogicalTy {
             LogicalTy::Ty { r#type } => r#type.any_var(p),
             LogicalTy::Snap { s } => s.any_var(p),
             LogicalTy::Perm { indices, .. } => indices.iter().any(|t| t.any_var(p)),
+            LogicalTy::Root { .. } => false,
             LogicalTy::None => false,
         }
     }
@@ -1019,6 +1095,12 @@ impl<'p> Kernel<'p> {
                 }
                 Ok(())
             }
+            (LogicalTy::Root { r }, LogicalTy::Root { r: s }) => {
+                if r != s {
+                    return Err("different root permission types".into());
+                }
+                Ok(())
+            }
             _ => {
                 let a = lower_ty(&l, &names, 0, a)?;
                 let b = lower_ty(&l, &names, 0, b)?;
@@ -1048,7 +1130,18 @@ impl<'p> Kernel<'p> {
     }
 
     pub fn is_perm(&self, a: &LogicalTy) -> bool {
-        matches!(a, LogicalTy::Perm { .. })
+        matches!(a, LogicalTy::Perm { .. } | LogicalTy::Root { .. })
+    }
+
+    /// The root permission type `Abort`, which `abort` borrows
+    /// (`core.check.abort`).
+    pub fn is_abort(&self, a: &LogicalTy) -> bool {
+        matches!(
+            a,
+            LogicalTy::Root {
+                r: crate::chapter13::RootPerm::Abort
+            }
+        )
     }
 
     pub fn is_linear(&self, a: &LogicalTy) -> bool {
@@ -1077,6 +1170,11 @@ impl<'p> Kernel<'p> {
                     s: Shape::Scalar {
                         r#type: Box::new(unit_ty()),
                     },
+                },
+            },
+            LogicalTy::Root { .. } => LogicalTy::Snap {
+                s: Shape::Scalar {
+                    r#type: Box::new(unit_ty()),
                 },
             },
             _ => LogicalTy::None,
@@ -1310,6 +1408,13 @@ impl<'p> Kernel<'p> {
     // The propositions of element access and of places apart are not
     // represented: no term has them.
 
+    /// `@False`, what `absurd` takes a proof of (`core.check.absurd`).
+    pub fn false_prop(&self) -> LogicalTy {
+        LogicalTy::Ty {
+            r#type: c("False", &[]),
+        }
+    }
+
     /// `@(i < len)`
     pub fn in_bounds(&self, _i: &Tm, _n: &Tm) -> LogicalTy {
         LogicalTy::None
@@ -1383,10 +1488,7 @@ impl<'p> Kernel<'p> {
 
     /// A root permission type (`perm.root`).
     pub fn root(&self, a: &LogicalTy) -> bool {
-        match a {
-            LogicalTy::Perm { name, .. } => self.program.roots.contains(name),
-            _ => false,
-        }
+        matches!(a, LogicalTy::Root { .. })
     }
 
     /// `Classes::copy` under the type parameters in scope.
@@ -1905,6 +2007,7 @@ fn lower_ty(
         LogicalTy::Perm { name, .. } => Err(format!(
             "the permission type {name} is not a type of the kernel"
         )),
+        LogicalTy::Root { .. } => Err("a root permission type is not a type of the kernel".into()),
         LogicalTy::None => Err("a type that is not represented in the kernel logic".into()),
     }
 }

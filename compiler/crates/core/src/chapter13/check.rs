@@ -2724,7 +2724,30 @@ impl<'k, 'p> Checker<'k, 'p> {
                 };
                 self.leaves(sig, &s2, inst0, gives).map(|()| None)
             }
-            Stmt::Abort => Ok(None),
+            Stmt::Abort { k: p } => {
+                let Some(pv) = lookup(&s.perms, p.as_str()) else {
+                    fail!(Rule::CheckAbort, "no permission {p} in L")
+                };
+                need!(
+                    k.is_abort(&pv.ty),
+                    Rule::CheckAbort,
+                    "the permission {p} is not Abort"
+                );
+                need!(
+                    !s.perm_held(p, true),
+                    Rule::CheckHold,
+                    "the permission {p} is held by &mut"
+                );
+                Ok(None)
+            }
+            Stmt::Absurd { t } => {
+                need!(
+                    k.has_type(&s.logic, t, &k.false_prop()),
+                    Rule::CheckAbsurd,
+                    "the term does not prove False"
+                );
+                Ok(None)
+            }
             Stmt::EndE { x, rest } => {
                 let Some(l) = s.lookup(x) else {
                     fail!(Rule::CheckEnd, "no local {x}")
@@ -3287,6 +3310,92 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
     }
 }
 
+/// The proposition a proved primitive owes, over its operands' models
+/// (`Kernel.primBound`, `ops.by.prop`, RFC 0036), or `None` when the core
+/// cannot state it: an obligation that needs `Int` order or arithmetic, or
+/// `pow2` of an operand, waits for those in the kernel's prelude, and a
+/// conversion that cannot fail owes nothing and so is not proved.
+pub fn prim_bound(i: super::Intrinsic, ins: &[(&str, &Ty)], ret: &Ty) -> Option<Tm> {
+    use super::kernel::{
+        and_prop, c, eq, int_lit, int_min, int_model, nat, nat_le, nat_lt, nat_op, not_prop, pow2,
+    };
+    use super::{ArithOp as A, Intrinsic as I, OpMode::Proved};
+    match (i, ins) {
+        (I::Arith { op, mode: Proved }, [(a, ta), (b, tb)]) => {
+            let (w, signed) = int_of(ta)?;
+            if int_of(tb)? != (w, signed) {
+                return None;
+            }
+            let (x, y) = (int_model(w, signed, a), int_model(w, signed, b));
+            match (op, signed) {
+                (A::Add, false) => Some(nat_lt(nat_op("Nat.add", x, y), pow2(w))),
+                (A::Sub, false) => Some(nat_le(y, x)),
+                (A::Mul, false) => Some(nat_lt(nat_op("Nat.mul", x, y), pow2(w))),
+                (A::Div | A::Rem, false) => Some(not_prop(eq(c("Nat", &[]), y, nat(0)))),
+                (A::Div | A::Rem, true) => Some(and_prop(
+                    not_prop(eq(c("Int", &[]), y.clone(), int_lit(0))),
+                    not_prop(and_prop(
+                        eq(c("Int", &[]), x, int_min(w)),
+                        eq(c("Int", &[]), y, int_lit(-1)),
+                    )),
+                )),
+                _ => None,
+            }
+        }
+        (I::Neg { mode: Proved }, [(a, ta)]) => match int_of(ta)? {
+            (w, true) => Some(not_prop(eq(
+                c("Int", &[]),
+                int_model(w, true, a),
+                int_min(w),
+            ))),
+            _ => None,
+        },
+        (I::Convert { mode: Proved }, [(a, ta)]) => {
+            let (ws, false) = int_of(ta)? else {
+                return None;
+            };
+            let x = int_model(ws, false, a);
+            match int_of(ret)? {
+                (wt, false) if wt < ws => Some(nat_lt(x, pow2(wt))),
+                (wt, true) if wt <= ws => Some(nat_lt(x, pow2(wt - 1))),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// A proved primitive's proof parameter has exactly the obligation the core
+/// states for it, so the kernel checks what `ops.by.prop` owes.
+fn prim_bound_ok(k: &Kernel, i: super::Intrinsic, sig: &FnSig) -> Chk<()> {
+    let ins: Vec<(&str, &Ty)> = sig.params.iter().map(|q| (q.0.as_str(), &q.1.1)).collect();
+    let bound = match &sig.ret {
+        FnResult::Owned { ty } => prim_bound(i, &ins, ty),
+        _ => None,
+    };
+    let Some(bound) = bound else {
+        return Err(CoreError::new(
+            Rule::CheckPrim,
+            "the core cannot state the obligation of this proved operation",
+        ));
+    };
+    let l: Vec<(String, LogicalTy)> = sig
+        .params
+        .iter()
+        .map(|q| (q.0.clone(), k.snap(&q.1.1)))
+        .collect();
+    let bound = LogicalTy::Ty { r#type: bound };
+    for (_, a) in &sig.generic {
+        if !k.conv(&l, a, &bound) {
+            return Err(CoreError::new(
+                Rule::CheckPrim,
+                "the proof parameter does not have the operation's obligation",
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// A Copy type has no cleanup: no `Drop`, not `!Discard`
 /// (`types.class.copy`); a type parameter bounded `Copy` is not `?Discard`.
 fn copy_decls_ok(p: &Program) -> Chk<()> {
@@ -3391,6 +3500,9 @@ pub fn check_program(p: &Program) -> Chk<()> {
                     CoreError::new(Rule::CheckPrim, "a primitive operation has a body")
                         .in_decl(name),
                 );
+            }
+            if i.proved() {
+                prim_bound_ok(&k, i, sig).map_err(|e| e.in_decl(name))?;
             }
         }
     }

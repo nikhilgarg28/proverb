@@ -121,10 +121,30 @@ pub enum Shape {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum LogicalTy {
-    Ty { r#type: Tm },
-    Snap { s: Shape },
-    Perm { name: String, indices: Vec<Tm> },
+    Ty {
+        r#type: Tm,
+    },
+    Snap {
+        s: Shape,
+    },
+    Perm {
+        name: String,
+        indices: Vec<Tm>,
+    },
+    /// A root permission type (`perm.root`), declared by the specification.
+    Root {
+        r: RootPerm,
+    },
     None,
+}
+
+/// The root permission types (`perm.root`, RFC 0003).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RootPerm {
+    Abort,
+    Heap,
+    Globals,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -479,7 +499,16 @@ pub enum Stmt {
         ps: Vec<Place>,
         gives: Vec<LArg>,
     },
-    Abort,
+    /// `abort &k`: the permission `k`, of the root type `Abort`, borrowed
+    /// (`ops.abort.authority`, `core.check.abort`).
+    Abort {
+        k: String,
+    },
+    /// `absurd t`: `t` proves `False`, so no run reaches this point
+    /// (`core.check.absurd`, `logic.unreachable`).
+    Absurd {
+        t: Tm,
+    },
     EndE {
         x: String,
         rest: Box<Stmt>,
@@ -648,6 +677,23 @@ pub enum Intrinsic {
     Drop,
 }
 
+impl Intrinsic {
+    /// The operation takes a proof that its result is exact.
+    pub fn proved(self) -> bool {
+        matches!(
+            self,
+            Intrinsic::Arith {
+                mode: OpMode::Proved,
+                ..
+            } | Intrinsic::Neg {
+                mode: OpMode::Proved
+            } | Intrinsic::Convert {
+                mode: OpMode::Proved
+            }
+        )
+    }
+}
+
 /// An enum: each variant with its payload types, which may mention the
 /// type parameters.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -772,8 +818,6 @@ pub struct Program {
     /// Erased functions that must have a body; they call each other with
     /// no cycle (`fn.erase.body`).
     pub erased_fns: Vec<(String, (FnSig, Option<Stmt>))>,
-    /// Root permission types (`perm.root`).
-    pub roots: Vec<String>,
     pub bodies: Vec<(String, Stmt)>,
     #[serde(default)]
     pub statics: Vec<StaticDecl>,
@@ -809,7 +853,6 @@ impl Program {
             fns: join(&prelude.fns, self.fns),
             trusted: join(&prelude.trusted, self.trusted),
             erased_fns: join(&prelude.erased_fns, self.erased_fns),
-            roots: join(&prelude.roots, self.roots),
             bodies: join(&prelude.bodies, self.bodies),
             statics: join(&prelude.statics, self.statics),
         }
