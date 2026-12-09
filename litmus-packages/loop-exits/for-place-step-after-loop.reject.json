@@ -1,0 +1,20 @@
+{
+  "question": "Is the step name out of scope after the loop, even one no `break` leaves?",
+  "spec": [
+    "ops.for.place"
+  ],
+  "rfc": "0040",
+  "issue": "issues/loop-exits.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(n: usize) {\n    let mut r = 0..n;\n    for i # (st) in &mut r {\n    }\n    let q = st;\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "nothing named `st` is in scope"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "a loop's `gives` and `break # (..)` are not read by the parser yet (RFC 0040)"
+  }
+}

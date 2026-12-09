@@ -9,8 +9,10 @@
 Two additions let a program state and use what holds after a loop, in
 the forms the language already has for branches and functions:
 
-- `while h: c { .. }` names the condition, as `if h: c` does: `h` proves
-  `c` in the body, and `!c` after a loop that no `break` leaves.
+- `while h: c { .. } else { .. }` names the condition, as `if h: c`
+  does: `h` proves `c` in the body and `!c` in the `else` block. It is
+  the loop's own name, never in scope after the loop; facts leave through
+  the loop's `gives`.
 - A loop may carry a `gives(..)` block, as a function does, with proofs
   and permissions. Every exit (the false condition, and each `break`)
   must provide each entry, as a hole or by type, or explicitly with
@@ -25,7 +27,7 @@ its condition ended, keeping the language self-consistent and every proof
 explicitly capturable. Core needs nothing new: a loop's exit is a join
 point with parameters (`core.check.loop`), and each proof is one.
 
-Accepting this RFC authorizes the proposed chapter 40 and its 27 package
+Accepting this RFC authorizes the proposed chapter 40 and its 28 package
 examples. Nothing has run; every example is `unparsed`, since the parser
 reads neither `while h:` nor a loop's `gives` yet.
 
@@ -432,8 +434,9 @@ for x # (s) in &mut it { body } else { b }
 one name proves what each place knows:
 
 - in `body`: `I::step(it₀, Some(x), it)`;
-- in `b`, and after a loop that no `break` leaves: `I::step(it₀, None, it)`;
-- after a loop that a `break` leaves, nothing (out of scope), as for `h`.
+- in the `else` block `b`: `I::step(it₀, None, it)`;
+- after the loop, nothing: `st` is out of scope, as `h` is; what it proves
+  leaves through the loop's `gives`.
 
 `for x # {e: s} in ..` binds by name. Without `#` the same facts are
 known unnamed. `while let` over a call is the same form, being a `let`
@@ -483,8 +486,8 @@ exists. This is `core.check.loop` as it stands.
 | Rule | Examples |
 |---|---|
 | `ops.loop.gives` | `litmus-packages/loop-exits/body-local.reject.json`, `litmus-packages/loop-exits/break-explicit.accept.json`, `litmus-packages/loop-exits/break-proofs-without-gives.reject.json`, `litmus-packages/loop-exits/break-value.accept.json`, `litmus-packages/loop-exits/continue-not-exit.accept.json`, `litmus-packages/loop-exits/else-explicit.accept.json`, `litmus-packages/loop-exits/else-on-loop.reject.json`, `litmus-packages/loop-exits/else-value.accept.json`, `litmus-packages/loop-exits/break-value-needs-else.reject.json`, `litmus-packages/loop-exits/for-gives.accept.json`, `litmus-packages/loop-exits/gives-disjunction.accept.json`, `litmus-packages/loop-exits/gives-name-in-body.reject.json`, `litmus-packages/loop-exits/gives-unproved-break.reject.json`, `litmus-packages/loop-exits/inner-break.reject.json`, `litmus-packages/loop-exits/kept-at-exit.accept.json`, `litmus-packages/loop-exits/loop-gives.accept.json`, `litmus-packages/loop-exits/no-exit.accept.json`, `litmus-packages/loop-exits/stale-before-loop.reject.json`, `litmus-packages/loop-exits/unnamed-entry.accept.json`, `litmus-packages/loop-exits/while-let-gives.accept.json`, `litmus-packages/loop-exits/wrong-explicit.reject.json` |
-| `ops.for.place` | `litmus-packages/loop-exits/for-place-kept.accept.json`, `litmus-packages/loop-exits/for-place-step-named.accept.json`, `litmus-packages/loop-exits/for-place-step-after-break.reject.json` |
-| `ops.loop.named` | `litmus-packages/loop-exits/named-condition-break.reject.json`, `litmus-packages/loop-exits/named-condition.accept.json`, `litmus-packages/loop-exits/while-let-exit.accept.json` |
+| `ops.for.place` | `litmus-packages/loop-exits/for-place-kept.accept.json`, `litmus-packages/loop-exits/for-place-step-named.accept.json`, `litmus-packages/loop-exits/for-place-step-after-loop.reject.json` |
+| `ops.loop.named` | `litmus-packages/loop-exits/named-condition-after.reject.json`, `litmus-packages/loop-exits/named-condition-break.reject.json`, `litmus-packages/loop-exits/named-condition.accept.json`, `litmus-packages/loop-exits/while-let-exit.accept.json` |
 
 ## Revised rules
 
