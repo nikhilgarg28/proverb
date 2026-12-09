@@ -1,0 +1,19 @@
+{
+  "question": "Does the else branch of a chain know only that not every link holds?",
+  "spec": [
+    "ops.compare.chain.eval"
+  ],
+  "rfc": "0035",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(lo: u32, x: u32, hi: u32) -> u32 {\n    if lo < x < hi { 1 } else { prove!(x <= lo); 0 }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0035 comparison chains await implementation; paper source."
+  }
+}
