@@ -3273,8 +3273,9 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
             int_of(a).is_some()
                 && result(mode, a, r)
                 && logicals == proofs(mode)
+                // A shift's amount is any unsigned integer type (RFC 0033).
                 && if matches!(op, A::Shl | A::Shr) {
-                    int_of(b).is_some()
+                    int_of(b).is_some_and(|x| !x.1)
                 } else {
                     same_scalar(a, b)
                 }

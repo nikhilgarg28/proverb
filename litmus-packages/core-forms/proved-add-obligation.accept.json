@@ -1,0 +1,15 @@
+{
+  "question": "Is a proved `+` given a proof of exactly its obligation accepted?",
+  "spec": [
+    "core.check.prim"
+  ],
+  "rfc": "0038",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn add(a: u8, b: u8, h: @(a + b < pow2(8))) -> u8 {\n    a + b by h\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "`by` after an operation awaits the parser (RFC 0036)"
+  }
+}
