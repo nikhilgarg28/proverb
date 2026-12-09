@@ -1322,6 +1322,15 @@ it is under 1 MB. `compiler/crates/core/src/chapter13.rs` reads the form
 into Rust types, and its test reads every file and writes it back to the
 same JSON. CI regenerates the directory and fails if it changed.
 
+The 31 programs that `CoreSpecKernelTests.lean` checked against an
+expected rule are now `CoreSpec.KernelLitmus`, a library module, so the
+export writes them too: `litmus-chapter13/` has 153 programs.
+`compiler/crates/core/src/chapter13/` ports this checker to Rust over the
+Rust proof kernel (`kernel.rs` for `CoreSpec.Kernel`, `context.rs` for
+`CoreSpec.Context`, `check.rs` for `CoreSpec.Exec`, function for
+function), and its test asks for this checker's verdict and message on
+every program. All 153 agree.
+
 This is stage A of `issues/core-conformance-stages.md`. Still to come:
 enums, sequences, pointers, a permission field whose type depends on a
 value of its record, and the runtime members of traits.

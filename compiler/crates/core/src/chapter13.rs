@@ -3,7 +3,8 @@
 //!
 //! From stage B of `issues/core-conformance-stages.md` on, the compiler's
 //! core is compared with the model's chapter 13 checker on programs in this
-//! form. These types read and write it; nothing here checks a program yet.
+//! form. These types read and write it, and [`check`] checks a program as the
+//! model's executable checker does.
 //!
 //! The form is the one serde derives for these declarations: a struct is an
 //! object of its fields, a variant with fields is an object whose one key is
@@ -631,6 +632,10 @@ pub struct Fixture {
     pub error: Option<String>,
     pub program: Program,
 }
+
+pub mod check;
+pub mod context;
+pub mod kernel;
 
 #[cfg(test)]
 mod tests;
