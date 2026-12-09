@@ -785,6 +785,12 @@ fn a_core_error_maps_back_to_its_source_node() {
         panic!("a function")
     };
     assert_eq!(f.origins.node_at(&e.path), Some(at));
+    let (_, all) = elaborate_program_with_origins(&env(&decls), &decls).unwrap();
+    let o = all
+        .iter()
+        .find(|o| o.name == e.decl)
+        .expect("the function's origins");
+    assert_eq!(o.origins.node_at(&e.path), Some(at));
 }
 
 impl B {
@@ -1364,4 +1370,238 @@ fn moving_a_struct_field_out_drops_the_others() {
     let text = body_of(&p, "app::second").to_string();
     assert!(text.contains("move t.first"), "{text}");
     assert_eq!(text.matches(DROP).count(), 1, "{text}");
+}
+
+/// `enum Choice<T> { Take(T), Skip(T), Neither }`.
+fn generic_choice() -> t::TypedDecl {
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let path = b.path("app::Choice");
+    let one = |b: &mut B| {
+        let _ = b;
+        vec![t::FieldDecl {
+            name: "0".into(),
+            ty: tp,
+            public: true,
+        }]
+    };
+    let variants = vec![
+        ("Take".into(), one(&mut b)),
+        ("Skip".into(), one(&mut b)),
+        ("Neither".into(), vec![]),
+    ];
+    t::TypedDecl {
+        path,
+        paths: b.paths.clone(),
+        file: 0,
+        node: NodeId(0),
+        tys: b.tys.clone(),
+        terms: vec![],
+        kind: t::DeclKind::Enum(t::EnumDecl {
+            type_params: vec![t::TyParam {
+                name: "T".into(),
+                bounds: vec![],
+                default: None,
+            }],
+            variants,
+            logical: false,
+        }),
+    }
+}
+
+/// `fn tag<T>(m: Choice<T>) -> i32 { match m { Choice::Take(x) => 1,
+/// Choice::Skip(_) => 2, Choice::Neither => 3 } }`: one arm moves `m`, so
+/// every arm does (`values.match.move`); `Take` drops `x` and `Skip` the
+/// payload it does not bind, each as the arm ends.
+#[test]
+fn a_match_that_moves_in_one_arm_moves_in_every_arm() {
+    let e = generic_choice();
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let u32_ = b.i32();
+    let path = b.path("app::Choice");
+    let choice = b.ty(t::Ty::Adt {
+        path,
+        args: vec![tp],
+        indices: vec![],
+    });
+    let m = b.local("m", choice);
+    let x = b.local("x", tp);
+    let scrut = b.mov(m);
+    let px = b.bind(x);
+    let take = b.pat(
+        choice,
+        t::PatKind::Variant {
+            variant: "Take".into(),
+            fields: vec![px],
+        },
+    );
+    let one = b.int(1);
+    let a1 = b.arm(take, None, one);
+    let wild = b.pat(tp, t::PatKind::Wild);
+    let skip = b.pat(
+        choice,
+        t::PatKind::Variant {
+            variant: "Skip".into(),
+            fields: vec![wild],
+        },
+    );
+    let two = b.int(2);
+    let a2 = b.arm(skip, None, two);
+    let neither = b.pat(
+        choice,
+        t::PatKind::Variant {
+            variant: "Neither".into(),
+            fields: vec![],
+        },
+    );
+    let three = b.int(3);
+    let a3 = b.arm(neither, None, three);
+    let mt = b.match_(u32_, scrut, vec![a1, a2, a3]);
+    let body = b.block(u32_, vec![], Some(mt));
+    let f = generic(b.func("app::tag", vec![(m, t::Mode::Val)], u32_, body));
+    let p = checks(&[e, f]);
+    let text = body_of(&p, "app::tag").to_string();
+    assert!(text.contains("Neither() =>"), "{text}");
+    assert!(!text.contains("Skip =>"), "{text}");
+    assert_eq!(text.matches(DROP).count(), 2, "{text}");
+}
+
+/// `fn or_else<T>(m: Opt<T>, d: T) -> T { match m { Opt::None => d,
+/// Opt::Some(x) => x } }`: `m` is moved in every arm, and `d`, moved in
+/// `None` only, is dropped as `Some` ends (owner decision 2026-12-09).
+#[test]
+fn a_local_moved_in_one_arm_is_dropped_at_the_end_of_the_others() {
+    let e = generic_opt();
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let path = b.path("app::Opt");
+    let opt_t = b.ty(t::Ty::Adt {
+        path,
+        args: vec![tp],
+        indices: vec![],
+    });
+    let m = b.local("m", opt_t);
+    let d = b.local("d", tp);
+    let x = b.local("x", tp);
+    let scrut = b.mov(m);
+    let none = b.pat(
+        opt_t,
+        t::PatKind::Variant {
+            variant: "None".into(),
+            fields: vec![],
+        },
+    );
+    let rd = b.mov(d);
+    let a1 = b.arm(none, None, rd);
+    let px = b.bind(x);
+    let some = b.pat(
+        opt_t,
+        t::PatKind::Variant {
+            variant: "Some".into(),
+            fields: vec![px],
+        },
+    );
+    let rx = b.mov(x);
+    let a2 = b.arm(some, None, rx);
+    let mt = b.match_(tp, scrut, vec![a1, a2]);
+    let body = b.block(tp, vec![], Some(mt));
+    let f = generic(b.func(
+        "app::or_else",
+        vec![(m, t::Mode::Val), (d, t::Mode::Val)],
+        tp,
+        body,
+    ));
+    let p = checks(&[e, f]);
+    let text = body_of(&p, "app::or_else").to_string();
+    assert!(text.contains("None() =>"), "{text}");
+    assert!(text.contains(":= move d;"), "{text}");
+    assert_eq!(text.matches(DROP).count(), 1, "{text}");
+}
+
+/// `fn keep<T>(c: bool, d: T, f: T) -> T { if c { d } else { f } }`: each
+/// branch drops the parameter the other returns.
+#[test]
+fn a_local_moved_in_one_branch_of_an_if_is_dropped_in_the_other() {
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let bool_ = b.bool();
+    let c_ = b.local("c", bool_);
+    let d = b.local("d", tp);
+    let f_ = b.local("f", tp);
+    let md = b.mov(d);
+    let mf = b.mov(f_);
+    let then = b.block(tp, vec![], Some(md));
+    let els = b.block_e(tp, vec![], Some(mf));
+    let cond = b.copy(c_);
+    let iff = b.if_(tp, cond, then, Some(els));
+    let body = b.block(tp, vec![], Some(iff));
+    let f = generic(b.func(
+        "app::keep",
+        vec![(c_, t::Mode::Val), (d, t::Mode::Val), (f_, t::Mode::Val)],
+        tp,
+        body,
+    ));
+    let p = checks(&[f]);
+    let text = body_of(&p, "app::keep").to_string();
+    assert_eq!(text.matches(DROP).count(), 2, "{text}");
+}
+
+/// `fn mask(w: u32, h: u32) -> bool { w & h < w | h }`: each operator on
+/// primitives that cannot fail is a call of a primitive operation,
+/// declared once.
+#[test]
+fn an_operator_on_primitives_is_a_primitive_operation() {
+    let mut b = B::default();
+    let u32_ = b.ty(t::Ty::Int(t::IntTy::U32));
+    let bool_ = b.bool();
+    let w = b.local("w", u32_);
+    let h = b.local("h", u32_);
+    let prim = |b: &mut B, ty, op, args| b.e(ty, K::Prim { op, args });
+    let (w1, h1, w2, h2) = (b.copy(w), b.copy(h), b.copy(w), b.copy(h));
+    let mul = prim(&mut b, u32_, t::PrimOp::BitAnd, vec![w1, h1]);
+    let add = prim(&mut b, u32_, t::PrimOp::BitOr, vec![w2, h2]);
+    let lt = prim(&mut b, bool_, t::PrimOp::Lt, vec![mul, add]);
+    let body = b.block(bool_, vec![], Some(lt));
+    let f = b.func(
+        "app::area",
+        vec![(w, t::Mode::Val), (h, t::Mode::Val)],
+        bool_,
+        body,
+    );
+    let p = checks(&[f]);
+    let names: Vec<&str> = p.fns.iter().map(|f| f.0.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "$drop",
+            "$and.u32.u32",
+            "$lt.u32.u32",
+            "$or.u32.u32",
+            "app::area"
+        ]
+    );
+    let text = body_of(&p, "app::area").to_string();
+    assert!(text.contains("$and.u32.u32(copy w, copy h)"), "{text}");
+}
+
+/// `/` and a bare `+` are proved (RFC 0003): their proof is a hole that
+/// elaboration cannot fill yet.
+#[test]
+fn a_proved_operator_is_not_supported_yet() {
+    let mut b = B::default();
+    let u32_ = b.ty(t::Ty::Int(t::IntTy::U32));
+    let w = b.local("w", u32_);
+    let (w1, w2) = (b.copy(w), b.copy(w));
+    let div = b.e(
+        u32_,
+        K::Prim {
+            op: t::PrimOp::Div,
+            args: vec![w1, w2],
+        },
+    );
+    let body = b.block(u32_, vec![], Some(div));
+    let f = b.func("app::half", vec![(w, t::Mode::Val)], u32_, body);
+    let err = elaborate_program(&env(std::slice::from_ref(&f)), &[f]).expect_err("unsupported");
+    assert_eq!(err.construct, "this operator on these operands");
 }

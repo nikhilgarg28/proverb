@@ -219,6 +219,9 @@ pub struct ElabFn {
     pub sig: c::FnSig,
     pub body: Option<c::Stmt>,
     pub origins: Origins,
+    /// The primitive operations the body calls, by name, with their
+    /// signatures (`core.check.prim`).
+    pub prims: BTreeMap<String, c::FnSig>,
 }
 
 /// Elaborate one declaration.
@@ -229,19 +232,20 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
         t::DeclKind::Fn(f) => {
             let names = local_names(f);
             let sig = tys.sig(f, &names)?;
-            let (body, origins) = match &f.body {
+            let (body, origins, prims) = match &f.body {
                 Some(b) => {
                     let scope = sig.type_params.clone();
-                    let (s, chain) = Body::new(tys, f, names, scope, d.node)?.run(b)?;
-                    (Some(s), Origins { chain })
+                    let ((s, chain), prims) = Body::new(tys, f, names, scope, d.node)?.run(b)?;
+                    (Some(s), Origins { chain }, prims)
                 }
-                None => (None, Origins::default()),
+                None => (None, Origins::default(), BTreeMap::new()),
             };
             Ok(Elaborated::Fn(Box::new(ElabFn {
                 name,
                 sig,
                 body,
                 origins,
+                prims,
             })))
         }
         t::DeclKind::Struct(s) => {
@@ -287,16 +291,47 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
     }
 }
 
+/// Where the statements of one elaborated function come from: its file,
+/// its declaration's node, and the source node of each statement.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FnOrigins {
+    pub name: String,
+    pub file: u32,
+    pub decl: t::NodeId,
+    pub origins: Origins,
+}
+
 /// Elaborate a set of declarations into one program, in their order.
 pub fn elaborate_program(env: &Env, decls: &[t::TypedDecl]) -> R<c::Program> {
+    elaborate_program_with_origins(env, decls).map(|(p, _)| p)
+}
+
+/// `elaborate_program`, with where each function's statements come from,
+/// for locating Core's errors (`CoreError.path`) in the source.
+pub fn elaborate_program_with_origins(
+    env: &Env,
+    decls: &[t::TypedDecl],
+) -> R<(c::Program, Vec<FnOrigins>)> {
     let mut p = c::Program::default();
-    p.fns.push((DROP.into(), drop_sig()));
+    let mut origins = Vec::new();
+    let mut prims = BTreeMap::new();
     for d in decls {
         match elaborate(env, d)? {
             Elaborated::Fn(f) => {
                 let ElabFn {
-                    name, sig, body, ..
+                    name,
+                    sig,
+                    body,
+                    origins: o,
+                    prims: ps,
                 } = *f;
+                prims.extend(ps);
+                origins.push(FnOrigins {
+                    name: name.clone(),
+                    file: d.file,
+                    decl: d.node,
+                    origins: o,
+                });
                 if let Some(b) = body {
                     p.bodies.push((name.clone(), b));
                 }
@@ -306,7 +341,66 @@ pub fn elaborate_program(env: &Env, decls: &[t::TypedDecl]) -> R<c::Program> {
             Elaborated::Enum(e) => p.enums.push(e),
         }
     }
-    Ok(p)
+    // The primitives first, by name, so the program does not depend on
+    // which declaration asked for one first.
+    let mut fns = vec![(DROP.to_string(), drop_sig())];
+    fns.extend(prims);
+    fns.append(&mut p.fns);
+    p.fns = fns;
+    Ok((p, origins))
+}
+
+/// The primitive operation for `op` on operands of types `ins` with a
+/// result of type `ret` (`ops.split`, `core.check.prim`), named by the
+/// operation and the operand types. Operations that cannot fail (`>>`,
+/// the bitwise operators, comparisons and `!`) take no proof. A bare
+/// `+ - * <<`, negation, `/` and `%` are proved (RFC 0003: `a + b` means
+/// `a.add<Proved>(b)`, lowered to a proved primitive with no run-time
+/// test), and their proof is a hole elaboration cannot fill yet.
+fn prim_sig(op: t::PrimOp, ins: &[c::Ty], ret: &c::Ty) -> Option<(String, c::FnSig)> {
+    use c::{ArithOp as A, CmpOp as C, Intrinsic as I};
+    use t::PrimOp as P;
+    let checked = c::OpMode::Checked;
+    let arith = |op| I::Arith { op, mode: checked };
+    let (key, i) = match op {
+        P::Add | P::Sub | P::Mul | P::Shl | P::Neg | P::Div | P::Rem => return None,
+        P::Shr => ("shr", arith(A::Shr)),
+        P::BitAnd => ("and", arith(A::And)),
+        P::BitOr => ("or", arith(A::Or)),
+        P::BitXor => ("xor", arith(A::Xor)),
+        P::Eq => ("eq", I::Cmp { op: C::Eq }),
+        P::Ne => ("ne", I::Cmp { op: C::Ne }),
+        P::Lt => ("lt", I::Cmp { op: C::Lt }),
+        P::Le => ("le", I::Cmp { op: C::Le }),
+        P::Gt => ("gt", I::Cmp { op: C::Gt }),
+        P::Ge => ("ge", I::Cmp { op: C::Ge }),
+        P::Not => ("not", I::Not),
+    };
+    let mut name = format!("${key}");
+    for u in ins {
+        name.push('.');
+        name.push_str(&c::print::ty(u));
+    }
+    let sig = c::FnSig {
+        type_params: vec![],
+        generic: vec![],
+        params: ins
+            .iter()
+            .enumerate()
+            .map(|(k, u)| (format!("x{k}"), (c::Mode::Val, u.clone())))
+            .collect(),
+        needs: vec![],
+        ret: c::FnResult::Owned { ty: ret.clone() },
+        result: "result".into(),
+        gives: vec![],
+        scope_enter: false,
+        scope_exit: false,
+        c_abi: false,
+        drop_def: false,
+        erased: false,
+        intrinsic: Some(i),
+    };
+    c::check::intrinsic_ok(i, &sig).then_some((name, sig))
 }
 
 /// Core names for the locals of a function: a source name stays as it is
@@ -720,6 +814,12 @@ struct Body<'a> {
     owned: BTreeMap<String, c::Ty>,
     /// The function's type parameters, as Core declares them.
     scope: Vec<c::TyParam>,
+    /// For a join point, the locals that some paths to it move and others
+    /// do not: each path that reaches it with one whole drops it there
+    /// (`values.open.join`, owner decision 2026-12-09).
+    doomed: BTreeMap<String, Vec<String>>,
+    /// The primitive operations called, by name.
+    prims: BTreeMap<String, c::FnSig>,
 }
 
 /// The state of the locals `scope` that every flow in `arrivals` agrees on:
@@ -798,6 +898,8 @@ impl<'a> Body<'a> {
             loops: vec![],
             owned,
             scope,
+            doomed: BTreeMap::new(),
+            prims: BTreeMap::new(),
         })
     }
 
@@ -811,7 +913,7 @@ impl<'a> Body<'a> {
         self.tys.env.classes(&self.scope).copy(t)
     }
 
-    fn run(mut self, b: &t::Block) -> R<Closed> {
+    fn run(mut self, b: &t::Block) -> R<(Closed, BTreeMap<String, c::FnSig>)> {
         for s in &b.stmts {
             self.stmt(s)?;
         }
@@ -827,7 +929,7 @@ impl<'a> Body<'a> {
             }
         }
         let tail = self.seg.tail.take().expect("a body ends");
-        Ok(close(mem::take(&mut self.seg.frames), tail))
+        Ok((close(mem::take(&mut self.seg.frames), tail), self.prims))
     }
 
     fn fresh(&mut self, what: &str) -> String {
@@ -1200,6 +1302,9 @@ impl<'a> Body<'a> {
             if self.ended() {
                 return Ok(None);
             }
+            if let Exit::Jump(j) = &exit {
+                self.drop_doomed(j)?;
+            }
             self.end_to(depth)?;
             let flow = self.seg.flow.clone();
             let s = match exit {
@@ -1216,6 +1321,78 @@ impl<'a> Body<'a> {
         let arrives = r?;
         let tail = child.tail.take().expect("an arm ends");
         Ok((close(child.frames, tail), arrives, child.written))
+    }
+
+    /// The owned locals of `scope`, not plain, that some of `arrivals` have
+    /// whole and others moved-out.
+    fn doomed_at(&self, scope: &[String], arrivals: &[Flow]) -> Vec<String> {
+        scope
+            .iter()
+            .filter(|x| {
+                self.owned.get(*x).is_some_and(|ty| !self.plain(ty))
+                    && arrivals.iter().any(|a| a.whole.contains(*x))
+                    && arrivals
+                        .iter()
+                        .any(|a| !a.whole.contains(*x) && !a.open.contains_key(*x))
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Drop the locals doomed at `j` that this path has whole, each moved
+    /// to a temporary that the drop then ends, so that every path reaches
+    /// `j` with them moved-out.
+    fn drop_doomed(&mut self, j: &str) -> R<()> {
+        let Some(xs) = self.doomed.get(j).cloned() else {
+            return Ok(());
+        };
+        for x in xs.iter().rev() {
+            if !self.seg.flow.whole.contains(x) {
+                continue;
+            }
+            let ty = self.owned[x].clone();
+            let t = self.temp(ty);
+            self.write(
+                c::Place::Loc { x: t.clone() },
+                c::RVal::Use {
+                    o: c::Operand::Move {
+                        p: c::Place::Loc { x: x.clone() },
+                    },
+                },
+            );
+            self.seg.flow.whole.remove(x);
+            self.end(&t)?;
+        }
+        Ok(())
+    }
+
+    /// Run `paths`, which builds the paths to the join point `j` and gives
+    /// the flows that arrive there, and run it again with the locals it
+    /// finds doomed at `j` dropped on the paths that have them whole.
+    fn with_drops<T>(
+        &mut self,
+        j: &str,
+        scope: &[String],
+        mut paths: impl FnMut(&mut Self) -> R<(T, Vec<Flow>)>,
+    ) -> R<(T, Vec<Flow>)> {
+        let fresh = self.fresh;
+        let marks: Vec<(usize, usize)> = self
+            .loops
+            .iter()
+            .map(|l| (l.conts.len(), l.breaks.len()))
+            .collect();
+        let (out, arrivals) = paths(self)?;
+        let doomed = self.doomed_at(scope, &arrivals);
+        if doomed.is_empty() {
+            return Ok((out, arrivals));
+        }
+        self.fresh = fresh;
+        for (l, (c, b)) in self.loops.iter_mut().zip(marks) {
+            l.conts.truncate(c);
+            l.breaks.truncate(b);
+        }
+        self.doomed.insert(j.to_string(), doomed);
+        paths(self)
     }
 
     /// The flow after a join of `arrivals` over the locals `base`: those
@@ -1463,15 +1640,18 @@ impl<'a> Body<'a> {
         let h = self.fresh("h");
         let base = self.seg.flow.clone();
         let depth = base.scope.len();
-        let (s1, a1, w1) = self.arm(depth, Exit::Jump(j.clone()), |fx| {
-            fx.block(then, dest.clone())
-        })?;
-        let (s2, a2, w2) = self.arm(depth, Exit::Jump(j.clone()), |fx| match els {
-            Some(e) => fx.expr_into(e, dest.clone()),
-            None => {
-                fx.unit_into(dest.clone());
-                Ok(())
-            }
+        let (((s1, w1), (s2, w2)), arrivals) = self.with_drops(&j, &base.scope, |fx| {
+            let (s1, a1, w1) = fx.arm(depth, Exit::Jump(j.clone()), |fx| {
+                fx.block(then, dest.clone())
+            })?;
+            let (s2, a2, w2) = fx.arm(depth, Exit::Jump(j.clone()), |fx| match els {
+                Some(e) => fx.expr_into(e, dest.clone()),
+                None => {
+                    fx.unit_into(dest.clone());
+                    Ok(())
+                }
+            })?;
+            Ok((((s1, w1), (s2, w2)), a1.into_iter().chain(a2).collect()))
         })?;
         let case = c::Stmt::Case {
             o,
@@ -1484,7 +1664,6 @@ impl<'a> Body<'a> {
         let children = vec![s1.1, s2.1];
         let written: BTreeSet<String> = w1.union(&w2).cloned().collect();
         self.seg.written.extend(written.iter().cloned());
-        let arrivals: Vec<Flow> = a1.into_iter().chain(a2).collect();
         if arrivals.is_empty() {
             self.end_with(case, children);
             return Ok(());
@@ -1864,6 +2043,29 @@ impl<'a> Body<'a> {
                     apart: vec![],
                 }
             }
+            K::Prim { op, args } => {
+                let ins = args.iter().map(|a| self.ty(a)).collect::<R<Vec<_>>>()?;
+                let Some((g, sig)) = prim_sig(*op, &ins, &self.ty(e)?) else {
+                    return unsupported(e.node, "this operator on these operands");
+                };
+                self.prims.insert(g.clone(), sig);
+                let args = self
+                    .operands(args)?
+                    .into_iter()
+                    .map(|o| c::Arg::Val { o })
+                    .collect();
+                c::RVal::Call {
+                    f: c::Target {
+                        callee: c::Callee::Fn { g },
+                        types: vec![],
+                        indices: vec![],
+                    },
+                    args,
+                    largs: vec![],
+                    binds: vec![],
+                    apart: vec![],
+                }
+            }
             K::CallPtr { f, args } => c::RVal::CallPtr {
                 o: self.operand(f)?,
                 args: self.args(args)?,
@@ -1991,68 +2193,79 @@ impl<'a> Body<'a> {
         }
         let inner = self.seg.flow.clone();
         let inner_depth = inner.scope.len();
-        let mut arrivals = vec![];
-        let mut written = BTreeSet::new();
+        let ((rest, written), ends) = self.with_drops(&end, &base.scope, |fx| {
+            let mut arrivals = vec![];
+            let mut written = BTreeSet::new();
 
-        // The tree, on a path of its own that ends in jumps.
-        let (tree, tree_arrives, tree_written) = {
-            let child = Seg::new(inner.clone());
-            let parent = mem::replace(&mut self.seg, child);
-            let r = self.tree(rows, arms, &exits, &end, inner_depth, &dest, &mut arrivals);
-            let mut child = mem::replace(&mut self.seg, parent);
-            r?;
-            let tail = child.tail.take().expect("a match tree ends");
-            (close(child.frames, tail), (), child.written)
-        };
-        let () = tree_arrives;
-        written.extend(tree_written);
+            // The tree, on a path of its own that ends in jumps.
+            let (tree, tree_arrives, tree_written) = {
+                let child = Seg::new(inner.clone());
+                let parent = mem::replace(&mut fx.seg, child);
+                let r = fx.tree(
+                    rows.clone(),
+                    arms,
+                    &exits,
+                    &end,
+                    inner_depth,
+                    &dest,
+                    &mut arrivals,
+                );
+                let mut child = mem::replace(&mut fx.seg, parent);
+                r?;
+                let tail = child.tail.take().expect("a match tree ends");
+                (close(child.frames, tail), (), child.written)
+            };
+            let () = tree_arrives;
+            written.extend(tree_written);
 
-        // Each arm's join point: its body, then the end.
-        let mut rest = tree;
-        for (i, exit) in exits.iter().enumerate().rev() {
-            let ArmExit::Join(j) = exit else { continue };
-            let entries: Vec<Flow> = arrivals
+            // Each arm's join point: its body, then the end.
+            let mut rest = tree;
+            for (i, exit) in exits.iter().enumerate().rev() {
+                let ArmExit::Join(j) = exit else { continue };
+                let entries: Vec<Flow> = arrivals
+                    .iter()
+                    .filter(|(a, _)| a == j)
+                    .map(|(_, f)| f.clone())
+                    .collect();
+                let (flow, listed) = fx.merge(&inner.scope, &entries, &written);
+                let at = fx.at;
+                let child = Seg::new(flow);
+                let parent = mem::replace(&mut fx.seg, child);
+                let r = (|| {
+                    fx.at = arms[i].body.node;
+                    fx.expr_into(&arms[i].body, dest.clone())?;
+                    fx.leave_to(inner_depth, depth, &end, &mut arrivals)?;
+                    Ok(())
+                })();
+                let mut child = mem::replace(&mut fx.seg, parent);
+                fx.at = at;
+                r?;
+                written.extend(child.written.iter().cloned());
+                let tail = child.tail.take().expect("an arm ends");
+                let body = close(child.frames, tail);
+                let node = fx.at;
+                rest = (
+                    c::Stmt::Join {
+                        j: j.clone(),
+                        listed,
+                        params: vec![],
+                        body: Box::new(body.0),
+                        rest: Box::new(rest.0),
+                    },
+                    vec![Origin {
+                        node,
+                        children: vec![body.1, rest.1],
+                    }],
+                );
+            }
+            let ends: Vec<Flow> = arrivals
                 .iter()
-                .filter(|(a, _)| a == j)
+                .filter(|(a, _)| *a == end)
                 .map(|(_, f)| f.clone())
                 .collect();
-            let (flow, listed) = self.merge(&inner.scope, &entries, &written);
-            let at = self.at;
-            let child = Seg::new(flow);
-            let parent = mem::replace(&mut self.seg, child);
-            let r = (|| {
-                self.at = arms[i].body.node;
-                self.expr_into(&arms[i].body, dest.clone())?;
-                self.leave_to(inner_depth, depth, &end, &mut arrivals)?;
-                Ok(())
-            })();
-            let mut child = mem::replace(&mut self.seg, parent);
-            self.at = at;
-            r?;
-            written.extend(child.written.iter().cloned());
-            let tail = child.tail.take().expect("an arm ends");
-            let body = close(child.frames, tail);
-            let node = self.at;
-            rest = (
-                c::Stmt::Join {
-                    j: j.clone(),
-                    listed,
-                    params: vec![],
-                    body: Box::new(body.0),
-                    rest: Box::new(rest.0),
-                },
-                vec![Origin {
-                    node,
-                    children: vec![body.1, rest.1],
-                }],
-            );
-        }
+            Ok(((rest, written), ends))
+        })?;
         self.seg.written.extend(written.iter().cloned());
-        let ends: Vec<Flow> = arrivals
-            .iter()
-            .filter(|(a, _)| *a == end)
-            .map(|(_, f)| f.clone())
-            .collect();
         self.seg.flow = inner;
         if ends.is_empty() {
             self.seg.tail = Some(rest);
@@ -2084,6 +2297,7 @@ impl<'a> Body<'a> {
         if self.ended() {
             return Ok(());
         }
+        self.drop_doomed(end)?;
         self.end_to(inner)?;
         self.end_to(outer)?;
         arrivals.push((end.to_string(), self.seg.flow.clone()));
@@ -2239,40 +2453,55 @@ impl<'a> Body<'a> {
                     // A case on a place keeps its content (`core.check.case`).
                     None
                 };
+                // By value, an arm moves the place where a row reads its
+                // payload. Where one arm moves a value that is not plain,
+                // every arm moves it (`values.match.move`), binding the whole
+                // payload; what no row reads is dropped as the arm ends.
+                let by_value = operand.is_some() && !is_bool;
+                let mut plans = Vec::new();
                 for (v, n) in &ctors {
-                    let mut binds: Vec<String> = if operand.is_some() && !is_bool {
+                    let binds: Vec<String> = if by_value {
                         (0..*n).map(|_| self.fresh("p")).collect()
                     } else {
                         vec![]
                     };
-                    let mut sub = if binds.is_empty() {
-                        self.specialize(&rows, &col, v, *n, |i| payload_place(&col.place, v, i))?
-                    } else {
-                        self.specialize(&rows, &col, v, *n, |i| c::Place::Loc {
+                    let read = by_value
+                        && self
+                            .specialize(&rows, &col, v, *n, |i| c::Place::Loc {
+                                x: binds[i].clone(),
+                            })
+                            .is_ok_and(|sub| {
+                                sub.iter().any(|r| {
+                                    r.cols
+                                        .iter()
+                                        .any(|c| binds.iter().any(|b| mentions(&c.place, b)))
+                                        || r.binds
+                                            .iter()
+                                            .any(|c| binds.iter().any(|b| mentions(&c.1, b)))
+                                })
+                            });
+                    plans.push((v, *n, binds, read));
+                }
+                let every = by_value && plans.iter().any(|p| p.3) && !self.plain(&ty);
+                for (v, n, mut binds, read) in plans {
+                    let moving = read || every;
+                    let sub = if moving {
+                        self.specialize(&rows, &col, v, n, |i| c::Place::Loc {
                             x: binds[i].clone(),
                         })?
+                    } else {
+                        binds.clear();
+                        self.specialize(&rows, &col, v, n, |i| payload_place(&col.place, v, i))?
                     };
                     let mut flow = self.seg.flow.clone();
-                    // By value, the place is moved only in an arm that binds
-                    // its payload, and it binds only where a row reads it.
-                    if !binds.is_empty() {
-                        let read = sub.iter().any(|r| {
-                            r.cols
-                                .iter()
-                                .any(|c| binds.iter().any(|b| mentions(&c.place, b)))
-                                || r.binds
-                                    .iter()
-                                    .any(|c| binds.iter().any(|b| mentions(&c.1, b)))
-                        });
-                        if read {
-                            if let c::Place::Loc { x } = &col.place {
-                                flow.whole.remove(x);
-                            }
-                        } else {
-                            binds.clear();
-                            sub = self.specialize(&rows, &col, v, *n, |i| {
-                                payload_place(&col.place, v, i)
-                            })?;
+                    if moving {
+                        if let c::Place::Loc { x } = &col.place {
+                            flow.whole.remove(x);
+                        }
+                        // What the arm leaves of the payload is dropped as it
+                        // ends (`values.match.move`).
+                        for (x, u) in binds.iter().zip(self.payload_tys(&ty, v, n)?) {
+                            self.owned.insert(x.clone(), u);
                         }
                     }
                     for x in &binds {
@@ -2288,19 +2517,15 @@ impl<'a> Body<'a> {
                     let tail = child.tail.take().expect("a case arm ends");
                     let (stmt, chain) = close(child.frames, tail);
                     origins.push(chain);
-                    outs.push((v.clone(), binds, stmt));
+                    outs.push((v.clone(), moving.then_some(binds), stmt));
                 }
                 let stmt = match operand {
                     Some(o) => c::Stmt::Case {
                         o,
                         h,
-                        // A match arm moves the scrutinee only where it binds a
-                        // payload (`values.match.move`); one that binds
-                        // nothing leaves it (`V =>`).
-                        arms: outs
-                            .into_iter()
-                            .map(|(v, b, s)| (v, ((!b.is_empty()).then_some(b), s)))
-                            .collect(),
+                        // A moving arm lists its binders, `V()` included
+                        // (RFC 0034); one that leaves the value is `V =>`.
+                        arms: outs.into_iter().map(|(v, b, s)| (v, (b, s))).collect(),
                     },
                     None => c::Stmt::CasePlace {
                         exclusive: false,
@@ -2315,6 +2540,37 @@ impl<'a> Body<'a> {
                 Ok(())
             }
         }
+    }
+
+    /// The runtime payload types of variant `v` of the enum type `ty`.
+    fn payload_tys(&self, ty: &c::Ty, v: &str, n: usize) -> R<Vec<c::Ty>> {
+        let c::Ty::Named { name, args, .. } = ty else {
+            return unsupported(self.at, "matching a value of this type");
+        };
+        let Some(e) = self.tys.env.adts.1.iter().find(|e| e.name == *name) else {
+            return unsupported(self.at, "matching a value of this type");
+        };
+        let sigma: Vec<(String, c::Ty)> = e
+            .type_params
+            .iter()
+            .map(|q| q.name.clone())
+            .zip(args.iter().cloned())
+            .collect();
+        let us: Vec<c::Ty> = e
+            .variants
+            .iter()
+            .find(|(w, _)| w == v)
+            .map(|(_, us)| {
+                us.iter()
+                    .filter(|u| !u.is_logical())
+                    .map(|u| u.subst(&sigma, &[]))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if us.len() != n {
+            return unsupported(self.at, "matching a value of this type");
+        }
+        Ok(us)
     }
 
     /// The first row matches: bind, test its guard, and go to its body.
