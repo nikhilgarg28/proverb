@@ -1,0 +1,19 @@
+{
+  "question": "Is an inner parenthesized list in a head an ordinary tuple value, not a place of a scope?",
+  "spec": [
+    "ops.using.head"
+  ],
+  "rfc": "0030",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub fn bad(xs: &Vec<u32>, ys: &Vec<u32>, zs: &Vec<u32>) {\n    using ((xs.lend(), ys.lend()), zs.lend()) { }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0030 `using` block grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "(&Lending<Vec<u32>>, &Lending<Vec<u32>>) does not implement Scope"
+  }
+}

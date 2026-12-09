@@ -1,0 +1,15 @@
+{
+  "question": "May the keys of a tuple head be named with a tuple binder?",
+  "spec": [
+    "ops.using.key"
+  ],
+  "rfc": "0030",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "use std::lifetime::{Alive, Lifetime, Ref};\n\nfn both<j: Lifetime, k: Lifetime>(a: Ref<j, Set<u32>>, b: Ref<k, Set<u32>>) -> usize\n    needs(&Alive(j), &Alive(k))\n{ a.len() + b.len() }\n\npub fn ok(xs: &Set<u32>, ys: &Set<u32>) -> usize {\n    using<(j, k)> (xs.lend(), ys.lend()) as (a, b) { both<j, k>(a, b) }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0030 `using` block grammar is not implemented; this is paper source."
+  }
+}
