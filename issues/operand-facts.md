@@ -16,9 +16,10 @@ extended to `==>`, and asked that the fact be nameable.
 | # | Question | Options | Recommended |
 |---|---|---|---|
 | F1 | How is an operand's fact named? | (a) `(h: c) && d`, parentheses required, the name before the condition as in `if h: c`; (b) `c &&[h] d`; (c) no syntax: `prove!(c)` or `if h: c { d } else { false }` | (a) |
-| F2 | Where may a name go, and where is it in scope? | (a) any operand of a chain of one operator but the last, and any test link of an `if`/`while` but the last; in scope in the later operands; (b) the first operand only, in scope in the immediate right operand | (a) |
+| F2 | Where may a name go, and where is it in scope in its chain? | (a) any operand of a chain of one operator but the last; in scope in the later operands; (b) the first operand only, in scope in the immediate right operand | (a) |
 | F3 | Does `==>` give and name its left operand? | (a) yes: `logic.facts.flow` revised to cover `==>`, and `(h: c) ==> d` binds `h: @c`; (b) `==>` gives the fact but takes no name | (a) |
-| F4 | May `(h: c) \|\| d` name an undecided proposition `c`? | (a) only a decided `c` (a run-time `bool`, a comparison, a proposition the logic decides), else an error; (b) any `c`, which makes the logic classical there | (a) |
+| F4 | What does `(h: c) \|\| d` mean when `d` uses `h`? | (a) `c \|\| (!c ==> d)`, any `c`, equivalent to `c \|\| d` when `c` is decided; (b) allowed only for a decided `c` | (a) |
+| F5 | Does a name on a link of an `if`/`while` condition or a match guard reach the branch, body or arm? | (a) yes, from the top-level `&&` chain only, as a `let` link's bindings do; never the `else`, never from inside `\|\|` or parentheses; (b) no, only later operands | (a) |
 
 ## Log
 
@@ -38,3 +39,16 @@ A fresh review found these problems, all fixed:
 - Several placement cases had no rule: under `!`, extra parentheses, `_`, and the last operand.
 - One fixture cited the wrong rule.
 - One fixture duplicated `litmus/logic-facts/short-circuit-fact.accept.prvb`.
+
+### 2026-12-09, edge cases
+
+The owner asked for the edge cases with other syntax, and with naming
+the whole condition of an `if` or `match`, to be explored. They are now
+in the RFC:
+- The grammar needs two tokens of lookahead and does not collide with tuples, struct literals, closures, contract entries or the generic-argument scan.
+- `if g: (h: a) && b`: `g` is the whole condition in both branches; `h` is the link, in the then branch only.
+- Names on links reach the branch, body or arm, as `let` links do (F5).
+- A name bound twice in one condition is an error.
+- Precedence with mixed operators.
+- Comparison chains, `by` slots, quantifiers and match guards.
+- Elaboration's reading of a dependent `&&` and `||` changes F4: `c || (!c ==> d)` is sound for any `c`.
