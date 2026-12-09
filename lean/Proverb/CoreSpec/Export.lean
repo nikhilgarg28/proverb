@@ -17,7 +17,7 @@ it.
 namespace Proverb.CoreSpec
 open Lean (ToJson FromJson)
 
-deriving instance ToJson, FromJson for Mode, Len, CTy, Const, Place, Operand, Arg, LArg, Callee,
+deriving instance ToJson, FromJson for ArithOp, CmpOp, OpMode, Intrinsic, Mode, Len, CTy, Const, Place, Operand, Arg, LArg, Callee,
   Target, RVal, Stmt, NeedsParam, TyParam, Result, FnSig
 
 namespace Kernel
@@ -113,7 +113,7 @@ instance : ToJson Shape := ⟨Shape.toJson⟩
 instance : FromJson Shape := ⟨Shape.fromJson⟩
 instance : ToJson KTms := ⟨fun ts => toJson ts.toList⟩
 instance : FromJson KTms := ⟨fun j => (fromJson? j : Except String (List KTm)).map KTms.ofList⟩
-deriving instance ToJson, FromJson for KTy, StructDecl, EnumDecl, TraitDecl, Impl, PermRecord
+deriving instance ToJson, FromJson for KTy, StructDecl, EnumDecl, TraitDecl, Impl, PermRecord, StaticDecl
 
 /-- A program without the kernel's environment. -/
 structure Exported where
@@ -129,17 +129,18 @@ structure Exported where
   erasedFns : List (String × FnSig KTm KTy × Option (Stmt KTm KTy)) := []
   roots : List String := []
   bodies : List (String × Stmt KTm KTy) := []
+  statics : List StaticDecl := []
   deriving ToJson, FromJson
 
 def Program.exported (P : Program) : Exported :=
   { definitions := P.definitions, structs := P.structs, enums := P.enums, traits := P.traits, impls := P.impls
     perms := P.perms, records := P.records, fns := P.fns, trusted := P.trusted
-    erasedFns := P.erasedFns, roots := P.roots, bodies := P.bodies }
+    erasedFns := P.erasedFns, roots := P.roots, bodies := P.bodies, statics := P.statics }
 
 def Exported.program (env : Lean.Environment) (E : Exported) : Program :=
   { env, definitions := E.definitions, structs := E.structs, enums := E.enums, traits := E.traits, impls := E.impls
     perms := E.perms, records := E.records, fns := E.fns, trusted := E.trusted
-    erasedFns := E.erasedFns, roots := E.roots, bodies := E.bodies }
+    erasedFns := E.erasedFns, roots := E.roots, bodies := E.bodies, statics := E.statics }
 
 /-- The declarations of `E` after those of `prelude`. The prelude is the
 part every program of a corpus shares (the deed rules, the `Charter`
@@ -162,7 +163,8 @@ def Exported.own (E prelude : Exported) : Except String Exported := do
     trusted := ← rest "trusted" E.trusted prelude.trusted
     erasedFns := ← rest "erasedFns" E.erasedFns prelude.erasedFns
     roots := ← rest "roots" E.roots prelude.roots
-    bodies := ← rest "bodies" E.bodies prelude.bodies }
+    bodies := ← rest "bodies" E.bodies prelude.bodies
+    statics := ← rest "statics" E.statics prelude.statics }
 
 /-- A program's own declarations after the prelude's. -/
 def Exported.after (E prelude : Exported) : Exported :=
@@ -177,7 +179,8 @@ def Exported.after (E prelude : Exported) : Exported :=
     trusted := prelude.trusted ++ E.trusted
     erasedFns := prelude.erasedFns ++ E.erasedFns
     roots := prelude.roots ++ E.roots
-    bodies := prelude.bodies ++ E.bodies }
+    bodies := prelude.bodies ++ E.bodies
+    statics := prelude.statics ++ E.statics }
 
 /-- The program's own declarations written as JSON text, read back, and
 put after the prelude. -/
@@ -185,12 +188,14 @@ def Program.reread (prelude : Exported) (P : Program) : Except String Program :=
   let json ← Json.parse (toJson (← P.exported.own prelude)).compress
   return ((← (fromJson? json : Except String Exported)).after prelude).program P.env
 
+deriving instance ToJson, FromJson for CoreError
+
 /-- One litmus program in the chapter 13 form, with this checker's verdict
-and, for a rejection, its message. -/
+and, for a rejection, its error. -/
 structure Fixture where
   name : String
   accept : Bool
-  error : Option String := none
+  error : Option CoreError := none
   program : Exported
   deriving ToJson, FromJson
 

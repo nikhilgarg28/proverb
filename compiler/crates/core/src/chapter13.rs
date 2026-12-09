@@ -216,6 +216,11 @@ pub enum Const {
         scalar: u32,
     },
     Unit,
+    /// A string literal, as UTF-8 text: of the unsized type `str`, so only
+    /// the initializer of a static, never an operand (`core.check.static`).
+    Str {
+        value: String,
+    },
 }
 
 /// `p` of `core.syntax.places`.
@@ -552,6 +557,62 @@ pub struct FnSig {
     /// Marked `#[attr(Erase)]` (RFC 0023): checked by `core.check.erase`,
     /// and its calls are removed at run time.
     pub erased: bool,
+    /// The primitive operation the function is, which has no body
+    /// (`core.check.prim`).
+    #[serde(default)]
+    pub intrinsic: Option<Intrinsic>,
+}
+
+/// A binary arithmetic or bitwise operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ArithOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Shl,
+    Shr,
+    And,
+    Or,
+    Xor,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CmpOp {
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+
+/// How a primitive operation meets a result it cannot represent: a checked
+/// operation aborts, a proved one takes a proof that it does not happen,
+/// and a wrapping one gives the result modulo `2^width` (`core.check.prim`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum OpMode {
+    Checked,
+    Proved,
+    Wrapping,
+}
+
+/// The primitive operation a bodyless function is (`core.check.prim`).
+/// Elaboration sets it from the standard library item's language
+/// attribute, and erasure maps it to the machine operation; nothing reads a
+/// function's name to find it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Intrinsic {
+    Arith { op: ArithOp, mode: OpMode },
+    Cmp { op: CmpOp },
+    Not,
+    Neg { mode: OpMode },
+    Convert { mode: OpMode },
 }
 
 /// An enum: each variant with its payload types, which may mention the
@@ -644,6 +705,21 @@ pub struct Program {
     /// Root permission types (`perm.root`).
     pub roots: Vec<String>,
     pub bodies: Vec<(String, Stmt)>,
+    #[serde(default)]
+    pub statics: Vec<StaticDecl>,
+}
+
+/// `static X: T = c` or `static mut X: T = c` (`core.syntax.programs`): its
+/// initializer is a constant. A string literal is a static of type `str`
+/// with no name in the source (`Kernel.StaticDecl`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StaticDecl {
+    pub name: String,
+    pub ty: Ty,
+    pub init: Const,
+    #[serde(default)]
+    pub mutable: bool,
 }
 
 impl Program {
@@ -665,6 +741,7 @@ impl Program {
             erased_fns: join(&prelude.erased_fns, self.erased_fns),
             roots: join(&prelude.roots, self.roots),
             bodies: join(&prelude.bodies, self.bodies),
+            statics: join(&prelude.statics, self.statics),
         }
     }
 }
@@ -676,13 +753,14 @@ impl Program {
 pub struct Fixture {
     pub name: String,
     pub accept: bool,
-    pub error: Option<String>,
+    pub error: Option<error::CoreError>,
     pub program: Program,
 }
 
 pub mod check;
 pub mod context;
 pub mod erase;
+pub mod error;
 pub mod kernel;
 
 #[cfg(test)]

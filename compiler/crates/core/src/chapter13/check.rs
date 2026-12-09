@@ -24,20 +24,22 @@ use super::{
     Stmt, Target, Tm, Ty, TyParam,
 };
 
+pub use super::error::{CoreError, Rule};
+
 /// A rejection, with the rule that rejects.
-pub type Chk<T> = Result<T, String>;
+pub type Chk<T> = Result<T, CoreError>;
 
 macro_rules! need {
-    ($b:expr, $($m:tt)+) => {
+    ($b:expr, $r:expr, $($m:tt)+) => {
         if !$b {
-            return Err(format!($($m)+));
+            return Err(CoreError::new($r, format!($($m)+)));
         }
     };
 }
 
 macro_rules! fail {
-    ($($m:tt)+) => {
-        return Err(format!($($m)+))
+    ($r:expr, $($m:tt)+) => {
+        return Err(CoreError::new($r, format!($($m)+)))
     };
 }
 
@@ -93,7 +95,8 @@ fn const_ty(c: &Const) -> Chk<Ty> {
         } => {
             need!(
                 *value >= 0 && pow2(*width).is_none_or(|m| *value < m),
-                "core.check.literal: the integer is out of range"
+                Rule::CheckLiteral,
+                "the integer is out of range"
             );
             Ok(Ty::Int {
                 width: *width,
@@ -106,7 +109,7 @@ fn const_ty(c: &Const) -> Chk<Ty> {
             signed: true,
         } => {
             let ok = *width > 0 && pow2(*width - 1).is_none_or(|m| -m <= *value && *value < m);
-            need!(ok, "core.check.literal: the integer is out of range");
+            need!(ok, Rule::CheckLiteral, "the integer is out of range");
             Ok(Ty::Int {
                 width: *width,
                 signed: true,
@@ -117,11 +120,13 @@ fn const_ty(c: &Const) -> Chk<Ty> {
             let c = *scalar;
             need!(
                 c < 0xD800 || (0xDFFF < c && c < 0x110000),
-                "core.check.literal: not a Unicode scalar value"
+                Rule::CheckLiteral,
+                "not a Unicode scalar value"
             );
             Ok(Ty::Char)
         }
         Const::Unit => Ok(unit()),
+        Const::Str { .. } => Ok(Ty::Str),
     }
 }
 
@@ -305,14 +310,15 @@ impl<'k, 'p> Checker<'k, 'p> {
                 (Some(Sep::Given(p)), Some((u, rest_us))) => {
                     need!(
                         self.k.has_type(l, u, &p),
-                        "core.check.apart: the proof does not show the places apart"
+                        Rule::CheckApart,
+                        "the proof does not show the places apart"
                     );
                     us = rest_us;
                 }
                 (Some(Sep::Given(_)), None) => {
-                    fail!("core.check.apart: two places overlap and no proof is given")
+                    fail!(Rule::CheckApart, "two places overlap and no proof is given")
                 }
-                _ => fail!("core.check.apart: two places overlap"),
+                _ => fail!(Rule::CheckApart, "two places overlap"),
             }
         }
         Ok(us)
@@ -326,7 +332,8 @@ impl<'k, 'p> Checker<'k, 'p> {
         }
         need!(
             us.is_empty(),
-            "core.check.apart: a proof is given for no pair"
+            Rule::CheckApart,
+            "a proof is given for no pair"
         );
         Ok(())
     }
@@ -393,7 +400,7 @@ impl<'k, 'p> Checker<'k, 'p> {
         match (c, j, new) {
             (Content::Opened(fs, ob), RProj::Field(f), new) => {
                 let Some((_, u, c)) = fs.iter().find(|e| e.0 == *f) else {
-                    fail!("core.syntax.places: the open place has no field {f}")
+                    fail!(Rule::SyntaxPlaces, "the open place has no field {f}")
                 };
                 let c1 = self.replace(u, c, rest, new)?;
                 Ok(Content::Opened(
@@ -412,12 +419,14 @@ impl<'k, 'p> Checker<'k, 'p> {
             (Content::Whole(whole), _, Content::Whole(v)) => {
                 need!(
                     self.through(t, path),
-                    "core.check.call.part: the path leaves the value or goes through a field a sibling's type mentions"
+                    Rule::CheckCallPart,
+                    "the path leaves the value or goes through a field a sibling's type mentions"
                 );
                 Ok(Content::Whole(self.with_path(whole, path, v)))
             }
             _ => fail!(
-                "core.check.move: a part of a whole value is not moved-out or opened; unpack first"
+                Rule::CheckMove,
+                "a part of a whole value is not moved-out or opened; unpack first"
             ),
         }
     }
@@ -425,10 +434,10 @@ impl<'k, 'p> Checker<'k, 'p> {
     /// `Writes`.
     fn writes(&self, s: State, p: &RPlace, c: Content) -> Chk<State> {
         match &p.root {
-            Root::Stat(x) => fail!("core.check.static: the static {x} is not written"),
+            Root::Stat(x) => fail!(Rule::CheckStatic, "the static {x} is not written"),
             Root::Loc(x) => {
                 let Some(l) = s.lookup(x) else {
-                    fail!("core.ctx: no local {x}")
+                    fail!(Rule::Ctx, "no local {x}")
                 };
                 let c1 = self.replace(&l.ty, &l.content, &p.path, c)?;
                 Ok(s.set_content(x, c1).forget(p))
@@ -460,11 +469,12 @@ impl<'k, 'p> Checker<'k, 'p> {
                 (Some(t), Some((y, a))) => {
                     need!(
                         self.k.has_type(l, t, &self.k.subst(&inst, a)),
-                        "core.check.call: the index for {y} does not check"
+                        Rule::CheckCall,
+                        "the index for {y} does not check"
                     );
                     inst = inst.bind(y, t.clone());
                 }
-                _ => fail!("core.check.call: the number of logical indices differs"),
+                _ => fail!(Rule::CheckCall, "the number of logical indices differs"),
             }
         }
     }
@@ -479,14 +489,16 @@ impl<'k, 'p> Checker<'k, 'p> {
     ) -> Chk<Inst> {
         need!(
             f.types.len() == type_params.len(),
-            "core.check.call: the number of type arguments differs"
+            Rule::CheckCall,
+            "the number of type arguments differs"
         );
         need!(
             type_params
                 .iter()
                 .zip(&f.types)
                 .all(|(q, t)| q.bounds.iter().all(|i| self.k.implements(t, i))),
-            "core.check.trait: a type argument does not meet its bound"
+            Rule::CheckTrait,
+            "a type argument does not meet its bound"
         );
         let inst = Inst {
             types: type_params
@@ -531,18 +543,18 @@ impl<'k, 'p> Checker<'k, 'p> {
                     l.ty.clone(),
                     l.content.clone(),
                 )),
-                None => fail!("core.ctx: no local {x}"),
+                None => fail!(Rule::Ctx, "no local {x}"),
             },
             Place::Stat { x } => match k.statics(x) {
                 Some((t, v)) => Ok((RPlace::root(Root::Stat(x.clone())), t, Content::Whole(v))),
-                None => fail!("core.check.static: no static {x}"),
+                None => fail!(Rule::CheckStatic, "no static {x}"),
             },
             Place::Field { p, f } => {
                 let (rp, t, c) = self.place(s, p)?;
                 match c {
                     Content::Opened(fs, _) => match fs.into_iter().find(|e| e.0 == *f) {
                         Some((_, u, c)) => Ok((rp.push(RProj::Field(f.clone())), u, c)),
-                        None => fail!("core.syntax.places: no field {f}"),
+                        None => fail!(Rule::SyntaxPlaces, "no field {f}"),
                     },
                     Content::Whole(w) => match k.fields_of(&t) {
                         Some(fs) => match lookup(&fs, f.as_str()) {
@@ -554,34 +566,42 @@ impl<'k, 'p> Checker<'k, 'p> {
                                     Content::Whole(k.part(&w, &j)),
                                 ))
                             }
-                            None => fail!("core.syntax.places: no field {f}"),
+                            None => fail!(Rule::SyntaxPlaces, "no field {f}"),
                         },
                         None => {
-                            fail!("core.syntax.places: a field {f} of a type that has no fields")
+                            fail!(
+                                Rule::SyntaxPlaces,
+                                "a field {f} of a type that has no fields"
+                            )
                         }
                     },
                     Content::Moved => {
-                        fail!("core.check.unpack: the field {f} of a moved-out place")
+                        fail!(Rule::CheckUnpack, "the field {f} of a moved-out place")
                     }
                 }
             }
             Place::Elem { p, index, proof } => {
                 let (rp, t, c) = self.place(s, p)?;
                 let Content::Whole(w) = c else {
-                    fail!("core.check.element: an element of a place that is not whole")
+                    fail!(
+                        Rule::CheckElement,
+                        "an element of a place that is not whole"
+                    )
                 };
                 let Some((u, n)) = self.elems(&t, &w) else {
-                    fail!("core.check.element: not an array or a slice")
+                    fail!(Rule::CheckElement, "not an array or a slice")
                 };
-                need!(!is_move(index), "core.check.element: an index is not moved");
+                need!(!is_move(index), Rule::CheckElement, "an index is not moved");
                 let (ti, i, _) = self.operand(s, index)?;
                 need!(
                     is_int(&ti),
-                    "core.check.element: the index is not an integer"
+                    Rule::CheckElement,
+                    "the index is not an integer"
                 );
                 need!(
                     k.has_type(&s.logic, proof, &k.in_bounds(&i, &n)),
-                    "core.check.element: the index is not shown in bounds"
+                    Rule::CheckElement,
+                    "the index is not shown in bounds"
                 );
                 let j = RProj::Elem(i);
                 let part = k.part(&w, &j);
@@ -590,24 +610,27 @@ impl<'k, 'p> Checker<'k, 'p> {
             Place::Range { p, lo, hi, proof } => {
                 let (rp, t, c) = self.place(s, p)?;
                 let Content::Whole(w) = c else {
-                    fail!("core.check.element: a range of a place that is not whole")
+                    fail!(Rule::CheckElement, "a range of a place that is not whole")
                 };
                 let Some((u, n)) = self.elems(&t, &w) else {
-                    fail!("core.check.element: not an array or a slice")
+                    fail!(Rule::CheckElement, "not an array or a slice")
                 };
                 need!(
                     !is_move(lo) && !is_move(hi),
-                    "core.check.element: an index is not moved"
+                    Rule::CheckElement,
+                    "an index is not moved"
                 );
                 let (t1, lo, _) = self.operand(s, lo)?;
                 let (t2, hi, _) = self.operand(s, hi)?;
                 need!(
                     is_int(&t1) && t1 == t2,
-                    "core.check.element: the bounds are not integers of one type"
+                    Rule::CheckElement,
+                    "the bounds are not integers of one type"
                 );
                 need!(
                     k.has_type(&s.logic, proof, &k.range_in(&lo, &hi, &n)),
-                    "core.check.element: the range is not shown in bounds"
+                    Rule::CheckElement,
+                    "the range is not shown in bounds"
                 );
                 let j = RProj::Range(lo, hi);
                 let part = k.part(&w, &j);
@@ -620,14 +643,15 @@ impl<'k, 'p> Checker<'k, 'p> {
             Place::Payload { p, variant: v } => {
                 let (rp, t, c) = self.place(s, p)?;
                 let Content::Whole(w) = c else {
-                    fail!("core.check.case: the payload of a place that is not whole")
+                    fail!(Rule::CheckCase, "the payload of a place that is not whole")
                 };
                 need!(
                     s.known.iter().any(|e| e.0 == rp && e.1 == *v),
-                    "core.check.select: the variant {v} is not known here"
+                    Rule::CheckSelect,
+                    "the variant {v} is not known here"
                 );
                 let Some(us) = self.payload_of(&t, v) else {
-                    fail!("core.check.case: no variant {v}")
+                    fail!(Rule::CheckCase, "no variant {v}")
                 };
                 let j = RProj::Payload(v.clone());
                 let part = k.part(&w, &j);
@@ -643,58 +667,70 @@ impl<'k, 'p> Checker<'k, 'p> {
             Operand::Copy { p } => {
                 let (rp, t, c) = self.place(s, p)?;
                 let Content::Whole(w) = c else {
-                    fail!("core.check.copy: the place is not whole")
+                    fail!(Rule::CheckCopy, "the place is not whole")
                 };
-                need!(k.copy(&t), "core.check.copy: the type is not Copy");
+                need!(k.copy(&t), Rule::CheckCopy, "the type is not Copy");
                 need!(
                     !t.unsized_(),
-                    "core.ctx.unsized: an unsized place is not copied"
+                    Rule::CtxUnsized,
+                    "an unsized place is not copied"
                 );
                 need!(
                     self.can_read(s, &rp),
-                    "core.check.hold: the place is held by &mut"
+                    Rule::CheckHold,
+                    "the place is held by &mut"
                 );
                 Ok((t, w, s.clone()))
             }
             Operand::Move { p } => {
                 let (rp, t, c) = self.place(s, p)?;
                 let Content::Whole(w) = c else {
-                    fail!("core.check.move: the place is not whole")
+                    fail!(Rule::CheckMove, "the place is not whole")
                 };
-                need!(!k.copy(&t), "core.check.move: the type is Copy");
+                need!(!k.copy(&t), Rule::CheckMove, "the type is Copy");
                 need!(
                     !t.unsized_(),
-                    "core.ctx.unsized: an unsized place is not moved"
+                    Rule::CtxUnsized,
+                    "an unsized place is not moved"
                 );
                 need!(
                     !t.is_logical(),
-                    "core.check.put: a place of permission type is not moved"
+                    Rule::CheckPut,
+                    "a place of permission type is not moved"
                 );
                 need!(
                     self.can_write(s, &rp),
-                    "core.check.hold: the place is held, or is not the function's to move"
+                    Rule::CheckHold,
+                    "the place is held, or is not the function's to move"
                 );
                 let s1 = self.writes(s.clone(), &rp, Content::Moved)?;
                 Ok((t, w, s1))
             }
             Operand::Const { c } => {
                 let t = const_ty(c)?;
+                need!(
+                    !t.unsized_(),
+                    Rule::CtxUnsized,
+                    "an unsized constant is not an operand"
+                );
                 Ok((t, k.const_(c), s.clone()))
             }
             Operand::FnAddr { g, types, indices } => {
                 let Some(sig) = k.sig(&super::Callee::Fn { g: g.clone() }) else {
-                    fail!("core.check.fn-address: no function {g}")
+                    fail!(Rule::CheckFnAddress, "no function {g}")
                 };
                 need!(
                     !sig.erased,
-                    "fn.erase.signature: an erased function has no address"
+                    Rule::FnEraseSignature,
+                    "an erased function has no address"
                 );
                 need!(
                     sig.needs.is_empty() && sig.gives.is_empty(),
-                    "core.check.fn-address: the function has a needs or gives block"
+                    Rule::CheckFnAddress,
+                    "the function has a needs or gives block"
                 );
                 let FnResult::Owned { ty: r } = &sig.ret else {
-                    fail!("core.check.fn-address: the function yields places")
+                    fail!(Rule::CheckFnAddress, "the function yields places")
                 };
                 let target = Target {
                     callee: super::Callee::Fn { g: g.clone() },
@@ -751,7 +787,7 @@ impl<'k, 'p> Checker<'k, 'p> {
     fn fresh(&mut self, s: &State) -> Chk<String> {
         let x = format!("%{}", self.next);
         self.next += 1;
-        need!(!s.has_name(&x), "the name {x} is taken");
+        need!(!s.has_name(&x), Rule::Ctx, "the name {x} is taken");
         Ok(x)
     }
 
@@ -776,7 +812,8 @@ impl<'k, 'p> Checker<'k, 'p> {
                     let (t, v, s1) = self.operand(&s, o)?;
                     need!(
                         k.conv_ty(&t, &k.subst_ty(&inst, p)),
-                        "core.check.call: the argument for {x} has another type"
+                        Rule::CheckCall,
+                        "the argument for {x} has another type"
                     );
                     s = s1;
                     inst = inst.bind(x, v);
@@ -785,15 +822,17 @@ impl<'k, 'p> Checker<'k, 'p> {
                 (Some(Arg::Shr { p: place }), Some((x, (Mode::Shr, p)))) => {
                     let (rp, t, c) = self.place(&s, place)?;
                     let Content::Whole(v) = c else {
-                        fail!("core.check.call: the place passed for {x} is not whole")
+                        fail!(Rule::CheckCall, "the place passed for {x} is not whole")
                     };
                     need!(
                         self.can_read(&s, &rp),
-                        "core.check.hold: the place passed for {x} is held by &mut"
+                        Rule::CheckHold,
+                        "the place passed for {x} is held by &mut"
                     );
                     need!(
                         k.conv_ty(&t, &k.subst_ty(&inst, p)),
-                        "core.check.call: the argument for {x} has another type"
+                        Rule::CheckCall,
+                        "the argument for {x} has another type"
                     );
                     inst = inst.bind(x, v);
                     used.push((rp, Mode::Shr));
@@ -801,15 +840,17 @@ impl<'k, 'p> Checker<'k, 'p> {
                 (Some(Arg::Mut { p: place }), Some((x, (Mode::Mut, p)))) => {
                     let (rp, t, c) = self.place(&s, place)?;
                     let Content::Whole(v) = c else {
-                        fail!("core.check.call: the place passed for {x} is not whole")
+                        fail!(Rule::CheckCall, "the place passed for {x} is not whole")
                     };
                     need!(
                         self.can_write(&s, &rp),
-                        "core.check.hold: the place passed for {x} is held, or is not exclusive"
+                        Rule::CheckHold,
+                        "the place passed for {x} is held, or is not exclusive"
                     );
                     need!(
                         k.conv_ty(&t, &k.subst_ty(&inst, p)),
-                        "core.check.call: the argument for {x} has another type"
+                        Rule::CheckCall,
+                        "the argument for {x} has another type"
                     );
                     let fv = self.fresh(&s)?;
                     s = s.add_logic([(fv.clone(), k.snap(&t))]);
@@ -824,7 +865,8 @@ impl<'k, 'p> Checker<'k, 'p> {
                     };
                     need!(
                         k.conv_ty(&t, &k.subst_ty(&inst, p)),
-                        "core.check.call: the argument for {x} has another type"
+                        Rule::CheckCall,
+                        "the argument for {x} has another type"
                     );
                     let v = k.tuple(&t, parts.iter().map(|e| e.2.clone()).collect());
                     inst = inst.bind(x, v);
@@ -837,7 +879,8 @@ impl<'k, 'p> Checker<'k, 'p> {
                     };
                     need!(
                         k.conv_ty(&t, &k.subst_ty(&inst, p)),
-                        "core.check.call: the argument for {x} has another type"
+                        Rule::CheckCall,
+                        "the argument for {x} has another type"
                     );
                     let v = k.tuple(&t, parts.iter().map(|e| e.2.clone()).collect());
                     let fv = self.fresh(&s)?;
@@ -848,7 +891,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                         used.push((rp, Mode::Mut));
                     }
                 }
-                _ => fail!("core.check.call: the arguments do not match the parameters"),
+                _ => fail!(Rule::CheckCall, "the arguments do not match the parameters"),
             }
         }
     }
@@ -866,17 +909,19 @@ impl<'k, 'p> Checker<'k, 'p> {
         for place in places {
             let (rp, t, c) = self.place(s, place)?;
             let Content::Whole(v) = c else {
-                fail!("core.check.place-tuple: a part passed for {x} is not whole")
+                fail!(Rule::CheckPlaceTuple, "a part passed for {x} is not whole")
             };
             if exclusive {
                 need!(
                     self.can_write(s, &rp),
-                    "core.check.hold: a part passed for {x} is held, or is not exclusive"
+                    Rule::CheckHold,
+                    "a part passed for {x} is held, or is not exclusive"
                 );
             } else {
                 need!(
                     self.can_read(s, &rp),
-                    "core.check.hold: a part passed for {x} is held by &mut"
+                    Rule::CheckHold,
+                    "a part passed for {x} is held by &mut"
                 );
             }
             parts.push((rp, t, v));
@@ -904,18 +949,23 @@ impl<'k, 'p> Checker<'k, 'p> {
             let (a, q) = match (largs.next(), qs.next()) {
                 (None, None) => return Ok((s, inst, ws, used, pu)),
                 (Some(a), Some(q)) => (a, q),
-                _ => fail!("core.check.call: the logical arguments do not match the needs block"),
+                _ => fail!(
+                    Rule::CheckCall,
+                    "the logical arguments do not match the needs block"
+                ),
             };
             let name = &q.name;
             match a {
                 LArg::Term { t } => {
                     need!(
                         !q.perm,
-                        "core.check.call: {name} is a permission and a term is passed"
+                        Rule::CheckCall,
+                        "{name} is a permission and a term is passed"
                     );
                     need!(
                         k.has_type(&s.logic, t, &k.subst(&inst, &q.ty)),
-                        "core.check.call: the term for {name} does not check"
+                        Rule::CheckCall,
+                        "the term for {name} does not check"
                     );
                     inst = inst.bind(name, t.clone());
                 }
@@ -925,26 +975,31 @@ impl<'k, 'p> Checker<'k, 'p> {
                 } => {
                     need!(
                         q.perm && q.mode == Mode::Val,
-                        "core.check.call: {name} is not a permission taken by value"
+                        Rule::CheckCall,
+                        "{name} is not a permission taken by value"
                     );
                     let Some(pv) = lookup(&s.perms, p.as_str()).cloned() else {
-                        fail!("core.check.call: no permission {p} in L")
+                        fail!(Rule::CheckCall, "no permission {p} in L")
                     };
                     need!(
                         pv.lent.is_none(),
-                        "core.check.call: the permission {p} is borrowed and is not passed by value"
+                        Rule::CheckCall,
+                        "the permission {p} is borrowed and is not passed by value"
                     );
                     need!(
                         k.conv(&s.logic, &pv.ty, &k.subst(&inst, &q.ty)),
-                        "core.check.call: the permission {p} has another type"
+                        Rule::CheckCall,
+                        "the permission {p} has another type"
                     );
                     need!(
                         !s.pinned(p),
-                        "core.check.enter.pinned: the pinned permission {p} is passed by value"
+                        Rule::CheckEnterPinned,
+                        "the pinned permission {p} is passed by value"
                     );
                     need!(
                         !s.perm_held(p, false),
-                        "core.check.hold: the permission {p} is held"
+                        Rule::CheckHold,
+                        "the permission {p} is held"
                     );
                     s = s.remove_perm(p);
                     inst = inst.bind(name, pv.snap);
@@ -956,22 +1011,26 @@ impl<'k, 'p> Checker<'k, 'p> {
                 } => {
                     need!(
                         q.perm && q.mode == Mode::Shr,
-                        "core.check.call: {name} is not a permission taken by &"
+                        Rule::CheckCall,
+                        "{name} is not a permission taken by &"
                     );
                     let Some(pv) = lookup(&s.perms, p.as_str()).cloned() else {
-                        fail!("core.check.call: no permission {p} in L")
+                        fail!(Rule::CheckCall, "no permission {p} in L")
                     };
                     need!(
                         k.conv(&s.logic, &pv.ty, &k.subst(&inst, &q.ty)),
-                        "core.check.call: the permission {p} has another type"
+                        Rule::CheckCall,
+                        "the permission {p} has another type"
                     );
                     need!(
                         !erased || !s.pinned(p),
-                        "core.check.enter.pinned: the pinned permission {p} is an argument of an erased call"
+                        Rule::CheckEnterPinned,
+                        "the pinned permission {p} is an argument of an erased call"
                     );
                     need!(
                         !s.perm_held(p, true),
-                        "core.check.hold: the permission {p} is held by &mut"
+                        Rule::CheckHold,
+                        "the permission {p} is held by &mut"
                     );
                     inst = inst.bind(name, pv.snap);
                     pu.push((p.clone(), Mode::Shr));
@@ -982,26 +1041,31 @@ impl<'k, 'p> Checker<'k, 'p> {
                 } => {
                     need!(
                         q.perm && q.mode == Mode::Mut,
-                        "core.check.call: {name} is not a permission taken by &mut"
+                        Rule::CheckCall,
+                        "{name} is not a permission taken by &mut"
                     );
                     let Some(pv) = lookup(&s.perms, p.as_str()).cloned() else {
-                        fail!("core.check.call: no permission {p} in L")
+                        fail!(Rule::CheckCall, "no permission {p} in L")
                     };
                     need!(
                         pv.lent != Some(false),
-                        "core.check.call: the permission {p} is borrowed by &"
+                        Rule::CheckCall,
+                        "the permission {p} is borrowed by &"
                     );
                     need!(
                         k.conv(&s.logic, &pv.ty, &k.subst(&inst, &q.ty)),
-                        "core.check.call: the permission {p} has another type"
+                        Rule::CheckCall,
+                        "the permission {p} has another type"
                     );
                     need!(
                         !erased || !s.pinned(p),
-                        "core.check.enter.pinned: the pinned permission {p} is an argument of an erased call"
+                        Rule::CheckEnterPinned,
+                        "the pinned permission {p} is an argument of an erased call"
                     );
                     need!(
                         !s.perm_held(p, false),
-                        "core.check.hold: the permission {p} is held"
+                        Rule::CheckHold,
+                        "the permission {p} is held"
                     );
                     let v = self.fresh(&s)?;
                     let after = match &q.after {
@@ -1025,23 +1089,29 @@ impl<'k, 'p> Checker<'k, 'p> {
                 LArg::Place { p, exclusive } => {
                     need!(
                         q.perm && q.mode == mode_of(*exclusive),
-                        "core.check.call: {name} is not a permission taken by that mode"
+                        Rule::CheckCall,
+                        "{name} is not a permission taken by that mode"
                     );
                     let (rp, t, c) = self.place(&s, p)?;
                     let Ty::Logical { ty: a } = t else {
-                        fail!("core.check.call: the place does not hold a permission")
+                        fail!(Rule::CheckCall, "the place does not hold a permission")
                     };
                     let Content::Whole(v) = c else {
-                        fail!("core.check.call: the place holding the permission is not whole")
+                        fail!(
+                            Rule::CheckCall,
+                            "the place holding the permission is not whole"
+                        )
                     };
                     need!(
                         k.conv(&s.logic, &a, &k.subst(&inst, &q.ty)),
-                        "core.check.call: the permission for {name} has another type"
+                        Rule::CheckCall,
+                        "the permission for {name} has another type"
                     );
                     if *exclusive {
                         need!(
                             self.can_write(&s, &rp),
-                            "core.check.hold: the place is held, or is not exclusive"
+                            Rule::CheckHold,
+                            "the place is held, or is not exclusive"
                         );
                         let fv = self.fresh(&s)?;
                         s = s.add_logic([(fv.clone(), k.perm_snap(&a))]);
@@ -1051,7 +1121,8 @@ impl<'k, 'p> Checker<'k, 'p> {
                     } else {
                         need!(
                             self.can_read(&s, &rp),
-                            "core.check.hold: the place is held by &mut"
+                            Rule::CheckHold,
+                            "the place is held by &mut"
                         );
                         inst = inst.bind(name, v);
                         used.push((rp, Mode::Shr));
@@ -1072,10 +1143,11 @@ impl<'k, 'p> Checker<'k, 'p> {
         let k = self.k;
         need!(
             xs.len() == gs.len() || xs.iter().zip(gs).any(|(x, _)| s.has_name(x)),
-            "core.check.call: the names bound differ in number from the gives block"
+            Rule::CheckCall,
+            "the names bound differ in number from the gives block"
         );
         for (x, (w, a)) in xs.iter().zip(gs) {
-            need!(!s.has_name(x), "core.check.call: the name {x} is not fresh");
+            need!(!s.has_name(x), Rule::CheckCall, "the name {x} is not fresh");
             let a = k.subst(&inst, a);
             if k.is_perm(&a) {
                 let snap = k.perm_snap(&a);
@@ -1095,7 +1167,8 @@ impl<'k, 'p> Checker<'k, 'p> {
         }
         need!(
             xs.len() == gs.len(),
-            "core.check.call: the names bound differ in number from the gives block"
+            Rule::CheckCall,
+            "the names bound differ in number from the gives block"
         );
         Ok((s, inst))
     }
@@ -1120,7 +1193,8 @@ impl<'k, 'p> Checker<'k, 'p> {
         self.apart_all(&s.logic, &used, us)?;
         need!(
             perms_apart(&pu),
-            "core.check.call: one permission is passed twice and not both by &"
+            Rule::CheckCall,
+            "one permission is passed twice and not both by &"
         );
         ws.extend(lws);
         Ok((fs, inst2, s2, ws, used, pu))
@@ -1143,11 +1217,13 @@ impl<'k, 'p> Checker<'k, 'p> {
                 (Some(LArg::Term { t }), Some((y, a))) => {
                     need!(
                         !k.is_perm(a),
-                        "core.check.join: {y} is a permission and a term is passed"
+                        Rule::CheckJoin,
+                        "{y} is a permission and a term is passed"
                     );
                     need!(
                         k.has_type(&s.logic, t, &k.subst(&inst, a)),
-                        "core.check.join: the proof for {y} does not check"
+                        Rule::CheckJoin,
+                        "the proof for {y} does not check"
                     );
                     inst = inst.bind(y, t.clone());
                 }
@@ -1158,30 +1234,37 @@ impl<'k, 'p> Checker<'k, 'p> {
                     }),
                     Some((y, a)),
                 ) => {
-                    need!(k.is_perm(a), "core.check.join: {y} is not a permission");
+                    need!(k.is_perm(a), Rule::CheckJoin, "{y} is not a permission");
                     let Some(pv) = lookup(&s.perms, p.as_str()).cloned() else {
-                        fail!("core.check.call: no permission {p} in L")
+                        fail!(Rule::CheckCall, "no permission {p} in L")
                     };
                     need!(
                         pv.lent.is_none(),
-                        "core.check.call: the permission {p} is borrowed and is not passed by value"
+                        Rule::CheckCall,
+                        "the permission {p} is borrowed and is not passed by value"
                     );
                     need!(
                         k.conv(&s.logic, &pv.ty, &k.subst(&inst, a)),
-                        "core.check.call: the permission {p} has another type"
+                        Rule::CheckCall,
+                        "the permission {p} has another type"
                     );
                     need!(
                         !s.pinned(p),
-                        "core.check.enter.pinned: the pinned permission {p} is an argument of a jump or return"
+                        Rule::CheckEnterPinned,
+                        "the pinned permission {p} is an argument of a jump or return"
                     );
                     need!(
                         !s.perm_held(p, false),
-                        "core.check.hold: the permission {p} is held"
+                        Rule::CheckHold,
+                        "the permission {p} is held"
                     );
                     s = s.remove_perm(p);
                     inst = inst.bind(y, pv.snap);
                 }
-                _ => fail!("core.check.join: the arguments do not match the logical parameters"),
+                _ => fail!(
+                    Rule::CheckJoin,
+                    "the arguments do not match the logical parameters"
+                ),
             }
         }
     }
@@ -1194,7 +1277,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                     content: Content::Whole(t),
                     ..
                 }) => inst = inst.bind(v, t.clone()),
-                _ => fail!("core.check.join: the place {x} is not whole"),
+                _ => fail!(Rule::CheckJoin, "the place {x} is not whole"),
             }
         }
         Ok(inst)
@@ -1234,13 +1317,15 @@ impl<'k, 'p> Checker<'k, 'p> {
         let theirs = unlisted(base);
         need!(
             mine.iter().map(|e| &e.0).eq(theirs.iter().map(|e| &e.0)),
-            "core.check.join: the locals in scope differ from those at the join point"
+            Rule::CheckJoin,
+            "the locals in scope differ from those at the join point"
         );
         need!(
             mine.iter()
                 .zip(&theirs)
                 .all(|(a, b)| a.1.ty == b.1.ty && a.1.access == b.1.access),
-            "core.check.join: a local's type differs from that at the join point"
+            Rule::CheckJoin,
+            "a local's type differs from that at the join point"
         );
         Ok(mine
             .iter()
@@ -1269,20 +1354,24 @@ impl<'k, 'p> Checker<'k, 'p> {
         let s2 = self.jump_args(s.clone(), inst, args, &sig.params)?;
         need!(
             self.no_linear(&s2),
-            "core.check.return: a linear permission is left in L at a jump"
+            Rule::CheckReturn,
+            "a linear permission is left in L at a jump"
         );
         let d = Self::differing(&sig.listed, s, &sig.base)?;
         need!(
             d.iter().all(|x| self.mergeable(&sig.base, x)),
-            "core.check.join: a place differs from its state at the join point and is not a plain unborrowed local"
+            Rule::CheckJoin,
+            "a place differs from its state at the join point and is not a plain unborrowed local"
         );
         need!(
             s.holds == sig.base.holds,
-            "core.check.hold.exit: the holds in force differ from those at the join point"
+            Rule::CheckHoldExit,
+            "the holds in force differ from those at the join point"
         );
         need!(
             s2.lent_perms() == sig.base.lent_perms(),
-            "core.check.join: a lent permission differs from its state at the join point"
+            Rule::CheckJoin,
+            "a lent permission differs from its state at the join point"
         );
         self.record_diffs(j, d);
         Ok(())
@@ -1307,17 +1396,19 @@ impl<'k, 'p> Checker<'k, 'p> {
                 .iter()
                 .enumerate()
                 .all(|(i, x)| !names[i + 1..].contains(x)),
-            "core.check.join: a variable or parameter of the join point is repeated"
+            Rule::CheckJoin,
+            "a variable or parameter of the join point is repeated"
         );
         need!(
             names.iter().all(|v| !base.has_name(v)),
-            "core.check.join: a variable of the join point is not fresh"
+            Rule::CheckJoin,
+            "a variable of the join point is not fresh"
         );
         let mut typed = vec![];
         for (x, v) in listed {
             match base.lookup(x) {
                 Some(l) => typed.push((v.clone(), k.snap(&l.ty))),
-                None => fail!("core.check.join: no local {x}"),
+                None => fail!(Rule::CheckJoin, "no local {x}"),
             }
         }
         let is_listed = |x: &str| listed.iter().any(|e| e.0 == x);
@@ -1325,7 +1416,8 @@ impl<'k, 'p> Checker<'k, 'p> {
             unavailable
                 .iter()
                 .all(|x| self.mergeable(base, x) && !is_listed(x)),
-            "core.check.join: a local that merges as unavailable is not plain and unborrowed"
+            Rule::CheckJoin,
+            "a local that merges as unavailable is not plain and unborrowed"
         );
         let mut logic = base.logic.clone();
         logic.extend(typed);
@@ -1420,7 +1512,10 @@ impl<'k, 'p> Checker<'k, 'p> {
                         },
                     ] = args.as_slice()
                     else {
-                        fail!("core.check.enter.pinned: exit is called with &x for the hold")
+                        fail!(
+                            Rule::CheckEnterPinned,
+                            "exit is called with &x for the hold"
+                        )
                     };
                     let [
                         LArg::Perm {
@@ -1429,27 +1524,33 @@ impl<'k, 'p> Checker<'k, 'p> {
                         },
                     ] = largs.as_slice()
                     else {
-                        fail!("core.check.enter.pinned: exit takes the pinned permission by value")
+                        fail!(
+                            Rule::CheckEnterPinned,
+                            "exit takes the pinned permission by value"
+                        )
                     };
                     need!(
                         binds.is_empty() && apart.is_empty(),
-                        "core.check.enter.pinned: exit binds nothing"
+                        Rule::CheckEnterPinned,
+                        "exit binds nothing"
                     );
                     let FnResult::Owned { ty: r } = &fs.ret else {
-                        fail!("core.check.enter.pinned: exit yields places")
+                        fail!(Rule::CheckEnterPinned, "exit yields places")
                     };
                     let Some(h) = s.holds.iter().find(|h| h.name == *x) else {
-                        fail!("core.check.enter.pinned: {x} is not a hold")
+                        fail!(Rule::CheckEnterPinned, "{x} is not a hold")
                     };
                     need!(
                         h.entered
                             && h.pinned.as_ref() == Some(pin)
                             && h.exit_fn.as_ref() == Some(f),
-                        "core.check.enter.pinned: the permission is not the one pinned to this hold, or the function is not its exit"
+                        Rule::CheckEnterPinned,
+                        "the permission is not the one pinned to this hold, or the function is not its exit"
                     );
                     need!(
                         lookup(&s.perms, pin.as_str()).is_some(),
-                        "core.check.call: no permission {pin} in L"
+                        Rule::CheckCall,
+                        "no permission {pin} in L"
                     );
                     let res = self.fresh(s)?;
                     let mut s1 = s.clone();
@@ -1466,10 +1567,11 @@ impl<'k, 'p> Checker<'k, 'p> {
                     let (fs, inst, s2, ws, _, _) = self.passes(s, f, args, largs, apart)?;
                     need!(
                         !fs.scope_enter,
-                        "core.check.enter: a function implementing Scope::enter is called only by enter"
+                        Rule::CheckEnter,
+                        "a function implementing Scope::enter is called only by enter"
                     );
                     let FnResult::Owned { ty: r } = &fs.ret else {
-                        fail!("core.check.accessor: an accessor is called only by hold")
+                        fail!(Rule::CheckAccessor, "an accessor is called only by hold")
                     };
                     let s3 = self.writes_all(s2, &ws)?;
                     let res = self.fresh(&s3)?;
@@ -1483,11 +1585,15 @@ impl<'k, 'p> Checker<'k, 'p> {
             RVal::CallPtr { o, args } => {
                 let (t, _, s1) = self.operand(s, o)?;
                 let Ty::FnPtr { modes, params, ret } = t else {
-                    fail!("core.check.call-pointer: the operand is not a function pointer")
+                    fail!(
+                        Rule::CheckCallPointer,
+                        "the operand is not a function pointer"
+                    )
                 };
                 need!(
                     modes.len() == params.len(),
-                    "core.check.call-pointer: malformed function pointer type"
+                    Rule::CheckCallPointer,
+                    "malformed function pointer type"
                 );
                 let (s2, _, ws, used) = self.args(
                     s1.clone(),
@@ -1507,21 +1613,23 @@ impl<'k, 'p> Checker<'k, 'p> {
                 logical: lf,
             } => {
                 let Some(fs) = k.fields_of(ty) else {
-                    fail!("core.syntax.statements: not a struct type")
+                    fail!(Rule::SyntaxStatements, "not a struct type")
                 };
                 need!(
                     fs.iter()
                         .filter(|e| !e.1.is_logical())
                         .map(|e| &e.0)
                         .eq(rf.iter().map(|e| &e.0)),
-                    "core.syntax.statements: the runtime fields given are not the struct's"
+                    Rule::SyntaxStatements,
+                    "the runtime fields given are not the struct's"
                 );
                 need!(
                     fs.iter()
                         .filter(|e| e.1.is_logical())
                         .map(|e| &e.0)
                         .eq(lf.iter().map(|e| &e.0)),
-                    "core.syntax.statements: the logical fields given are not the struct's"
+                    Rule::SyntaxStatements,
+                    "the logical fields given are not the struct's"
                 );
                 let os: Vec<Operand> = rf.iter().map(|e| e.1.clone()).collect();
                 let (types, terms, s1) = self.operands(s, &os)?;
@@ -1539,7 +1647,8 @@ impl<'k, 'p> Checker<'k, 'p> {
                             Some(u) => k.conv_ty(t, &k.subst_ty(&inst, u)),
                             None => true,
                         }),
-                    "core.syntax.statements: a field's operand has another type"
+                    Rule::SyntaxStatements,
+                    "a field's operand has another type"
                 );
                 need!(
                     lf.iter().all(|e| match lookup(&fs, e.0.as_str()) {
@@ -1547,7 +1656,8 @@ impl<'k, 'p> Checker<'k, 'p> {
                             !k.is_perm(a) && k.has_type(&s.logic, &e.1, &k.subst(&inst, a)),
                         _ => true,
                     }),
-                    "core.check.construct: a logical field is a permission, or its term does not check"
+                    Rule::CheckConstruct,
+                    "a logical field is a permission, or its term does not check"
                 );
                 Ok((ty.clone(), k.struct_(ty, &values), s1))
             }
@@ -1559,10 +1669,11 @@ impl<'k, 'p> Checker<'k, 'p> {
             } => {
                 need!(
                     *ty != Ty::Bool,
-                    "core.syntax.statements: a bool is a constant"
+                    Rule::SyntaxStatements,
+                    "a bool is a constant"
                 );
                 let Some(us) = self.payload_of(ty, v) else {
-                    fail!("core.syntax.statements: no variant {v}")
+                    fail!(Rule::SyntaxStatements, "no variant {v}")
                 };
                 let (types, terms, s1) = self.operands(s, fields)?;
                 let runtime: Vec<&Ty> = us.iter().filter(|u| !u.is_logical()).collect();
@@ -1570,7 +1681,8 @@ impl<'k, 'p> Checker<'k, 'p> {
                 need!(
                     types.len() == runtime.len()
                         && types.iter().zip(&runtime).all(|(t, u)| k.conv_ty(t, u)),
-                    "core.syntax.statements: the payload's operands do not match the variant"
+                    Rule::SyntaxStatements,
+                    "the payload's operands do not match the variant"
                 );
                 need!(
                     logical.len() == logic.len()
@@ -1578,7 +1690,8 @@ impl<'k, 'p> Checker<'k, 'p> {
                             Ty::Logical { ty: a } => !k.is_perm(a) && k.has_type(&s.logic, t, a),
                             _ => false,
                         }),
-                    "core.syntax.statements: the payload's logical fields do not match the variant"
+                    Rule::SyntaxStatements,
+                    "the payload's logical fields do not match the variant"
                 );
                 let mut values = terms;
                 values.extend(logical.iter().cloned());
@@ -1594,7 +1707,8 @@ impl<'k, 'p> Checker<'k, 'p> {
                 let (types, _, s1) = self.operands(s, elems)?;
                 need!(
                     types.iter().all(|t| k.conv_ty(t, elem)),
-                    "core.syntax.statements: an element has another type"
+                    Rule::SyntaxStatements,
+                    "an element has another type"
                 );
                 Ok((
                     Ty::Array {
@@ -1611,7 +1725,8 @@ impl<'k, 'p> Checker<'k, 'p> {
                 let (t, _, s1) = self.operand(s, o)?;
                 need!(
                     k.copy(&t) || *n == 1,
-                    "core.syntax.statements: [o; n] copies a value that is not Copy"
+                    Rule::SyntaxStatements,
+                    "[o; n] copies a value that is not Copy"
                 );
                 Ok((
                     Ty::Array {
@@ -1625,12 +1740,13 @@ impl<'k, 'p> Checker<'k, 'p> {
             RVal::Len { p } => {
                 let (rp, t, c) = self.place(s, p)?;
                 let Content::Whole(w) = c else {
-                    fail!("core.check.len: the place is not whole")
+                    fail!(Rule::CheckLen, "the place is not whole")
                 };
-                need!(t.unsized_(), "core.check.len: not a slice or text");
+                need!(t.unsized_(), Rule::CheckLen, "not a slice or text");
                 need!(
                     self.can_read(s, &rp),
-                    "core.check.hold: the place is held by &mut"
+                    Rule::CheckHold,
+                    "the place is held by &mut"
                 );
                 Ok((
                     Ty::Int {
@@ -1654,44 +1770,51 @@ impl<'k, 'p> Checker<'k, 'p> {
                 .iter()
                 .map(|e| match &e.2 {
                     Content::Whole(t) => Ok(t.clone()),
-                    _ => Err("core.check.release: a yielded component is not whole".to_string()),
+                    _ => Err(CoreError::new(
+                        Rule::CheckRelease,
+                        "a yielded component is not whole",
+                    )),
                 })
                 .collect(),
-            Content::Moved => fail!("core.check.release: the yielded place is not whole"),
+            Content::Moved => fail!(Rule::CheckRelease, "the yielded place is not whole"),
         }
     }
 
     /// `Releases`. The names `zs` are given for the hold of an accessor call.
     fn releases(&self, s: State, x: &str, zs: &[String]) -> Chk<State> {
         let Some(h) = s.holds.iter().find(|h| h.name == x).cloned() else {
-            fail!("core.check.release: {x} is not a hold in force")
+            fail!(Rule::CheckRelease, "{x} is not a hold in force")
         };
         need!(
             s.held().all(|e| e.0.root != Root::Loc(x.to_string())),
-            "core.check.release: a hold derived from this one is in force"
+            Rule::CheckRelease,
+            "a hold derived from this one is in force"
         );
         need!(
             !h.entered || h.exited,
-            "core.check.enter.pinned: the pinned permission has not been passed to exit"
+            Rule::CheckEnterPinned,
+            "the pinned permission has not been passed to exit"
         );
         let Some(l) = s.lookup(x).cloned() else {
-            fail!("core.ctx: no local {x}")
+            fail!(Rule::Ctx, "no local {x}")
         };
         match (&h.kind, h.held.as_slice()) {
             (HoldKind::Path, [(_, Mode::Shr)]) => {
                 need!(
                     zs.is_empty(),
-                    "core.check.release: the hold of a path binds nothing"
+                    Rule::CheckRelease,
+                    "the hold of a path binds nothing"
                 );
                 Ok(s.drop_hold(x))
             }
             (HoldKind::Path, [(rp, Mode::Mut)]) => {
                 need!(
                     zs.is_empty(),
-                    "core.check.release: the hold of a path binds nothing"
+                    Rule::CheckRelease,
+                    "the hold of a path binds nothing"
                 );
                 let Content::Whole(t) = l.content else {
-                    fail!("core.check.release: the held place is not whole")
+                    fail!(Rule::CheckRelease, "the held place is not whole")
                 };
                 self.writes(s.drop_hold(x), rp, Content::Whole(t))
             }
@@ -1709,7 +1832,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                 let inst = inst.bind(&final_name(result), self.result_term(&l.ty, ts));
                 Ok(self.gives(s1, inst, zs, finals)?.0)
             }
-            _ => fail!("core.check.release: malformed hold"),
+            _ => fail!(Rule::CheckRelease, "malformed hold"),
         }
     }
 
@@ -1750,12 +1873,12 @@ impl<'k, 'p> Checker<'k, 'p> {
         ex: bool,
     ) -> Chk<Vec<String>> {
         if fuel == 0 {
-            fail!("core.check.accessor-def: the holds do not end in a root")
+            fail!(Rule::CheckAccessorDef, "the holds do not end in a root")
         }
         match &rp.root {
             Root::Stat(_) => {
                 if ex {
-                    fail!("core.check.accessor-def: a static is not a &mut root")
+                    fail!(Rule::CheckAccessorDef, "a static is not a &mut root")
                 }
                 Ok(vec![])
             }
@@ -1763,7 +1886,8 @@ impl<'k, 'p> Checker<'k, 'p> {
                 Some(h) => {
                     need!(
                         !ex || Self::exclusive(s, rp),
-                        "core.check.accessor-def: a &mut result needs a &mut root"
+                        Rule::CheckAccessorDef,
+                        "a &mut result needs a &mut root"
                     );
                     need!(
                         h.perms
@@ -1772,7 +1896,8 @@ impl<'k, 'p> Checker<'k, 'p> {
                                 && q.perm
                                 && q.mode != Mode::Val
                                 && (e.1 != Mode::Mut || q.mode == Mode::Mut))),
-                        "core.check.accessor-def: the hold borrows a permission the needs block does not lend"
+                        Rule::CheckAccessorDef,
+                        "the hold borrows a permission the needs block does not lend"
                     );
                     let mut out = vec![x.clone()];
                     for e in &h.held {
@@ -1784,15 +1909,17 @@ impl<'k, 'p> Checker<'k, 'p> {
                     Some((_, (m, _))) => {
                         need!(
                             *m != Mode::Val,
-                            "core.check.accessor-def: a local is not a root"
+                            Rule::CheckAccessorDef,
+                            "a local is not a root"
                         );
                         need!(
                             !ex || *m == Mode::Mut,
-                            "core.check.accessor-def: a &mut result needs a &mut root"
+                            Rule::CheckAccessorDef,
+                            "a &mut result needs a &mut root"
                         );
                         Ok(vec![])
                     }
-                    None => fail!("core.check.accessor-def: a local is not a root"),
+                    None => fail!(Rule::CheckAccessorDef, "a local is not a root"),
                 },
             },
         }
@@ -1818,18 +1945,20 @@ impl<'k, 'p> Checker<'k, 'p> {
                 (Some(p), Some((ex, u))) => {
                     let (rp, t, c) = self.place(s, p)?;
                     let Content::Whole(w) = c else {
-                        fail!("core.check.accessor.pass: a yielded place is not whole")
+                        fail!(Rule::CheckAccessorPass, "a yielded place is not whole")
                     };
                     need!(
                         self.k.conv_ty(&t, u),
-                        "core.check.accessor.pass: a yielded place has another type"
+                        Rule::CheckAccessorPass,
+                        "a yielded place has another type"
                     );
                     hs.extend(self.rooted(sig, s, s.holds.len() + 1, &rp, *ex)?);
                     ts.push(w);
                     rps.push((rp, *ex));
                 }
                 _ => fail!(
-                    "core.check.accessor.pass: the places yielded differ in number from the result"
+                    Rule::CheckAccessorPass,
+                    "the places yielded differ in number from the result"
                 ),
             }
         }
@@ -1890,7 +2019,8 @@ impl<'k, 'p> Checker<'k, 'p> {
         )?;
         need!(
             self.no_linear(&s2),
-            "core.check.return: a linear permission is left in L"
+            Rule::CheckReturn,
+            "a linear permission is left in L"
         );
         Ok(())
     }
@@ -1902,17 +2032,46 @@ impl<'k, 'p> Checker<'k, 'p> {
     }
 
     /// `Checks`.
+    /// `Checks`, over a chain of statements: each statement is checked by
+    /// [`Self::step`], which gives the state and statement its rest is
+    /// checked in, so a long chain does not deepen the stack. An error is
+    /// located as the model's `inRest` locates it.
     pub fn check_stmt(&mut self, sig: &FnSig, j: Joins<'_>, s: State, st: &Stmt) -> Chk<()> {
+        let (mut s, mut st, mut n) = (s, st, 0u32);
+        loop {
+            match self.step(sig, j, s, st) {
+                Ok(Some((s1, rest))) => (s, st, n) = (s1, rest, n + 1),
+                Ok(None) => return Ok(()),
+                Err(e) => {
+                    let mut e = e.here();
+                    e.path[0] += n;
+                    return Err(e);
+                }
+            }
+        }
+    }
+
+    /// One statement of `Checks`: `None` when the statement ends its chain,
+    /// otherwise the state its rest is checked in, and the rest.
+    fn step<'s>(
+        &mut self,
+        sig: &FnSig,
+        j: Joins<'_>,
+        s: State,
+        st: &'s Stmt,
+    ) -> Chk<Option<(State, &'s Stmt)>> {
         let k = self.k;
         match st {
             Stmt::Var { x, ty, rest } => {
                 need!(
                     !s.has_name(x),
-                    "core.syntax.statements: the name {x} is not fresh"
+                    Rule::SyntaxStatements,
+                    "the name {x} is not fresh"
                 );
                 need!(
                     !ty.unsized_(),
-                    "core.ctx.unsized: a local of an unsized type"
+                    Rule::CtxUnsized,
+                    "a local of an unsized type"
                 );
                 let s = s.add_local(
                     x.clone(),
@@ -1922,64 +2081,73 @@ impl<'k, 'p> Checker<'k, 'p> {
                         content: Content::Moved,
                     },
                 );
-                self.check_stmt(sig, j, s, rest)
+                Ok(Some((s, rest)))
             }
             Stmt::Assign { p, r, rest } => {
                 let (rp, t, c) = self.place(&s, p)?;
                 let Content::Moved = c else {
-                    fail!("core.check.assign: the place is not moved-out")
+                    fail!(Rule::CheckAssign, "the place is not moved-out")
                 };
                 need!(
                     self.can_write(&s, &rp),
-                    "core.check.hold: the place assigned is held, or is not exclusive"
+                    Rule::CheckHold,
+                    "the place assigned is held, or is not exclusive"
                 );
                 need!(
                     !t.is_logical(),
-                    "core.check.put: a place of permission type is not assigned"
+                    Rule::CheckPut,
+                    "a place of permission type is not assigned"
                 );
                 let (t2, v, s1) = self.rval(&s, r)?;
                 need!(
                     k.conv_ty(&t2, &t),
-                    "core.check.assign: the value has another type"
+                    Rule::CheckAssign,
+                    "the value has another type"
                 );
                 let s2 = self.writes(s1, &rp, Content::Whole(v))?;
-                self.check_stmt(sig, j, s2, rest)
+                Ok(Some((s2, rest)))
             }
             Stmt::LetE { x, ty, value, rest } => {
                 need!(
                     !s.has_name(x),
-                    "core.syntax.statements: the name {x} is not fresh"
+                    Rule::SyntaxStatements,
+                    "the name {x} is not fresh"
                 );
                 need!(
                     !k.is_perm(ty),
-                    "core.syntax.terms: a term never has a permission type"
+                    Rule::SyntaxTerms,
+                    "a term never has a permission type"
                 );
                 need!(
                     k.has_type(&s.logic, value, ty),
-                    "core.syntax.terms: the term bound to {x} does not check"
+                    Rule::SyntaxTerms,
+                    "the term bound to {x} does not check"
                 );
                 let s = s.add_logic([(x.clone(), ty.clone())]);
-                self.check_stmt(sig, j, s, rest)
+                Ok(Some((s, rest)))
             }
             Stmt::Take { k: name, p, rest } => {
                 let (rp, t, c) = self.place(&s, p)?;
                 let Ty::Logical { ty: a } = t else {
-                    fail!("core.check.take: the place does not hold a permission")
+                    fail!(Rule::CheckTake, "the place does not hold a permission")
                 };
                 let Content::Whole(v) = c else {
-                    fail!("core.check.take: the place is not whole")
+                    fail!(Rule::CheckTake, "the place is not whole")
                 };
                 need!(
                     k.is_perm(&a),
-                    "core.check.take: the place does not hold a permission"
+                    Rule::CheckTake,
+                    "the place does not hold a permission"
                 );
                 need!(
                     self.can_write(&s, &rp),
-                    "core.check.hold: the place is held, or is not exclusive"
+                    Rule::CheckHold,
+                    "the place is held, or is not exclusive"
                 );
                 need!(
                     !s.has_name(name),
-                    "core.check.take: the name {name} is not fresh"
+                    Rule::CheckTake,
+                    "the name {name} is not fresh"
                 );
                 let mut s1 = self.writes(s, &rp, Content::Moved)?;
                 s1.perms.push((
@@ -1990,59 +2158,67 @@ impl<'k, 'p> Checker<'k, 'p> {
                         lent: None,
                     },
                 ));
-                self.check_stmt(sig, j, s1, rest)
+                Ok(Some((s1, rest)))
             }
             Stmt::Put { p, k: name, rest } => {
                 let Some(pv) = lookup(&s.perms, name.as_str()).cloned() else {
-                    fail!("core.check.put: no permission {name} in L")
+                    fail!(Rule::CheckPut, "no permission {name} in L")
                 };
                 need!(
                     pv.lent.is_none(),
-                    "core.check.put: the permission {name} is borrowed"
+                    Rule::CheckPut,
+                    "the permission {name} is borrowed"
                 );
                 need!(
                     !s.pinned(name),
-                    "core.check.enter.pinned: the pinned permission {name} is put in a place"
+                    Rule::CheckEnterPinned,
+                    "the pinned permission {name} is put in a place"
                 );
                 need!(
                     !s.perm_held(name, false),
-                    "core.check.hold: the permission {name} is held"
+                    Rule::CheckHold,
+                    "the permission {name} is held"
                 );
                 let (rp, t, c) = self.place(&s, p)?;
                 let Content::Moved = c else {
-                    fail!("core.check.put: the place is not moved-out")
+                    fail!(Rule::CheckPut, "the place is not moved-out")
                 };
                 need!(
                     self.can_write(&s, &rp),
-                    "core.check.hold: the place is held, or is not exclusive"
+                    Rule::CheckHold,
+                    "the place is held, or is not exclusive"
                 );
                 if rp.path.is_empty() {
                     let Ty::Logical { ty: a } = t else {
-                        fail!("core.check.put: the place does not hold a permission")
+                        fail!(Rule::CheckPut, "the place does not hold a permission")
                     };
                     need!(
                         k.conv(&s.logic, &pv.ty, &a),
-                        "core.check.put: the permission's type is not the place's"
+                        Rule::CheckPut,
+                        "the permission's type is not the place's"
                     );
                     let s1 = self.writes(s, &rp, Content::Whole(pv.snap))?;
-                    return self.check_stmt(sig, j, s1.remove_perm(name), rest);
+                    return Ok(Some((s1.remove_perm(name), rest)));
                 }
                 let Place::Field { p: q, f } = p else {
                     fail!(
-                        "core.check.put: the place is not a permission local or a field of an open struct"
+                        Rule::CheckPut,
+                        "the place is not a permission local or a field of an open struct"
                     )
                 };
                 let (rq, _, cq) = self.place(&s, q)?;
                 let Content::Opened(fs, ob) = cq else {
-                    fail!("core.check.put: the field is not a field of an open struct")
+                    fail!(Rule::CheckPut, "the field is not a field of an open struct")
                 };
                 need!(
                     t.is_logical(),
-                    "core.check.put: the field does not hold a permission"
+                    Rule::CheckPut,
+                    "the field does not hold a permission"
                 );
                 need!(
                     self.can_write(&s, &rq),
-                    "core.check.hold: the struct is held, or is not exclusive"
+                    Rule::CheckHold,
+                    "the struct is held, or is not exclusive"
                 );
                 let fs = fs
                     .into_iter()
@@ -2059,16 +2235,17 @@ impl<'k, 'p> Checker<'k, 'p> {
                     })
                     .collect();
                 let s1 = self.writes(s, &rq, Content::Opened(fs, ob))?;
-                self.check_stmt(sig, j, s1.remove_perm(name), rest)
+                Ok(Some((s1.remove_perm(name), rest)))
             }
             Stmt::Unpack { p, rest } => {
                 let (rp, t, c) = self.place(&s, p)?;
                 let Some(fs) = k.fields_of(&t) else {
-                    fail!("core.check.unpack: not a struct")
+                    fail!(Rule::CheckUnpack, "not a struct")
                 };
                 need!(
                     self.can_write(&s, &rp),
-                    "core.check.hold: the place is held, or is not exclusive"
+                    Rule::CheckHold,
+                    "the place is held, or is not exclusive"
                 );
                 let opened = match c {
                     Content::Whole(w) => {
@@ -2090,31 +2267,33 @@ impl<'k, 'p> Checker<'k, 'p> {
                         fs.into_iter().map(|e| (e.0, e.1, Content::Moved)).collect(),
                         false,
                     ),
-                    Content::Opened(..) => fail!("core.check.unpack: the place is already open"),
+                    Content::Opened(..) => fail!(Rule::CheckUnpack, "the place is already open"),
                 };
                 let s1 = self.writes(s, &rp, opened)?;
-                self.check_stmt(sig, j, s1, rest)
+                Ok(Some((s1, rest)))
             }
             Stmt::Destruct { p, rest } => {
                 let (rp, t, c) = self.place(&s, p)?;
                 let Content::Whole(w) = c else {
-                    fail!("core.check.destruct: the place is not whole")
+                    fail!(Rule::CheckDestruct, "the place is not whole")
                 };
                 let Some(fs) = k.fields_of(&t) else {
-                    fail!("core.check.destruct: not a struct")
+                    fail!(Rule::CheckDestruct, "not a struct")
                 };
                 need!(
                     k.destructible(&t),
-                    "core.check.destruct: the fields may not be taken apart here"
+                    Rule::CheckDestruct,
+                    "the fields may not be taken apart here"
                 );
                 let owned = match &rp.root {
                     Root::Loc(x) => s.lookup(x).is_some_and(|l| l.access == Access::Owned),
                     Root::Stat(_) => false,
                 };
-                need!(owned, "core.check.destruct: the struct is not owned");
+                need!(owned, Rule::CheckDestruct, "the struct is not owned");
                 need!(
                     self.can_write(&s, &rp),
-                    "core.check.hold: the place is held"
+                    Rule::CheckHold,
+                    "the place is held"
                 );
                 let sib = self.siblings(&w, &fs);
                 let opened = Content::Opened(
@@ -2130,25 +2309,26 @@ impl<'k, 'p> Checker<'k, 'p> {
                     false,
                 );
                 let s1 = self.writes(s, &rp, opened)?;
-                self.check_stmt(sig, j, s1, rest)
+                Ok(Some((s1, rest)))
             }
             Stmt::Pack { p, proofs: _, rest } => {
                 let (rp, t, c) = self.place(&s, p)?;
                 let Content::Opened(cs, _) = c else {
-                    fail!("core.check.pack: the place is not open")
+                    fail!(Rule::CheckPack, "the place is not open")
                 };
                 let Some(fs) = k.fields_of(&t) else {
-                    fail!("core.check.pack: not a struct")
+                    fail!(Rule::CheckPack, "not a struct")
                 };
                 need!(
                     cs.iter().map(|e| &e.0).eq(fs.iter().map(|e| &e.0)),
-                    "core.check.pack: the open fields are not the struct's"
+                    Rule::CheckPack,
+                    "the open fields are not the struct's"
                 );
                 let mut values = vec![];
                 for e in &cs {
                     match &e.2 {
                         Content::Whole(v) => values.push((e.0.clone(), v.clone())),
-                        _ => fail!("core.check.pack: the field {} is not whole", e.0),
+                        _ => fail!(Rule::CheckPack, "the field {} is not whole", e.0),
                     }
                 }
                 let inst = Inst {
@@ -2160,28 +2340,31 @@ impl<'k, 'p> Checker<'k, 'p> {
                         Some(u) => k.conv_ty(&e.1, &k.subst_ty(&inst, u)),
                         None => true,
                     }),
-                    "core.check.pack: a field's type is not its declared type at the fields' values"
+                    Rule::CheckPack,
+                    "a field's type is not its declared type at the fields' values"
                 );
                 need!(
                     self.can_write(&s, &rp),
-                    "core.check.hold: the place is held, or is not exclusive"
+                    Rule::CheckHold,
+                    "the place is held, or is not exclusive"
                 );
                 let s1 = self.writes(s, &rp, Content::Whole(k.struct_(&t, &values)))?;
-                self.check_stmt(sig, j, s1, rest)
+                Ok(Some((s1, rest)))
             }
             Stmt::Case { o, h, arms } => {
                 let (t, v, s1) = self.operand(&s, o)?;
                 let Some(vs) = k.variants(&t) else {
-                    fail!("core.check.case: not an enum or a bool")
+                    fail!(Rule::CheckCase, "not an enum or a bool")
                 };
                 need!(
                     arms.iter().map(|a| &a.0).eq(vs.iter().map(|e| &e.0)),
-                    "core.check.case: the arms are not the variants"
+                    Rule::CheckCase,
+                    "the arms are not the variants"
                 );
-                need!(!s.has_name(h), "core.check.case: the name {h} is not fresh");
-                for (variant, (binds, body)) in arms {
+                need!(!s.has_name(h), Rule::CheckCase, "the name {h} is not fresh");
+                for (i, (variant, (binds, body))) in arms.iter().enumerate() {
                     let Some(us) = lookup(&vs, variant.as_str()) else {
-                        fail!("core.check.case: no such variant")
+                        fail!(Rule::CheckCase, "no such variant")
                     };
                     let payload: Vec<&Ty> = us.iter().filter(|u| !u.is_logical()).collect();
                     let fresh = binds
@@ -2192,12 +2375,14 @@ impl<'k, 'p> Checker<'k, 'p> {
                         && binds.iter().all(|x| !s1.has_name(x));
                     need!(
                         binds.is_empty() || (binds.len() == payload.len() && fresh),
-                        "core.check.case: the names an arm binds are not fresh, or differ in number from the payload"
+                        Rule::CheckCase,
+                        "the names an arm binds are not fresh, or differ in number from the payload"
                     );
                     let ys = payload_names(h, us.len());
                     need!(
                         ys.iter().all(|y| !s.has_name(y) && !binds.contains(y)),
-                        "core.check.case: the payload names of {h} are not fresh"
+                        Rule::CheckCase,
+                        "the payload names of {h} are not fresh"
                     );
                     let facts = arm_facts(k, &t, &v, h, variant, us);
                     let arm = if binds.is_empty() {
@@ -2217,9 +2402,10 @@ impl<'k, 'p> Checker<'k, 'p> {
                         }
                         a.add_logic(facts)
                     };
-                    self.check_stmt(sig, j, arm, body)?;
+                    self.check_stmt(sig, j, arm, body)
+                        .map_err(|e| e.here().child(i as u32))?;
                 }
-                Ok(())
+                Ok(None)
             }
             Stmt::CasePlace {
                 exclusive,
@@ -2229,59 +2415,64 @@ impl<'k, 'p> Checker<'k, 'p> {
             } => {
                 let (rp, t, c) = self.place(&s, p)?;
                 let Content::Whole(v) = c else {
-                    fail!("core.check.case: the place is not whole")
+                    fail!(Rule::CheckCase, "the place is not whole")
                 };
                 let Some(vs) = k.variants(&t) else {
-                    fail!("core.check.case: not an enum or a bool")
+                    fail!(Rule::CheckCase, "not an enum or a bool")
                 };
                 need!(
                     arms.iter().map(|a| &a.0).eq(vs.iter().map(|e| &e.0)),
-                    "core.check.case: the arms are not the variants"
+                    Rule::CheckCase,
+                    "the arms are not the variants"
                 );
-                need!(!s.has_name(h), "core.check.case: the name {h} is not fresh");
+                need!(!s.has_name(h), Rule::CheckCase, "the name {h} is not fresh");
                 let allowed = if *exclusive {
                     self.can_write(&s, &rp)
                 } else {
                     self.can_read(&s, &rp)
                 };
-                need!(allowed, "core.check.hold: the place is held");
-                for (variant, body) in arms {
+                need!(allowed, Rule::CheckHold, "the place is held");
+                for (i, (variant, body)) in arms.iter().enumerate() {
                     let Some(us) = lookup(&vs, variant.as_str()) else {
-                        fail!("core.check.case: no such variant")
+                        fail!(Rule::CheckCase, "no such variant")
                     };
                     let ys = payload_names(h, us.len());
                     need!(
                         ys.iter().all(|y| !s.has_name(y)),
-                        "core.check.case: the payload names of {h} are not fresh"
+                        Rule::CheckCase,
+                        "the payload names of {h} are not fresh"
                     );
                     let facts = arm_facts(k, &t, &v, h, variant, us);
                     let value = k.variant(&t, variant, ys.iter().map(|y| var(y)).collect());
                     let mut arm =
                         self.writes(s.clone().add_logic(facts), &rp, Content::Whole(value))?;
                     arm.known.insert(0, (rp.clone(), variant.clone()));
-                    self.check_stmt(sig, j, arm, body)?;
+                    self.check_stmt(sig, j, arm, body)
+                        .map_err(|e| e.here().child(i as u32))?;
                 }
-                Ok(())
+                Ok(None)
             }
             Stmt::Select { p, v, proof, rest } => {
                 let (rp, t, c) = self.place(&s, p)?;
                 let Content::Whole(w) = c else {
-                    fail!("core.check.select: the place is not whole")
+                    fail!(Rule::CheckSelect, "the place is not whole")
                 };
                 let Some(vs) = k.union(&t) else {
-                    fail!("core.check.select: not a union")
+                    fail!(Rule::CheckSelect, "not a union")
                 };
                 need!(
                     vs.iter().any(|e| e.0 == *v),
-                    "core.check.select: no variant {v}"
+                    Rule::CheckSelect,
+                    "no variant {v}"
                 );
                 need!(
                     k.has_type(&s.logic, proof, &k.is_variant(&w, v)),
-                    "core.check.select: the proof does not fix the variant"
+                    Rule::CheckSelect,
+                    "the proof does not fix the variant"
                 );
                 let mut s1 = s;
                 s1.known.insert(0, (rp, v.clone()));
-                self.check_stmt(sig, j, s1, rest)
+                Ok(Some((s1, rest)))
             }
             Stmt::Join {
                 j: name,
@@ -2296,17 +2487,20 @@ impl<'k, 'p> Checker<'k, 'p> {
                     params: params.clone(),
                     base: s.clone(),
                 };
-                self.check_stmt(sig, Joins::Cons(name, &js, &j), s.clone(), rest)?;
+                self.check_stmt(sig, Joins::Cons(name, &js, &j), s.clone(), rest)
+                    .map_err(|e| e.here().child(1))?;
                 let u = self.take_diffs(name);
                 self.record_diffs(name, outer);
                 let sb = self.enters(&s, listed, params, &u)?;
                 self.check_stmt(sig, j, sb, body)
+                    .map_err(|e| e.here().child(0))
+                    .map(|()| None)
             }
             Stmt::Jump { j: name, args } => {
                 let Some(js) = j.lookup(name) else {
-                    fail!("core.check.join: no join point {name}")
+                    fail!(Rule::CheckJoin, "no join point {name}")
                 };
-                self.arrives(&s, name, js, args)
+                self.arrives(&s, name, js, args).map(|()| None)
             }
             Stmt::Loop {
                 l,
@@ -2343,7 +2537,8 @@ impl<'k, 'p> Checker<'k, 'p> {
                     self.diffs = saved.clone();
                     let sb = self.enters(&s, listed, params, &u)?;
                     let inner_exit = Joins::Cons(&exit_name, &exit, &j);
-                    self.check_stmt(sig, Joins::Cons(l, &head, &inner_exit), sb, body)?;
+                    self.check_stmt(sig, Joins::Cons(l, &head, &inner_exit), sb, body)
+                        .map_err(|e| e.here().child(0))?;
                     let d = self.take_diffs(l);
                     if d.iter().all(|x| u.contains(x)) {
                         stable = true;
@@ -2354,66 +2549,75 @@ impl<'k, 'p> Checker<'k, 'p> {
                 }
                 need!(
                     stable,
-                    "core.check.loop: the locals unavailable at the loop head do not settle"
+                    Rule::CheckLoop,
+                    "the locals unavailable at the loop head do not settle"
                 );
                 let ue = self.take_diffs(&exit_name);
                 self.record_diffs(l, outer_head);
                 self.record_diffs(&exit_name, outer_exit);
                 let sa = self.enters(&s, exit_listed, exit_params, &ue)?;
                 self.check_stmt(sig, j, sa, rest)
+                    .map_err(|e| e.here().child(1))
+                    .map(|()| None)
             }
             Stmt::Continue { l, args } => {
                 let Some(js) = j.lookup(l) else {
-                    fail!("core.check.loop: no loop {l}")
+                    fail!(Rule::CheckLoop, "no loop {l}")
                 };
-                self.arrives(&s, l, js, args)
+                self.arrives(&s, l, js, args).map(|()| None)
             }
             Stmt::Break { l, args } => {
                 let exit_name = format!("{l}.exit");
                 let Some(js) = j.lookup(&exit_name) else {
-                    fail!("core.check.loop: no loop {l}")
+                    fail!(Rule::CheckLoop, "no loop {l}")
                 };
-                self.arrives(&s, &exit_name, js, args)
+                self.arrives(&s, &exit_name, js, args).map(|()| None)
             }
             Stmt::Ret { o, gives } => {
                 let FnResult::Owned { ty: r } = &sig.ret else {
-                    fail!("core.check.return: an accessor returns places")
+                    fail!(Rule::CheckReturn, "an accessor returns places")
                 };
                 let (t, v, s1) = self.operand(&s, o)?;
                 need!(
                     k.conv_ty(&t, r),
-                    "core.check.return: the result has another type"
+                    Rule::CheckReturn,
+                    "the result has another type"
                 );
                 need!(
                     self.locals_discardable(&s1),
-                    "core.check.return: a local is neither moved-out nor plain"
+                    Rule::CheckReturn,
+                    "a local is neither moved-out nor plain"
                 );
                 need!(
                     self.drop_self(sig, &s1),
-                    "core.check.drop-def: self is neither whole nor open with droppable fields"
+                    Rule::CheckDropDef,
+                    "self is neither whole nor open with droppable fields"
                 );
                 need!(
                     s1.holds.is_empty(),
-                    "core.check.hold.exit: a hold is in force at a return"
+                    Rule::CheckHoldExit,
+                    "a hold is in force at a return"
                 );
                 let inst0 = Inst {
                     types: vec![],
                     terms: vec![(sig.result.clone(), v)],
                 };
-                self.leaves(sig, &s1, inst0, gives)
+                self.leaves(sig, &s1, inst0, gives).map(|()| None)
             }
             Stmt::RetPlaces { ps, gives } => {
                 let FnResult::Places { components: cs } = &sig.ret else {
-                    fail!("core.check.return: return places is only for an accessor")
+                    fail!(Rule::CheckReturn, "return places is only for an accessor")
                 };
                 let (ts, rps, hs) = self.yields(sig, &s, ps, cs)?;
                 need!(
                     s.holds.iter().all(|h| hs.contains(&h.name)),
-                    "core.check.hold.exit: a hold is in force that the yielded places are not rooted in"
+                    Rule::CheckHoldExit,
+                    "a hold is in force that the yielded places are not rooted in"
                 );
                 need!(
                     self.locals_discardable(&s),
-                    "core.check.return: a local is neither moved-out nor plain"
+                    Rule::CheckReturn,
+                    "a local is neither moved-out nor plain"
                 );
                 let fvs = self.fresh_names(&s, cs.len())?;
                 let s0 = s
@@ -2442,26 +2646,29 @@ impl<'k, 'p> Checker<'k, 'p> {
                         (sig.result.clone(), self.result_term(&tuple_ty, ts)),
                     ],
                 };
-                self.leaves(sig, &s2, inst0, gives)
+                self.leaves(sig, &s2, inst0, gives).map(|()| None)
             }
-            Stmt::Abort => Ok(()),
+            Stmt::Abort => Ok(None),
             Stmt::EndE { x, rest } => {
                 let Some(l) = s.lookup(x) else {
-                    fail!("core.check.end: no local {x}")
+                    fail!(Rule::CheckEnd, "no local {x}")
                 };
                 need!(
                     l.access == Access::Owned,
-                    "core.check.end: {x} is not an owned local"
+                    Rule::CheckEnd,
+                    "{x} is not an owned local"
                 );
                 need!(
                     self.discardable(&l.ty, &l.content),
-                    "core.check.end: {x} is neither moved-out nor plain"
+                    Rule::CheckEnd,
+                    "{x} is neither moved-out nor plain"
                 );
                 need!(
                     s.held().all(|e| e.0.root != Root::Loc(x.clone())),
-                    "core.check.end: a hold is in force on {x}"
+                    Rule::CheckEnd,
+                    "a hold is in force on {x}"
                 );
-                self.check_stmt(sig, j, s.remove_local(x), rest)
+                Ok(Some((s.remove_local(x), rest)))
             }
             Stmt::Hold {
                 x,
@@ -2472,20 +2679,27 @@ impl<'k, 'p> Checker<'k, 'p> {
             } => {
                 let (rp, t, c) = self.place(&s, p)?;
                 let Content::Whole(v) = c else {
-                    fail!("core.check.hold: the place is not whole")
+                    fail!(Rule::CheckHold, "the place is not whole")
                 };
                 need!(
+                    !*exclusive || !matches!(rp.root, Root::Stat(_)),
+                    Rule::CheckStatic,
+                    "a static is not held by &mut"
+                );
+                need!(
                     !*exclusive || Self::exclusive(&s, &rp),
-                    "core.check.hold: a &mut hold of a place that is not exclusive"
+                    Rule::CheckHold,
+                    "a &mut hold of a place that is not exclusive"
                 );
                 let held: Vec<(RPlace, Mode)> = s.held().cloned().collect();
                 let left =
                     self.apart_from(&s.logic, &(rp.clone(), mode_of(*exclusive)), &held, apart)?;
                 need!(
                     left.is_empty(),
-                    "core.check.apart: a proof is given for no pair"
+                    Rule::CheckApart,
+                    "a proof is given for no pair"
                 );
-                need!(!s.has_name(x), "core.check.hold: the name {x} is not fresh");
+                need!(!s.has_name(x), Rule::CheckHold, "the name {x} is not fresh");
                 let mut s1 = s;
                 s1.locals.push((
                     x.clone(),
@@ -2497,7 +2711,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                 ));
                 s1.holds
                     .push(Hold::new(x.clone(), vec![(rp, mode_of(*exclusive))]));
-                self.check_stmt(sig, j, s1, rest)
+                Ok(Some((s1, rest)))
             }
             Stmt::HoldCall {
                 x,
@@ -2511,18 +2725,21 @@ impl<'k, 'p> Checker<'k, 'p> {
                 let (fs, inst, s2, ws, used, pu) = self.passes(&s, f, args, largs, apart)?;
                 need!(
                     !fs.scope_enter && !fs.scope_exit,
-                    "core.check.enter: a scope function is not called as an accessor"
+                    Rule::CheckEnter,
+                    "a scope function is not called as an accessor"
                 );
                 let FnResult::Places { components: cs } = &fs.ret else {
-                    fail!("core.check.accessor: the function does not yield places")
+                    fail!(Rule::CheckAccessor, "the function does not yield places")
                 };
                 need!(
                     !cs.is_empty(),
-                    "core.check.accessor: the accessor yields no place"
+                    Rule::CheckAccessor,
+                    "the accessor yields no place"
                 );
                 need!(
                     !s2.has_name(x),
-                    "core.check.accessor: the name {x} is not fresh"
+                    Rule::CheckAccessor,
+                    "the name {x} is not fresh"
                 );
                 let es = self.fresh_names(
                     &s2.clone().add_logic([(x.clone(), k.snap(&Ty::Never))]),
@@ -2546,7 +2763,8 @@ impl<'k, 'p> Checker<'k, 'p> {
                     self.gives(s2b, inst.bind(&fs.result, result), binds, &plain)?;
                 need!(
                     !binds.contains(x),
-                    "core.check.accessor: the name {x} is bound twice"
+                    Rule::CheckAccessor,
+                    "the name {x} is bound twice"
                 );
                 s3.locals
                     .push((x.clone(), self.yielded_local(&inst, cs, &es)));
@@ -2561,11 +2779,11 @@ impl<'k, 'p> Checker<'k, 'p> {
                     },
                     ..Hold::new(x.clone(), vec![])
                 });
-                self.check_stmt(sig, j, s3, rest)
+                Ok(Some((s3, rest)))
             }
             Stmt::Release { x, binds, rest } => {
                 let s1 = self.releases(s, x, binds)?;
-                self.check_stmt(sig, j, s1, rest)
+                Ok(Some((s1, rest)))
             }
             Stmt::Enter {
                 v,
@@ -2576,44 +2794,49 @@ impl<'k, 'p> Checker<'k, 'p> {
                 rest,
             } => {
                 let Some(fs) = k.sig(&f.callee) else {
-                    fail!("core.check.enter: no such function")
+                    fail!(Rule::CheckEnter, "no such function")
                 };
                 need!(
                     fs.scope_enter,
-                    "core.check.enter: the function does not implement Scope::enter"
+                    Rule::CheckEnter,
+                    "the function does not implement Scope::enter"
                 );
                 let inst0 = self.instantiate(&s.logic, &fs.type_params, &fs.generic, f)?;
                 let Some(h) = s.holds.iter().find(|h| h.name == *x) else {
-                    fail!("core.check.enter: {x} is not bound by a hold")
+                    fail!(Rule::CheckEnter, "{x} is not bound by a hold")
                 };
-                need!(!h.entered, "core.check.enter: the hold was entered before");
+                need!(!h.entered, Rule::CheckEnter, "the hold was entered before");
                 let Some(l) = s.lookup(x) else {
-                    fail!("core.ctx: no local {x}")
+                    fail!(Rule::Ctx, "no local {x}")
                 };
                 need!(
                     l.access == Access::Lent(false),
-                    "core.check.enter: the hold is not of mode &"
+                    Rule::CheckEnter,
+                    "the hold is not of mode &"
                 );
                 let Content::Whole(t) = &l.content else {
-                    fail!("core.check.enter: the held place is not whole")
+                    fail!(Rule::CheckEnter, "the held place is not whole")
                 };
                 let [(this, (Mode::Shr, p))] = fs.params.as_slice() else {
-                    fail!("core.check.enter: enter takes &self alone")
+                    fail!(Rule::CheckEnter, "enter takes &self alone")
                 };
                 need!(
                     k.conv_ty(&l.ty, &k.subst_ty(&inst0, p)),
-                    "core.check.enter: the held place has another type"
+                    Rule::CheckEnter,
+                    "the held place has another type"
                 );
                 need!(
                     fs.needs.is_empty(),
-                    "core.check.enter: enter has a needs block"
+                    Rule::CheckEnter,
+                    "enter has a needs block"
                 );
                 let FnResult::Owned { ty: r } = &fs.ret else {
-                    fail!("core.check.enter: enter yields places")
+                    fail!(Rule::CheckEnter, "enter yields places")
                 };
                 need!(
                     !s.has_name(v),
-                    "core.check.enter: the name {v} is not fresh"
+                    Rule::CheckEnter,
+                    "the name {v} is not fresh"
                 );
                 let r = k.subst_ty(&inst0, r);
                 let inst = inst0.bind(this, t.clone()).bind(&fs.result, var(v));
@@ -2630,7 +2853,8 @@ impl<'k, 'p> Checker<'k, 'p> {
                 let (mut s1, _) = self.gives(s0, inst, &[key.clone(), pin.clone()], &fs.gives)?;
                 need!(
                     lookup(&s1.perms, pin.as_str()).is_some(),
-                    "core.check.enter: enter does not give a permission"
+                    Rule::CheckEnter,
+                    "enter does not give a permission"
                 );
                 let exit = k.exit_of(f);
                 for h in &mut s1.holds {
@@ -2640,7 +2864,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                         h.exit_fn = exit.clone();
                     }
                 }
-                self.check_stmt(sig, j, s1, rest)
+                Ok(Some((s1, rest)))
             }
         }
     }
@@ -2738,19 +2962,19 @@ pub fn check_fn(k: &Kernel<'_>, sig: &FnSig, body: &Stmt) -> Chk<()> {
             .collect(),
         known: vec![],
     };
-    Checker::new(k).check_stmt(sig, Joins::Nil, state, body)
+    Checker::new(k)
+        .check_stmt(sig, Joins::Nil, state, body)
+        .map_err(CoreError::here)
 }
 
 /// The message for a callee with no signature (`Exec.noSig`).
-pub fn no_sig(f: &super::Callee) -> String {
+pub fn no_sig(f: &super::Callee) -> CoreError {
     match f {
-        super::Callee::Fn { .. } => "core.check.call: no such function".into(),
-        super::Callee::Member { r#trait, m, .. } => {
-            format!(
-                "core.check.trait: {trait}::{m} has no implementation for this receiver",
-                r#trait = r#trait
-            )
-        }
+        super::Callee::Fn { .. } => CoreError::new(Rule::CheckCall, "no such function"),
+        super::Callee::Member { r#trait, m, .. } => CoreError::new(
+            Rule::CheckTrait,
+            format!("{trait}::{m} has no implementation for this receiver"),
+        ),
     }
 }
 
@@ -2761,7 +2985,7 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
     let p = k.program;
     for i in &p.impls {
         let Some(t) = p.traits.iter().find(|t| t.name == i.r#trait) else {
-            fail!("core.check.trait: no trait {}", i.r#trait)
+            fail!(Rule::CheckTrait, "no trait {}", i.r#trait)
         };
         let same = p
             .impls
@@ -2770,20 +2994,23 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
             .count();
         if same != 1 {
             fail!(
-                "core.check.trait: two implementations of {} for one type",
+                Rule::CheckTrait,
+                "two implementations of {} for one type",
                 i.r#trait
             )
         }
         if i.args.len() != t.params.len() {
             fail!(
-                "core.check.trait: the implementation of {} gives the wrong number of arguments",
+                Rule::CheckTrait,
+                "the implementation of {} gives the wrong number of arguments",
                 i.r#trait
             )
         }
         for n in &t.assocs {
             if lookup(&i.assoc_tys, n.as_str()).is_none() {
                 fail!(
-                    "core.check.trait: the implementation of {} gives no type {n}",
+                    Rule::CheckTrait,
+                    "the implementation of {} gives no type {n}",
                     i.r#trait
                 )
             }
@@ -2791,12 +3018,13 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
         for (m, msig) in &t.members {
             let Some(f) = lookup(&i.members, m.as_str()) else {
                 fail!(
-                    "core.check.trait: the implementation of {} names no function for {m}",
+                    Rule::CheckTrait,
+                    "the implementation of {} names no function for {m}",
                     i.r#trait
                 )
             };
             let Some(fs) = k.sig(&super::Callee::Fn { g: f.clone() }) else {
-                fail!("core.check.trait: no function {f}")
+                fail!(Rule::CheckTrait, "no function {f}")
             };
             let mut types = vec![("Self".to_string(), i.ty.clone())];
             types.extend(t.params.iter().cloned().zip(i.args.iter().cloned()));
@@ -2830,12 +3058,17 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
                 && generic(&fs) == generic(&exp))
             {
                 fail!(
-                    "core.check.trait: {f} does not have the signature of {}::{m}",
+                    Rule::CheckTrait,
+                    "{f} does not have the signature of {}::{m}",
                     i.r#trait
                 )
             }
             if fs.erased != msig.erased {
-                fail!("fn.erase: {f} is erased exactly when {}::{m} is", i.r#trait)
+                fail!(
+                    Rule::FnErase,
+                    "{f} is erased exactly when {}::{m} is",
+                    i.r#trait
+                )
             }
         }
     }
@@ -2845,12 +3078,106 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
 /// Every erased function has a body unless it is trusted, the erased
 /// functions call each other with no cycle, and every body checks
 /// (`Kernel.Program.check`).
+/// The width and signedness of an integer type.
+fn int_of(t: &Ty) -> Option<(u32, bool)> {
+    match t {
+        Ty::Int { width, signed } => Some((*width, *signed)),
+        _ => None,
+    }
+}
+
+/// `a` and `b` are one scalar type that has an order (`Exec.sameScalar`).
+fn same_scalar(a: &Ty, b: &Ty) -> bool {
+    match (a, b) {
+        (Ty::Int { .. }, Ty::Int { .. }) => int_of(a) == int_of(b),
+        (Ty::Bool, Ty::Bool) | (Ty::Char, Ty::Char) => true,
+        _ => false,
+    }
+}
+
+/// The signature has the shape of the primitive operation
+/// (`Exec.intrinsicOk`, `core.check.prim`).
+pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
+    use super::{ArithOp as A, Intrinsic as I, OpMode};
+    let proofs = |m: OpMode| usize::from(m == OpMode::Proved);
+    let ins: Vec<&Ty> = sig.params.iter().map(|q| &q.1.1).collect();
+    if !sig.params.iter().all(|q| q.1.0 == Mode::Val)
+        || !sig.needs.is_empty()
+        || !sig.type_params.is_empty()
+        || sig.erased
+    {
+        return false;
+    }
+    let FnResult::Owned { ty: r } = &sig.ret else {
+        return false;
+    };
+    let logicals = sig.generic.len();
+    match (i, ins.as_slice()) {
+        (I::Arith { op, mode }, [a, b]) => {
+            int_of(a).is_some()
+                && same_scalar(r, a)
+                && logicals == proofs(mode)
+                && if matches!(op, A::Shl | A::Shr) {
+                    int_of(b).is_some()
+                } else {
+                    same_scalar(a, b)
+                }
+                && (mode == OpMode::Checked
+                    || matches!(
+                        op,
+                        A::Add | A::Sub | A::Mul | A::Shl | A::Shr | A::Div | A::Rem
+                    ))
+        }
+        (I::Cmp { .. }, [a, b]) => *r == Ty::Bool && same_scalar(a, b) && logicals == 0,
+        (I::Not, [a]) => {
+            same_scalar(r, a) && (int_of(a).is_some() || **a == Ty::Bool) && logicals == 0
+        }
+        (I::Neg { mode }, [a]) => {
+            same_scalar(r, a) && int_of(a).map(|x| x.1) == Some(true) && logicals == proofs(mode)
+        }
+        (I::Convert { mode }, [a]) => {
+            int_of(a).is_some() && int_of(r).is_some() && logicals == proofs(mode)
+        }
+        _ => false,
+    }
+}
+
 pub fn check_program(p: &Program) -> Chk<()> {
     let mut k = Kernel::new(p);
+    for (name, sig) in &p.fns {
+        if let Some(i) = sig.intrinsic {
+            if !intrinsic_ok(i, sig) {
+                return Err(CoreError::new(
+                    Rule::CheckPrim,
+                    "the signature is not the primitive operation's",
+                )
+                .in_decl(name));
+            }
+            if lookup(&p.bodies, name.as_str()).is_some() {
+                return Err(
+                    CoreError::new(Rule::CheckPrim, "a primitive operation has a body")
+                        .in_decl(name),
+                );
+            }
+        }
+    }
+    for d in &p.statics {
+        let t = const_ty(&d.init)?;
+        if k.norm_ty(&t) != k.norm_ty(&d.ty) {
+            return Err(
+                CoreError::new(Rule::CheckStatic, "the initializer has another type")
+                    .in_decl(&d.name),
+            );
+        }
+    }
     let mut erased_bodies = vec![];
     for (name, (_, body)) in &p.erased_fns {
         let Some(body) = body else {
-            fail!("{name}: core.syntax.functions: no body, and not a trusted declaration")
+            return Err(CoreError::new(
+                Rule::SyntaxFunctions,
+                "no body, and not a trusted declaration",
+            )
+            .in_decl(name));
         };
         erased_bodies.push((name.as_str(), body));
     }
@@ -2859,15 +3186,17 @@ pub fn check_program(p: &Program) -> Chk<()> {
     for (name, (sig, body)) in &p.erased_fns {
         if let Some(body) = body {
             k.scope = sig.type_params.clone();
-            check_fn(&k, sig, body).map_err(|e| format!("{name}: {e}"))?;
+            check_fn(&k, sig, body).map_err(|e| e.in_decl(name))?;
         }
     }
     for (name, body) in &p.bodies {
         let Some(sig) = lookup(&p.fns, name.as_str()) else {
-            fail!("{name}: a body with no signature")
+            return Err(
+                CoreError::new(Rule::SyntaxFunctions, "a body with no signature").in_decl(name),
+            );
         };
         k.scope = sig.type_params.clone();
-        check_fn(&k, sig, body).map_err(|e| format!("{name}: {e}"))?;
+        check_fn(&k, sig, body).map_err(|e| e.in_decl(name))?;
     }
     Ok(())
 }
