@@ -377,7 +377,9 @@ partial def value (P : IProgram) (fr : Frame) (dest : IType) : IValue → M Imag
     let ly ← lay P (.enum n)
     let some offs := ly.variants[v]? | stuck "no such variant"
     let parts ← os.mapM fun o => return (← operand P fr o).1
-    pure (assemble ly.size ((scalar (.tag v) 4, 0) :: parts.zip offs))
+    -- The tag is a `u32` at offset 0 (`CoreSpec.Layout`): a shared generic
+    -- body reads and writes it as one.
+    pure (assemble ly.size ((scalar (.int v) 4, 0) :: parts.zip offs))
   | .address p => do let (l, _) ← placeOf P fr p; pure (scalar (.ptr l.block l.off) 8)
   | .array os => do
     let parts ← os.mapM fun o => return (← operand P fr o).1
@@ -408,6 +410,8 @@ partial def value (P : IProgram) (fr : Frame) (dest : IType) : IValue → M Imag
     let l ← asLoc (← cell P fr base)
     let n ← asNat (← cell P fr bytes)
     pure (scalar (.ptr l.block (l.off + n)) 8)
+  -- Memory is untyped bytes: a cast keeps the address.
+  | .pointerCast o _ => do pure (← operand P fr o).1
 
 partial def exec (P : IProgram) (fr : Frame) : IStmt → M Flow
   | .block ss => do
@@ -427,7 +431,8 @@ partial def exec (P : IProgram) (fr : Frame) : IStmt → M Flow
     | _ => stuck "a branch on a value that is not a boolean"
   | .case o arms => do
     let (img, t) ← operand P fr o
-    let .tag v ← scalarOf (img.extract 0 4) | stuck "a case on a value with no tag"
+    let .int tag ← scalarOf (img.extract 0 4) | stuck "a case on a value with no tag"
+    let v := tag.toNat
     let some (_, binds, body) := arms.find? (·.1 == v) | stuck "no arm for the variant"
     let some offs := (← lay P t).variants[v]? | stuck "no such variant"
     for (x, off) in binds.zip offs do
@@ -436,7 +441,8 @@ partial def exec (P : IProgram) (fr : Frame) : IStmt → M Flow
     exec P fr body
   | .casePlace p arms => do
     let (l, _) ← placeOf P fr p
-    let .tag v ← readScalar P l .u32 | stuck "a case on a value with no tag"
+    let .int tag ← readScalar P l .u32 | stuck "a case on a value with no tag"
+    let v := tag.toNat
     let some (_, body) := arms.find? (·.1 == v) | stuck "no arm for the variant"
     exec P fr body
   | .loop l body => do
@@ -480,13 +486,16 @@ def allocStatics (P : IProgram) : M Unit :=
       let some ct := constType o | stuck "a static initialized by a read"
       let ly ← lay P ct
       off := (off + ly.align - 1) / ly.align * ly.align
-      let img := match o with
-        | .integer w _ v => scalar (.int v) (w / 8)
-        | .u32 n => scalar (.int n) 4
-        | .bool b => scalar (.bool b) 1
-        | .char c => scalar (.char c) 4
-        | .function g => scalar (.fn g []) 8
-        | _ => #[]
+      let img ← match o with
+        | .integer w _ v => pure (scalar (.int v) (w / 8))
+        | .u32 n => pure (scalar (.int n) 4)
+        | .bool b => pure (scalar (.bool b) 1)
+        | .char c => pure (scalar (.char c) 4)
+        | .function g => pure (scalar (.fn g []) 8)
+        -- A witness in a member table.
+        | .sizeOf t => do pure (scalar (.int (← size P t)) 8)
+        | .alignOf t => do pure (scalar (.int (← lay P t).align) 8)
+        | _ => pure #[]
       writeImage (offsetBy l off) img
       off := off + ly.size
     modify fun h => { h with statics := h.statics ++ [(name, l)] }
