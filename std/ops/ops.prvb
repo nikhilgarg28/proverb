@@ -364,3 +364,6 @@ pub trait IndexMut<I>: Index<I> {
               bound: @(A::bound(Self::in_bounds(self, i))))
         gives(@(Self::in_bounds(self, i)));
 }
+
+// `Range<T>` and its `Iterator` for each integer type (`ops.range`) are in
+// range.prvb, which `cargo xtask std` makes from range.template.
