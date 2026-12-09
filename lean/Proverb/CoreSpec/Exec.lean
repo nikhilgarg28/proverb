@@ -291,7 +291,7 @@ def sameScalar : CTy Tm LT → CTy Tm LT → Bool
 /-- The signature has the shape of the primitive operation
 (`core.check.prim`): runtime parameters by value, one proof parameter
 exactly when the operation is proved, no permissions, no type parameters,
-and the operation's types. A shift's amount may be any integer type. An
+and the operation's types. A shift's amount may be any unsigned integer type (RFC 0033). An
 overflowing operation returns its wrapped result and a `bool`. Each
 operation takes the modes it has: `+`, `-`, `*`, `<<`, negation and
 conversion all three; division and remainder only `proved`, since a zero
@@ -316,7 +316,7 @@ def intrinsicOk (i : Intrinsic) (sig : FnSig Tm LT) : Bool :=
   match i, ins.map (·.2), sig.ret with
   | .arith op m, [a, b], .owned r =>
     a.intOf?.isSome && result m a r && sig.generic.length == proofs m &&
-      (if op == .shl || op == .shr then b.intOf?.isSome else sameScalar a b) &&
+      (if op == .shl || op == .shr then (b.intOf?.map (·.2)) == some false else sameScalar a b) &&
       (match op with
        | .add | .sub | .mul | .shl => true
        | .div | .rem => m == .proved
