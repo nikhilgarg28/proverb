@@ -1,7 +1,8 @@
 # Logical `matches!` and named arms of any shape
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner’s acceptance of RFC 0039 on 2026-12-09, recorded on PR #147
 - **Blocks:** RFC 0039; `matches!` in the parser, type checking and elaboration; named arms with `_`, `..`, ranges or alternatives
 - **Rules:** `logic.matches`, `ops.match.named`, `builtin.syntax`, `syntax.expr.builtin`
 
@@ -22,6 +23,7 @@ proposes it.
 | M4 | Fully named arms: `===` or `==`? | (a) `===`, sameness, which a case gives; (b) `==`, as RFC 0029 wrote, which on a struct or enum is the user's `PartialEquiv` | (a) |
 | M5 | A `matches!` pattern that cannot fail | (a) an error, as in `if let`; (b) allowed, meaning its guard | (a) |
 | M6 | How is a proof of `matches!` used? | (a) through its meaning: it evaluates under a known constructor, excluded arms close with `unreachable(_)`, the selected arm knows the guard; `logic.match.refine` adds refined facts for run-time places; (b) a lemma library per type; (c) (a) without the refine revision, so only logical scrutinees | (a) |
+| M7 | How does a known `m === Some(x)` give `matches!(m, Some(_))`? | (a) a hole takes the goal at `v` for a known `x === v` with `v` closed or constructor-headed (revising `logic.hole`), and explicit `rewrite` works too; (b) only explicit `rewrite m => Some(x) using h;` | (a) |
 
 ## Log
 
@@ -57,3 +59,15 @@ one form (`ops.matches`; M3 recommendation changed to (b), built
 together) and `logic.matches.use` with the `logic.match.refine`
 revision (M6). Six examples added; `runtime-use.reject` became
 `runtime-bool.accept`.
+
+The owner asked how to go from `m === Some(x)` to `matches!(m, Some(_))`.
+Added M7 and `logic.hole`'s revision, with three examples.
+
+### 2026-12-09, acceptance
+
+The owner accepted the proposed rules: M1 (a), M2 (a), M3 (b), M4 (a),
+M5 (a), M6 (a), M7 (a). He called `matches!` an operator of the same
+class as `+` (a `bool` at run time, a proposition in logic), and asked
+that its proofs compose with `match`, `if let` and the like to give more
+primitive facts. At his request chapter 39 gained a table of what every
+pattern and matching form puts in scope.
