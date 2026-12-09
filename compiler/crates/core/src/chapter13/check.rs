@@ -80,39 +80,22 @@ fn is_move(o: &Operand) -> bool {
     matches!(o, Operand::Move { .. })
 }
 
-/// `2^w`, or `None` past the range of `i128`.
-fn pow2(w: u32) -> Option<i128> {
-    1i128.checked_shl(w).filter(|m| *m > 0)
-}
-
 /// `ConstOk`: the type of a constant.
 fn const_ty(c: &Const) -> Chk<Ty> {
     match c {
         Const::Int {
             value,
             width,
-            signed: false,
+            signed,
         } => {
             need!(
-                *value >= 0 && pow2(*width).is_none_or(|m| *value < m),
+                value.fits(*width, *signed),
                 Rule::CheckLiteral,
                 "the integer is out of range"
             );
             Ok(Ty::Int {
                 width: *width,
-                signed: false,
-            })
-        }
-        Const::Int {
-            value,
-            width,
-            signed: true,
-        } => {
-            let ok = *width > 0 && pow2(*width - 1).is_none_or(|m| -m <= *value && *value < m);
-            need!(ok, Rule::CheckLiteral, "the integer is out of range");
-            Ok(Ty::Int {
-                width: *width,
-                signed: true,
+                signed: *signed,
             })
         }
         Const::Bool { .. } => Ok(Ty::Bool),
@@ -442,7 +425,19 @@ impl<'k, 'p> Checker<'k, 'p> {
     }
 
     /// `Writes`.
+    /// `Writes`: a write through a payload a `case` fixed first sets the
+    /// place to the arm's value of it.
     fn writes(&self, s: State, p: &RPlace, c: Content) -> Chk<State> {
+        match s.payload_under(p) {
+            None => self.writes_here(s, p, c),
+            Some((q, value)) => {
+                let s0 = self.writes_here(s, &q, Content::Whole(value))?;
+                self.writes_here(s0, p, c)
+            }
+        }
+    }
+
+    fn writes_here(&self, s: State, p: &RPlace, c: Content) -> Chk<State> {
         match &p.root {
             Root::Stat(x) => fail!(Rule::CheckStatic, "the static {x} is not written"),
             Root::Loc(x) => {
@@ -664,7 +659,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                     fail!(Rule::CheckCase, "no variant {v}")
                 };
                 let j = RProj::Payload(v.clone());
-                let part = k.part(&w, &j);
+                let part = k.part(s.payload_value(&rp, v).unwrap_or(&w), &j);
                 Ok((rp.push(j), Ty::Tuple { elems: us }, Content::Whole(part)))
             }
         }
@@ -1197,6 +1192,12 @@ impl<'k, 'p> Checker<'k, 'p> {
             return Err(no_sig(&f.callee));
         };
         let inst0 = self.instantiate(&s.logic, &fs.type_params, &fs.generic, f)?;
+        need!(
+            fs.intrinsic != Some(super::Intrinsic::Drop)
+                || f.types.iter().all(|t| self.k.droppable(t)),
+            Rule::CtxDrop,
+            "no drop exists for the type"
+        );
         let (s1, inst1, mut ws, mut used) = self.args(s.clone(), args, &fs.params, inst0)?;
         let (s2, inst2, lws, lused, pu) = self.largs(fs.erased, s1, largs, &fs.needs, inst1)?;
         used.extend(lused);
@@ -1512,6 +1513,15 @@ impl<'k, 'p> Checker<'k, 'p> {
             perms,
             known: base
                 .known
+                .iter()
+                .filter(|e| match &e.0.root {
+                    Root::Loc(x) => !is_listed(x),
+                    Root::Stat(_) => true,
+                })
+                .cloned()
+                .collect(),
+            payloads: base
+                .payloads
                 .iter()
                 .filter(|e| match &e.0.root {
                     Root::Loc(x) => !is_listed(x),
@@ -2305,7 +2315,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                                     )
                                 })
                                 .collect(),
-                            true,
+                            k.linear(&t),
                         )
                     }
                     Content::Moved => Content::Opened(
@@ -2412,30 +2422,33 @@ impl<'k, 'p> Checker<'k, 'p> {
                         fail!(Rule::CheckCase, "no such variant")
                     };
                     let payload: Vec<&Ty> = us.iter().filter(|u| !u.is_logical()).collect();
-                    let fresh = binds
+                    let listed: &[String] = binds.as_deref().unwrap_or(&[]);
+                    let fresh = listed
                         .iter()
                         .enumerate()
-                        .all(|(i, x)| !binds[i + 1..].contains(x))
-                        && !binds.contains(h)
-                        && binds.iter().all(|x| !s1.has_name(x));
+                        .all(|(i, x)| !listed[i + 1..].contains(x))
+                        && !listed.contains(h)
+                        && listed.iter().all(|x| !s1.has_name(x));
                     need!(
-                        binds.is_empty() || (binds.len() == payload.len() && fresh),
+                        binds.is_none() || (listed.len() == payload.len() && fresh),
                         Rule::CheckCase,
                         "the names an arm binds are not fresh, or differ in number from the payload"
                     );
                     let ys = payload_names(h, us.len());
                     need!(
-                        ys.iter().all(|y| !s.has_name(y) && !binds.contains(y)),
+                        ys.iter().all(|y| !s.has_name(y) && !listed.contains(y)),
                         Rule::CheckCase,
                         "the payload names of {h} are not fresh"
                     );
                     let facts = arm_facts(k, &t, &v, h, variant, us);
-                    let arm = if binds.is_empty() {
+                    // An arm with a binder list, even an empty one, moves the
+                    // operand and takes the payload's permissions (RFC 0034).
+                    let arm = if binds.is_none() {
                         s.clone().add_logic(facts)
                     } else {
                         let mut a = s1.clone();
                         let runtime = ys.iter().zip(us.iter()).filter(|e| !e.1.is_logical());
-                        for (x, (y, u)) in binds.iter().zip(runtime) {
+                        for (x, (y, u)) in listed.iter().zip(runtime) {
                             a.locals.push((
                                 x.clone(),
                                 Local {
@@ -2445,7 +2458,23 @@ impl<'k, 'p> Checker<'k, 'p> {
                                 },
                             ));
                         }
-                        a.add_logic(facts)
+                        let mut a = a.add_logic(facts);
+                        for (y, u) in ys.iter().zip(us.iter()) {
+                            if let Ty::Logical {
+                                ty: lt @ LogicalTy::Perm { .. },
+                            } = u
+                            {
+                                a.perms.push((
+                                    y.clone(),
+                                    PermVar {
+                                        ty: lt.clone(),
+                                        snap: var(y),
+                                        lent: None,
+                                    },
+                                ));
+                            }
+                        }
+                        a
                     };
                     self.check_stmt(sig, j, arm, body)
                         .map_err(|e| e.here().child(i as u32))?;
@@ -2489,9 +2518,9 @@ impl<'k, 'p> Checker<'k, 'p> {
                     );
                     let facts = arm_facts(k, &t, &v, h, variant, us);
                     let value = k.variant(&t, variant, ys.iter().map(|y| var(y)).collect());
-                    let mut arm =
-                        self.writes(s.clone().add_logic(facts), &rp, Content::Whole(value))?;
+                    let mut arm = s.clone().add_logic(facts);
                     arm.known.insert(0, (rp.clone(), variant.clone()));
+                    arm.payloads.insert(0, (rp.clone(), variant.clone(), value));
                     self.check_stmt(sig, j, arm, body)
                         .map_err(|e| e.here().child(i as u32))?;
                 }
@@ -2716,6 +2745,26 @@ impl<'k, 'p> Checker<'k, 'p> {
                     "a hold is in force on {x}"
                 );
                 Ok(Some((s.remove_local(x), rest)))
+            }
+            Stmt::Clear { p, rest } => {
+                let (rp, t, c) = self.place(&s, p)?;
+                need!(
+                    rp.clearable(),
+                    Rule::CheckClear,
+                    "the place is not a local or a field of one"
+                );
+                need!(
+                    self.discardable(&t, &c),
+                    Rule::CheckClear,
+                    "the place is neither moved-out nor plain"
+                );
+                need!(
+                    self.can_write(&s, &rp),
+                    Rule::CheckHold,
+                    "the place is held, or is not exclusive"
+                );
+                let s1 = self.writes(s, &rp, Content::Moved)?;
+                Ok(Some((s1, rest)))
             }
             Stmt::Hold {
                 x,
@@ -3008,6 +3057,7 @@ pub fn check_fn(k: &Kernel<'_>, sig: &FnSig, body: &Stmt) -> Chk<()> {
             })
             .collect(),
         known: vec![],
+        payloads: vec![],
     };
     Checker::new(k)
         .check_stmt(sig, Joins::Nil, state, body)
@@ -3165,16 +3215,27 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
     use super::{ArithOp as A, Intrinsic as I, OpMode};
     let proofs = |m: OpMode| usize::from(m == OpMode::Proved);
     let ins: Vec<&Ty> = sig.params.iter().map(|q| &q.1.1).collect();
-    if !sig.params.iter().all(|q| q.1.0 == Mode::Val)
-        || !sig.needs.is_empty()
-        || !sig.type_params.is_empty()
-        || sig.erased
-    {
+    if !sig.params.iter().all(|q| q.1.0 == Mode::Val) || !sig.needs.is_empty() || sig.erased {
         return false;
     }
     let FnResult::Owned { ty: r } = &sig.ret else {
         return false;
     };
+    if i == I::Drop {
+        return match (sig.type_params.as_slice(), ins.as_slice()) {
+            ([t], [Ty::Param { name }]) => {
+                *name == t.name
+                    && t.bounds.is_empty()
+                    && sig.generic.is_empty()
+                    && sig.gives.is_empty()
+                    && *r == Ty::Tuple { elems: vec![] }
+            }
+            _ => false,
+        };
+    }
+    if !sig.type_params.is_empty() {
+        return false;
+    }
     let logicals = sig.generic.len();
     match (i, ins.as_slice()) {
         (I::Arith { op, mode }, [a, b]) => {
@@ -3206,8 +3267,46 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
     }
 }
 
+/// A Copy type has no cleanup: no `Drop`, not `!Discard`
+/// (`types.class.copy`); a type parameter bounded `Copy` is not `?Discard`.
+fn copy_decls_ok(p: &Program) -> Chk<()> {
+    let cleanup = |name: &str| {
+        Err(CoreError::new(Rule::CheckCopy, "a type declared Copy has cleanup").in_decl(name))
+    };
+    for d in &p.structs {
+        if d.copy && (!d.plain || d.linear) {
+            return cleanup(&d.name);
+        }
+    }
+    for d in &p.enums {
+        if d.copy && !d.plain {
+            return cleanup(&d.name);
+        }
+    }
+    // A permission record's functions have no type parameters.
+    let params = p
+        .structs
+        .iter()
+        .map(|d| (&d.name, &d.type_params))
+        .chain(p.enums.iter().map(|d| (&d.name, &d.type_params)))
+        .chain(p.fns.iter().map(|(n, s)| (n, &s.type_params)))
+        .chain(p.trusted.iter().map(|(n, s)| (n, &s.type_params)))
+        .chain(p.erased_fns.iter().map(|(n, (s, _))| (n, &s.type_params)));
+    for (name, ps) in params {
+        if ps.iter().any(|q| q.copy && q.maybe_linear) {
+            return Err(CoreError::new(
+                Rule::CheckCopy,
+                "a type parameter is both Copy and ?Discard",
+            )
+            .in_decl(name));
+        }
+    }
+    Ok(())
+}
+
 pub fn check_program(p: &Program) -> Chk<()> {
     let mut k = Kernel::new(p);
+    copy_decls_ok(p)?;
     for (name, sig) in &p.fns {
         if let Some(i) = sig.intrinsic {
             if !intrinsic_ok(i, sig) {

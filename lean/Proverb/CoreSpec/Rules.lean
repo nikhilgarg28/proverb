@@ -190,6 +190,7 @@ inductive Passes : State Tm LT → Target Tm LT → List (Arg Tm LT) → List (L
   | intro {S S1 S2 f args largs us fs σ0 σ1 σ2 ws lws used lused pu} :
       D.sig f.callee = some fs →
       Instantiates K D S.logic fs.typeParams fs.generic f σ0 →
+      (fs.intrinsic = some .drop → ∀ T ∈ f.types, D.droppable T) →
       ArgsOk K D S args fs.params σ0 S1 σ1 ws used →
       LArgsOk K D fs.erased S1 σ1 largs fs.needs S2 σ2 lws lused pu →
       ApartAll K S.logic (used ++ lused) us → PermsApart pu →
@@ -275,6 +276,10 @@ def Enters (base : State Tm LT) (listed : List (String × String)) (params : Lis
           (params.filter fun q => K.isPerm q.2).map
             (fun q => (q.1, { ty := q.2, snap := K.var q.1 }))
         known := base.known.filter fun e =>
+          match e.1.root with
+          | .loc x => x ∉ listed.map Prod.fst
+          | .stat _ => true
+        payloads := base.payloads.filter fun e =>
           match e.1.root with
           | .loc x => x ∉ listed.map Prod.fst
           | .stat _ => true }
@@ -481,6 +486,7 @@ inductive ErasedBody : Stmt Tm LT → Prop
   | jump {j as} : (∀ a ∈ as, a.noStatic = true) → ErasedBody (.jump j as)
   | ret {o gs} : o.noStatic = true → (∀ a ∈ gs, a.noStatic = true) → ErasedBody (.ret o gs)
   | endE {x s} : ErasedBody s → ErasedBody (.endE x s)
+  | clear {p s} : p.noStatic = true → ErasedBody s → ErasedBody (.clear p s)
   | hold {x e p us s} : p.noStatic = true → ErasedBody s → ErasedBody (.hold x e p us s)
   | release {x zs s} : ErasedBody s → ErasedBody (.release x zs s)
 
@@ -497,7 +503,8 @@ def ErasedSig (fs : FnSig Tm LT) : Prop :=
 /-- The functions a body calls by name. -/
 partial def Stmt.callees : Stmt Tm LT → List (Callee Tm LT)
   | .var _ _ s | .letE _ _ _ s | .take _ _ s | .put _ _ s | .unpack _ s | .destruct _ s
-  | .pack _ _ s | .select _ _ _ s | .endE _ s | .hold _ _ _ _ s | .release _ _ s => s.callees
+  | .pack _ _ s | .select _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s | .release _ _ s =>
+    s.callees
   | .assign _ (.call f ..) s => f.callee :: s.callees
   | .assign _ _ s => s.callees
   | .holdCall _ f _ _ _ _ s => f.callee :: s.callees
@@ -596,18 +603,29 @@ def armFacts (T : CTy Tm LT) (t : Tm) (h v : String) (Us : List (CTy Tm LT)) :
   let ys := payloadNames h Us.length
   (ys.zip Us).map (fun e => (e.1, K.snap e.2)) ++ [(h, K.variantEq T t v (ys.map K.var))]
 
+/-- The permission fields of a payload, each a permission variable named by
+its payload name, whose snapshot is that name's logical value (RFC 0034). -/
+def armPerms (h : String) (Us : List (CTy Tm LT)) : List (String × PermVar Tm LT) :=
+  ((payloadNames h Us.length).zip Us).filterMap fun e =>
+    match e.2 with
+    | .logical A => if K.isPerm A then some (e.1, { ty := A, snap := K.var e.1 }) else none
+    | _ => none
+
 /-- The state an arm of a `case` by value starts in (`core.check.case`). The
-operand is moved only in an arm that binds a payload field; the runtime
-fields are new locals whose contents are the payload's names. -/
+operand is moved only in an arm written with a binder list, even an empty
+one (RFC 0034); the runtime fields are new locals whose contents are the
+payload's names, and the permission fields enter `L`. -/
 def armState (S S1 : State Tm LT) (T : CTy Tm LT) (t : Tm) (h v : String)
-    (binds : List String) (Us : List (CTy Tm LT)) : State Tm LT :=
-  if binds = [] then S.addLogic (armFacts K T t h v Us)
-  else
+    (binds : Option (List String)) (Us : List (CTy Tm LT)) : State Tm LT :=
+  match binds with
+  | none => S.addLogic (armFacts K T t h v Us)
+  | some binds =>
     let runtime := ((payloadNames h Us.length).zip Us).filter fun e => !e.2.isLogical
     { S1 with
       locals := S1.locals ++ (binds.zip runtime).map fun e =>
         (e.1, { ty := e.2.2, content := .whole (K.var e.2.1) })
-      logic := S1.logic ++ armFacts K T t h v Us }
+      logic := S1.logic ++ armFacts K T t h v Us
+      perms := S1.perms ++ armPerms K h Us }
 
 /-- The judgement `D; J; G; L |- s : R` (chapter 13, "Checking
 statements"); `R` is the current function's signature. -/
@@ -660,12 +678,12 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       Checks J S (.put (.field p f) k s)
   /-- `core.check.unpack`: each field is whole at the struct's value, and its
   type has each sibling replaced by the sibling's value at the opening. The
-  enclosing obligation stays. -/
+  enclosing `!Discard` obligation, if the type is declared so, stays. -/
   | unpack {J S S1 p rp T t fs s} :
       PlaceOk K D S p rp T (.whole t) → D.fieldsOf T = some fs → S.canWrite K rp →
       Writes K D S rp
         (.opened (fs.map fun e =>
-          (e.1, K.substTy (K.siblings t fs) e.2, .whole (K.part t (.field e.1)))) true) S1 →
+          (e.1, K.substTy (K.siblings t fs) e.2, .whole (K.part t (.field e.1)))) (D.linear T)) S1 →
       Checks J S1 s →
       Checks J S (.unpack p s)
   /-- `core.check.unpack`, `core.check.construct`: an uninitialized struct
@@ -703,28 +721,28 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   | case {J S S1 o T t h arms vs} :
       OperandOk K D S o T t S1 → D.variants T = some vs →
       arms.map Prod.fst = vs.map Prod.fst → S.fresh h →
+      (∀ a ∈ arms, ∀ Us, vs.lookup a.1 = some Us → ∀ xs, a.2.1 = some xs →
+        xs.length = (Us.filter fun U => !U.isLogical).length ∧ xs.Nodup ∧
+          h ∉ xs ∧ ∀ x ∈ xs, S1.fresh x) →
       (∀ a ∈ arms, ∀ Us, vs.lookup a.1 = some Us →
-        a.2.1 = [] ∨ (a.2.1.length = (Us.filter fun U => !U.isLogical).length ∧ a.2.1.Nodup ∧
-          h ∉ a.2.1 ∧ ∀ x ∈ a.2.1, S1.fresh x)) →
-      (∀ a ∈ arms, ∀ Us, vs.lookup a.1 = some Us →
-        ∀ y ∈ payloadNames h Us.length, S.fresh y ∧ y ∉ a.2.1) →
+        ∀ y ∈ payloadNames h Us.length, S.fresh y ∧ y ∉ a.2.1.getD []) →
       (∀ a ∈ arms, ∀ Us, vs.lookup a.1 = some Us →
         Checks J (armState K S S1 T t h a.1 a.2.1 Us) a.2.2) →
       Checks J S (.case o h arms)
-  /-- `core.check.case`, on the tag of a place: the payload is `p@V` in each
-  arm. -/
+  /-- `core.check.case`, on the tag of a place: the place keeps its content,
+  and its payload `p@V` is the arm's payload names in each arm
+  (`G[p@V -> payload]`). -/
   | casePlace {J S ex p rp T t h arms vs} :
       PlaceOk K D S p rp T (.whole t) → D.variants T = some vs →
       arms.map Prod.fst = vs.map Prod.fst → S.fresh h →
       (if ex then S.canWrite K rp else S.canRead K rp) →
+      (∀ a ∈ arms, ∀ Us, vs.lookup a.1 = some Us → ∀ y ∈ payloadNames h Us.length, S.fresh y) →
       (∀ a ∈ arms, ∀ Us, vs.lookup a.1 = some Us →
-        (∀ y ∈ payloadNames h Us.length, S.fresh y) ∧
-        ∃ S2, Writes K D (S.addLogic (armFacts K T t h a.1 Us)) rp
-            (.whole (K.variant T a.1 ((payloadNames h Us.length).map K.var))) S2) →
-      (∀ a ∈ arms, ∀ Us, vs.lookup a.1 = some Us → ∀ S2,
-        Writes K D (S.addLogic (armFacts K T t h a.1 Us)) rp
-            (.whole (K.variant T a.1 ((payloadNames h Us.length).map K.var))) S2 →
-          Checks J { S2 with known := (rp, a.1) :: S2.known } a.2) →
+        let S2 := S.addLogic (armFacts K T t h a.1 Us)
+        Checks J { S2 with
+          known := (rp, a.1) :: S2.known
+          payloads := (rp, a.1, K.variant T a.1 ((payloadNames h Us.length).map K.var)) ::
+            S2.payloads } a.2) →
       Checks J S (.casePlace ex p h arms)
   /-- `core.check.select`: there is no `case` on a union. -/
   | select {J S p rp T t vs v pr s} :
@@ -798,6 +816,12 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       (∀ e ∈ S.held, e.1.root ≠ .loc x) →
       Checks J (S.removeLocal x) s →
       Checks J S (.endE x s)
+  /-- `core.check.clear` (RFC 0032): a clearable, writable place whose
+  content `end` would accept becomes moved-out. -/
+  | clear {J S p rp T c S1 s} :
+      PlaceOk K D S p rp T c → rp.clearable = true → Discardable D T c →
+      S.canWrite K rp → Writes K D S rp .moved S1 → Checks J S1 s →
+      Checks J S (.clear p s)
   /-- `core.check.hold`: `p` is whole, and apart from every hold in force by
   the proofs given. `x` names it, with its content. -/
   | hold {J S x ex p rp T t us s} :

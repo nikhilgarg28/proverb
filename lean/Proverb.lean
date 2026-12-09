@@ -44,3 +44,4 @@ import Proverb.CoreSpec.DeedLitmus
 import Proverb.CoreSpec.Pointers
 import Proverb.CoreSpec.KernelLitmus
 import Proverb.CoreSpec.Export
+import Proverb.CoreSpec.Print

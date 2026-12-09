@@ -49,6 +49,15 @@ def fiveSig (n : Int) : Sig :=
 def fiveBody (n : Int) : S :=
   .ret (.const (.int n 8 false)) [.term (refl (intTy 8 false) (intConst 5 8 false))]
 
+/-- `fn wide() -> (uW; pf: @(result = n))` returning the constant `n` of
+the integer type of width `w`. -/
+def wideSig (n : Int) (w : Nat) (signed : Bool) : Sig :=
+  { params := [], ret := .owned (.int w signed)
+    gives := [("pf", .ty (eq (intTy w signed) (v "result") (intConst n w signed)))] }
+
+def wideBody (n : Int) (w : Nat) (signed : Bool) : S :=
+  .ret (.const (.int n w signed)) [.term (refl (intTy w signed) (intConst n w signed))]
+
 /-- `fn make(x: bool) -> (Pair; pf: @(result.<f> = x))`. -/
 def makeSig : Sig :=
   { params := [("x", .val, .bool)], ret := .owned pair
@@ -304,6 +313,15 @@ def lookBody : S :=
      ("Some", .var "r" .bool (.assign (.loc "r") (.use (.copy (.field (.payload (loc "o") "Some") "0")))
         (.ret (.copy (loc "r")) [.term (v "h")])))]
 
+/-- `fn peek(o: &Opt) -> bool` with both arms jumping to one join point that
+lists only `r`: a `case` on a place leaves its content as it was
+(`core.check.case`), so `o` agrees at the join. -/
+def peekJoinBody : S :=
+  let read : S := .assign (.loc "r") (.use (.copy (.field (.payload (loc "o") "Some") "0"))) (.jump "j" [])
+  .var "r" .bool (.join "j" [("r", "rv")] [] (.ret (.copy (loc "r")) [])
+    (.casePlace false (loc "o") "h"
+      [("None", .assign (.loc "r") (.use (.const (.bool false))) (.jump "j" [])), ("Some", read)]))
+
 /-- `fn unwrap(o: Opt) -> (bool; pf: @(o = <expected result>))`: the arm's
 fact `h : @(o === Some(h.0))` is the proof. `None` aborts. -/
 def unwrapOptSig (expected : KTm) : Sig :=
@@ -311,7 +329,7 @@ def unwrapOptSig (expected : KTm) : Sig :=
     gives := [("pf", .ty (eq (.shapeTy optShape) (v "o") expected))] }
 def unwrapOptBody : S :=
   .case (.move (loc "o")) "h"
-    [("None", [], .abort), ("Some", ["x"], .ret (.copy (loc "x")) [.term (v "h")])]
+    [("None", none, .abort), ("Some", some ["x"], .ret (.copy (loc "x")) [.term (v "h")])]
 
 /-- `fn wrap(b: bool) -> (Opt; pf: @(result = Some(b)))` -/
 def wrapOptSig : Sig :=
@@ -398,6 +416,9 @@ structure TraitCase where
   fns : List (String × Sig) := [("pair_get", pairGetSig)]
   bodies : List (String × S) := [("pair_get", pairGetBody)]
   statics : List StaticDecl := []
+  /-- Declarations that replace the base program's of the same name. -/
+  enums : List EnumDecl := []
+  structs : List StructDecl := []
   sig : Sig
   body : S
   expect : String
@@ -448,7 +469,9 @@ def traitProgram (P : Program) (t : TraitCase) : Program :=
   { P with
     traits := P.traits ++ [flagTrait], impls := P.impls ++ t.impls
     fns := P.fns ++ t.fns ++ [("main", t.sig)], bodies := t.bodies ++ [("main", t.body)]
-    statics := P.statics ++ t.statics }
+    statics := P.statics ++ t.statics
+    enums := P.enums.filter (fun e => !t.enums.any (·.name == e.name)) ++ t.enums
+    structs := P.structs.filter (fun d => !t.structs.any (·.name == d.name)) ++ t.structs }
 
 /-- `static LIMIT: u8 = 5`. -/
 def limit (init : Const := .int 5 8 false) (mutable := false) : StaticDecl :=
@@ -461,11 +484,15 @@ def hello : StaticDecl := { name := "%str0", ty := .str, init := .str "hello" }
 
 def opt : Ty := .named "Opt" [] []
 
-/-- `fn sink(o: Opt) -> bool`, which consumes its argument. -/
-def sinkSig : Sig := { params := [("o", .val, opt)], ret := .owned .bool }
+/-- `fn sink(o: T) -> bool`, which consumes its argument. -/
+def sinkSig (t : Ty := opt) : Sig := { params := [("o", .val, t)], ret := .owned .bool }
 
-/-- `fn spend(c: bool, o: Opt) -> bool`. -/
-def spendSig : Sig := { params := [("c", .val, .bool), ("o", .val, opt)], ret := .owned .bool }
+/-- `fn spend(c: bool, o: T) -> bool`. -/
+def spendSig (t : Ty := opt) : Sig :=
+  { params := [("c", .val, .bool), ("o", .val, t)], ret := .owned .bool }
+
+/-- `Opt` declared with no cleanup. -/
+def plainOpt : EnumDecl := { name := "Opt", variants := [("None", []), ("Some", [.bool])], plain := true }
 
 /-- `var r: bool; join j = return r in case c { true => r := sink(move o); jump j
 | false => <other>; jump j }` -/
@@ -473,7 +500,7 @@ def spendBody (other : S) : S :=
   let sink : S := .assign (loc "r")
     (.call { callee := .fn "sink" } [.val (.move (loc "o"))] [] [] []) (.jump "j" [])
   .var "r" .bool (.join "j" [("r", "rv")] [] (.ret (.copy (loc "r")) [])
-    (.case (.copy (loc "c")) "h" [("true", [], sink), ("false", [], other)]))
+    (.case (.copy (loc "c")) "h" [("true", none, sink), ("false", none, other)]))
 
 /-- A place that is not plain may differ at a join only by being moved-out
 on every path (`values.open.join`). -/
@@ -486,7 +513,26 @@ def joinCases : List TraitCase := [
   { name := "a local moved on one path into a join", fns := [("pair_get", pairGetSig), ("sink", sinkSig)], bodies := [("pair_get", pairGetBody)],
     sig := spendSig,
     body := spendBody (.assign (loc "r") (.use (.const (.bool true))) (.jump "j" [])),
-    expect := "core.check.join" }]
+    expect := "core.check.join" },
+  { name := "a plain enum moved on one path into a join", fns := [("pair_get", pairGetSig), ("sink", sinkSig)], bodies := [("pair_get", pairGetBody)],
+    enums := [plainOpt], sig := spendSig,
+    body := spendBody (.assign (loc "r") (.use (.const (.bool true))) (.jump "j" [])),
+    expect := "ok" },
+  { name := "a tuple of plain types moved on one path into a join",
+    fns := [("pair_get", pairGetSig), ("sink", sinkSig (.tuple [.bool, opt]))], bodies := [("pair_get", pairGetBody)],
+    enums := [plainOpt], sig := spendSig (.tuple [.bool, opt]),
+    body := spendBody (.assign (loc "r") (.use (.const (.bool true))) (.jump "j" [])),
+    expect := "ok" },
+  { name := "a tuple holding a type with cleanup moved on one path into a join",
+    fns := [("pair_get", pairGetSig), ("sink", sinkSig (.tuple [.bool, opt]))], bodies := [("pair_get", pairGetBody)],
+    sig := spendSig (.tuple [.bool, opt]),
+    body := spendBody (.assign (loc "r") (.use (.const (.bool true))) (.jump "j" [])),
+    expect := "core.check.join" },
+  { name := "an array of a plain enum moved on one path into a join",
+    fns := [("pair_get", pairGetSig), ("sink", sinkSig (.array opt (.lit 2)))], bodies := [("pair_get", pairGetBody)],
+    enums := [plainOpt], sig := spendSig (.array opt (.lit 2)),
+    body := spendBody (.assign (loc "r") (.use (.const (.bool true))) (.jump "j" [])),
+    expect := "ok" }]
 
 /-- Statics (`core.check.static`): their content is their initializer's
 term; a string literal is a static of type `str`, never an operand. -/
@@ -535,6 +581,131 @@ def primCases : List TraitCase :=
       (expect := "core.check.prim"),
     prim "a primitive operation with a body" (primSig (.arith .add .checked) [u8, u8] u8)
       [("op", .ret (.copy (loc "a0")) [])] (expect := "core.check.prim") ]
+
+/-- `drop<T>(move p)` (`core.ctx.drop`), a primitive with one type parameter. -/
+def dropPrimSig : Sig :=
+  { typeParams := [{ name := "T" }], params := [("x", .val, .param "T")], ret := .owned (.tuple [])
+    intrinsic := some .drop }
+
+/-- `fn main<T>(x: T)` (or `T: ?Discard`, or `x: u8`), ending `x` by a drop
+or, with `drops := false`, leaving it whole at the return. -/
+def ignoreSig (maybeLinear : Bool) (T : Ty := .param "T") : Sig :=
+  { typeParams := [{ name := "T", maybeLinear }], params := [("x", .val, T)], ret := .owned (.tuple []) }
+def ignoreBody (T : Ty := .param "T") (drops := true) : S :=
+  let done : S := .ret (.const .unit) []
+  if drops then
+    .var "u" (.tuple []) (.assign (.loc "u")
+      (.call { callee := .fn "drop", types := [T] } [.val (.move (loc "x"))] [] [] []) done)
+  else done
+
+/-- Drops (`core.ctx.drop`): a value of a type parameter that is not
+`?Discard` is ended by the drop its class provides. -/
+def dropCases : List TraitCase :=
+  let drop (name : String) (sig : Sig) (body : S) (expect : String) (prim := dropPrimSig) : TraitCase :=
+    { name, fns := [("pair_get", pairGetSig), ("drop", prim)], bodies := [("pair_get", pairGetBody)],
+      sig, body, expect }
+  [ drop "a value of a type parameter dropped" (ignoreSig false) (ignoreBody) "ok",
+    drop "a value of a type parameter left whole at the return" (ignoreSig false)
+      (ignoreBody (drops := false)) "core.check.return",
+    drop "a value of a ?Discard type parameter dropped" (ignoreSig true) (ignoreBody) "core.ctx.drop",
+    drop "a value of a plain type dropped" (ignoreSig false u8) (ignoreBody u8) "core.ctx.drop",
+    drop "a drop with a bound on its parameter" (ignoreSig false) (ignoreBody) "core.check.prim"
+      (prim := { dropPrimSig with typeParams := [{ name := "T", bounds := ["Flag"] }] }) ]
+
+/-- Consuming arms (RFC 0034, `core.check.case`): `enum GOpt<T> { None,
+Some(T) }` dropped by a `case` whose every arm has a binder list, and
+`enum Held { Full(Token) }`, whose moving arm takes the permission. -/
+def consumeCases : List TraitCase :=
+  let gopt : Ty := .named "GOpt" [.param "T"] []
+  let goptDecl : EnumDecl :=
+    { name := "GOpt", typeParams := [{ name := "T" }], variants := [("None", []), ("Some", [.param "T"])] }
+  let token : KTy := .perm "Token" .nil
+  let heldDecl : EnumDecl := { name := "Held", variants := [("Full", [.logical token])] }
+  let held : Ty := .named "Held" [] []
+  let unit : S := .ret (.const .unit) []
+  let dropX : S := .var "u" (.tuple []) (.assign (.loc "u")
+    (.call { callee := .fn "drop", types := [.param "T"] } [.val (.move (loc "x"))] [] [] [])
+    (.endE "u" (.endE "x" (.jump "j" []))))
+  let dropO (none_ : Option (List String)) (some_ : Option (List String)) : S :=
+    .join "j" [] [] unit (.case (.move (loc "o")) "h" [("None", none_, .jump "j" []), ("Some", some_, dropX)])
+  let genericSig : Sig :=
+    { typeParams := [{ name := "T" }], params := [("o", .val, gopt)], ret := .owned (.tuple []) }
+  let case_ (name : String) (sig : Sig) (body : S) (expect : String) (enums : List EnumDecl) : TraitCase :=
+    { name, fns := [("pair_get", pairGetSig), ("drop", dropPrimSig)], bodies := [("pair_get", pairGetBody)],
+      sig, body, expect, enums }
+  [ case_ "a generic enum dropped by consuming arms" genericSig (dropO (some []) (some ["x"])) "ok" [goptDecl],
+    case_ "a generic enum left whole in an arm that binds nothing" genericSig (dropO none (some ["x"]))
+      "core.check.join" [goptDecl],
+    case_ "a binder list longer than the payload" genericSig (dropO (some ["y"]) (some ["x"]))
+      "core.check.case" [goptDecl],
+    case_ "a permission payload taken by a moving arm and given back"
+      { params := [("o", .val, held)], ret := .owned (.tuple []), gives := [("k", token)] }
+      (.case (.move (loc "o")) "h" [("Full", some [], .ret (.const .unit) [.perm "h.0" .val])]) "ok" [heldDecl],
+    case_ "a permission payload taken by a moving arm and left in L"
+      { params := [("o", .val, held)], ret := .owned (.tuple []) }
+      (.case (.move (loc "o")) "h" [("Full", some [], unit)]) "core.check.return" [heldDecl] ]
+
+/-- Copy (`core.check.copy`, `core.check.generic`, `types.class.copy`):
+`fn twice(x: T) -> (T, T) { (x, x) }` at several `T`. -/
+def copyCases : List TraitCase :=
+  let two (decl : Bool) (plain := true) (linear := false) : StructDecl :=
+    { name := "Two", typeParams := [{ name := "T" }], fields := [("a", .param "T"), ("b", .param "T")],
+      plain, linear, copy := decl }
+  let twice (T : Ty) (ps : List TyParam := []) : Sig :=
+    { typeParams := ps, params := [("x", .val, T)], ret := .owned (.tuple [T, T]) }
+  let body (T : Ty) : S :=
+    .var "r" (.tuple [T, T]) (.assign (.loc "r") (.tuple [.copy (loc "x"), .copy (loc "x")])
+      (.ret (.copy (loc "r")) []))
+  let case_ (name : String) (T : Ty) (ps : List TyParam) (expect : String) (structs : List StructDecl := []) :
+      TraitCase :=
+    { name, sig := twice T ps, body := body T, expect, structs }
+  let T : Ty := .param "T"
+  let twoOf (u : Ty) : Ty := .named "Two" [u] []
+  [ case_ "a type parameter bounded Copy" T [{ name := "T", copy := true }] "ok",
+    case_ "a type parameter not bounded Copy" T [{ name := "T" }] "core.check.copy",
+    case_ "a tuple of Copy types" (.tuple [.bool, u8]) [] "ok",
+    case_ "a struct declared Copy at a Copy argument" (twoOf u8) [] "ok" [two true],
+    case_ "a struct declared Copy at a Copy type parameter" (twoOf T) [{ name := "T", copy := true }] "ok"
+      [two true],
+    case_ "a struct declared Copy at a type parameter not bounded Copy" (twoOf T) [{ name := "T" }]
+      "core.check.copy" [two true],
+    case_ "a struct not declared Copy" (twoOf u8) [] "core.check.copy" [two false],
+    case_ "a struct declared Copy and with cleanup" (twoOf u8) [] "core.check.copy" [two true (plain := false)],
+    case_ "a struct declared Copy and !Discard" (twoOf u8) [] "core.check.copy" [two true (linear := true)],
+    case_ "a type parameter bounded Copy and ?Discard" T [{ name := "T", copy := true, maybeLinear := true }]
+      "core.check.copy" ]
+
+/-- `clear p` (RFC 0032, `core.check.clear`): `fn main(..) -> bool`. -/
+def clearCases : List TraitCase :=
+  let case_ (name : String) (sig : Sig) (body : S) (expect : String) (statics : List StaticDecl := []) :
+      TraitCase :=
+    { name, fns := [("pair_get", pairGetSig), ("drop", dropPrimSig)], bodies := [("pair_get", pairGetBody)],
+      sig, body, expect, statics }
+  let boolSig (ps : List (String × Mode × Ty)) : Sig := { params := ps, ret := .owned .bool }
+  let overwrite (p : Place KTm KTy) (rest : S) : S :=
+    .clear p (.assign p (.use (.const (.bool true))) rest)
+  let back (x : String) : S := .ret (.copy (loc x)) []
+  [ case_ "a plain local overwritten" (boolSig [])
+      (.var "x" .bool (.assign (.loc "x") (.use (.const (.bool false))) (overwrite (.loc "x") (back "x"))))
+      "ok",
+    case_ "a &mut parameter overwritten" (boolSig [("r", .mut, .bool)])
+      (overwrite (.loc "r") (back "r")) "ok",
+    case_ "a field of an open struct overwritten" (boolSig [("p", .val, pair)])
+      (.unpack (loc "p") (overwrite (.field (loc "p") "a")
+        (.pack (loc "p") [] (.ret (.copy (.field (loc "p") "a")) [])))) "ok",
+    case_ "a field of a whole struct cleared" (boolSig [("p", .val, pair)])
+      (overwrite (.field (loc "p") "a") (.ret (.copy (.field (loc "p") "b")) [])) "core.check.move",
+    case_ "a & parameter cleared" (boolSig [("r", .shr, .bool)])
+      (overwrite (.loc "r") (back "r")) "core.check.hold",
+    case_ "a local held by & cleared" (boolSig [])
+      (.var "x" .bool (.assign (.loc "x") (.use (.const (.bool false)))
+        (.hold "h" false (loc "x") [] (overwrite (.loc "x") (.release "h" [] (back "x"))))))
+      "core.check.hold",
+    case_ "a static cleared" (boolSig []) (.clear (.stat "LIMIT") (retBool true)) "core.check.clear"
+      (statics := [limit]),
+    case_ "a value of a type parameter cleared"
+      { typeParams := [{ name := "T" }], params := [("x", .val, .param "T")], ret := .owned .bool }
+      (.clear (loc "x") (retBool true)) "core.check.clear" ]
 
 structure Case where
   name : String
@@ -596,6 +767,10 @@ def cases : List Case := [
   ⟨"an integer constant is its snapshot", fiveSig 5, fiveBody 5, "ok"⟩,
   ⟨"the proof is of another constant", fiveSig 6, fiveBody 5, "core.check.join"⟩,
   ⟨"a constant out of range", fiveSig 5, fiveBody 300, "core.check.literal"⟩,
+  ⟨"the largest u128 constant", wideSig (2^128 - 1) 128 false, wideBody (2^128 - 1) 128 false, "ok"⟩,
+  ⟨"the smallest i128 constant", wideSig (-2^127) 128 true, wideBody (-2^127) 128 true, "ok"⟩,
+  ⟨"an i128 constant past its range", wideSig (2^127) 128 true, wideBody (2^127) 128 true,
+    "core.check.literal"⟩,
   ⟨"a field of a struct value built here", makeSig, makeBody (.copy (loc "x")), "ok"⟩,
   ⟨"the field holds another value", makeSig, makeBody (.const (.bool true)), "core.check.join"⟩,
   ⟨"a needs proof at a call", callerSig, callerBody true, "ok"⟩,
@@ -637,6 +812,7 @@ def cases : List Case := [
   ⟨"two pointers are not known to share an address", addrSig, addrBody, "core.check.join"⟩,
   ⟨"a payload read in its arm", peekSig, peekBody false, "ok"⟩,
   ⟨"a payload read in another variant's arm", peekSig, peekBody true, "core.check.select"⟩,
+  ⟨"a place matched in its arms keeps its content at the join", peekSig, peekJoinBody, "ok"⟩,
   ⟨"a payload read through the place is the arm's name", lookSig, lookBody, "ok"⟩,
   ⟨"the arm's equation proves the payload", unwrapOptSig (some_ (v "result")), unwrapOptBody, "ok"⟩,
   ⟨"the arm's equation is not of another variant", unwrapOptSig none_, unwrapOptBody, "core.check.join"⟩,
@@ -663,6 +839,10 @@ def programs (base : Program) : List (String × Program) :=
   traitCases.map (fun t => (s!"trait members, {t.name}", traitProgram P t)) ++
   staticCases.map (fun t => (s!"statics, {t.name}", traitProgram P t)) ++
   primCases.map (fun t => (s!"primitive operations, {t.name}", traitProgram P t)) ++
-  joinCases.map fun t => (s!"joins, {t.name}", traitProgram P t)
+  joinCases.map (fun t => (s!"joins, {t.name}", traitProgram P t)) ++
+  dropCases.map (fun t => (s!"drops, {t.name}", traitProgram P t)) ++
+  clearCases.map (fun t => (s!"clears, {t.name}", traitProgram P t)) ++
+  consumeCases.map (fun t => (s!"consuming arms, {t.name}", traitProgram P t)) ++
+  copyCases.map fun t => (s!"copies, {t.name}", traitProgram P t)
 
 end Proverb.CoreSpec.Kernel.KernelLitmus

@@ -47,6 +47,8 @@ structure Oracle (Tm LT : Type) where
   droppable : CTy Tm LT → Bool
   dependedOn : CTy Tm LT → String → Bool
   destructible : CTy Tm LT → Bool
+  /-- Declared `!Discard` (`Decls.linear`). -/
+  linear : CTy Tm LT → Bool := fun _ => false
   complete : CTy Tm LT → Bool
   erasable : CTy Tm LT → Bool
   root : LT → Bool
@@ -231,7 +233,7 @@ def replace : CTy Tm LT → Content Tm LT → List (RProj Tm) → Content Tm LT 
   | _, _, _, _ => throw (err "core.check.move" "a part of a whole value is not moved-out or opened; unpack first")
 
 /-- `Writes`. -/
-def writes (S : State Tm LT) (p : RPlace Tm) (c : Content Tm LT) : Chk (State Tm LT) :=
+def writesHere (S : State Tm LT) (p : RPlace Tm) (c : Content Tm LT) : Chk (State Tm LT) :=
   match p.root with
   | .stat x => throw (err "core.check.static" s!"the static {x} is not written")
   | .loc x =>
@@ -240,6 +242,15 @@ def writes (S : State Tm LT) (p : RPlace Tm) (c : Content Tm LT) : Chk (State Tm
     | some l => do
       let c1 ← replace K D O l.ty l.content p.path c
       pure ((S.setContent x c1).forget p)
+
+/-- `Writes`: a write through a payload a `case` fixed first sets the place
+to the arm's value of it. -/
+def writes (S : State Tm LT) (p : RPlace Tm) (c : Content Tm LT) : Chk (State Tm LT) :=
+  match S.payloadUnder p with
+  | none => writesHere K D O S p c
+  | some e => do
+    let S0 ← writesHere K D O S e.1 (.whole e.2.2)
+    writesHere K D O S0 p c
 
 /-- `WritesAll`. -/
 def writesAll (S : State Tm LT) : List (RPlace Tm × Tm) → Chk (State Tm LT)
@@ -285,7 +296,12 @@ and the operation's types. A shift's amount may be any integer type. Its
 def intrinsicOk (i : Intrinsic) (sig : FnSig Tm LT) : Bool :=
   let proofs (m : OpMode) := if m == .proved then 1 else 0
   let ins := sig.params.map (·.2)
-  ins.all (·.1 == .val) && sig.needs.isEmpty && sig.typeParams.isEmpty && !sig.erased &&
+  ins.all (·.1 == .val) && sig.needs.isEmpty && !sig.erased &&
+  match i, sig.typeParams, ins.map (·.2), sig.ret with
+  | .drop, [T], [CTy.param a], .owned (.tuple []) =>
+    a == T.name && T.bounds.isEmpty && sig.generic.isEmpty && sig.gives.isEmpty
+  | _, _ :: _, _, _ => false
+  | _, [], _, _ =>
   match i, ins.map (·.2), sig.ret with
   | .arith op m, [a, b], .owned r =>
     a.intOf?.isSome && sameScalar r a && sig.generic.length == proofs m &&
@@ -377,7 +393,7 @@ def place (S : State Tm LT) : Place Tm LT → Chk (RPlace Tm × CTy Tm LT × Con
     let .whole t := c | throw (err "core.check.case" "the payload of a place that is not whole")
     need (S.known.contains (rp, v)) (err "core.check.select" s!"the variant {v} is not known here")
     let some Us := payloadOf D T v | throw (err "core.check.case" s!"no variant {v}")
-    pure (rp.push (.payload v), .tuple Us, .whole (K.part t (.payload v)))
+    pure (rp.push (.payload v), .tuple Us, .whole (S.payloadTerm K rp v t))
 
 /-- `OperandOk`. -/
 def operand (S : State Tm LT) : Operand Tm LT → Chk (CTy Tm LT × Tm × State Tm LT)
@@ -596,6 +612,8 @@ def passes (S : State Tm LT) (f : Target Tm LT) (as : List (Arg Tm LT)) (ls : Li
       List (RPlace Tm × Mode) × List (String × Mode)) := do
   let some fs := D.sig f.callee | throw (noSig f.callee)
   let σ0 ← instantiate K O S.logic fs.typeParams fs.generic f
+  need (fs.intrinsic != some .drop || f.types.all O.droppable)
+    (err "core.ctx.drop" "no drop exists for the type")
   let (S1, σ1, ws, used) ← args K D O S as fs.params σ0
   let (S2, σ2, lws, lused, pu) ← largs K D O fs.erased S1 ls fs.needs σ1
   apartAll K O S.logic (used ++ lused) us
@@ -709,6 +727,10 @@ def enters (base : State Tm LT) (listed : List (String × String)) (params : Lis
       perms := lentPerms base ++
         (params.filter fun q => K.isPerm q.2).map (fun q => (q.1, { ty := q.2, snap := K.var q.1 }))
       known := base.known.filter fun e =>
+        match e.1.root with
+        | .loc x => x ∉ listed.map Prod.fst
+        | .stat _ => true
+      payloads := base.payloads.filter fun e =>
         match e.1.root with
         | .loc x => x ∉ listed.map Prod.fst
         | .stat _ => true }
@@ -1003,7 +1025,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     | .whole t =>
       let S1 ← writes K D O S rp
         (.opened (fs.map fun e =>
-          (e.1, K.substTy (K.siblings t fs) e.2, .whole (K.part t (.field e.1)))) true)
+          (e.1, K.substTy (K.siblings t fs) e.2, .whole (K.part t (.field e.1)))) (O.linear T))
       inRest <| checkStmt sig J S1 s
     | .moved =>
       let S1 ← writes K D O S rp (.opened (fs.map fun e => (e.1, e.2, .moved)) false)
@@ -1058,10 +1080,12 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
       let some Us := vs.lookup a.1.1 | throw (err "core.check.case" "no such variant")
       let payload := Us.filter fun U => !U.isLogical
       let binds := a.1.2.1
-      need (binds.isEmpty || (binds.length == payload.length && decide binds.Nodup &&
-          !binds.contains h && binds.all fun x => decide (x ∉ S1.names)))
+      need (match binds with
+          | none => true
+          | some xs => xs.length == payload.length && decide xs.Nodup &&
+              !xs.contains h && xs.all fun x => decide (x ∉ S1.names))
         (err "core.check.case" "the names an arm binds are not fresh, or differ in number from the payload")
-      need ((payloadNames h Us.length).all fun y => decide (y ∉ S.names) && !binds.contains y)
+      need ((payloadNames h Us.length).all fun y => decide (y ∉ S.names) && !(binds.getD []).contains y)
         (err "core.check.case" s!"the payload names of {h} are not fresh")
       inChild i <| checkStmt sig J (armState K S S1 T t h a.1.1 binds Us) a.1.2.2
       i := i + 1
@@ -1085,9 +1109,10 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
       let ys := payloadNames h Us.length
       need (ys.all fun y => decide (y ∉ S.names))
         (err "core.check.case" s!"the payload names of {h} are not fresh")
-      let S2 ← writes K D O (S.addLogic (armFacts K T t h a.1.1 Us)) rp
-        (.whole (K.variant T a.1.1 (ys.map K.var)))
-      inChild i <| checkStmt sig J { S2 with known := (rp, a.1.1) :: S2.known } a.1.2
+      let S2 := S.addLogic (armFacts K T t h a.1.1 Us)
+      inChild i <| checkStmt sig J
+        { S2 with known := (rp, a.1.1) :: S2.known
+                  payloads := (rp, a.1.1, K.variant T a.1.1 (ys.map K.var)) :: S2.payloads } a.1.2
       i := i + 1
   | .select p v pr s => do
     let (rp, T, c) ← place K D O S p
@@ -1169,6 +1194,13 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     need (discardable O l.ty l.content) (err "core.check.end" s!"{x} is neither moved-out nor plain")
     need (S.held.all fun e => e.1.root != .loc x) (err "core.check.end" s!"a hold is in force on {x}")
     inRest <| checkStmt sig J (S.removeLocal x) s
+  | .clear p s => do
+    let (rp, T, c) ← place K D O S p
+    need rp.clearable (err "core.check.clear" "the place is not a local or a field of one")
+    need (discardable O T c) (err "core.check.clear" "the place is neither moved-out nor plain")
+    need (canWrite K S rp) (err "core.check.hold" "the place is held, or is not exclusive")
+    let S1 ← writes K D O S rp .moved
+    inRest <| checkStmt sig J S1 s
   | .hold x ex p us s => do
     let (rp, T, c) ← place K D O S p
     let .whole t := c | throw (err "core.check.hold" "the place is not whole")
@@ -1268,6 +1300,7 @@ partial def erasedBody : Stmt Tm LT → Chk Unit
     erasedBody s
   | .assign p r s => do noStatic p.noStatic; erasedRVal D r; erasedBody s
   | .letE _ _ _ s | .endE _ s | .release _ _ s => erasedBody s
+  | .clear p s => do noStatic p.noStatic; erasedBody s
   | .take _ p s | .put p _ s | .unpack p s | .destruct p s | .pack p _ s | .select p _ _ s
   | .hold _ _ p _ s => do noStatic p.noStatic; erasedBody s
   | .case o _ arms => do noStatic o.noStatic; for a in arms do erasedBody a.2.2

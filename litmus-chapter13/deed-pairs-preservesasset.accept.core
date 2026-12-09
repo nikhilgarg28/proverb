@@ -1,0 +1,23 @@
+fn main() -> (result: val u32) {
+    var unit: ();
+    unit := Deed::create<; Bool, Charter.bool, Bool.true>(; Eq.refl.{1} Bool Bool.true) -> (asset, whole);
+    end unit;
+    var unit: ();
+    unit := Deed::split<; Bool, Charter.bool, asset, Bool.false, Bool.true>(; perm whole) -> (left, right);
+    end unit;
+    var unit: ();
+    unit := Deed::update<; Bool, Charter.bool, asset, Bool.false, Bool.true>(; perm left, @d830f658) -> (updated);
+    end unit;
+    var unit: ();
+    unit := Deed::join<; Bool, Charter.bool, asset, Bool.true, Bool.true>(; perm updated, perm right) -> (joined);
+    end unit;
+    var unit: ();
+    unit := Deed::validate<; Bool, Charter.bool, asset, Charter.join Bool Charter.bool Bool.true Bool.true>(; &joined) -> (valid);
+    end unit;
+    var unit: ();
+    unit := Deed::create<; Bool, Charter.bool, Bool.true>(; valid) -> (another asset, another deed);
+    end unit;
+    return (42u32)
+}
+
+@d830f658 := fun _: Bool => fun _: Eq.{1} Bool #0 #0 => Eq.refl.{1} Bool Bool.true

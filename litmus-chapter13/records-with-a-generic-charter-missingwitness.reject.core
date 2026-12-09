@@ -1,0 +1,21 @@
+struct WrappedCarrier<R: Charter> { value: u32 }
+
+#[plain]
+struct Fields<; x> { permission: Deed(PUnit.{1}, Charter.unit, x, PUnit.unit.{1}) }
+
+impl Charter for PUnit.{1} {
+    witness := Charter.unit;
+}
+
+fn main() -> (result: val u32) {
+    var input: WrappedCarrier<bool>;
+    unpack input;
+    input.value := 42u32;
+    pack input;
+    destruct input;
+    return (copy input.value)
+}
+
+fn forward<R: Charter; x: Asset R, s: R>(record: WrappedCarrier<R>; perm owned: Deed(R, R::Charter, x, s)) -> (result: val WrappedCarrier<R>; out: Deed(R, R::Charter, x, s)) {
+    return (move record; perm owned)
+}

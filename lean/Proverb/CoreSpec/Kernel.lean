@@ -241,6 +241,12 @@ structure EnumDecl where
   name : String
   typeParams : List TyParam := []
   variants : List (String × List Ty)
+  /-- Declared with no cleanup: not `!Discard` and no `Drop`. The enum is
+  plain when this holds and its payloads' types are plain. -/
+  plain : Bool := false
+  /-- Declared `Copy` (`types.class.copy`). The enum is Copy when this
+  holds and its payloads' types are Copy. -/
+  copy : Bool := false
 
 /-- A struct. A field's type may mention the type parameters and the
 indices by name. -/
@@ -249,7 +255,15 @@ structure StructDecl where
   typeParams : List TyParam := []
   indices : List String := []
   fields : List (String × Ty)
+  /-- Declared with no cleanup: not `!Discard` and no `Drop`. The struct is
+  plain when this holds and its fields' types are plain. -/
   plain : Bool := false
+  /-- Declared `!Discard`: an open place of it keeps an enclosing obligation
+  until `destruct` (`core.check.destruct`). -/
+  linear : Bool := false
+  /-- Declared `Copy` (`types.class.copy`). The struct is Copy when this
+  holds and its fields' types are Copy. -/
+  copy : Bool := false
 
 /-- `static X: T = c` or `static mut X: T = c` (`core.syntax.programs`):
 its initializer is a constant. A string literal is a static of type `str`
@@ -749,13 +763,73 @@ def logic (P : Program) : Logic KTm KTy where
   outside _ _ _ := .none
   rangesApart _ _ _ _ := .none
 
-def isCopy : Ty → Bool
-  | .bool | .int _ _ | .tuple [] | .ptr _ => true
+/-- A value of the type may be copied (`core.check.copy`): a primitive, a
+pointer or a function pointer; a tuple or array of Copy types; a type
+parameter bounded `Copy` (`core.check.generic`); or a struct or enum
+declared `Copy` whose fields or payloads, at its arguments, are Copy
+(`types.class.copy`). A permission or logical value is not. `fuel` only
+bounds a malformed program, as in `isPlainF`. -/
+def isCopyF (P : Program) : Nat → Ty → Bool
+  | 0, _ => false
+  | n + 1, t =>
+    match normTy P t with
+    | .bool | .int _ _ | .char | .float _ | .ptr _ | .fnPtr .. | .externFn .. => true
+    | .tuple ts => ts.all (isCopyF P n)
+    | .array e _ => isCopyF P n e
+    | .param x => (P.scope.find? (·.name == x)).any (·.copy)
+    | .named nm args _ =>
+      match P.structs.find? (·.name == nm), P.enums.find? (·.name == nm) with
+      | some d, _ =>
+        let σ := (d.typeParams.map (·.name)).zip args
+        d.copy && d.fields.all fun f => isCopyF P n (f.2.subst σ id id)
+      | none, some d =>
+        let σ := (d.typeParams.map (·.name)).zip args
+        d.copy && d.variants.all fun v => v.2.all fun u => isCopyF P n (u.subst σ id id)
+      | none, none => false
+    | _ => false
+
+def isCopy (P : Program) (t : Ty) : Bool := isCopyF P 64 t
+
+/-- A value of the type may be discarded with no action (`core.ctx`'s
+*plain*): a primitive, a pointer, a function pointer, a proof or a logical
+value, or a struct, enum, tuple or array of plain types, a struct or enum
+being plain only where its declaration says it has no cleanup and holds no
+permission. A type parameter is plain only when bounded `Copy`, since a Copy
+type has no cleanup and holds no permission (`types.class.copy`). A runtime
+type does not contain itself, so `fuel` only bounds a malformed program. -/
+def isPlainF (P : Program) : Nat → Ty → Bool
+  | 0, _ => false
+  | n + 1, t =>
+    match normTy P t with
+    | .bool | .int _ _ | .char | .float _ | .ptr _ | .fnPtr .. | .externFn .. | .never => true
+    | .tuple ts => ts.all (isPlainF P n)
+    | .array e _ => isPlainF P n e
+    | .logical (.perm ..) => false
+    | .logical _ => true
+    | .param x => (P.scope.find? (·.name == x)).any (·.copy)
+    | .named nm args _ =>
+      match P.structs.find? (·.name == nm), P.enums.find? (·.name == nm) with
+      | some d, _ =>
+        let σ := (d.typeParams.map (·.name)).zip args
+        d.plain && d.fields.all fun f => isPlainF P n (f.2.subst σ id id)
+      | none, some d =>
+        let σ := (d.typeParams.map (·.name)).zip args
+        d.plain && d.variants.all fun v => v.2.all fun u => isPlainF P n (u.subst σ id id)
+      | none, none => false
+    | _ => false
+
+def isPlain (P : Program) (t : Ty) : Bool := isPlainF P 64 t
+
+/-- `core.ctx.drop`: a `drop` exists for the type. Today that is a type
+parameter of the function being checked that is not marked `?Discard`; a
+type implementing `Drop` is not yet in the model. -/
+def isDroppable (P : Program) : Ty → Bool
+  | .param n => (P.scope.find? (·.name == n)).any (!·.maybeLinear)
   | _ => false
 
-def isPlain (P : Program) : Ty → Bool
-  | .bool | .int _ _ | .tuple [] | .ptr _ => true
-  | .named n _ _ => ((P.structs.find? (·.name == n)).map (·.plain)).getD false
+/-- A struct type declared `!Discard`. -/
+def isLinearStruct (P : Program) : Ty → Bool
+  | .named nm _ _ => (P.structs.find? (·.name == nm)).any (·.linear)
   | _ => false
 
 /-- Every signature of the program: its functions, the trusted erased
@@ -816,12 +890,13 @@ def decls (P : Program) : Decls KTm KTy where
     | .fn f => P.sigs.lookup f
     | .member I ts m => memberSig P I ts m
   implements T I := implementsTy P T I = true
-  copy T := isCopy T = true
+  copy T := isCopy P T = true
   plain T := isPlain P T = true
-  droppable _ := False
+  droppable T := isDroppable P T = true
   fields := fieldsOf P
   dependedOn _ _ := False
   destructible _ := True
+  linear T := isLinearStruct P T
   variants
     | .bool => some [("true", []), ("false", [])]
     | .named n ts _ => do
@@ -842,11 +917,12 @@ def oracle (P : Program) : Oracle KTm KTy where
   conv L _ A B := accepted (convertible P L A B)
   convTy _ _ T U := normTy P T == normTy P U
   implements := implementsTy P
-  copy := isCopy
+  copy := isCopy P
   plain := isPlain P
-  droppable _ := false
+  droppable := isDroppable P
   dependedOn _ _ := false
   destructible _ := true
+  linear := isLinearStruct P
   complete _ := true
   erasable := isErasable P
   root := isRoot P
@@ -915,6 +991,18 @@ def Program.implsOk (P : Program) : Chk Unit := do
 /-- Every erased function has a body unless it is trusted, the erased
 functions call each other with no cycle, and every body checks. -/
 def Program.check (P : Program) : Chk Unit := do
+  -- A Copy type has no cleanup: no `Drop`, not `!Discard` (`types.class.copy`).
+  for d in P.structs do
+    if d.copy && (!d.plain || d.linear) then
+      throw { decl := d.name, rule := "core.check.copy", detail := "a type declared Copy has cleanup" }
+  for d in P.enums do
+    if d.copy && !d.plain then
+      throw { decl := d.name, rule := "core.check.copy", detail := "a type declared Copy has cleanup" }
+  let paramLists := P.structs.map (fun d => (d.name, d.typeParams)) ++ P.enums.map (fun d => (d.name, d.typeParams))
+    ++ P.sigs.map (fun (n, s) => (n, s.typeParams))
+  for (name, ps) in paramLists do
+    if ps.any fun q => q.copy && q.maybeLinear then
+      throw { decl := name, rule := "core.check.copy", detail := "a type parameter is both Copy and ?Discard" }
   for (name, sig) in P.fns do
     if let some i := sig.intrinsic then
       unless intrinsicOk i sig do

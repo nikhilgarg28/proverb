@@ -5,6 +5,12 @@ fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
 }
 
+/// A fixture's JSON, not the prelude and not a fixture's text.
+fn is_fixture(path: &std::path::Path) -> bool {
+    path.extension().is_some_and(|e| e == "json")
+        && path.file_name().is_some_and(|n| n != "prelude.json")
+}
+
 fn read(path: &std::path::Path) -> serde_json::Value {
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
@@ -27,7 +33,7 @@ fn the_exported_corpus_reads_and_writes_back_unchanged() {
     let mut paths: Vec<_> = std::fs::read_dir(corpus())
         .expect("the corpus directory")
         .map(|e| e.unwrap().path())
-        .filter(|p| p.file_name().is_some_and(|n| n != "prelude.json"))
+        .filter(|p| is_fixture(p))
         .collect();
     paths.sort();
     for path in paths {
@@ -56,7 +62,7 @@ fn the_exported_corpus_reads_and_writes_back_unchanged() {
         );
         count += 1;
     }
-    assert_eq!(count, 207);
+    assert_eq!(count, 243);
 }
 
 /// The compiler's chapter 13 checker gives every program of the corpus the
@@ -67,7 +73,7 @@ fn the_checker_agrees_with_the_model_on_every_program() {
     let mut paths: Vec<_> = std::fs::read_dir(corpus())
         .expect("the corpus directory")
         .map(|e| e.unwrap().path())
-        .filter(|p| p.file_name().is_some_and(|n| n != "prelude.json"))
+        .filter(|p| is_fixture(p))
         .collect();
     paths.sort();
     let mut disagreements = vec![];
@@ -87,5 +93,77 @@ fn the_checker_agrees_with_the_model_on_every_program() {
         disagreements.len(),
         paths.len(),
         disagreements.join("\n")
+    );
+}
+
+/// An integer constant covers both 128-bit types and reads back from its
+/// decimal form.
+#[test]
+fn an_integer_covers_u128_and_i128() {
+    use super::Integer;
+    let max: Integer = u128::MAX.to_string().parse().unwrap();
+    assert_eq!(max.to_u128(), Some(u128::MAX));
+    assert_eq!(max.to_i128(), None);
+    assert!(max.fits(128, false) && !max.fits(128, true));
+    let min: Integer = i128::MIN.to_string().parse().unwrap();
+    assert_eq!(min.to_i128(), Some(i128::MIN));
+    assert!(min.fits(128, true) && !min.fits(128, false));
+    assert_eq!(min.bits(128), 1u128 << 127);
+    assert_eq!(Integer::from(-1i128).bits(8), 0xff);
+    assert!(
+        "-170141183460469231731687303715884105729"
+            .parse::<Integer>()
+            .is_err()
+    );
+    assert!(
+        "340282366920938463463374607431768211456"
+            .parse::<Integer>()
+            .is_err()
+    );
+    assert_eq!(Integer::from(0i128), "-0".parse().unwrap());
+    let json = serde_json::to_string(&max).unwrap();
+    assert_eq!(serde_json::from_str::<Integer>(&json).unwrap(), max);
+}
+
+/// The compiler's printer writes every program of the corpus as the model's
+/// printer does (`CoreSpec.Print`), which `export chapter13` writes beside
+/// each fixture.
+#[test]
+fn the_printer_agrees_with_the_model_on_every_program() {
+    let mut paths: Vec<_> = std::fs::read_dir(corpus())
+        .expect("the corpus directory")
+        .map(|e| e.unwrap().path())
+        .filter(|p| is_fixture(p))
+        .collect();
+    paths.sort();
+    let mut differ = Vec::new();
+    for path in &paths {
+        let fixture: Fixture = serde_json::from_value(read(path)).unwrap();
+        let text = path.with_extension("core");
+        let expected =
+            std::fs::read_to_string(&text).unwrap_or_else(|e| panic!("{}: {e}", text.display()));
+        let printed = super::print::program(&fixture.program);
+        if printed != expected {
+            let at = printed
+                .lines()
+                .zip(expected.lines())
+                .position(|(a, b)| a != b)
+                .unwrap_or(printed.lines().count().min(expected.lines().count()));
+            differ.push(format!(
+                "{}: line {}\n  compiler: {}\n  model:    {}",
+                path.display(),
+                at + 1,
+                printed.lines().nth(at).unwrap_or(""),
+                expected.lines().nth(at).unwrap_or("")
+            ));
+        }
+    }
+    assert_eq!(paths.len(), 243);
+    assert!(
+        differ.is_empty(),
+        "{} of {} differ:\n{}",
+        differ.len(),
+        paths.len(),
+        differ.join("\n")
     );
 }

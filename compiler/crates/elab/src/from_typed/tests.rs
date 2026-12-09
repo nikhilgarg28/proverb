@@ -105,6 +105,47 @@ impl B {
         )
     }
 
+    /// `copy x.f`, of type `ty`.
+    fn field_copy(&mut self, x: LocalId, f: &str, ty: TyId) -> Expr {
+        let base = Box::new(self.place(x));
+        let place = Box::new(self.e(
+            ty,
+            K::Field {
+                base,
+                field: f.into(),
+            },
+        ));
+        self.e(
+            ty,
+            K::Use {
+                mode: t::UseMode::Copy,
+                place,
+            },
+        )
+    }
+
+    /// `move x.f.g..`, where `tys` are the types of `x.f`, `x.f.g`, ...
+    fn field_move(&mut self, x: LocalId, fs: &[&str], tys: &[TyId]) -> Expr {
+        let mut place = self.place(x);
+        for (f, ty) in fs.iter().zip(tys) {
+            place = self.e(
+                *ty,
+                K::Field {
+                    base: Box::new(place),
+                    field: (*f).into(),
+                },
+            );
+        }
+        let ty = *tys.last().expect("a field");
+        self.e(
+            ty,
+            K::Use {
+                mode: t::UseMode::Move,
+                place: Box::new(place),
+            },
+        )
+    }
+
     fn mov(&mut self, x: LocalId) -> Expr {
         let ty = self.locals[x.0 as usize].ty;
         let place = Box::new(self.place(x));
@@ -227,7 +268,7 @@ fn elaborated(decls: &[t::TypedDecl]) -> c::Program {
 fn checks(decls: &[t::TypedDecl]) -> c::Program {
     let p = elaborated(decls);
     if let Err(e) = check_program(&p) {
-        panic!("{e}\n{}", serde_json::to_string_pretty(&p).unwrap());
+        panic!("{e}\n{p}");
     }
     p
 }
@@ -259,7 +300,7 @@ fn a_parameter_is_returned() {
         }
     );
     assert_eq!(
-        p.fns[0].1.params,
+        p.fns.iter().find(|f| f.0 == "app::id").unwrap().1.params,
         vec![(
             "x".to_string(),
             (
@@ -644,31 +685,39 @@ fn a_move_passes_a_value_on() {
     checks(&decls);
 }
 
-/// `let x = 1; x = 2;`: today's `core.check.assign` writes only a
-/// moved-out place, so overwriting a plain local is rejected until the
-/// rule says otherwise.
-#[test]
-fn overwriting_a_plain_local_is_rejected_by_todays_assign_rule() {
+fn overwrite_fn(value: impl FnOnce(&mut B, LocalId) -> Expr) -> t::TypedDecl {
     let mut b = B::default();
     let (i32, unit) = (b.i32(), b.unit());
     let x = b.local("x", i32);
     let one = b.int(1);
     let let_x = b.let_(x, Some(one));
     let px = b.place(x);
-    let two = b.int(2);
+    let v = value(&mut b, x);
     let assign = b.e(
         unit,
         K::Assign {
             place: Box::new(px),
-            value: Box::new(two),
+            value: Box::new(v),
         },
     );
     let tail = b.copy(x);
     let body = b.block(i32, vec![let_x, t::Stmt::Expr(assign)], Some(tail));
-    let f = b.func("app::again", vec![], i32, body);
-    let p = elaborated(&[f]);
-    let e = check_program(&p).expect_err("rejected");
-    assert_eq!(e.rule, Rule::CheckAssign);
+    b.func("app::again", vec![], i32, body)
+}
+
+/// `let x = 1; x = 2;` is `clear x; x := 2` (`elab.overwrite`, RFC 0032).
+#[test]
+fn overwriting_a_plain_local_clears_it_first() {
+    let p = checks(&[overwrite_fn(|b, _| b.int(2))]);
+    let text = serde_json::to_string(body_of(&p, "app::again")).unwrap();
+    assert!(text.contains("\"clear\""), "{text}");
+}
+
+/// `x = x;` reads the old value before it ends: the read goes to a
+/// temporary first.
+#[test]
+fn an_overwrite_reading_its_own_place_reads_first() {
+    checks(&[overwrite_fn(|b, x| b.copy(x))]);
 }
 
 /// A form this stage does not cover is reported at its node.
@@ -714,17 +763,10 @@ fn a_core_error_maps_back_to_its_source_node() {
     let x = b.local("x", i32);
     let one = b.int(1);
     let let_x = b.let_(x, Some(one));
-    let px = b.place(x);
-    let two = b.int(2);
-    let assign = b.e(
-        unit,
-        K::Assign {
-            place: Box::new(px),
-            value: Box::new(two),
-        },
-    );
-    let at = assign.node;
-    let then = b.block(unit, vec![t::Stmt::Expr(assign)], None);
+    // A call of a function the program does not declare.
+    let call = b.call("app::missing", unit, vec![]);
+    let at = call.node;
+    let then = b.block(unit, vec![t::Stmt::Expr(call)], None);
     let c0 = b.copy(cond);
     let iff = b.if_(unit, c0, then, None);
     let tail = b.copy(x);
@@ -733,7 +775,7 @@ fn a_core_error_maps_back_to_its_source_node() {
     let decls = [f];
     let p = elaborated(&decls);
     let e = check_program(&p).expect_err("rejected");
-    assert_eq!(e.rule, Rule::CheckAssign);
+    assert_eq!(e.rule, Rule::CheckCall);
     assert!(e.path.len() > 1, "inside an arm: {:?}", e.path);
     let Elaborated::Fn(f) = elaborate(&env(&decls), &decls[0]).unwrap() else {
         panic!("a function")
@@ -820,13 +862,15 @@ fn a_match_by_value_moves_the_scrutinee_where_it_binds() {
     let c::Stmt::Case { arms, .. } = &**rest else {
         panic!("a case by value: {rest:?}")
     };
-    assert_eq!(arms[0].1.0.len(), 1, "Dot binds its payload");
-    assert!(arms[1].1.0.is_empty(), "Empty binds nothing");
-    // `s` is moved in the `Dot` arm only. Until elaboration writes the drop
-    // of `s` in the `Empty` arm (no drop flags, `values.open.join`), the
-    // join after the match is rejected.
-    let e = check_program(&p).expect_err("the arms disagree on `s`");
-    assert_eq!(e.rule, Rule::CheckJoin);
+    assert_eq!(
+        arms[0].1.0.as_ref().map(Vec::len),
+        Some(1),
+        "Dot binds its payload"
+    );
+    assert!(arms[1].1.0.is_none(), "Empty binds nothing");
+    // `s` is moved in the `Dot` arm only; its enum is plain, so the join
+    // after the match takes it as unavailable (`values.open.join`).
+    check_program(&p).expect("a plain scrutinee merges at the join");
 }
 
 /// The same match on a place: `case` on the place, the payload copied.
@@ -944,4 +988,353 @@ fn a_struct_pattern_reads_fields_in_place() {
     let body = b.block(i32, vec![], Some(m));
     decls.push(b.func("app::px", vec![(p0, t::Mode::Shr)], i32, body));
     checks(&decls);
+}
+
+/// `fn ignore<T>(x: T, y: (T, i32)) {}`: each value of a type parameter is
+/// ended by the drop its class provides; the tuple is opened and its part
+/// dropped (`elab.table`, `core.ctx.drop`).
+#[test]
+fn values_of_a_type_parameter_are_dropped_at_the_return() {
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let i32 = b.i32();
+    let pair = b.ty(t::Ty::Tuple(vec![tp, i32]));
+    let unit = b.unit();
+    let x = b.local("x", tp);
+    let y = b.local("y", pair);
+    let body = b.block(unit, vec![], None);
+    let mut d = b.func(
+        "app::ignore",
+        vec![(x, t::Mode::Val), (y, t::Mode::Val)],
+        unit,
+        body,
+    );
+    let t::DeclKind::Fn(f) = &mut d.kind else {
+        unreachable!()
+    };
+    f.type_params = vec![t::TyParam {
+        name: "T".into(),
+        bounds: vec![],
+        default: None,
+    }];
+    let p = checks(&[d]);
+    let text = serde_json::to_string(body_of(&p, "app::ignore")).unwrap();
+    assert_eq!(text.matches(DROP).count(), 2, "{text}");
+    assert!(text.contains("unpack"), "{text}");
+}
+
+/// `enum Opt<T> { None, Some(T) }`.
+fn generic_opt() -> t::TypedDecl {
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let opt = b.path("app::Opt");
+    t::TypedDecl {
+        path: opt,
+        paths: b.paths.clone(),
+        file: 0,
+        node: NodeId(0),
+        tys: b.tys.clone(),
+        terms: vec![],
+        kind: t::DeclKind::Enum(t::EnumDecl {
+            type_params: vec![t::TyParam {
+                name: "T".into(),
+                bounds: vec![],
+                default: None,
+            }],
+            variants: vec![
+                ("None".into(), vec![]),
+                (
+                    "Some".into(),
+                    vec![t::FieldDecl {
+                        name: "0".into(),
+                        ty: tp,
+                        public: true,
+                    }],
+                ),
+            ],
+            logical: false,
+        }),
+    }
+}
+
+/// `enum Opt<T> { None, Some(T) }` and `fn ignore<T>(o: Opt<T>) {}`: the
+/// enum is not plain, so `o` is dropped at the return by a `case` whose
+/// `Some` arm drops the payload.
+#[test]
+fn a_value_of_a_generic_enum_is_dropped_by_cases() {
+    let e = generic_opt();
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let path = b.path("app::Opt");
+    let opt_t = b.ty(t::Ty::Adt {
+        path,
+        args: vec![tp],
+        indices: vec![],
+    });
+    let unit = b.unit();
+    let o = b.local("o", opt_t);
+    let body = b.block(unit, vec![], None);
+    let mut d = b.func("app::ignore", vec![(o, t::Mode::Val)], unit, body);
+    let t::DeclKind::Fn(f) = &mut d.kind else {
+        unreachable!()
+    };
+    f.type_params = vec![t::TyParam {
+        name: "T".into(),
+        bounds: vec![],
+        default: None,
+    }];
+    let p = checks(&[e, d]);
+    let text = body_of(&p, "app::ignore").to_string();
+    assert!(text.contains("case move o as"), "{text}");
+    assert!(text.contains("None() =>"), "{text}");
+    assert_eq!(text.matches(DROP).count(), 1, "{text}");
+}
+
+/// `struct Slot<T> { id: u32, item: Opt<T> }` and
+/// `fn id<T>(s: Slot<T>) -> u32 { s.id }`: `s` is opened, its `id` read,
+/// and its `item` moved to a local, which a `case` drops.
+#[test]
+fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
+    let e = generic_opt();
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let u32_ = b.ty(t::Ty::Int(t::IntTy::U32));
+    let path = b.path("app::Opt");
+    let opt_t = b.ty(t::Ty::Adt {
+        path,
+        args: vec![tp],
+        indices: vec![],
+    });
+    let slot = b.path("app::Slot");
+    let param = t::TyParam {
+        name: "T".into(),
+        bounds: vec![],
+        default: None,
+    };
+    let st = t::TypedDecl {
+        path: slot,
+        paths: b.paths.clone(),
+        file: 0,
+        node: NodeId(0),
+        tys: b.tys.clone(),
+        terms: vec![],
+        kind: t::DeclKind::Struct(t::StructDecl {
+            type_params: vec![param.clone()],
+            indices: vec![],
+            fields: vec![
+                t::FieldDecl {
+                    name: "id".into(),
+                    ty: u32_,
+                    public: true,
+                },
+                t::FieldDecl {
+                    name: "item".into(),
+                    ty: opt_t,
+                    public: true,
+                },
+            ],
+            tuple: false,
+            logical: false,
+        }),
+    };
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let u32_ = b.ty(t::Ty::Int(t::IntTy::U32));
+    let path = b.path("app::Slot");
+    let slot_t = b.ty(t::Ty::Adt {
+        path,
+        args: vec![tp],
+        indices: vec![],
+    });
+    let s_ = b.local("s", slot_t);
+    let read = b.field_copy(s_, "id", u32_);
+    let body = b.block(u32_, vec![], Some(read));
+    let mut d = b.func("app::id", vec![(s_, t::Mode::Val)], u32_, body);
+    let t::DeclKind::Fn(f) = &mut d.kind else {
+        unreachable!()
+    };
+    f.type_params = vec![param];
+    let p = checks(&[e, st, d]);
+    let text = body_of(&p, "app::id").to_string();
+    assert!(text.contains(":= move s.item;"), "{text}");
+    assert!(text.contains("None() =>"), "{text}");
+    assert_eq!(text.matches(DROP).count(), 1, "{text}");
+}
+
+/// The same parameter returned is moved, not dropped.
+#[test]
+fn a_value_of_a_type_parameter_returned_is_not_dropped() {
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let x = b.local("x", tp);
+    let tail = b.mov(x);
+    let body = b.block(tp, vec![], Some(tail));
+    let mut d = b.func("app::id", vec![(x, t::Mode::Val)], tp, body);
+    let t::DeclKind::Fn(f) = &mut d.kind else {
+        unreachable!()
+    };
+    f.type_params = vec![t::TyParam {
+        name: "T".into(),
+        bounds: vec![],
+        default: None,
+    }];
+    let p = checks(&[d]);
+    let text = serde_json::to_string(body_of(&p, "app::id")).unwrap();
+    assert!(!text.contains(DROP), "{text}");
+}
+
+fn generic(mut d: t::TypedDecl) -> t::TypedDecl {
+    let t::DeclKind::Fn(f) = &mut d.kind else {
+        unreachable!()
+    };
+    f.type_params = vec![t::TyParam {
+        name: "T".into(),
+        bounds: vec![],
+        default: None,
+    }];
+    d
+}
+
+/// `fn second<T>(t: (T, T)) -> T { t.1 }`: `t` is opened, its second
+/// field moved out, and its first dropped at the return
+/// (`values.open.move`, `values.open.owned`).
+#[test]
+fn moving_a_field_out_drops_the_others_at_the_return() {
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let pair = b.ty(t::Ty::Tuple(vec![tp, tp]));
+    let x = b.local("t", pair);
+    let tail = b.field_move(x, &["1"], &[tp]);
+    let body = b.block(tp, vec![], Some(tail));
+    let d = generic(b.func("app::second", vec![(x, t::Mode::Val)], tp, body));
+    let p = checks(&[d]);
+    let text = body_of(&p, "app::second").to_string();
+    assert_eq!(text.matches("unpack t;").count(), 1, "{text}");
+    assert!(text.contains("move t.0"), "{text}");
+    assert!(text.contains("move t.1"), "{text}");
+    assert_eq!(text.matches(DROP).count(), 1, "{text}");
+}
+
+/// `fn inner<T>(t: ((T, T), T)) -> T { t.0.1 }`: both levels are opened,
+/// and the two fields left are dropped.
+#[test]
+fn moving_a_nested_field_out_opens_each_level() {
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let pair = b.ty(t::Ty::Tuple(vec![tp, tp]));
+    let outer = b.ty(t::Ty::Tuple(vec![pair, tp]));
+    let x = b.local("t", outer);
+    let tail = b.field_move(x, &["0", "1"], &[pair, tp]);
+    let body = b.block(tp, vec![], Some(tail));
+    let d = generic(b.func("app::inner", vec![(x, t::Mode::Val)], tp, body));
+    let p = checks(&[d]);
+    let text = body_of(&p, "app::inner").to_string();
+    assert!(text.contains("unpack t;"), "{text}");
+    assert!(text.contains("unpack t.0;"), "{text}");
+    assert_eq!(text.matches(DROP).count(), 2, "{text}");
+}
+
+/// `fn both<T>(t: (T, T)) -> (T, T) { let a = t.0; let b = t.1; (b, a) }`:
+/// once every field is moved out, nothing is left to drop.
+#[test]
+fn a_place_with_every_field_moved_out_drops_nothing() {
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let pair = b.ty(t::Ty::Tuple(vec![tp, tp]));
+    let x = b.local("t", pair);
+    let l = b.local("a", tp);
+    let r = b.local("b", tp);
+    let m0 = b.field_move(x, &["0"], &[tp]);
+    let m1 = b.field_move(x, &["1"], &[tp]);
+    let let_a = b.let_(l, Some(m0));
+    let let_b = b.let_(r, Some(m1));
+    let ma = b.mov(l);
+    let mb = b.mov(r);
+    let tail = b.e(pair, K::Tuple(vec![mb, ma]));
+    let body = b.block(pair, vec![let_a, let_b], Some(tail));
+    let d = generic(b.func("app::both", vec![(x, t::Mode::Val)], pair, body));
+    let p = checks(&[d]);
+    let text = body_of(&p, "app::both").to_string();
+    assert_eq!(text.matches("unpack t;").count(), 1, "{text}");
+    assert!(!text.contains(DROP), "{text}");
+}
+
+/// `fn pick<T>(c: bool, t: (T, T)) -> T { if c { t.0 } else { t.1 } }`:
+/// the arms leave `t` open in different ways, so the join is rejected
+/// (`values.open.join`, P0305): there are no run-time drop flags.
+#[test]
+fn fields_moved_out_differently_on_two_paths_do_not_join() {
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let bool_ = b.bool();
+    let pair = b.ty(t::Ty::Tuple(vec![tp, tp]));
+    let c_ = b.local("c", bool_);
+    let x = b.local("t", pair);
+    let m0 = b.field_move(x, &["0"], &[tp]);
+    let m1 = b.field_move(x, &["1"], &[tp]);
+    let then = b.block(tp, vec![], Some(m0));
+    let els = b.block_e(tp, vec![], Some(m1));
+    let cond = b.copy(c_);
+    let iff = b.if_(tp, cond, then, Some(els));
+    let body = b.block(tp, vec![], Some(iff));
+    let d = generic(b.func(
+        "app::pick",
+        vec![(c_, t::Mode::Val), (x, t::Mode::Val)],
+        tp,
+        body,
+    ));
+    let p = elaborated(&[d]);
+    let e = check_program(&p).expect_err("rejected");
+    assert_eq!(e.rule, Rule::CheckJoin, "{e}\n{p}");
+}
+
+/// `struct Two<T> { first: T, second: T }` and
+/// `fn second<T>(t: Two<T>) -> T { t.second }`.
+#[test]
+fn moving_a_struct_field_out_drops_the_others() {
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let two = b.path("app::Two");
+    let param = t::TyParam {
+        name: "T".into(),
+        bounds: vec![],
+        default: None,
+    };
+    let st = t::TypedDecl {
+        path: two,
+        paths: b.paths.clone(),
+        file: 0,
+        node: NodeId(0),
+        tys: b.tys.clone(),
+        terms: vec![],
+        kind: t::DeclKind::Struct(t::StructDecl {
+            type_params: vec![param],
+            indices: vec![],
+            fields: ["first", "second"]
+                .map(|f| t::FieldDecl {
+                    name: f.into(),
+                    ty: tp,
+                    public: true,
+                })
+                .to_vec(),
+            tuple: false,
+            logical: false,
+        }),
+    };
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let path = b.path("app::Two");
+    let two_t = b.ty(t::Ty::Adt {
+        path,
+        args: vec![tp],
+        indices: vec![],
+    });
+    let x = b.local("t", two_t);
+    let tail = b.field_move(x, &["second"], &[tp]);
+    let body = b.block(tp, vec![], Some(tail));
+    let d = generic(b.func("app::second", vec![(x, t::Mode::Val)], tp, body));
+    let p = checks(&[st, d]);
+    let text = body_of(&p, "app::second").to_string();
+    assert!(text.contains("move t.first"), "{text}");
+    assert_eq!(text.matches(DROP).count(), 1, "{text}");
 }

@@ -13,8 +13,8 @@
 
 use super::context::RProj;
 use super::{
-    Callee, Const, Len, LogicalTy, Mode, NeedsParam, PermRecord, Program, Shape, StructDecl, Tm,
-    Ty, TyParam,
+    Callee, Const, EnumDecl, Integer, Len, LogicalTy, Mode, NeedsParam, PermRecord, Program, Shape,
+    StructDecl, Tm, Ty, TyParam,
 };
 use crate::proof_kernel::{CheckedLogicEnv, Term};
 use crate::runtime_model;
@@ -179,7 +179,7 @@ fn numeral_le(value: u128, max: u128) -> Term {
 
 /// The snapshot of an integer constant. A value out of range gives a term the
 /// kernel rejects.
-pub fn int_const(value: i128, width: u32, signed: bool) -> Tm {
+pub fn int_const(value: Integer, width: u32, signed: bool) -> Tm {
     let (domain, range) = match runtime_model::integer_snapshot(width, signed) {
         Ok(parts) => parts,
         Err(e) => return Tm::Unrepresented { what: e },
@@ -191,14 +191,17 @@ pub fn int_const(value: i128, width: u32, signed: bool) -> Tm {
         (1u128 << bits) - 1
     };
     let (v, magnitude) = if signed {
-        if value >= 0 {
-            (kapps(kc("Int.ofNat", &[]), [knat(value)]), value as u128)
+        if !value.is_negative() {
+            (
+                kapps(kc("Int.ofNat", &[]), [knat(value.magnitude())]),
+                value.magnitude(),
+            )
         } else {
-            let n = (-(value + 1)) as u128;
+            let n = value.magnitude() - 1;
             (kapps(kc("Int.negSucc", &[]), [knat(n)]), n)
         }
     } else {
-        let n = value.max(0) as u128;
+        let n = value.to_u128().unwrap_or(0);
         (knat(n), n)
     };
     embed(&kapps(
@@ -409,14 +412,6 @@ impl Ty {
     }
 
     /// A value of the type is copied by a read (`core.check.copy`).
-    pub fn is_copy(&self) -> bool {
-        match self {
-            Ty::Bool | Ty::Int { .. } | Ty::Ptr { .. } => true,
-            Ty::Tuple { elems } => elems.is_empty(),
-            _ => false,
-        }
-    }
-
     pub fn is_logical(&self) -> bool {
         matches!(self, Ty::Logical { .. })
     }
@@ -444,6 +439,116 @@ pub struct Kernel<'p> {
     pub program: &'p Program,
     env: RefCell<Result<CheckedLogicEnv, String>>,
     pub scope: Vec<TyParam>,
+}
+
+/// What deciding a type's classes needs: the declarations, the type
+/// parameters in scope, and a normalizer that replaces associated types
+/// where it can.
+#[derive(Clone, Copy)]
+pub struct Classes<'a> {
+    pub structs: &'a [StructDecl],
+    pub enums: &'a [EnumDecl],
+    pub scope: &'a [TyParam],
+    pub norm: &'a dyn Fn(&Ty) -> Ty,
+}
+
+impl Classes<'_> {
+    /// *Plain* (chapter 13): a primitive, a pointer, a function pointer, a
+    /// type parameter bounded `Copy`, or a struct, enum, tuple or array of
+    /// plain types declared with no cleanup and holding no permission
+    /// (`Kernel.isPlain`).
+    pub fn plain(&self, t: &Ty) -> bool {
+        plain_fuel(self, 64, t)
+    }
+
+    /// *Copy* (`core.check.copy`): a primitive, a pointer or a function
+    /// pointer; a tuple or array of Copy types; a type parameter bounded
+    /// `Copy`; or a struct or enum declared `Copy` whose fields or payloads,
+    /// at its arguments, are Copy (`Kernel.isCopy`).
+    pub fn copy(&self, t: &Ty) -> bool {
+        copy_fuel(self, 64, t)
+    }
+
+    fn param_copy(&self, name: &str) -> bool {
+        self.scope.iter().any(|q| q.name == name && q.copy)
+    }
+
+    /// The fields of a struct, or the payloads of an enum, at `args`,
+    /// with whether it is declared plain and Copy.
+    fn parts(&self, name: &str, args: &[Ty]) -> Option<(Vec<Ty>, bool, bool)> {
+        let sigma = |ps: &[TyParam]| {
+            ps.iter()
+                .map(|q| q.name.clone())
+                .zip(args.iter().cloned())
+                .collect::<Vec<_>>()
+        };
+        if let Some(d) = self.structs.iter().find(|d| d.name == name) {
+            let s = sigma(&d.type_params);
+            let us = d.fields.iter().map(|f| f.1.subst(&s, &[])).collect();
+            Some((us, d.plain, d.copy))
+        } else if let Some(d) = self.enums.iter().find(|d| d.name == name) {
+            let s = sigma(&d.type_params);
+            let us = d
+                .variants
+                .iter()
+                .flat_map(|v| v.1.iter().map(|u| u.subst(&s, &[])))
+                .collect();
+            Some((us, d.plain, d.copy))
+        } else {
+            None
+        }
+    }
+}
+
+fn copy_fuel(c: &Classes, fuel: u32, t: &Ty) -> bool {
+    let Some(n) = fuel.checked_sub(1) else {
+        return false;
+    };
+    let copy = |u: &Ty| copy_fuel(c, n, u);
+    match (c.norm)(t) {
+        Ty::Bool
+        | Ty::Int { .. }
+        | Ty::Char
+        | Ty::Float { .. }
+        | Ty::Ptr { .. }
+        | Ty::FnPtr { .. }
+        | Ty::ExternFn { .. } => true,
+        Ty::Tuple { elems } => elems.iter().all(copy),
+        Ty::Array { elem, .. } => copy(&elem),
+        Ty::Param { name } => c.param_copy(&name),
+        Ty::Named { name, args, .. } => c
+            .parts(&name, &args)
+            .is_some_and(|(us, _, declared)| declared && us.iter().all(copy)),
+        _ => false,
+    }
+}
+
+fn plain_fuel(c: &Classes, fuel: u32, t: &Ty) -> bool {
+    let Some(n) = fuel.checked_sub(1) else {
+        return false;
+    };
+    let plain = |u: &Ty| plain_fuel(c, n, u);
+    match (c.norm)(t) {
+        Ty::Bool
+        | Ty::Int { .. }
+        | Ty::Char
+        | Ty::Float { .. }
+        | Ty::Ptr { .. }
+        | Ty::FnPtr { .. }
+        | Ty::ExternFn { .. }
+        | Ty::Never => true,
+        Ty::Tuple { elems } => elems.iter().all(plain),
+        Ty::Array { elem, .. } => plain(&elem),
+        Ty::Logical {
+            ty: LogicalTy::Perm { .. },
+        } => false,
+        Ty::Logical { .. } => true,
+        Ty::Param { name } => c.param_copy(&name),
+        Ty::Named { name, args, .. } => c
+            .parts(&name, &args)
+            .is_some_and(|(us, declared, _)| declared && us.iter().all(plain)),
+        _ => false,
+    }
 }
 
 impl<'p> Kernel<'p> {
@@ -1284,26 +1389,36 @@ impl<'p> Kernel<'p> {
         }
     }
 
+    /// `Classes::copy` under the type parameters in scope.
     pub fn copy(&self, t: &Ty) -> bool {
-        t.is_copy()
+        self.classes(&|t| self.norm_ty(t)).copy(t)
     }
 
+    /// `Classes::plain` under the type parameters in scope.
     pub fn plain(&self, t: &Ty) -> bool {
-        match t {
-            Ty::Bool | Ty::Int { .. } | Ty::Ptr { .. } => true,
-            Ty::Tuple { elems } => elems.is_empty(),
-            Ty::Named { name, .. } => self
-                .program
-                .structs
-                .iter()
-                .find(|d| &d.name == name)
-                .is_some_and(|d| d.plain),
-            _ => false,
+        self.classes(&|t| self.norm_ty(t)).plain(t)
+    }
+
+    fn classes<'a>(&'a self, norm: &'a dyn Fn(&Ty) -> Ty) -> Classes<'a> {
+        Classes {
+            structs: &self.program.structs,
+            enums: &self.program.enums,
+            scope: &self.scope,
+            norm,
         }
     }
 
-    pub fn droppable(&self, _t: &Ty) -> bool {
-        false
+    /// `core.ctx.drop`: a `drop` exists for the type. Today that is a type
+    /// parameter in scope that is not marked `?Discard` (`Kernel.isDroppable`);
+    /// a type implementing `Drop` is not yet in the core.
+    pub fn droppable(&self, t: &Ty) -> bool {
+        match t {
+            Ty::Param { name } => self
+                .scope
+                .iter()
+                .any(|q| q.name == *name && !q.maybe_linear),
+            _ => false,
+        }
     }
 
     /// The fields of a struct type, or the components of a tuple by position.
@@ -1322,6 +1437,20 @@ impl<'p> Kernel<'p> {
 
     pub fn depended_on(&self, _t: &Ty, _f: &str) -> bool {
         false
+    }
+
+    /// A struct type declared `!Discard`: an open place of it keeps an
+    /// enclosing obligation until `destruct` (`Kernel.isLinearStruct`).
+    pub fn linear(&self, t: &Ty) -> bool {
+        match t {
+            Ty::Named { name, .. } => self
+                .program
+                .structs
+                .iter()
+                .find(|d| &d.name == name)
+                .is_some_and(|d| d.linear),
+            _ => false,
+        }
     }
 
     pub fn destructible(&self, _t: &Ty) -> bool {

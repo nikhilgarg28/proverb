@@ -205,10 +205,7 @@ pub enum Ty {
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Const {
     Int {
-        /// Written as a decimal string, so a value beyond 64 bits survives a
-        /// reader that holds JSON numbers as floats.
-        #[serde(with = "decimal")]
-        value: i128,
+        value: Integer,
         width: u32,
         signed: bool,
     },
@@ -378,6 +375,10 @@ pub enum RVal {
     },
 }
 
+/// A by-value `case` arm after its variant: the binder list, if written
+/// (`V(x..)`, even `V()`, moves the operand; `None` is `V =>`), and the body.
+pub type CaseArm = (Option<Vec<String>>, Stmt);
+
 /// `s` of `core.syntax.statements`. A statement holds the rest of its block.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -421,11 +422,13 @@ pub enum Stmt {
         proofs: Vec<Tm>,
         rest: Box<Stmt>,
     },
-    /// `case o of { V(x..) => s | .. }`; `h` names the fact in each arm.
+    /// `case o of { V(x..) => s | V => s | .. }`; `h` names the fact in each
+    /// arm. An arm with a binder list (`Some`, even empty: `V()`) moves `o`;
+    /// `V =>` (`None`) leaves it (RFC 0034).
     Case {
         o: Operand,
         h: String,
-        arms: Vec<(String, (Vec<String>, Stmt))>,
+        arms: Vec<(String, CaseArm)>,
     },
     CasePlace {
         exclusive: bool,
@@ -481,6 +484,12 @@ pub enum Stmt {
         x: String,
         rest: Box<Stmt>,
     },
+    /// `clear p; s` (RFC 0032): the plain value in `p` ends, and `p` is
+    /// moved-out.
+    Clear {
+        p: Place,
+        rest: Box<Stmt>,
+    },
     Hold {
         x: String,
         exclusive: bool,
@@ -529,6 +538,13 @@ pub struct NeedsParam {
 pub struct TyParam {
     pub name: String,
     pub bounds: Vec<String>,
+    /// Marked `?Discard` (`types.param.discard`): no `drop` exists for it.
+    #[serde(default)]
+    pub maybe_linear: bool,
+    /// Bounded `Copy` (`types.param.copy`): its values may be copied
+    /// (`core.check.generic`).
+    #[serde(default)]
+    pub copy: bool,
 }
 
 /// An owned result, or the places an accessor yields with their modes
@@ -611,11 +627,23 @@ pub enum OpMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Intrinsic {
-    Arith { op: ArithOp, mode: OpMode },
-    Cmp { op: CmpOp },
+    Arith {
+        op: ArithOp,
+        mode: OpMode,
+    },
+    Cmp {
+        op: CmpOp,
+    },
     Not,
-    Neg { mode: OpMode },
-    Convert { mode: OpMode },
+    Neg {
+        mode: OpMode,
+    },
+    Convert {
+        mode: OpMode,
+    },
+    /// `drop<T>(move p)` (`core.ctx.drop`): ends a whole value of a type
+    /// that is `Discard` and not plain.
+    Drop,
 }
 
 /// An enum: each variant with its payload types, which may mention the
@@ -626,6 +654,14 @@ pub struct EnumDecl {
     pub name: String,
     pub type_params: Vec<TyParam>,
     pub variants: Vec<(String, Vec<Ty>)>,
+    /// Declared with no cleanup: not `!Discard` and no `Drop`. The enum is
+    /// plain when this holds and every payload is plain.
+    #[serde(default)]
+    pub plain: bool,
+    /// Declared `Copy` (`types.class.copy`). The enum is Copy when this
+    /// holds and every payload is Copy.
+    #[serde(default)]
+    pub copy: bool,
 }
 
 /// A struct; a field's type may mention the type parameters and indices.
@@ -636,7 +672,17 @@ pub struct StructDecl {
     pub type_params: Vec<TyParam>,
     pub indices: Vec<String>,
     pub fields: Vec<(String, Ty)>,
+    /// Declared with no cleanup: not `!Discard` and no `Drop`. The struct is
+    /// plain when this holds and every field is plain.
     pub plain: bool,
+    /// Declared `!Discard`: an open place of it keeps an enclosing
+    /// obligation until `destruct`.
+    #[serde(default)]
+    pub linear: bool,
+    /// Declared `Copy` (`types.class.copy`). The struct is Copy when this
+    /// holds and every field is Copy.
+    #[serde(default)]
+    pub copy: bool,
 }
 
 /// A trait as the logic sees it: the family of the types of its logical
@@ -761,16 +807,131 @@ pub struct Fixture {
 }
 
 /// An `i128` as a decimal string in JSON.
-mod decimal {
-    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+/// A mathematical integer in the range of the integer types, from
+/// `-2^127` to `2^128 - 1`: a sign and a magnitude. It is written as a
+/// decimal string, so a value beyond 64 bits survives a reader that holds
+/// JSON numbers as floats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Integer {
+    negative: bool,
+    magnitude: u128,
+}
 
-    pub fn serialize<S: Serializer>(v: &i128, s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_str(&v.to_string())
+impl Integer {
+    /// `-magnitude` if `negative`, else `magnitude`; `None` below `-2^127`.
+    pub fn new(negative: bool, magnitude: u128) -> Option<Integer> {
+        if negative && magnitude > 1u128 << 127 {
+            return None;
+        }
+        Some(Integer {
+            negative: negative && magnitude != 0,
+            magnitude,
+        })
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<i128, D::Error> {
+    pub fn is_negative(self) -> bool {
+        self.negative
+    }
+
+    /// The absolute value.
+    pub fn magnitude(self) -> u128 {
+        self.magnitude
+    }
+
+    pub fn to_i128(self) -> Option<i128> {
+        if self.negative {
+            0i128.checked_sub_unsigned(self.magnitude)
+        } else {
+            i128::try_from(self.magnitude).ok()
+        }
+    }
+
+    pub fn to_u128(self) -> Option<u128> {
+        (!self.negative).then_some(self.magnitude)
+    }
+
+    /// The two's complement bits of the value in `width` bits.
+    pub fn bits(self, width: u32) -> u128 {
+        let v = if self.negative {
+            self.magnitude.wrapping_neg()
+        } else {
+            self.magnitude
+        };
+        if width >= 128 {
+            v
+        } else {
+            v & ((1u128 << width) - 1)
+        }
+    }
+
+    /// Whether the value is in the range of the integer type.
+    pub fn fits(self, width: u32, signed: bool) -> bool {
+        match (signed, width) {
+            (_, 0) => self.magnitude == 0,
+            (false, w) => !self.negative && (w >= 128 || self.magnitude < 1u128 << w),
+            (true, w) if w > 128 => true,
+            (true, w) => {
+                let half = 1u128 << (w - 1);
+                if self.negative {
+                    self.magnitude <= half
+                } else {
+                    self.magnitude < half
+                }
+            }
+        }
+    }
+}
+
+impl From<i128> for Integer {
+    fn from(v: i128) -> Integer {
+        Integer {
+            negative: v < 0,
+            magnitude: v.unsigned_abs(),
+        }
+    }
+}
+
+impl From<u128> for Integer {
+    fn from(v: u128) -> Integer {
+        Integer {
+            negative: false,
+            magnitude: v,
+        }
+    }
+}
+
+impl std::fmt::Display for Integer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.negative {
+            write!(f, "-")?;
+        }
+        write!(f, "{}", self.magnitude)
+    }
+}
+
+impl std::str::FromStr for Integer {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Integer, String> {
+        let (negative, digits) = match text.strip_prefix('-') {
+            Some(rest) => (true, rest),
+            None => (false, text),
+        };
+        let magnitude = digits.parse::<u128>().map_err(|e| format!("{text}: {e}"))?;
+        Integer::new(negative, magnitude).ok_or_else(|| format!("{text}: below -2^127"))
+    }
+}
+
+impl Serialize for Integer {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for Integer {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Integer, D::Error> {
         let text = String::deserialize(d)?;
-        text.parse().map_err(D::Error::custom)
+        text.parse().map_err(serde::de::Error::custom)
     }
 }
 
@@ -779,6 +940,7 @@ pub mod context;
 pub mod erase;
 pub mod error;
 pub mod kernel;
+pub mod print;
 
 #[cfg(test)]
 mod tests;

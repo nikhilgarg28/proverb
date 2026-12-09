@@ -27,6 +27,8 @@ pub enum Rule {
     CheckCallPart,
     #[serde(rename = "core.check.case")]
     CheckCase,
+    #[serde(rename = "core.check.clear")]
+    CheckClear,
     #[serde(rename = "core.check.construct")]
     CheckConstruct,
     #[serde(rename = "core.check.copy")]
@@ -83,6 +85,8 @@ pub enum Rule {
     CheckUnpack,
     #[serde(rename = "core.ctx")]
     Ctx,
+    #[serde(rename = "core.ctx.drop")]
+    CtxDrop,
     #[serde(rename = "core.ctx.unsized")]
     CtxUnsized,
     #[serde(rename = "core.syntax.functions")]
@@ -114,6 +118,7 @@ impl Rule {
             Rule::CheckCallPointer => "core.check.call-pointer",
             Rule::CheckCallPart => "core.check.call.part",
             Rule::CheckCase => "core.check.case",
+            Rule::CheckClear => "core.check.clear",
             Rule::CheckConstruct => "core.check.construct",
             Rule::CheckCopy => "core.check.copy",
             Rule::CheckDestruct => "core.check.destruct",
@@ -142,6 +147,7 @@ impl Rule {
             Rule::CheckTrait => "core.check.trait",
             Rule::CheckUnpack => "core.check.unpack",
             Rule::Ctx => "core.ctx",
+            Rule::CtxDrop => "core.ctx.drop",
             Rule::CtxUnsized => "core.ctx.unsized",
             Rule::SyntaxFunctions => "core.syntax.functions",
             Rule::SyntaxPlaces => "core.syntax.places",

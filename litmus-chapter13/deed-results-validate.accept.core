@@ -1,0 +1,31 @@
+#[erased]
+erased fn make<; s: Bool, h: Eq.{1} Bool s s>() -> (result: val (); at: Asset Bool, out: Deed(Bool, Charter.bool, at, s)) {
+    var unit: ();
+    unit := Deed::create<; Bool, Charter.bool, s>(; h) -> (asset, deed);
+    end unit;
+    return ((); asset, perm deed)
+}
+
+#[erased]
+erased fn validate<; x: Asset Bool, s: Bool>(; perm borrowed: &Deed(Bool, Charter.bool, x, s)) -> (result: val (); value: Bool, proof: Eq.{1} Bool value value) {
+    var unit: ();
+    unit := Deed::validate<; Bool, Charter.bool, x, s>(; &borrowed) -> (valid);
+    end unit;
+    return ((); s, valid)
+}
+
+fn main() -> (result: val u32) {
+    var unit: ();
+    unit := make<; Bool.true, Eq.refl.{1} Bool Bool.true>() -> (first asset, first);
+    end unit;
+    var unit: ();
+    unit := validate<; first asset, Bool.true>(; &first) -> (value, its proof);
+    end unit;
+    var unit: ();
+    unit := Deed::create<; Bool, Charter.bool, value>(; its proof) -> (second asset, second);
+    end unit;
+    var unit: ();
+    unit := Deed::validate<; Bool, Charter.bool, first asset, Bool.true>(; &first) -> (still live);
+    end unit;
+    return (42u32)
+}

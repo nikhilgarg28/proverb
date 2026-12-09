@@ -169,9 +169,11 @@ inductive Stmt (Tm LT : Type) where
   | destruct (p : Place Tm LT) (rest : Stmt Tm LT)
   /-- `pack p using (t..); s` -/
   | pack (p : Place Tm LT) (proofs : List Tm) (rest : Stmt Tm LT)
-  /-- `case o of { V(x..) => s | .. }`, by value on an enum tag or a bool. The
-  fact that the scrutinee is `V` is bound to `h` in each arm. -/
-  | case (o : Operand Tm LT) (h : String) (arms : List (String × List String × Stmt Tm LT))
+  /-- `case o of { V(x..) => s | V => s | .. }`, by value on an enum tag or
+  a bool. The fact that the scrutinee is `V` is bound to `h` in each arm. An
+  arm with a binder list (`some xs`, even `V()`) moves `o`; `V =>` (`none`)
+  leaves it (RFC 0034). -/
+  | case (o : Operand Tm LT) (h : String) (arms : List (String × Option (List String) × Stmt Tm LT))
   /-- `case M p of { V => s | .. }`, on the tag of a place, `M` being `&` or
   `&mut`; the payload is `p@V` in each arm. -/
   | casePlace (exclusive : Bool) (p : Place Tm LT) (h : String) (arms : List (String × Stmt Tm LT))
@@ -195,6 +197,8 @@ inductive Stmt (Tm LT : Type) where
   | abort
   /-- `end x; s` -/
   | endE (x : String) (rest : Stmt Tm LT)
+  /-- `clear p; s` (RFC 0032): the plain value in `p` ends; `p` is moved-out. -/
+  | clear (p : Place Tm LT) (rest : Stmt Tm LT)
   /-- `hold x = M p apart (t..); s` -/
   | hold (x : String) (exclusive : Bool) (p : Place Tm LT) (apart : List Tm) (rest : Stmt Tm LT)
   /-- `hold x = f(arg..; a..) -> (y..) apart (t..); s` -/
@@ -220,6 +224,11 @@ structure NeedsParam (LT : Type) where
 structure TyParam where
   name : String
   bounds : List String := []
+  /-- Marked `?Discard` (`types.param.discard`): no `drop` exists for it. -/
+  maybeLinear : Bool := false
+  /-- Bounded `Copy` (`types.param.copy`): its values may be copied
+  (`core.check.generic`). -/
+  copy : Bool := false
 
 /-- `R ::= val T | & T | &mut T | (B T, ..)` (`core.syntax.functions`): an
 owned result, or the places an accessor yields, each with its mode. `& T` is
@@ -254,6 +263,9 @@ inductive Intrinsic where
   | not
   | neg (mode : OpMode)
   | convert (mode : OpMode)
+  /-- `drop<T>(move p)` (`core.ctx.drop`): ends a whole value of a type that
+  is `Discard` and not plain. -/
+  | drop
   deriving Repr, DecidableEq, Inhabited
 
 /-- `fn f<a: I + .., y: A..>(x: M T, ..; z: A, ..) -> (R; w: A, ..)`
