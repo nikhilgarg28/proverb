@@ -9,16 +9,14 @@
 
 The owner chose witness tables ([chapter13-dictionary-shape](chapter13-dictionary-shape.md)).
 This is the plan for building them, with the questions it must answer
-before code. Release builds keep specializing; both profiles share the
-chapter 13 erasure up to the point where a generic function is compiled.
+before code.
 
 Whether an instance is compiled through the shared body or specialized is
 a policy that erasure asks once per instance (generic function and type
-arguments), not a property of the build. Today's policy is "dictionaries
-in development builds, specialization in release builds"; a later policy
-can mix them, for example specializing hot or small instances in a
-development build, without changing the shared bodies, the adapters or
-the IR.
+arguments), not a property of the build: the build profile does not pick
+it. Which instances to share is an open owner decision (P1 below);
+changing the policy never changes the shared bodies, the adapters or the
+IR.
 
 ## Plan
 
@@ -61,14 +59,15 @@ the IR.
    and the symbolic size and alignment constants.
 8. **Models and tests.** The Lean erasure model emits the same shared
    bodies and adapters; `lean-compare erase` compares them, and
-   `diff-run --core` runs every generic program in both profiles on Lean
-   and all three backends.
+   `diff-run --core` runs every generic program under both policies on
+   Lean and all three backends.
 9. **The policy.** Erasure takes a function from an instance to
    `Shared` or `Specialized`. The adapter of a `Shared` instance and the
    body of a `Specialized` one have the same name and the same concrete
    ABI, so callers, function addresses and the backends never see which
    was chosen. The Lean model takes the same policy as a parameter, and
-   `lean-compare erase` runs both of today's policies.
+   `lean-compare erase` runs both of the extreme policies (share every
+   instance, specialize every instance).
 
 ## Questions
 
@@ -78,6 +77,24 @@ the IR.
 - **W2.** A generic function called only at one instance in the program
   could be specialized in development builds too. Recommended: no; one
   rule per profile, so development builds test the dictionary path.
+- **P1.** Which instances go through the shared body. The policy sees
+  one instance (function and type arguments) and the frozen program, and
+  must be a pure function of them, so erasure stays parallel and
+  deterministic. A rule on how many instances a function has does not fit:
+  which instances exist depends on the policy itself (a shared body asks
+  for no instances at its parameters' types), so it needs a fixed point.
+  Options:
+  (a) a size rule: specialize an instance when its function's Core body
+  is small (at most N statements, N = 24 to start, measured on the
+  corpus and benchmarks), share it otherwise. In a small body, witness
+  arithmetic and byte copies cost more than the work, and the specialized
+  copy is cheap and inlines; a large body is compiled once, which saves
+  code size and compile time.
+  (b) share every instance; specialize only where the source asks (an
+  attribute, through an RFC).
+  (c) specialize every instance; share only where the source asks.
+  Recommended: (a) now, with a per-function source override as a later
+  RFC if measurements call for it.
 - **W3.** A shared body's locals of parameter type: one slot each (simple,
   more stack) or slots reused across disjoint lifetimes. Recommended: one
   each for now.
