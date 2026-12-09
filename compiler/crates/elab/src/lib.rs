@@ -410,6 +410,7 @@ fn run(
                 !f.logical
                     || logic::charter::deed(checked, f.ty)
                     || matches!(sigs.interner.global_kind(f.ty), Kind::Unknown)
+                    || sigs.interner.global_kind(f.ty).logical()
                     || matches!(sigs.interner.global_kind(f.ty), Kind::Adt(item, _) if
                     sigs.adts.get(&item).is_some_and(|a| a.logical && a.copy && !a.not_discard))
             })

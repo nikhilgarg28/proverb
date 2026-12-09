@@ -605,10 +605,24 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    /// A value where a logical type is expected stands for its model
+    /// (`types.logical.model.structural`): an unsigned integer is a `Nat`,
+    /// any integer and a `Nat` an `Int`, and a `bool` a proposition.
+    fn by_model(&self, found: Ty, expected: Ty) -> bool {
+        matches!(
+            (self.kind(found), self.kind(expected)),
+            (Kind::Int(i), Kind::Nat) if !i.signed()
+        ) || matches!(
+            (self.kind(found), self.kind(expected)),
+            (Kind::Int(_) | Kind::Nat, Kind::LogicInt) | (Kind::Bool, Kind::Prop)
+        )
+    }
+
     fn fits(&self, kind: VarKind, t: Ty) -> bool {
         match kind {
             VarKind::Any => true,
-            VarKind::Int => matches!(self.tys.kind(t), Kind::Int(_)),
+            // a number written where a logical number is expected is one
+            VarKind::Int => matches!(self.tys.kind(t), Kind::Int(_) | Kind::Nat | Kind::LogicInt),
             VarKind::Float => matches!(self.tys.kind(t), Kind::Float(_)),
         }
     }
@@ -1016,6 +1030,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn expect(&mut self, n: Node<'r>, found: Ty, exp: Option<&Exp<'r>>) {
         if let Some(exp) = exp
             && self.shallow(found) != self.common.never
+            && !self.by_model(found, exp.ty)
             && !self.unify(found, exp.ty)
         {
             self.mismatch(n, exp, found);
@@ -5083,7 +5098,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>" => {
                 let lt = self.check(l, None);
                 if self.operands(&op, span, (l.span(), "the other operand"), lt, r) {
-                    lt
+                    // the difference of two naturals can be negative
+                    if op == "-" && self.kind(lt) == Kind::Nat {
+                        self.mk(Kind::LogicInt)
+                    } else {
+                        lt
+                    }
                 } else {
                     self.error_ty()
                 }
@@ -5164,7 +5184,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     return self.int_lit(tok, Some((span, n.span())));
                 }
                 let t = self.check(e, None);
-                if !self.numeric(t, false) {
+                if !self.numeric(t, false) && self.kind(t) != Kind::LogicInt {
                     self.no_operator(
                         "-",
                         span,
@@ -5334,6 +5354,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         self.check(r, Some(&exp));
         let (defined, what) = match base {
+            "+" | "-" | "*" if matches!(self.kind(lt), Kind::Nat | Kind::LogicInt) => (true, ""),
+            "+" | "-" | "*" | "/" | "%" if matches!(self.kind(lt), Kind::Nat | Kind::LogicInt) => (
+                false,
+                "on `Nat` and `Int`, the logic defines `+`, `-` and `*`",
+            ),
             "+" | "-" | "*" | "/" | "%" => (
                 self.numeric(lt, false),
                 "the arithmetic operators are defined on integers and floats of one type",
