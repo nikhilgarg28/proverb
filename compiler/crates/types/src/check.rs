@@ -1321,6 +1321,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    /// A runtime value whose model is not computed here yet: a struct,
+    /// enum, array, slice or parameter (as `stands_for` takes them).
+    fn model_pending(&mut self, t: Ty) -> bool {
+        let t = self.shallow(t);
+        match self.tys.kind(t) {
+            Kind::Adt(id, _) => self.cx.sigs.adts.get(&id).is_some_and(|a| !a.logical),
+            Kind::Array(..) | Kind::Slice(_) | Kind::Param(_) | Kind::Associated(..) => true,
+            _ => false,
+        }
+    }
+
     /// Two numbers of logical code: the type they meet at, `Int` if either
     /// is one, else `Nat`. A literal not yet fixed takes the other's type.
     fn numbers(&mut self, a: Ty, b: Ty) -> Option<Ty> {
@@ -1365,7 +1376,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.check(r, Some(&exp));
                 prop
             }
-            "+" | "-" | "*" | "/" | "%" => {
+            "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>" => {
                 let (lt, rt) = (self.check(l, None), self.check(r, None));
                 let known = |s: &Self, t: Ty| !matches!(s.kind(t), Kind::Unknown | Kind::Error);
                 if !known(self, lt) || !known(self, rt) {
@@ -1374,6 +1385,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     } else {
                         self.unknown()
                     };
+                }
+                // on a model this stage does not compute, the operator is
+                // its trait's member (`ops.trait.logic`), not checked yet
+                if self.model_pending(lt) || self.model_pending(rt) {
+                    return self.unknown();
                 }
                 let Some(t) = self.numbers(lt, rt) else {
                     let bad = if self.number(lt).is_none() { lt } else { rt };
@@ -5564,12 +5580,33 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if self.logic {
             match op {
                 K::Bang => {
+                    let t = self.check(e, None);
+                    // on an `Int`, `!` is its complement (`ops.trait.logic`)
+                    if let Some(number) = self.number(t) {
+                        if self.kind(number) == Kind::Nat {
+                            self.no_operator(
+                                "!",
+                                span,
+                                t,
+                                "in logical code, `!` negates a proposition and complements an `Int`; a `Nat` has no complement",
+                            );
+                            return self.error_ty();
+                        }
+                        let int = self.mk(Kind::LogicInt);
+                        if matches!(self.kind(number), Kind::Var(_)) {
+                            self.unify(number, int);
+                        }
+                        return int;
+                    }
+                    if self.model_pending(t) {
+                        return self.unknown();
+                    }
                     let prop = self.mk(Kind::Prop);
                     let exp = Exp {
                         ty: prop,
                         why: self.why(span, Reason::Said("`!` negates a proposition")),
                     };
-                    self.check(e, Some(&exp));
+                    self.expect(e, t, Some(&exp));
                     return prop;
                 }
                 // a negative literal is one value, an `Int` unless fixed

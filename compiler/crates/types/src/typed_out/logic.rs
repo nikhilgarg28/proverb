@@ -253,6 +253,11 @@ impl<'a> Emit<'a> {
             "*" => (L::Mul, false),
             "/" => (L::Div, false),
             "%" => (L::Rem, false),
+            "&" => (L::BitAnd, false),
+            "|" => (L::BitOr, false),
+            "^" => (L::BitXor, false),
+            "<<" => (L::Shl, false),
+            ">>" => (L::Shr, false),
             "==" => (L::Eq, false),
             "!=" => (L::Ne, false),
             "<" => (L::Lt, false),
@@ -277,6 +282,13 @@ impl<'a> Emit<'a> {
             return unsupported(n, "an operator with a missing operand");
         };
         let (op, arg) = match token {
+            "!" if {
+                let ty = self.expr_ty(n)?;
+                self.tys[ty.0 as usize] == t::Ty::IntLogic
+            } =>
+            {
+                (t::LogicOp::Complement, self.term(operand)?)
+            }
             "!" => (t::LogicOp::Not, self.prop(operand)?),
             "-" => (t::LogicOp::Neg, self.term(operand)?),
             _ => return unsupported(n, format!("the prefix `{token}` in logical code")),
