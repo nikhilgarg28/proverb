@@ -178,16 +178,11 @@ of the tree is written against them in the build.
 ## Unresolved questions
 
 The eleven choices are recorded on the issue. The review found one more
-form, recorded as G1 on [surface-grammar](../../issues/surface-grammar.md):
-
-- **G1.** A match arm may be written `h: pattern => ..`. The parser
-  reads it and elaboration gives `h` a proof that the scrutinee equals the
-  pattern; the elaboration tests use it to `prove` and `rewrite` with that
-  equation. No rule of the specification defines it. Recommendation: (a)
-  keep it, and state its meaning in `ops.match.facts` when RFC 0029 is
-  built; (b) remove it, and let a proof come from the arm's facts alone.
-  (a) is recommended: it names the fact that an arm otherwise holds
-  anonymously, as `let .. #h` names a contract's proof.
+form, G1 on [surface-grammar](../../issues/surface-grammar.md): named
+match arms `h: pattern =>`, which the parser read with no rule behind
+them. The owner decided them together with named `if` branches
+(`if h: c`); RFC 0029 states both as `ops.match.named`, and this chapter's
+grammar reads both.
 
 The examples' acceptance of RFC 0018's `#[attr(..)]` and RFC 0027's
 defaults depends on those RFCs; chapter 28 and 31 references depend on
