@@ -1,12 +1,11 @@
-trees: 436
-82: a value whose model is not computed yet
+trees: 441
+84: a value whose model is not computed yet
 72: this logical expression (IndexExpr)
 30: a call whose implementations this stage did not find
 25: a declaration with a logical or const parameter
-8: a function whose body was not checked
 4: a `match` with nothing to match
 4: a type of the standard library's permissions
-3: a type this stage does not check yet
+4: a type this stage does not check yet
 3: an accessor
 3: an associated type with bounds or indices
 2: a call of a runtime function in logical code

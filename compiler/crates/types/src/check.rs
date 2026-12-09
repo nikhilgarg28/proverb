@@ -466,9 +466,10 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
             ..FnResult::default()
         };
     }
-    // logic fn bodies are not checked here yet
-    let runtime = block.filter(|b| !(f.logic && !f.permission_step) && !elided(*b));
-    if runtime.is_none() && !has_propositions(decl) {
+    let written = block.filter(|b| !elided(*b));
+    // a logic fn's body is logical code (`logic.fn`)
+    let logic = f.logic && !f.permission_step;
+    if written.is_none() && !has_propositions(decl) {
         return FnResult::default();
     }
     let mut fcx = Fcx {
@@ -519,7 +520,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     };
     fcx.params(decl);
     fcx.signature(decl);
-    let Some(body) = runtime else {
+    let Some(body) = written else {
         let mut result = fcx.finish();
         result.logical = result.body.take();
         // the locals listed are a body's
@@ -531,6 +532,12 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         span,
         reason: Reason::Returns,
     });
+    if logic {
+        fcx.logical(|s| s.body(body, f.ret, why));
+        let mut result = fcx.finish();
+        result.logical = result.body.take();
+        return result;
+    }
     fcx.body(body, f.ret, why);
     fcx.finish()
 }
@@ -6187,11 +6194,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let Some((cond, then, els)) = n.conditional_parts() else {
             return self.unknown();
         };
-        let b = self.bool();
         let kw = n.child(K::If).map_or(n.span(), |k| k.span());
-        let cexp = Exp {
-            ty: b,
-            why: self.why(kw, Reason::Said("the condition of `if` is a `bool`")),
+        // in logical code the condition is a proposition, a `bool` taken
+        // as one (`b === true`)
+        let cexp = if self.logic {
+            Exp {
+                ty: self.mk(Kind::Prop),
+                why: self.why(
+                    kw,
+                    Reason::Said("the condition of `if` in logical code is a proposition"),
+                ),
+            }
+        } else {
+            Exp {
+                ty: self.bool(),
+                why: self.why(kw, Reason::Said("the condition of `if` is a `bool`")),
+            }
         };
         self.check(cond, Some(&cexp));
         match els {

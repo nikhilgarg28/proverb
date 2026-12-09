@@ -120,9 +120,9 @@ fn std::lifetime::State::assoc_ended	typed trees: a call whose implementations t
 fn std::lifetime::State::end_with_frame	typed trees: a call whose implementations this stage did not find
 fn std::lifetime::State::end_frame	typed trees: a call whose implementations this stage did not find
 fn std::lifetime::State::valid_live	typed trees: a call whose implementations this stage did not find
-fn std::lifetime::impl#4::join	typed trees: a function whose body was not checked
-fn std::lifetime::impl#4::valid	typed trees: a function whose body was not checked
-fn std::lifetime::impl#4::empty	typed trees: a function whose body was not checked
+fn std::lifetime::impl#4::join	typed trees: a value whose model is not computed yet
+fn std::lifetime::impl#4::valid	typed trees: a type this stage does not check yet
+fn std::lifetime::impl#4::empty	typed trees: a value whose model is not computed yet
 fn std::lifetime::impl#4::comm	typed trees: a call whose implementations this stage did not find
 fn std::lifetime::impl#4::assoc	typed trees: a call whose implementations this stage did not find
 fn std::lifetime::impl#4::unit	typed trees: a call whose implementations this stage did not find
@@ -154,11 +154,11 @@ fn std::logical::bit_not	elaboration: this kind of declaration is not supported 
 fn std::logical::shl	elaboration: this kind of declaration is not supported yet
 fn std::logical::shr	elaboration: this kind of declaration is not supported yet
 fn std::logical::bit	elaboration: this kind of declaration is not supported yet
-fn std::logical::count_finite	typed trees: a function whose body was not checked
-fn std::logical::widen	typed trees: a function whose body was not checked
-fn std::logical::impl#0::widen	typed trees: a function whose body was not checked
-fn std::logical::impl#1::widen	typed trees: a function whose body was not checked
-fn std::logical::impl#2::widen	typed trees: a function whose body was not checked
+fn std::logical::count_finite	elaboration: this kind of declaration is not supported yet
+fn std::logical::widen	elaboration: this kind of declaration is not supported yet
+fn std::logical::impl#0::widen	elaboration: this kind of declaration is not supported yet
+fn std::logical::impl#1::widen	elaboration: this kind of declaration is not supported yet
+fn std::logical::impl#2::widen	elaboration: this kind of declaration is not supported yet
 fn std::logical::impl#3::sum	elaboration: this kind of declaration is not supported yet
 fn std::logical::impl#4::difference	elaboration: this kind of declaration is not supported yet
 fn std::logical::impl#5::product	elaboration: this kind of declaration is not supported yet

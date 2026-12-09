@@ -1066,7 +1066,8 @@ partial def letStmt (n : Nat) : B Bool := do
 partial def ifExpr (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
   let f ← file
   let parts := f.nodes n
-  let _ ← expr parts[0]! (some .bool)
+  -- in logical code the condition is a proposition, a `bool` taken as one
+  let _ ← expr parts[0]! (some (if (← get).logic then .prop else .bool))
   match parts[2]? with
   | none =>
     let _ ← expr parts[1]! (some unit)
@@ -2313,12 +2314,13 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
   let block := f.child s.node "Block"
   if let some pos := externFunctionError w s then
     return .ok { errors := #[("P0221", f.line pos)] }
-  -- logic fn bodies are not checked here yet
-  let mut runtime := block.filter (!toCome f ·)
+  let runtime := block.filter (!toCome f ·)
+  -- a logic fn's body is logical code (`logic.fn`)
+  let mut logicBody := false
   if s.logic && !hasPermissionContract w s then
     if block.isSome && hasTypedDeedPort s then
       return .error "typed deed bodies are checked by the Core reference"
-    runtime := none
+    logicBody := true
   let props := signaturePropositions f s.node
   if runtime.isNone && props.isEmpty then none
   let sc : TyScope := { file := s.file, generics := s.generics, selfTy := s.owner, traitContext := s.traitContext }
@@ -2356,7 +2358,12 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
           modify fun st => { st with locals := st.locals.insert names[k]! { ty, mode := .val, mutable := false } }
       for p in props do proposition p
     if let some b := runtime then
-      let _ ← exprR b (some s.ret) true
+      if logicBody then
+        modify fun st => { st with logic := true }
+        let _ ← exprR b (some s.ret) true
+        modify fun st => { st with logic := false }
+      else
+        let _ ← exprR b (some s.ret) true
     -- explicit parameters the body left unfixed take their defaults
     -- (`gen.param.default.call`)
     let pending := (← get).callDefaults
