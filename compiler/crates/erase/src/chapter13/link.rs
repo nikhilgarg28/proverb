@@ -418,16 +418,21 @@ impl<'a, 'p> Types<'a, 'p> {
                         operand(o)?;
                         *t = ty(*t)?;
                     }
-                    Value::Offset(a, b) => {
+                    Value::Offset(a, b) | Value::Slot(a, b) => {
                         operand(a)?;
                         operand(b)?;
                     }
-                    Value::Address(_) | Value::Load(_) | Value::Range(..) | Value::Len(..) => {}
+                    Value::SlotMark
+                    | Value::Address(_)
+                    | Value::Load(_)
+                    | Value::Range(..)
+                    | Value::Len(..) => {}
                 },
                 Stmt::If(o, ..)
                 | Stmt::Case(o, _)
                 | Stmt::Return(o)
                 | Stmt::Assert(o)
+                | Stmt::SlotRelease(o)
                 | Stmt::Store(_, o) => operand(o)?,
                 Stmt::CopyBytes(a, b, n) => {
                     operand(a)?;

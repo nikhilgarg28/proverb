@@ -3,6 +3,15 @@ use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub struct TypeId(pub usize);
+
+/// The bytes of the slot stack (W5 of issues/witness-table-dictionaries.md).
+/// There is one per program until the language has threads; with threads
+/// and fibers it is one per thread or fiber.
+pub const SLOT_STACK_BYTES: u64 = 8 << 20;
+
+/// The alignment of the slot stack's base, and the largest alignment a slot
+/// may ask for.
+pub const SLOT_ALIGN: u64 = 16;
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub enum Type {
     U32,
@@ -236,6 +245,14 @@ pub enum Value {
     /// destination's type: how a shared generic body reaches a field whose
     /// offset it computes from witnesses.
     Offset(Operand, Operand),
+    /// A slot of the slot stack of a size and an alignment (both `u64`,
+    /// the alignment at most [`SLOT_ALIGN`]), as a pointer of the
+    /// destination's type: storage for a value whose size a shared generic
+    /// body knows only from a witness. Aborts when the stack is full.
+    Slot(Operand, Operand),
+    /// The slot stack's top, a `u64`, to be given back by
+    /// [`Stmt::SlotRelease`].
+    SlotMark,
     Array(Vec<Operand>),
     ArrayRepeat(Operand),
     Range(Place, Index, Index),
@@ -275,6 +292,9 @@ pub enum Stmt {
     /// first; the ranges do not overlap. How a shared generic body moves a
     /// value whose size it knows only from a witness.
     CopyBytes(Operand, Operand, Operand),
+    /// Free every slot made since the mark (a `u64` from
+    /// [`Value::SlotMark`]) was taken.
+    SlotRelease(Operand),
 }
 
 impl Stmt {
@@ -297,7 +317,7 @@ impl Stmt {
                 | Value::FloatBitConversion(o)
                 | Value::PointerCast(o, _)
                 | Value::ArrayRepeat(o) => vec![o],
-                Value::Prim(_, _, a, b) | Value::Offset(a, b) => vec![a, b],
+                Value::Prim(_, _, a, b) | Value::Offset(a, b) | Value::Slot(a, b) => vec![a, b],
                 Value::Call(_, a) => args(a).collect(),
                 Value::CallPtr(o, a) => {
                     let mut out = vec![o];
@@ -307,7 +327,11 @@ impl Stmt {
                 Value::Struct(_, os) | Value::Enum(_, _, os) | Value::Array(os) => {
                     os.iter().collect()
                 }
-                Value::Address(_) | Value::Load(_) | Value::Range(..) | Value::Len(..) => vec![],
+                Value::Address(_)
+                | Value::Load(_)
+                | Value::Range(..)
+                | Value::Len(..)
+                | Value::SlotMark => vec![],
             },
             Stmt::If(o, ..)
             | Stmt::Case(o, _)
@@ -317,6 +341,7 @@ impl Stmt {
                 vec![o]
             }
             Stmt::CopyBytes(a, b, n) => vec![a, b, n],
+            Stmt::SlotRelease(o) => vec![o],
             Stmt::Block(_)
             | Stmt::CasePlace(..)
             | Stmt::CaseMove(..)
@@ -328,6 +353,20 @@ impl Stmt {
             | Stmt::Abort
             | Stmt::End(_) => vec![],
         }
+    }
+}
+
+impl Program {
+    /// Whether a function makes or frees slots of the slot stack.
+    pub fn uses_slot_stack(&self) -> bool {
+        self.functions.iter().any(|f| {
+            f.statements.iter().any(|s| {
+                matches!(
+                    s,
+                    Stmt::Assign(_, Value::Slot(..) | Value::SlotMark) | Stmt::SlotRelease(_)
+                )
+            })
+        })
     }
 }
 

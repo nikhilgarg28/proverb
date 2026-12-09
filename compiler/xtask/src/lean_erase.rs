@@ -186,6 +186,8 @@ impl Canon<'_> {
                 json!([Self::mode(*mode), self.operand(o)?, self.ty(*t)]),
             ),
             Value::Offset(a, b) => tagged("offset", json!([self.operand(a)?, self.operand(b)?])),
+            Value::Slot(a, b) => tagged("slot", json!([self.operand(a)?, self.operand(b)?])),
+            Value::SlotMark => json!("slotMark"),
             other => return Err(format!("{other:?} has no canonical form")),
         })
     }
@@ -230,6 +232,7 @@ impl Canon<'_> {
             Stmt::Return(o) => tagged("return", self.operand(o)?),
             Stmt::Abort => json!("abort"),
             Stmt::End(l) => tagged("end", json!(l.0)),
+            Stmt::SlotRelease(o) => tagged("slotRelease", self.operand(o)?),
             Stmt::CopyBytes(a, b, n) => tagged(
                 "copyBytes",
                 json!([self.operand(a)?, self.operand(b)?, self.operand(n)?]),

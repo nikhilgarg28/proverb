@@ -217,17 +217,18 @@ pub fn references(function: &Function, mut visit: impl FnMut(Reference)) {
                             operand(o, &mut visit);
                         }
                     }
-                    Value::Prim(_, _, a, b) | Value::Offset(a, b) => {
+                    Value::Prim(_, _, a, b) | Value::Offset(a, b) | Value::Slot(a, b) => {
                         operand(a, &mut visit);
                         operand(b, &mut visit);
                     }
                     Value::Address(p) | Value::Range(p, ..) | Value::Len(p, ..) => {
                         place(p, &mut visit);
                     }
-                    Value::Load(_) => {}
+                    Value::Load(_) | Value::SlotMark => {}
                 }
             }
             Stmt::Return(o)
+            | Stmt::SlotRelease(o)
             | Stmt::Store(_, o)
             | Stmt::Assert(o)
             | Stmt::If(o, ..)

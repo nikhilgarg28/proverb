@@ -253,6 +253,9 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
         out.push_str("#endif\n");
         out.push_str(WIDE_SHIFTS);
     }
+    if p.uses_slot_stack() {
+        slot_stack(&mut out);
+    }
     target_assertions(p, &mut out);
     for i in 0..p.structs.len() {
         if p.types
@@ -801,4 +804,23 @@ fn layout_assertions(p: &Program, out: &mut String) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The slot stack (W5 of issues/witness-table-dictionaries.md): one region
+/// for the program until the language has threads, its top an offset.
+fn slot_stack(out: &mut String) {
+    writeln!(
+        out,
+        "static _Alignas({align}) unsigned char pv_slot_base[{bytes}];
+static uint64_t pv_slot_top;
+static inline void *pv_slot(uint64_t size, uint64_t align) {{
+  uint64_t at = (pv_slot_top + align - 1) & ~(align - 1);
+  if (align > {align} || at > {bytes} || size > {bytes} - at) pv_abort(\"slot stack overflow\");
+  pv_slot_top = at + size;
+  return pv_slot_base + at;
+}}",
+        align = proverb_erase::SLOT_ALIGN,
+        bytes = proverb_erase::SLOT_STACK_BYTES,
+    )
+    .unwrap();
 }

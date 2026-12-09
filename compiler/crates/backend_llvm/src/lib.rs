@@ -150,6 +150,14 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
             l.size, l.align
         ));
     }
+    if p.uses_slot_stack() {
+        // The slot stack (W5 of issues/witness-table-dictionaries.md).
+        ir.push_str(&format!(
+            "@pv_slot_base = internal global [{} x i8] zeroinitializer, align {}\n@pv_slot_top = internal global i64 0, align 8\n",
+            proverb_erase::SLOT_STACK_BYTES,
+            proverb_erase::SLOT_ALIGN
+        ));
+    }
     for (id, message) in MESSAGES.iter().enumerate() {
         ir.push_str(&format!(
             "@pv_message{id} = private constant [{} x i8] c\"{}\"\n",
@@ -211,4 +219,5 @@ const MESSAGES: &[&str] = &[
     "proverb: integer conversion overflow\n",
     "proverb: integer shift overflow\n",
     "proverb: negative shift count\n",
+    "proverb: slot stack overflow\n",
 ];

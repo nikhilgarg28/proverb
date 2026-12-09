@@ -103,6 +103,8 @@ struct Shared<'a> {
     messages: &'a [(DataId, usize)],
     stderr: DataId,
     statics: &'a [Option<DataId>],
+    /// The slot stack's base and top, when the program uses it.
+    slot_stack: Option<(DataId, DataId)>,
     bindings: &'a BTreeMap<String, Binding>,
     target: cranelift_codegen::isa::TargetFrontendConfig,
 }
@@ -121,6 +123,7 @@ const MESSAGES: &[&str] = &[
     "proverb: integer conversion overflow\n",
     "proverb: integer shift overflow\n",
     "proverb: negative shift count\n",
+    "proverb: slot stack overflow\n",
 ];
 
 pub fn emit(p: &Program, options: &Options, native: &NativeOptions) -> Result<Output> {
@@ -486,7 +489,43 @@ fn emit_impl(
         data.set_align(u64::from(layout.align));
         module.define_data(id, &data).map_err(|e| e.to_string())?;
     }
+    // The slot stack (W5 of issues/witness-table-dictionaries.md): one region
+    // for the program until the language has threads, its top an offset.
+    let slot_stack = if p.uses_slot_stack() {
+        let mut ids = vec![];
+        for (name, bytes, align) in [
+            (
+                "pv_slot_base",
+                proverb_erase::SLOT_STACK_BYTES,
+                proverb_erase::SLOT_ALIGN,
+            ),
+            ("pv_slot_top", 8, 8),
+        ] {
+            let id = if part.is_some() {
+                let linkage = if defines_statics {
+                    NativeLinkage::Hidden
+                } else {
+                    NativeLinkage::Import
+                };
+                module.declare_data(name, linkage, true, false)
+            } else {
+                module.declare_anonymous_data(true, false)
+            }
+            .map_err(|e| e.to_string())?;
+            if defines_statics {
+                let mut data = DataDescription::new();
+                data.define_zeroinit(bytes as usize);
+                data.set_align(align);
+                module.define_data(id, &data).map_err(|e| e.to_string())?;
+            }
+            ids.push(id);
+        }
+        Some((ids[0], ids[1]))
+    } else {
+        None
+    };
     let shared = Shared {
+        slot_stack,
         p,
         type_ids: p
             .types
