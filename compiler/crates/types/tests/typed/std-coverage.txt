@@ -1,11 +1,13 @@
-trees: 58
-455: a function with `needs` or `gives`
-31: a function whose body was not checked
-28: a logic function
-7: a declaration with a logical or const parameter
+trees: 99
+460: a function with `needs` or `gives`
+66: a logic function
+37: a function whose body was not checked
+8: a declaration with a logical or const parameter
 4: a `match` with nothing to match
+3: an associated type with bounds or indices
 1: a declaration with bounds on its parameters
 1: a proof type, whose proposition is not typed yet
 1: a struct with logical, proof or permission fields
+1: a type this stage does not check yet
 1: an associated type
-1: an associated type with bounds or indices
+1: an associated type with indices

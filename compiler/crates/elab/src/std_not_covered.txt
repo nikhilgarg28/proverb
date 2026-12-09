@@ -2,13 +2,91 @@ type std::lifetime::Lifetime	typed trees: a struct with logical, proof or permis
 type std::lifetime::Ref	typed trees: a declaration with a logical or const parameter
 type std::lifetime::RefMut	typed trees: a declaration with a logical or const parameter
 type std::perm::Asset	typed trees: a declaration with bounds on its parameters
+trait std::clone::Clone	uses: it uses `std::clone::Clone::clone`, which is not covered
+trait std::cmp::PartialEq	uses: it uses `std::cmp::PartialEq::eq`, which is not covered
+trait std::cmp::Eq	uses: it uses `std::cmp::PartialEq`, which is not covered
+trait std::cmp::PartialOrd	uses: it uses `std::cmp::PartialEq`, which is not covered
+trait std::cmp::Ord	uses: it uses `std::cmp::Eq`, which is not covered
+trait std::iter::Iterator	uses: it uses `std::iter::Iterator::next`, which is not covered
 trait std::iter::Consume	typed trees: an associated type with bounds or indices
+trait std::logical::Model	uses: it uses `std::logical::Model::model`, which is not covered
+trait std::logical::Sum	uses: it uses `std::logical::Sum::sum`, which is not covered
+trait std::logical::Difference	uses: it uses `std::logical::Difference::difference`, which is not covered
+trait std::logical::Product	uses: it uses `std::logical::Product::product`, which is not covered
+trait std::logical::Quotient	uses: it uses `std::logical::Quotient::quotient`, which is not covered
+trait std::logical::Remainder	uses: it uses `std::logical::Remainder::remainder`, which is not covered
+trait std::logical::Negation	uses: it uses `std::logical::Negation::negation`, which is not covered
+trait std::logical::Intersection	uses: it uses `std::logical::Intersection::intersection`, which is not covered
+trait std::logical::Union	uses: it uses `std::logical::Union::unite`, which is not covered
+trait std::logical::SymmetricDifference	uses: it uses `std::logical::SymmetricDifference::symmetric_difference`, which is not covered
+trait std::logical::ShiftLeft	uses: it uses `std::logical::ShiftLeft::shift_left`, which is not covered
+trait std::logical::ShiftRight	uses: it uses `std::logical::ShiftRight::shift_right`, which is not covered
+trait std::logical::Complement	uses: it uses `std::logical::Complement::complement`, which is not covered
+trait std::logical::Widen	uses: it uses `std::logical::Widen::widen`, which is not covered
+trait std::ops::Assurance	typed trees: an associated type with bounds or indices
+trait std::ops::Index	typed trees: an associated type with bounds or indices
+trait std::ops::IndexMut	elaboration: a supertrait with type arguments is not supported yet
+trait std::perm::Fungible	uses: it uses `std::perm::Fungible::same`, which is not covered
+trait std::perm::Charter	uses: it uses `std::perm::Charter::join`, which is not covered
 impl std::lifetime::Ref	typed trees: a declaration with a logical or const parameter
 impl std::lifetime::Ref	typed trees: a declaration with a logical or const parameter
 impl std::lifetime::RefMut	typed trees: a declaration with a logical or const parameter
+impl std::lifetime::State	uses: it uses `std::lifetime::State::cases`, which is not covered
+impl std::lifetime::impl#4	uses: it uses `std::perm::Charter`, which is not covered
+impl std::logical::impl#0	elaboration: a logical type is not supported yet
+impl std::logical::impl#1	elaboration: a logical type is not supported yet
+impl std::logical::impl#2	elaboration: a logical type is not supported yet
+impl std::logical::impl#3	elaboration: a logical type is not supported yet
+impl std::logical::impl#4	elaboration: a logical type is not supported yet
+impl std::logical::impl#5	elaboration: a logical type is not supported yet
+impl std::logical::impl#6	elaboration: a logical type is not supported yet
+impl std::logical::impl#7	elaboration: a logical type is not supported yet
+impl std::logical::impl#8	elaboration: a logical type is not supported yet
+impl std::logical::impl#9	elaboration: a logical type is not supported yet
+impl std::logical::impl#10	elaboration: a logical type is not supported yet
+impl std::logical::impl#11	elaboration: a logical type is not supported yet
+impl std::logical::impl#12	elaboration: a logical type is not supported yet
+impl std::logical::impl#13	elaboration: a logical type is not supported yet
+impl std::logical::impl#14	elaboration: a logical type is not supported yet
+impl std::logical::impl#15	elaboration: a logical type is not supported yet
+impl std::logical::impl#16	elaboration: a logical type is not supported yet
+impl std::logical::impl#17	elaboration: a logical type is not supported yet
+impl std::logical::impl#18	elaboration: a logical type is not supported yet
+impl std::logical::impl#19	elaboration: a logical type is not supported yet
+impl std::logical::impl#20	elaboration: a logical type is not supported yet
+impl std::logical::impl#21	elaboration: a logical type is not supported yet
+impl std::logical::impl#22	elaboration: a logical type is not supported yet
+impl std::logical::impl#23	elaboration: a logical type is not supported yet
+impl std::logical::impl#24	elaboration: a logical type is not supported yet
+impl std::ops::impl#0	typed trees: an associated type with indices
+impl std::ops::impl#1	typed trees: a type this stage does not check yet
+impl std::option::Option	uses: it uses `std::option::Option::is_some`, which is not covered
+impl std::option::impl#1	uses: it uses `std::cmp::PartialEq`, which is not covered
+impl std::option::impl#2	uses: it uses `std::cmp::Eq`, which is not covered
+impl std::option::impl#3	uses: it uses `std::cmp::PartialOrd`, which is not covered
+impl std::option::impl#4	uses: it uses `std::cmp::Ord`, which is not covered
+impl std::perm::impl#0	uses: it uses `std::perm::Fungible`, which is not covered
 impl std::perm::impl#1	typed trees: a declaration with a logical or const parameter
+impl std::prim::impl#0	uses: it uses `std::prim::impl#0::wrapping_add`, which is not covered
+impl std::prim::impl#1	uses: it uses `std::prim::impl#1::wrapping_add`, which is not covered
+impl std::prim::impl#2	uses: it uses `std::prim::impl#2::wrapping_add`, which is not covered
+impl std::prim::impl#3	uses: it uses `std::prim::impl#3::wrapping_add`, which is not covered
+impl std::prim::impl#4	uses: it uses `std::prim::impl#4::wrapping_add`, which is not covered
+impl std::prim::impl#5	uses: it uses `std::prim::impl#5::wrapping_add`, which is not covered
+impl std::prim::impl#6	uses: it uses `std::prim::impl#6::wrapping_add`, which is not covered
+impl std::prim::impl#7	uses: it uses `std::prim::impl#7::wrapping_add`, which is not covered
+impl std::prim::impl#8	uses: it uses `std::prim::impl#8::wrapping_add`, which is not covered
+impl std::prim::impl#9	uses: it uses `std::prim::impl#9::wrapping_add`, which is not covered
+impl std::prim::impl#10	uses: it uses `std::prim::impl#10::wrapping_add`, which is not covered
+impl std::prim::impl#11	uses: it uses `std::prim::impl#11::wrapping_add`, which is not covered
+impl std::result::Result	uses: it uses `std::result::Result::is_ok`, which is not covered
+impl std::result::impl#1	uses: it uses `std::cmp::PartialEq`, which is not covered
+impl std::result::impl#2	uses: it uses `std::cmp::Eq`, which is not covered
+impl std::result::impl#3	uses: it uses `std::cmp::PartialOrd`, which is not covered
+impl std::result::impl#4	uses: it uses `std::cmp::Ord`, which is not covered
 fn std::clone::Clone::clone	typed trees: a function with `needs` or `gives`
 fn std::cmp::PartialEq::eq	typed trees: a function with `needs` or `gives`
+fn std::cmp::PartialOrd::partial_cmp	uses: it uses `std::cmp::PartialOrd`, which is not covered
 fn std::cmp::Ord::cmp	typed trees: a function with `needs` or `gives`
 fn std::iter::Iterator::next	typed trees: a function with `needs` or `gives`
 fn std::iter::Consume::into_iter	typed trees: an associated type
@@ -55,6 +133,19 @@ fn std::lifetime::end_live	typed trees: a logic function
 fn std::lifetime::certify_death	typed trees: a logic function
 fn std::lifetime::end_with_proof	typed trees: a logic function
 fn std::logical::Model::model	typed trees: a logic function
+fn std::logical::Sum::sum	typed trees: a logic function
+fn std::logical::Difference::difference	typed trees: a logic function
+fn std::logical::Product::product	typed trees: a logic function
+fn std::logical::Quotient::quotient	typed trees: a logic function
+fn std::logical::Remainder::remainder	typed trees: a logic function
+fn std::logical::Negation::negation	typed trees: a logic function
+fn std::logical::Intersection::intersection	typed trees: a logic function
+fn std::logical::Union::unite	typed trees: a logic function
+fn std::logical::SymmetricDifference::symmetric_difference	typed trees: a logic function
+fn std::logical::ShiftLeft::shift_left	typed trees: a logic function
+fn std::logical::ShiftRight::shift_right	typed trees: a logic function
+fn std::logical::Complement::complement	typed trees: a logic function
+fn std::logical::Widen::widen	typed trees: a logic function
 fn std::logical::pow2	typed trees: a logic function
 fn std::logical::bit_and	typed trees: a logic function
 fn std::logical::bit_or	typed trees: a logic function
@@ -64,8 +155,45 @@ fn std::logical::shl	typed trees: a logic function
 fn std::logical::shr	typed trees: a logic function
 fn std::logical::bit	typed trees: a logic function
 fn std::logical::count_finite	typed trees: a function whose body was not checked
+fn std::logical::widen	typed trees: a function whose body was not checked
+fn std::logical::impl#0::widen	typed trees: a function whose body was not checked
+fn std::logical::impl#1::widen	typed trees: a function whose body was not checked
+fn std::logical::impl#2::widen	typed trees: a function whose body was not checked
+fn std::logical::impl#3::sum	typed trees: a logic function
+fn std::logical::impl#4::difference	typed trees: a logic function
+fn std::logical::impl#5::product	typed trees: a logic function
+fn std::logical::impl#6::quotient	typed trees: a logic function
+fn std::logical::impl#7::remainder	typed trees: a logic function
+fn std::logical::impl#8::intersection	typed trees: a logic function
+fn std::logical::impl#9::unite	typed trees: a logic function
+fn std::logical::impl#10::symmetric_difference	typed trees: a logic function
+fn std::logical::impl#11::shift_left	typed trees: a logic function
+fn std::logical::impl#12::shift_right	typed trees: a logic function
+fn std::logical::impl#13::sum	typed trees: a logic function
+fn std::logical::impl#14::difference	typed trees: a logic function
+fn std::logical::impl#15::product	typed trees: a logic function
+fn std::logical::impl#16::quotient	typed trees: a logic function
+fn std::logical::impl#17::remainder	typed trees: a logic function
+fn std::logical::impl#18::negation	typed trees: a logic function
+fn std::logical::impl#19::intersection	typed trees: a logic function
+fn std::logical::impl#20::unite	typed trees: a logic function
+fn std::logical::impl#21::symmetric_difference	typed trees: a logic function
+fn std::logical::impl#22::shift_left	typed trees: a logic function
+fn std::logical::impl#23::shift_right	typed trees: a logic function
+fn std::logical::impl#24::complement	typed trees: a logic function
+fn std::ops::Assurance::weaken	typed trees: a logic function
+fn std::ops::Assurance::fail	typed trees: a function with `needs` or `gives`
+fn std::ops::Index::in_bounds	typed trees: a logic function
+fn std::ops::Index::index_value	typed trees: a logic function
+fn std::ops::Index::index	typed trees: a function with `needs` or `gives`
+fn std::ops::IndexMut::index_mut	typed trees: a function with `needs` or `gives`
 fn std::ops::unreachable	typed trees: a proof type, whose proposition is not typed yet
+fn std::ops::abort	typed trees: a function with `needs` or `gives`
 fn std::ops::assert	typed trees: a function with `needs` or `gives`
+fn std::ops::impl#0::weaken	typed trees: a function whose body was not checked
+fn std::ops::impl#0::fail	typed trees: a declaration with a logical or const parameter
+fn std::ops::impl#1::weaken	typed trees: a function whose body was not checked
+fn std::ops::impl#1::fail	typed trees: a function with `needs` or `gives`
 fn std::option::Option::is_some	typed trees: a function with `needs` or `gives`
 fn std::option::Option::is_none	typed trees: a function with `needs` or `gives`
 fn std::option::Option::unwrap	typed trees: a function with `needs` or `gives`
