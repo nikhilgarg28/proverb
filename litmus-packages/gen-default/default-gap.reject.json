@@ -1,0 +1,16 @@
+{
+  "question": "Is a parameter without a default after one with a default rejected?",
+  "spec": [
+    "gen.param.default.order",
+    "types.param.const"
+  ],
+  "rfc": "0027",
+  "entry": "app",
+  "files": {
+    "app/src/lib.prvb": "pub struct Gap<A = u32, B> { pub a: A, pub b: B }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "default"
+  }
+}

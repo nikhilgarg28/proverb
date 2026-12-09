@@ -1,7 +1,8 @@
 # Defaults for generic parameters
 
-- **Kind:** design
-- **Status:** later
+- **Kind:** decision
+- **Status:** open
+- **Blocks:** RFC 0027; defaults in the end-to-end subset
 - **Rules:** `types.param.const`, `types.param.logical`, `types.param.perm`, `mem.trusted`
 
 ## Scope
@@ -19,7 +20,15 @@ default for an ordinary parameter as well as for a generic one. And a
 collection that is generic in its allocator would be written without one
 where the system allocator is meant.
 
-The work is an RFC with rules and examples.
+The work is an RFC with rules and examples:
+[RFC 0027](../design/rfcs/0027-generic-parameter-defaults.md) answers
+questions 1 to 6 below.
+
+## Decision
+
+| # | Question | Options | Recommended |
+|---|---|---|---|
+| D1 | May an ordinary logical parameter declare a default (`fn read<T>(p: Ptr<T>, f: Frac = 1)`)? Blocks `litmus-packages/gen-default/ordinary-logical-parameter.open.json` | (a) Yes, trailing, for erased parameters only. (b) No; declare the parameter generic (`fn read<T, f: Frac = 1>`) | (b): the generic form already has the default, and default arguments are a larger question |
 
 ## Questions it must answer
 
@@ -55,3 +64,11 @@ Scope; nothing past parsing was run.
 RFC 0003 now has an index that nothing determines passed as an ordinary
 logical parameter and not as a generic argument. Scope was widened to
 defaults for ordinary parameters.
+
+### 2026-12-09, RFC 0027
+
+The owner asked for defaults now, in the end-to-end subset. RFC 0027
+drafted: every kind of generic parameter, on every declaration but `impl`
+headers, trailing, earlier parameters only, checked once; at a call a
+default is taken only for a parameter nothing else fixes, after the
+body's inference. D1 left to the owner.

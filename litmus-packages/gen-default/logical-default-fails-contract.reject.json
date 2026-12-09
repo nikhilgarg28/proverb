@@ -1,0 +1,18 @@
+{
+  "question": "Is a contract over a defaulted logical argument checked with the default?",
+  "spec": [
+    "gen.param.default.call"
+  ],
+  "rfc": "0027",
+  "entry": "app",
+  "files": {
+    "app/src/lib.prvb": "pub fn zero<n: Nat = 1>() -> u32 needs(@(n == 0)) { 0u32 }\n\npub fn main() -> u32 { zero() }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "needs"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0027 value defaults for const and logical parameters are not parsed yet; this is paper source."
+  }
+}

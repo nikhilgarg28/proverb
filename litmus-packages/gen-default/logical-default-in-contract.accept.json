@@ -1,0 +1,14 @@
+{
+  "question": "Does a defaulted logical argument enter the contract as if written?",
+  "spec": [
+    "gen.param.default.call"
+  ],
+  "rfc": "0027",
+  "entry": "app",
+  "files": {
+    "app/src/lib.prvb": "pub fn zero<n: Nat = 0>() -> u32 needs(@(n == 0)) { 0u32 }\n\npub fn main() -> u32 { zero() }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0027 value defaults for const and logical parameters are not parsed yet; this is paper source."
+  }
+}

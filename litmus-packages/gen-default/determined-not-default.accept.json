@@ -1,0 +1,11 @@
+{
+  "question": "Is a parameter determined by an argument fixed by it and not by its default?",
+  "spec": [
+    "gen.param.default.call"
+  ],
+  "rfc": "0027",
+  "entry": "app",
+  "files": {
+    "app/src/lib.prvb": "pub fn id<T = u8>(x: T) -> T { x }\n\npub fn get() -> u32 { id(5u32) }\n"
+  }
+}

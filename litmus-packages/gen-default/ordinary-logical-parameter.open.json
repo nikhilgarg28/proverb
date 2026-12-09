@@ -1,0 +1,15 @@
+{
+  "question": "May an ordinary logical parameter declare a default (D1)?",
+  "spec": [
+    "gen.param.default.call"
+  ],
+  "rfc": "0027",
+  "entry": "app",
+  "files": {
+    "app/src/lib.prvb": "pub fn read<T: Copy>(p: Ptr<T>, f: Frac = 1) -> T needs(&PointsTo<T>(p.addr, f));\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0027 value defaults for const and logical parameters are not parsed yet; this is paper source."
+  },
+  "issue": "generic-parameter-defaults"
+}

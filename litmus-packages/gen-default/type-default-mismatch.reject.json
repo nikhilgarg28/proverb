@@ -1,0 +1,15 @@
+{
+  "question": "Is the filled argument the default and not something else?",
+  "spec": [
+    "gen.param.default.type"
+  ],
+  "rfc": "0027",
+  "entry": "app",
+  "files": {
+    "app/src/lib.prvb": "pub struct Pair<A, B = u32> { pub a: A, pub b: B }\n\npub fn second(p: Pair<bool>) -> u8 { p.b }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "u8"
+  }
+}

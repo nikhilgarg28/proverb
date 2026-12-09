@@ -1,0 +1,11 @@
+{
+  "question": "Does a call that fixes a parameter in no other way take its default?",
+  "spec": [
+    "gen.param.default.call"
+  ],
+  "rfc": "0027",
+  "entry": "app",
+  "files": {
+    "app/src/lib.prvb": "pub trait Mode { fn n() -> u32; }\npub struct Fast {}\nimpl Mode for Fast { fn n() -> u32 { 1u32 } }\n\npub fn run<M: Mode = Fast>() -> u32 { M::n() }\n\npub fn main() -> u32 { run() }\n"
+  }
+}

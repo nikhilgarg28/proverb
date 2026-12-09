@@ -1,0 +1,13 @@
+{
+  "question": "Does a type written without a defaulted argument take the default?",
+  "spec": [
+    "gen.param.default",
+    "gen.param.default.check",
+    "gen.param.default.type"
+  ],
+  "rfc": "0027",
+  "entry": "app",
+  "files": {
+    "app/src/lib.prvb": "pub struct Pair<A, B = u32> { pub a: A, pub b: B }\n\npub fn second(p: Pair<bool>) -> u32 { p.b }\n"
+  }
+}
