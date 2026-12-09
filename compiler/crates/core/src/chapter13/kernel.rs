@@ -965,6 +965,9 @@ impl<'p> Kernel<'p> {
                 what: "a char".into(),
             },
             Const::Unit => c("PUnit.unit", &[1]),
+            Const::Str { .. } => Tm::Unrepresented {
+                what: "a string".into(),
+            },
         }
     }
 
@@ -1293,8 +1296,13 @@ impl<'p> Kernel<'p> {
         None
     }
 
-    pub fn statics(&self, _x: &str) -> Option<(Ty, Tm)> {
-        None
+    pub fn statics(&self, x: &str) -> Option<(Ty, Tm)> {
+        let d = self
+            .program
+            .statics
+            .iter()
+            .find(|d| d.name == x && !d.mutable)?;
+        Some((d.ty.clone(), self.const_(&d.init)))
     }
 
     pub fn exit_of(&self, _f: &super::Target) -> Option<super::Target> {

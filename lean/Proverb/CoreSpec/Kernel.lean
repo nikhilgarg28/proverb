@@ -251,6 +251,15 @@ structure StructDecl where
   fields : List (String × Ty)
   plain : Bool := false
 
+/-- `static X: T = c` or `static mut X: T = c` (`core.syntax.programs`):
+its initializer is a constant. A string literal is a static of type `str`
+with no name in the source. -/
+structure StaticDecl where
+  name : String
+  ty : Ty
+  init : Const
+  mutable : Bool := false
+
 /-- A trait, as far as the logic sees it: the family `Type → Type` of the
 types of its logical members and laws, a closed term. -/
 structure TraitDecl where
@@ -317,6 +326,7 @@ structure Program where
   roots : List String := []
   /-- The bodies of the functions that have one. -/
   bodies : List (String × Stmt KTm KTy) := []
+  statics : List StaticDecl := []
 
 /-- `T` implements `I` (`core.check.trait`): a type parameter by its
 declared bound, any other type by an implementation. -/
@@ -670,6 +680,7 @@ def logic (P : Program) : Logic KTm KTy where
     | .bool b => c (if b then "Bool.true" else "Bool.false")
     | .char _ => .unrepresented "a char"
     | .unit => c "PUnit.unit" [1]
+    | .str _ => .unrepresented "a string"
   fnAddr _ := .unrepresented "a function pointer"
   part
     | .record (.record _ fs) vs, .field f =>
@@ -803,7 +814,8 @@ def decls (P : Program) : Decls KTm KTy where
       e.variantsAt P (image P) ts
     | _ => none
   union _ := none
-  statics _ := none
+  statics x := (P.statics.find? fun d => d.name == x && !d.mutable).map fun d =>
+    (d.ty, (logic P).const d.init)
   exitOf _ := none
   usize := 64
   complete _ := True
@@ -888,6 +900,10 @@ def Program.implsOk (P : Program) : Chk Unit := do
 /-- Every erased function has a body unless it is trusted, the erased
 functions call each other with no cycle, and every body checks. -/
 def Program.check (P : Program) : Chk Unit := do
+  for d in P.statics do
+    let T ← (constTy d.init : Chk Ty)
+    unless normTy P T == normTy P d.ty do
+      throw { decl := d.name, rule := "core.check.static", detail := "the initializer has another type" }
   let mut erasedBodies := []
   for (name, _, body) in P.erasedFns do
     let some body := body
