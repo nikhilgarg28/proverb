@@ -711,6 +711,11 @@ partial def pattern (n : Nat) (kind : String) : M (Array (String × Nat × Strin
   | "IdentPat" =>
     let some tok := f.child n "Ident" | sub
     let name := f.text tok
+    -- a const generic parameter is not a pattern (`ops.pat.const`)
+    if let some (.loc g "generic") ← lookupLocal name then
+      use tok (.loc g "generic")
+      report "P0108" tok
+      return #[]
     match ← matchedName tok with
     | some d =>
       use tok d
@@ -746,8 +751,12 @@ partial def pattern (n : Nat) (kind : String) : M (Array (String × Nat × Strin
     let alts := f.nodes n
     let some a0 := alts[0]? | return #[]
     let first ← pattern a0 kind
+    -- one error, at the first name an alternative leaves out or adds
+    let mut problem : Option Nat := none
     for alt in alts.extract 1 alts.size do
       let bound ← pattern alt kind
+      for (nm, _, _) in first do
+        if problem.isNone && !bound.any (·.1 == nm) then problem := some alt
       let mut seen : Array String := #[]
       for (nm, tok, _) in bound do
         if nm != "_" then
@@ -755,9 +764,8 @@ partial def pattern (n : Nat) (kind : String) : M (Array (String × Nat × Strin
           seen := seen.push nm
         match first.find? (·.1 == nm) with
         | some (_, ftok, fk) => use tok (.loc ftok fk)
-        | none => report "P0119" tok
-      for (nm, _, _) in first do
-        if !bound.any (·.1 == nm) then report "P0119" alt
+        | none => if problem.isNone then problem := some tok
+    if let some at_ := problem then report "P0119" at_
     return first
   | "RangePat" =>
     -- each end is a literal or a constant (`ops.pat.range`)
