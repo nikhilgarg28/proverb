@@ -11,9 +11,7 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "cfg is not allowed on a contract clause"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "Contract-clause placement diagnostic awaits the RFC parser."
+    "contains": "cfg is not allowed on a contract clause",
+    "stage": "syntax"
   }
 }
