@@ -202,7 +202,9 @@ impl Types<'_> {
             return self.model_type(node, x);
         }
         match self.d.ty(ty) {
-            t::Ty::Param(n) => Ok(c::Tm::Var { x: n.clone() }),
+            t::Ty::Param(n) => Ok(c::Tm::Var {
+                x: self.model_var(n),
+            }),
             // `<a as I<..>>::N`: the variable Core gives the bound `a: I`
             // for it (`core.ty.assoc`).
             t::Ty::Assoc {
@@ -215,10 +217,12 @@ impl Types<'_> {
                 // model, as the kernel's model of it does
                 // (`core.check.trait`).
                 Some(t::Ty::Param(a)) if self.d.path_of(*r#trait) == super::MODEL => {
-                    Ok(c::Tm::Var { x: a.clone() })
+                    Ok(c::Tm::Var {
+                        x: self.model_var(a),
+                    })
                 }
                 Some(t::Ty::Param(a)) => Ok(c::Tm::Var {
-                    x: k::assoc_name(a, self.d.path_of(*r#trait), name),
+                    x: self.assoc_var(a, self.d.path_of(*r#trait), name),
                 }),
                 _ => unsupported(node, "an associated type of a concrete type in logic"),
             },
@@ -496,14 +500,16 @@ impl Types<'_> {
                 let t::Ty::Param(a) = self.d.ty(*ty) else {
                     return unsupported(node, "a bound on something other than a type parameter");
                 };
-                let mut args = vec![c::Tm::Var { x: a.clone() }];
+                let mut args = vec![c::Tm::Var {
+                    x: self.model_var(a),
+                }];
                 for u in &callee.types[1..] {
                     args.push(self.image(node, *u)?);
                 }
                 for n in &iface.assocs {
                     // `Self::I::N` in the interface is `a::I::N` here.
                     args.push(c::Tm::Var {
-                        x: k::assoc_name(a, &m.r#trait, n),
+                        x: self.assoc_var(a, &m.r#trait, n),
                     });
                 }
                 let inst: Vec<(String, c::Tm)> =
@@ -531,7 +537,9 @@ impl Types<'_> {
     /// parameter's variable.
     pub(super) fn image(&self, node: t::NodeId, ty: t::TyId) -> R<c::Tm> {
         match self.d.ty(ty) {
-            t::Ty::Param(n) => Ok(c::Tm::Var { x: n.clone() }),
+            t::Ty::Param(n) => Ok(c::Tm::Var {
+                x: self.model_var(n),
+            }),
             _ => self
                 .model_type(node, ty)
                 .or_else(|_| unsupported(node, "a logical member at a type without a model")),
@@ -801,14 +809,17 @@ impl Types<'_> {
             {
                 self.project(e, base, field, s)
             }
-            // A value of a type parameter is its snapshot, its model; a
-            // logic fn's own parameter is its binder.
+            // A value of a type parameter is read as its model; a logic
+            // fn's own parameter is its binder.
             K::Use { place, .. } if matches!(self.d.ty(e.ty), t::Ty::Param(_)) => {
                 match &place.kind {
                     K::Local(x) if s.binders.contains(&Some(*x)) || s.logical.contains(x) => {
                         self.term(place, s)
                     }
-                    _ => self.snapshot(place, s),
+                    _ => {
+                        let at = self.snapshot(place, s)?;
+                        self.model_of(e.node, e.ty, at)
+                    }
                 }
             }
             // A read of a logical local is the local.
@@ -951,6 +962,17 @@ impl Types<'_> {
                 k::int_model_of(width, signed, at)
             }
             t::Ty::Bool => at,
+            // a logic fn's own type parameter is a logical type, its own
+            // model; a run-time one's model is its model function at the
+            // snapshot, which instantiating `a` at `u32` makes the
+            // snapshot's `Nat` (`logic.model`, `core.check.trait`)
+            t::Ty::Param(a) if self.logic_generic(a) => at,
+            t::Ty::Param(a) => k::app(
+                c::Tm::Var {
+                    x: k::model_fn_name(a),
+                },
+                at,
+            ),
             t::Ty::Adt { path, .. } if self.env.models.contains_key(self.d.path_of(*path)) => {
                 c::Tm::Model {
                     t: Box::new(at),
@@ -1266,7 +1288,7 @@ impl Types<'_> {
                         };
                         for n in &iface.assocs {
                             out.push(c::Tm::Var {
-                                x: k::assoc_name(a, tr, n),
+                                x: self.assoc_var(a, tr, n),
                             });
                         }
                         out.push(c::Tm::Var {

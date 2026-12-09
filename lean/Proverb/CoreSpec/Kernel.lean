@@ -574,6 +574,16 @@ def dictName (a I : String) : String := a ++ "::" ++ I
 `a::N` of the bound `a: I` (`core.ty.assoc`): opaque, as `a`'s own is. -/
 def assocName (a I N : String) : String := a ++ "::" ++ I ++ "::" ++ N
 
+/-- The logical variable for the model type of the type variable `a`, a
+type parameter or an associated type of one (`core.check.trait`): opaque,
+as `a` is, and apart from it, since an instance's model need not be its
+snapshot type (`u32`'s is `Nat`). -/
+def modelName (a : String) : String := a ++ "::model"
+
+/-- The logical variable for the function from `a`'s snapshots to its
+models (`logic.model`). -/
+def modelFnName (a : String) : String := a ++ "::model_of"
+
 /-- A permission record `perm Name(indices) { values; fields }`
 (`perm.record`): its indices with their types, its logical value fields,
 and its permission fields. A value's type may mention the indices; a
@@ -733,19 +743,25 @@ def broughtAt (P : Program) (q : TyParam) (types : List (String × Ty)) (T : Ty)
     (fun acc b => if acc.any (·.trait == b.trait) then acc else acc ++ [b]) []
 
 /-- Type arguments as terms for the logical variables of the type
-parameters `params`: each parameter's snapshot type, by `image`, and its
-dictionary and associated types for each bound it brings. -/
-def typeTerms (P : Program) (image : Ty → KTm) (types : List (String × Ty))
-    (params : List TyParam) : List (String × KTm) :=
+parameters `params`: what `vars` gives for each parameter and for the
+associated types of each bound it brings, and the bound's dictionary. -/
+def typeTermsWith (P : Program) (vars : String → Ty → List (String × KTm))
+    (types : List (String × Ty)) (params : List TyParam) : List (String × KTm) :=
   types.flatMap fun (a, T) =>
     let brought := match params.find? (·.name == a) with
       | some q => broughtAt P q types T
       | none => []
-    (a, image T) :: brought.flatMap fun b =>
+    vars a T ++ brought.flatMap fun b =>
       match P.traits.find? (·.name == b.trait), witnessOf P T b.trait b.args with
       | some t, some w => (dictName a b.trait, w) ::
-          t.assocs.map fun N => (assocName a b.trait N, image (.assoc b.trait N (T :: b.args) []))
+          t.assocs.flatMap fun N => vars (assocName a b.trait N) (.assoc b.trait N (T :: b.args) [])
       | _, _ => []
+
+/-- The snapshot types alone, by `image`: what a declaration's field and
+payload types need for their shapes. -/
+def typeTerms (P : Program) (image : Ty → KTm) (types : List (String × Ty))
+    (params : List TyParam) : List (String × KTm) :=
+  typeTermsWith P (fun v T => [(v, image T)]) types params
 
 def Shape.asType : Option Shape → KTm
   | some (.scalar A) => A
@@ -826,14 +842,13 @@ def image (P : Program) (T : Ty) : KTm := Shape.asType (shapeOfTy P fuel T)
 where it is represented: an integer's is `Nat` or `Int`, any other scalar
 and a logical type are their own, a struct or enum's is the inductive type
 its declaration names as its model at its type arguments' models. A type
-parameter, and an associated type of one, stands for itself: a run-time
-parameter's model is not yet a variable of its own. -/
+parameter's, and an associated type's of one, is its model variable. -/
 def modelOfTy (P : Program) : Nat → Ty → Option KTm
   | _, .bool => some boolTy
   | _, .tuple [] => some unitTy
   | _, .int _ s => some (c (if s then "Int" else "Nat"))
   | _, .logical (.ty A) => some A
-  | _, .param a => some (.var a)
+  | _, .param a => some (.var (modelName a))
   | fuel + 1, .named n ts _ => do
     let m ← ((P.structs.find? (·.name == n)).bind (·.model)) <|>
       ((P.enums.find? (·.name == n)).bind (·.model))
@@ -842,7 +857,7 @@ def modelOfTy (P : Program) : Nat → Ty → Option KTm
   | fuel + 1, .assoc I N ts is =>
     match normTy P (.assoc I N ts is) with
     | .assoc I N (.param a :: args) _ =>
-      if implementsTy P (.param a) I args then some (.var (assocName a I N)) else none
+      if implementsTy P (.param a) I args then some (.var (modelName (assocName a I N))) else none
     | .assoc .. => none
     | T => modelOfTy P fuel T
   | _, _ => none
@@ -852,6 +867,41 @@ declaration names no model, or that holds one, is seen by its snapshot
 type. -/
 def modelImage (P : Program) (T : Ty) : KTm :=
   (modelOfTy P fuel T).getD (image P T)
+
+/-- The function from a type argument's snapshots to its models, as a
+term: a type variable's is its model function variable, a type with a
+model `fun x => model x : M`, and any other the identity. -/
+def modelFn (P : Program) (T : Ty) : KTm :=
+  match normTy P T with
+  | .param a => .var (modelFnName a)
+  | .assoc I N (.param a :: _) _ => .var (modelFnName (assocName a I N))
+  | _ =>
+    -- the binder's domain is the snapshot type as a shape, so that the
+    -- model reads it (`KTm.shape?`)
+    let dom := match shapeOfTy P fuel T with
+      | some s => .shapeTy s
+      | none => image P T
+    match modelOfTy P fuel T with
+    | some R => .lam dom (.model (.bound 0) R)
+    | none => .lam dom (.bound 0)
+
+/-- A type variable's snapshot type, model type and model function, each a
+type in `Type` but the function. -/
+def typeVarContext (v : String) : List (String × KTy) :=
+  [(v, .ty (.sort 1)), (modelName v, .ty (.sort 1)),
+   (modelFnName v, .ty (.pi (.var v) (.var (modelName v))))]
+
+/-- What a type variable `v` instantiated at `T` replaces: its snapshot
+type, model type and model function. -/
+def typeVarTerms (P : Program) (image : Ty → KTm) (v : String) (T : Ty) : List (String × KTm) :=
+  [(v, image T), (modelName v, modelImage P T), (modelFnName v, modelFn P T)]
+
+/-- Type arguments as terms for every logical variable of the type
+parameters `params`: snapshot types, model types and model functions,
+dictionaries. -/
+def typeModelTerms (P : Program) (image : Ty → KTm) (types : List (String × Ty))
+    (params : List TyParam) : List (String × KTm) :=
+  typeTermsWith P (typeVarTerms P image) types params
 
 /-- The fields of a struct type. -/
 def fieldsOf (P : Program) : Ty → Option (List (String × Ty))
@@ -864,13 +914,14 @@ def fieldsOf (P : Program) : Ty → Option (List (String × Ty))
 /-- The logical variables of the type parameters in scope. -/
 def scopeContext (P : Program) : List (String × KTy) :=
   P.scope.flatMap fun a =>
-    (a.name, .ty (.sort 1)) :: (broughtAt P a [] (.param a.name)).flatMap fun b =>
+    typeVarContext a.name ++ (broughtAt P a [] (.param a.name)).flatMap fun b =>
       match P.traits.find? (·.name == b.trait) with
       | some t =>
         let assocs := t.assocs.map (assocName a.name b.trait)
-        assocs.map (·, .ty (.sort 1)) ++
+        assocs.flatMap typeVarContext ++
           [(dictName a.name b.trait,
-            .ty (t.dictTy (.var a.name) (b.args.map (modelImage P)) (assocs.map .var)))]
+            .ty (t.dictTy (.var (modelName a.name)) (b.args.map (modelImage P))
+              (assocs.map (.var ∘ modelName))))]
       | none => []
 
 /-- The type of a permission record at the given indices. -/
@@ -1121,8 +1172,8 @@ def logic (P : Program) : Logic KTm KTy where
       | none => .snap (.scalar unitTy)
     | .root _ => .snap (.scalar unitTy)
     | _ => .none
-  subst σ A := A.subst (typeTerms P (image P) σ.types σ.params ++ σ.terms)
-  substTm σ t := t.subst (typeTerms P (image P) σ.types σ.params ++ σ.terms)
+  subst σ A := A.subst (typeModelTerms P (image P) σ.types σ.params ++ σ.terms)
+  substTm σ t := t.subst (typeModelTerms P (image P) σ.types σ.params ++ σ.terms)
   mentionsFinal A := A.anyVar isFinal
   conv L _ A B := accepted (convertible P L A B) = true
   convTy _ _ T U := normTy P T == normTy P U
@@ -1306,7 +1357,7 @@ variables of those parameters (their snapshot types and dictionaries) by
 terms, as in `StructDecl.fieldsAt`. -/
 def substSig (P : Program) (types : List (String × Ty)) (params : List TyParam)
     (sig : FnSig KTm KTy) : FnSig KTm KTy :=
-  let σ := typeTerms P (image P) types params
+  let σ := typeModelTerms P (image P) types params
   let ty (T : Ty) : Ty := normTy P (T.subst types (KTm.subst σ) (KTy.subst σ))
   let lt (A : KTy) : KTy := A.subst σ
   { sig with
@@ -1463,6 +1514,37 @@ def Impl.overlaps (i j : Impl) : Bool :=
   let jHead := (j.ty :: j.args).map (·.subst ren id id)
   i.trait == j.trait && (unifyTys vars [] (i.ty :: i.args) jHead).isSome
 
+/-- A signature's logical entries match another's (`core.check.trait`): the
+generic parameters, the `needs` entries and the `gives` entries pairwise,
+each kernel-convertible to the other's under what comes before it in `sig`.
+A `needs` entry sees the generic parameters, the parameters' snapshots and
+the earlier entries; a `gives` entry also sees the result's snapshot, the
+final contents of the `&mut` parameters and the earlier `gives` entries.
+So an implementation may write its contract with logic fns unfolded
+(`gen.trait.contract.restate`). -/
+def entriesConvert (P : Program) (sig other : FnSig KTm KTy) : Bool := Id.run do
+  let K := logic P
+  let entry (x : String) (A : KTy) := (x, if K.isPerm A then K.permSnap A else A)
+  let conv (L : List (String × KTy)) (A B : KTy) := accepted (convertible P L A B)
+  unless sig.generic.length == other.generic.length && sig.needs.length == other.needs.length
+      && sig.gives.length == other.gives.length do
+    return false
+  let mut L : List (String × KTy) := []
+  for (g, h) in sig.generic.zip other.generic do
+    unless conv L g.2 h.2 do return false
+    L := L ++ [g]
+  L := L ++ sig.params.map fun q => (q.1, K.snap q.2.2)
+  for (n, m) in sig.needs.zip other.needs do
+    unless n.mode == m.mode && n.perm == m.perm && conv L n.ty m.ty do return false
+    L := L ++ [entry n.name n.ty]
+  if let .owned T := sig.ret then
+    L := L ++ [(sig.result, K.snap T)]
+  L := L ++ (sig.params.filter (·.2.1 == .mut)).map fun q => (finalName q.1, K.snap q.2.2)
+  for (g, h) in sig.gives.zip other.gives do
+    unless conv L g.2 h.2 do return false
+    L := L ++ [entry g.1 g.2]
+  return true
+
 /-- Each implementation is the only one that applies to its type and trait
 arguments, gives every associated type, and names for each runtime member
 a function whose signature is the member's, with `Self` and the trait's
@@ -1539,10 +1621,8 @@ def Program.implsOk (P : Program) : Chk Unit := do
         | .owned T => [(false, normTy P T)]
         | .places cs => (true, .never) :: cs.map fun c => (c.1, normTy P c.2)
       unless tys fs == tys exp && ret fs == ret exp &&
-          fs.needs.map (fun n => (n.mode, n.ty)) == exp.needs.map (fun n => (n.mode, n.ty)) &&
-          fs.gives.map (·.2) == exp.gives.map (·.2) &&
           fs.typeParams.length == exp.typeParams.length &&
-          fs.generic.map (·.2) == exp.generic.map (·.2) do
+          entriesConvert { P with scope := i.typeParams ++ fs.typeParams } fs exp do
         throw (err "core.check.trait" s!"{f} does not have the signature of {i.trait}::{m}")
       if fs.erased != msig.erased then
         throw (err "fn.erase" s!"{f} is erased exactly when {i.trait}::{m} is")

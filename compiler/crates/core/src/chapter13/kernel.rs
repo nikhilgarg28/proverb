@@ -758,6 +758,39 @@ pub fn assoc_name(a: &str, i: &str, n: &str) -> String {
     format!("{a}::{i}::{n}")
 }
 
+/// The logical variable for the model type of the type variable `a`, a
+/// type parameter or an associated type of one (`Kernel.modelName`).
+pub fn model_name(a: &str) -> String {
+    format!("{a}::model")
+}
+
+/// The logical variable for the function from `a`'s snapshots to its
+/// models (`Kernel.modelFnName`).
+pub fn model_fn_name(a: &str) -> String {
+    format!("{a}::model_of")
+}
+
+/// A type variable's snapshot type, model type and model function
+/// (`Kernel.typeVarContext`).
+fn type_var_context(v: &str) -> [(String, LogicalTy); 3] {
+    let sort = || LogicalTy::Ty {
+        r#type: Tm::Sort { u: 1 },
+    };
+    [
+        (v.to_string(), sort()),
+        (model_name(v), sort()),
+        (
+            model_fn_name(v),
+            LogicalTy::Ty {
+                r#type: Tm::Pi {
+                    domain: Box::new(Tm::Var { x: v.to_string() }),
+                    body: Box::new(Tm::Var { x: model_name(v) }),
+                },
+            },
+        ),
+    ]
+}
+
 const FUEL: u32 = 64;
 
 /// The kernel environment of a program's inductive types and definitions,
@@ -1362,7 +1395,7 @@ impl<'p> Kernel<'p> {
         params: &[TyParam],
         sig: &super::FnSig,
     ) -> super::FnSig {
-        let s = self.type_terms(&|t| self.image(t), types, params);
+        let s = self.type_terms(&|t| self.image(t), types, params, true);
         let ty = |t: &Ty| self.norm_ty(&t.subst(types, &s));
         let mut out = sig.clone();
         out.generic = sig
@@ -1449,15 +1482,30 @@ impl<'p> Kernel<'p> {
     /// parameters `params`: each one's snapshot type, by `image`, and its
     /// dictionary and associated types for each bound it brings
     /// (`Kernel.typeTerms`).
+    /// Type arguments as terms for the logical variables of the type
+    /// parameters `params` (`Kernel.typeTermsWith`): snapshot types, and with
+    /// `models` model types and model functions (`Kernel.typeModelTerms`),
+    /// for each parameter and each associated type of a bound it brings;
+    /// and the bounds' dictionaries. Without `models` they are what a
+    /// declaration's field and payload types need for their shapes
+    /// (`Kernel.typeTerms`).
     fn type_terms(
         &self,
         image: &dyn Fn(&Ty) -> Tm,
         types: &[(String, Ty)],
         params: &[TyParam],
+        models: bool,
     ) -> Vec<(String, Tm)> {
+        let vars = |out: &mut Vec<(String, Tm)>, v: String, t: &Ty| {
+            out.push((v.clone(), image(t)));
+            if models {
+                out.push((model_name(&v), self.model_image(t)));
+                out.push((model_fn_name(&v), self.model_fn(t)));
+            }
+        };
         let mut out = vec![];
         for (a, t) in types {
-            out.push((a.clone(), image(t)));
+            vars(&mut out, a.clone(), t);
             let Some(q) = params.iter().find(|q| &q.name == a) else {
                 continue;
             };
@@ -1476,7 +1524,7 @@ impl<'p> Kernel<'p> {
                             .collect(),
                         indices: vec![],
                     };
-                    out.push((assoc_name(a, &tr.name, n), image(&assoc)));
+                    vars(&mut out, assoc_name(a, &tr.name, n), &assoc);
                 }
             }
         }
@@ -1505,7 +1553,7 @@ impl<'p> Kernel<'p> {
             return None;
         }
         let types = sigma;
-        let mut s = self.type_terms(image, &types, &d.type_params);
+        let mut s = self.type_terms(image, &types, &d.type_params, false);
         s.extend(d.indices.iter().cloned().zip(indices.iter().cloned()));
         Some(
             d.fields
@@ -1537,7 +1585,7 @@ impl<'p> Kernel<'p> {
             return None;
         }
         let types = sigma;
-        let s = self.type_terms(image, &types, &d.type_params);
+        let s = self.type_terms(image, &types, &d.type_params, false);
         Some(
             d.variants
                 .iter()
@@ -1659,7 +1707,9 @@ impl<'p> Kernel<'p> {
             Ty::Logical {
                 ty: LogicalTy::Ty { r#type },
             } => Some(r#type.clone()),
-            Ty::Param { name } => Some(Tm::Var { x: name.clone() }),
+            Ty::Param { name } => Some(Tm::Var {
+                x: model_name(name),
+            }),
             Ty::Named { name, args, .. } if fuel > 0 => {
                 let m = self
                     .program
@@ -1691,7 +1741,7 @@ impl<'p> Kernel<'p> {
                         if self.implements(recv, &r#trait, &args[1..]) =>
                     {
                         Some(Tm::Var {
-                            x: assoc_name(a, &r#trait, &name),
+                            x: model_name(&assoc_name(a, &r#trait, &name)),
                         })
                     }
                     _ => None,
@@ -1707,6 +1757,51 @@ impl<'p> Kernel<'p> {
     /// snapshot type.
     pub(crate) fn model_image(&self, t: &Ty) -> Tm {
         self.model_of_ty(t).unwrap_or_else(|| self.image(t))
+    }
+
+    /// The function from a type argument's snapshots to its models
+    /// (`Kernel.modelFn`): a type variable's is its model function
+    /// variable, a type with a model `fun x => model x : M`, and any other
+    /// the identity.
+    fn model_fn(&self, t: &Ty) -> Tm {
+        match self.norm_ty(t) {
+            Ty::Param { name } => {
+                return Tm::Var {
+                    x: model_fn_name(&name),
+                };
+            }
+            Ty::Assoc {
+                r#trait,
+                name,
+                args,
+                ..
+            } if matches!(args.first(), Some(Ty::Param { .. })) => {
+                let Some(Ty::Param { name: a }) = args.first() else {
+                    unreachable!()
+                };
+                return Tm::Var {
+                    x: model_fn_name(&assoc_name(a, &r#trait, &name)),
+                };
+            }
+            _ => {}
+        }
+        let body = match self.model_of_ty(t) {
+            Some(r) => Tm::Model {
+                t: Box::new(Tm::Bound { i: 0 }),
+                r: Box::new(r),
+            },
+            None => Tm::Bound { i: 0 },
+        };
+        // the binder's domain is the snapshot type as a shape, so that the
+        // model reads it (`KTm.shape?`)
+        let domain = match self.shape_of_ty(t) {
+            Some(s) => Tm::ShapeTy { s },
+            None => self.image(t),
+        };
+        Tm::Lam {
+            domain: Box::new(domain),
+            body: Box::new(body),
+        }
     }
 
     /// The fields of a struct type.
@@ -1728,12 +1823,7 @@ impl<'p> Kernel<'p> {
     fn scope_context(&self) -> Vec<(String, LogicalTy)> {
         let mut out = vec![];
         for a in &self.scope {
-            out.push((
-                a.name.clone(),
-                LogicalTy::Ty {
-                    r#type: Tm::Sort { u: 1 },
-                },
-            ));
+            out.extend(type_var_context(&a.name));
             let me = Ty::Param {
                 name: a.name.clone(),
             };
@@ -1743,19 +1833,20 @@ impl<'p> Kernel<'p> {
                     let assocs: Vec<String> =
                         t.assocs.iter().map(|n| assoc_name(&a.name, i, n)).collect();
                     for n in &assocs {
-                        out.push((
-                            n.clone(),
-                            LogicalTy::Ty {
-                                r#type: Tm::Sort { u: 1 },
-                            },
-                        ));
+                        out.extend(type_var_context(n));
                     }
                     let args = b.args.iter().map(|u| self.model_image(u)).collect();
-                    let assocs = assocs.into_iter().map(|x| Tm::Var { x }).collect();
+                    let assocs = assocs
+                        .iter()
+                        .map(|x| Tm::Var { x: model_name(x) })
+                        .collect();
+                    let me = Tm::Var {
+                        x: model_name(&a.name),
+                    };
                     out.push((
                         dict_name(&a.name, i),
                         LogicalTy::Ty {
-                            r#type: dict_ty(t, Tm::Var { x: a.name.clone() }, args, assocs),
+                            r#type: dict_ty(t, me, args, assocs),
                         },
                     ));
                 }
@@ -1928,7 +2019,7 @@ impl<'p> Kernel<'p> {
     }
 
     fn terms_of(&self, s: &Inst) -> Vec<(String, Tm)> {
-        let mut out = self.type_terms(&|t| self.image(t), &s.types, &s.params);
+        let mut out = self.type_terms(&|t| self.image(t), &s.types, &s.params, true);
         out.extend(s.terms.iter().cloned());
         out
     }

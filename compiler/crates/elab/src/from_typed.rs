@@ -282,6 +282,22 @@ impl Env {
             }
         }
         env.declare_models(decls);
+        // Each trait member, by its path: its type parameters start with
+        // the trait's.
+        for d in decls {
+            if let t::DeclKind::Trait(tr) = &d.kind {
+                for (name, m) in &tr.members {
+                    env.members.insert(
+                        d.path_of(*m).to_string(),
+                        Member {
+                            r#trait: d.path_of(d.path).to_string(),
+                            name: name.clone(),
+                            trait_arity: 1 + tr.type_params.len(),
+                        },
+                    );
+                }
+            }
+        }
         // A trait's logical members, from their declarations; a trait one
         // of whose members does not lower has no interface, and the member
         // reports why.
@@ -310,12 +326,15 @@ impl Env {
             if members.is_empty() || !lowered {
                 continue;
             }
+            // over the models of `Self`, the trait's parameters and its
+            // associated types (`core.check.trait`)
             let params = std::iter::once("Self".to_string())
                 .chain(tr.type_params.iter().map(|q| q.name.clone()))
+                .map(|a| c::kernel::model_name(&a))
                 .chain(
                     tr.assocs
                         .iter()
-                        .map(|n| c::kernel::assoc_name("Self", &path, n)),
+                        .map(|n| c::kernel::model_name(&c::kernel::assoc_name("Self", &path, n))),
                 )
                 .collect();
             let name = format!("{path}.interface");
@@ -354,18 +373,6 @@ impl Env {
         for d in decls {
             let path = d.path_of(d.path).to_string();
             match &d.kind {
-                t::DeclKind::Trait(tr) => {
-                    for (name, m) in &tr.members {
-                        env.members.insert(
-                            d.path_of(*m).to_string(),
-                            Member {
-                                r#trait: path.clone(),
-                                name: name.clone(),
-                                trait_arity: 1 + tr.type_params.len(),
-                            },
-                        );
-                    }
-                }
                 t::DeclKind::Struct(s) => {
                     let fields = s
                         .fields
@@ -1425,6 +1432,46 @@ struct Types<'a> {
 impl Types<'_> {
     fn path(&self, p: t::PathId) -> String {
         self.d.path_of(p).to_string()
+    }
+
+    /// `a` stands for a logical type, its own model: a type parameter of
+    /// the logic fn being elaborated, or of a struct or enum, whose logical
+    /// type or model inductive takes it as a parameter. Any other is a
+    /// run-time type parameter, of a fn, trait or implementation, whose
+    /// model Core gives a variable of its own (`core.check.trait`).
+    fn logic_generic(&self, a: &str) -> bool {
+        match &self.d.kind {
+            // a trait member's first parameters are the trait's
+            t::DeclKind::LogicFn(f) => {
+                let own = match self.env.members.get(self.d.path_of(self.d.path)) {
+                    Some(m) => m.trait_arity,
+                    None => 0,
+                };
+                f.type_params.iter().skip(own).any(|q| q.name == a)
+            }
+            t::DeclKind::Struct(_) | t::DeclKind::Enum(_) => true,
+            _ => false,
+        }
+    }
+
+    /// The variable for the model type of the type parameter `a`.
+    fn model_var(&self, a: &str) -> String {
+        if self.logic_generic(a) {
+            a.to_string()
+        } else {
+            c::kernel::model_name(a)
+        }
+    }
+
+    /// The variable for the model type of `a`'s associated type `N` of
+    /// the bound `a: I`.
+    fn assoc_var(&self, a: &str, i: &str, n: &str) -> String {
+        let x = c::kernel::assoc_name(a, i, n);
+        if self.logic_generic(a) {
+            x
+        } else {
+            c::kernel::model_name(&x)
+        }
     }
 
     fn ty(&self, node: t::NodeId, id: t::TyId) -> R<c::Ty> {

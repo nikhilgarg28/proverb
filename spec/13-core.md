@@ -834,9 +834,19 @@ associated types, in that order: in logic a run-time value is its model
 `Nat` or `Int`, any other scalar and a logical type as themselves, and a
 struct or enum as the inductive type its declaration names as its model
 (the one `model t : R` reads into, at its type arguments' models). A type
-parameter, and an associated type of one, stands for itself. A struct or
-enum whose declaration names no model, or a type that holds one, is seen
-by its snapshot type. A bound
+parameter `a`, and an associated type of one, brings three logical
+variables: its snapshot type `a`, its model type `a::model`, and the model
+function `a::model_of : a -> a::model`; logic reads a value of `a` as
+`a::model_of` of its snapshot. Instantiating `a` at `T` replaces them by
+`T`'s snapshot type, model type and `fun x => model x : M` (the identity
+where the two types agree), so that at `u32` the model of a value is its
+`Nat`. A struct or enum whose declaration names no model, or a type that
+holds one, is seen by its snapshot type. An implementation's function has
+its member's signature with `Self` and the trait's parameters replaced:
+its parameter and result types are the same, and each of its generic
+parameters, `needs` and `gives` entries converts to the member's under the
+entries before it, so an implementation may state its contract with logic
+fns unfolded ([gen.trait.contract](07-generics.md)). A bound
 brings a variable of the interface at the bounded parameter, and an
 implementation gives a witness, which is checked to have the interface at
 its receiver, arguments and associated types. The kernel checks logical calls
