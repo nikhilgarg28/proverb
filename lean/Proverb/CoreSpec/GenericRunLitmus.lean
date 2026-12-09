@@ -111,10 +111,53 @@ def getOrBody : S :=
      ("Some", some ["x"], .var "u" (.tuple []) (.assign (loc "u") (call "drop" [T] [.val (.move (loc "d"))])
         (.ret (.move (loc "x")) [])))]
 
+/-- `trait Big: Val { fn big(x: &Self) -> u32 { Val::val(x) } }`: a member
+with a default body, of a trait with a supertrait. -/
+def bigTrait : TraitDecl :=
+  { name := "Big", interface := .lam (.sort 1) boolTy, supers := ["Val"]
+    members := [("big", { params := [("x", .shr, .param "Self")], ret := .owned u32 })]
+    defaults := [("big", "big_default")] }
+
+/-- The default body of `big`, which takes `Self: Big` first. -/
+def bigDefaultSig : Sg :=
+  { typeParams := [{ name := "Self", bounds := ["Big"] }], params := [("x", .shr, .param "Self")]
+    ret := .owned u32 }
+def bigDefaultBody : S :=
+  .var "a" u32 (.assign (loc "a")
+    (.call { callee := .member "Val" [.param "Self"] "val" } [.shr (loc "x")] [] [] [])
+    (.ret (.copy (loc "a")) []))
+
+/-- `impl Big for u8 { fn big(x: &u8) -> u32 { 100 } }`, and `impl Big
+for u64 {}`, which uses the default. -/
+def bigImpls : List Impl :=
+  [{ ty := .int 8 false, trait := "Big", witness := star, members := [("big", "u8_big")] },
+   { ty := u64, trait := "Big", witness := star }]
+
+/-- `impl<T: Val> Val for GPair<T> { fn val(x: &GPair<T>) -> u32 { 30 } }`:
+its function takes the implementation's parameter first. -/
+def pairValImpl : Impl :=
+  { typeParams := [{ name := "T", bounds := ["Val"] }], ty := gpair T, trait := "Val", witness := star
+    members := [("val", "pair_val")] }
+def pairValSig : Sg :=
+  { typeParams := [{ name := "T", bounds := ["Val"] }], params := [("x", .shr, gpair T)]
+    ret := .owned u32 }
+
+/-- `fn both<T: Big>(x: &T) -> u32 { Big::big(x) + Val::val(x) }`: a member
+of the bound and one of its supertrait. -/
+def bothSig : Sg :=
+  { typeParams := [{ name := "T", bounds := ["Big"] }], params := [("x", .shr, T)], ret := .owned u32 }
+def bothBody : S :=
+  let m (I f : String) : RVal KTm KTy := .call { callee := .member I [T] f } [.shr (loc "x")] [] [] []
+  .var "a" u32 (.assign (loc "a") (m "Big" "big")
+    (.var "b" u32 (.assign (loc "b") (m "Val" "val")
+      (.var "r" u32 (.assign (loc "r") (call "add" [] [.val (.copy (loc "a")), .val (.copy (loc "b"))])
+        (.ret (.copy (loc "r")) []))))))
+
 /-- The generic functions every program declares. -/
 def generics : List (String × Sg × S) :=
   [("id", idSig, idBody), ("mk", mkSig, mkBody), ("swap", swapSig, swapBody), ("nest", nestSig, nestBody),
-   ("sum", sumSig, sumBody), ("get_or", getOrSig, getOrBody)]
+   ("sum", sumSig, sumBody), ("get_or", getOrSig, getOrBody), ("big_default", bigDefaultSig, bigDefaultBody),
+   ("pair_val", pairValSig, .ret (int 30 32 false) []), ("both", bothSig, bothBody)]
 
 def withGenerics (P : Program) : Program :=
   let (u8Sig, u8Body) := valFn (.int 8 false) 10
@@ -122,11 +165,12 @@ def withGenerics (P : Program) : Program :=
   { P with
     structs := P.structs ++ [gpairDecl]
     enums := P.enums ++ [goptDecl]
-    traits := P.traits ++ [valTrait]
-    impls := P.impls ++ [valImpl (.int 8 false) "u8_val", valImpl u64 "u64_val"]
-    fns := P.fns ++ [("drop", dropSig), ("add", addSig), ("u8_val", u8Sig), ("u64_val", u64Sig)]
+    traits := P.traits ++ [valTrait, bigTrait]
+    impls := P.impls ++ [valImpl (.int 8 false) "u8_val", valImpl u64 "u64_val", pairValImpl] ++ bigImpls
+    fns := P.fns ++ [("drop", dropSig), ("add", addSig), ("u8_val", u8Sig), ("u64_val", u64Sig),
+      ("u8_big", (valFn (.int 8 false) 100).1)]
       ++ generics.map (fun (n, s, _) => (n, s))
-    bodies := P.bodies ++ [("u8_val", u8Body), ("u64_val", u64Body)]
+    bodies := P.bodies ++ [("u8_val", u8Body), ("u64_val", u64Body), ("u8_big", (valFn (.int 8 false) 100).2)]
       ++ generics.map (fun (n, _, b) => (n, b)) }
 
 /-- A program whose `main` returns `R` and runs `body`. -/
@@ -153,6 +197,17 @@ def cases : List (String × Ty × S) := [
           (.var "y" u32 (.assign (loc "y") (call "sum" [u64] [.shr (loc "b"), .shr (loc "b")])
             (.var "r" u32 (.assign (loc "r") (call "add" [] [.val (.copy (loc "x")), .val (.copy (loc "y"))])
               (.ret (.copy (loc "r")) []))))))))))),
+  ("a member of a bound and of its supertrait, one implementation using the default", u32,
+    .var "a" (.int 8 false) (.assign (loc "a") (.use (int 1 8 false))
+      (.var "b" u64 (.assign (loc "b") (.use (int 2 64 false))
+        (.var "x" u32 (.assign (loc "x") (call "both" [.int 8 false] [.shr (loc "a")])
+          (.var "y" u32 (.assign (loc "y") (call "both" [u64] [.shr (loc "b")])
+            (.var "r" u32 (.assign (loc "r") (call "add" [] [.val (.copy (loc "x")), .val (.copy (loc "y"))])
+              (.ret (.copy (loc "r")) []))))))))))),
+  ("a member called through a bound at an instance of a generic implementation", u32,
+    .var "p" (gpair u64) (.assign (loc "p") (call "mk" [u64] [.val (int 1 64 false), .val (int 2 64 false)])
+      (.var "x" u32 (.assign (loc "x") (call "sum" [gpair u64] [.shr (loc "p"), .shr (loc "p")])
+        (.ret (.copy (loc "x")) []))))),
   ("a generic enum with a payload", i64,
     .var "o" (gopt i64) (.assign (loc "o") (.variant (gopt i64) "Some" [int 9 64 true] [])
       (.var "r" i64 (.assign (loc "r") (call "get_or" [i64] [.val (.move (loc "o")), .val (int 1 64 true)])

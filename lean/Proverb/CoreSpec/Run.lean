@@ -197,9 +197,19 @@ def resolve (P : Kernel.Program) (fr : Frame) (f : Target KTm KTy) : M (Option (
   | .member I args m =>
     match args.map (close P fr) with
     | recv :: rest =>
-      let some i := implOf P recv I rest | stuck "a member call P with no implementation"
-      let some g := i.members.lookup m | stuck "a member its implementation does not name"
-      pure ((runtimeSig P g).map fun _ => (g, types))
+      -- The implementation's function takes its parameters first; a member
+      -- it names no function for is the trait's default, which takes the
+      -- receiver and the trait's arguments first (`core.check.trait`).
+      let some (i, σ) := implAt P recv I rest | stuck "a member call P with no implementation"
+      match i.members.lookup m with
+      | some g =>
+        let some ps := i.typeParams.mapM (fun q => σ.lookup q.name)
+          | stuck "an implementation parameter its head does not fix"
+        pure ((runtimeSig P g).map fun _ => (g, ps ++ types))
+      | none =>
+        let some g := (P.traits.find? (·.name == I)).bind (·.defaults.lookup m)
+          | stuck "a member its implementation does not name"
+        pure ((runtimeSig P g).map fun _ => (g, recv :: rest ++ types))
     | [] => stuck "a member call P with no receiver"
 
 /-- The cells of a primitive operation's result; its abort, or its
