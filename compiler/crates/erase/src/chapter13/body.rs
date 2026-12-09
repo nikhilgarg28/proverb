@@ -13,7 +13,7 @@ use proverb_core::intern::FxMap;
 mod shared;
 
 use super::ty::{RTy, Subst, bind};
-use super::{Cx, Instance, Kind, unsupported};
+use super::{Cx, Instance, Kind, trait_decl, unsupported};
 use crate::ir::*;
 use crate::{IntegerValue, Result};
 pub(crate) use shared::thunk_abi;
@@ -408,21 +408,11 @@ impl Fx<'_, '_> {
     /// at them, or nothing for an erased function.
     fn target(&mut self, f: &c::Target) -> Result<Option<(String, Vec<Ty>, c::FnSig)>> {
         let types: Vec<Ty> = f.types.iter().map(|t| self.close(t)).collect();
-        let g = match &f.callee {
-            Callee::Fn { g } => g.clone(),
+        let (g, types) = match &f.callee {
+            Callee::Fn { g } => (g.clone(), types),
             Callee::Member { r#trait, args, m } => {
                 let args: Vec<Ty> = args.iter().map(|t| self.close(t)).collect();
-                let (recv, rest) = args
-                    .split_first()
-                    .ok_or_else(|| unsupported("a member call with no receiver"))?;
-                let i = self
-                    .cx
-                    .impl_of(recv, r#trait, rest)
-                    .ok_or_else(|| unsupported("a member call with no implementation"))?;
-                match c::kernel::lookup(&i.members, m.as_str()) {
-                    Some(g) => g.clone(),
-                    None => return Err(unsupported("a member its implementation does not name")),
-                }
+                member_fn(self.cx, r#trait, &args, m, types)?
             }
         };
         let Some(sig) = self.cx.fns.get(g.as_str()).copied() else {
@@ -1253,6 +1243,43 @@ fn named(t: &Ty) -> &str {
 }
 
 /// A signature at closed type arguments.
+/// The function a member call of `trait` at the concrete `args` (receiver
+/// first) runs, and its type arguments, given the call's own `types`
+/// (`core.check.trait`). The implementation's function takes the
+/// implementation's parameters, as they are at the receiver and arguments,
+/// first; a member the implementation names no function for is the trait's
+/// default, which takes the receiver and the trait's arguments first.
+pub(crate) fn member_fn(
+    cx: &Cx<'_>,
+    r#trait: &str,
+    args: &[Ty],
+    m: &str,
+    types: Vec<Ty>,
+) -> Result<(String, Vec<Ty>)> {
+    let (recv, rest) = args
+        .split_first()
+        .ok_or_else(|| unsupported("a member call with no receiver"))?;
+    let (i, s) = cx
+        .impl_at(recv, r#trait, rest)
+        .ok_or_else(|| unsupported("a member call with no implementation"))?;
+    if let Some(g) = c::kernel::lookup(&i.members, m) {
+        let mut all = i
+            .type_params
+            .iter()
+            .map(|q| c::kernel::lookup(&s, q.name.as_str()).cloned())
+            .collect::<Option<Vec<Ty>>>()
+            .ok_or_else(|| unsupported("an implementation parameter its head does not fix"))?;
+        all.extend(types);
+        return Ok((g.clone(), all));
+    }
+    let decl = trait_decl(cx, r#trait)?;
+    let g = c::kernel::lookup(&decl.defaults, m)
+        .ok_or_else(|| unsupported("a member its implementation does not name"))?;
+    let mut all = args.to_vec();
+    all.extend(types);
+    Ok((g.clone(), all))
+}
+
 pub(crate) fn close_sig(cx: &Cx<'_>, sig: &c::FnSig, s: &Subst) -> c::FnSig {
     let mut out = sig.clone();
     for p in &mut out.params {

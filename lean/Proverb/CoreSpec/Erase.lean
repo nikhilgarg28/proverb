@@ -562,6 +562,32 @@ def traitDecl (I : String) : Except String Kernel.TraitDecl :=
   | some d => pure d
   | none => throw (unsupported "a trait the program does not declare")
 
+/-- The traits whose member tables a shared body takes for the type
+parameter `p`: each bound and, transitively, its supertraits, first
+occurrence first. -/
+def boundTables (p : TyParam) : List String :=
+  (p.bounds.flatMap P.boundClosure).eraseDups
+
+/-- The function a member call of `I` at the concrete `args` (receiver
+first) runs, and its type arguments, given the call's own `types`
+(`core.check.trait`). The implementation's function takes the
+implementation's parameters, as they are at the receiver and arguments,
+first; a member the implementation names no function for is the trait's
+default, which takes the receiver and the trait's arguments first. -/
+def memberFn (I : String) (args : List Kernel.Ty) (m : String) (types : List Kernel.Ty) :
+    Except String (String × List Kernel.Ty) := do
+  let recv :: rest := args | throw (unsupported "a member call with no receiver")
+  let some (i, σ) := implAt P recv I rest | throw (unsupported "a member call with no implementation")
+  match i.members.lookup m with
+  | some g =>
+    let some ps := i.typeParams.mapM (fun q => σ.lookup q.name)
+      | throw (unsupported "an implementation parameter its head does not fix")
+    pure (g, ps ++ types)
+  | none =>
+    let some g := (← traitDecl P I).defaults.lookup m
+      | throw (unsupported "a member its implementation does not name")
+    pure (g, args ++ types)
+
 /-- The runtime members of a trait, in declaration order: the first entries
 of its member table. -/
 def runtimeMembers (I : String) : Except String (List (String × FnSig KTm KTy)) := do
@@ -1053,15 +1079,11 @@ function. -/
 def target (f : Target KTm KTy) :
     LM (Option (String × List Kernel.Ty × List (String × Mode × Kernel.Ty) × Result KTm KTy × Option Intrinsic)) := do
   let types ← f.types.mapM fun t => liftM (closeTy P t)
-  let g ← match f.callee with
-    | .fn g => pure g
+  let (g, types) ← match f.callee with
+    | .fn g => pure (g, types)
     | .member I args m => do
       let args ← args.mapM fun t => liftM (closeTy P t)
-      let recv :: rest := args | throwE (unsupported "a member call with no receiver")
-      let some i := implOf P recv I rest | throwE (unsupported "a member call with no implementation")
-      let some g := i.members.lookup m
-        | throwE (unsupported "a member its implementation does not name")
-      pure g
+      liftE (memberFn P I args m types)
   let some sig := runtimeSig P g | pure none
   let s ← liftE (bindTypes sig.typeParams types)
   let (params, ret) := closeSig P sig s
@@ -1231,7 +1253,7 @@ def callShared (f : Target KTm KTy) (as : List (Arg KTm KTy)) (dest : Option IOp
       let (size, align) ← liftM (witness P t)
       out := out ++ [.value size, .value align]
     for (p, t) in sig.typeParams.zip types do
-      for b in p.bounds do
+      for b in boundTables P p do
         let .param name := t
           | throwE (unsupported "a bound at a type argument that is not a parameter")
         let some table := (← liftM (sh)).tables.lookup (name, b)
@@ -1779,7 +1801,7 @@ def lowerShared (inst : Instance) : Except EraseError Lowered := do
       params := params ++ [(size, IMode.value), (align, IMode.value)]
       witnesses := witnesses ++ [(p.name, IOperand.read ⟨size, []⟩, IOperand.read ⟨align, []⟩)]
     for p in sig.typeParams do
-      for b in p.bounds do
+      for b in boundTables P p do
         let l ← newLocal s!"{p.name}.{b}" (.ptr (.table b))
         params := params ++ [(l, IMode.value)]
         tables := tables ++ [((p.name, b), l)]
@@ -1872,7 +1894,7 @@ def lowerAdapter (inst : Instance) : Except EraseError Lowered := do
         -- A logical type has no bytes.
         args := args ++ [.value (u64C 0), .value (u64C 1)]
     for (p, t) in sig.typeParams.zip inst.types do
-      for b in p.bounds do
+      for b in boundTables P p do
         args := args ++ [.value (← tableAddress P b t)]
     for ((x, m, t), (_, _, ct)) in sig.params.zip closed do
       if !mentionsParam t then

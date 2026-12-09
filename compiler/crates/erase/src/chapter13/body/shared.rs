@@ -16,7 +16,7 @@
 //! a dynamic value copies its bytes; a field of concrete type under a
 //! dynamic place is read through a typed pointer at its offset.
 
-use super::super::{Kind, runtime_members, trait_decl};
+use super::super::{Kind, bound_tables, runtime_members, trait_decl};
 use super::*;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -596,7 +596,7 @@ impl Fx<'_, '_> {
                     out.push(Arg::Value(align));
                 }
                 for (p, t) in sig.type_params.iter().zip(&types) {
-                    for b in &p.bounds {
+                    for b in &bound_tables(self.cx, p) {
                         let Ty::Param { name } = t else {
                             return Err(unsupported(
                                 "a bound at a type argument that is not a parameter",
@@ -793,7 +793,7 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         );
     }
     for p in &sig.type_params {
-        for b in &p.bounds {
+        for b in &bound_tables(fx.cx, p) {
             let l = fx.new_local(
                 &format!("{}.{b}", p.name),
                 RTy::Ptr(Box::new(RTy::Table(b.clone()))),
@@ -958,7 +958,7 @@ pub(crate) fn lower_adapter(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         }
     }
     for (p, t) in sig.type_params.iter().zip(&inst.types) {
-        for b in &p.bounds {
+        for b in &bound_tables(cx, p) {
             let a = fx.table_address(b, t);
             args.push(Arg::Value(a));
         }
