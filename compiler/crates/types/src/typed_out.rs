@@ -1162,7 +1162,23 @@ impl<'a> Emit<'a> {
             Some(b) => Some(self.block(b)?),
             None => None,
         };
-        Ok(t::Stmt::Let { pat, init, els })
+        // `h: let p = e else { .. };` (`ops.match.named.let`)
+        let name = match (s.child(K::Ident), &init) {
+            (Some(h), Some(e)) => {
+                let prop = {
+                    let m = self.model_of(e)?;
+                    self.arm_prop(t::NodeId(s.index()), m, &pat, None)?
+                };
+                Some(self.proof_local(h, prop))
+            }
+            _ => None,
+        };
+        Ok(t::Stmt::Let {
+            pat,
+            init,
+            els,
+            name,
+        })
     }
 
     // ---- patterns ----------------------------------------------------
@@ -1815,11 +1831,15 @@ impl<'a> Emit<'a> {
                 let cond = parts.next().unwrap();
                 let body = parts.next().unwrap();
                 match self.condition_links(cond)? {
-                    Some(links) => t::ExprKind::WhileLet {
-                        label: None,
-                        links,
-                        body: self.block(body)?,
-                    },
+                    Some(links) => {
+                        let name = self.named_links(n, &links)?;
+                        t::ExprKind::WhileLet {
+                            label: None,
+                            links,
+                            body: self.block(body)?,
+                            name,
+                        }
+                    }
                     None => t::ExprKind::While {
                         label: None,
                         cond: Box::new(self.value(cond)?),
@@ -2023,6 +2043,7 @@ impl<'a> Emit<'a> {
         let then = parts.next().unwrap();
         let els = parts.next();
         if let Some(links) = self.condition_links(cond)? {
+            let name = self.named_links(n, &links)?;
             return Ok(t::ExprKind::IfLet {
                 links,
                 then: self.block(then)?,
@@ -2030,6 +2051,7 @@ impl<'a> Emit<'a> {
                     Some(e) => Some(Box::new(self.expr(e)?)),
                     None => None,
                 },
+                name,
             });
         }
         let cond_e = self.value(cond)?;
@@ -2037,10 +2059,7 @@ impl<'a> Emit<'a> {
         let name = match n.child(K::Ident).filter(|_| n.child(K::Colon).is_some()) {
             Some(h) => {
                 let prop = self.condition_prop(&cond_e)?;
-                let id = t::TermId(self.terms.len() as u32);
-                self.terms.push(prop);
-                let ty = self.intern(t::Ty::Proof(id));
-                Some(self.declare(h, h.text(self.text), ty, false))
+                Some(self.proof_local(h, prop))
             }
             None => None,
         };
@@ -2053,6 +2072,48 @@ impl<'a> Emit<'a> {
             },
             name,
         })
+    }
+
+    /// A local `h` proving `prop`.
+    fn proof_local(&mut self, h: Node<'a>, prop: t::Expr) -> t::LocalId {
+        let id = t::TermId(self.terms.len() as u32);
+        self.terms.push(prop);
+        let ty = self.intern(t::Ty::Proof(id));
+        self.declare(h, h.text(self.text), ty, false)
+    }
+
+    /// `if h: let ..` and `while h: let ..` (`ops.match.named.let`): `h`
+    /// proves the conjunction of the links' propositions, a `let` link's
+    /// being what the arm `h: p =>` of a `match` on its value would prove.
+    fn named_links(&mut self, n: Node<'a>, links: &[t::Link]) -> R<Option<t::LocalId>> {
+        let Some(h) = n.child(K::Ident).filter(|_| n.child(K::Colon).is_some()) else {
+            return Ok(None);
+        };
+        let node = t::NodeId(n.index());
+        let mut props = Vec::with_capacity(links.len());
+        for link in links {
+            props.push(match link {
+                t::Link::Test(c) => self.condition_prop(c)?,
+                t::Link::Let { pat, value } => {
+                    let m = self.model_of(value)?;
+                    self.arm_prop(node, m, pat, None)?
+                }
+            });
+        }
+        let prop_ty = self.intern(t::Ty::Prop);
+        let mut whole = props.pop().expect("a condition has a link");
+        while let Some(p) = props.pop() {
+            whole = t::Expr {
+                node,
+                ty: prop_ty,
+                role: t::Role::Prop,
+                kind: t::ExprKind::LogicOp {
+                    op: t::LogicOp::And,
+                    args: vec![p, whole],
+                },
+            };
+        }
+        Ok(Some(self.proof_local(h, whole)))
     }
 
     /// The proposition a run-time condition, as typed, states: what a
@@ -2089,6 +2150,23 @@ impl<'a> Emit<'a> {
                 let inner = self.condition_prop(a)?;
                 return Ok(logic(L::Not, vec![inner]));
             }
+        }
+        // `matches!(s, p if g)` states itself over models (`logic.matches`)
+        if let t::ExprKind::Matches {
+            scrutinee,
+            pat,
+            guard,
+        } = &e.kind
+        {
+            let m = self.model_of(scrutinee)?;
+            let shape = self.shape_matches(node, m, pat)?;
+            return Ok(match guard {
+                None => shape,
+                Some(g) => {
+                    let g = self.condition_prop(g)?;
+                    logic(L::And, vec![shape, g])
+                }
+            });
         }
         let truth = t::Expr {
             node,
@@ -2712,6 +2790,7 @@ impl<'a> Emit<'a> {
             node: t::NodeId(o.index()),
         });
         stmts.push(t::Stmt::Let {
+            name: None,
             pat: t::Pat {
                 node: t::NodeId(o.index()),
                 ty: ty_id,

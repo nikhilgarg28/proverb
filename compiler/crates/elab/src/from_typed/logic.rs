@@ -146,6 +146,16 @@ impl Types<'_> {
         })
     }
 
+    /// The sort of a value's model: a run-time integer's is `Nat` or `Int`,
+    /// a `bool`'s `Bool` (`logic.model`).
+    fn model_sort(&self, node: t::NodeId, ty: t::TyId) -> R<Sort> {
+        Ok(match self.d.ty(ty) {
+            t::Ty::Int(i) if self.int(*i).1 => Sort::Int,
+            t::Ty::Int(_) => Sort::Nat,
+            _ => self.sort(node, ty)?,
+        })
+    }
+
     /// The Core type of a logical type: `Nat`, `Int`, `Bool` or `Prop`.
     pub(super) fn logical_type(&self, node: t::NodeId, ty: t::TyId) -> R<c::Tm> {
         match self.sort(node, ty)? {
@@ -386,7 +396,7 @@ impl Types<'_> {
         guard: Option<&t::Expr>,
         s: &mut Scope,
     ) -> R<c::Tm> {
-        let ty = self.logical_type(scrutinee.node, scrutinee.ty)?;
+        let ty = self.model_type(scrutinee.node, scrutinee.ty)?;
         let value = self.term(scrutinee, s)?;
         let prop = self.logical_type(e.node, e.ty)?;
         let level = s.binders.len();
@@ -421,7 +431,7 @@ impl Types<'_> {
             t::PatKind::Wild => rest(s),
             t::PatKind::Deref(inner) => self.shape_prop(level, inner, prop, s, rest),
             t::PatKind::Bind { local, sub, .. } => {
-                let ty = self.logical_type(p.node, p.ty)?;
+                let ty = self.model_type(p.node, p.ty)?;
                 let value = at(s, level);
                 let body = s.under(Some(*local), |s| match sub {
                     None => rest(s),
@@ -434,7 +444,7 @@ impl Types<'_> {
                 })
             }
             t::PatKind::Lit(l) => {
-                let ty = match self.sort(p.node, p.ty)? {
+                let ty = match self.model_sort(p.node, p.ty)? {
                     Sort::Other(_) => return unsupported(p.node, "this literal pattern in logic"),
                     sort => sort_type(sort),
                 };
@@ -442,7 +452,7 @@ impl Types<'_> {
                 Ok(and(eq, rest(s)?))
             }
             t::PatKind::Range { lo, hi, inclusive } => {
-                let sort = self.sort(p.node, p.ty)?;
+                let sort = self.model_sort(p.node, p.ty)?;
                 let order = |strict: bool, a: c::Tm, b: c::Tm| -> R<c::Tm> {
                     Ok(match (sort, strict) {
                         (Sort::Nat, true) => k::nat_lt(a, b),
@@ -974,7 +984,7 @@ impl Types<'_> {
             role: t::Role::Term,
             kind: t::ExprKind::Lit(l.clone()),
         };
-        Ok(match (l, self.sort(e.node, e.ty)?) {
+        Ok(match (l, self.model_sort(e.node, e.ty)?) {
             (t::Lit::Int(n), Sort::Nat) if !n.starts_with('-') => c::Tm::Nat { n: n.clone() },
             // A negative numeral is `Int.negSucc (|n| - 1)`.
             (t::Lit::Int(n), Sort::Int) => match n.strip_prefix('-') {

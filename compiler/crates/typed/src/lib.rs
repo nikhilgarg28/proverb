@@ -548,6 +548,10 @@ pub enum ExprKind {
         links: Vec<Link>,
         then: Block,
         els: Option<Box<Expr>>,
+        /// `if h: let ..` (`ops.match.named.let`): `h` proves the links'
+        /// propositions in `then`; `els` knows no name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<LocalId>,
     },
     Match {
         scrutinee: Box<Expr>,
@@ -578,6 +582,10 @@ pub enum ExprKind {
         label: Option<String>,
         links: Vec<Link>,
         body: Block,
+        /// `while h: let ..` (`ops.match.named.let`): `h` proves the links'
+        /// propositions in `body`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<LocalId>,
     },
     For {
         label: Option<String>,
@@ -742,6 +750,10 @@ pub enum Stmt {
         pat: Pat,
         init: Option<Expr>,
         els: Option<Block>,
+        /// `h: let p = e else { .. };` (`ops.match.named.let`): `h` proves
+        /// what the arm `h: p =>` of a `match` on `e` would, after it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<LocalId>,
     },
     Expr(Expr),
 }
