@@ -1,5 +1,5 @@
 {
-  "question": "Is the old `#[cfg_attr(p, a)]` rejected, pointing to `#[cfg(p => a)]`?",
+  "question": "Is the old `#[cfg_attr(p, a)]` rejected, pointing to `#[when(p, a)]`?",
   "spec": [
     "cfg.helpers"
   ],
@@ -11,6 +11,6 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "write `#[cfg(test => derive(Copy))]`"
+    "contains": "write `#[when(test, derive(Copy))]`"
   }
 }

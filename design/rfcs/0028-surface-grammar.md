@@ -16,9 +16,9 @@ records the owner's eleven choices of 2026-12-09
 Most rules state what the parser already does. Two are changes:
 
 - the attributes are a closed set, and an unknown one is an error rather
-  than ignored (`syntax.attr`). Three attributes fold into others:
-  `#[ignore]` into `#[test(ignore)]`, `#[cfg_attr(p, a)]` into
-  `#[cfg(p => a)]`, and `#[model(derive(..))]` into
+  than ignored (`syntax.attr`). Three attributes change:
+  `#[ignore]` folds into `#[test(ignore)]`, `#[cfg_attr(p, a)]` is
+  renamed `#[when(p, a)]`, and `#[model(derive(..))]` folds into
   `#[derive(Model(derive(..)))]`, by a new rule that a derive may take
   arguments (`gen.derive.args`);
 - `@true` and `@false` are proof types (`syntax.type.proof`).
@@ -95,12 +95,14 @@ The owner's choices, as numbered on the issue:
 6. **Attributes** are a closed set (`syntax.attr`). The owner named
    `derive`, `cfg`, `test` and `attr(..)`. The set is every attribute the
    specification defines, so it also holds `path` and `decreases`, which
-   chapters 16 and 5 define. The owner then folded the three others the
-   specification defined into these:
+   chapters 16 and 5 define. The owner then changed the three others the
+   specification defined:
    - `#[ignore]` and `#[ignore = ".."]` become `#[test(ignore)]` and
      `#[test(ignore = "..")]` (`test.selection`);
-   - `#[cfg_attr(p, a)]` becomes `#[cfg(p => a)]` (`cfg.helpers`): one
-     attribute selects code, or attributes after `=>`;
+   - `#[cfg_attr(p, a)]` becomes `#[when(p, a)]` (`cfg.helpers`), "add
+     these attributes if `p`". `cfg(p)` keeps its one meaning, "remove
+     this unless `p`". A separate word was chosen over a `cfg(p => a)`
+     form, which a slip of the arrow would turn into a plain `cfg`;
    - `#[model(derive(..))]` becomes `#[derive(Model(derive(..)))]`. The
      owner asked for a general form, since deriving on generated types is
      common: a derive may take arguments, and a derive that generates a
@@ -141,7 +143,7 @@ of the tree is written against them in the build.
 | `syntax.expr.generic-args` | `litmus-packages/surface-grammar/generic-arguments-or-comparison.accept.json`, `litmus-packages/surface-grammar/turbofish.reject.json` |
 | `syntax.trait-impl` | `litmus-packages/surface-grammar/impl-without-body.reject.json`, `litmus-packages/surface-grammar/statement-in-trait.reject.json`, `litmus-packages/surface-grammar/traits-and-impls.accept.json` |
 | `gen.derive.args` | `litmus-packages/surface-grammar/derive-arguments-unknown.reject.json`, `litmus-packages/surface-grammar/derive-on-model.accept.json`, `litmus-packages/surface-grammar/model-attribute-gone.reject.json` |
-| `cfg.helpers` | `litmus-packages/surface-grammar/cfg-adds-attributes.accept.json`, `litmus-packages/surface-grammar/cfg-attr-gone.reject.json` |
+| `cfg.helpers` | `litmus-packages/surface-grammar/when-adds-attributes.accept.json`, `litmus-packages/surface-grammar/cfg-attr-gone.reject.json` |
 | `test.selection` | `litmus-packages/surface-grammar/ignore-attribute-gone.reject.json`, `litmus-packages/surface-grammar/test-ignore.accept.json` |
 | `syntax.attr` | `litmus-packages/surface-grammar/known-attributes.accept.json`, `litmus-packages/surface-grammar/two-derive-lists.reject.json`, `litmus-packages/surface-grammar/unknown-attribute.reject.json` |
 | `syntax.stmt` | `litmus-packages/surface-grammar/missing-semicolon.reject.json`, `litmus-packages/surface-grammar/statements.accept.json` |
@@ -163,7 +165,7 @@ of the tree is written against them in the build.
 |---|---|
 | `logic.facts.flow` | The `else` branch knows the negation; `else if d` knows `!c && d`; neither fact outlives the conditional. Text in chapter 30. |
 | `text.search` | Its example's quantifiers are written `forall |j: Nat| ..`. |
-| `cfg.helpers` | `#[cfg(p => attributes)]` replaces `#[cfg_attr(p, attributes)]`. Text in chapter 30. |
+| `cfg.helpers` | `#[when(p, attributes)]` replaces `#[cfg_attr(p, attributes)]`. Text in chapter 30. |
 | `test.selection` | Ignored tests are marked `#[test(ignore)]` or `#[test(ignore = "reason")]`. |
 | `gen.derive.model` | Its pointer to `#[model(derive(..))]` reads `#[derive(Model(derive(..)))]`. |
 | `gen.derive.model.relations` | The relations are asked for with `#[derive(Model(derive(PartialEquiv, Equiv)))]` (`gen.derive.args`). |
@@ -186,6 +188,9 @@ of the tree is written against them in the build.
 
 - **Keep the grammar in GRAMMAR.md.** Nothing would be decided, and the
   Lean model would be written from the parser it is meant to check.
+- **`#[cfg(p => a)]`** for `cfg_attr`. One attribute fewer, but a
+  mistyped arrow silently gives a different `cfg`; `when` is one plain
+  word with one meaning.
 - **Keep `cfg_attr`, `ignore` and `model`** as Rust has them. The owner
   chose fewer attributes, each with one job, since Proverb's attributes and
   macros already differ from Rust's.
@@ -226,7 +231,7 @@ Implementation sequence, in one build PR after acceptance:
    mark.
 2. Ranges that do not chain (`ops.precedence.chain`), a parser fix.
 3. The unknown-attribute error in name resolution, with its page; the
-   folded forms `test(ignore)`, `cfg(p => a)` and derive arguments, and
+   new forms `test(ignore)`, `when(p, a)` and derive arguments, and
    the errors for the old spellings, in the parser and in `configuration.rs`,
    with the repository's uses (driver tests, `design/derivation.md`)
    moved to the new forms.
