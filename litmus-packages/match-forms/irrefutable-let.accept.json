@@ -1,7 +1,7 @@
 {
   "question": "Does `let` take a tuple pattern apart?",
   "spec": [
-    "pat.refutable"
+    "ops.pat.refutable"
   ],
   "rfc": "0029",
   "entry": "app",

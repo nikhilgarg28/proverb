@@ -1,17 +1,17 @@
 {
-  "question": "Is a slice pattern with two `..` rejected?",
+  "question": "Does a slice pattern with `..` give only the length its written parts need?",
   "spec": [
-    "pat.slice"
+    "ops.pat.slice"
   ],
   "rfc": "0029",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn f(v: &[u32]) -> u32 {\n    match v {\n        [.., x, ..] => *x,\n        _ => 0,\n    }\n}\n"
+    "app/src/lib.prvb": "fn f(v: &[u32]) -> u32 {\n    match v {\n        [first, ..] => v[1],\n        [] => 0,\n    }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "`..` appears at most once"
+    "contains": "cannot prove"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0029 pattern and matching grammar awaits implementation; paper source."

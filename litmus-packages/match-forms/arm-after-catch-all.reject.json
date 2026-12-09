@@ -1,7 +1,7 @@
 {
   "question": "Is an arm after a catch-all rejected?",
   "spec": [
-    "match.unreachable"
+    "ops.match.unreachable"
   ],
   "rfc": "0029",
   "entry": "app",

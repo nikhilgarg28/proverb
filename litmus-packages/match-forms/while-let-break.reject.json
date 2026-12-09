@@ -1,13 +1,13 @@
 {
   "question": "Is nothing about the place known after a `while let` that can be left by `break`?",
   "spec": [
-    "match.while-let"
+    "ops.match.while-let"
   ],
   "rfc": "0029",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn f(m: Option<u32>) -> u32 {\n    let mut c = m;\n    while let Some(x) = c { if x > 3 { break; } c = None; }\n    prove!(c == None);\n    0\n}\n"
+    "app/src/lib.prvb": "fn f(m: Option<u32>, n: u32) -> u32 {\n    let mut c = m;\n    while let Some(_) = c { if n > 3 { break; } c = None; }\n    prove!(c === None);\n    0\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

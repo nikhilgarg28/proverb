@@ -1,7 +1,7 @@
 {
   "question": "Do literal, struct, tuple-variant and unit-variant patterns nest in one match?",
   "spec": [
-    "pat.forms"
+    "ops.pat.forms"
   ],
   "rfc": "0029",
   "entry": "app",
