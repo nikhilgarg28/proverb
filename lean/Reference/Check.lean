@@ -143,6 +143,27 @@ def implAssociatedValue (w : World) (i : TraitInstance) (member : String) : Opti
   let v ← (f.nodes m).find? fun c => isType (f.kind c)
   return readTy w {file := i.file, generics := i.generics, selfTy := some i.application.receiver} v
 
+/-- What a `Model` implementation is written for, as far as it decides
+whether a type keeps its structural model. -/
+def modelHead : Ty → Option String
+  | .adt k _ => some ("adt " ++ k)
+  | .int n => some ("int " ++ n)
+  | .char => some "char"
+  | .bool => some "bool"
+  | .nat => some "nat"
+  | .logicInt => some "logicInt"
+  | .prop => some "prop"
+  | _ => none
+
+/-- Whether some implementation of `Model` is written for the type's head:
+its structural model then does not apply (`types.logical.model.replace`). -/
+def replacedModel (w : World) (t : Ty) : Bool :=
+  match w.lang.get? "model", modelHead t with
+  | some model, some mine => w.instances.any fun i =>
+      i.application.key == model && modelHead i.application.receiver == some mine
+  | _, _ => false
+
+mutual
 /-- Each projection in a type whose implementation is a single
 non-generic one, or the one the function is in, replaced by the value
 that implementation gives it: what the trait solver cannot represent (a
@@ -161,11 +182,17 @@ partial def directProjection (w : World) (s : FnSig) : Nat → Ty → Ty
         let own (i : TraitInstance) : Bool := i.file == s.file && i.node < s.node &&
           s.node < w.files[i.file]!.src.elems[i.node]!.next
         let heads := w.instances.filter fun i => (i.generics.isEmpty || own i) && i.application == goal
-        match heads.toList with
-        | [i] => match implAssociatedValue w i member with
-          | some v => go v
-          | none => .assoc key member args
-        | _ => .assoc key member args
+        let value := match heads.toList with
+          | [i] => implAssociatedValue w i member
+          | _ => none
+        -- a type no `Model` implementation replaces has its structural model
+        let value := value.orElse fun _ =>
+          if w.lang.get? "model" == some key && !replacedModel w receiver then
+            structuralModel w s fuel member receiver
+          else none
+        match value with
+        | some v => go v
+        | none => .assoc key member args
       | [] => .assoc key member args
     | .adt n ts => .adt n (ts.map go)
     | .tuple ts => .tuple (ts.map go)
@@ -174,6 +201,35 @@ partial def directProjection (w : World) (s : FnSig) : Nat → Ty → Ty
     | .array e n => .array (go e) n
     | .arrow a b => .arrow (go a) (go b)
     | t => t
+
+/-- The structural model of a type no `Model` implementation replaces
+(`types.logical.model.structural`); `none` where it is not known here. -/
+partial def structuralModel (w : World) (s : FnSig) (fuel : Nat) (member : String) (t : Ty) : Option Ty :=
+  let parts (ts : List Ty) : Option (List Ty) := ts.mapM (modelOf w s fuel member)
+  match t with
+  | .int n => some (if signed n then .logicInt else .nat)
+  | .char => some .nat
+  | .bool => some .bool
+  | .tuple ts => (parts ts).map .tuple
+  | .adt k ts =>
+    match w.adts[k]? with
+    | some a => if hasClass w a.file a.node "Logical" then some t else (parts ts).map (.adt k)
+    | none => none
+  | .nat | .logicInt | .prop | .proof | .arrow .. => some t
+  | _ => none
+
+/-- A part's model: its written `Model` implementation's `M`, else its
+structural model. -/
+partial def modelOf (w : World) (s : FnSig) (fuel : Nat) (member : String) (t : Ty) : Option Ty :=
+  match w.lang.get? "model" with
+  | none => none
+  | some model =>
+    if replacedModel w t then
+      match directProjection w s fuel (.assoc model member [t]) with
+      | .assoc .. => none
+      | v => some v
+    else structuralModel w s fuel member t
+end
 
 def resolvedType (t : Ty) : B Ty := do
   let t ← zonk t
@@ -340,6 +396,10 @@ def modelPending (t : Ty) : B Bool := do
 (`P0200`). An expression that does not return agrees with any. -/
 partial def expect (n : Nat) (found : Ty) (exp : Option Ty) : B Unit := do
   let some e := exp | return
+  -- a projection known here is its value, as `<u32 as Model>::M` is `Nat`
+  -- (`types.logical.model.replace`)
+  let e ← resolvedType e
+  let found ← resolvedType found
   -- in logical code a runtime value is its model: where an unknown type is
   -- expected, as a generic parameter's, it is the model's
   -- (`types.logical.model.structural`)

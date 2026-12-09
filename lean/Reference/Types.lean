@@ -299,7 +299,7 @@ structure World where
   intMethods : Std.HashMap String (Array Nat) := {}
   /-- the language items `std` marks with `#[attr(Lang { item: ".." })]`
   (`mod.std.lang`), by item name -/
-  lang : Std.HashSet String := {}
+  lang : Std.HashMap String String := {}
   intIfaceMethods : Std.HashMap String (Array Nat) := {}
   /-- constants and statics -/
   values : Std.HashMap String Ty
@@ -1090,7 +1090,7 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
     if !tf.standard then continue
     for n in tf.src.nodes 0 do
       if let some item := langAttr tf.src n then
-        w := { w with lang := w.lang.insert item }
+        w := { w with lang := w.lang.insert item (keyOf tf n) }
   -- the kinds of declarations first, for reading types
   for fi in [0:files.size] do
     let tf := files[fi]!
