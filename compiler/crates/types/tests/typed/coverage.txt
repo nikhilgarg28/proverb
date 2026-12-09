@@ -1,4 +1,4 @@
-trees: 249
+trees: 250
 28: a declaration with a logical or const parameter
 25: a type this stage does not check yet
 12: a call this stage did not resolve to a function
@@ -24,6 +24,5 @@ trees: 249
 1: an assignment to something that is not a local or field
 1: an index of a value that is not a place
 1: this expression (ClosureExpr)
-1: this expression (ProveExpr)
 1: this expression (WithPerms)
 1: this statement
