@@ -1,5 +1,5 @@
 //~ question: Does a right shift by the width or more give 0 or -1, with no obligation?
-//~ spec: ops.int.bits, ops.split
+//~ spec: ops.int.bits, ops.split, ops.result-facts
 //~ rfc: 0031
 
 fn unsigned(x: u8) -> (r: u8) gives(@(r === 0)) { x >> 9u32 }
