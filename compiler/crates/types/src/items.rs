@@ -182,6 +182,11 @@ pub struct FnSig {
     /// Deed record outputs, with types in this signature's scope.
     #[serde(default)]
     pub record_gives: Vec<RecordEntry>,
+    /// The permission entries of `needs`, then of `gives`, each with its
+    /// position in its clause and its type in this signature's scope
+    /// (`fn.contract`).
+    #[serde(default)]
+    pub contract_tys: Vec<RecordEntry>,
     /// the result's type, whatever mode it is returned with: an accessor's
     /// body ends in a place of that type
     pub ret: Ty,
@@ -1370,6 +1375,16 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 let l = self.interner.mk_list(&args);
                 self.mk(Kind::Std(s, l))
             }
+            Some(Def::Builtin(i)) if BUILTIN[i as usize].1 == "perm" => {
+                let s = match BUILTIN[i as usize].0 {
+                    "Abort" => Std::Abort,
+                    "Heap" => Std::Heap,
+                    _ => Std::Globals,
+                };
+                self.args(n);
+                let l = self.interner.mk_list(&[]);
+                self.mk(Kind::Std(s, l))
+            }
             Some(Def::Builtin(_)) | Some(Def::Planned(_)) => {
                 // walk the arguments for their errors
                 self.args(n);
@@ -2395,7 +2410,12 @@ fn merge(
                 for p in &mut f.params {
                     p.ty = mv(p.ty);
                 }
-                for entry in f.record_needs.iter_mut().chain(&mut f.record_gives) {
+                for entry in f
+                    .record_needs
+                    .iter_mut()
+                    .chain(&mut f.record_gives)
+                    .chain(&mut f.contract_tys)
+                {
                     entry.ty = mv(entry.ty);
                 }
                 f.ret = mv(f.ret);
@@ -2971,6 +2991,34 @@ fn function(
     };
     let record_needs = record_entries(K::Needs);
     let record_gives = record_entries(K::Gives);
+    // every permission entry's type; what is wrong with one is reported
+    // where it is checked, not here
+    let contract_tys = [K::Needs, K::Gives]
+        .into_iter()
+        .flat_map(|clause| contract_entries(n, clause).enumerate())
+        .filter_map(|(position, entry)| {
+            if entry.child(K::ProofType).is_some() || entry.child(K::If).is_some() {
+                return None;
+            }
+            let annotation = entry
+                .child(K::RefType)
+                .or_else(|| entry.child(K::PathType))?;
+            let (mode, path) = mode_of(annotation);
+            let path = path?;
+            let marks = (lower.diags.len(), lower.filled.as_ref().map(|f| f.len()));
+            let ty = lower.ty(path);
+            lower.diags.truncate(marks.0);
+            if let (Some(filled), Some(mark)) = (lower.filled.as_mut(), marks.1) {
+                filled.truncate(mark);
+            }
+            Some(RecordEntry {
+                position,
+                node: entry.index(),
+                mode,
+                ty,
+            })
+        })
+        .collect();
     let unit_needs = contract_entries(n, K::Needs)
         .enumerate()
         .filter_map(|(position, entry)| {
@@ -2997,6 +3045,7 @@ fn function(
         unit_needs,
         record_needs,
         record_gives,
+        contract_tys,
         ret,
         ret_mode,
         ret_span,

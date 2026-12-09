@@ -163,8 +163,12 @@ pub struct FnDecl {
     pub params: Vec<Param>,
     pub needs: Vec<Need>,
     pub ret: TyId,
-    /// The name of the result in `gives`.
+    /// The name of the result in `gives`, `-> (r: T)`.
     pub result: Option<LocalId>,
+    /// The names of the result's parts, `-> (q: u32, rem: u32)`: the
+    /// result is the tuple of them, and `gives` may name each one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub result_parts: Vec<LocalId>,
     pub gives: Vec<Give>,
     pub attrs: FnAttrs,
     /// Every binding of the body, parameters first, in source order.
@@ -776,6 +780,7 @@ mod tests {
                 needs: vec![],
                 ret: unit,
                 result: None,
+                result_parts: Vec::new(),
                 gives: vec![],
                 attrs: FnAttrs::default(),
                 locals: vec![],

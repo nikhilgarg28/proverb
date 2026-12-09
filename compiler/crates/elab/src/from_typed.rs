@@ -676,6 +676,9 @@ impl Types<'_> {
                 ))
             })
             .collect::<R<Vec<_>>>()?;
+        if !f.result_parts.is_empty() {
+            return unsupported(node, "a result with names for its parts");
+        }
         Ok(c::FnSig {
             type_params: self.ty_params(node, &f.type_params)?,
             generic: vec![],

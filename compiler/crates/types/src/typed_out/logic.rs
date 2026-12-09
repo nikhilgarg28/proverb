@@ -303,7 +303,7 @@ impl<'a> Emit<'a> {
                 e?
             });
         }
-        let needs = self.call_needs(n, sig)?;
+        let needs = self.call_needs(n, sig, &callee.types)?;
         Ok(t::ExprKind::Call {
             callee,
             args,

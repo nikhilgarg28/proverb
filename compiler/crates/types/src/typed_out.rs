@@ -472,10 +472,27 @@ impl<'a> Emit<'a> {
                 }
                 t::Ty::Param(g.name.clone())
             }
+            Kind::Std(s @ (Std::Abort | Std::Heap | Std::Globals), _) => t::Ty::Adt {
+                path: self.path(format!("std::perm::{}", s.name())),
+                args: Vec::new(),
+                indices: Vec::new(),
+            },
             Kind::Std(..) => {
                 return unsupported(at, "a type of the standard library's permissions");
             }
-            Kind::Associated(..) => return unsupported(at, "an associated type"),
+            // `<T as Trait<..>>::Name`: the receiver first, then the trait's
+            // arguments
+            Kind::Associated(item, member, l) => {
+                let parts = self.view.list(l).to_vec();
+                let trait_file = self.resolved.world.item(item).file;
+                let file = self.resolved.world.file(trait_file);
+                let name = file.parsed.tree.node(member).text(&file.text).to_string();
+                t::Ty::Assoc {
+                    r#trait: self.path(item_path(self.resolved, item)),
+                    name,
+                    args: self.ty_list_in(at, &parts, args)?,
+                }
+            }
             Kind::ScopedIndex(..) | Kind::LocalIndex(..) => {
                 return unsupported(at, "a type indexed by a logical value");
             }
@@ -580,9 +597,9 @@ impl<'a> Emit<'a> {
             return unsupported(decl, "an accessor");
         }
         let ret = self.ty(decl, f.ret)?;
-        let needs = self.needs(decl)?;
-        let result = self.result(decl, ret)?;
-        let gives = self.gives(decl)?;
+        let needs = self.needs(decl, f)?;
+        let (result, result_parts) = self.result(decl, ret)?;
+        let gives = self.gives(decl, f)?;
         let body = match decl.child(K::Block).filter(|b| !crate::check::elided(*b)) {
             Some(block) if !f.logic || f.permission_step => Some(self.block(block)?),
             Some(block) => return unsupported(block, "the body of a logic function"),
@@ -595,6 +612,7 @@ impl<'a> Emit<'a> {
             needs,
             ret,
             result,
+            result_parts,
             gives,
             attrs: t::FnAttrs::default(),
             locals: std::mem::take(&mut self.locals),
@@ -604,10 +622,10 @@ impl<'a> Emit<'a> {
 
     /// The entries of `needs`, each a local: a proof of a proposition, or
     /// a root permission.
-    fn needs(&mut self, decl: Node<'a>) -> R<Vec<t::Need>> {
+    fn needs(&mut self, decl: Node<'a>, f: &'a FnSig) -> R<Vec<t::Need>> {
         let mut out = Vec::new();
         for entry in crate::items::contract_entries(decl, K::Needs) {
-            let (local, mode, ty) = self.contract_entry(entry)?;
+            let (local, mode, ty) = self.contract_entry(entry, f)?;
             out.push(t::Need {
                 local,
                 mode,
@@ -618,10 +636,10 @@ impl<'a> Emit<'a> {
         Ok(out)
     }
 
-    fn gives(&mut self, decl: Node<'a>) -> R<Vec<t::Give>> {
+    fn gives(&mut self, decl: Node<'a>, f: &'a FnSig) -> R<Vec<t::Give>> {
         let mut out = Vec::new();
         for entry in crate::items::contract_entries(decl, K::Gives) {
-            let (local, mode, ty) = self.contract_entry(entry)?;
+            let (local, mode, ty) = self.contract_entry(entry, f)?;
             if mode != t::Mode::Val {
                 return unsupported(entry, "a borrowed entry in `gives`");
             }
@@ -630,24 +648,43 @@ impl<'a> Emit<'a> {
         Ok(out)
     }
 
-    /// The named result, `-> (r: T)`, a local the `gives` entries may use.
-    fn result(&mut self, decl: Node<'a>, ret: t::TyId) -> R<Option<t::LocalId>> {
+    /// The named result, `-> (r: T)`, or its named parts, `-> (q: u32,
+    /// rem: u32)`: locals the `gives` entries may use.
+    fn result(&mut self, decl: Node<'a>, ret: t::TyId) -> R<(Option<t::LocalId>, Vec<t::LocalId>)> {
         let Some(named) = decl.child(K::Ret).and_then(|r| r.child(K::NamedRet)) else {
-            return Ok(None);
+            return Ok((None, Vec::new()));
         };
         let names: Vec<Node<'a>> = named
             .children()
             .filter(|c| c.kind() == K::Param)
             .filter_map(|p| p.child(K::Ident))
             .collect();
-        match names[..] {
-            [name] => Ok(Some(self.declare(name, name.text(self.text), ret, false))),
-            _ => unsupported(named, "a result with more than one name"),
+        if let [name] = names[..] {
+            return Ok((
+                Some(self.declare(name, name.text(self.text), ret, false)),
+                Vec::new(),
+            ));
         }
+        let t::Ty::Tuple(parts) = self.tys[ret.0 as usize].clone() else {
+            return unsupported(named, "a result with names for parts it does not have");
+        };
+        if parts.len() != names.len() {
+            return unsupported(named, "a result with names for parts it does not have");
+        }
+        let locals = names
+            .iter()
+            .zip(parts)
+            .map(|(name, ty)| self.declare(*name, name.text(self.text), ty, false))
+            .collect();
+        Ok((None, locals))
     }
 
     /// One entry of `needs` or `gives`: its local, mode and type.
-    fn contract_entry(&mut self, entry: Node<'a>) -> R<(t::LocalId, t::Mode, t::TyId)> {
+    fn contract_entry(
+        &mut self,
+        entry: Node<'a>,
+        f: &'a FnSig,
+    ) -> R<(t::LocalId, t::Mode, t::TyId)> {
         if entry.child(K::If).is_some() {
             return unsupported(entry, "a conditional entry");
         }
@@ -659,24 +696,7 @@ impl<'a> Emit<'a> {
         };
         let (mode, ty) = match written.kind() {
             K::ProofType => (t::Mode::Val, self.proof_ty(written)?),
-            K::RefType => {
-                let mode = if written.child(K::Mut).is_some() {
-                    t::Mode::Mut
-                } else {
-                    t::Mode::Shr
-                };
-                let Some(inner) = written
-                    .children()
-                    .find(|c| crate::items::is_type_node(c.kind()))
-                else {
-                    return unsupported(written, "a borrow of nothing");
-                };
-                (mode, self.permission_ty_in(written, self.file, inner)?)
-            }
-            _ => (
-                t::Mode::Val,
-                self.permission_ty_in(written, self.file, written)?,
-            ),
+            _ => self.permission_ty(written, f, entry, None)?,
         };
         let (token, name) = match entry.child(K::Ident) {
             Some(name) => (name, name.text(self.text)),
@@ -685,34 +705,23 @@ impl<'a> Emit<'a> {
         Ok((self.declare(token, name, ty, false), mode, ty))
     }
 
-    /// A permission written in a contract in `file`: for now, the root
-    /// permissions (`perm.root`), as the declarations `std::perm` holds
-    /// them by. Reported at `at`.
-    fn permission_ty_in(&mut self, at: Node<'_>, file: FileId, written: Node<'_>) -> R<t::TyId> {
-        if written.kind() == K::PathType
-            && let Some(Def::Builtin(i)) = self.def_of_type_path(file, written)
-        {
-            let name = proverb_resolve::names::BUILTIN[i as usize].0;
-            if ["Abort", "Heap", "Globals"].contains(&name) {
-                let path = self.path(format!("std::perm::{name}"));
-                return Ok(self.intern(t::Ty::Adt {
-                    path,
-                    args: Vec::new(),
-                    indices: Vec::new(),
-                }));
-            }
+    /// The permission of contract entry `entry` of `f`: the type the
+    /// signature gives it, with `f`'s parameters replaced by `args` at a
+    /// call. Reported at `at`.
+    fn permission_ty(
+        &mut self,
+        at: Node<'_>,
+        f: &FnSig,
+        entry: Node<'_>,
+        args: Option<&[t::TyId]>,
+    ) -> R<(t::Mode, t::TyId)> {
+        let Some(e) = f.contract_tys.iter().find(|e| e.node == entry.index()) else {
+            return unsupported(at, "a permission this stage did not type");
+        };
+        match self.view.kind(e.ty) {
+            Kind::Unknown | Kind::Error => unsupported(at, "a permission this stage did not type"),
+            _ => Ok((mode(e.mode), self.ty_in(at, e.ty, args)?)),
         }
-        unsupported(at, "a permission other than a root in a contract")
-    }
-
-    /// What the last name of a path type in `file` refers to.
-    fn def_of_type_path(&self, file: FileId, n: Node<'_>) -> Option<Def> {
-        let seg = n.children().filter(|c| c.kind() == K::PathSeg).last()?;
-        let tok = seg.children().find(|c| c.kind() == K::Ident)?;
-        let uses = &self.resolved.files[file.0 as usize].uses;
-        uses.binary_search_by_key(&tok.index(), |u| u.at)
-            .ok()
-            .map(|i| uses[i].def)
     }
 
     /// The type parameters in scope, each with the bounds whose receiver
@@ -820,7 +829,7 @@ impl<'a> Emit<'a> {
     /// What a call passes for each entry of the callee's `needs`
     /// (`fn.contract`): a hole for a proposition, a permission at its
     /// exact type.
-    fn call_needs(&mut self, n: Node<'a>, sig: &'a FnSig) -> R<Vec<t::Entry>> {
+    fn call_needs(&mut self, n: Node<'a>, sig: &'a FnSig, types: &[t::TyId]) -> R<Vec<t::Entry>> {
         let file = self.resolved.world.file(sig.file);
         let callee_decl = file.parsed.tree.node(sig.node);
         let mut out = Vec::new();
@@ -853,27 +862,10 @@ impl<'a> Emit<'a> {
             };
             out.push(match written.kind() {
                 K::ProofType => t::Entry::Hole,
-                K::RefType => {
-                    let mode = if written.child(K::Mut).is_some() {
-                        t::Mode::Mut
-                    } else {
-                        t::Mode::Shr
-                    };
-                    let Some(inner) = written
-                        .children()
-                        .find(|c| crate::items::is_type_node(c.kind()))
-                    else {
-                        return unsupported(n, "a call of a function with a borrow of nothing");
-                    };
-                    t::Entry::Perm {
-                        ty: self.permission_ty_in(n, sig.file, inner)?,
-                        mode,
-                    }
+                _ => {
+                    let (mode, ty) = self.permission_ty(n, sig, entry, Some(types))?;
+                    t::Entry::Perm { ty, mode }
                 }
-                _ => t::Entry::Perm {
-                    ty: self.permission_ty_in(n, sig.file, written)?,
-                    mode: t::Mode::Val,
-                },
             });
         }
         Ok(out)
@@ -2044,7 +2036,7 @@ impl<'a> Emit<'a> {
             .zip(modes)
             .map(|(a, m)| self.argument(a, m))
             .collect::<R<Vec<_>>>()?;
-        let needs = self.call_needs(n, sig)?;
+        let needs = self.call_needs(n, sig, &callee.types)?;
         Ok(t::ExprKind::Call {
             callee,
             args,
@@ -2077,7 +2069,7 @@ impl<'a> Emit<'a> {
         for (a, p) in written.into_iter().zip(&sig.params) {
             args.push(self.argument(a, p.mode)?);
         }
-        let needs = self.call_needs(n, sig)?;
+        let needs = self.call_needs(n, sig, &callee.types)?;
         Ok(t::ExprKind::Call {
             callee,
             args,
