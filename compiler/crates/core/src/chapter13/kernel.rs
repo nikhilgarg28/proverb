@@ -841,15 +841,16 @@ pub fn impls_overlap(i: &super::Impl, j: &super::Impl) -> bool {
     unify_tys(&vars, &mut vec![], &head(i), &jh).is_some()
 }
 
-impl<'p> Kernel<'p> {
-    pub fn new(program: &'p Program) -> Kernel<'p> {
-        Kernel {
-            program,
-            env: RefCell::new(CheckedLogicEnv::new(program.definitions.clone())),
-            scope: vec![],
-        }
-    }
+/// Which implementation a trait at a type uses: the program's
+/// implementations and the type parameters in scope, with no logic
+/// environment, so erasure resolves members exactly as the checker does.
+#[derive(Clone, Copy)]
+pub struct Impls<'p, 's> {
+    pub program: &'p Program,
+    pub scope: &'s [TyParam],
+}
 
+impl<'p> Impls<'p, '_> {
     /// `T` implements `I`: a type parameter by its declared bound, any other
     /// type by an implementation.
     pub fn implements(&self, t: &Ty, i: &str) -> bool {
@@ -932,6 +933,56 @@ impl<'p> Kernel<'p> {
             (Some(m), None) => Some(m),
             _ => None,
         }
+    }
+}
+
+impl<'p> Kernel<'p> {
+    pub fn new(program: &'p Program) -> Kernel<'p> {
+        Kernel {
+            program,
+            env: RefCell::new(CheckedLogicEnv::new(program.definitions.clone())),
+            scope: vec![],
+        }
+    }
+
+    /// The implementation-resolution view of this kernel, which needs no
+    /// logic environment ([`Impls`]).
+    pub fn impls(&self) -> Impls<'p, '_> {
+        Impls {
+            program: self.program,
+            scope: &self.scope,
+        }
+    }
+
+    /// `T` implements `I`: a type parameter by its declared bound, any other
+    /// type by an implementation.
+    pub fn implements(&self, t: &Ty, i: &str) -> bool {
+        self.impls().implements(t, i)
+    }
+
+    /// The traits a bound on `i` brings ([`Impls::bound_closure`]).
+    pub fn bound_closure(&self, i: &str) -> Vec<String> {
+        self.impls().bound_closure(i)
+    }
+
+    /// [`Impls::impl_match`].
+    pub fn impl_match(
+        &self,
+        m: &super::Impl,
+        ts: &[Ty],
+        any_args: bool,
+    ) -> Option<Vec<(String, Ty)>> {
+        self.impls().impl_match(m, ts, any_args)
+    }
+
+    /// [`Impls::impl_at`].
+    pub fn impl_at(
+        &self,
+        recv: &Ty,
+        i: &str,
+        args: &[Ty],
+    ) -> Option<(&'p super::Impl, Vec<(String, Ty)>)> {
+        self.impls().impl_at(recv, i, args)
     }
 
     pub fn impl_of(&self, recv: &Ty, i: &str, args: &[Ty]) -> Option<&'p super::Impl> {

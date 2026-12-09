@@ -9,6 +9,12 @@ trait Val {
     fn val(x: &Self) -> (result: val u32);
 }
 
+trait Big: Val {
+    interface := fun _: Sort 1 => Bool;
+    fn big(x: &Self) -> (result: val u32);
+    default big = big_default;
+}
+
 impl Val for u8 {
     witness := Bool.true;
     val = u8_val;
@@ -17,6 +23,20 @@ impl Val for u8 {
 impl Val for u64 {
     witness := Bool.true;
     val = u64_val;
+}
+
+impl<T: Val> Val for GPair<T> {
+    witness := Bool.true;
+    val = pair_val;
+}
+
+impl Big for u8 {
+    witness := Bool.true;
+    big = u8_big;
+}
+
+impl Big for u64 {
+    witness := Bool.true;
 }
 
 #[intrinsic(drop)]
@@ -31,6 +51,10 @@ fn u8_val(x: &u8) -> (result: val u32) {
 
 fn u64_val(x: &u64) -> (result: val u32) {
     return (20u32)
+}
+
+fn u8_big(x: &u8) -> (result: val u32) {
+    return (100u32)
 }
 
 fn id<T>(x: T) -> (result: val T) {
@@ -79,6 +103,26 @@ fn get_or<T>(o: GOpt<T>, d: T) -> (result: val T) {
             return (move x)
         }
     }
+}
+
+fn big_default<Self: Big>(x: &Self) -> (result: val u32) {
+    var a: u32;
+    a := Val<Self>::val(&x);
+    return (copy a)
+}
+
+fn pair_val<T: Val>(x: &GPair<T>) -> (result: val u32) {
+    return (30u32)
+}
+
+fn both<T: Big>(x: &T) -> (result: val u32) {
+    var a: u32;
+    a := Big<T>::big(&x);
+    var b: u32;
+    b := Val<T>::val(&x);
+    var r: u32;
+    r := add(copy a, copy b);
+    return (copy r)
 }
 
 fn main() -> (result: val i64) {
