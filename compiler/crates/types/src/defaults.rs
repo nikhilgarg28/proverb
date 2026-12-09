@@ -55,7 +55,9 @@ fn declarations<'s>(reader: &Reader<'_>, sigs: &'s Sigs, self_param: Ty) -> Vec<
             .tree(f.file)
             .node(f.node)
             .child(K::Generics)
-            .map_or(0, |g| g.children().filter(|p| p.child(K::Ident).is_some()).count());
+            .map_or(0, |g| {
+                g.children().filter(|p| p.child(K::Ident).is_some()).count()
+            });
         declarations.push(Declaration {
             file: f.file,
             generics: f.generics.clone(),
@@ -166,7 +168,11 @@ fn default_error(
                 .map(|b| TraitApplication {
                     interface: b.interface,
                     receiver: ty,
-                    arguments: b.arguments.iter().map(|&t| types.subst(t, &place)).collect(),
+                    arguments: b
+                        .arguments
+                        .iter()
+                        .map(|&t| types.subst(t, &place))
+                        .collect(),
                 })
                 .collect();
             let failure = default_requirements(
@@ -256,9 +262,9 @@ fn const_default_error(
     let declared = {
         let tree = reader.tree(file);
         // the parameter node is the name's parent; find the type after `:`
-        let param = tree
-            .all()
-            .find(|n| n.kind() == K::ConstParam && n.child(K::Ident).map(|i| i.index()) == Some(name.index()))?;
+        let param = tree.all().find(|n| {
+            n.kind() == K::ConstParam && n.child(K::Ident).map(|i| i.index()) == Some(name.index())
+        })?;
         param.child(K::PathType)?
     };
     let ty = IntTy::from_name(last_segment(declared)?.text(reader.text(file)))?;

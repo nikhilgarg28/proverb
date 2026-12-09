@@ -853,7 +853,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let taken: Vec<String> = f
                 .args
                 .iter()
-                .map(|(_, name, t)| format!("`{}` from the default of `{name}`", self.show_zonked(*t)))
+                .map(|(_, name, t)| {
+                    format!("`{}` from the default of `{name}`", self.show_zonked(*t))
+                })
                 .collect();
             d = d.note(format!(
                 "`{}` is `{}`, with {}",
@@ -2905,7 +2907,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         }
         f.params.iter().any(|p| occurs(&self.tys, p.ty, i as u32))
-            || f.written_receiver.is_some_and(|t| occurs(&self.tys, t, i as u32))
+            || f.written_receiver
+                .is_some_and(|t| occurs(&self.tys, t, i as u32))
     }
 
     // ---- calls -----------------------------------------------------------

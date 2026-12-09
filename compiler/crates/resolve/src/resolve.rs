@@ -2659,7 +2659,10 @@ impl<'w> R<'w> {
                     for member in c.children().filter(|m| ItemKind::of(m.kind()).is_some()) {
                         if let Some(g) = member.child(Kind::Generics) {
                             if member.kind() == Kind::TypeItem {
-                                self.no_defaults(g, "the parameters of an associated type take none");
+                                self.no_defaults(
+                                    g,
+                                    "the parameters of an associated type take none",
+                                );
                             } else if implements {
                                 self.no_defaults(
                                     g,

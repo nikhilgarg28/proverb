@@ -848,7 +848,10 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         if given > wanted {
             self.wrong_count(&item.name, &parameters, given, list);
             args.truncate(wanted);
-        } else if self.fill_defaults(id, &parameters, &mut args, None).is_some() {
+        } else if self
+            .fill_defaults(id, &parameters, &mut args, None)
+            .is_some()
+        {
             self.wrong_count(&item.name, &parameters, given, list);
         }
         args.resize_with(wanted, || self.interner.mk(Kind::Unknown));
@@ -2498,7 +2501,7 @@ fn implementation(
         expanding: Vec::new(),
         trait_context: None,
         short_queries: vec![],
-            filled: None,
+        filled: None,
     };
     let self_ty = match ty_node {
         Some(t) => lower.ty(t),
@@ -2621,7 +2624,10 @@ fn function(
     let mut generics = read_generics(reader, file, n, outer);
     // the parameters a `needs` or `gives` entry mentions
     let tree = reader.tree(file);
-    for clause in n.children().filter(|c| matches!(c.kind(), K::Needs | K::Gives)) {
+    for clause in n
+        .children()
+        .filter(|c| matches!(c.kind(), K::Needs | K::Gives))
+    {
         for token in (clause.index()..clause.end_index()).map(|i| tree.node(i)) {
             if let Some(Def::Local(local)) = reader.def(file, token.index())
                 && local.kind == LocalKind::Generic
