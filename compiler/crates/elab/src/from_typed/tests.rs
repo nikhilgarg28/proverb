@@ -171,6 +171,7 @@ impl B {
                     impls: vec![],
                 },
                 args,
+                needs: vec![],
             },
         )
     }
@@ -1993,14 +1994,15 @@ fn a_call_owing_a_proof_is_not_elaborated_yet() {
     let arg = b.copy(y);
     let three = b.nat_lit(3);
     let mut call = b.call("app::below", u32, vec![arg]);
-    if let K::Call { callee, .. } = &mut call.kind {
+    if let K::Call { callee, needs, .. } = &mut call.kind {
         callee.logical = vec![three];
+        *needs = vec![t::Entry::Hole];
     }
     let body = b.block(u32, vec![], Some(call));
     let use_it = b.func("app::use_it", vec![(y, t::Mode::Val)], u32, body);
     let decls = [below(), use_it];
     let e = elaborate(&env(&decls), &decls[1]).expect_err("a call that owes a proof");
-    assert_eq!(e.construct, "a call whose `needs` holds a proposition");
+    assert_eq!(e.construct, "a proof left for the checker to find");
 }
 
 /// `fn pass<n: Nat>(x: u32) -> u32 { x }` called as `pass::<3>(y)`.
@@ -2071,5 +2073,106 @@ fn a_root_permission_in_needs_is_cores_root() {
             perm: true,
             after: None,
         }]
+    );
+}
+
+/// `fn outer(x: u32, ab: &Abort) -> u32 needs h: @(3 <= x && x < 100)
+/// { below::<3>(x) # h }` with `stop`'s root passed on: Core accepts the
+/// caller's proof for the callee's proposition at the call's arguments.
+#[test]
+fn a_written_proof_and_a_root_pass_to_the_callee() {
+    let mut b = B::default();
+    let u32 = b.u32();
+    let nat = b.nat();
+    let prop = b.prop();
+    let x = b.local("x", u32);
+    let three = b.nat_lit(3);
+    let mx = b.model(x, nat);
+    let le = b.op(prop, t::LogicOp::Le, vec![three, mx]);
+    let mx = b.model(x, nat);
+    let hundred = b.nat_lit(100);
+    let lt = b.op(prop, t::LogicOp::Lt, vec![mx, hundred]);
+    let both = b.op(prop, t::LogicOp::And, vec![le, lt]);
+    let h_ty = b.proof_of(both);
+    let h = b.local("h", h_ty);
+    let abort = b.adt("std::perm::Abort");
+    let ab = b.local("ab", abort);
+    let arg = b.copy(x);
+    let three = b.nat_lit(3);
+    let proof = b.logic(h_ty, Role::Proof, K::Local(h));
+    let mut call = b.call("app::below", u32, vec![arg]);
+    if let K::Call { callee, needs, .. } = &mut call.kind {
+        callee.logical = vec![three];
+        *needs = vec![t::Entry::Given(Box::new(proof))];
+    }
+    let tail = b.copy(x);
+    let mut stop = b.call("app::stop", u32, vec![tail]);
+    if let K::Call { needs, .. } = &mut stop.kind {
+        *needs = vec![t::Entry::Perm {
+            ty: abort,
+            mode: t::Mode::Shr,
+        }];
+    }
+    let y = b.local("y", u32);
+    let first = b.let_(y, Some(call));
+    let body = b.block(u32, vec![first], Some(stop));
+    let mut d = b.func("app::outer", vec![(x, t::Mode::Val)], u32, body);
+    fn_decl(&mut d).needs = vec![
+        t::Need {
+            local: h,
+            mode: t::Mode::Val,
+            ty: h_ty,
+            after: None,
+        },
+        t::Need {
+            local: ab,
+            mode: t::Mode::Shr,
+            ty: abort,
+            after: None,
+        },
+    ];
+    // `stop` as in `a_root_permission_in_needs_is_cores_root`.
+    let mut b = B::default();
+    let u32 = b.u32();
+    let x2 = b.local("x", u32);
+    let abort = b.adt("std::perm::Abort");
+    let ab2 = b.local("ab", abort);
+    let tail = b.copy(x2);
+    let body = b.block(u32, vec![], Some(tail));
+    let mut stop = b.func("app::stop", vec![(x2, t::Mode::Val)], u32, body);
+    fn_decl(&mut stop).needs = vec![t::Need {
+        local: ab2,
+        mode: t::Mode::Shr,
+        ty: abort,
+        after: None,
+    }];
+    let p = checks(&[below(), stop, d]);
+    let largs = |s: &c::Stmt| -> Vec<Vec<c::LArg>> {
+        let mut out = vec![];
+        let mut s = s;
+        loop {
+            match s {
+                c::Stmt::Assign { r, rest, .. } => {
+                    if let c::RVal::Call { largs, .. } = r {
+                        out.push(largs.clone());
+                    }
+                    s = rest;
+                }
+                c::Stmt::Var { rest, .. } => s = rest,
+                _ => return out,
+            }
+        }
+    };
+    assert_eq!(
+        largs(body_of(&p, "app::outer")),
+        vec![
+            vec![c::LArg::Term {
+                t: c::Tm::Var { x: "h".into() }
+            }],
+            vec![c::LArg::Perm {
+                k: "ab".into(),
+                mode: c::Mode::Shr
+            }],
+        ]
     );
 }
