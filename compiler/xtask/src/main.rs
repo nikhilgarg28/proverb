@@ -91,6 +91,7 @@ fn main() -> ExitCode {
                 .unwrap_or(20000);
             diff_core(&root, fuzz)
         }
+        Some("diff-run") if args.iter().any(|a| a == "--core") => runtime::compare_core(&root),
         Some("diff-run") => runtime::compare(
             &root,
             flag(&args, "--fuzz")
