@@ -922,6 +922,7 @@ pub mod context;
 pub mod erase;
 pub mod error;
 pub mod kernel;
+pub mod print;
 
 #[cfg(test)]
 mod tests;

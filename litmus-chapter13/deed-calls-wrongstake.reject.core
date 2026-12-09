@@ -1,0 +1,17 @@
+#[erased]
+erased fn worker<; x: Asset Bool, s: Bool>(; perm input: Deed(Bool, Charter.bool, x, s)) -> (result: val (); out: Deed(Bool, Charter.bool, x, s)) {
+    return ((); input)
+}
+
+fn main() -> (result: val u32) {
+    var unit: ();
+    unit := Deed::create<; Bool, Charter.bool, Bool.true>(; Eq.refl.{1} Bool Bool.true) -> (asset, whole);
+    end unit;
+    var unit: ();
+    unit := worker<; asset, Bool.false>(; whole) -> (out);
+    end unit;
+    var unit: ();
+    unit := Deed::validate<; Bool, Charter.bool, asset, Bool.true>(; &out) -> (result validity);
+    end unit;
+    return (42u32)
+}
