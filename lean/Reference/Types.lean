@@ -379,8 +379,20 @@ structure TyScope where
   traitContext : Option TraitApplication := none
   deriving Inhabited
 
-def logicalStd : List String :=
-  ["Nat", "Int", "Prop", "Set", "Lifetime", "AllocId", "Addr", "Asset", "Bool"]
+/-- The built-in logical types: the types of `std::logical` (`mod.std.builtin`).
+A declared logical type says so with `#[derive(Logical)]`. -/
+def logicalBuiltins : List String := ["Nat", "Int", "Set", "Prop", "Snap", "Held"]
+
+/-- Provisional: names `std` is still to declare as logical types. -/
+def logicalPlanned : List String := ["AllocId"]
+
+/-- Whether a name of `std` with no source is a logical type. -/
+def logicalStdDef : RDef → Bool
+  | .builtin "logical" name => logicalBuiltins.contains name
+  | .planned _ name => logicalPlanned.contains name
+  | _ => false
+
+def logicalStd : List String := logicalBuiltins ++ logicalPlanned
 
 /-- The names of a path written as `PathSeg` nodes, with the generic
 arguments of the last. -/
@@ -459,7 +471,7 @@ def hasClass (w : World) (fi n : Nat) (name : String) : Bool :=
 
 def logicalBound (w : World) (d : RDef) (fuel : Nat) : Bool :=
   match fuel, d with
-  | _, .builtin _ name | _, .planned _ name => logicalStd.contains name
+  | _, d@(.builtin _ _) | _, d@(.planned _ _) => logicalStdDef d
   | _, .loc _ "generic" => true
   | fuel + 1, .item key =>
     match w.locate key with
@@ -909,7 +921,7 @@ partial def logicalTy (w : World) (fi : Nat) (n : Nat) : Bool :=
         (w.locate key).any (fun (file,decl) =>
           ["StructItem", "EnumItem"].contains (w.files[file]!.src.kind decl) &&
           hasClass w file decl "Logical")
-      | _ => logicalStd.contains (f.text last)
+      | d => logicalStdDef d
     | none => false
   | _ => false
 
