@@ -1,17 +1,28 @@
-// `matches!` facts: a named arm proves `matches!` of its pattern, and an
-// `if matches!(..)` branch knows how the value matched, so a call that
-// needs `matches!` finds its proof there (`ops.matches`).
+// `matches!` facts: a named arm proves `matches!` of its pattern, an
+// `if matches!(..)` branch knows how the value matched, and
+// `if h: matches!(..)` names the proposition in the first branch and its
+// negation in the `else` (`ops.matches`, `ops.match.named`).
 // The old path has no `matches!`.
 //~ exit 42
 enum Shape { Dot, Line(u32, u32) }
 fn first(o: Option<u32>) -> u32 needs(h: @(matches!(o, Some(_)))) { 14 }
+fn none(o: Option<u32>) -> u32 needs(h: @(!matches!(o, Some(_)))) { 0 }
 fn line(s: Shape) -> u32 needs(h: @(matches!(s, Shape::Line(_, _)))) { 14 }
+fn three(n: u32) -> u32 needs(h: @(matches!(n, 3))) { 14 }
+fn big(o: Option<u32>) -> u32 needs(h: @(matches!(o, Some(v) if v > 2))) { 14 }
 fn arm(o: Option<u32>) -> u32 { match o { h: Some(_) => first(o)#(h), None => 0 } }
 fn shape(s: Shape) -> u32 { match s { h: Shape::Line(_, _) => line(s)#(h), Shape::Dot => 0 } }
 fn cond(o: Option<u32>) -> u32 { if matches!(o, Some(_)) { first(o) } else { 0 } }
+fn named(o: Option<u32>) -> u32 { if h: matches!(o, Some(_)) { first(o)#(h) } else { none(o)#(h) } }
+fn literal(n: u32) -> u32 { if h: matches!(n, 3) { three(n)#(h) } else { 0 } }
+fn guarded(o: Option<u32>) -> u32 { match o { h: Some(v) if v > 2 => big(o), _ => 0 } }
 fn main() -> u32 {
     let a = arm(Some(5));
     let b = shape(Shape::Line(1, 2));
     let c = cond(Some(5));
-    if a == 14 && b == 14 && c == 14 { 42 } else { 1 }
+    let d = named(Some(5));
+    let e = named(None);
+    let f = literal(3);
+    let g = guarded(Some(5));
+    if a == 14 && b == 14 && c == 14 && d == 14 && e == 0 && f == 14 && g == 14 { 42 } else { 1 }
 }
