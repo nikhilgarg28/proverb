@@ -798,6 +798,25 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    /// Whether `t` is a proof type (`types.class.proof`); `None` while it
+    /// is not known.
+    fn is_proof(&mut self, t: Ty) -> Option<bool> {
+        let t = self.final_type(t);
+        match self.kind(t) {
+            Kind::Proof => Some(true),
+            Kind::Param(i) => self.f.generics.get(i as usize).map(|g| g.proof),
+            Kind::Associated(id, member, _) => self
+                .cx
+                .sigs
+                .traits
+                .get(&id)
+                .and_then(|tr| tr.associated.iter().find(|a| a.token == member))
+                .map(|a| a.proof),
+            Kind::Var(_) | Kind::Unknown | Kind::Error => None,
+            _ => Some(false),
+        }
+    }
+
     fn final_type(&mut self, t: Ty) -> Ty {
         let t = self.zonk(t);
         self.resolved_type(t)
@@ -1832,6 +1851,29 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         && d.primary.span.start < span.end
                 })
             {
+                continue;
+            }
+            // a parameter declared `Proof` takes a proof type
+            // (`types.class.proof`)
+            if let Some((g, t)) = callee
+                .generics
+                .iter()
+                .zip(arguments.iter())
+                .find(|(g, t)| g.proof && self.is_proof(**t) == Some(false))
+            {
+                let shown = self.show(*t);
+                self.report(
+                    Diagnostic::new(
+                        codes::GENERIC_REQUIREMENT,
+                        format!(
+                            "`{shown}` is not a proof type, and `{}` of `{}` is declared `Proof`",
+                            g.name, callee.name
+                        ),
+                        span,
+                        format!("`{shown}` is not a proof type"),
+                    )
+                    .note("a proof type is `@P`, or a type parameter or associated type declared `Proof`"),
+                );
                 continue;
             }
             let required: Vec<_> = callee

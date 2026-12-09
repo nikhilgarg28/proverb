@@ -133,6 +133,46 @@ private partial def containsAssociated : Ty → Bool
   | .arrow a b => containsAssociated a || containsAssociated b
   | _ => false
 
+/-- Whether a generic parameter, read in file `fi`, is declared with the
+built-in class `cls`. -/
+def declaredClass (w : World) (fi : Nat) (g : Generic) (cls : String) : Bool :=
+  let tf := w.files[fi]!
+  g.boundNodes.any fun b =>
+    match tf.src.child b "PathType" with
+    | none => false
+    | some path => match (segments tf.src path).1.back? with
+      | none => false
+      | some tok => match tf.names[tok]? with
+        | some (.builtin _ n) | some (.planned _ n) => n == cls
+        | _ => false
+
+/-- Whether the associated type `member` of the trait `key` is declared
+`Proof`. -/
+def associatedProof (w : World) (key member : String) : Bool := Id.run do
+  let some (fi, decl) := w.locate key | return false
+  let tf := w.files[fi]!
+  let some items := tf.src.child decl "ItemList" | return false
+  let some m := (tf.src.nodes items).find? (fun m => tf.src.kind m == "TypeItem" &&
+    (tf.src.child m "Ident").map tf.src.text == some member) | return false
+  let some bs := tf.src.child m "Bounds" | return false
+  return (tf.src.nodes bs).any fun b =>
+    match tf.src.child b "PathType" with
+    | none => false
+    | some path => match (segments tf.src path).1.back? with
+      | none => false
+      | some tok => match tf.names[tok]? with
+        | some (.builtin _ "Proof") | some (.planned _ "Proof") => true
+        | _ => false
+
+/-- Whether a type is a proof type (`types.class.proof`): `@P`, or a type
+parameter or associated type declared `Proof`; `none` while not known. -/
+def proofTy (w : World) (fi : Nat) (generics : Array Generic) : Ty → Option Bool
+  | .proof => some true
+  | .param i => generics[i]?.map (declaredClass w fi · "Proof")
+  | .assoc key member _ => some (associatedProof w key member)
+  | .var _ | .unknown | .error => none
+  | _ => some false
+
 /-- The value an implementation gives its associated member `member`, read
 in the implementation's scope. -/
 def implAssociatedValue (w : World) (i : TraitInstance) (member : String) : Option Ty := do
@@ -2558,6 +2598,13 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
     for (n,callee,arguments) in (← get).requirements do
       if (← get).errorNodes.any (fun pos => n ≤ pos && pos < f.elems[n]!.next) then continue
       let actual ← arguments.mapM zonk
+      -- a parameter declared `Proof` takes a proof type (`types.class.proof`)
+      let mut notProof := false
+      for (g, t) in callee.generics.zip actual do
+        if declaredClass w callee.file g "Proof" then
+          let t ← resolvedType t
+          if proofTy w s.file s.generics t == some false then notProof := true
+      if notProof then report "P0225" n; continue
       match Queries.callRequirements w sc s.bounds callee actual with
       | .ok (some _) => report "P0225" n
       | .ok none => pure ()
@@ -2832,9 +2879,12 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
         | some (.builtin _ "Discard") | some (.planned _ "Discard") =>
           if ttf.src.has b "Question" then discard := false
         | _ => pure ()
-      if !copy && !discard then continue
       let sc : TyScope := {file := i.file, generics := i.generics, selfTy := some i.application.receiver}
       let ty := readTy w sc v
+      if associatedProof w i.application.key name && proofTy w i.file i.generics ty != some true then
+        out := out.modify i.file fun r => {r with errors := r.errors.push ("P0225", f.line v)}
+        continue
+      if !copy && !discard then continue
       match Queries.checkRequirements w sc (boundsOf w sc) [(ty, copy, discard)] #[] with
       | .ok (some (.copy _)) | .ok (some (.discard _)) =>
         out := out.modify i.file fun r => {r with errors := r.errors.push ("P0225", f.line v)}
