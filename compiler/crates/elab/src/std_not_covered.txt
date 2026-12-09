@@ -465,89 +465,17 @@ fn std::logical::bit	elaboration: a logic fn without a body is not supported yet
 fn std::logical::count_finite	elaboration: a recursive call that is not structural is not supported yet
 fn std::logical::len	elaboration: a recursive call of a generic logic fn is not supported yet
 fn std::logical::get	typed trees: a type this stage does not check yet
-fn std::mem::replace	typed trees: a value whose model is not computed yet
-fn std::mem::swap	typed trees: a value whose model is not computed yet
-fn std::ops::Assurance::bound	uses: it uses `std::ops::Assurance`, which is not covered
-fn std::ops::Assurance::weaken	typed trees: a declaration with a logical or const parameter
-fn std::ops::Assurance::fail	typed trees: a declaration with a logical or const parameter
-fn std::ops::Add::add_ok	uses: it uses `std::ops::Add`, which is not covered
-fn std::ops::Add::add	typed trees: a value whose model is not computed yet
-fn std::ops::Sub::sub_ok	uses: it uses `std::ops::Sub`, which is not covered
-fn std::ops::Sub::sub	typed trees: a value whose model is not computed yet
-fn std::ops::Mul::mul_ok	uses: it uses `std::ops::Mul`, which is not covered
-fn std::ops::Mul::mul	typed trees: a value whose model is not computed yet
-fn std::ops::Div::div_ok	uses: it uses `std::ops::Div`, which is not covered
-fn std::ops::Div::div	typed trees: a value whose model is not computed yet
-fn std::ops::Rem::rem_ok	uses: it uses `std::ops::Rem`, which is not covered
-fn std::ops::Rem::rem	typed trees: a value whose model is not computed yet
-fn std::ops::BitAnd::bitand_ok	uses: it uses `std::ops::BitAnd`, which is not covered
-fn std::ops::BitAnd::bitand	typed trees: a value whose model is not computed yet
-fn std::ops::BitOr::bitor_ok	uses: it uses `std::ops::BitOr`, which is not covered
-fn std::ops::BitOr::bitor	typed trees: a value whose model is not computed yet
-fn std::ops::BitXor::bitxor_ok	uses: it uses `std::ops::BitXor`, which is not covered
-fn std::ops::BitXor::bitxor	typed trees: a value whose model is not computed yet
-fn std::ops::Shl::shl_ok	uses: it uses `std::ops::Shl`, which is not covered
-fn std::ops::Shl::shl	typed trees: a value whose model is not computed yet
-fn std::ops::Shr::shr_ok	uses: it uses `std::ops::Shr`, which is not covered
-fn std::ops::Shr::shr	typed trees: a value whose model is not computed yet
-fn std::ops::Neg::neg_ok	uses: it uses `std::ops::Neg`, which is not covered
-fn std::ops::Neg::neg	typed trees: a value whose model is not computed yet
-fn std::ops::Not::not_ok	uses: it uses `std::ops::Not`, which is not covered
-fn std::ops::Not::not_value	uses: it uses `std::ops::Not`, which is not covered
-fn std::ops::Not::not	typed trees: a value whose model is not computed yet
-fn std::ops::AddAssign::add_assign_ok	uses: it uses `std::ops::AddAssign`, which is not covered
-fn std::ops::AddAssign::add_assign	typed trees: a value whose model is not computed yet
-fn std::ops::SubAssign::sub_assign_ok	uses: it uses `std::ops::SubAssign`, which is not covered
-fn std::ops::SubAssign::sub_assign	typed trees: a value whose model is not computed yet
-fn std::ops::MulAssign::mul_assign_ok	uses: it uses `std::ops::MulAssign`, which is not covered
-fn std::ops::MulAssign::mul_assign	typed trees: a value whose model is not computed yet
-fn std::ops::DivAssign::div_assign_ok	uses: it uses `std::ops::DivAssign`, which is not covered
-fn std::ops::DivAssign::div_assign	typed trees: a value whose model is not computed yet
-fn std::ops::RemAssign::rem_assign_ok	uses: it uses `std::ops::RemAssign`, which is not covered
-fn std::ops::RemAssign::rem_assign	typed trees: a value whose model is not computed yet
-fn std::ops::BitAndAssign::bitand_assign_ok	uses: it uses `std::ops::BitAndAssign`, which is not covered
-fn std::ops::BitAndAssign::bitand_assign	typed trees: a value whose model is not computed yet
-fn std::ops::BitOrAssign::bitor_assign_ok	uses: it uses `std::ops::BitOrAssign`, which is not covered
-fn std::ops::BitOrAssign::bitor_assign	typed trees: a value whose model is not computed yet
-fn std::ops::BitXorAssign::bitxor_assign_ok	uses: it uses `std::ops::BitXorAssign`, which is not covered
-fn std::ops::BitXorAssign::bitxor_assign	typed trees: a value whose model is not computed yet
-fn std::ops::ShlAssign::shl_assign_ok	uses: it uses `std::ops::ShlAssign`, which is not covered
-fn std::ops::ShlAssign::shl_assign	typed trees: a value whose model is not computed yet
-fn std::ops::ShrAssign::shr_assign_ok	uses: it uses `std::ops::ShrAssign`, which is not covered
-fn std::ops::ShrAssign::shr_assign	typed trees: a value whose model is not computed yet
+fn std::ops::Assurance::weaken	typed trees: a type that depends on a logical parameter
+fn std::ops::Assurance::fail	typed trees: a type that depends on a logical parameter
 fn std::ops::Index::in_bounds	uses: it uses `std::ops::Index`, which is not covered
 fn std::ops::Index::index_value	uses: it uses `std::ops::Index`, which is not covered
 fn std::ops::Index::index	typed trees: an accessor
 fn std::ops::IndexMut::index_mut	typed trees: an accessor
 fn std::ops::unreachable	typed trees: a proposition named by its declaration
-fn std::ops::impl#0::weaken	typed trees: a declaration with a logical or const parameter
-fn std::ops::impl#0::fail	typed trees: a declaration with a logical or const parameter
-fn std::ops::impl#1::weaken	typed trees: a declaration with a logical or const parameter
-fn std::ops::impl#1::fail	typed trees: a declaration with a logical or const parameter
-fn std::ops::impl#2::step	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#2::next	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#3::step	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#3::next	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#4::step	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#4::next	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#5::step	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#5::next	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#6::step	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#6::next	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#7::step	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#7::next	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#8::step	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#8::next	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#9::step	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#9::next	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#10::step	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#10::next	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#11::step	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#11::next	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#12::step	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#12::next	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#13::step	elaboration: a logical value of this type is not supported yet
-fn std::ops::impl#13::next	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#0::weaken	typed trees: a type that depends on a logical parameter
+fn std::ops::impl#0::fail	typed trees: a type that depends on a logical parameter
+fn std::ops::impl#1::weaken	typed trees: a type that depends on a logical parameter
+fn std::ops::impl#1::fail	typed trees: a type that depends on a logical parameter
 fn std::option::Option::is_some	typed trees: a value whose model is not computed yet
 fn std::option::Option::is_none	typed trees: a value whose model is not computed yet
 fn std::option::Option::unwrap	typed trees: a call of a runtime function in logical code
@@ -565,27 +493,33 @@ fn std::perm::Charter::unit	uses: it uses `std::logical::Model`, which is not co
 fn std::perm::Charter::valid_part	uses: it uses `std::perm::Charter`, which is not covered
 fn std::perm::Charter::valid_empty	uses: it uses `std::perm::Charter`, which is not covered
 fn std::perm::impl#0::same	typed trees: this logical expression (SnapExpr)
-fn std::perm::impl#1::create	typed trees: a declaration with a logical or const parameter
-fn std::perm::impl#1::validate	typed trees: a declaration with a logical or const parameter
-fn std::perm::impl#1::split	typed trees: a declaration with a logical or const parameter
-fn std::perm::impl#1::join	typed trees: a declaration with a logical or const parameter
-fn std::perm::impl#1::update	typed trees: a declaration with a logical or const parameter
-fn std::perm::impl#1::validate_two	typed trees: a declaration with a logical or const parameter
-fn std::prim::impl#0::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#0::checked_add	elaboration: a run-time value in this position is not supported yet
-fn std::prim::impl#0::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#0::wrapping_sub	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#0::checked_sub	elaboration: a run-time value in this position is not supported yet
-fn std::prim::impl#0::overflowing_sub	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#0::wrapping_mul	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#0::checked_mul	elaboration: a run-time value in this position is not supported yet
-fn std::prim::impl#0::overflowing_mul	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#0::checked_neg	elaboration: a run-time value in this position is not supported yet
-fn std::prim::impl#0::wrapping_shl	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#0::checked_shl	elaboration: a run-time value in this position is not supported yet
-fn std::prim::impl#0::overflowing_shl	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#0::wrapping_shr	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#0::checked_shr	elaboration: a run-time value in this position is not supported yet
+fn std::perm::impl#1::create	typed trees: a type of the standard library's permissions
+fn std::perm::impl#1::validate	typed trees: a type of the standard library's permissions
+fn std::perm::impl#1::split	typed trees: a type of the standard library's permissions
+fn std::perm::impl#1::join	typed trees: a type of the standard library's permissions
+fn std::perm::impl#1::update	typed trees: a type of the standard library's permissions
+fn std::perm::impl#1::validate_two	typed trees: a type of the standard library's permissions
+fn std::prim::impl#0::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::checked_add	typed trees: a value whose model is not computed yet
+fn std::prim::impl#0::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::checked_sub	typed trees: a value whose model is not computed yet
+fn std::prim::impl#0::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::saturating_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::checked_mul	typed trees: a value whose model is not computed yet
+fn std::prim::impl#0::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::checked_neg	typed trees: a value whose model is not computed yet
+fn std::prim::impl#0::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::wrapping_shl	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::checked_shl	typed trees: a value whose model is not computed yet
+fn std::prim::impl#0::overflowing_shl	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::wrapping_shr	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::checked_shr	typed trees: a value whose model is not computed yet
+fn std::prim::impl#0::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#0::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#0::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#0::leading_zeros	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet

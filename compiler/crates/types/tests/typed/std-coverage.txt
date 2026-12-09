@@ -1,10 +1,11 @@
 trees: 540
 80: a value whose model is not computed yet
-25: a declaration with a logical or const parameter
+13: a declaration with a logical or const parameter
 12: this logical expression (ClosureExpr)
+10: a type of the standard library's permissions
+6: a type that depends on a logical parameter
 6: this statement
 4: a `match` with nothing to match
-4: a type of the standard library's permissions
 4: a type this stage does not check yet
 3: an accessor
 2: a call of a runtime function in logical code
