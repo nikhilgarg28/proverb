@@ -86,6 +86,7 @@ fn derive(
         .or_else(|| double_negation(k, l, goal))
         .or_else(|| rewrite(k, l, goal))
         .or_else(|| congruence(k, l, goal))
+        .or_else(|| refine(k, l, goal))
         .or_else(|| complete(k, l, goal))
         .or_else(|| intro(k, l, goal))
     {
@@ -419,6 +420,85 @@ fn transport(ty: &c::Tm, t: &c::Tm, v: &c::Tm, h: &c::Tm, body: c::Tm, p: c::Tm)
         v.clone(),
         t.clone(),
         back,
+    )
+}
+
+/// `logic.match.refine`: a fact that names a variable `x` with a known
+/// `x = v`, `v` a constructor applied to terms, is also known at `v`: the
+/// goal is that fact at `v`, or the fact at `v` is `False`.
+fn refine(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm) -> Option<c::Tm> {
+    let ty_of = |t: &c::Tm| c::LogicalTy::Ty { r#type: t.clone() };
+    let want = ty_of(goal);
+    let falsity = ty_of(&konst("False"));
+    for (h, b) in l.iter().rev() {
+        let c::LogicalTy::Ty { r#type } = b else {
+            continue;
+        };
+        let Some(("Eq", levels, args)) = spine(r#type) else {
+            continue;
+        };
+        let [ty, c::Tm::Var { x }, v] = args.as_slice() else {
+            continue;
+        };
+        if levels != [1] || v.any_var(&|y| y == x) || !constructor_headed(v) {
+            continue;
+        }
+        for (g, f) in l.iter().rev() {
+            let c::LogicalTy::Ty { r#type: f } = f else {
+                continue;
+            };
+            if g == h || !f.any_var(&|y| y == x) {
+                continue;
+            }
+            let Some(body) = abstract_var(f, x, 1) else {
+                continue;
+            };
+            let at = ty_of(&f.subst(&[(x.clone(), (*v).clone())]));
+            let var = c::Tm::Var { x: x.clone() };
+            let p = forward(
+                ty,
+                &var,
+                v,
+                &c::Tm::Var { x: h.clone() },
+                body,
+                c::Tm::Var { x: g.clone() },
+            );
+            if k.conv(l, &at, &want) {
+                return Some(p);
+            }
+            if k.conv(l, &at, &falsity) {
+                return Some(apps(c::kernel::c("False.elim", &[0]), [goal.clone(), p]));
+            }
+        }
+    }
+    None
+}
+
+/// A struct or variant value, or a constant applied to terms.
+fn constructor_headed(v: &c::Tm) -> bool {
+    let mut head = v;
+    while let c::Tm::App { f, .. } = head {
+        head = f;
+    }
+    matches!(
+        head,
+        c::Tm::Const { .. } | c::Tm::Record { .. } | c::Tm::Variant { .. }
+    )
+}
+
+/// A proof of `body` at `v` from `p`, a proof of it at `t`, and `h`, a
+/// proof of `t = v` at `ty`: `Eq.rec` along `h`.
+fn forward(ty: &c::Tm, t: &c::Tm, v: &c::Tm, h: &c::Tm, body: c::Tm, p: c::Tm) -> c::Tm {
+    let motive = c::Tm::Lam {
+        domain: Box::new(ty.clone()),
+        body: Box::new(c::Tm::Lam {
+            domain: Box::new(c::kernel::eq(ty.clone(), t.clone(), c::Tm::Bound { i: 0 })),
+            body: Box::new(body),
+        }),
+    };
+    apps(
+        c::kernel::c("Eq.rec", &[0, 1]),
+        [ty.clone(), t.clone(), motive, p, v.clone(), h.clone()],
     )
 }
 
