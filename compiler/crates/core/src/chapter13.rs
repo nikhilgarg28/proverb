@@ -764,6 +764,11 @@ pub struct TraitDecl {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Impl {
+    /// `impl<a..>`: the parameters its receiver and arguments are written
+    /// in. Each occurs in the receiver or an argument, and each of its
+    /// functions takes them first, by these names (`core.syntax.decls`).
+    #[serde(default)]
+    pub type_params: Vec<TyParam>,
     pub ty: Ty,
     pub r#trait: String,
     pub witness: Tm,
