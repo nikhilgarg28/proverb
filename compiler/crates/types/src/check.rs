@@ -2632,6 +2632,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Ok(crate::queries::CallEvidence::Satisfied(_, picked)) => {
                 self.call_impls(&required, &picked, 0)
             }
+            // as for a call: what the solver cannot represent may still be
+            // met directly
+            Err(_) => {
+                let picked = self.direct_evidence(&required, 0)?;
+                self.call_impls(&required, &picked, 0)
+            }
             _ => None,
         }
     }
