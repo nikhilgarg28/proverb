@@ -1,0 +1,11 @@
+//~ question: Does a closure's body know what was known about a place it only reads?
+//~ spec: elab.closure.facts, elab.closure.param, elab.closure
+//~ rfc: 0024
+
+fn apply(x: u32, f: |u32| -> u32) -> u32 { f(x) }
+
+fn shift(x: u32, step: u32) -> u32
+    needs(@(step < 1000))
+{
+    apply(x, |v| if v < 1000u32 { v + step } else { v })   // step < 1000 is known where the closure is written, so v + step fits
+}

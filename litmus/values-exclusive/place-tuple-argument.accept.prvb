@@ -1,0 +1,11 @@
+//~ question: Is a tuple of two disjoint places passed by &mut checked as one place, with the facts of each part afterwards?
+//~ spec: core.check.place-tuple, core.place-tuple.runtime, values.place.tuple
+//~ rfc: 0024
+
+fn order(t: &mut (u32, u32)) gives(@(final(t).0 <= final(t).1)) {
+    if t.0 > t.1 { let a = t.0; t.0 = t.1; t.1 = a; }
+}
+
+fn sort_two(x: &mut u32, y: &mut u32) gives(@(final(x) <= final(y))) {
+    order((&mut x, &mut y));
+}

@@ -1,0 +1,13 @@
+//~ question: May two elements of one slice form a tuple of places by &mut when they are proved apart?
+//~ spec: core.check.place-tuple, core.check.apart
+//~ rfc: 0024
+
+fn order(t: &mut (u32, u32)) gives(@(final(t).0 <= final(t).1)) {
+    if t.0 > t.1 { let a = t.0; t.0 = t.1; t.1 = a; }
+}
+
+fn sort_at(v: &mut [u32], i: usize, j: usize)
+    needs(@(i < v.len() && j < v.len() && i != j))
+{
+    order((&mut v[i], &mut v[j]));
+}

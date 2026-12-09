@@ -1,0 +1,12 @@
+//~ question: May a function pass the closure it was given on to another function, more than once?
+//~ spec: elab.closure.param, elab.closure.call, fn.closure.forward
+//~ rfc: 0024
+
+fn twice(f: |u32| -> u32, x: u32) -> u32 { f(f(x)) }
+
+fn four_times(f: |u32| -> u32, x: u32) -> u32 { twice(f, twice(f, x)) }
+
+fn run(base: u32) -> u32 {
+    let mut calls = 0u32;
+    four_times(|v| { calls = calls / 2u32; v / 2u32 + base / 2u32 }, 10u32)
+}

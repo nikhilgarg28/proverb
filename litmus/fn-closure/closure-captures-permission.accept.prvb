@@ -1,0 +1,14 @@
+//~ question: May a closure without move use a permission of the context where it is written?
+//~ spec: elab.closure.captures
+//~ rfc: 0024
+
+fn count_if(xs: &Vec<u32>, keep: |&u32| -> bool) -> u32 {
+    let mut n = 0u32;
+    for x in xs.iter() { if keep(x) && n < 1000000u32 { n += 1u32; } }
+    n
+}
+
+fn allowed_count(xs: &Vec<u32>, allowed: &Set<u32>) -> u32 {
+    using allowed = allowed.lend();                  // Alive(k) is in the context
+    count_if(&xs, |x| allowed.contains(&x))          // the closure is lent Alive(k) by & with its captures
+}

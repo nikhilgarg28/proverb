@@ -1,0 +1,12 @@
+//~ question: May a tuple of places be bound as an alias, and used as one place while it lasts?
+//~ spec: core.check.place-tuple, values.place.tuple
+//~ rfc: 0024
+
+fn order(t: &mut (u32, u32)) gives(@(final(t).0 <= final(t).1)) {
+    if t.0 > t.1 { let a = t.0; t.0 = t.1; t.1 = a; }
+}
+
+fn sort_two(x: &mut u32, y: &mut u32) gives(@(final(x) <= final(y))) {
+    let t = (&mut x, &mut y);       // a hold of the tuple of places to the end of the block
+    order(&mut t);
+}
