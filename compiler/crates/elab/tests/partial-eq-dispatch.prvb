@@ -1,6 +1,6 @@
 // file: app/main.prvb
 use std::cmp::PartialEq as Compare;
-use std::class::{Copy, Discard};
+use std::marker::{Copy, Discard};
 use std::logical::{False, ModelOf};
 
 #[derive(!Discard)]
@@ -117,4 +117,4 @@ impl PartialEq for bool {
 
 // file: std/logical/lib.prvb
 
-// file: std/class/lib.prvb
+// file: std/marker/lib.prvb

@@ -22,7 +22,7 @@ pub(mod) fn first() -> u32 { helper() }
 fn helper() -> u32 { 20 }
 pub(mod) fn second() -> u32 { helper() }
 // file: geometry/main.prvb
-use std::class::{Copy as Duplicable};
+use std::marker::{Copy as Duplicable};
 #[derive(Duplicable)]
 pub struct Point { pub x: u32 }
 pub fn Point(x: u32) -> Point { Point { x } }
