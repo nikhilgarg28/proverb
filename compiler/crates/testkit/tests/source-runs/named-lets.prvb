@@ -1,0 +1,16 @@
+// Named lets: `if h: let p = e` and `while h: let p = e` prove the links
+// in their first branch and body (`ops.match.named.let`).
+// The old path does not lower named lets.
+//~ exit 42
+fn three(n: u32) -> u32 needs(h: @(n === 3)) { 14 }
+fn f(n: u32) -> u32 {
+    let a = if h: let 3 = n { three(n)#(h) } else { 0 };
+    let mut i = n;
+    let mut b = 0;
+    while h: let 3 = i {
+        b = three(i)#(h);
+        i = 4;
+    }
+    if a == 14 && b == 14 { 42 } else { 1 }
+}
+fn main() -> u32 { f(3) }
