@@ -47,6 +47,31 @@ fn fact(
         .map(|(x, _)| c::Tm::Var { x: x.clone() })
 }
 
+/// Reflexivity: an equation whose sides are the same up to conversion.
+fn reflexivity(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::Tm,
+) -> Option<c::Tm> {
+    let ("Eq", levels, args) = spine(goal)? else {
+        return None;
+    };
+    let [ty, x, _] = args.as_slice() else {
+        return None;
+    };
+    if levels != [1] {
+        return None;
+    }
+    let refl = c::LogicalTy::Ty {
+        r#type: c::kernel::eq((*ty).clone(), (*x).clone(), (*x).clone()),
+    };
+    let a = c::LogicalTy::Ty {
+        r#type: goal.clone(),
+    };
+    k.conv(l, &a, &refl)
+        .then(|| apps(c::kernel::c("Eq.refl", &[1]), [(*ty).clone(), (*x).clone()]))
+}
+
 fn derive(
     k: &c::kernel::Kernel<'_>,
     l: &[(String, c::LogicalTy)],
@@ -70,16 +95,9 @@ fn derive(
     {
         return Some(t);
     }
-    let (head, levels, args) = spine(goal)?;
+    let (head, _, args) = spine(goal)?;
     match (head, args.as_slice()) {
-        // Reflexivity: both sides are the same up to conversion.
-        ("Eq", [ty, x, _]) if levels == [1] => {
-            let refl = c::LogicalTy::Ty {
-                r#type: c::kernel::eq((*ty).clone(), (*x).clone(), (*x).clone()),
-            };
-            k.conv(l, a, &refl)
-                .then(|| apps(c::kernel::c("Eq.refl", &[1]), [(*ty).clone(), (*x).clone()]))
-        }
+        ("Eq", _) => reflexivity(k, l, goal),
         ("Nat.le", [x, y]) => order(k, l, x, y, ORDER_DEPTH),
         ("And", [p, q]) => {
             let part = |t: &c::Tm| derive(k, l, &c::LogicalTy::Ty { r#type: t.clone() });
@@ -339,14 +357,19 @@ fn rewrite(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm
         let [ty, c::Tm::Var { x }, v] = args.as_slice() else {
             continue;
         };
-        if levels != [1] || !closed(v) || !goal.any_var(&|y| y == x) {
+        if levels != [1] || v.any_var(&|y| y == x) || !goal.any_var(&|y| y == x) {
             continue;
         }
         let at = goal.subst(&[(x.clone(), (*v).clone())]);
-        if !closed(&at) {
-            continue;
-        }
-        let Some(p) = derive(k, l, &c::LogicalTy::Ty { r#type: at }) else {
+        // Along a closed value, any derivation of the closed goal; along
+        // one that names other variables (a variant's payload), only
+        // reflexivity, so rewriting never chains through facts.
+        let p = if closed(v) && closed(&at) {
+            derive(k, l, &c::LogicalTy::Ty { r#type: at })
+        } else {
+            reflexivity(k, l, &at)
+        };
+        let Some(p) = p else {
             continue;
         };
         let Some(body) = abstract_var(goal, x, 1) else {
@@ -414,6 +437,10 @@ pub(super) fn abstract_var(t: &c::Tm, x: &str, depth: u32) -> Option<c::Tm> {
         c::Tm::Pi { domain, body } => c::Tm::Pi {
             domain: Box::new(abstract_var(domain, x, depth)?),
             body: Box::new(abstract_var(body, x, depth + 1)?),
+        },
+        c::Tm::Model { t, r } => c::Tm::Model {
+            t: Box::new(abstract_var(t, x, depth)?),
+            r: Box::new(abstract_var(r, x, depth)?),
         },
         _ => return None,
     })
