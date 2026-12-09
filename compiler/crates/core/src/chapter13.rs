@@ -77,6 +77,12 @@ pub enum Tm {
         s: Shape,
         values: Vec<Tm>,
     },
+    /// An enum value: the variant and its payload, in order.
+    Variant {
+        s: Shape,
+        v: String,
+        values: Vec<Tm>,
+    },
     /// `@(t === V)` for a `bool`.
     IsBool {
         t: Box<Tm>,
@@ -102,6 +108,11 @@ pub enum Shape {
     Record {
         name: String,
         fields: Vec<(String, Shape)>,
+    },
+    /// An enum: each variant with the record shape of its payload.
+    Enum {
+        name: String,
+        variants: Vec<(String, Shape)>,
     },
 }
 
@@ -529,6 +540,16 @@ pub struct FnSig {
     pub erased: bool,
 }
 
+/// An enum: each variant with its payload types, which may mention the
+/// type parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnumDecl {
+    pub name: String,
+    pub type_params: Vec<TyParam>,
+    pub variants: Vec<(String, Vec<Ty>)>,
+}
+
 /// A struct; a field's type may mention the type parameters and indices.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -575,6 +596,7 @@ pub struct PermRecord {
 pub struct Program {
     pub definitions: Vec<Definition>,
     pub structs: Vec<StructDecl>,
+    pub enums: Vec<EnumDecl>,
     pub traits: Vec<TraitDecl>,
     pub impls: Vec<Impl>,
     /// Permission types, with whether each is linear.
@@ -600,6 +622,7 @@ impl Program {
         Program {
             definitions: join(&prelude.definitions, self.definitions),
             structs: join(&prelude.structs, self.structs),
+            enums: join(&prelude.enums, self.enums),
             traits: join(&prelude.traits, self.traits),
             impls: join(&prelude.impls, self.impls),
             perms: join(&prelude.perms, self.perms),

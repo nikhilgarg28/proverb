@@ -144,6 +144,34 @@ fn perms_apart(uses: &[(String, Mode)]) -> bool {
     })
 }
 
+/// The names an arm gives its payload's components (`payloadNames`).
+fn payload_names(h: &str, n: usize) -> Vec<String> {
+    (0..n).map(|i| format!("{h}.{i}")).collect()
+}
+
+/// What an arm of a `case` knows (`armFacts`): each payload component as a
+/// new logical variable, and `h : @(t === V(y..))`.
+fn arm_facts(
+    k: &Kernel<'_>,
+    ty: &Ty,
+    t: &Tm,
+    h: &str,
+    v: &str,
+    us: &[Ty],
+) -> Vec<(String, LogicalTy)> {
+    let ys = payload_names(h, us.len());
+    let mut facts: Vec<(String, LogicalTy)> = ys
+        .iter()
+        .zip(us)
+        .map(|(y, u)| (y.clone(), k.snap(u)))
+        .collect();
+    facts.push((
+        h.into(),
+        k.variant_eq(ty, t, v, ys.iter().map(|y| var(y)).collect()),
+    ));
+    facts
+}
+
 /// The parameters that must be whole at a return, each with the name of its
 /// final content.
 fn mut_params(sig: &FnSig) -> Vec<(String, String)> {
@@ -1474,7 +1502,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                 let Some(us) = self.payload_of(ty, v) else {
                     fail!("core.syntax.statements: no variant {v}")
                 };
-                let (types, _, s1) = self.operands(s, fields)?;
+                let (types, terms, s1) = self.operands(s, fields)?;
                 let runtime: Vec<&Ty> = us.iter().filter(|u| !u.is_logical()).collect();
                 let logic: Vec<&Ty> = us.iter().filter(|u| u.is_logical()).collect();
                 need!(
@@ -1490,7 +1518,9 @@ impl<'k, 'p> Checker<'k, 'p> {
                         }),
                     "core.syntax.statements: the payload's logical fields do not match the variant"
                 );
-                Ok((ty.clone(), k.variant(), s1))
+                let mut values = terms;
+                values.extend(logical.iter().cloned());
+                Ok((ty.clone(), k.variant(ty, v, values), s1))
             }
             RVal::Tuple { elems } => {
                 let (types, _, s1) = self.operands(s, elems)?;
@@ -2100,25 +2130,28 @@ impl<'k, 'p> Checker<'k, 'p> {
                         binds.is_empty() || (binds.len() == payload.len() && fresh),
                         "core.check.case: the names an arm binds are not fresh, or differ in number from the payload"
                     );
-                    let fact = (h.clone(), k.is_variant(&v, variant));
+                    let ys = payload_names(h, us.len());
+                    need!(
+                        ys.iter().all(|y| !s.has_name(y) && !binds.contains(y)),
+                        "core.check.case: the payload names of {h} are not fresh"
+                    );
+                    let facts = arm_facts(k, &t, &v, h, variant, us);
                     let arm = if binds.is_empty() {
-                        s.clone().add_logic([fact])
+                        s.clone().add_logic(facts)
                     } else {
                         let mut a = s1.clone();
-                        let whole = k.part(&v, &RProj::Payload(variant.clone()));
-                        for (i, (x, u)) in binds.iter().zip(&payload).enumerate() {
+                        let runtime = ys.iter().zip(us.iter()).filter(|e| !e.1.is_logical());
+                        for (x, (y, u)) in binds.iter().zip(runtime) {
                             a.locals.push((
                                 x.clone(),
                                 Local {
-                                    ty: (*u).clone(),
+                                    ty: u.clone(),
                                     access: Access::Owned,
-                                    content: Content::Whole(
-                                        k.part(&whole, &RProj::Field(i.to_string())),
-                                    ),
+                                    content: Content::Whole(var(y)),
                                 },
                             ));
                         }
-                        a.add_logic([fact])
+                        a.add_logic(facts)
                     };
                     self.check_stmt(sig, j, arm, body)?;
                 }
@@ -2149,9 +2182,19 @@ impl<'k, 'p> Checker<'k, 'p> {
                 };
                 need!(allowed, "core.check.hold: the place is held");
                 for (variant, body) in arms {
-                    let mut arm = s.clone();
+                    let Some(us) = lookup(&vs, variant.as_str()) else {
+                        fail!("core.check.case: no such variant")
+                    };
+                    let ys = payload_names(h, us.len());
+                    need!(
+                        ys.iter().all(|y| !s.has_name(y)),
+                        "core.check.case: the payload names of {h} are not fresh"
+                    );
+                    let facts = arm_facts(k, &t, &v, h, variant, us);
+                    let value = k.variant(&t, variant, ys.iter().map(|y| var(y)).collect());
+                    let mut arm =
+                        self.writes(s.clone().add_logic(facts), &rp, Content::Whole(value))?;
                     arm.known.insert(0, (rp.clone(), variant.clone()));
-                    arm.logic.push((h.clone(), k.is_variant(&v, variant)));
                     self.check_stmt(sig, j, arm, body)?;
                 }
                 Ok(())

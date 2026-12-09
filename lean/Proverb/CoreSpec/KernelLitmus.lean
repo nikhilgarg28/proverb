@@ -292,6 +292,17 @@ def peekBody (planted : Bool) : S :=
   .casePlace false (loc "o") "h"
     [("None", if planted then readPayload else retBool false), ("Some", readPayload)]
 
+/-- `fn look(o: &Opt) -> (bool; pf: @(o = Some(result)))`: the payload read
+through `o@Some.0` is the arm's name `h.0`, so `h` is the proof. -/
+def lookSig : Sig :=
+  { params := [("o", .shr, optTy)], ret := .owned .bool
+    gives := [("pf", .ty (eq (.shapeTy optShape) (v "o") (some_ (v "result"))))] }
+def lookBody : S :=
+  .casePlace false (loc "o") "h"
+    [("None", .abort),
+     ("Some", .var "r" .bool (.assign (.loc "r") (.use (.copy (.field (.payload (loc "o") "Some") "0")))
+        (.ret (.copy (loc "r")) [.term (v "h")])))]
+
 /-- `fn unwrap(o: Opt) -> (bool; pf: @(o = <expected result>))`: the arm's
 fact `h : @(o === Some(h.0))` is the proof. `None` aborts. -/
 def unwrapOptSig (expected : KTm) : Sig :=
@@ -361,6 +372,7 @@ def cases : List Case := [
   ⟨"the address of an erased function", addressSig, addressBody, "fn.erase.signature"⟩,
   ⟨"a payload read in its arm", peekSig, peekBody false, "ok"⟩,
   ⟨"a payload read in another variant's arm", peekSig, peekBody true, "core.check.select"⟩,
+  ⟨"a payload read through the place is the arm's name", lookSig, lookBody, "ok"⟩,
   ⟨"the arm's equation proves the payload", unwrapOptSig (some_ (v "result")), unwrapOptBody, "ok"⟩,
   ⟨"the arm's equation is not of another variant", unwrapOptSig none_, unwrapOptBody, "core.check.join"⟩,
   ⟨"a variant built, with its value", wrapOptSig, wrapOptBody (refl (.shapeTy optShape) (some_ (v "b"))), "ok"⟩,
