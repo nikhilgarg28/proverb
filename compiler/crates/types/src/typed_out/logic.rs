@@ -152,6 +152,8 @@ impl<'a> Emit<'a> {
             K::CallExpr | K::MethodCall => self.logic_call(n)?,
             K::MatchExpr | K::IfExpr | K::Block => return self.expr_inner(n),
             K::ProveExpr | K::AssumeExpr => return self.prove(n),
+            K::UnfoldExpr => return self.unfold(n),
+            K::FinalExpr => return self.final_value(n),
             K::Hole => return self.hole(n),
             _ => return unsupported(n, format!("this logical expression ({:?})", n.kind())),
         };
@@ -222,6 +224,76 @@ impl<'a> Emit<'a> {
             ty,
             role: t::Role::Proof,
             kind,
+        })
+    }
+
+    /// `unfold!(f(args))`: a proof of `f(args) === ?`, the right side
+    /// left to the proof stage (the callee's body at the arguments).
+    pub(super) fn unfold(&mut self, n: Node<'a>) -> R<t::Expr> {
+        let Some(c) = n.children().find(|c| !c.is_token()) else {
+            return unsupported(n, "`unfold!` with no call");
+        };
+        let was = std::mem::replace(&mut self.logic, true);
+        let call = self.term(c);
+        self.logic = was;
+        let call = call?;
+        if !matches!(call.kind, t::ExprKind::Call { .. }) {
+            return unsupported(
+                c,
+                "`unfold!` of something other than a call of a logic function",
+            );
+        }
+        let unfolded = t::Expr {
+            node: t::NodeId(n.index()),
+            ty: call.ty,
+            role: call.role,
+            kind: t::ExprKind::Hole,
+        };
+        let prop = self.intern(t::Ty::Prop);
+        let id = t::TermId(self.terms.len() as u32);
+        self.terms.push(t::Expr {
+            node: t::NodeId(n.index()),
+            ty: prop,
+            role: t::Role::Prop,
+            kind: t::ExprKind::LogicOp {
+                op: t::LogicOp::StrictEq,
+                args: vec![call.clone(), unfolded],
+            },
+        });
+        let ty = self.intern(t::Ty::Proof(id));
+        Ok(t::Expr {
+            node: t::NodeId(n.index()),
+            ty,
+            role: t::Role::Proof,
+            kind: t::ExprKind::Unfold {
+                call: Box::new(call),
+            },
+        })
+    }
+
+    /// `final!(x)`: the model of what the local `x` holds when its
+    /// exclusive borrow ends.
+    fn final_value(&mut self, n: Node<'a>) -> R<t::Expr> {
+        let Some(place) = n.children().find(|c| !c.is_token()) else {
+            return unsupported(n, "`final!` with no place");
+        };
+        let Some(Def::Local(l)) = self.def_of_path(place) else {
+            return unsupported(place, "`final!` of something other than a local");
+        };
+        let Some(&id) = self.local_index.get(&l.decl) else {
+            return unsupported(place, "a name bound outside this declaration");
+        };
+        let Some(&checked) = self.body.exprs.get(&n.index()) else {
+            return unsupported(n, "an expression this stage did not type");
+        };
+        let Some(model) = self.model_ty(n, checked)? else {
+            return unsupported(n, "a value whose model is not computed yet");
+        };
+        Ok(t::Expr {
+            node: t::NodeId(n.index()),
+            ty: model,
+            role: t::Role::Term,
+            kind: t::ExprKind::Final(id),
         })
     }
 
