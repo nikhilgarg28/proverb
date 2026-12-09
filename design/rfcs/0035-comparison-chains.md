@@ -165,11 +165,10 @@ valid chain's own `<` and `>` into a pair.
 
 ## Unresolved questions
 
-C1 is decided. C2 (`===` and `!==` follow `==` and `!=`), C3 (short-circuit)
+C1 to C4 are decided (the owner, 2026-12-09). C2 (`===` and `!==` follow `==` and `!=`), C3 (short-circuit)
 and C4 (a middle place is borrowed in place) are on
-[comparison-chains](../../issues/comparison-chains.md), each recommended
-(a). C2 blocks `ops.compare.chain`'s operator sets and the `===`
-examples; C3 and C4 block `ops.compare.chain.eval`.
+[comparison-chains](../../issues/comparison-chains.md); the owner took
+(a) for each. No question remains open.
 
 Implementation sequence, in one build PR after acceptance:
 

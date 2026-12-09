@@ -38,3 +38,10 @@ across a comma and after `as`; the P0014 page, UI test and xtask case that
 assert the old error; no example for `===`, `!==`, a parenthesized
 operand, the order of links or the else branch; temporaries of types that
 may not be dropped. All fixed in RFC 0035.
+
+### 2026-12-09, C2 to C4 decided
+
+The owner took the recommendation for each: C2 (a) `===` chains as `==`
+does and `!==` does not; C3 (a) a chain stops at its first false link;
+C4 (a) a middle place is borrowed shared until its second link. Every
+question is decided; the issue closes when RFC 0035 is accepted.
