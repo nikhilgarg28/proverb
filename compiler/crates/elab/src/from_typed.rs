@@ -1045,6 +1045,9 @@ struct Body<'a> {
     perms: Vec<(t::LocalId, t::TyId)>,
     /// The next id of a hole or a current value (`elab.hole`).
     next_id: u32,
+    /// The number of propositions the function gives: each return proves
+    /// them, by holes the checker fills.
+    gives: usize,
 }
 
 /// The state of the locals `scope` that every flow in `arrivals` agrees on:
@@ -1098,8 +1101,11 @@ impl<'a> Body<'a> {
         at: t::NodeId,
         drop_def: bool,
     ) -> R<Body<'a>> {
-        if !f.gives.is_empty() {
-            return unsupported(at, "a body whose function gives a proposition");
+        if f.gives
+            .iter()
+            .any(|g| !matches!(tys.d.ty(g.ty), t::Ty::Proof(_)))
+        {
+            return unsupported(at, "a function that gives a permission");
         }
         let params: Vec<String> = f
             .params
@@ -1143,6 +1149,7 @@ impl<'a> Body<'a> {
                 .map(|q| (q.local, q.ty))
                 .collect(),
             next_id: 0,
+            gives: f.gives.len(),
         })
     }
 
@@ -1167,11 +1174,9 @@ impl<'a> Body<'a> {
             };
             if self.seg.tail.is_none() {
                 self.at = b.tail.as_ref().map_or(b.node, |e| e.node);
-                let ty = match &b.tail {
-                    Some(e) => Some(self.ty(e)?),
-                    None => None,
-                };
-                self.ret(o, ty)?;
+                self.drop_all()?;
+                let gives = self.give_holes();
+                self.end_with(c::Stmt::Ret { o, gives }, vec![]);
             }
         }
         let tail = self.seg.tail.take().expect("a body ends");
@@ -1868,11 +1873,9 @@ impl<'a> Body<'a> {
                     None => c::Operand::Const { c: c::Const::Unit },
                 };
                 if !self.ended() {
-                    let ty = match v {
-                        Some(v) => Some(self.ty(v)?),
-                        None => None,
-                    };
-                    self.ret(o, ty)?;
+                    self.drop_all()?;
+                    let gives = self.give_holes();
+                    self.end_with(c::Stmt::Ret { o, gives }, vec![]);
                 }
                 Ok(())
             }
@@ -2346,6 +2349,20 @@ impl<'a> Body<'a> {
             value,
         });
         Ok(())
+    }
+
+    /// The proofs of a return: a hole for each proposition the function
+    /// gives (`fn.contract.discharge`).
+    fn give_holes(&mut self) -> Vec<c::LArg> {
+        (0..self.gives)
+            .map(|_| {
+                let id = self.next_id;
+                self.next_id += 1;
+                c::LArg::Term {
+                    t: c::Tm::Hole { id },
+                }
+            })
+            .collect()
     }
 
     /// A logical term of the body, its current values numbered on.
