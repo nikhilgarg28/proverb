@@ -2342,6 +2342,12 @@ fn origin(name: &str) -> ModelOrigin {
     }
 }
 
+/// A closed term of the logic as a term of the proof kernel: the type or
+/// value of a definition.
+pub fn lower_closed(t: &Tm) -> Result<Term, String> {
+    lower(&[], &[], 0, t)
+}
+
 fn lower(l: &[(String, LogicalTy)], names: &[String], depth: u32, t: &Tm) -> Result<Term, String> {
     let lo = |t: &Tm| lower(l, names, depth, t).map(Box::new);
     let under = |t: &Tm| lower(l, names, depth + 1, t).map(Box::new);
