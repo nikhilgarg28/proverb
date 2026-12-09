@@ -10,6 +10,9 @@ struct Outer { g: Guard, x: u32 }
 #[drop(holder_drop)]
 struct Holder<T> { v: T }
 
+#[drop(vhold_drop)]
+struct VHold<T: Val> { v: T }
+
 #[plain]
 enum GOpt<T> { None, Some(T) }
 
@@ -180,6 +183,21 @@ fn hold_drop<T>(x: T) -> (result: val u32) {
 #[drop_def]
 fn holder_drop<T>(self: &mut Holder<T>) -> (result: val ()) {
     return (())
+}
+
+#[drop_def]
+fn vhold_drop<T: Val>(self: &mut VHold<T>) -> (result: val ()) {
+    var n: u32;
+    n := Val<T>::val(&self.v);
+    return (())
+}
+
+fn vhold_dropper<T: Val>(x: T) -> (result: val u32) {
+    var v: VHold<T>;
+    v := VHold<T> { v = move x };
+    var u: ();
+    u := drop<VHold<T>>(move v);
+    return (6u32)
 }
 
 fn main() -> (result: val i32) {

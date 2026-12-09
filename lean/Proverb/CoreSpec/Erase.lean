@@ -1023,6 +1023,33 @@ def openCtor (t : Kernel.Ty) : Except String (String × Kernel.Ty) :=
     pure (s!"{sharedGlueName}<tuple {es.length}>", .tuple ((List.range es.length).map fun i => .param s!"T{i}"))
   | _ => throw (unsupported "the drop of a value of this generic type")
 
+/-- The type parameters `t`'s declaration gives its arguments, with their
+bounds: a struct's or an enum's; none for a tuple. -/
+def declParams (t : Kernel.Ty) : List TyParam :=
+  match t with
+  | .named n _ _ =>
+    match P.structs.find? (·.name == n), P.enums.find? (·.name == n) with
+    | some d, _ => d.typeParams
+    | none, some d => d.typeParams
+    | none, none => []
+  | _ => []
+
+/-- The member table of `I` at `u`, as a byte pointer made on entry: a type
+parameter's from its bound; a concrete type's static. -/
+def entryTable (I : String) (u : Kernel.Ty) : FxM IOperand := do
+  let v ← match u with
+    | .param n => do
+      let some l := (← sh).tables.lookup (n, I)
+        | throw (EraseError.of (unsupported "a bound the caller does not have"))
+      pure (IValue.use (.read ⟨l, []⟩))
+    | _ => do
+      if ← isDyn u then
+        throw (EraseError.of (unsupported "a bound at a type argument that is not a parameter"))
+      addTable (.members I) u
+      let rt ← rtyM P u
+      pure (IValue.address ⟨.static ((Table.members I).staticName rt), []⟩)
+  entryByteCast P v (.table I)
+
 /-- The value at `p`, of runtime type `rt`, read into a temporary on entry. -/
 def entryRead (p : IPlace) (rt : RTy) : FxM IOperand := do
   let t ← temp rt
@@ -1082,6 +1109,11 @@ partial def record (t : Kernel.Ty) : FxM IOperand := do
       let mut recs := []
       for u in args do
         recs := recs ++ [← record u]
+      -- After the records, the member tables of the bounds the type
+      -- declares on each parameter, which its shared glue needs.
+      for (p, u) in (declParams P t).zip args do
+        for b in boundTables P p do
+          recs := recs ++ [← entryTable P b u]
       let drop ← recordDropDyn P t
       let n := recs.length
       let rec ← temp (.record n)
@@ -1489,11 +1521,17 @@ def glueDyn (x : Nat) (t : Kernel.Ty) : LM IStmt := do
   if let some (f, args) := dropFn P t then
     let some sig := runtimeSig P f
       | throwE (unsupported "a call of a function the program does not declare")
-    if sig.typeParams.any fun p => !(boundTables P p).isEmpty then
-      throwE (unsupported "a Drop implementation with bounds, through a shared body")
     let mut out := []
     for u in args do
       out := out ++ [IArg.value (← liftM (record P u))]
+    -- The drop takes the type's own parameters with its bounds
+    -- (`core.check.drop-def`), whose tables the glue loaded.
+    for (p, u) in sig.typeParams.zip args do
+      for b in boundTables P p do
+        let .param name := u | throwE (unsupported "a bound at a type argument that is not a parameter")
+        let some table := (← liftM (sh)).tables.lookup (name, b)
+          | throwE (unsupported "a bound the caller does not have")
+        out := out ++ [.value (.read ⟨table, []⟩)]
     out := out ++ [.value (.read ⟨x, []⟩)]
     let g ← liftM (sharedCallee f)
     let u ← liftM (temp (.tuple []))
@@ -2178,14 +2216,23 @@ def lowerSharedGlue (inst : Instance) : Except EraseError Lowered := do
     modify fun fx => { fx with shared := some state }
     entry (.assign ⟨mark, []⟩ .slotMark)
     let n := names.length
-    let rp ← temp (.ptr (.record n))
-    let it ← typeOf P (.ptr (.record n))
+    let bounds := (declParams P t).flatMap fun p => (boundTables P p).map (p.name, ·)
+    let rp ← temp (.ptr (.record (n + bounds.length)))
+    let it ← typeOf P (.ptr (.record (n + bounds.length)))
     entry (.assign ⟨rp, []⟩ (.pointerCast (.read ⟨record, []⟩) it))
     for (p, i) in names.zipIdx do
       let r ← newLocal s!"{p}.record" bytePtr
       entry (.assign ⟨r, []⟩ (.use (.read ⟨rp, [.deref, .field 3, .element (.literal i)]⟩)))
       modifySh fun s => { s with records := s.records ++ [(p, r)] }
       loadWitness P p r
+    -- The member tables of the declared bounds, after the records.
+    for ((p, b), j) in bounds.zipIdx do
+      let tp : RTy := .ptr (.table b)
+      let tid ← typeOf P tp
+      let l ← newLocal s!"{p}.{b}" tp
+      let ent ← entryRead ⟨rp, [.deref, .field 3, .element (.literal (n + j))]⟩ bytePtr
+      entry (.assign ⟨l, []⟩ (.pointerCast ent tid))
+      modifySh fun s => { s with tables := s.tables ++ [((p, b), l)] }
     let (work, pre) ← (glueDyn P x t).run #[]
     let body := pre.toList ++ [work, .slotRelease (.read ⟨mark, []⟩), .ret .unit]
     pure ([(record, .value), (x, .value)], .block ((← sh).prologue.toList ++ body))

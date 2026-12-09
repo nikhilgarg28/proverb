@@ -313,3 +313,23 @@ Fixtures: four `generic runs, .. dropped in a generic body` programs
 observable, so the runs check that drops are reached and well formed, not
 that they ran. An observable drop needs a fixture whose `drop` writes
 through a pointer or aborts.
+
+### 2026-12-09, ql41c5: bounded Drop implementations in shared bodies (for owner review)
+
+- R1g. `core.check.drop-def` now also requires the `drop` function's type
+  parameters to carry exactly the bounds the type declares, as Rust's
+  `Drop` rule does (spec ch13 sentence added; Rust and Lean kernels; new
+  message "its drop does not take the type's own type parameters, with the
+  bounds the type declares"). Six `drop definitions, ..` kernel litmus
+  cases. Reversible: if a `Drop` impl should be allowed fewer bounds, the
+  check becomes "a subset" and the glue passes only those tables.
+- R1h. A record made in a shared body for `Name<A..>` holds, after the
+  records of its arguments, the member tables of the bounds `Name`
+  declares on each parameter (closure order, as a shared body takes them).
+  The shared glue loads them and passes them to the `drop` function's
+  shared body, and they are also there for parts whose types are the
+  bound's associated types. Concrete argument: its static table; type
+  parameter: the caller's table. A bound at a compound dynamic argument is
+  still unsupported (as for calls).
+- Fixture: `generic runs, a generic struct whose Drop implementation is
+  bounded, dropped in a generic body` (its `drop` calls `Val::val`).
