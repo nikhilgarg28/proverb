@@ -1,0 +1,12 @@
+[package]
+name = "proverb-typed"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+description = "The typed tree of one declaration: the output of type checking and the input of elaboration"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"
