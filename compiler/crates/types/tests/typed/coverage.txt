@@ -1,13 +1,12 @@
 trees: 248
 28: a declaration with a logical or const parameter
 25: a type this stage does not check yet
-9: a call in logical code
+12: a call this stage did not resolve to a function
 9: a value whose model is not computed yet
 7: an operator on a type that is not primitive
 6: a struct with logical, proof or permission fields
 6: an associated type
 5: a proposition named by its declaration
-4: a call this stage did not resolve to a function
 4: a logic function
 4: this expression (RefExpr)
 3: a field of a value that is not a place
@@ -18,6 +17,7 @@ trees: 248
 2: this expression (Hole)
 2: this name as a value
 1: a `match` with nothing to match
+1: a call of a function with `needs`
 1: a constant in a pattern
 1: a declaration with bounds on its parameters
 1: a function whose body was not checked

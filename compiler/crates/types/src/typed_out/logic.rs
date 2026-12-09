@@ -19,7 +19,10 @@ impl<'a> Emit<'a> {
         let Some(p) = pt.child(K::ParenExpr) else {
             return unsupported(pt, "a proposition named by its declaration");
         };
-        let term = self.prop(p)?;
+        let was = std::mem::replace(&mut self.logic, true);
+        let term = self.prop(p);
+        self.logic = was;
+        let term = term?;
         let id = t::TermId(self.terms.len() as u32);
         self.terms.push(term);
         Ok(self.intern(t::Ty::Proof(id)))
@@ -89,9 +92,8 @@ impl<'a> Emit<'a> {
             K::QuantExpr => self.quant(n)?,
             K::Lit => return self.lit_term(n),
             K::PathExpr | K::FieldExpr => return self.read(n),
-            K::CallExpr | K::MethodCall => {
-                return unsupported(n, "a call in logical code");
-            }
+            K::CallExpr | K::MethodCall => self.logic_call(n)?,
+            K::MatchExpr | K::IfExpr | K::Block => return self.expr_inner(n),
             _ => return unsupported(n, format!("this logical expression ({:?})", n.kind())),
         };
         let ty = self.expr_ty(n)?;
@@ -148,7 +150,10 @@ impl<'a> Emit<'a> {
         {
             return unsupported(n, "a name bound outside this declaration");
         }
-        let mut e = self.expr(n)?;
+        let was = std::mem::replace(&mut self.logic, false);
+        let e = self.expr(n);
+        self.logic = was;
+        let mut e = e?;
         if self.view.kind(checked).logical() {
             e.role = self.role(e.ty);
             return Ok(e);
@@ -177,6 +182,53 @@ impl<'a> Emit<'a> {
             _ => return unsupported(at, "a value whose model is not computed yet"),
         };
         Ok(Some(self.intern(m)))
+    }
+
+    /// A call of a logic function: a logical argument is a term, a
+    /// runtime one is passed as the value it is.
+    fn logic_call(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        let (sig, callee) = self.any_callee(n)?;
+        if !sig.logic || sig.permission_step {
+            return unsupported(n, "a call of a runtime function in logical code");
+        }
+        let mut written: Vec<Node<'a>> = Vec::new();
+        let mut params: Vec<crate::ty::Ty> = Vec::new();
+        if n.kind() == K::MethodCall {
+            let Some(recv) = n.children().find(|c| super::is_expr(c.kind())) else {
+                return unsupported(n, "a method call with no receiver");
+            };
+            let (Some(_), Some(self_ty)) = (sig.receiver, sig.written_receiver.or(sig.self_ty))
+            else {
+                return unsupported(n, "a method call of a function with no `self`");
+            };
+            written.push(recv);
+            params.push(self_ty);
+        }
+        written.extend(
+            n.child(K::Args)
+                .into_iter()
+                .flat_map(|a| a.children())
+                .filter(|c| !c.is_token()),
+        );
+        params.extend(sig.params.iter().map(|p| p.ty));
+        if written.len() != params.len() {
+            return unsupported(n, "a call with a different number of arguments");
+        }
+        let mut args = Vec::new();
+        for (a, p) in written.into_iter().zip(params) {
+            // a parameter's type in the callee's own terms: logical or not
+            // is all that is asked of it here
+            let logical = self.view.kind(p).logical();
+            args.push(if logical {
+                self.term(a)?
+            } else {
+                let was = std::mem::replace(&mut self.logic, false);
+                let e = self.value(a);
+                self.logic = was;
+                e?
+            });
+        }
+        Ok(t::ExprKind::Call { callee, args })
     }
 
     fn logic_binary(&mut self, n: Node<'a>) -> R<t::ExprKind> {

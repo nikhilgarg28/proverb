@@ -1,14 +1,13 @@
-trees: 76
-200: a call in logical code
-77: this logical expression (MatchExpr)
+trees: 274
+82: a value whose model is not computed yet
 72: a result with more than one name
 72: this logical expression (IndexExpr)
 45: a logic function
 19: a declaration with a logical or const parameter
-5: a value whose model is not computed yet
 4: a `match` with nothing to match
 4: a function whose body was not checked
 4: a type of the standard library's permissions
+2: a call of a runtime function in logical code
 2: a proposition named by its declaration
 2: a type parameter out of place
 2: an associated type
