@@ -270,7 +270,7 @@ fn direct(world: &World, module: ModuleId, name: &str, ty: bool) -> Vec<Binding>
         .flatten()
         .filter_map(|&id| {
             let item = world.item(id);
-            (crate::resolve::is_type_like(item.kind) == ty).then(|| Binding {
+            crate::resolve::in_namespace(world, Def::Item(id), ty).then(|| Binding {
                 def: Def::Item(id),
                 audience: Audience::declared(world, module, item.file, item.vis),
             })
@@ -290,7 +290,7 @@ fn direct(world: &World, module: ModuleId, name: &str, ty: bool) -> Vec<Binding>
     }
     if found.is_empty()
         && let Some(def) = world.std_by_rule(module, name)
-        && crate::resolve::type_namespace(world, def) == ty
+        && crate::resolve::in_namespace(world, def, ty)
     {
         found.push(Binding {
             def,
@@ -553,7 +553,7 @@ impl ImportIndex {
             for ty in [true, false] {
                 let mut selected = current
                     .iter()
-                    .filter(|b| crate::resolve::type_namespace(world, b.def) == ty);
+                    .filter(|b| crate::resolve::in_namespace(world, b.def, ty));
                 let Some(first) = selected.next() else {
                     continue;
                 };
@@ -581,11 +581,16 @@ impl ImportIndex {
 fn retain_unique_names(world: &World, bindings: &[Binding], span: Span) -> Result<(), ImportError> {
     let mut seen = [None, None];
     for binding in bindings {
-        let slot = &mut seen[usize::from(crate::resolve::type_namespace(world, binding.def))];
-        if slot.is_some_and(|first| first != binding.def) {
-            return Err(ImportError::Ambiguous(span));
+        for ty in [false, true] {
+            if !crate::resolve::in_namespace(world, binding.def, ty) {
+                continue;
+            }
+            let slot = &mut seen[usize::from(ty)];
+            if slot.is_some_and(|first| first != binding.def) {
+                return Err(ImportError::Ambiguous(span));
+            }
+            *slot = Some(binding.def);
         }
-        *slot = Some(binding.def);
     }
     Ok(())
 }

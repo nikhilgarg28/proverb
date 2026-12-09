@@ -86,6 +86,16 @@ pub struct Use {
     pub def: Def,
 }
 
+/// The default a generic parameter declares after `=`.
+fn generic_default(p: Node<'_>) -> Option<Node<'_>> {
+    if !matches!(p.kind(), Kind::GenericParam | Kind::ConstParam) {
+        return None;
+    }
+    p.children()
+        .skip_while(|c| c.kind() != Kind::Eq)
+        .find(|c| !c.is_token())
+}
+
 fn is_pattern(kind: Kind) -> bool {
     matches!(
         kind,
@@ -120,6 +130,25 @@ pub(crate) fn is_type_like(kind: ItemKind) -> bool {
     )
 }
 
+/// Whether a name with this meaning is in the type namespace (`ty`) or
+/// the value namespace. A tuple struct is in both: a type, and its
+/// constructor (`mod.names.struct`).
+pub(crate) fn in_namespace(world: &World, def: Def, ty: bool) -> bool {
+    match def {
+        Def::Item(id) if world.item(id).constructor => true,
+        _ => type_namespace(world, def) == ty,
+    }
+}
+
+/// Whether two meanings share a namespace, so that one name cannot have
+/// both.
+pub(crate) fn share_namespace(world: &World, a: Def, b: Def) -> bool {
+    [true, false]
+        .into_iter()
+        .any(|ty| in_namespace(world, a, ty) && in_namespace(world, b, ty))
+}
+
+/// The namespace a meaning is in, the type namespace for a tuple struct.
 pub(crate) fn type_namespace(world: &World, def: Def) -> bool {
     match def {
         Def::Item(id) => is_type_like(world.item(id).kind),
@@ -267,11 +296,14 @@ pub(crate) fn across_files(w: &World) -> Vec<(FileId, Diagnostic)> {
             for (i, &later) in ids.iter().enumerate().skip(1) {
                 let b = w.item(later);
                 // two that cannot both be seen from any one file do not clash
-                let clash = ids[..i].iter().map(|id| w.item(*id)).find(|a| {
-                    is_type_like(a.kind) == is_type_like(b.kind)
+                let clash = ids[..i].iter().copied().find(|&first| {
+                    let a = w.item(first);
+                    share_namespace(w, Def::Item(first), Def::Item(later))
                         && (a.file == b.file || a.vis >= Vis::Module || b.vis >= Vis::Module)
                 });
-                let Some(a) = clash else { continue };
+                let Some(a) = clash.map(|id| w.item(id)) else {
+                    continue;
+                };
                 let (fa, fb) = (w.file(a.file), w.file(b.file));
                 let d = Diagnostic::new(
                     codes::DECLARED_TWICE,
@@ -580,9 +612,7 @@ impl<'w> R<'w> {
             self.missing.truncate(save.2);
             self.type_namespace = save.3;
             let logical = match self.canonical(def) {
-                Def::Builtin(i) => {
-                    ["Nat", "Int", "Prop", "Seq", "Set"].contains(&BUILTIN[i as usize].0)
-                }
+                Def::Builtin(i) => ["Nat", "Int", "Prop", "Set"].contains(&BUILTIN[i as usize].0),
                 Def::Planned(i) => ["Lifetime", "AllocId", "Addr", "Asset", "Bool"]
                     .contains(&PLANNED[i as usize].0),
                 Def::Local(l) => l.kind == LocalKind::Generic,
@@ -768,7 +798,7 @@ impl<'w> R<'w> {
             .or_else(|| {
                 self.imports
                     .iter()
-                    .find(|i| i.name == name && self.namespace(i.def) == ty)
+                    .find(|i| i.name == name && self.in_namespace(i.def, ty))
                     .map(|i| i.def)
             })
             .or_else(|| {
@@ -792,7 +822,7 @@ impl<'w> R<'w> {
                     .get(name)
                     .and_then(|ids| {
                         ids.iter().find(|id| {
-                            self.namespace(Def::Item(**id)) == ty
+                            self.in_namespace(Def::Item(**id), ty)
                                 && self.w.visible(self.w.item(**id), self.id)
                         })
                     })
@@ -803,12 +833,16 @@ impl<'w> R<'w> {
                     .prelude
                     .get(name)
                     .copied()
-                    .filter(|d| self.namespace(*d) == ty)
+                    .filter(|d| self.in_namespace(*d, ty))
             })
     }
 
     fn namespace(&self, def: Def) -> bool {
         type_namespace(self.w, def)
+    }
+
+    fn in_namespace(&self, def: Def, ty: bool) -> bool {
+        in_namespace(self.w, def, ty)
     }
 
     fn text(&self, n: Node<'w>) -> &'w str {
@@ -957,9 +991,13 @@ impl<'w> R<'w> {
         let mut definitions = [None, None];
         for &id in declarations.into_iter().flatten() {
             let item = self.w.item(id);
-            let slot = usize::from(!is_type_like(item.kind));
-            if definitions[slot].is_none() && self.w.visible(item, self.id) {
-                definitions[slot] = Some(Def::Item(id));
+            if !self.w.visible(item, self.id) {
+                continue;
+            }
+            for (slot, ty) in definitions.iter_mut().zip([true, false]) {
+                if slot.is_none() && self.in_namespace(Def::Item(id), ty) {
+                    *slot = Some(Def::Item(id));
+                }
             }
         }
         if definitions[0].is_none()
@@ -971,7 +1009,11 @@ impl<'w> R<'w> {
         if definitions.iter().any(Option::is_none)
             && let Some(definition) = self.w.std_by_rule(module, text)
         {
-            definitions[usize::from(!self.namespace(definition))].get_or_insert(definition);
+            for (slot, ty) in definitions.iter_mut().zip([true, false]) {
+                if self.in_namespace(definition, ty) {
+                    slot.get_or_insert(definition);
+                }
+            }
         }
         if definitions.iter().all(Option::is_none) {
             if let Some(&id) = declarations.and_then(|ids| ids.first()) {
@@ -985,7 +1027,11 @@ impl<'w> R<'w> {
                 return;
             }
         }
-        for definition in definitions.into_iter().flatten() {
+        let [first, second] = definitions;
+        for definition in first
+            .into_iter()
+            .chain(second.filter(|d| Some(*d) != first))
+        {
             self.used(name, definition);
             self.bring_in(target, definition);
         }
@@ -998,7 +1044,7 @@ impl<'w> R<'w> {
         if let Some(earlier) = self
             .imports
             .iter()
-            .find(|i| i.name == text && self.namespace(i.def) == self.namespace(def))
+            .find(|i| i.name == text && share_namespace(self.w, i.def, def))
         {
             let span = earlier.span;
             self.error(
@@ -1016,7 +1062,7 @@ impl<'w> R<'w> {
         let here = self.w.module(self.f.module);
         let declared = here.names.get(text).into_iter().flatten().find(|id| {
             self.w.visible(self.w.item(**id), self.id)
-                && self.namespace(Def::Item(**id)) == self.namespace(def)
+                && share_namespace(self.w, Def::Item(**id), def)
         });
         if let Some(item) = declared.map(|id| self.w.item(*id)) {
             let d = Diagnostic::new(
@@ -1057,7 +1103,7 @@ impl<'w> R<'w> {
             .into_iter()
             .flatten()
             .copied()
-            .filter(|id| is_type_like(self.w.item(*id).kind) == self.type_namespace);
+            .filter(|id| self.in_namespace(Def::Item(*id), self.type_namespace));
         let Some(first) = ids.next() else {
             if self.type_namespace
                 && let Some(&child) = m.children.get(text)
@@ -1076,7 +1122,7 @@ impl<'w> R<'w> {
                 return Def::Module(child);
             }
             if let Some(def) = self.w.std_by_rule(module, text)
-                && self.namespace(def) == self.type_namespace
+                && self.in_namespace(def, self.type_namespace)
             {
                 self.used(name, def);
                 return def;
@@ -1221,7 +1267,7 @@ impl<'w> R<'w> {
         if let Some(i) = self
             .imports
             .iter()
-            .find(|i| i.name == text && self.namespace(i.def) == self.type_namespace)
+            .find(|i| i.name == text && self.in_namespace(i.def, self.type_namespace))
         {
             return Some(i.def);
         }
@@ -1229,7 +1275,7 @@ impl<'w> R<'w> {
             let mut eligible = ids
                 .iter()
                 .copied()
-                .filter(|id| is_type_like(self.w.item(*id).kind) == self.type_namespace);
+                .filter(|id| self.in_namespace(Def::Item(*id), self.type_namespace));
             if let Some(first) = eligible.next() {
                 let seen = std::iter::once(first)
                     .chain(eligible)
@@ -1705,7 +1751,7 @@ impl<'w> R<'w> {
                 } else {
                     self.imports
                         .iter()
-                        .find(|i| i.name == text && !self.namespace(i.def))
+                        .find(|i| i.name == text && self.in_namespace(i.def, false))
                         .map(|i| i.def)
                         .or_else(|| {
                             self.w
@@ -1715,7 +1761,7 @@ impl<'w> R<'w> {
                                 .and_then(|ids| {
                                     ids.iter().find(|id| {
                                         self.w.visible(self.w.item(**id), self.id)
-                                            && !is_type_like(self.w.item(**id).kind)
+                                            && self.in_namespace(Def::Item(**id), false)
                                     })
                                 })
                                 .map(|id| Def::Item(*id))
@@ -1819,8 +1865,84 @@ impl<'w> R<'w> {
                 }
             }
         }
+        let params: Vec<Node<'w>> = g
+            .children()
+            .filter(|p| matches!(p.kind(), Kind::GenericParam | Kind::ConstParam))
+            .collect();
+        let decls: Vec<u32> = params
+            .iter()
+            .filter_map(|p| p.child(Kind::Ident).map(|n| n.index()))
+            .collect();
+        let mut defaulted: Option<Node<'w>> = None;
         for p in g.children() {
+            let from = self.uses.len();
             self.children(p);
+            let Some(i) = params.iter().position(|q| q.index() == p.index()) else {
+                continue;
+            };
+            let name = p.child(Kind::Ident).map_or("", |n| self.text(n));
+            match generic_default(p) {
+                Some(default) => {
+                    let (lo, hi) = (default.index(), default.end_index());
+                    let later = self.uses[from..].iter().find_map(|u| match u.def {
+                        Def::Local(l)
+                            if l.kind == LocalKind::Generic
+                                && (lo..=hi).contains(&u.at)
+                                && decls[i..].contains(&l.decl) =>
+                        {
+                            Some((u.at, l.decl))
+                        }
+                        _ => None,
+                    });
+                    if let Some((at, decl)) = later {
+                        let used = self.f.parsed.tree.node(decl).text(&self.f.text);
+                        let what = if decl == decls[i] {
+                            "its own parameter".to_string()
+                        } else {
+                            format!("`{used}`, a later parameter")
+                        };
+                        self.error(
+                            Diagnostic::new(
+                                codes::MISPLACED_DEFAULT,
+                                format!("the default of `{name}` mentions {what}"),
+                                self.f.parsed.tree.node(at).span(),
+                                "not declared before this default",
+                            )
+                            .help("a default may mention only the parameters declared before it"),
+                        );
+                    }
+                    defaulted = Some(p);
+                }
+                None => {
+                    if let Some(first) = defaulted {
+                        let earlier = first.child(Kind::Ident).map_or("", |n| self.text(n));
+                        self.error(
+                            Diagnostic::new(
+                                codes::MISPLACED_DEFAULT,
+                                format!("`{name}` has no default, and comes after `{earlier}`, which has one"),
+                                p.span(),
+                                "a parameter without a default",
+                            )
+                            .help("put the parameters with defaults last, or give this one a default"),
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Report each default in a parameter list that takes none.
+    fn no_defaults(&mut self, g: Node<'w>, why: &str) {
+        for p in g.children() {
+            if let Some(default) = generic_default(p) {
+                let name = p.child(Kind::Ident).map_or("", |n| self.text(n));
+                self.error(Diagnostic::new(
+                    codes::MISPLACED_DEFAULT,
+                    format!("`{name}` takes no default: {why}"),
+                    default.span(),
+                    "a default",
+                ));
+            }
         }
     }
 
@@ -2465,7 +2587,12 @@ impl<'w> R<'w> {
                     self.walk(c);
                     types.push((c, Def::Unresolved));
                 }
-                Kind::Generics => self.generics(c),
+                Kind::Generics => {
+                    if n.kind() == Kind::ImplItem {
+                        self.no_defaults(c, "the parameters of an `impl` header take none");
+                    }
+                    self.generics(c)
+                }
                 Kind::ItemList => {
                     self.implementation_header = false;
                     if record_impl {
@@ -2530,6 +2657,19 @@ impl<'w> R<'w> {
                         }
                     }
                     for member in c.children().filter(|m| ItemKind::of(m.kind()).is_some()) {
+                        if let Some(g) = member.child(Kind::Generics) {
+                            if member.kind() == Kind::TypeItem {
+                                self.no_defaults(
+                                    g,
+                                    "the parameters of an associated type take none",
+                                );
+                            } else if implements {
+                                self.no_defaults(
+                                    g,
+                                    "a member of a trait implementation takes the defaults its trait declares",
+                                );
+                            }
+                        }
                         if n.kind() == Kind::ImplItem
                             && self.record_signatures
                             && !self.quiet
@@ -2817,24 +2957,28 @@ impl<'w> R<'w> {
                     }
                 }
             }
-            Kind::UsingStmt | Kind::UsingExpr | Kind::ForExpr => {
-                // Only the body sees this pattern. The head can be a block too.
-                let mut expressions = n
-                    .children()
-                    .filter(|c| !c.is_token() && !is_pattern(c.kind()));
+            Kind::UsingExpr | Kind::ForExpr => {
+                // Only the body sees this pattern, and a `using` block's
+                // key. The head can be a block too.
+                let mut expressions = n.children().filter(|c| {
+                    !c.is_token() && !is_pattern(c.kind()) && c.kind() != Kind::UsingKey
+                });
                 if let Some(head) = expressions.next() {
                     self.walk(head);
                 }
                 let scope = self.locals.len();
-                for pattern in n.children().filter(|c| is_pattern(c.kind())) {
+                let keys = n.children().filter(|c| c.kind() == Kind::UsingKey);
+                for pattern in keys
+                    .flat_map(|k| k.children())
+                    .chain(n.children())
+                    .filter(|c| is_pattern(c.kind()))
+                {
                     self.pattern(pattern, scope);
                 }
                 for body in expressions {
                     self.walk(body);
                 }
-                if n.kind() != Kind::UsingStmt {
-                    self.leave(scope);
-                }
+                self.leave(scope);
             }
             Kind::MatchArm => {
                 let scope = self.locals.len();

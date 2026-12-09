@@ -352,12 +352,17 @@ impl Revisions {
     }
 }
 
+/// A call: its node, the function, its type arguments and what meets
+/// each bound.
+type EncodedCall = (u32, FnId, Vec<Ty>, Option<Vec<crate::check::CallImpl>>);
+
 #[derive(Serialize, Deserialize)]
 struct CheckedBody {
     arena: Interner,
     exprs: Vec<(u32, Ty)>,
+    pats: Vec<(u32, Ty)>,
     locals: Vec<(u32, BodyLocal)>,
-    calls: Vec<(u32, FnId, Vec<Ty>)>,
+    calls: Vec<EncodedCall>,
     implementations: Vec<crate::ImplId>,
     call_input_indices: Vec<(u32, Vec<usize>)>,
     lends: Vec<(u32, u32, Mode)>,
@@ -386,6 +391,11 @@ pub(crate) fn encode_body(sigs: &Sigs, decl: Node<'_>, checked: &FnResult) -> Op
         .iter()
         .map(|(&index, &value)| Some((node(index)?, ty(value))))
         .collect::<Option<_>>()?;
+    let pats = body
+        .pats
+        .iter()
+        .map(|(&index, &value)| Some((node(index)?, ty(value))))
+        .collect::<Option<_>>()?;
     let locals = body
         .locals
         .iter()
@@ -403,10 +413,20 @@ pub(crate) fn encode_body(sigs: &Sigs, decl: Node<'_>, checked: &FnResult) -> Op
         .calls
         .iter()
         .map(|(&index, call)| {
+            let impls = match &call.impls {
+                Some(impls) => Some(
+                    impls
+                        .iter()
+                        .map(|c| c.map_types(&mut |t| Some(ty(t))))
+                        .collect::<Option<Vec<_>>>()?,
+                ),
+                None => None,
+            };
             Some((
                 node(index)?,
                 call.function,
                 call.arguments.iter().copied().map(&mut ty).collect(),
+                impls,
             ))
         })
         .collect::<Option<_>>()?;
@@ -435,6 +455,7 @@ pub(crate) fn encode_body(sigs: &Sigs, decl: Node<'_>, checked: &FnResult) -> Op
     postcard::to_allocvec(&CheckedBody {
         arena,
         exprs,
+        pats,
         locals,
         calls,
         implementations: body.implementations.clone(),
@@ -449,6 +470,7 @@ pub(crate) fn decode_body(sigs: &Sigs, decl: Node<'_>, wire: &[u8]) -> Option<Fn
     let CheckedBody {
         arena,
         exprs,
+        pats,
         locals,
         calls,
         call_input_indices,
@@ -483,6 +505,10 @@ pub(crate) fn decode_body(sigs: &Sigs, decl: Node<'_>, wire: &[u8]) -> Option<Fn
         .into_iter()
         .map(|(index, value)| Some((node(index)?, ty(value)?)))
         .collect::<Option<_>>()?;
+    let pats = pats
+        .into_iter()
+        .map(|(index, value)| Some((node(index)?, ty(value)?)))
+        .collect::<Option<_>>()?;
     let locals = locals
         .into_iter()
         .map(|(index, value)| {
@@ -497,14 +523,27 @@ pub(crate) fn decode_body(sigs: &Sigs, decl: Node<'_>, wire: &[u8]) -> Option<Fn
         .collect::<Option<_>>()?;
     let calls = calls
         .into_iter()
-        .map(|(index, function, arguments)| {
+        .map(|(index, function, arguments, impls)| {
             sigs.fns.get(function.0 as usize)?;
+            if !crate::check::call_impls_in_range(&impls, sigs.impls.len()) {
+                return None;
+            }
             let arguments = arguments.into_iter().map(&mut ty).collect::<Option<_>>()?;
+            let impls = match impls {
+                Some(impls) => Some(
+                    impls
+                        .iter()
+                        .map(|c| c.map_types(&mut ty))
+                        .collect::<Option<Vec<_>>>()?,
+                ),
+                None => None,
+            };
             Some((
                 node(index)?,
                 BodyCall {
                     function,
                     arguments,
+                    impls,
                 },
             ))
         })
@@ -537,6 +576,7 @@ pub(crate) fn decode_body(sigs: &Sigs, decl: Node<'_>, wire: &[u8]) -> Option<Fn
         body: Some(Body {
             local: into.into_local(),
             exprs,
+            pats,
             locals,
             calls,
             implementations,

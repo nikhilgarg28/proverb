@@ -90,6 +90,9 @@ pub struct TyParam {
     pub name: String,
     pub bounds: Vec<TraitRef>,
     pub default: Option<TyId>,
+    /// `T: ?Discard`: a value of the parameter may have no drop.
+    #[serde(default)]
+    pub maybe_linear: bool,
 }
 
 /// `Trait<T..>` as a bound or an implemented trait.
@@ -254,6 +257,33 @@ pub enum UseMode {
     Copy,
 }
 
+/// The closed set of logical operators (chapter 5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LogicOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Neg,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    /// `===`
+    StrictEq,
+    /// `!==`
+    StrictNe,
+    And,
+    Or,
+    Not,
+    Implies,
+    Iff,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Quantifier {
@@ -265,10 +295,17 @@ pub enum Quantifier {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ImplRef {
-    /// A declared implementation at these type arguments.
-    Impl { path: PathId, args: Vec<TyId> },
-    /// The bound of a type parameter in scope.
-    Bound { param: String, r#trait: PathId },
+    /// A declared implementation at these type arguments, with what
+    /// meets each of its own bounds, in declaration order.
+    Impl {
+        path: PathId,
+        args: Vec<TyId>,
+        impls: Vec<ImplRef>,
+    },
+    /// A bound in scope, or one it implies: the requirement as met, in the
+    /// caller's terms (`T: Ord` met by `T: Ord`, or by a bound whose
+    /// trait has `Ord` as a supertrait).
+    Bound(TraitRef, TyId),
     /// One the compiler provides: a tuple's classes, a tuple scope
     /// (RFC 0030), a closure type's trait (RFC 0024).
     Builtin { r#trait: PathId, ty: TyId },
@@ -414,8 +451,8 @@ pub enum ExprKind {
         next: Callee,
         body: Block,
     },
-    /// `with<K> (h, ..) as P { body }` (RFC 0030): one head or several.
-    With {
+    /// `using<K> (h, ..) as P { body }` (RFC 0030): one head or several.
+    Using {
         key: Option<Pat>,
         heads: Vec<Expr>,
         pat: Option<Pat>,
@@ -438,6 +475,12 @@ pub enum ExprKind {
     Abort,
 
     // Logical forms.
+    /// An operator of the logic, used where the role is `Term` or `Prop`;
+    /// never a trait call. Operand types are as typed.
+    LogicOp {
+        op: LogicOp,
+        args: Vec<Expr>,
+    },
     Quant {
         quantifier: Quantifier,
         binders: Vec<LocalId>,

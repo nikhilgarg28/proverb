@@ -13,8 +13,5 @@
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "linear value t is not consumed"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "Reserved bang built-in grammar awaits implementation; this is a paper semantic case."
   }
 }

@@ -1,0 +1,39 @@
+struct Counter {
+    n: u32,
+}
+
+impl Counter {
+    fn new() -> Counter {
+        Counter { n: 0 }
+    }
+
+    fn get(&self) -> u32 {
+        self.n
+    }
+
+    fn bump(&mut self, by: u32) {
+        self.n = self.n + by;
+    }
+
+    fn into_inner(self) -> u32 {
+        self.n
+    }
+}
+
+trait Size {
+    fn size(&self) -> u32;
+}
+
+impl Size for Counter {
+    fn size(&self) -> u32 {
+        self.get()
+    }
+}
+
+fn use_it(c: &mut Counter) -> u32 {
+    c.bump(2);
+    let mut d = Counter::new();
+    d.bump(c.get());
+    let s = d.size();
+    s + Counter::get(&d) + d.into_inner()
+}

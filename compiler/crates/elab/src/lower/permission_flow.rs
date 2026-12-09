@@ -31,7 +31,7 @@ pub(super) fn check_control_flow(block: Node<'_>, runtime: bool) -> R<()> {
             K::IfExpr | K::MatchExpr | K::Block | K::LoopExpr | K::WhileExpr if !runtime => {
                 Some(node.span())
             }
-            K::ForExpr | K::UsingExpr | K::UsingStmt => Some(node.span()),
+            K::ForExpr | K::UsingExpr => Some(node.span()),
             K::FnItem => None,
             _ => node
                 .children()

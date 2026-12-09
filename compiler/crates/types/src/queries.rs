@@ -9,7 +9,7 @@ use crate::ty::{IntTy, Kind, Std, Store, Ty};
 use proverb_core::{
     generics::{
         declarations,
-        environment::{Environment, Scope},
+        environment::{Environment, Evidence, Scope},
         matching, termination,
     },
     syntax as core,
@@ -1058,8 +1058,19 @@ pub(crate) fn inherited_bound(
 }
 
 pub(crate) enum CallEvidence {
-    Satisfied(Vec<ImplId>),
+    /// Every implementation the solution uses, and what meets each
+    /// requirement, in the order asked.
+    Satisfied(Vec<ImplId>, Vec<Picked>),
     Missing(RequirementFailure),
+}
+
+/// What meets one requirement of a call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Picked {
+    /// a bound of the caller, or one it implies
+    Bound,
+    /// this implementation, at arguments the caller finds by matching
+    Impl(ImplId),
 }
 
 /// Only validated metadata can answer a requirement query. Unsupported metadata
@@ -1106,7 +1117,7 @@ pub(crate) fn parameter_requirements(
     required: &[TraitApplication],
 ) -> Result<CallEvidence> {
     if actual.is_empty() && generics.is_empty() && required.is_empty() {
-        return Ok(CallEvidence::Satisfied(Vec::new()));
+        return Ok(CallEvidence::Satisfied(Vec::new(), Vec::new()));
     }
     // Scalars have intrinsic classes and bare parameters carry their own.
     // Neither needs nominal trait implementations to establish these facts.
@@ -1148,12 +1159,20 @@ pub(crate) fn parameter_requirements(
                 }
             }
         }
+        let mut picked = Vec::with_capacity(goals.len());
         for (i, goal) in goals.iter().enumerate() {
-            if env.evidence(&context, goal).is_err() {
-                return Ok(CallEvidence::Missing(RequirementFailure::Bound(i)));
+            match env.evidence(&context, goal) {
+                Err(_) => return Ok(CallEvidence::Missing(RequirementFailure::Bound(i))),
+                Ok(Evidence::Bound) => picked.push(Picked::Bound),
+                Ok(Evidence::Implementation(selected, _)) => {
+                    picked.push(Picked::Impl(source_implementation(&b, selected)))
+                }
             }
         }
-        Ok(CallEvidence::Satisfied(source_implementations(&b, &env)))
+        Ok(CallEvidence::Satisfied(
+            source_implementations(&b, &env),
+            picked,
+        ))
     };
     if intrinsic_classes_only || scope.bounds.is_empty() {
         return check(&[]);
@@ -1163,24 +1182,75 @@ pub(crate) fn parameter_requirements(
         // An unrelated assumed trait can have implementations outside the
         // source query fragment. An independent proof still holds in the
         // caller's stronger scope. Failure in a weaker scope proves nothing.
-        if let Ok(evidence @ CallEvidence::Satisfied(_)) = check(&[]) {
+        if let Ok(evidence @ CallEvidence::Satisfied(..)) = check(&[]) {
             return Ok(evidence);
         }
     }
     verdict
 }
 
+/// Whether `ty`, the default of a declaration's parameter `index`, meets
+/// that parameter's class and `goals`, its bounds with `ty` in its place;
+/// the other parameters are abstract under `assumed`
+/// (`gen.param.default.check`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn default_requirements(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &impl Store,
+    (file, generics, assumed): (FileId, &[Generic], &[TraitApplication]),
+    trait_scope: bool,
+    index: usize,
+    ty: Ty,
+    goals: &[TraitApplication],
+) -> Result<Option<RequirementFailure>> {
+    let p = &generics[index];
+    let mut b = Builder::new(reader, sigs, store);
+    b.generic_bounds(file, generics)?;
+    let context = Scope {
+        parameters: parameters(generics, trait_scope)?,
+        bounds: b.bounds(assumed, trait_scope)?,
+        ..Scope::default()
+    };
+    let t = b.encode(ty, trait_scope)?;
+    let goals = b.bounds(goals, trait_scope)?;
+    b.finish()?;
+    let mut env = Environment::new(&b.program);
+    if env.well_formed(&context, &t).is_err() {
+        return Ok(Some(RequirementFailure::TypeArgument(index)));
+    }
+    if p.copy || !p.maybe_linear {
+        let c = env.classes(&context, &t)?;
+        if p.copy && !c.copy {
+            return Ok(Some(RequirementFailure::Copy(index)));
+        }
+        if !p.maybe_linear && !c.discard {
+            return Ok(Some(RequirementFailure::Discard(index)));
+        }
+    }
+    for (i, goal) in goals.iter().enumerate() {
+        if env.evidence(&context, goal).is_err() {
+            return Ok(Some(RequirementFailure::Bound(i)));
+        }
+    }
+    Ok(None)
+}
+
+fn source_implementation<S>(builder: &Builder<'_, '_, S>, selected: &core::ImplDecl) -> ImplId {
+    let index = builder
+        .program
+        .generics
+        .impls
+        .iter()
+        .position(|candidate| std::ptr::eq(candidate, selected))
+        .expect("selected implementation belongs to this query");
+    builder.impl_sources[index]
+}
+
 fn source_implementations<S>(builder: &Builder<'_, '_, S>, env: &Environment<'_>) -> Vec<ImplId> {
     let mut implementations = Vec::new();
     for selected in env.selected_implementations() {
-        let index = builder
-            .program
-            .generics
-            .impls
-            .iter()
-            .position(|candidate| std::ptr::eq(candidate, selected))
-            .expect("selected implementation belongs to this query");
-        let source = builder.impl_sources[index];
+        let source = source_implementation(builder, selected);
         if !implementations.contains(&source) {
             implementations.push(source);
         }

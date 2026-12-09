@@ -243,6 +243,12 @@ fn run(add: bool, options: &mut Options, args: &Arguments) -> Result<Vec<String>
             "dependency edits need a package manifest",
         )
     })?;
+    if super::is_script(&invocation) {
+        return Err(bad(
+            &invocation,
+            "a single-file package's manifest is its frontmatter; edit its dependencies there",
+        ));
+    }
     let path = match options.packages.first() {
         Some(name) => Resolution::edit_member(&invocation, name, options)?,
         None => invocation,

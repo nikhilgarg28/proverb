@@ -48,6 +48,14 @@ pub struct Generic {
     /// `T: Copy`
     pub copy: bool,
     pub bound_nodes: Vec<u32>,
+    /// The default written after `=` (`gen.param.default`), a node of the
+    /// declaring file.
+    #[serde(default)]
+    pub default: Option<u32>,
+    /// A function's parameter that a `needs` or `gives` entry mentions: a
+    /// call's inference does not fix it (`gen.param.default.call`).
+    #[serde(default)]
+    pub in_contract: bool,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -81,6 +89,8 @@ pub struct AdtSig {
     pub foreign: bool,
     pub item: ItemId,
     pub kind: AdtKind,
+    /// declared `struct Name(T, ..);`, with fields `0`, `1`, ..
+    pub tuple: bool,
     pub name: String,
     pub file: FileId,
     pub generics: Vec<Generic>,
@@ -185,6 +195,9 @@ pub struct FnSig {
     pub self_ty: Option<Ty>,
     pub trait_owner: Option<ItemId>,
     pub bounds: Vec<TraitApplication>,
+    /// The references in the signature that took defaults.
+    #[serde(default)]
+    pub filled: Vec<Filled>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -327,6 +340,10 @@ pub struct Sigs {
     /// each type alias, by where it is declared
     #[serde(skip)]
     pub aliases: FastMap<ItemId, (FileId, u32)>,
+    /// The default of each type parameter that declares one, lowered in its
+    /// declaration's scope, by its file and the token that declares it.
+    #[serde(skip)]
+    pub defaults: FastMap<(FileId, u32), Ty>,
     /// the errors found in declarations, with their files
     #[serde(skip)]
     pub diags: Vec<(FileId, Diagnostic)>,
@@ -411,7 +428,7 @@ mod local_functions {
 /// The logical types of the standard library: a generic parameter bounded
 /// by one is a logical parameter, and a field of one holds no data.
 const LOGICAL_STD: &[&str] = &[
-    "Nat", "Int", "Prop", "Seq", "Set", "Lifetime", "AllocId", "Addr", "Asset", "Bool",
+    "Nat", "Int", "Prop", "Set", "Lifetime", "AllocId", "Addr", "Asset", "Bool",
 ];
 
 /// The name of a name of `std` declared with no source, what it is, and
@@ -515,6 +532,23 @@ pub(crate) struct Lower<'a, 'r, S: Store> {
     pub aliases: &'a FastMap<ItemId, (FileId, u32)>,
     /// aliases being expanded, against a cycle
     pub expanding: Vec<ItemId>,
+    /// Where a written reference took a default, for the notes of later
+    /// diagnostics (`gen.param.default.call`).
+    pub filled: Option<&'a mut Vec<Filled>>,
+}
+
+/// A written type reference whose missing trailing arguments took their
+/// defaults (`gen.param.default.type`).
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Filled {
+    pub file: FileId,
+    /// the reference as written
+    pub at: Span,
+    /// the type it stands for
+    pub full: Ty,
+    /// each argument taken from a default: its position, its parameter's
+    /// name, and the type
+    pub args: Vec<(usize, String, Ty)>,
 }
 
 impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
@@ -683,6 +717,109 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         }
     }
 
+    /// Fill the missing trailing arguments of a reference to `owner` with
+    /// its parameters' defaults, each lowered where it is declared and with
+    /// the earlier arguments in place of their parameters
+    /// (`gen.param.default.type`). For a trait, `receiver` is `Self`.
+    /// Returns the first parameter left without an argument, which is
+    /// unknown.
+    pub(crate) fn fill_defaults(
+        &mut self,
+        owner: ItemId,
+        params: &[Generic],
+        args: &mut Vec<Ty>,
+        receiver: Option<Ty>,
+    ) -> Option<usize> {
+        let file = self.reader.resolved.world.item(owner).file;
+        let mut scope = Vec::new();
+        if receiver.is_some() {
+            scope.push(self_generic());
+        }
+        scope.extend(params.iter().cloned());
+        let mut missing = None;
+        while args.len() < params.len() {
+            let i = args.len();
+            let p = &params[i];
+            let Some(node) = p.default else {
+                missing = missing.or(Some(i));
+                args.push(self.interner.mk(Kind::Unknown));
+                continue;
+            };
+            let default = self.reader.tree(file).node(node);
+            // the default's own errors are reported at its declaration
+            let mut scratch = Vec::new();
+            let self_param = receiver.map(|_| self.interner.mk(Kind::Param(0)));
+            let mut inner = Lower {
+                heads: self.heads,
+                reader: self.reader,
+                interner: &mut *self.interner,
+                file,
+                generics: &scope,
+                scoped_indices: None,
+                self_ty: self_param,
+                diags: &mut scratch,
+                aliases: self.aliases,
+                expanding: std::mem::take(&mut self.expanding),
+                trait_context: None,
+                short_queries: vec![],
+                filled: None,
+            };
+            let ty = match (p.kind, p.opaque_index) {
+                (_, Some(expected)) => inner.index_argument(default, expected),
+                (GenericKind::Type, _) => inner.ty(default),
+                _ => inner.unknown(),
+            };
+            self.expanding = inner.expanding;
+            let earlier: Vec<Ty> = receiver.into_iter().chain(args.iter().copied()).collect();
+            let ty = self.interner.subst(ty, &earlier);
+            args.push(ty);
+        }
+        missing
+    }
+
+    /// Record that the reference written at `at` took defaults from `from`
+    /// on, standing for `full`.
+    fn note_filled(&mut self, at: Span, params: &[Generic], args: &[Ty], from: usize, full: Ty) {
+        if from >= args.len() {
+            return;
+        }
+        let file = self.file;
+        if let Some(filled) = self.filled.as_deref_mut() {
+            filled.push(Filled {
+                file,
+                at,
+                full,
+                args: params[from..]
+                    .iter()
+                    .zip(&args[from..])
+                    .enumerate()
+                    .map(|(i, (p, &t))| (from + i, p.name.clone(), t))
+                    .collect(),
+            });
+        }
+    }
+
+    /// The error for a reference with too few or too many arguments.
+    fn wrong_count(&mut self, name: &str, params: &[Generic], given: usize, at: Span) {
+        let wanted = params.iter().filter(|p| p.default.is_none()).count();
+        let all = params.len();
+        let takes = if wanted == all {
+            format!("{all} generic argument{}", if all == 1 { "" } else { "s" })
+        } else {
+            format!("{wanted} to {all} generic arguments")
+        };
+        let d = Diagnostic::new(
+            codes::WRONG_COUNT,
+            format!(
+                "`{name}` takes {takes}, and {given} {} given",
+                if given == 1 { "is" } else { "are" }
+            ),
+            at,
+            format!("{given} here"),
+        );
+        self.diags.push((self.file, d));
+    }
+
     pub(crate) fn applied_data(&mut self, id: ItemId, written: Option<Node<'r>>, at: Span) -> Ty {
         let item = self.reader.resolved.world.item(id);
         let parameters = generics_of(self.reader, id);
@@ -705,25 +842,23 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         };
         let wanted = parameters.len();
         let mut args = args;
-        if args.len() != wanted && !args.is_empty() {
-            let d = Diagnostic::new(
-                codes::WRONG_COUNT,
-                format!(
-                    "`{}` takes {wanted} generic argument{}, and {} {} given",
-                    item.name,
-                    if wanted == 1 { "" } else { "s" },
-                    args.len(),
-                    if args.len() == 1 { "is" } else { "are" }
-                ),
-                written.map_or(at, |a| a.span()),
-                format!("{} here", args.len()),
-            );
-            self.diags.push((self.file, d));
+        let given = args.len();
+        let reference = written.map_or(at, |a| Span::new(at.start, a.span().end));
+        let list = written.map_or(at, |a| a.span());
+        if given > wanted {
+            self.wrong_count(&item.name, &parameters, given, list);
+            args.truncate(wanted);
+        } else if self
+            .fill_defaults(id, &parameters, &mut args, None)
+            .is_some()
+        {
+            self.wrong_count(&item.name, &parameters, given, list);
         }
         args.resize_with(wanted, || self.interner.mk(Kind::Unknown));
-        args.truncate(wanted);
         let l = self.interner.mk_list(&args);
-        self.mk(Kind::Adt(id, l))
+        let full = self.mk(Kind::Adt(id, l));
+        self.note_filled(reference, &parameters, &args, given, full);
+        full
     }
 
     pub(crate) fn index_argument(&mut self, arg: Node<'r>, expected: ItemId) -> Ty {
@@ -795,10 +930,10 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             if self.reader.resolved.world.item(interface).kind != ItemKind::Interface {
                 continue;
             }
-            let arguments = if let Some(written) = last_args(path)
+            let parameters = generics_of(self.reader, interface);
+            let mut arguments = if let Some(written) = last_args(path)
                 && self.generics.iter().any(|p| p.kind == GenericKind::Logical)
             {
-                let parameters = generics_of(self.reader, interface);
                 written
                     .children()
                     .filter(|argument| !argument.is_token())
@@ -808,6 +943,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             } else {
                 self.args(path)
             };
+            self.trait_defaults(interface, &parameters, &mut arguments, receiver);
             out.push(TraitApplication {
                 interface,
                 receiver,
@@ -815,6 +951,22 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             });
         }
         out
+    }
+
+    /// The defaults of a written trait reference's missing arguments
+    /// (`gen.param.default.type`). The count of a trait reference's
+    /// arguments is not checked by this stage yet; a missing argument
+    /// without a default stays unknown.
+    pub(crate) fn trait_defaults(
+        &mut self,
+        interface: ItemId,
+        parameters: &[Generic],
+        arguments: &mut Vec<Ty>,
+        receiver: Ty,
+    ) {
+        if arguments.len() < parameters.len() {
+            self.fill_defaults(interface, parameters, arguments, Some(receiver));
+        }
     }
 
     pub(crate) fn trait_argument(&mut self, node: Node<'r>, parameter: Option<&Generic>) -> Ty {
@@ -1258,8 +1410,12 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             );
             return self.error(d);
         }
-        let args = self.args(at);
+        let mut args = self.args(at);
         let decl = self.reader.tree(file).node(node);
+        let declared = read_generics(self.reader, file, decl, &[]);
+        if args.len() < declared.len() {
+            self.fill_defaults(id, &declared, &mut args, None);
+        }
         let Some(target) = decl.children().find(|c| {
             !c.is_token() && !matches!(c.kind(), K::Generics | K::Vis | K::Attr | K::Bounds)
         }) else {
@@ -1280,6 +1436,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             expanding: std::mem::take(&mut self.expanding),
             trait_context: None,
             short_queries: vec![],
+            filled: None,
         };
         let ty = inner.ty(target);
         self.expanding = inner.expanding;
@@ -1356,6 +1513,16 @@ fn opaque_index_type(reader: &Reader<'_>, mut def: Def) -> Option<ItemId> {
 }
 
 /// The generic parameters of a declaration, after those of `outer`.
+/// The default a generic parameter declares after `=`.
+pub(crate) fn generic_default(p: Node<'_>) -> Option<Node<'_>> {
+    if !matches!(p.kind(), K::GenericParam | K::ConstParam) {
+        return None;
+    }
+    p.children()
+        .skip_while(|c| c.kind() != K::Eq)
+        .find(|c| !c.is_token())
+}
+
 pub(crate) fn read_generics(
     reader: &Reader<'_>,
     file: FileId,
@@ -1389,6 +1556,8 @@ pub(crate) fn read_generics(
                 .filter(|b| b.kind() == K::Bound)
                 .map(|b| b.index())
                 .collect(),
+            default: generic_default(p).map(|d| d.index()),
+            in_contract: false,
         };
         if p.kind() == K::GenericParam
             && let Some(bounds) = p.child(K::Bounds)
@@ -1433,6 +1602,21 @@ pub(crate) fn read_generics(
         out.push(generic);
     }
     out
+}
+
+/// The `Self` of a trait, its parameter 0 inside it.
+pub(crate) fn self_generic() -> Generic {
+    Generic {
+        decl: u32::MAX,
+        name: "Self".into(),
+        kind: GenericKind::Type,
+        opaque_index: None,
+        maybe_linear: true,
+        copy: false,
+        bound_nodes: Vec::new(),
+        default: None,
+        in_contract: false,
+    }
 }
 
 fn generics_of(reader: &Reader<'_>, id: ItemId) -> Vec<Generic> {
@@ -1564,7 +1748,8 @@ pub(crate) fn collect_with_cache(
         items_of[item.file.0 as usize].push(ItemId(n as u32));
     }
     // runs of files, a few for each thread, so that each run is worth an
-    // interner of its own
+    // interner of its own. How the files are cut into runs does not change
+    // the merged signatures: `merge` imports them file by file.
     let threads = match threads {
         0 => std::thread::available_parallelism().map_or(1, |t| t.get()),
         t => t,
@@ -1614,6 +1799,7 @@ pub(crate) fn collect_with_cache(
             sigs
         }),
         aliases,
+        |id| world.item(id).file,
     );
     sigs.short_heads = heads;
     let reader = Reader { resolved };
@@ -1641,6 +1827,7 @@ pub(crate) fn collect_with_cache(
             expanding: Vec::new(),
             trait_context: None,
             short_queries: vec![],
+            filled: None,
         };
         let target = lower.ty(target);
         sigs.foreign_aliases.insert(id, target);
@@ -1757,6 +1944,7 @@ fn collect_file(
             expanding: Vec::new(),
             trait_context: None,
             short_queries: vec![],
+            filled: None,
         };
         let mut fields = Vec::new();
         let mut variants = Vec::new();
@@ -1776,6 +1964,27 @@ fn collect_file(
                             ty: lower.ty(tnode),
                             vis: reader.resolved.world.visibility_of(file, f).min(item.vis),
                             span: name.span(),
+                            logical,
+                            proof: tnode.kind() == K::ProofType,
+                        });
+                    }
+                }
+                // `struct Name(T, ..);`: fields `0`, `1`, .. (`types.struct.tuple`)
+                K::TupleFieldList => {
+                    for (i, f) in c
+                        .children()
+                        .filter(|f| f.kind() == K::TupleField)
+                        .enumerate()
+                    {
+                        let Some(tnode) = f.children().find(|x| is_type_node(x.kind())) else {
+                            continue;
+                        };
+                        let logical = logical_type_node(lower.reader, file, tnode);
+                        fields.push(FieldSig {
+                            name: i.to_string(),
+                            ty: lower.ty(tnode),
+                            vis: reader.resolved.world.visibility_of(file, f).min(item.vis),
+                            span: f.span(),
                             logical,
                             proof: tnode.kind() == K::ProofType,
                         });
@@ -1811,6 +2020,7 @@ fn collect_file(
                 foreign: decl.child(K::Extern).is_some(),
                 item: id,
                 kind,
+                tuple: decl.child(K::TupleFieldList).is_some(),
                 name: item.name.clone(),
                 file,
                 generics,
@@ -1859,6 +2069,8 @@ fn collect_file(
             maybe_linear: true,
             copy: false,
             bound_nodes: vec![],
+            default: None,
+            in_contract: false,
         }];
         outer.extend(generics.clone());
         let self_ty = sigs.interner.mk(Kind::Param(0));
@@ -1914,6 +2126,7 @@ fn collect_file(
             expanding: vec![],
             trait_context: None,
             short_queries: vec![],
+            filled: None,
         };
         let app = TraitApplication {
             interface: id,
@@ -1967,6 +2180,7 @@ fn collect_file(
             expanding: Vec::new(),
             trait_context: None,
             short_queries: vec![],
+            filled: None,
         };
         let ty = lower.ty(tnode);
         sigs.values.insert(id, ty);
@@ -2016,7 +2230,19 @@ fn collect_file(
 /// The signatures of the files, in their order, as one: each file's types
 /// moved into one interner, and its functions and `impl` blocks numbered
 /// after those of the files before it.
-fn merge(parts: impl IntoIterator<Item = Sigs>, aliases: FastMap<ItemId, (FileId, u32)>) -> Sigs {
+/// Merge the signatures collected in runs of files, given in file order.
+///
+/// Each run's types are imported into the merged interner one file at a
+/// time, in file order, and within a file in one fixed order (structs and
+/// enums, functions, implementations, traits, then constants and statics),
+/// and every map is filled in that order. The merged signatures, the number
+/// of every type included, are therefore the same however the files were
+/// cut into runs, and so however many threads collected them.
+fn merge(
+    parts: impl IntoIterator<Item = Sigs>,
+    aliases: FastMap<ItemId, (FileId, u32)>,
+    file_of: impl Fn(ItemId) -> FileId,
+) -> Sigs {
     let mut out = Sigs::default();
     for part in parts {
         let fn_base = out.fns.len() as u32;
@@ -2026,102 +2252,161 @@ fn merge(parts: impl IntoIterator<Item = Sigs>, aliases: FastMap<ItemId, (FileId
         let into = &mut out.interner;
         let mut mv = |t: Ty| into.import(from, t, &mut memo);
         let mut adts: Vec<(ItemId, AdtSig)> = part.adts.into_iter().collect();
-        adts.sort_by_key(|(id, _)| id.0);
-        for (id, mut adt) in adts {
-            for b in &mut adt.bounds {
-                b.receiver = mv(b.receiver);
-                for t in &mut b.arguments {
-                    *t = mv(*t);
+        adts.sort_by_key(|(id, adt)| (adt.file.0, id.0));
+        let mut traits: Vec<(ItemId, TraitSig)> = part.traits.into_iter().collect();
+        traits.sort_by_key(|(id, t)| (t.file.0, id.0));
+        let mut values: Vec<(ItemId, Ty)> = part.values.into_iter().collect();
+        values.sort_by_key(|(id, _)| (file_of(*id).0, id.0));
+        let mut fns = part.fns;
+        let mut impls = part.impls;
+        let mut files: Vec<FileId> = adts
+            .iter()
+            .map(|(_, a)| a.file)
+            .chain(fns.iter().map(|f| f.file))
+            .chain(impls.iter().map(|i| i.file))
+            .chain(traits.iter().map(|(_, t)| t.file))
+            .chain(values.iter().map(|(id, _)| file_of(*id)))
+            .collect();
+        files.sort_by_key(|f| f.0);
+        files.dedup();
+        // Runs collect their files in order, so each list is in file order
+        // and is walked once.
+        let (mut a, mut n, mut i, mut t, mut v) = (0, 0, 0, 0, 0);
+        for file in files {
+            while let Some((_, adt)) = adts.get_mut(a).filter(|(_, adt)| adt.file == file) {
+                for b in &mut adt.bounds {
+                    b.receiver = mv(b.receiver);
+                    for t in &mut b.arguments {
+                        *t = mv(*t);
+                    }
                 }
-            }
-            for f in &mut adt.fields {
-                f.ty = mv(f.ty);
-            }
-            for v in &mut adt.variants {
-                for t in &mut v.payload {
-                    *t = mv(*t);
+                for f in &mut adt.fields {
+                    f.ty = mv(f.ty);
                 }
+                for v in &mut adt.variants {
+                    for t in &mut v.payload {
+                        *t = mv(*t);
+                    }
+                }
+                a += 1;
             }
+            while let Some(f) = fns.get_mut(n).filter(|f| f.file == file) {
+                for p in &mut f.params {
+                    p.ty = mv(p.ty);
+                }
+                for entry in f.record_needs.iter_mut().chain(&mut f.record_gives) {
+                    entry.ty = mv(entry.ty);
+                }
+                f.ret = mv(f.ret);
+                for filled in &mut f.filled {
+                    filled.full = mv(filled.full);
+                    for (_, _, t) in &mut filled.args {
+                        *t = mv(*t);
+                    }
+                }
+                f.self_ty = f.self_ty.map(&mut mv);
+                f.written_receiver = f.written_receiver.map(&mut mv);
+                for b in &mut f.bounds {
+                    b.receiver = mv(b.receiver);
+                    for t in &mut b.arguments {
+                        *t = mv(*t);
+                    }
+                }
+                f.owner = f.owner.map(|o| ImplId(o.0 + impl_base));
+                n += 1;
+            }
+            while let Some(imp) = impls.get_mut(i).filter(|imp| imp.file == file) {
+                imp.self_ty = mv(imp.self_ty);
+                if let Some(args) = &mut imp.interface_args {
+                    for arg in args {
+                        *arg = mv(*arg);
+                    }
+                }
+                for b in &mut imp.bounds {
+                    b.receiver = mv(b.receiver);
+                    for t in &mut b.arguments {
+                        *t = mv(*t);
+                    }
+                }
+                for a in &mut imp.associated {
+                    a.value = a.value.map(&mut mv);
+                    for b in &mut a.bounds {
+                        b.receiver = mv(b.receiver);
+                        for argument in &mut b.arguments {
+                            *argument = mv(*argument);
+                        }
+                    }
+                }
+                for m in &mut imp.methods {
+                    m.0 += fn_base;
+                }
+                i += 1;
+            }
+            while let Some((_, tr)) = traits.get_mut(t).filter(|(_, tr)| tr.file == file) {
+                for b in &mut tr.bounds {
+                    b.receiver = mv(b.receiver);
+                    for t in &mut b.arguments {
+                        *t = mv(*t);
+                    }
+                }
+                for a in &mut tr.associated {
+                    a.value = a.value.map(&mut mv);
+                    for b in &mut a.bounds {
+                        b.receiver = mv(b.receiver);
+                        for argument in &mut b.arguments {
+                            *argument = mv(*argument);
+                        }
+                    }
+                }
+                for m in &mut tr.methods {
+                    m.0 += fn_base;
+                }
+                t += 1;
+            }
+            while let Some((_, ty)) = values.get_mut(v).filter(|(id, _)| file_of(*id) == file) {
+                *ty = mv(*ty);
+                v += 1;
+            }
+        }
+        assert!(
+            (a, n, i, t, v)
+                == (
+                    adts.len(),
+                    fns.len(),
+                    impls.len(),
+                    traits.len(),
+                    values.len()
+                ),
+            "a run's signatures are in file order"
+        );
+        // One insertion at a time, never `extend`: a map's layout, and so
+        // the order it is walked in, depends on how much it reserved.
+        for (id, adt) in adts {
             out.adts.insert(id, adt);
         }
-        for mut f in part.fns {
-            for p in &mut f.params {
-                p.ty = mv(p.ty);
-            }
-            for entry in f.record_needs.iter_mut().chain(&mut f.record_gives) {
-                entry.ty = mv(entry.ty);
-            }
-            f.ret = mv(f.ret);
-            f.self_ty = f.self_ty.map(&mut mv);
-            f.written_receiver = f.written_receiver.map(&mut mv);
-            for b in &mut f.bounds {
-                b.receiver = mv(b.receiver);
-                for t in &mut b.arguments {
-                    *t = mv(*t);
-                }
-            }
-            f.owner = f.owner.map(|o| ImplId(o.0 + impl_base));
-            out.fns.push(f);
+        out.fns.extend(fns);
+        out.impls.extend(impls);
+        for (id, tr) in traits {
+            out.traits.insert(id, tr);
         }
-        for mut imp in part.impls {
-            imp.self_ty = mv(imp.self_ty);
-            if let Some(args) = &mut imp.interface_args {
-                for arg in args {
-                    *arg = mv(*arg);
-                }
-            }
-            for b in &mut imp.bounds {
-                b.receiver = mv(b.receiver);
-                for t in &mut b.arguments {
-                    *t = mv(*t);
-                }
-            }
-            for a in &mut imp.associated {
-                a.value = a.value.map(&mut mv);
-                for b in &mut a.bounds {
-                    b.receiver = mv(b.receiver);
-                    for argument in &mut b.arguments {
-                        *argument = mv(*argument);
-                    }
-                }
-            }
-            for m in &mut imp.methods {
-                m.0 += fn_base;
-            }
-            out.impls.push(imp);
+        for (id, ty) in values {
+            out.values.insert(id, ty);
         }
-        for (id, mut t) in part.traits {
-            for b in &mut t.bounds {
-                b.receiver = mv(b.receiver);
-                for t in &mut b.arguments {
-                    *t = mv(*t);
-                }
-            }
-            for a in &mut t.associated {
-                a.value = a.value.map(&mut mv);
-                for b in &mut a.bounds {
-                    b.receiver = mv(b.receiver);
-                    for argument in &mut b.arguments {
-                        *argument = mv(*argument);
-                    }
-                }
-            }
-            for m in &mut t.methods {
-                m.0 += fn_base;
-            }
-            out.traits.insert(id, t);
-        }
-        for (local, f) in part.local_fns {
+        let mut local_fns: Vec<_> = part.local_fns.into_iter().collect();
+        local_fns.sort_by_key(|((file, node), _)| (file.0, *node));
+        for (local, f) in local_fns {
             out.local_fns.insert(local, FnId(f.0 + fn_base));
         }
-        for (item, f) in part.fn_of_item {
+        let mut fn_of_item: Vec<_> = part.fn_of_item.into_iter().collect();
+        fn_of_item.sort_by_key(|(item, f)| (f.0, item.0));
+        for (item, f) in fn_of_item {
             out.fn_of_item.insert(item, FnId(f.0 + fn_base));
         }
-        for (item, t) in part.values {
-            let t = mv(t);
-            out.values.insert(item, t);
+        let mut interface_fns: Vec<_> = part.interface_fns.into_iter().collect();
+        interface_fns.sort_by_key(|(id, _)| (file_of(*id).0, id.0));
+        for (id, names) in interface_fns {
+            out.interface_fns.insert(id, names);
         }
-        out.interface_fns.extend(part.interface_fns);
         out.diags.extend(part.diags);
     }
     for (i, imp) in out.impls.iter().enumerate() {
@@ -2216,6 +2501,7 @@ fn implementation(
         expanding: Vec::new(),
         trait_context: None,
         short_queries: vec![],
+        filled: None,
     };
     let self_ty = match ty_node {
         Some(t) => lower.ty(t),
@@ -2233,7 +2519,9 @@ fn implementation(
                     .map(|p| p.kind)
                     .collect()
             });
-            let args = lower.args(path);
+            let mut args = lower.args(path);
+            let declared = generics_of(reader, *id);
+            lower.trait_defaults(*id, &declared, &mut args, self_ty);
             if args.len() != parameters.len() || parameters.contains(&GenericKind::Const) {
                 None
             } else {
@@ -2333,7 +2621,22 @@ fn function(
     trait_context: Option<TraitApplication>,
 ) -> FnId {
     let text = reader.text(file);
-    let generics = read_generics(reader, file, n, outer);
+    let mut generics = read_generics(reader, file, n, outer);
+    // the parameters a `needs` or `gives` entry mentions
+    let tree = reader.tree(file);
+    for clause in n
+        .children()
+        .filter(|c| matches!(c.kind(), K::Needs | K::Gives))
+    {
+        for token in (clause.index()..clause.end_index()).map(|i| tree.node(i)) {
+            if let Some(Def::Local(local)) = reader.def(file, token.index())
+                && local.kind == LocalKind::Generic
+                && let Some(g) = generics.iter_mut().find(|g| g.decl == local.decl)
+            {
+                g.in_contract = true;
+            }
+        }
+    }
     let mut logical_results = Vec::new();
     if reader
         .resolved
@@ -2357,6 +2660,8 @@ fn function(
                     maybe_linear: false,
                     copy: true,
                     bound_nodes: Vec::new(),
+                    default: None,
+                    in_contract: false,
                 });
             }
         }
@@ -2388,6 +2693,7 @@ fn function(
                 matches!(reader.def(file, token.index()), Some(Def::Item(id))
                 if reader.resolved.world.item(id).kind == ItemKind::Perm)
             });
+    let mut filled = Vec::new();
     let mut lower = Lower {
         heads: &sigs.short_heads,
         reader,
@@ -2401,6 +2707,7 @@ fn function(
         expanding: Vec::new(),
         trait_context,
         short_queries: vec![],
+        filled: Some(&mut filled),
     };
     let mut receiver = None;
     let mut written_receiver = None;
@@ -2598,6 +2905,7 @@ fn function(
         self_ty,
         trait_owner: None,
         bounds,
+        filled,
     });
     id
 }

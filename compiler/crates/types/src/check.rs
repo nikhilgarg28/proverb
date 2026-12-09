@@ -8,7 +8,7 @@
 
 use crate::codes;
 use crate::items::{
-    AdtKind, AdtSig, FnId, FnSig, Generic, GenericKind, ImplId, Lower, Mode, Reader, Sigs,
+    AdtKind, AdtSig, Filled, FnId, FnSig, Generic, GenericKind, ImplId, Lower, Mode, Reader, Sigs,
     TraitApplication, index_binding, is_type_node, last_args, last_segment, segments, std_name,
 };
 use crate::ty::{FastMap, IntTy, Interner, Kind, List, Std, Store, Ty, Types};
@@ -186,6 +186,8 @@ pub struct FnResult {
 pub struct Body {
     pub local: Interner,
     pub exprs: FastMap<u32, Ty>,
+    /// What each pattern takes apart.
+    pub pats: FastMap<u32, Ty>,
     pub locals: FastMap<u32, BodyLocal>,
     /// Resolved declaration and inferred arguments retained for elaboration.
     pub calls: FastMap<u32, BodyCall>,
@@ -196,6 +198,41 @@ pub struct Body {
     pub lends: FastMap<u32, Lending>,
 }
 
+impl CallImpl {
+    /// The same, with every type mapped; `None` if one does not map.
+    pub(crate) fn map_types(&self, f: &mut impl FnMut(Ty) -> Option<Ty>) -> Option<CallImpl> {
+        Some(match self {
+            CallImpl::Bound(a) => CallImpl::Bound(TraitApplication {
+                interface: a.interface,
+                receiver: f(a.receiver)?,
+                arguments: a.arguments.iter().map(|t| f(*t)).collect::<Option<_>>()?,
+            }),
+            CallImpl::Impl { id, args, nested } => CallImpl::Impl {
+                id: *id,
+                args: args.iter().map(|t| f(*t)).collect::<Option<_>>()?,
+                nested: nested
+                    .iter()
+                    .map(|c| c.map_types(f))
+                    .collect::<Option<_>>()?,
+            },
+        })
+    }
+
+    fn impls_in_range(&self, count: usize) -> bool {
+        match self {
+            CallImpl::Bound(_) => true,
+            CallImpl::Impl { id, nested, .. } => {
+                (id.0 as usize) < count && nested.iter().all(|c| c.impls_in_range(count))
+            }
+        }
+    }
+}
+
+/// Whether every implementation named is one of `count`.
+pub(crate) fn call_impls_in_range(impls: &Option<Vec<CallImpl>>, count: usize) -> bool {
+    impls.iter().flatten().all(|c| c.impls_in_range(count))
+}
+
 fn retain_implementations(into: &mut Vec<ImplId>, selected: impl IntoIterator<Item = ImplId>) {
     for id in selected {
         if !into.contains(&id) {
@@ -204,15 +241,34 @@ fn retain_implementations(into: &mut Vec<ImplId>, selected: impl IntoIterator<It
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct Lending {
     pub place: u32,
     pub mode: Mode,
 }
 
+#[derive(Debug)]
 pub struct BodyCall {
     pub function: FnId,
     pub arguments: Vec<Ty>,
+    /// What meets each bound of the callee, in the order of its
+    /// `bounds`; `None` when this stage could not find it.
+    pub impls: Option<Vec<CallImpl>>,
+}
+
+/// What meets one requirement of a call.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub enum CallImpl {
+    /// A bound of the caller, or one it implies: the requirement, in the
+    /// caller's terms.
+    Bound(TraitApplication),
+    /// An implementation at these arguments, with what meets each of its
+    /// own bounds.
+    Impl {
+        id: ImplId,
+        args: Vec<Ty>,
+        nested: Vec<CallImpl>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
@@ -234,8 +290,27 @@ pub(crate) struct Cx<'r> {
     pub locals: bool,
 }
 
+/// An explicit parameter of a call, with the default it takes if the
+/// body's inference leaves it unfixed.
+struct CallDefault {
+    var: Ty,
+    default: Option<Ty>,
+    param: String,
+    function: String,
+    at: Span,
+}
+
 struct Fcx<'c, 'r> {
     cx: &'c Cx<'r>,
+    /// the written references of the signature and the body that took
+    /// defaults
+    filled: Vec<Filled>,
+    /// the explicit parameters of calls that take their defaults if the
+    /// body's inference leaves them unfixed (`gen.param.default.call`)
+    call_defaults: Vec<CallDefault>,
+    /// what an expression's type took from a default, said by a
+    /// diagnostic about it
+    default_notes: FastMap<u32, String>,
     file: FileId,
     text: &'r str,
     f: &'r FnSig,
@@ -258,6 +333,7 @@ struct Fcx<'c, 'r> {
     common: Common,
     /// the type of each expression checked, when they are kept
     exprs: Vec<(u32, Ty)>,
+    pats: Vec<(u32, Ty)>,
     calls: Vec<(u32, FnId, Vec<Ty>)>,
     call_input_indices: FastMap<u32, Vec<usize>>,
     lends: FastMap<u32, Lending>,
@@ -282,6 +358,7 @@ fn is_expr(k: K) -> bool {
             k,
             K::Error
                 | K::Args
+                | K::UsingKey
                 | K::MatchArm
                 | K::FieldInit
                 | K::PathSeg
@@ -390,6 +467,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         negations: Vec::new(),
         result: false,
         exprs: Vec::new(),
+        pats: Vec::new(),
         calls: Vec::new(),
         call_input_indices: FastMap::default(),
         lends: FastMap::default(),
@@ -397,6 +475,9 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         named_scope_keys: FastMap::default(),
         lexical_block: None,
         normalizations: FastMap::default(),
+        filled: f.filled.clone(),
+        call_defaults: Vec::new(),
+        default_notes: FastMap::default(),
         common: Common {
             unit: Ty::default(),
             bool: Ty::default(),
@@ -729,6 +810,76 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    /// A field whose type is an argument a written type took from a
+    /// default.
+    fn note_default_field(&mut self, n: Node<'r>, base: Ty, position: usize, ty: Ty) {
+        let base = self.zonk(base);
+        let Some((written, name)) = self.filled.iter().find_map(|f| {
+            (f.full == base)
+                .then(|| f.args.iter().find(|(i, _, _)| *i == position))
+                .flatten()
+                .map(|(_, name, _)| (self.written(f), name.clone()))
+        }) else {
+            return;
+        };
+        let note = format!(
+            "`{}` is `{name}` of `{written}`, from the default",
+            self.show_zonked(ty)
+        );
+        self.default_notes.insert(n.index(), note);
+    }
+
+    fn written(&self, f: &Filled) -> String {
+        let text = self.cx.reader.text(f.file);
+        text[f.at.start as usize..f.at.end as usize].to_string()
+    }
+
+    /// The notes of a diagnostic about an expression and the types it
+    /// shows, for each argument taken from a default
+    /// (`gen.param.default.call`).
+    fn default_notes(&mut self, mut d: Diagnostic, n: Node<'r>, shown: &[Ty]) -> Diagnostic {
+        if let Some(note) = self.default_notes.get(&n.index()) {
+            d = d.note(note.clone());
+        }
+        let shown: Vec<Ty> = shown.iter().map(|&t| self.zonk(t)).collect();
+        let mut seen = Vec::new();
+        for k in 0..self.filled.len() {
+            let full = self.filled[k].full;
+            if seen.contains(&full) || !shown.iter().any(|&t| self.contains_ty(t, full)) {
+                continue;
+            }
+            seen.push(full);
+            let f = self.filled[k].clone();
+            let taken: Vec<String> = f
+                .args
+                .iter()
+                .map(|(_, name, t)| {
+                    format!("`{}` from the default of `{name}`", self.show_zonked(*t))
+                })
+                .collect();
+            d = d.note(format!(
+                "`{}` is `{}`, with {}",
+                self.written(&f),
+                self.show_zonked(full),
+                taken.join(" and ")
+            ));
+        }
+        d
+    }
+
+    fn contains_ty(&self, t: Ty, part: Ty) -> bool {
+        if t == part {
+            return true;
+        }
+        match self.tys.kind(t) {
+            Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => {
+                self.tys.list(l).iter().any(|&t| self.contains_ty(t, part))
+            }
+            Kind::Array(e, _) | Kind::Slice(e) => self.contains_ty(e, part),
+            _ => false,
+        }
+    }
+
     fn mismatch(&mut self, n: Node<'r>, exp: &Exp<'r>, found: Ty) {
         let (want, got) = (self.show(exp.ty), self.show(found));
         let (kw, kg) = (self.kind(exp.ty), self.kind(found));
@@ -775,6 +926,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 "provided type declared here".into(),
             );
         }
+        d = self.default_notes(d, n, &[exp.ty, found]);
         if let (Kind::Int(to), Kind::Int(from)) = (kw, kg) {
             d = self.int_help(d, n, from, to);
         }
@@ -971,7 +1123,71 @@ impl<'c, 'r> Fcx<'c, 'r> {
         false
     }
 
+    /// The explicit parameters of calls that the body's inference left
+    /// unfixed take their defaults (`gen.param.default.call`); those it
+    /// unified take one default, which must be the same for each.
+    fn take_call_defaults(&mut self) {
+        let pending = std::mem::take(&mut self.call_defaults);
+        let mut groups: Vec<(Ty, Vec<usize>)> = Vec::new();
+        for (k, c) in pending.iter().enumerate() {
+            let t = self.shallow(c.var);
+            if !matches!(self.kind(t), Kind::Var(v) if self.vars[v as usize].kind == VarKind::Any) {
+                continue;
+            }
+            match groups.iter_mut().find(|(root, _)| *root == t) {
+                Some((_, members)) => members.push(k),
+                None => groups.push((t, vec![k])),
+            }
+        }
+        for (root, members) in groups {
+            let mut taken: Option<(usize, Ty)> = None;
+            let mut clash = None;
+            for &k in &members {
+                let Some(default) = pending[k].default else {
+                    continue;
+                };
+                let default = self.zonk(default);
+                match taken {
+                    None => taken = Some((k, default)),
+                    Some((_, first)) if first != default => {
+                        clash = Some((k, default));
+                        break;
+                    }
+                    Some(_) => {}
+                }
+            }
+            let Some((first, default)) = taken else {
+                continue;
+            };
+            if let Some((other, second)) = clash {
+                let (a, b) = (&pending[first], &pending[other]);
+                let d = Diagnostic::new(
+                    codes::MISMATCH,
+                    format!(
+                        "`{}` of `{}` and `{}` of `{}` are one type, and their defaults differ: `{}` and `{}`",
+                        a.param,
+                        a.function,
+                        b.param,
+                        b.function,
+                        self.show_zonked(default),
+                        self.show_zonked(second),
+                    ),
+                    b.at,
+                    format!("this call would take `{}`", self.show_zonked(second)),
+                )
+                .also(a.at, format!("this call would take `{}`", self.show_zonked(default)))
+                .help("write the type as a generic argument of one of the calls");
+                self.report(d);
+                let error = self.error_ty();
+                self.unify(root, error);
+                continue;
+            }
+            self.unify(root, default);
+        }
+    }
+
     fn finish(mut self) -> FnResult {
+        self.take_call_defaults();
         // a number whose type nothing fixed is an `i32` or an `f64`
         // (`types.primitive`)
         let mut defaulted = vec![false; self.vars.len()];
@@ -1080,12 +1296,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         }
         let mut calls = std::mem::take(&mut self.calls);
+        let mut call_impls: Vec<Option<Vec<CallImpl>>> = Vec::with_capacity(calls.len());
         for (node, fid, arguments) in &mut calls {
             for t in arguments.iter_mut() {
                 *t = self.final_type(*t);
             }
             let callee = &self.cx.sigs.fns[fid.0 as usize];
             let span = self.cx.reader.tree(self.file).node(*node).span();
+            if callee.bounds.is_empty() {
+                call_impls.push(Some(Vec::new()));
+            } else {
+                call_impls.push(None);
+            }
             if callee.generics.is_empty()
                 || self.diags.iter().any(|(file, d)| {
                     *file == self.file
@@ -1120,14 +1342,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Ok(crate::queries::CallEvidence::Missing(missing)) => {
                     self.missing_requirement(span, callee, arguments, &required, missing)
                 }
-                Ok(crate::queries::CallEvidence::Satisfied(selected)) if self.cx.locals => {
+                Ok(crate::queries::CallEvidence::Satisfied(selected, picked)) if self.cx.locals => {
                     retain_implementations(&mut implementations, selected);
+                    *call_impls.last_mut().unwrap() = self.call_impls(&required, &picked, 0);
                 }
                 _ => {}
             }
         }
         // Operator applications were checked above, using the component
         // comparison rules. Retain them in the same table as explicit calls.
+        for (_, member, arguments) in &comparison_calls {
+            let impls = self.member_impls(*member, arguments);
+            call_impls.push(impls);
+        }
         calls.extend(comparison_calls);
         let mut locals: Vec<(Span, String, String)> = Vec::new();
         let all: Vec<(Span, String, Ty, Mode)> = self
@@ -1151,6 +1378,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .into_iter()
                 .map(|(n, t)| (n, self.final_type(t)))
                 .collect();
+            let pats: Vec<(u32, Ty)> = std::mem::take(&mut self.pats);
+            let pats = pats
+                .into_iter()
+                .map(|(n, t)| (n, self.final_type(t)))
+                .collect();
             let all: Vec<(u32, Local)> = self.locals.iter().map(|(d, l)| (*d, l.clone())).collect();
             let locals = all
                 .into_iter()
@@ -1168,30 +1400,145 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .collect();
             let calls = calls
                 .into_iter()
-                .map(|(node, function, arguments)| {
+                .zip(call_impls)
+                .map(|((node, function, arguments), impls)| {
                     (
                         node,
                         BodyCall {
                             function,
                             arguments,
+                            impls,
                         },
                     )
                 })
                 .collect();
-            (exprs, locals, calls)
+            (exprs, pats, locals, calls)
         });
         FnResult {
             diags: self.diags,
             locals,
-            body: body.map(|(exprs, locals, calls)| Body {
+            body: body.map(|(exprs, pats, locals, calls)| Body {
                 local: self.tys.into_local(),
                 exprs,
+                pats,
                 locals,
                 calls,
                 implementations,
                 call_input_indices: self.call_input_indices,
                 lends: self.lends,
             }),
+        }
+    }
+
+    /// What meets each requirement, given what the solver picked: a
+    /// bound as it is, an implementation at the arguments that match it,
+    /// with what meets its own bounds in turn. `None` when an
+    /// implementation's arguments are not found by matching.
+    fn call_impls(
+        &mut self,
+        required: &[TraitApplication],
+        picked: &[crate::queries::Picked],
+        depth: usize,
+    ) -> Option<Vec<CallImpl>> {
+        // The solver has already shown every chain finite; this only
+        // guards the walk that retraces it.
+        if depth > 64 || required.len() != picked.len() {
+            return None;
+        }
+        let sigs = self.cx.sigs;
+        let mut out = Vec::with_capacity(required.len());
+        for (goal, pick) in required.iter().zip(picked) {
+            let id = match pick {
+                crate::queries::Picked::Bound => {
+                    out.push(CallImpl::Bound(TraitApplication {
+                        interface: goal.interface,
+                        receiver: self.final_type(goal.receiver),
+                        arguments: goal.arguments.iter().map(|t| self.final_type(*t)).collect(),
+                    }));
+                    continue;
+                }
+                crate::queries::Picked::Impl(id) => *id,
+            };
+            let imp = &sigs.impls[id.0 as usize];
+            let fresh = self.fresh_args(imp.generics.len());
+            let head = imp.application()?;
+            let receiver = self.tys.subst(head.receiver, &fresh);
+            if !self.unify(receiver, goal.receiver) || head.arguments.len() != goal.arguments.len()
+            {
+                return None;
+            }
+            for (a, b) in head.arguments.iter().zip(&goal.arguments) {
+                let a = self.tys.subst(*a, &fresh);
+                if !self.unify(a, *b) {
+                    return None;
+                }
+            }
+            let args: Vec<Ty> = fresh.iter().map(|t| self.final_type(*t)).collect();
+            let own: Vec<TraitApplication> = imp
+                .bounds
+                .iter()
+                .map(|b| TraitApplication {
+                    interface: b.interface,
+                    receiver: self.tys.subst(b.receiver, &args),
+                    arguments: b
+                        .arguments
+                        .iter()
+                        .map(|t| self.tys.subst(*t, &args))
+                        .collect(),
+                })
+                .collect();
+            let nested = if own.is_empty() {
+                Vec::new()
+            } else {
+                match crate::queries::parameter_requirements(
+                    &self.cx.reader,
+                    sigs,
+                    &self.tys,
+                    self.f,
+                    (imp.file, &imp.generics),
+                    &args,
+                    &own,
+                ) {
+                    Ok(crate::queries::CallEvidence::Satisfied(_, picked)) => {
+                        self.call_impls(&own, &picked, depth + 1)?
+                    }
+                    _ => return None,
+                }
+            };
+            out.push(CallImpl::Impl { id, args, nested });
+        }
+        Some(out)
+    }
+
+    /// What meets the bounds of a trait member applied by an operator.
+    fn member_impls(&mut self, member: FnId, arguments: &[Ty]) -> Option<Vec<CallImpl>> {
+        let f = &self.cx.sigs.fns[member.0 as usize];
+        let required: Vec<TraitApplication> = f
+            .bounds
+            .iter()
+            .map(|b| TraitApplication {
+                interface: b.interface,
+                receiver: self.tys.subst(b.receiver, arguments),
+                arguments: b
+                    .arguments
+                    .iter()
+                    .map(|t| self.tys.subst(*t, arguments))
+                    .collect(),
+            })
+            .collect();
+        match crate::queries::call_requirements(
+            &self.cx.reader,
+            self.cx.sigs,
+            &self.tys,
+            self.f,
+            f,
+            arguments,
+            &required,
+        ) {
+            Ok(crate::queries::CallEvidence::Satisfied(_, picked)) => {
+                self.call_impls(&required, &picked, 0)
+            }
+            _ => None,
         }
     }
 
@@ -1405,19 +1752,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn statement(&mut self, s: Node<'r>, last: bool) -> Ty {
         match s.kind() {
             K::LetStmt => self.let_stmt(s),
-            K::UsingStmt => {
-                if self.lending(s).is_some() {
-                    return self.unit();
-                }
-                for e in exprs(s) {
-                    self.check(e, None);
-                }
-                for p in s.children().filter(|c| is_pattern(c.kind())) {
-                    let u = self.unknown();
-                    self.pattern(p, u, Mode::Val);
-                }
-                self.unit()
-            }
             K::ExprStmt => {
                 let Some(e) = s.children().find(|c| is_expr(c.kind())) else {
                     return self.unit();
@@ -1456,24 +1790,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if !Self::args_of(call).is_empty() || call.child(K::GenericArgs).is_some() {
             return None;
         }
-        let pat = statement.children().find(|c| is_pattern(c.kind()))?;
-        let (key_pattern, value_pattern) = if pat.kind() == K::TuplePat {
-            let parts = pat
-                .children()
-                .filter(|c| is_pattern(c.kind()))
-                .collect::<Vec<_>>();
-            let [key, value] = parts.as_slice() else {
-                return None;
-            };
-            if key.kind() != K::IdentPat || value.kind() != K::IdentPat {
-                return None;
-            }
-            (Some(*key), *value)
-        } else if pat.kind() == K::IdentPat {
-            (None, pat)
-        } else {
-            return None;
+        // `using<k> p.lend() as r`: the key's name, if written, and the value's
+        let value_pattern = statement.children().find(|c| is_pattern(c.kind()))?;
+        let key_pattern = match statement.child(K::UsingKey) {
+            Some(key) => Some(key.children().find(|c| c.kind() == K::IdentPat)?),
+            None => None,
         };
+        if value_pattern.kind() != K::IdentPat {
+            return None;
+        }
         let (reference, lifetime) = binding?;
         let place = first_expr(call)?;
         let pointee = self.check(place, None);
@@ -1703,6 +2028,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             aliases: &self.cx.sigs.aliases,
             expanding: Vec::new(),
             short_queries: vec![],
+            filled: Some(&mut self.filled),
         }
     }
 
@@ -2370,6 +2696,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         .unwrap_or_else(|| self.unknown()),
                     // a function's address, a logical item
                     ItemKind::Fn | ItemKind::Perm | ItemKind::Prop => self.unknown(),
+                    // a tuple struct's constructor as a function
+                    // (`types.struct.tuple.constructor`)
+                    ItemKind::Struct if self.cx.sigs.adts.get(&id).is_some_and(|a| a.tuple) => {
+                        self.tuple_struct_constructor(last, id)
+                    }
                     _ => {
                         let noun = item.kind.noun();
                         self.not_a_value(
@@ -2460,6 +2791,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             })
         };
         let Some(written) = written else {
+            self.call_defaults(n, f, &mut arguments, 0);
             return arguments;
         };
         let declaration = self.cx.reader.tree(f.file).node(f.node);
@@ -2468,7 +2800,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
         });
         let offset = f.generics.len() - own;
         let given: Vec<_> = written.children().filter(|g| !g.is_token()).collect();
-        if given.len() != own {
+        // the parameters a call leaves out take their defaults
+        // (`gen.param.default.call`)
+        let missing_default = f.generics[offset + given.len().min(own)..]
+            .iter()
+            .any(|p| p.default.is_none());
+        let written_count = given.len().min(own);
+        if given.len() > own || (given.len() < own && missing_default) {
             let d=Diagnostic::new(codes::WRONG_COUNT,
                 format!("`{}` takes {own} generic argument{}, and {} {} given",f.name,if own==1{""}else{"s"},given.len(),if given.len()==1{"is"}else{"are"}),
                 written.span(),format!("{} given",given.len()))
@@ -2512,7 +2850,65 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 };
             }
         }
+        self.call_defaults(n, f, &mut arguments, written_count);
         arguments
+    }
+
+    /// The explicit parameters of a call that no written argument fixes
+    /// (`fn.contract.determined`, `gen.param.default.call`). One that a
+    /// `needs` or `gives` entry mentions takes its default now; the others
+    /// take theirs if the body's inference leaves them unfixed.
+    fn call_defaults(&mut self, n: Node<'r>, f: &FnSig, arguments: &mut [Ty], written: usize) {
+        let declaration = self.cx.reader.tree(f.file).node(f.node);
+        let own = declaration.child(K::Generics).map_or(0, |g| {
+            g.children().filter(|p| p.child(K::Ident).is_some()).count()
+        });
+        for i in f.generics.len() - own + written..f.generics.len() {
+            let p = &f.generics[i];
+            if p.kind != GenericKind::Type || p.opaque_index.is_some() || self.determined(f, i) {
+                continue;
+            }
+            let default = (self.cx.sigs.defaults.get(&(f.file, p.decl)))
+                .map(|&ty| self.tys.subst(ty, arguments));
+            if p.in_contract
+                && let Some(default) = default
+            {
+                arguments[i] = default;
+                let note = format!(
+                    "`{}` is `{}` of `{}`, from the default",
+                    self.show_zonked(default),
+                    p.name,
+                    f.name
+                );
+                self.default_notes.insert(n.index(), note);
+                continue;
+            }
+            self.call_defaults.push(CallDefault {
+                var: arguments[i],
+                default,
+                param: p.name.clone(),
+                function: f.name.clone(),
+                at: n.span(),
+            });
+        }
+    }
+
+    /// Whether a parameter occurs in an ordinary parameter's type, outside
+    /// any associated type (`fn.contract.determined`).
+    fn determined(&self, f: &FnSig, i: usize) -> bool {
+        fn occurs(tys: &Types<'_>, t: Ty, i: u32) -> bool {
+            match tys.kind(t) {
+                Kind::Param(j) => j == i,
+                Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => {
+                    tys.list(l).iter().any(|&t| occurs(tys, t, i))
+                }
+                Kind::Array(e, _) | Kind::Slice(e) => occurs(tys, e, i),
+                _ => false,
+            }
+        }
+        f.params.iter().any(|p| occurs(&self.tys, p.ty, i as u32))
+            || f.written_receiver
+                .is_some_and(|t| occurs(&self.tys, t, i as u32))
     }
 
     // ---- calls -----------------------------------------------------------
@@ -2548,6 +2944,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 match (item.kind, self.cx.sigs.fn_of_item.get(&id)) {
                     (ItemKind::Fn, Some(&fid)) => self.call_fn(n, fid, last, &args, None),
                     (ItemKind::Fn, None) => self.unchecked_args(&args),
+                    (ItemKind::Struct, _)
+                        if self.cx.sigs.adts.get(&id).is_some_and(|a| a.tuple) =>
+                    {
+                        self.tuple_struct_literal(n, id, &args)
+                    }
                     (ItemKind::Struct | ItemKind::Enum | ItemKind::Union, _) => {
                         let noun = item.kind.noun();
                         self.not_a_value(
@@ -4219,7 +4620,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         {
                             return self.unknown();
                         }
-                        self.tys.subst(adt.fields[i].ty, &args)
+                        let ty = self.tys.subst(adt.fields[i].ty, &args);
+                        if let Kind::Param(j) = self.tys.kind(adt.fields[i].ty) {
+                            self.note_default_field(n, bty, j as usize, ty);
+                        }
+                        ty
                     }
                     None => {
                         let names: Vec<String> = adt
@@ -4449,7 +4854,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         required.push(goal);
                     }
                 }
-                let Ok(crate::queries::CallEvidence::Satisfied(dictionaries)) =
+                let Ok(crate::queries::CallEvidence::Satisfied(dictionaries, _)) =
                     crate::queries::parameter_requirements(
                         &self.cx.reader,
                         sigs,
@@ -4556,7 +4961,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             receiver,
             arguments: vec![],
         };
-        if let Ok(crate::queries::CallEvidence::Satisfied(selected)) =
+        if let Ok(crate::queries::CallEvidence::Satisfied(selected, _)) =
             crate::queries::call_requirements(
                 &self.cx.reader,
                 self.cx.sigs,
@@ -5071,6 +5476,91 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.mk(Kind::Adt(id, l))
     }
 
+    /// `Name(e, ..)`: a tuple struct built by position
+    /// (`types.struct.tuple.literal`).
+    fn tuple_struct_literal(&mut self, n: Node<'r>, id: ItemId, args: &[Node<'r>]) -> Ty {
+        let adt = &self.cx.sigs.adts[&id];
+        let targs = self.fresh_args(adt.generics.len());
+        if args.len() != adt.fields.len() {
+            let given = args.len();
+            self.report(Diagnostic::new(
+                codes::STRUCT_FIELDS,
+                format!(
+                    "`{}` has {} field{}, and {given} {} given",
+                    adt.name,
+                    adt.fields.len(),
+                    if adt.fields.len() == 1 { "" } else { "s" },
+                    if given == 1 { "is" } else { "are" }
+                ),
+                n.child(K::Args).map_or(n.span(), |a| a.span()),
+                format!("{given} given"),
+            ));
+        }
+        for (i, &a) in args.iter().enumerate() {
+            let Some(field) = adt.fields.get(i) else {
+                let t = self.check(a, None);
+                self.absorb(t);
+                continue;
+            };
+            if !self.visible(field.vis, adt.file) {
+                self.field_not_visible(a, adt, i);
+            }
+            if field.logical && !matches!(self.tys.kind(field.ty), Kind::Std(Std::Alive, _)) {
+                let t = self.check(a, None);
+                self.absorb(t);
+                continue;
+            }
+            let ty = self.tys.subst(field.ty, &targs);
+            let exp = Exp {
+                ty,
+                why: Some(Why {
+                    file: adt.file,
+                    span: field.span,
+                    reason: Reason::Field(&field.name),
+                }),
+            };
+            self.check(a, Some(&exp));
+        }
+        let l = self.tys.mk_list(&targs);
+        self.mk(Kind::Adt(id, l))
+    }
+
+    /// The name of a tuple struct where a value is needed: its
+    /// constructor's address. Every field must be a runtime field a
+    /// function pointer can take, and visible here. Function pointer
+    /// types are not checked by this stage yet, so the value's type is
+    /// not known here.
+    fn tuple_struct_constructor(&mut self, at: Node<'r>, id: ItemId) -> Ty {
+        let adt = &self.cx.sigs.adts[&id];
+        if let Some(field) = adt.fields.iter().find(|f| f.logical) {
+            let what = if field.proof {
+                "a proof"
+            } else {
+                "a logical value or a permission"
+            };
+            self.report(
+                Diagnostic::new(
+                    codes::NOT_A_VALUE,
+                    format!(
+                        "`{}` holds {what} in field {}, so it is not a function",
+                        adt.name, field.name
+                    ),
+                    at.span(),
+                    "used as a function",
+                )
+                .help("pass a closure that builds it, proving the field there"),
+            );
+            return self.error_ty();
+        }
+        for (i, f) in adt.fields.iter().enumerate() {
+            if !self.visible(f.vis, adt.file) {
+                self.field_not_visible(at, adt, i);
+                return self.error_ty();
+            }
+        }
+        self.unknown()
+    }
+
     /// `name: value`, or `name` alone, which is the local of that name.
     fn field_init(&mut self, init: Node<'r>, exp: Option<&Exp<'r>>) {
         match init.children().find(|c| is_expr(c.kind())) {
@@ -5257,6 +5747,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// A pattern against the type of what it takes apart. `mode`: how the
     /// bindings hold their parts.
     fn pattern(&mut self, p: Node<'r>, ty: Ty, mode: Mode) {
+        // what the pattern takes apart, for the stages after this one
+        if self.cx.locals {
+            self.pats.push((p.index(), ty));
+        }
         let shown = |s: &mut Self, t: Ty| s.show(t);
         match p.kind() {
             K::WildPat | K::RestPat => {}
@@ -5390,6 +5884,28 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let what = format!("`{}::{}`", adt.name, adt.variants[i as usize].name);
                 (self.mk(Kind::Adt(id, l)), payload, what)
             }
+            Some(Def::Item(id)) if self.cx.sigs.adts.get(&id).is_some_and(|a| a.tuple) => {
+                let adt = &self.cx.sigs.adts[&id];
+                let args = self.fresh_args(adt.generics.len());
+                let fields: Vec<Ty> = adt
+                    .fields
+                    .iter()
+                    .map(|f| {
+                        if f.logical && !matches!(self.tys.kind(f.ty), Kind::Std(Std::Alive, _)) {
+                            self.unknown()
+                        } else {
+                            self.tys.subst(f.ty, &args)
+                        }
+                    })
+                    .collect();
+                for (i, f) in adt.fields.iter().enumerate() {
+                    if p.kind() == K::TupleStructPat && !self.visible(f.vis, adt.file) {
+                        self.field_not_visible(last, adt, i);
+                    }
+                }
+                let l = self.tys.mk_list(&args);
+                (self.mk(Kind::Adt(id, l)), fields, format!("`{}`", adt.name))
+            }
             Some(Def::Item(id)) => {
                 if let Some(&t) = self.cx.sigs.values.get(&id) {
                     let exp = Exp { ty, why: None };
@@ -5408,7 +5924,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let exp = Exp { ty, why: None };
         self.expect(p, made, Some(&exp));
         let rest = subs.iter().any(|s| s.kind() == K::RestPat);
-        if p.kind() == K::TupleStructPat && payload.is_empty() && !subs.is_empty() {
+        let named = subs.len() - usize::from(rest);
+        let tuple_struct = matches!(def, Some(Def::Item(_)));
+        if !tuple_struct && p.kind() == K::TupleStructPat && payload.is_empty() && !subs.is_empty()
+        {
             let open = p.child(K::LParen).map_or(p.span().end, |l| l.span().start);
             self.report(
                 Diagnostic::new(
@@ -5419,17 +5938,35 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 )
                 .fix("remove the parentheses", Span::new(open, p.span().end), ""),
             );
-        } else if p.kind() == K::TupleStructPat && !rest && subs.len() != payload.len() {
+        } else if tuple_struct
+            && p.kind() == K::TupleStructPat
+            && named != payload.len()
+            && (!rest || named > payload.len())
+        {
+            self.report(Diagnostic::new(
+                codes::STRUCT_FIELDS,
+                format!(
+                    "{what} has {} field{}; the pattern names {named}{}",
+                    payload.len(),
+                    if payload.len() == 1 { "" } else { "s" },
+                    if rest { "" } else { " and has no `..`" }
+                ),
+                p.span(),
+                format!("{named} here"),
+            ));
+        } else if p.kind() == K::TupleStructPat
+            && named != payload.len()
+            && (!rest || named > payload.len())
+        {
             self.report(Diagnostic::new(
                 codes::WRONG_COUNT,
                 format!(
-                    "{what} holds {} value{}, and the pattern has {}",
+                    "{what} holds {} value{}, and the pattern has {named}",
                     payload.len(),
                     if payload.len() == 1 { "" } else { "s" },
-                    subs.len()
                 ),
                 p.span(),
-                format!("{} here", subs.len()),
+                format!("{named} here"),
             ));
         } else if p.kind() == K::PathPat && !payload.is_empty() {
             self.report(Diagnostic::new(
@@ -5439,8 +5976,23 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 "write `(..)` after it, or name the values",
             ));
         }
-        for (s, t) in subs.iter().filter(|s| s.kind() != K::RestPat).zip(payload) {
-            self.pattern(*s, t, mode);
+        // the parts before `..` match the first values, those after it the
+        // last ones
+        let before = subs.iter().take_while(|s| s.kind() != K::RestPat).count();
+        for (i, s) in subs
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.kind() != K::RestPat)
+        {
+            let at = if i < before {
+                Some(i)
+            } else {
+                (payload.len() + i).checked_sub(subs.len())
+            };
+            // a part beyond the values has been reported, and binds nothing
+            if let Some(&t) = at.and_then(|k| payload.get(k)) {
+                self.pattern(*s, t, mode);
+            }
         }
     }
 
@@ -5582,8 +6134,52 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .children()
                 .find(|c| is_pattern(c.kind()))
                 .is_some_and(|c| self.irrefutable(c)),
+            // a tuple struct has one shape
+            K::TupleStructPat => {
+                self.tuple_struct_named(p).is_some()
+                    && p.children()
+                        .filter(|c| is_pattern(c.kind()))
+                        .all(|c| self.irrefutable(c))
+            }
             _ => false,
         }
+    }
+
+    /// The tuple struct a `Name(..)` pattern names, if it names one.
+    fn tuple_struct_named(&self, p: Node<'_>) -> Option<ItemId> {
+        if p.kind() != K::TupleStructPat {
+            return None;
+        }
+        let name = p
+            .children()
+            .take_while(|c| c.kind() != K::LParen)
+            .filter(|c| c.kind() == K::Ident)
+            .last()?;
+        match self.cx.reader.def(self.file, name.index())? {
+            Def::Item(id) if self.cx.sigs.adts.get(&id).is_some_and(|a| a.tuple) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// The parts of a variant or tuple struct pattern of `len` values, one
+    /// per value, `None` where the part matches every value; `..` stands
+    /// for as many as it covers. `None` if the counts do not fit.
+    fn payload_row(&self, p: Node<'r>, len: usize) -> Option<Vec<Option<Node<'r>>>> {
+        let subs: Vec<Node<'r>> = p.children().filter(|c| is_pattern(c.kind())).collect();
+        let rest = subs.iter().position(|s| s.kind() == K::RestPat);
+        let named = subs.len() - usize::from(rest.is_some());
+        if named > len || (rest.is_none() && named != len) {
+            return None;
+        }
+        let mut row = Vec::with_capacity(len);
+        for (i, s) in subs.iter().enumerate() {
+            if Some(i) == rest {
+                row.resize(row.len() + len - named, None);
+            } else {
+                row.push((!self.irrefutable(*s)).then_some(*s));
+            }
+        }
+        Some(row)
     }
 
     fn variant_index(&self, pattern: Node<'_>, subject: Kind) -> Option<usize> {
@@ -5617,6 +6213,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Adt(owner, _) if self.cx.sigs.adts[&owner].kind == AdtKind::Enum => {
                 self.cx.sigs.adts[&owner].variants.len()
             }
+            Kind::Adt(owner, _) if self.cx.sigs.adts[&owner].tuple => 1,
             _ => 0,
         };
         let mut remaining = types.to_vec();
@@ -5647,16 +6244,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     if self.pattern_tag(pattern, subject) != Some(tag) {
                         continue;
                     }
-                    let expected = next.len() + fields.len();
-                    next.extend(
-                        pattern
-                            .children()
-                            .filter(|p| is_pattern(p.kind()))
-                            .map(|p| (!self.irrefutable(p)).then_some(p)),
-                    );
-                    if next.len() != expected {
+                    let Some(parts) = self.payload_row(pattern, fields.len()) else {
                         continue;
-                    }
+                    };
+                    next.extend(parts);
                 }
                 specialized.push(next);
             }
@@ -5676,6 +6267,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 K::False => Some(1),
                 _ => None,
             })
+        } else if let (Some(id), Kind::Adt(of, _)) = (self.tuple_struct_named(pattern), subject) {
+            (id == of).then_some(0)
         } else {
             self.variant_index(pattern, subject)
         }
@@ -5686,7 +6279,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return Vec::new();
         };
         let args = self.tys.list(arguments).to_vec();
-        self.cx.sigs.adts[&owner].variants[tag]
+        let adt = &self.cx.sigs.adts[&owner];
+        if adt.tuple {
+            return adt
+                .fields
+                .iter()
+                .map(|f| self.tys.subst(f.ty, &args))
+                .collect();
+        }
+        adt.variants[tag]
             .payload
             .iter()
             .map(|&ty| self.tys.subst(ty, &args))
@@ -5716,6 +6317,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Some(a) if a.kind != AdtKind::Struct => {
                     a.variants.iter().map(|v| v.name.as_str()).collect()
                 }
+                Some(a) if a.tuple => vec![a.name.as_str()],
                 _ => Vec::new(),
             },
             Kind::Bool => vec!["true", "false"],
@@ -5758,13 +6360,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let fields = self.payload_field_types(subject, tag);
             let rows = patterns
                 .into_iter()
-                .map(|p| {
-                    p.children()
-                        .filter(|c| is_pattern(c.kind()))
-                        .map(|c| (!self.irrefutable(c)).then_some(c))
-                        .collect::<Vec<_>>()
-                })
-                .filter(|row| row.len() == fields.len())
+                .filter_map(|p| self.payload_row(p, fields.len()))
                 .collect::<Vec<_>>();
             covered[tag] = self.payload_matrix_covers(&fields, &rows);
         }
@@ -5778,6 +6374,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return;
         }
         let shown = self.show(sty);
+        if matches!(subject, Kind::Adt(id, _) if self.cx.sigs.adts.get(&id).is_some_and(|a| a.tuple))
+        {
+            // a tuple struct has one shape, so no arm is missing by name
+            self.report(
+                Diagnostic::new(
+                    codes::NOT_EXHAUSTIVE,
+                    format!("the `match` on `{shown}` does not match every value"),
+                    n.children().next().map_or(n.span(), |m| m.span()),
+                    "some values match no arm",
+                )
+                .help("add an arm `_ => ..` for the values not matched"),
+            );
+            return;
+        }
         let list = and_list(&missing);
         let what = if matches!(self.kind(sty), Kind::Bool) {
             "value"
