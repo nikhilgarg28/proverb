@@ -43,7 +43,7 @@ pub(crate) struct State {
 
 pub(crate) struct P<'a> {
     pub(crate) text: &'a str,
-    toks: &'a [Tok],
+    pub(crate) toks: &'a [Tok],
     pub(crate) pos: usize,
     events: Vec<Event>,
     pub(crate) diags: Vec<Diagnostic>,
@@ -53,12 +53,51 @@ pub(crate) struct P<'a> {
     /// whether a `{` after a path opens a block and not a struct literal:
     /// in the head of `if`, `while`, `for`, `match` and `using`
     pub(crate) no_struct: bool,
+    /// whether an `as` ends the expression and is not a cast: in the head
+    /// of a `using` block, where it begins the pattern (`ops.using.as`)
+    pub(crate) no_cast: bool,
     pub(crate) explicit_modules: bool,
     /// how many times something has been found wrong, reported or not
     pub(crate) trouble: usize,
     /// where the literals start that the lexer found unclosed: what follows
     /// one on its line was meant to be inside it
-    unclosed: Vec<u32>,
+    pub(crate) unclosed: Vec<u32>,
+    /// for each opening bracket, the index of the token that closes it, so
+    /// that a scan can step over a group at once (`NO_PAIR` if unclosed)
+    pub(crate) pairs: Vec<u32>,
+    /// the `<` at which type arguments were tried and failed, with whether
+    /// `::` could follow them: a failed try is not made again
+    pub(crate) generic_failed: std::collections::HashSet<(usize, bool)>,
+    /// for each `<` scanned, where type arguments opened there could close
+    pub(crate) generic_scan: std::collections::HashMap<usize, Option<usize>>,
+}
+
+pub(crate) const NO_PAIR: u32 = u32::MAX;
+
+/// For each opening bracket, the closing bracket that pairs with it.
+fn bracket_pairs(toks: &[Tok]) -> Vec<u32> {
+    let mut pairs = vec![NO_PAIR; toks.len()];
+    let mut open: Vec<usize> = Vec::new();
+    for (i, t) in toks.iter().enumerate() {
+        match t.kind {
+            Kind::LParen | Kind::LBracket | Kind::LBrace => open.push(i),
+            Kind::RParen | Kind::RBracket | Kind::RBrace => {
+                let opener = match t.kind {
+                    Kind::RParen => Kind::LParen,
+                    Kind::RBracket => Kind::LBracket,
+                    _ => Kind::LBrace,
+                };
+                // a closer pairs with the nearest open bracket of its kind;
+                // the brackets left open inside it stay unpaired
+                if let Some(at) = open.iter().rposition(|&o| toks[o].kind == opener) {
+                    pairs[open[at]] = i as u32;
+                    open.truncate(at);
+                }
+            }
+            _ => {}
+        }
+    }
+    pairs
 }
 
 impl<'a> P<'a> {
@@ -70,6 +109,9 @@ impl<'a> P<'a> {
             .collect();
         P {
             unclosed,
+            pairs: bracket_pairs(toks),
+            generic_failed: std::collections::HashSet::new(),
+            generic_scan: std::collections::HashMap::new(),
             text,
             toks,
             pos: 0,
@@ -77,9 +119,24 @@ impl<'a> P<'a> {
             diags,
             last_error: usize::MAX,
             no_struct: false,
+            no_cast: false,
             explicit_modules: false,
             trouble: 0,
         }
+    }
+
+    /// Inside brackets of their own, a `{` after a path is a struct literal
+    /// and `as` is a cast again. What was in force before, for
+    /// `leave_brackets`.
+    pub(crate) fn enter_brackets(&mut self) -> (bool, bool) {
+        let before = (self.no_struct, self.no_cast);
+        self.no_struct = false;
+        self.no_cast = false;
+        before
+    }
+
+    pub(crate) fn leave_brackets(&mut self, before: (bool, bool)) {
+        (self.no_struct, self.no_cast) = before;
     }
 
     // Reading.

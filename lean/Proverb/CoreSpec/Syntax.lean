@@ -70,6 +70,9 @@ inductive Const where
   /-- `()`, the value of the empty tuple: what a function with no runtime
   result returns. -/
   | unit
+  /-- A string literal, as UTF-8 text: of the unsized type `str`, so only
+  the initializer of a static, never an operand (`core.check.static`). -/
+  | str (value : String)
   deriving Repr, DecidableEq, Inhabited
 
 mutual
@@ -192,6 +195,8 @@ inductive Stmt (Tm LT : Type) where
   | abort
   /-- `end x; s` -/
   | endE (x : String) (rest : Stmt Tm LT)
+  /-- `clear p; s` (RFC 0032): the plain value in `p` ends; `p` is moved-out. -/
+  | clear (p : Place Tm LT) (rest : Stmt Tm LT)
   /-- `hold x = M p apart (t..); s` -/
   | hold (x : String) (exclusive : Bool) (p : Place Tm LT) (apart : List Tm) (rest : Stmt Tm LT)
   /-- `hold x = f(arg..; a..) -> (y..) apart (t..); s` -/
@@ -217,6 +222,8 @@ structure NeedsParam (LT : Type) where
 structure TyParam where
   name : String
   bounds : List String := []
+  /-- Marked `?Discard` (`types.param.discard`): no `drop` exists for it. -/
+  maybeLinear : Bool := false
 
 /-- `R ::= val T | & T | &mut T | (B T, ..)` (`core.syntax.functions`): an
 owned result, or the places an accessor yields, each with its mode. `& T` is
@@ -224,6 +231,37 @@ one place. -/
 inductive Result (Tm LT : Type) where
   | owned (ty : CTy Tm LT)
   | places (components : List (Bool × CTy Tm LT))
+
+/-- A binary arithmetic or bitwise operation. -/
+inductive ArithOp where
+  | add | sub | mul | div | rem | shl | shr | and | or | xor
+  deriving Repr, DecidableEq, Inhabited
+
+inductive CmpOp where
+  | eq | ne | lt | le | gt | ge
+  deriving Repr, DecidableEq, Inhabited
+
+/-- How a primitive operation meets a result it cannot represent: a checked
+operation aborts, a proved one takes a proof that it does not happen, and a
+wrapping one gives the result modulo `2^width` (`core.check.prim`). -/
+inductive OpMode where
+  | checked | proved | wrapping
+  deriving Repr, DecidableEq, Inhabited
+
+/-- The primitive operation a bodyless function is (`core.check.prim`).
+Elaboration sets it from the standard library item's language attribute,
+and erasure maps it to the machine operation; nothing reads a function's
+name to find it. -/
+inductive Intrinsic where
+  | arith (op : ArithOp) (mode : OpMode)
+  | cmp (op : CmpOp)
+  | not
+  | neg (mode : OpMode)
+  | convert (mode : OpMode)
+  /-- `drop<T>(move p)` (`core.ctx.drop`): ends a whole value of a type that
+  is `Discard` and not plain. -/
+  | drop
+  deriving Repr, DecidableEq, Inhabited
 
 /-- `fn f<a: I + .., y: A..>(x: M T, ..; z: A, ..) -> (R; w: A, ..)`
 (`core.syntax.functions`). A function that implements `Scope::enter` or
@@ -246,6 +284,9 @@ structure FnSig (Tm LT : Type) where
   /-- Marked `#[attr(Erase)]` (`fn.erase`, RFC 0023): checked by
   `core.check.erase`, and its calls are removed at run time. -/
   erased : Bool := false
+  /-- The primitive operation the function is, which has no body
+  (`core.check.prim`). -/
+  intrinsic : Option Intrinsic := none
 
 /-- The name `final x` has in a `gives` block (`core.syntax.functions`). -/
 def finalName (x : String) : String := "final " ++ x

@@ -134,9 +134,9 @@ impl P<'_> {
     /// An expression inside brackets of its own, where `{` after a path is
     /// a struct literal again.
     pub(crate) fn expr_in_brackets(&mut self) {
-        let before = std::mem::replace(&mut self.no_struct, false);
+        let before = self.enter_brackets();
         self.expr();
-        self.no_struct = before;
+        self.leave_brackets(before);
     }
 
     fn expr_bp(&mut self, min: u8) -> Option<Closed> {
@@ -149,7 +149,7 @@ impl P<'_> {
         let mut lhs = self.prefix_expr()?;
         let mut compared: Option<Span> = None;
         while let Some(op) = self.infix() {
-            if op.left < min {
+            if op.left < min || (op.class == Class::Cast && self.no_cast) {
                 break;
             }
             let op_span = Span::new(self.tok(0).start, self.tok(op.tokens - 1).end);
@@ -410,8 +410,11 @@ impl P<'_> {
 
     pub(crate) fn literal(&mut self) {
         let m = self.open();
-        self.eat(Minus);
-        self.bump();
+        if self.eat(Minus) && !self.at_any(&[Int, Float]) {
+            self.expected("a number after `-`");
+        } else {
+            self.bump();
+        }
         self.close(m, Lit);
     }
 
@@ -444,7 +447,7 @@ impl P<'_> {
                 // `()`, `(e)` or `(a, b)`
                 let open = self.tok(0);
                 self.bump();
-                let no_struct = std::mem::replace(&mut self.no_struct, false);
+                let no_struct = self.enter_brackets();
                 let mut kind = TupleExpr;
                 if !self.at(RParen) {
                     self.expr();
@@ -462,14 +465,14 @@ impl P<'_> {
                     }
                     self.unclosed(open, "the parentheses");
                 }
-                self.no_struct = no_struct;
+                self.leave_brackets(no_struct);
                 kind
             }
             LBracket => {
                 // `[a, b]` or `[a; n]`
                 let open = self.tok(0);
                 self.bump();
-                let no_struct = std::mem::replace(&mut self.no_struct, false);
+                let no_struct = self.enter_brackets();
                 let mut kind = ArrayExpr;
                 if !self.at(RBracket) {
                     self.expr();
@@ -488,7 +491,7 @@ impl P<'_> {
                 if !self.eat(RBracket) {
                     self.unclosed(open, "the array");
                 }
-                self.no_struct = no_struct;
+                self.leave_brackets(no_struct);
                 kind
             }
             LBrace => {
@@ -530,7 +533,19 @@ impl P<'_> {
             }
             Using => {
                 self.using_head();
-                self.body("the body of the scope");
+                if self.at(Semi) {
+                    self.report(|p| {
+                        Diagnostic::new(
+                            codes::EXPECTED,
+                            "a `using` has a body: the scope lasts for its block",
+                            p.tok(0).span(),
+                            "expected `{` and the body",
+                        )
+                        .help("write `using scope as pattern { .. }` around the statements that need it")
+                    });
+                } else {
+                    self.body("the body of the scope");
+                }
                 UsingExpr
             }
             Continue => {
@@ -610,13 +625,42 @@ impl P<'_> {
         }
     }
 
-    /// `using pattern = scope`, up to but not including `;` or the body.
+    /// `using [<K>] HEAD [as PAT]`, up to the body (`ops.using`).
     fn using_head(&mut self) {
         self.bump();
-        self.pat();
-        if self.expect(Eq, "`=` and the scope to enter") {
-            self.head_expr();
+        // `<K>`: the key's names. A `<` that does not close after a
+        // pattern starts a qualified path in the head.
+        if self.at(Lt) {
+            let saved = self.save();
+            let key = self.open();
+            self.bump();
+            self.pat();
+            if self.errors_since(&saved) || !self.eat(Gt) {
+                self.restore(saved);
+            } else {
+                self.close(key, UsingKey);
+            }
         }
+        // `=` and a top-level `as` end the head (`ops.using.as`)
+        let before = (self.no_struct, self.no_cast);
+        (self.no_struct, self.no_cast) = (true, true);
+        self.expr_bp(3);
+        if self.at(Eq) {
+            self.report(|p| {
+                Diagnostic::new(
+                    codes::EXPECTED,
+                    "a `using` names what it enters with `as`, after the scope",
+                    p.tok(0).span(),
+                    "not `=`",
+                )
+                .help("write `using scope as pattern { .. }`")
+            });
+            self.bump();
+            self.expr();
+        } else if self.eat(As) {
+            self.pat();
+        }
+        (self.no_struct, self.no_cast) = before;
     }
 
     fn body(&mut self, what: &str) {
@@ -653,7 +697,7 @@ impl P<'_> {
     fn match_arms(&mut self) {
         let open = self.tok(0);
         self.bump();
-        let no_struct = std::mem::replace(&mut self.no_struct, false);
+        let no_struct = self.enter_brackets();
         loop {
             if self.eat(RBrace) {
                 break;
@@ -718,7 +762,7 @@ impl P<'_> {
                 self.expect_after(Comma, "after the arm");
             }
         }
-        self.no_struct = no_struct;
+        self.leave_brackets(no_struct);
     }
 
     /// `move |x, y: T| -> R body`
@@ -836,13 +880,115 @@ impl P<'_> {
     /// it reads as type arguments and one of `after` follows the `>`, as in
     /// `size_of<T>()`. Otherwise it is a comparison, and nothing is taken.
     fn try_generic_args(&mut self, after: &[Kind]) -> bool {
+        let close = match self.generic_scan.get(&self.pos) {
+            Some(&close) => close,
+            None => self.scan_generic_args(),
+        };
+        // the scan finds where the arguments could close; they are tried
+        // only if one of `after` follows there
+        let follows = close.is_some_and(|c| {
+            self.toks
+                .get(c + 1)
+                .is_some_and(|t| after.contains(&t.kind))
+        });
+        let key = (self.pos, after.contains(&ColonColon));
+        if !follows || self.generic_failed.contains(&key) {
+            return false;
+        }
         let saved = self.save();
         self.generic_args();
         if self.errors_since(&saved) || !self.at_any(after) {
             self.restore(saved);
+            // inside the brackets the outer state is set aside, so the
+            // outcome depends on the position alone
+            self.generic_failed.insert(key);
             return false;
         }
         true
+    }
+
+    /// Where the `>` is that could close type arguments opened by this
+    /// `<`, or `None` if the tokens cannot be type arguments. The scan
+    /// steps over each bracketed group at once and stops at the first token
+    /// that no type argument holds outside brackets there, such as a name
+    /// right after a name, `&` after a name, `+`, `==` or `;`. Every list
+    /// `generic_args` takes without error passes, so the scan only spares
+    /// tries that would fail.
+    ///
+    /// The scan from a `<` inside the one scanned decides that `<` too,
+    /// since it sees the same tokens from the same state; each is recorded,
+    /// so no token outside a group is scanned twice and the parse stays
+    /// linear however the `<` are arranged.
+    fn scan_generic_args(&mut self) -> Option<usize> {
+        let mut open: Vec<usize> = Vec::new();
+        // whether the tokens so far end a type, so that only what may
+        // follow a type can come next; after `|`, which opens or closes the
+        // parameters of a closure type, either may come
+        let mut ended = Some(false);
+        let mut i = self.pos;
+        while let Some(t) = self.toks.get(i) {
+            let ok = match t.kind {
+                Lt => {
+                    open.push(i);
+                    ended = Some(false);
+                    true
+                }
+                Gt => match open.pop() {
+                    Some(at) => {
+                        self.generic_scan.insert(at, Some(i));
+                        ended = Some(true);
+                        if open.is_empty() {
+                            break;
+                        }
+                        true
+                    }
+                    None => false,
+                },
+                LParen | LBracket | LBrace => {
+                    let pair = self.pairs[i];
+                    let after_hash = i > 0 && self.toks[i - 1].kind == Hash;
+                    // a type may take value arguments, `P(a, b)`, but no
+                    // `[` or `{` after it
+                    if pair == crate::parser::NO_PAIR || (ended == Some(true) && t.kind != LParen) {
+                        false
+                    } else {
+                        i = pair as usize;
+                        // an attribute comes before the type it marks
+                        ended = Some(!after_hash);
+                        true
+                    }
+                }
+                Comma | ColonColon | Arrow | As | Colon => {
+                    let ok = ended != Some(false) || t.kind == ColonColon;
+                    ended = Some(false);
+                    ok
+                }
+                Pipe => {
+                    ended = None;
+                    true
+                }
+                Ident | SelfUpper | SelfLower | Int | Float | Str | Char | True | False | Bang => {
+                    let ok = ended != Some(true);
+                    ended = Some(true);
+                    ok
+                }
+                Amp | Mut | At | Fn | Extern | Hash | Prove | Minus => {
+                    let ok = ended != Some(true);
+                    ended = Some(false);
+                    ok
+                }
+                _ => false,
+            };
+            if !ok {
+                break;
+            }
+            i += 1;
+        }
+        // what is still open cannot close before the scan stopped
+        for at in open {
+            self.generic_scan.insert(at, None);
+        }
+        self.generic_scan.get(&self.pos).copied().flatten()
     }
 
     /// `{ statements }`, with the current token the `{`.
@@ -850,7 +996,7 @@ impl P<'_> {
         let m = self.open();
         let open = self.tok(0);
         self.bump();
-        let no_struct = std::mem::replace(&mut self.no_struct, false);
+        let no_struct = self.enter_brackets();
         loop {
             if self.eat(RBrace) {
                 break;
@@ -892,7 +1038,7 @@ impl P<'_> {
                 self.close(e, Error);
             }
         }
-        self.no_struct = no_struct;
+        self.leave_brackets(no_struct);
         self.close(m, Block)
     }
 
@@ -909,6 +1055,7 @@ impl P<'_> {
             return;
         }
         let m = self.open();
+        let attributed = self.at_attribute();
         self.attributes();
         match self.nth(0) {
             Let => {
@@ -940,20 +1087,6 @@ impl P<'_> {
                 self.end_of_stmt("after a `let`");
                 self.close(m, LetStmt);
             }
-            Using => {
-                self.using_head();
-                if self.at(LBrace) {
-                    // the block form: the scope lasts for the block
-                    self.block();
-                    let scope = self.close(m, UsingExpr);
-                    let stmt = self.open_before(scope);
-                    self.eat(Semi);
-                    self.close(stmt, ExprStmt);
-                } else {
-                    self.end_of_stmt("after a `using`");
-                    self.close(m, UsingStmt);
-                }
-            }
             Rewrite => {
                 self.bump();
                 self.expr();
@@ -976,6 +1109,11 @@ impl P<'_> {
                     self.end_of_stmt("after a statement");
                 }
                 self.close(m, ExprStmt);
+            }
+            _ if attributed => {
+                // attributes with no statement after them
+                self.expected("a statement after the attributes");
+                self.close(m, Error);
             }
             _ => self.abandon(m),
         }

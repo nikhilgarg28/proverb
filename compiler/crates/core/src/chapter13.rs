@@ -205,7 +205,7 @@ pub enum Ty {
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Const {
     Int {
-        value: i128,
+        value: Integer,
         width: u32,
         signed: bool,
     },
@@ -216,6 +216,11 @@ pub enum Const {
         scalar: u32,
     },
     Unit,
+    /// A string literal, as UTF-8 text: of the unsized type `str`, so only
+    /// the initializer of a static, never an operand (`core.check.static`).
+    Str {
+        value: String,
+    },
 }
 
 /// `p` of `core.syntax.places`.
@@ -473,6 +478,12 @@ pub enum Stmt {
         x: String,
         rest: Box<Stmt>,
     },
+    /// `clear p; s` (RFC 0032): the plain value in `p` ends, and `p` is
+    /// moved-out.
+    Clear {
+        p: Place,
+        rest: Box<Stmt>,
+    },
     Hold {
         x: String,
         exclusive: bool,
@@ -521,6 +532,9 @@ pub struct NeedsParam {
 pub struct TyParam {
     pub name: String,
     pub bounds: Vec<String>,
+    /// Marked `?Discard` (`types.param.discard`): no `drop` exists for it.
+    #[serde(default)]
+    pub maybe_linear: bool,
 }
 
 /// An owned result, or the places an accessor yields with their modes
@@ -552,6 +566,74 @@ pub struct FnSig {
     /// Marked `#[attr(Erase)]` (RFC 0023): checked by `core.check.erase`,
     /// and its calls are removed at run time.
     pub erased: bool,
+    /// The primitive operation the function is, which has no body
+    /// (`core.check.prim`).
+    #[serde(default)]
+    pub intrinsic: Option<Intrinsic>,
+}
+
+/// A binary arithmetic or bitwise operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ArithOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Shl,
+    Shr,
+    And,
+    Or,
+    Xor,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CmpOp {
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+
+/// How a primitive operation meets a result it cannot represent: a checked
+/// operation aborts, a proved one takes a proof that it does not happen,
+/// and a wrapping one gives the result modulo `2^width` (`core.check.prim`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum OpMode {
+    Checked,
+    Proved,
+    Wrapping,
+}
+
+/// The primitive operation a bodyless function is (`core.check.prim`).
+/// Elaboration sets it from the standard library item's language
+/// attribute, and erasure maps it to the machine operation; nothing reads a
+/// function's name to find it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Intrinsic {
+    Arith {
+        op: ArithOp,
+        mode: OpMode,
+    },
+    Cmp {
+        op: CmpOp,
+    },
+    Not,
+    Neg {
+        mode: OpMode,
+    },
+    Convert {
+        mode: OpMode,
+    },
+    /// `drop<T>(move p)` (`core.ctx.drop`): ends a whole value of a type
+    /// that is `Discard` and not plain.
+    Drop,
 }
 
 /// An enum: each variant with its payload types, which may mention the
@@ -562,6 +644,10 @@ pub struct EnumDecl {
     pub name: String,
     pub type_params: Vec<TyParam>,
     pub variants: Vec<(String, Vec<Ty>)>,
+    /// Declared with no cleanup: not `!Discard` and no `Drop`. The enum is
+    /// plain when this holds and every payload is plain.
+    #[serde(default)]
+    pub plain: bool,
 }
 
 /// A struct; a field's type may mention the type parameters and indices.
@@ -572,7 +658,13 @@ pub struct StructDecl {
     pub type_params: Vec<TyParam>,
     pub indices: Vec<String>,
     pub fields: Vec<(String, Ty)>,
+    /// Declared with no cleanup: not `!Discard` and no `Drop`. The struct is
+    /// plain when this holds and every field is plain.
     pub plain: bool,
+    /// Declared `!Discard`: an open place of it keeps an enclosing
+    /// obligation until `destruct`.
+    #[serde(default)]
+    pub linear: bool,
 }
 
 /// A trait as the logic sees it: the family of the types of its logical
@@ -644,6 +736,21 @@ pub struct Program {
     /// Root permission types (`perm.root`).
     pub roots: Vec<String>,
     pub bodies: Vec<(String, Stmt)>,
+    #[serde(default)]
+    pub statics: Vec<StaticDecl>,
+}
+
+/// `static X: T = c` or `static mut X: T = c` (`core.syntax.programs`): its
+/// initializer is a constant. A string literal is a static of type `str`
+/// with no name in the source (`Kernel.StaticDecl`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StaticDecl {
+    pub name: String,
+    pub ty: Ty,
+    pub init: Const,
+    #[serde(default)]
+    pub mutable: bool,
 }
 
 impl Program {
@@ -665,6 +772,7 @@ impl Program {
             erased_fns: join(&prelude.erased_fns, self.erased_fns),
             roots: join(&prelude.roots, self.roots),
             bodies: join(&prelude.bodies, self.bodies),
+            statics: join(&prelude.statics, self.statics),
         }
     }
 }
@@ -676,14 +784,145 @@ impl Program {
 pub struct Fixture {
     pub name: String,
     pub accept: bool,
-    pub error: Option<String>,
+    pub error: Option<error::CoreError>,
     pub program: Program,
+}
+
+/// An `i128` as a decimal string in JSON.
+/// A mathematical integer in the range of the integer types, from
+/// `-2^127` to `2^128 - 1`: a sign and a magnitude. It is written as a
+/// decimal string, so a value beyond 64 bits survives a reader that holds
+/// JSON numbers as floats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Integer {
+    negative: bool,
+    magnitude: u128,
+}
+
+impl Integer {
+    /// `-magnitude` if `negative`, else `magnitude`; `None` below `-2^127`.
+    pub fn new(negative: bool, magnitude: u128) -> Option<Integer> {
+        if negative && magnitude > 1u128 << 127 {
+            return None;
+        }
+        Some(Integer {
+            negative: negative && magnitude != 0,
+            magnitude,
+        })
+    }
+
+    pub fn is_negative(self) -> bool {
+        self.negative
+    }
+
+    /// The absolute value.
+    pub fn magnitude(self) -> u128 {
+        self.magnitude
+    }
+
+    pub fn to_i128(self) -> Option<i128> {
+        if self.negative {
+            0i128.checked_sub_unsigned(self.magnitude)
+        } else {
+            i128::try_from(self.magnitude).ok()
+        }
+    }
+
+    pub fn to_u128(self) -> Option<u128> {
+        (!self.negative).then_some(self.magnitude)
+    }
+
+    /// The two's complement bits of the value in `width` bits.
+    pub fn bits(self, width: u32) -> u128 {
+        let v = if self.negative {
+            self.magnitude.wrapping_neg()
+        } else {
+            self.magnitude
+        };
+        if width >= 128 {
+            v
+        } else {
+            v & ((1u128 << width) - 1)
+        }
+    }
+
+    /// Whether the value is in the range of the integer type.
+    pub fn fits(self, width: u32, signed: bool) -> bool {
+        match (signed, width) {
+            (_, 0) => self.magnitude == 0,
+            (false, w) => !self.negative && (w >= 128 || self.magnitude < 1u128 << w),
+            (true, w) if w > 128 => true,
+            (true, w) => {
+                let half = 1u128 << (w - 1);
+                if self.negative {
+                    self.magnitude <= half
+                } else {
+                    self.magnitude < half
+                }
+            }
+        }
+    }
+}
+
+impl From<i128> for Integer {
+    fn from(v: i128) -> Integer {
+        Integer {
+            negative: v < 0,
+            magnitude: v.unsigned_abs(),
+        }
+    }
+}
+
+impl From<u128> for Integer {
+    fn from(v: u128) -> Integer {
+        Integer {
+            negative: false,
+            magnitude: v,
+        }
+    }
+}
+
+impl std::fmt::Display for Integer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.negative {
+            write!(f, "-")?;
+        }
+        write!(f, "{}", self.magnitude)
+    }
+}
+
+impl std::str::FromStr for Integer {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Integer, String> {
+        let (negative, digits) = match text.strip_prefix('-') {
+            Some(rest) => (true, rest),
+            None => (false, text),
+        };
+        let magnitude = digits.parse::<u128>().map_err(|e| format!("{text}: {e}"))?;
+        Integer::new(negative, magnitude).ok_or_else(|| format!("{text}: below -2^127"))
+    }
+}
+
+impl Serialize for Integer {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for Integer {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Integer, D::Error> {
+        let text = String::deserialize(d)?;
+        text.parse().map_err(serde::de::Error::custom)
+    }
 }
 
 pub mod check;
 pub mod context;
 pub mod erase;
+pub mod error;
 pub mod kernel;
+pub mod print;
 
 #[cfg(test)]
 mod tests;

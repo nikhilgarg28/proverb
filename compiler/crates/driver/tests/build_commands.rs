@@ -180,7 +180,7 @@ fn float_abi_limitation_is_reported_at_the_declaration() {
 #[test]
 fn checked_lending_builds_report_the_three_admitted_assumptions() {
     let w = Workspace::new();
-    let source = "fn main() -> u32 { let n = 42u32; using r = n.lend(); r.get() }";
+    let source = "fn main() -> u32 { let n = 42u32; using n.lend() as r { r.get() } }";
     w.write("main.prvb", source);
     for profile in ["dev", "release"] {
         success(w.run(&[
@@ -247,7 +247,7 @@ fn warm_lending_build_preserves_borrows_after_a_callee_body_edit() {
     w.write("Proverb.toml", "[package]\nname = \"lender\"\n");
     w.write(
         "src/main.prvb",
-        "mod seed; fn main() -> u32 { let n = seed::value(); using r = n.lend(); r.get() }",
+        "mod seed; fn main() -> u32 { let n = seed::value(); using n.lend() as r { r.get() } }",
     );
     let args = ["run", "--backend", "c", "--timings"];
     w.write("src/seed.prvb", "pub fn value() -> u32 { 42u32 }");

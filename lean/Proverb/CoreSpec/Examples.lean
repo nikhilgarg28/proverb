@@ -43,6 +43,7 @@ def toy : Logic String LTy where
     | .bool b => toString b
     | .char c => toString c
     | .unit => "()"
+    | .str s => s.quote
   fnAddr g := "fn " ++ g
   part
     | t, .field f => t ++ "." ++ f
@@ -174,6 +175,7 @@ example : FnChecks toy decls mainSig useOnce := by
     · apply Passes.intro
       · rfl
       · exact ⟨rfl, by simp [consumeSig], IndicesOk.nil⟩
+      · intro h; simp_all
       · exact ArgsOk.nil
       · apply LArgsOk.permVal <;> first | exact LArgsOk.nil | side
       · exact ApartAll.nil
@@ -214,7 +216,7 @@ example : ¬ FnChecks toy decls mainSig useTwice := by
   cases h with | var _ _ h =>
   cases h with | assign _ _ _ hr _ hw h =>
   cases hr with | call hp _ _ _ hws _ hg =>
-  cases hp with | intro hf _ ha hl _ _ =>
+  cases hp with | intro hf _ _ ha hl _ _ =>
   simp [decls] at hf; subst hf
   cases ha
   cases hl with | permVal _ _ _ _ _ _ _ hl =>
@@ -225,7 +227,7 @@ example : ¬ FnChecks toy decls mainSig useTwice := by
   cases h with | var _ _ h =>
   cases h with | assign _ _ _ hr _ _ _ =>
   cases hr with | call hp _ _ _ _ _ _ =>
-  cases hp with | intro hf _ ha hl _ _ =>
+  cases hp with | intro hf _ _ ha hl _ _ =>
   simp [decls] at hf; subst hf
   cases ha
   cases hl with | permVal _ _ hk _ _ _ _ _ =>
@@ -239,7 +241,7 @@ example : ¬ FnChecks toy decls mainSig leak := by
   cases h with | var _ _ h =>
   cases h with | assign _ _ _ hr _ hw h =>
   cases hr with | call hp _ _ _ hws _ hg =>
-  cases hp with | intro hf _ ha hl _ _ =>
+  cases hp with | intro hf _ _ ha hl _ _ =>
   simp [decls] at hf; subst hf
   cases ha
   cases hl with | permShr _ _ _ _ _ _ hl =>
@@ -398,6 +400,7 @@ example : FnChecks toy decls pairSig takeApart := by
     · apply Passes.intro
       · rfl
       · exact ⟨rfl, by simp [sinkSig], IndicesOk.nil⟩
+      · intro h; simp_all
       · apply ArgsOk.val
         · apply OperandOk.move
           · exact PlaceOk.openField (PlaceOk.loc rfl) rfl
@@ -502,6 +505,7 @@ example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
     · apply Passes.intro
       · rfl
       · exact ⟨rfl, by simp [bothSig], IndicesOk.nil⟩
+      · intro h; simp_all
       · apply ArgsOk.mut (v := "x'")
         · apply PlaceOk.elem (PlaceOk.loc rfl) rfl
           · apply OperandOk.copy (PlaceOk.loc rfl) trivial rfl
@@ -561,7 +565,7 @@ example : ¬ FnChecks toy decls pickSig (callBoth []) := by
   cases h with | var _ _ h =>
   cases h with | assign _ _ _ hr _ _ _ =>
   cases hr with | call hp _ _ _ _ _ _ =>
-  cases hp with | intro hf _ ha hl hap _ =>
+  cases hp with | intro hf _ _ ha hl hap _ =>
   simp [decls] at hf; subst hf
   cases ha with | «mut» hp1 _ _ _ ha =>
   cases ha with | «mut» hp2 _ _ _ ha =>
