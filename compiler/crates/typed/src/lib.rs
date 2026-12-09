@@ -554,7 +554,7 @@ pub enum Entry {
     /// the call's arguments, proved later (the kernel fills it).
     Hole,
     /// A proof written at the call (role `Proof`).
-    Given(Expr),
+    Given(Box<Expr>),
     /// A permission, with its exact type at this call: the value consumed
     /// or borrowed is chosen from what is in scope.
     Perm { ty: TyId, mode: Mode },
