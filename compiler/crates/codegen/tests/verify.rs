@@ -558,7 +558,7 @@ fn taking_a_trusted_function_address_requires_its_binding() {
 }
 
 #[test]
-fn bitwise_results_keep_operand_types_and_shifts_require_u32() {
+fn bitwise_results_keep_operand_types_and_shifts_take_integers() {
     for op in [Op::Mod, Op::Shl, Op::Shr, Op::BitAnd, Op::BitOr, Op::BitXor] {
         statement(
             Stmt::Assign(
@@ -639,6 +639,8 @@ fn finite_integer_primitive_signatures_are_verified() {
             ),
         );
         verify(&p, 1).unwrap();
+        // A shift counts by an integer of any type up to 64 bits; any
+        // other operation takes two operands of one type.
         p.functions[0].statements[0] = Stmt::Assign(
             Place::local(LocalId(0)),
             Value::Prim(
@@ -648,6 +650,13 @@ fn finite_integer_primitive_signatures_are_verified() {
                 if shift { a.clone() } else { Operand::U32(1) },
             ),
         );
+        if shift {
+            verify(&p, 1).unwrap();
+            p.functions[0].statements[0] = Stmt::Assign(
+                Place::local(LocalId(0)),
+                Value::Prim(op, Overflow::Checked, a.clone(), Operand::Bool(true)),
+            );
+        }
         assert!(verify(&p, 1).unwrap_err().contains("type mismatch"));
     }
 }

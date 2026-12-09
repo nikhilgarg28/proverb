@@ -101,23 +101,23 @@ static inline pv_i128 pv_mul_i128(pv_i128 a, pv_i128 b) {
     return negative ? pv_wide_neg_bits(magnitude) : magnitude;
 }
 
-/* The core proves count < 128. The split at 64 and the early return
+/* The count is below 128 (the callers in lib.rs see to it). The split at 64 and the early return
  * ensure every individual C word shift uses a count in 0..63. */
-static inline pv_u128 pv_shl_u128(pv_u128 a, uint32_t count) {
+static inline pv_u128 pv_rawshl_u128(pv_u128 a, uint32_t count) {
     if (count == 0) return a;
     if (count >= 64) return (pv_u128){a.lo << (count - 64), 0};
     return (pv_u128){(a.hi << count) | (a.lo >> (64 - count)), a.lo << count};
 }
-static inline pv_u128 pv_shr_u128(pv_u128 a, uint32_t count) {
+static inline pv_u128 pv_rawshr_u128(pv_u128 a, uint32_t count) {
     if (count == 0) return a;
     if (count >= 64) return (pv_u128){0, a.hi >> (count - 64)};
     return (pv_u128){a.hi >> count, (a.lo >> count) | (a.hi << (64 - count))};
 }
-static inline pv_i128 pv_shl_i128(pv_i128 a, uint32_t count) { return pv_shl_u128(a, count); }
-static inline pv_i128 pv_shr_i128(pv_i128 a, uint32_t count) {
+static inline pv_i128 pv_rawshl_i128(pv_i128 a, uint32_t count) { return pv_rawshl_u128(a, count); }
+static inline pv_i128 pv_rawshr_i128(pv_i128 a, uint32_t count) {
     /* Arithmetic right shift of negative bits is ~(~a >> count). */
-    if (!pv_wide_negative(a)) return pv_shr_u128(a, count);
-    pv_u128 r = pv_shr_u128((pv_u128){~a.hi, ~a.lo}, count);
+    if (!pv_wide_negative(a)) return pv_rawshr_u128(a, count);
+    pv_u128 r = pv_rawshr_u128((pv_u128){~a.hi, ~a.lo}, count);
     return (pv_i128){~r.hi, ~r.lo};
 }
 
@@ -133,20 +133,20 @@ static inline pv_wide_quot_rem pv_wide_divmod(pv_u128 n, pv_u128 d) {
     if (n.hi == 0) return (pv_wide_quot_rem){{0, n.lo / d.lo}, {0, n.lo % d.lo}};
 
     uint32_t shift = 0;
-    pv_u128 half = pv_shr_u128(n, 1);
+    pv_u128 half = pv_rawshr_u128(n, 1);
     while (!pv_lt_u128(half, d)) {
-        d = pv_shl_u128(d, 1);
+        d = pv_rawshl_u128(d, 1);
         ++shift;
     }
     pv_u128 q = {0, 0};
     for (;;) {
-        q = pv_shl_u128(q, 1);
+        q = pv_rawshl_u128(q, 1);
         if (!pv_lt_u128(n, d)) {
             n = pv_wide_sub_bits(n, d);
             q.lo |= 1;
         }
         if (shift == 0) break;
-        d = pv_shr_u128(d, 1);
+        d = pv_rawshr_u128(d, 1);
         --shift;
     }
     return (pv_wide_quot_rem){q, n};

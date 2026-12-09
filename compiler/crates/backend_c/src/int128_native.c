@@ -42,10 +42,10 @@ static inline pv_i128 pv_div_i128(pv_i128 a, pv_i128 b) {
 }
 static inline pv_u128 pv_mod_u128(pv_u128 a, pv_u128 b) { if (b == 0) pv_abort("integer division by zero"); return a % b; }
 static inline pv_i128 pv_mod_i128(pv_i128 a, pv_i128 b) { if (b == 0) pv_abort("integer division by zero"); return b == -1 ? 0 : a % b; }
-static inline pv_u128 pv_shl_u128(pv_u128 a, uint32_t count) { return a << count; }
-static inline pv_u128 pv_shr_u128(pv_u128 a, uint32_t count) { return a >> count; }
-static inline pv_i128 pv_shl_i128(pv_i128 a, uint32_t count) { return pv_decode_i128((pv_u128)a << count); }
-static inline pv_i128 pv_shr_i128(pv_i128 a, uint32_t count) {
+static inline pv_u128 pv_rawshl_u128(pv_u128 a, uint32_t count) { return a << count; }
+static inline pv_u128 pv_rawshr_u128(pv_u128 a, uint32_t count) { return a >> count; }
+static inline pv_i128 pv_rawshl_i128(pv_i128 a, uint32_t count) { return pv_decode_i128((pv_u128)a << count); }
+static inline pv_i128 pv_rawshr_i128(pv_i128 a, uint32_t count) {
     return a < 0 ? -1 - (pv_i128)((pv_u128)(-(a + 1)) >> count) : (pv_i128)((pv_u128)a >> count);
 }
 static inline pv_u128 pv_band_u128(pv_u128 a, pv_u128 b) { return a & b; }

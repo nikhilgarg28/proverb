@@ -445,26 +445,61 @@ impl Lower<'_> {
                             self.expr(format!("u{inst} {ty} {}, {}", a.v, b.v))
                         }
                     }
-                    Op::Shl | Op::Shr | Op::BitAnd | Op::BitOr | Op::BitXor => {
+                    // A shift by a count of any integer type
+                    // (issues/ir-primitive-modes.md): `>>` is floor division
+                    // by `2^n`; wrapping and proved `<<` give `a * 2^n`
+                    // modulo `2^bits`; checked `<<` aborts unless it fits; a
+                    // negative count aborts. LLVM's shift is poison at a
+                    // count of at least `bits`, so such a count becomes 0 and
+                    // its result is chosen apart.
+                    Op::Shl | Op::Shr => {
+                        let cty = scalar(self.p, b.ty).unwrap();
+                        if matches!(self.p.types[b.ty.0], Type::Integer { signed: true, .. }) {
+                            let nonnegative = self.expr(format!("icmp sge {cty} {}, 0", b.v));
+                            self.require(&nonnegative, 13);
+                        }
+                        let n = if cty == "i64" {
+                            b.v.clone()
+                        } else {
+                            self.expr(format!("zext {cty} {} to i64", b.v))
+                        };
+                        let big = self.expr(format!("icmp uge i64 {n}, {bits}"));
+                        let clamped = self.expr(format!("select i1 {big}, i64 0, i64 {n}"));
+                        let count = match bits {
+                            64 => clamped,
+                            128 => self.expr(format!("zext i64 {clamped} to {ty}")),
+                            _ => self.expr(format!("trunc i64 {clamped} to {ty}")),
+                        };
+                        let right = if signed { "ashr" } else { "lshr" };
+                        if *op == Op::Shr {
+                            let r = self.expr(format!("{right} {ty} {}, {count}", a.v));
+                            let fill = if signed {
+                                self.expr(format!("ashr {ty} {}, {}", a.v, bits - 1))
+                            } else {
+                                "0".to_string()
+                            };
+                            self.expr(format!("select i1 {big}, {ty} {fill}, {ty} {r}"))
+                        } else {
+                            let r = self.expr(format!("shl {ty} {}, {count}", a.v));
+                            if *mode == Overflow::Checked {
+                                let back = self.expr(format!("{right} {ty} {r}, {count}"));
+                                let exact = self.expr(format!("icmp eq {ty} {back}, {}", a.v));
+                                let small = self.expr(format!("xor i1 {big}, true"));
+                                let kept = self.expr(format!("and i1 {small}, {exact}"));
+                                let zero = self.expr(format!("icmp eq {ty} {}, 0", a.v));
+                                let fits = self.expr(format!("or i1 {zero}, {kept}"));
+                                self.require(&fits, 12);
+                            }
+                            self.expr(format!("select i1 {big}, {ty} 0, {ty} {r}"))
+                        }
+                    }
+                    Op::BitAnd | Op::BitOr | Op::BitXor => {
                         let inst = match op {
-                            Op::Shl => "shl",
-                            Op::Shr if signed => "ashr",
-                            Op::Shr => "lshr",
                             Op::BitAnd => "and",
                             Op::BitOr => "or",
-                            Op::BitXor => "xor",
-                            _ => unreachable!(),
+                            _ => "xor",
                         };
-                        let count = if matches!(op, Op::Shl | Op::Shr) && bits != 32 {
-                            self.expr(format!(
-                                "{} i32 {} to {ty}",
-                                if bits < 32 { "trunc" } else { "zext" },
-                                b.v
-                            ))
-                        } else {
-                            b.v.clone()
-                        };
-                        self.expr(format!("{inst} {ty} {}, {count}", a.v))
+                        self.expr(format!("{inst} {ty} {}, {}", a.v, b.v))
                     }
                     Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge => {
                         let op = match (op, signed) {

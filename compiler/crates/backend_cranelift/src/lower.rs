@@ -267,6 +267,75 @@ impl Lower<'_, '_> {
     /// zero divisor aborts unless proved absent; `MIN / -1` aborts when
     /// checked and is `MIN` when wrapping; `MIN % -1` is 0. The machine
     /// instruction is only ever given a divisor it cannot trap on.
+    /// A shift by a count of any integer type (issues/ir-primitive-modes.md):
+    /// `>>` is floor division by `2^n` and never aborts; wrapping and
+    /// proved `<<` give `a * 2^n` modulo `2^bits`; checked `<<` aborts
+    /// unless `a * 2^n` fits. A negative count aborts. The machine shift
+    /// masks its count, so a count of at least `bits` is replaced by 0 and
+    /// its result chosen apart.
+    #[allow(clippy::too_many_arguments)]
+    fn shift(
+        &mut self,
+        op: Op,
+        mode: Overflow,
+        signed: bool,
+        bits: u32,
+        a: ir::Value,
+        n: ir::Value,
+        count_signed: bool,
+    ) -> ir::Value {
+        if count_signed {
+            let nonnegative = self
+                .b
+                .ins()
+                .icmp_imm_s(IntCC::SignedGreaterThanOrEqual, n, 0);
+            self.require(nonnegative, 13);
+        }
+        let n = if self.b.func.dfg.value_type(n) == types::I64 {
+            n
+        } else {
+            self.b.ins().uextend(types::I64, n)
+        };
+        let big = self
+            .b
+            .ins()
+            .icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, n, i64::from(bits));
+        let zero64 = self.b.ins().iconst(types::I64, 0);
+        let count = self.b.ins().select(big, zero64, n);
+        let ty = self.b.func.dfg.value_type(a);
+        let zero = if bits == 128 {
+            self.wide_constant(0)
+        } else {
+            self.b.ins().iconst(ty, 0)
+        };
+        let right = |this: &mut Self, v: ir::Value| {
+            if signed {
+                this.b.ins().sshr(v, count)
+            } else {
+                this.b.ins().ushr(v, count)
+            }
+        };
+        if op == Op::Shr {
+            let r = right(self, a);
+            let fill = if signed {
+                self.b.ins().sshr_imm_u(a, i64::from(bits - 1))
+            } else {
+                zero
+            };
+            return self.b.ins().select(big, fill, r);
+        }
+        let r = self.b.ins().ishl(a, count);
+        if mode == Overflow::Checked {
+            let back = right(self, r);
+            let exact = self.b.ins().icmp(IntCC::Equal, back, a);
+            let small = self.b.ins().bxor_imm_u(big, 1);
+            let kept = self.b.ins().band(small, exact);
+            let is_zero = self.b.ins().icmp(IntCC::Equal, a, zero);
+            let fits = self.b.ins().bor(is_zero, kept);
+            self.require(fits, 12);
+        }
+        self.b.ins().select(big, zero, r)
+    }
     fn div_rem(
         &mut self,
         op: Op,
@@ -739,7 +808,12 @@ impl Lower<'_, '_> {
                 let left = self.operand(a);
                 let operand_ty = self.shared.p.types[left.ty.0].clone();
                 let a = left.value;
-                let b = self.operand(b).value;
+                let right = self.operand(b);
+                let count_signed = matches!(
+                    self.shared.p.types[right.ty.0],
+                    Type::Integer { signed: true, .. }
+                );
+                let b = right.value;
                 let signed = matches!(operand_ty, Type::Integer { signed: true, .. });
                 let bits = match operand_ty {
                     Type::Integer { bits, .. } => bits,
@@ -779,13 +853,8 @@ impl Lower<'_, '_> {
                     (Op::Div | Op::Mod, _) => {
                         (self.div_rem(*op, *mode, signed, bits, a, b), operand_ty)
                     }
-                    (Op::Shl, _) => (self.b.ins().ishl(a, b), operand_ty),
-                    (Op::Shr, _) => (
-                        if signed {
-                            self.b.ins().sshr(a, b)
-                        } else {
-                            self.b.ins().ushr(a, b)
-                        },
+                    (Op::Shl | Op::Shr, _) => (
+                        self.shift(*op, *mode, signed, bits, a, b, count_signed),
                         operand_ty,
                     ),
                     (Op::BitAnd, _) => (self.b.ins().band(a, b), operand_ty),

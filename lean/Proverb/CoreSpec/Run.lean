@@ -27,7 +27,7 @@ without invalidating it.
 Each static is a block allocated before the run starts and holding its
 initializer; a `str` static holds one cell per byte of its text, and its
 place is that block with the text's length. Primitive operations compute as
-in `CoreSpec.Prim`; a shift is stuck. A call P of any other function with no
+in `CoreSpec.Prim`. A call P of any other function with no
 body is stuck.
 
 Fuel bounds the steps of a run, so that a program that loops is reported,

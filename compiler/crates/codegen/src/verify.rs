@@ -462,11 +462,16 @@ impl Verify<'_> {
                 if !arithmetic && *mode != Overflow::Checked {
                     return Err("only arithmetic carries an overflow mode".into());
                 }
-                // Shift counts stay u32 until shift semantics are decided.
+                // A shift's count is an integer of any type; its meaning is
+                // the mathematical one (issues/ir-primitive-modes.md).
                 if matches!(op, Op::Shl | Op::Shr) {
-                    self.expect(b, self.ty(Type::U32)?)?;
-                    if !integer(a) {
-                        return Err("primitive type mismatch: a shift requires an integer".into());
+                    if !integer(a) || !integer(b) {
+                        return Err(
+                            "primitive type mismatch: a shift requires integer operands".into()
+                        );
+                    }
+                    if matches!(self.p.types[b.0], Type::Integer { bits: 128, .. }) {
+                        return Err("a 128-bit shift count is not implemented yet".into());
                     }
                     return Ok(a);
                 }

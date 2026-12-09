@@ -56,7 +56,7 @@ fn the_exported_corpus_reads_and_writes_back_unchanged() {
         );
         count += 1;
     }
-    assert_eq!(count, 257);
+    assert_eq!(count, 280);
 }
 
 /// The compiler's chapter 13 checker gives every program of the corpus the

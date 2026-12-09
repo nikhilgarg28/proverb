@@ -119,6 +119,8 @@ const MESSAGES: &[&str] = &[
     "proverb: integer division by zero\n",
     "proverb: integer negation overflow\n",
     "proverb: integer conversion overflow\n",
+    "proverb: integer shift overflow\n",
+    "proverb: negative shift count\n",
 ];
 
 pub fn emit(p: &Program, options: &Options, native: &NativeOptions) -> Result<Output> {

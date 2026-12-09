@@ -84,9 +84,14 @@ impl Emit<'_> {
     /// and `<` have been rewritten to those.
     fn prim(&self, op: Op, mode: Overflow, a: &Operand, b: &Operand) -> String {
         let ty = &self.p.types[self.operand_ty(a).0];
-        let (x, y) = (self.operand(a), self.operand(b));
-        // Shifts keep their one form until their meaning is decided.
-        let mode = if matches!(op, Op::Shl | Op::Shr) {
+        let (x, mut y) = (self.operand(a), self.operand(b));
+        // A shift's count is clamped first; `>>` has one form in every mode.
+        if matches!(op, Op::Shl | Op::Shr) {
+            let (bits, signed) = integer_tag(&self.p.types[self.operand_ty(b).0])
+                .expect("the verifier checks a shift count is an integer");
+            y = format!("pv_count_{}{bits}({y})", if signed { "i" } else { "u" });
+        }
+        let mode = if op == Op::Shr {
             Overflow::Checked
         } else {
             mode

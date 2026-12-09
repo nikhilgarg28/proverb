@@ -12,7 +12,8 @@ compiled by every backend, and `cargo xtask lean-compare erase` compares
 their erasure. The cases sit at the edges of each mode
 (issues/ir-primitive-modes.md): results that fit and results that do not,
 `MIN / -1`, `MIN % -1`, zero divisors, and conversions across signedness
-and width. Shifts are left out until their meaning is decided.
+and width, and shifts by counts of several types, past the width and
+negative.
 -/
 namespace Proverb.CoreSpec.Kernel.PrimRunLitmus
 open Proverb.CoreSpec Proverb.CoreSpec.Kernel Proverb.CoreSpec.Kernel.KernelLitmus
@@ -67,7 +68,45 @@ def wide (name : String) (op : ArithOp) (mode : OpMode) (s : Bool) (a b want : I
   { name, op := .arith op mode, ins := [T, T], ret := T, args := [int a 128 s, int b 128 s],
     want := some (int want 128 s) }
 
-def cases : List RunCase := [
+/-- `a << n` or `a >> n`, the count of its own type. -/
+def shift (name : String) (op : ArithOp) (mode : OpMode) (w : Nat) (s : Bool) (a : Int)
+    (cw : Nat) (cs : Bool) (n : Int) : RunCase :=
+  let T : Ty := .int w s
+  { name, op := .arith op mode, ins := [T, .int cw cs], ret := T, args := [int a w s, int n cw cs]
+    want := if w == 128 then some (int 0 128 s) else none }
+
+/-- A 128-bit shift, its result compared with `want`. -/
+def wideShift (name : String) (op : ArithOp) (mode : OpMode) (s : Bool) (a n want : Int) : RunCase :=
+  { shift name op mode 128 s a 32 false n with want := some (int want 128 s) }
+
+def shiftCases : List RunCase := [
+  shift "a checked left shift that fits" .shl .checked 8 false 1 32 false 7,
+  shift "a checked left shift that loses bits" .shl .checked 8 false 3 32 false 7,
+  shift "a checked left shift into the sign bit" .shl .checked 8 true 1 32 false 7,
+  shift "a checked left shift of minus one to the minimum" .shl .checked 8 true (-1) 32 false 7,
+  shift "a checked left shift of zero past the width" .shl .checked 8 false 0 8 false 200,
+  shift "a checked left shift past the width" .shl .checked 32 false 1 64 false 40,
+  shift "a checked left shift by a negative count" .shl .checked 32 true 1 32 true (-1),
+  shift "a wrapping left shift that loses bits" .shl .wrapping 8 false 3 32 false 7,
+  shift "a wrapping left shift by the width" .shl .wrapping 8 false 1 32 true 8,
+  shift "a wrapping left shift into the sign bit" .shl .wrapping 32 true 1 8 false 31,
+  shift "a wrapping left shift far past the width" .shl .wrapping 64 false 12345 64 true
+    9223372036854775807,
+  shift "a right shift past the width" .shr .checked 8 false 255 32 false 9,
+  shift "a right shift of a negative value past the width" .shr .checked 8 true (-128) 8 false 200,
+  shift "a right shift rounds toward negative infinity" .shr .checked 32 true (-7) 32 false 1,
+  shift "a wrapping right shift by the width less one" .shr .wrapping 64 true (-1) 16 false 63,
+  shift "a right shift by a huge count" .shr .checked 32 false 7 64 false 9223372036854775808,
+  shift "a wrapping right shift by a negative count" .shr .wrapping 16 false 7 8 true (-3),
+  wideShift "a checked 128-bit left shift that fits" .shl .checked true 1 126 (2 ^ 126),
+  wideShift "a checked 128-bit left shift into the sign bit" .shl .checked true 1 127 0,
+  wideShift "a wrapping 128-bit left shift of minus one" .shl .wrapping true (-1) 127 (-(2 ^ 127)),
+  wideShift "a wrapping unsigned 128-bit left shift by the width" .shl .wrapping false 1 128 0,
+  wideShift "a 128-bit right shift of a negative value past the width" .shr .checked true
+    (-(2 ^ 100)) 200 (-1),
+  wideShift "a 128-bit right shift across the halves" .shr .checked false (2 ^ 100 + 5) 70 (2 ^ 30)]
+
+def cases : List RunCase := shiftCases ++ [
   arith "a checked addition that fits" .add .checked u8 8 false 100 27,
   arith "a checked addition past the maximum" .add .checked u8 8 false 200 100,
   arith "a wrapping addition past the maximum" .add .wrapping u8 8 false 200 100,

@@ -19,8 +19,10 @@ type cannot represent (issues/ir-primitive-modes.md):
 Division and remainder round toward zero. A zero divisor aborts unless the
 operation is proved, where it is undefined. `MIN / -1` is out of range like
 any other result, and `MIN % -1` is `0`. Bitwise operations act on the two's
-complement bits of the width. Shifts are not here: their meaning at counts
-past the width is undecided.
+complement bits of the width. `a << n` is `a * 2^n` and `a >> n` is
+`floor(a / 2^n)`, which always fits; a negative count aborts unless the
+operation is proved, where it is undefined (the owner's decision of
+2026-12-09: the mathematical meaning, as for `+` and `*`).
 -/
 namespace Proverb.CoreSpec.Prim
 
@@ -69,7 +71,16 @@ def arith (op : ArithOp) (mode : OpMode) (width : Nat) (signed : Bool) (a b : In
   | .and => bitwise Nat.land
   | .or => bitwise Nat.lor
   | .xor => bitwise Nat.xor
-  | .shl | .shr => .undefined "a shift, whose meaning is not decided yet"
+  | .shl | .shr =>
+    if b < 0 then
+      if mode == .proved then .undefined "a proved shift by a negative count" else .abort
+    else
+      -- Past the widest type every count shifts alike; clamping keeps
+      -- `2^b` small.
+      let p : Int := 2 ^ (min b.toNat 256)
+      if op == .shl then byMode mode width signed (a * p)
+      -- Floor division, which `/` on `Int` is for a positive divisor.
+      else .int (a / p)
 
 def cmp (op : CmpOp) (a b : Int) : Bool :=
   match op with
