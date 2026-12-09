@@ -1,5 +1,5 @@
 {
-  "question": "Does a chain make known only its links?",
+  "question": "Is an operand checked knowing only the links before it, not those after?",
   "spec": [
     "ops.compare.chain.eval"
   ],
@@ -7,7 +7,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn f(lo: u32, x: u32, hi: u32) -> u32 {\n    if lo < x < hi { prove!(x < lo); 1 } else { 0 }\n}\n"
+    "app/src/lib.prvb": "fn f(v: &[usize], i: usize) -> bool {\n    v[i] >= v.len() > i\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

@@ -1,6 +1,6 @@
 # RFC 0035: Comparison chains
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/comparison-chains.md
 - **Supersedes:** none
 
@@ -20,8 +20,8 @@ The owner decided on 2026-12-09 that comparisons chain in one direction,
 with `==` in either, as Dafny's do (C1 on
 [comparison-chains](../../issues/comparison-chains.md)).
 
-Accepting this RFC authorizes the proposed chapter 36 and its 12 package
-examples. Nothing has run: one example parses today, and the others are
+Accepting this RFC authorizes the proposed chapter 36 and its 17 package
+examples. Nothing has run: two examples parse today, and the others are
 marked `unparsed` until the parser is built.
 
 ## Motivation
@@ -30,7 +30,7 @@ Contracts and loop conditions state ranges constantly:
 
 ```
 fn get(v: &[u32], i: usize) -> u32 { if 0 <= i && i < v.len() { v[i] } else { 0 } }
-fn mid(lo: u32, hi: u32) -> u32 needs(@(lo < hi && hi < 1000)) gives(@(lo <= result && result < hi)) { lo }
+fn mid(lo: u32, hi: u32) -> (r: u32) needs(@(lo < hi && hi < 1000)) gives(@(lo <= r && r < hi)) { lo }
 forall |i: Nat| 0 <= i && i < n ==> s[i] <= s[i + 1]
 ```
 
@@ -39,7 +39,7 @@ j < m` for `i < m`) is easy to miss. The chained form says it once:
 
 ```
 fn get(v: &[u32], i: usize) -> u32 { if 0 <= i < v.len() { v[i] } else { 0 } }
-fn mid(lo: u32, hi: u32) -> u32 needs(@(lo < hi < 1000)) gives(@(lo <= result < hi)) { lo }
+fn mid(lo: u32, hi: u32) -> (r: u32) needs(@(lo < hi < 1000)) gives(@(lo <= r < hi)) { lo }
 forall |i: Nat| 0 <= i < n ==> s[i] <= s[i + 1]
 ```
 
@@ -60,36 +60,63 @@ chain of `==` alone is both. These are errors, each suggesting `&&`:
 
 **Meaning.** `e0 op1 e1 .. opn en` is `e0 op1 e1 && .. && e(n-1) opn en`
 with each `ei` evaluated at most once. Each link is checked as the lone
-comparison it is: its operands must be comparable by its operator, and its
-result is `bool` (or a proposition, in a contract). The facts are the
+comparison it is: its operands must be comparable by its operator, and
+`===` is allowed only in logical code, as it is alone (`logic.eq`). The
+links are joined as `&&` joins them where the chain is written, so in
+logical code (contracts, logic functions, `prove!`, quantifier bodies) a
+chain may join `==` and `===` links. A link whose operands do not compare
+is one error, at the first such link. The facts are the
 `&&` reading's: the then branch of `if 0 <= i < n` knows both links, and
 the third operand of `i < v.len() <= v[i]` is checked knowing the first
 link, so `v[i]` is in bounds.
 
-**Evaluation.** Left to right, stopping at the first false link. A middle
-operand that is a place (`v[i]`, `x.f`, `*p`) is evaluated to its place
-once and compared there by reference, as a lone comparison compares its
-operands; no copy is made, so a non-`Copy` operand is fine. Any other
-middle operand is evaluated into a temporary, dropped when the chain ends.
+**Evaluation.** Left to right, stopping at the first false link; each
+operand is evaluated, and each link checked, knowing that the links
+before it hold. A middle operand that is a place (`values.place`: a
+local, a field, an element, an accessor's result) is evaluated to its
+place once and borrowed shared from then until its second link is
+compared, as each lone comparison borrows its operands
+(`values.modes.operators`). No copy is made, so a non-`Copy` operand is
+fine, and a later operand that needs the place exclusively is rejected:
+in `lo < x < f(&mut x)` the second link would otherwise compare a value
+the first link never saw. Any other middle operand is evaluated into a
+temporary, dropped when the chain ends, in reverse order of creation,
+whether or not evaluation stopped early; a temporary that may not be
+dropped (`types.class.discard`) is rejected, as for a lone comparison.
 `0 < next(&mut c) <= 9` calls `next` once.
+
+**Facts.** Those of the `&&` reading: where the chain is true, each link;
+where it is false, only that not all of them hold. In logical code a
+chain is the conjunction of its links, each well formed knowing the
+links before it, so `@(i < s.len() <= s[i])` is well formed.
 
 **What stays.** A comparison in parentheses is an operand like any other,
 so `(a == b) == c` compares a `bool` with `c`, as in Rust. Ranges still do
 not chain. The precedence of the comparison row is unchanged.
 
-**Type arguments.** `f<T>(x)` is read by lookahead
-(`syntax.expr.generic-args`, RFC 0028): `<` begins type arguments only if
-they close with `>` followed by `(` or `::`. Every valid chain has its
-operators in one direction, so a chain `a < b < c` never ends in `>`
-and is never read as type arguments. `a < b > (c)` is read as a call, as
-it is today; as a chain it would be an error anyway.
+**Type arguments.** The parser reads `f<T>(x)` by lookahead (RFC 0028,
+proposed in #140, `syntax.expr.generic-args`; built in
+`compiler/crates/syntax/src/exprs.rs`): `<` after a name begins type
+arguments only if they close with `>` followed by `(` or `::`. Chains
+leave the lookahead unchanged, and it has the same two hazards with
+chains as with lone comparisons:
+
+- across a comma: in `g(lo < x < hi, y > (z))`, `x<hi, y>(z)` reads as a
+  call with type arguments. Write `(y > z)`.
+- after `as`: a type is read whole, so `0 <= i as usize < n` reads
+  `usize<n ..` as type arguments, as `i as usize < n` does today. Write
+  `(i as usize)`.
+
+A valid chain never mixes directions, so the lookahead cannot turn a
+valid chain's own `<` and `>` into a pair.
 
 ## Rules
 
 | Rule | Examples |
 |---|---|
-| `ops.compare.chain` | `litmus-packages/comparison-chains/bounds-check.accept.json`, `litmus-packages/comparison-chains/contract-chain.accept.json`, `litmus-packages/comparison-chains/descending.accept.json`, `litmus-packages/comparison-chains/equality-chain.accept.json`, `litmus-packages/comparison-chains/equality-in-ascending.accept.json`, `litmus-packages/comparison-chains/link-types.reject.json`, `litmus-packages/comparison-chains/mixed-direction.reject.json`, `litmus-packages/comparison-chains/not-equal-chain.reject.json`, `litmus-packages/comparison-chains/parenthesized-bool.accept.json` |
-| `ops.compare.chain.eval` | `litmus-packages/comparison-chains/fact-is-the-links.reject.json`, `litmus-packages/comparison-chains/middle-once.accept.json`, `litmus-packages/comparison-chains/short-circuit.accept.json` |
+| `ops.compare.chain` | `litmus-packages/comparison-chains/bounds-check.accept.json`, `litmus-packages/comparison-chains/contract-chain.accept.json`, `litmus-packages/comparison-chains/descending.accept.json`, `litmus-packages/comparison-chains/equality-chain.accept.json`, `litmus-packages/comparison-chains/equality-in-ascending.accept.json`, `litmus-packages/comparison-chains/link-types.reject.json`, `litmus-packages/comparison-chains/logical-sameness-chain.accept.json`, `litmus-packages/comparison-chains/mixed-direction.reject.json`, `litmus-packages/comparison-chains/not-equal-chain.reject.json`, `litmus-packages/comparison-chains/not-same-chain.reject.json` |
+| `ops.compare.chain.eval` | `litmus-packages/comparison-chains/else-knows-negation.reject.json`, `litmus-packages/comparison-chains/later-link-order.reject.json`, `litmus-packages/comparison-chains/middle-borrowed.reject.json`, `litmus-packages/comparison-chains/middle-once.accept.json`, `litmus-packages/comparison-chains/short-circuit.accept.json` |
+| `ops.precedence.chain` | `litmus-packages/comparison-chains/parenthesized-bool.accept.json`, `litmus-packages/comparison-chains/parenthesized-operand.reject.json`, `litmus/ops-precedence/comparisons-joined.accept.prvb` |
 
 ## Revised rules
 
@@ -107,7 +134,7 @@ it is today; as a chain it would be an error anyway.
 | Erasure and runtime behavior | Elaboration writes the `&&` reading with the middle operands bound once. No new Core construct. |
 | Modules, compilation and caching | None. |
 | C interoperability | None. |
-| Diagnostics | P0014 changes: a mixed-direction chain and a chain with `!=` or `!==` get their own messages, suggesting `&&`. A valid chain is no longer an error. |
+| Diagnostics | P0014 changes: a mixed-direction chain and a chain with `!=` or `!==` get their own messages, suggesting `&&`. A valid chain is no longer an error, so the P0014 page's reject example (`a < b < c`), the parser's UI test `tests/ui/chained-comparison`, the chained-comparison case in `compiler/xtask/src/rfc.rs` and `GRAMMAR.md` change in the build. |
 | Trust model and Lean model | No trust change. The Lean grammar model and the elaboration model gain chains. |
 
 ## Alternatives
@@ -120,6 +147,9 @@ it is today; as a chain it would be an error anyway.
   that compiles today, since that form is an error now.
 - **Python's chains** (any mix, `!=` included): `a < b > c` and
   `a != b != c` read as something they do not mean.
+- **Copy a middle place into a temporary**: no borrow across the chain,
+  but a non-`Copy` middle operand could not be compared, and
+  `lo < x < f(&mut x)` would silently compare two versions of `x`.
 - **No short-circuit**: every operand evaluated. It loses the facts a
   later link needs (`i < v.len() <= v[i]`) and differs from `&&`.
 
@@ -136,16 +166,20 @@ it is today; as a chain it would be an error anyway.
 ## Unresolved questions
 
 C1 is decided. C2 (`===` and `!==` follow `==` and `!=`), C3 (short-circuit)
-and C4 (a middle place is compared in place) are on
+and C4 (a middle place is borrowed in place) are on
 [comparison-chains](../../issues/comparison-chains.md), each recommended
-(a); they follow from C1 and the `&&` reading, and block only the
-evaluation rule.
+(a). C2 blocks `ops.compare.chain`'s operator sets and the `===`
+examples; C3 and C4 block `ops.compare.chain.eval`.
 
 Implementation sequence, in one build PR after acceptance:
 
 1. The parser reads a chain as one node with its operators in order, and
    reports P0014's two new messages; the Lean grammar model follows and
-   `cargo xtask lean-compare parse` compares them.
+   `cargo xtask lean-compare parse` compares them. The P0014 page gets
+   the two new rejections as its examples; the parser's UI test, `rfc.rs`
+   and `GRAMMAR.md` follow. `mixed-direction`, `not-equal-chain` and
+   `not-same-chain` swap their `unparsed` marks for `"stage": "syntax"`
+   (an expectation change named in that PR).
 2. Type checking checks each link alone; the Lean check reference follows.
 3. Elaboration writes the `&&` reading with middle operands bound once,
    with the Lean elaboration model.
