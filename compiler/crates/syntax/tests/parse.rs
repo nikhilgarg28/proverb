@@ -469,3 +469,68 @@ fn proof_bang_takes_a_proposition_and_an_optional_witness() {
         check(&text, &parsed);
     }
 }
+
+#[test]
+fn bang_forms_and_formatting_literals_are_trees() {
+    let text = r#"fn check(t: Ticket, x: u32, v: &[u32]) -> Held<Ticket> {
+    assert!(x == 3u32);
+    assert!(x == 3u32, f"x is {x}");
+    assert_eq!(x, v[0], "first");
+    debug!(f"ticket {t.id:>8} of {v[x]:#x} {{literal}}");
+    custom!(x, 1);
+    let h = held!(t);
+    h
+}"#;
+    let parsed = parse(text);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    check(text, &parsed);
+    let forms: Vec<_> = parsed
+        .tree
+        .all()
+        .filter(|n| {
+            matches!(
+                n.kind(),
+                Kind::AssertExpr
+                    | Kind::AssertEqExpr
+                    | Kind::DebugExpr
+                    | Kind::BangExpr
+                    | Kind::HeldExpr
+                    | Kind::FormatHole
+            )
+        })
+        .map(|n| (n.kind(), n.text(text)))
+        .collect();
+    assert_eq!(
+        forms,
+        [
+            (Kind::AssertExpr, "assert!(x == 3u32)"),
+            (Kind::AssertExpr, r#"assert!(x == 3u32, f"x is {x}")"#),
+            (Kind::FormatHole, "{x}"),
+            (Kind::AssertEqExpr, r#"assert_eq!(x, v[0], "first")"#),
+            (
+                Kind::DebugExpr,
+                r#"debug!(f"ticket {t.id:>8} of {v[x]:#x} {{literal}}")"#
+            ),
+            (Kind::FormatHole, "{t.id:>8}"),
+            (Kind::FormatHole, "{v[x]:#x}"),
+            (Kind::BangExpr, "custom!(x, 1)"),
+            (Kind::HeldExpr, "held!(t)"),
+        ]
+    );
+    // a hole holds the place as an expression, then its format
+    let hole = parsed
+        .tree
+        .all()
+        .find(|n| n.kind() == Kind::FormatHole && n.text(text) == "{t.id:>8}")
+        .unwrap();
+    let kinds: Vec<_> = hole.children().map(|c| c.kind()).collect();
+    assert_eq!(
+        kinds,
+        [
+            Kind::LBrace,
+            Kind::FieldExpr,
+            Kind::FormatSpec,
+            Kind::RBrace
+        ]
+    );
+}

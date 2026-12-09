@@ -1,0 +1,37 @@
+error[P0007]: `>>>8` is not a format
+ --> format-literals.prvb:1:27
+  |
+1 | fn a(x: u32) { debug!(f"{x:>>>8}"); }
+  |                           ^^^^^ not a format
+  |
+  = a format is `[[fill]align][+][#][0][width][.precision][type]`, where align is `<`, `^` or `>` and type is `?`, `x`, `X`, `b` or `e`
+
+error[P0007]: a hole of a formatting literal names no place
+ --> format-literals.prvb:2:26
+  |
+2 | fn b(x: u32) { debug!(f"{}"); }
+  |                          ^ expected a place before this
+help: write the place to show, as in `{count}`, or `{{` for a brace
+
+error[P0007]: a `}` in a formatting literal closes no hole
+ --> format-literals.prvb:3:27
+  |
+3 | fn c(x: u32) { debug!(f"x } y"); }
+  |                           ^ no `{` opens a hole before it
+help: write `}}` for a brace in the text
+
+error[P0007]: `q` is not a format
+ --> format-literals.prvb:4:27
+  |
+4 | fn d(x: u32) { debug!(f"{x:q}"); }
+  |                           ^^ not a format
+  |
+  = a format is `[[fill]align][+][#][0][width][.precision][type]`, where align is `<`, `^` or `>` and type is `?`, `x`, `X`, `b` or `e`
+
+error[P0002]: this hole of a formatting literal is never closed
+ --> format-literals.prvb:5:25
+  |
+5 | fn e(x: u32) { debug!(f"{x"); }
+  |                         ^ the hole starts here
+  |                           - and has no `}` before here
+

@@ -32,8 +32,12 @@ either; `list(x)` is zero or more `x` separated by `,` with an optional
   and an exponent make a float; a suffix names the type (`7u32`,
   `2.5f64`).
 - Strings: `"..."` with escapes `\n \r \t \\ \" \' \0 \xNN \u{..}`;
-  `r"..."` with none; `b"..."` of bytes; `f"..{e}.."` formatted. A string
-  ends on the line it starts on. Characters: `'x'`, `b'x'`.
+  `r"..."` with none; `b"..."` of bytes. A string ends on the line it
+  starts on. Characters: `'x'`, `b'x'`.
+- A formatting literal `f"..{place:format}.."` is several tokens: `f"`,
+  each run of text (escapes, `{{` and `}}` included), each hole as `{`,
+  the tokens of its place, the format from its `:` to before its `}` as
+  one token, and `}`, then the closing `"`. It too ends on its line.
 - `<`, `>`, `&` and `|` are always tokens of one character. Two that touch
   are read as one operator (`<<`, `>=`, `&&`, `||`, `<==>`) where an
   operator can stand.
@@ -171,9 +175,32 @@ atom        = literal | `_` | path
             | `using` pattern `=` expr block
             | `continue`
             | `prove` `!`? `(` expr `)` (`by` expr)?
-            | `assume` `!` `(` expr `)`
+            | `unfold` `!` `(` expr `)`
+            | name `!` `(` bang-args `)`                -- a built-in form
+            | format
+format      = `f"` ( text | `{` expr (`:` format-spec)? `}` )* `"`
+format-spec = ([fill] (`<` | `^` | `>`))? `+`? `#`? `0`? digits? (`.` digits)?
+              (`?` | `x` | `X` | `b` | `e`)?
 path        = (name | `self` | `Self`) generic-args? (`::` (name | `Self`) generic-args?)*
 ```
+
+The built-in forms of chapter 20 and what each takes between its
+parentheses:
+
+| Form | Arguments |
+|---|---|
+| `snap!`, `model!`, `final!` | one place |
+| `held!` | one value |
+| `assume!` | one proposition, or `_` |
+| `cfg!` | one configuration predicate |
+| `abort!` | none |
+| `debug!` | one formatting literal |
+| `assert!` | a condition, then optionally a message |
+| `assert_eq!` | two values, then optionally a message |
+
+Any other bare `name!(..)` is read as a form with any expressions as
+arguments, and name resolution reports that it does not exist. A built-in
+form after `::` is an error: a form is never qualified.
 
 A bare `compute` after `by` selects the computation procedure. A call
 such as `by compute(n)` and a parenthesized proof such as `by (compute)`

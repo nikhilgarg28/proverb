@@ -217,6 +217,16 @@ impl Lexer<'_> {
 
     fn run(&mut self) {
         while self.pos < self.bytes.len() {
+            self.token();
+        }
+        let end = self.bytes.len();
+        self.pos = end;
+        self.push(Kind::Eof, end);
+    }
+
+    /// One token, or the white space or comment at `self.pos`.
+    fn token(&mut self) {
+        {
             let start = self.pos;
             let b = self.bytes[start];
             match b {
@@ -231,7 +241,7 @@ impl Lexer<'_> {
                 }
                 b'"' => self.string(start, 1, true),
                 b'r' if self.raw_hashes().is_some() => self.raw_string(start),
-                b'f' if self.peek(1) == b'"' => self.string(start, 2, true),
+                b'f' if self.peek(1) == b'"' => self.format_literal(start),
                 b'b' if self.peek(1) == b'"' => self.string(start, 2, true),
                 b'b' if self.peek(1) == b'\'' => {
                     self.pos += 1;
@@ -245,9 +255,6 @@ impl Lexer<'_> {
                 },
             }
         }
-        let end = self.bytes.len();
-        self.pos = end;
-        self.push(Kind::Eof, end);
     }
 
     fn raw_hashes(&self) -> Option<usize> {
@@ -412,6 +419,134 @@ impl Lexer<'_> {
                 .note(why),
             );
         }
+    }
+
+    /// A formatting literal `f".."` (`text.fmt.literal`), with `self.pos` at
+    /// its `f`. It is several tokens: `FormatStart` for `f"`, `FormatText`
+    /// for each run of text (escapes and `{{` `}}` included), each hole as
+    /// `{`, the ordinary tokens of its place, an optional `FormatSpec` from
+    /// its `:` to before its `}`, and `}`, then `FormatEnd` for `"`. Like a
+    /// string, it ends on the line it starts on.
+    fn format_literal(&mut self, start: usize) {
+        self.pos = start + 2;
+        self.push(Kind::FormatStart, start);
+        loop {
+            let text = self.pos;
+            let stop = loop {
+                match self.peek(0) {
+                    b'"' => break Some(b'"'),
+                    b'\n' => break None,
+                    0 if self.pos >= self.bytes.len() => break None,
+                    b'\\' => self.escape(false),
+                    b'{' | b'}' if self.peek(1) == self.peek(0) => self.pos += 2,
+                    b'{' => break Some(b'{'),
+                    b'}' => {
+                        let at = self.pos;
+                        self.pos += 1;
+                        self.error(
+                            Diagnostic::new(
+                                codes::BAD_FORMAT,
+                                "a `}` in a formatting literal closes no hole",
+                                Span::new(at as u32, self.pos as u32),
+                                "no `{` opens a hole before it",
+                            )
+                            .help("write `}}` for a brace in the text"),
+                        );
+                    }
+                    _ => self.pos += self.char_here().map_or(1, char::len_utf8),
+                }
+            };
+            if self.pos > text {
+                self.push(Kind::FormatText, text);
+            }
+            match stop {
+                Some(b'"') => {
+                    let quote = self.pos;
+                    self.pos += 1;
+                    self.push(Kind::FormatEnd, quote);
+                    return;
+                }
+                // an unclosed hole is reported as such, and ends the literal
+                Some(_) => {
+                    if !self.hole() {
+                        return;
+                    }
+                }
+                None => {
+                    self.unclosed_format(start);
+                    return;
+                }
+            }
+        }
+    }
+
+    /// A hole of a formatting literal, with `self.pos` at its `{`. Returns
+    /// whether the literal goes on after it: false if the line or the text
+    /// ended inside it.
+    fn hole(&mut self) -> bool {
+        let open = self.pos;
+        self.pos += 1;
+        self.push(Kind::LBrace, open);
+        let mut depth = 0usize;
+        loop {
+            match self.peek(0) {
+                b' ' | b'\t' | b'\r' => self.pos += 1,
+                b'\n' | b'"' => break,
+                0 if self.pos >= self.bytes.len() => break,
+                b'}' if depth == 0 => {
+                    let close = self.pos;
+                    self.pos += 1;
+                    self.push(Kind::RBrace, close);
+                    return true;
+                }
+                b':' if depth == 0 && self.peek(1) != b':' => {
+                    let spec = self.pos;
+                    while !matches!(self.peek(0), b'}' | b'"' | b'\n')
+                        && self.pos < self.bytes.len()
+                    {
+                        self.pos += self.char_here().map_or(1, char::len_utf8);
+                    }
+                    self.push(Kind::FormatSpec, spec);
+                }
+                b => {
+                    match b {
+                        b'(' | b'[' | b'{' => depth += 1,
+                        b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+                        _ => {}
+                    }
+                    self.token();
+                }
+            }
+        }
+        self.error(
+            Diagnostic::new(
+                codes::UNCLOSED_LITERAL,
+                "this hole of a formatting literal is never closed",
+                Span::new(open as u32, open as u32 + 1),
+                "the hole starts here",
+            )
+            .also(Span::at(self.pos as u32), "and has no `}` before here"),
+        );
+        // the `"` that stopped the hole closes the literal
+        if self.peek(0) == b'"' {
+            let quote = self.pos;
+            self.pos += 1;
+            self.push(Kind::FormatEnd, quote);
+        }
+        false
+    }
+
+    fn unclosed_format(&mut self, start: usize) {
+        self.error(
+            Diagnostic::new(
+                codes::UNCLOSED_LITERAL,
+                "this formatting literal is never closed",
+                Span::new(start as u32, start as u32 + 2),
+                "the literal starts here",
+            )
+            .also(Span::at(self.pos as u32), "and has no closing `\"` by the end of the line")
+            .note("a formatting literal ends on the line it starts on; write `\\n` for a line break inside one"),
+        );
     }
 
     /// A string whose opening quote ends `prefix` bytes after `start`.
@@ -644,11 +779,78 @@ mod tests {
         use Kind::*;
         assert_eq!(
             kinds(r#""a\n\"b" r"\d" b"\xff" f"{n}" 'x' '\'' b'\n'"#),
-            [Str, Str, Str, Str, Char, Char, Char, Eof]
+            [
+                Str,
+                Str,
+                Str,
+                FormatStart,
+                LBrace,
+                Ident,
+                RBrace,
+                FormatEnd,
+                Char,
+                Char,
+                Char,
+                Eof
+            ]
         );
         let lexed = lex("a // one\nb //~ two");
         assert_eq!(lexed.comments.len(), 2);
         assert_eq!(lexed.toks.len(), 3);
+    }
+
+    #[test]
+    fn formatting_literals() {
+        use Kind::*;
+        fn pieces(text: &str) -> Vec<(Kind, &str)> {
+            let lexed = lex(text);
+            assert!(lexed.diags.is_empty(), "{text}: {:?}", lexed.diags);
+            lexed
+                .toks
+                .iter()
+                .map(|t| (t.kind, &text[t.start as usize..t.end as usize]))
+                .collect()
+        }
+        assert_eq!(
+            pieces(r#"f"n = {a.b[i]:>8}{{}}\n""#),
+            [
+                (FormatStart, "f\""),
+                (FormatText, "n = "),
+                (LBrace, "{"),
+                (Ident, "a"),
+                (Dot, "."),
+                (Ident, "b"),
+                (LBracket, "["),
+                (Ident, "i"),
+                (RBracket, "]"),
+                (FormatSpec, ":>8"),
+                (RBrace, "}"),
+                (FormatText, "{{}}\\n"),
+                (FormatEnd, "\""),
+                (Eof, ""),
+            ]
+        );
+        assert_eq!(
+            pieces(r#"f"{m::x:?}""#)
+                .iter()
+                .map(|p| p.0)
+                .collect::<Vec<_>>(),
+            [
+                FormatStart,
+                LBrace,
+                Ident,
+                ColonColon,
+                Ident,
+                FormatSpec,
+                RBrace,
+                FormatEnd,
+                Eof
+            ]
+        );
+        for broken in [r#"f"a } b""#, "f\"{x\n", "f\"{x}"] {
+            let lexed = lex(broken);
+            assert_eq!(lexed.diags.len(), 1, "{broken}: {:?}", lexed.diags);
+        }
     }
 
     #[test]

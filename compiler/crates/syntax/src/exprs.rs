@@ -74,9 +74,41 @@ impl P<'_> {
 
     pub(crate) fn at_expr_start(&self) -> bool {
         self.at_any(&[
-            Ident, Int, Float, Str, Char, Underscore, LParen, LBrace, LBracket, Minus, Bang, Star,
-            Amp, Pipe, DotDot, True, False, If, Match, While, Loop, For, Return, Break, Continue,
-            Move, Forall, Exists, Prove, Unfold, Using, SelfLower, SelfUpper, Lt,
+            Ident,
+            Int,
+            Float,
+            Str,
+            FormatStart,
+            Char,
+            Underscore,
+            LParen,
+            LBrace,
+            LBracket,
+            Minus,
+            Bang,
+            Star,
+            Amp,
+            Pipe,
+            DotDot,
+            True,
+            False,
+            If,
+            Match,
+            While,
+            Loop,
+            For,
+            Return,
+            Break,
+            Continue,
+            Move,
+            Forall,
+            Exists,
+            Prove,
+            Unfold,
+            Using,
+            SelfLower,
+            SelfUpper,
+            Lt,
         ]) || (self.explicit_modules
             && (self.at_attribute() || self.at(ColonColon) && self.nth(1) == Ident))
     }
@@ -394,72 +426,11 @@ impl P<'_> {
                 self.bump();
                 Hole
             }
-            Ident
-                if self.nth(1) == Bang && matches!(self.text_of(0), "snap" | "final" | "model") =>
-            {
-                let form = match self.text_of(0) {
-                    "snap" => SnapExpr,
-                    "final" => FinalExpr,
-                    _ => ModelExpr,
-                };
-                self.bump_n(2);
-                if self.expect(LParen, "`(` before the captured place") {
-                    self.expr_in_brackets();
-                    self.expect(RParen, "`)` after the captured place");
-                }
-                form
+            FormatStart => {
+                self.abandon(m);
+                return Some(self.format_literal());
             }
-            Ident if self.nth(1) == Bang && self.at_word(0, "assume") => {
-                self.bump_n(2);
-                if self.expect(LParen, "`(` before the assumed proposition") {
-                    self.expr_in_brackets();
-                    self.expect(RParen, "`)` after the assumed proposition");
-                }
-                AssumeExpr
-            }
-            Ident if self.at_word(0, "cfg") && self.nth(1) == Bang => {
-                self.bump();
-                self.bump();
-                if self.expect(LParen, "`(` and a configuration predicate") {
-                    let start = self.prev_end();
-                    let mut end = start;
-                    let mut depth = 1;
-                    while depth > 0 && !self.at(Eof) {
-                        match self.nth(0) {
-                            LParen => depth += 1,
-                            RParen => {
-                                depth -= 1;
-                                end = self.tok(0).start;
-                            }
-                            _ => {}
-                        }
-                        self.bump();
-                    }
-                    if depth > 0 {
-                        self.expected("`)` after the configuration predicate");
-                    } else if let Err(message) = crate::configuration::parse_cfg_arguments(
-                        &self.text[start as usize..end as usize],
-                    ) {
-                        self.report(|_| {
-                            Diagnostic::new(
-                                codes::BAD_CONFIGURATION,
-                                message,
-                                Span::new(start, end),
-                                "invalid configuration predicate",
-                            )
-                        });
-                    }
-                }
-                CfgExpr
-            }
-            Ident if self.nth(1) == Bang && self.at_word(0, "abort") => {
-                self.bump();
-                self.bump();
-                if self.expect(LParen, "`(` after `abort!`") {
-                    self.expect(RParen, "`)` because `abort!()` takes no arguments");
-                }
-                AbortExpr
-            }
+            Ident if self.nth(1) == Bang => self.bang_form(),
             ColonColon if self.explicit_modules && self.nth(1) == Ident => {
                 self.bump();
                 return Some(self.path_expr(m));
@@ -604,6 +575,39 @@ impl P<'_> {
             }
         };
         Some(self.close(m, kind))
+    }
+
+    /// `(predicate)` of `cfg!`, with the current token the `(`.
+    pub(crate) fn cfg_arguments(&mut self) {
+        self.bump();
+        let start = self.prev_end();
+        let mut end = start;
+        let mut depth = 1;
+        while depth > 0 && !self.at(Eof) {
+            match self.nth(0) {
+                LParen => depth += 1,
+                RParen => {
+                    depth -= 1;
+                    end = self.tok(0).start;
+                }
+                _ => {}
+            }
+            self.bump();
+        }
+        if depth > 0 {
+            self.expected("`)` after the configuration predicate");
+        } else if let Err(message) =
+            crate::configuration::parse_cfg_arguments(&self.text[start as usize..end as usize])
+        {
+            self.report(|_| {
+                Diagnostic::new(
+                    codes::BAD_CONFIGURATION,
+                    message,
+                    Span::new(start, end),
+                    "invalid configuration predicate",
+                )
+            });
+        }
     }
 
     /// `using pattern = scope`, up to but not including `;` or the body.
@@ -775,19 +779,11 @@ impl P<'_> {
                     break;
                 }
             }
-            if self.nth(1) == Bang
-                && matches!(
-                    self.text_of(0),
-                    "assume" | "prove" | "snap" | "final" | "model"
-                )
-            {
-                let message = match self.text_of(0) {
-                    "prove" => "the proof expression `prove!` cannot be qualified",
-                    "snap" => "the snapshot expression `snap!` cannot be qualified",
-                    "model" => "the model expression `model!` cannot be qualified",
-                    "final" => "the final-value expression `final!` cannot be qualified",
-                    _ => "the proof expression `assume!` cannot be qualified",
-                };
+            if self.nth(1) == Bang && crate::builtin::is_builtin(self.text_of(0)) {
+                let message = format!(
+                    "the built-in form `{}!` cannot be qualified",
+                    self.text_of(0)
+                );
                 self.report(|p| {
                     Diagnostic::new(
                         codes::EXPECTED,
