@@ -9,8 +9,5 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/lib.prvb": "logic fn ratio(x: Nat, y: Nat) -> Nat needs(@(y > 0)) { x / y }\nlogic fn all_bounded(x: Nat) -> Prop {\n    forall |y: Nat| (h: y > 0) ==> ratio(x, y)#(h) <= x\n}\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "a name on a condition, `(h: c)`, is RFC 0042 syntax the parser does not read yet"
   }
 }

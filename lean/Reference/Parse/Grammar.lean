@@ -1510,7 +1510,12 @@ partial def atom : P Nat := do
     bump
     let ns ← enterBrackets
     let mut kind := "TupleExpr"
-    if !(← at_ "RParen") then
+    -- `(h: c)`, a named condition (`logic.facts.flow.named`)
+    if ((← nth 0) == "Ident" || (← nth 0) == "Underscore") && (← nth 1) == "Colon" then
+      bump; bump
+      expr
+      kind := "NamedCond"
+    else if !(← at_ "RParen") then
       expr
       kind := if ← at_ "Comma" then "TupleExpr" else "ParenExpr"
       while ← eat "Comma" do
