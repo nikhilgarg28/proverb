@@ -473,6 +473,8 @@ impl Types<'_> {
             } => self.logic_call(e, callee, args, needs, s),
             K::If { cond, then, els } => self.logic_if(e, cond, then, els.as_deref(), s),
             K::Block(b) => self.logic_block(b, s),
+            K::Unfold { call } => Ok(self.unfold(call, s)?.1),
+            K::Final(x) => self.final_value(e, *x, s),
             K::Struct { fields, base: None } => {
                 let (_, adt, _) = self.adt_at(e.node, e.ty)?;
                 let [(ctor, decl)] = &adt.ctors[..] else {
@@ -525,6 +527,61 @@ impl Types<'_> {
     fn model(&self, e: &t::Expr, s: &mut Scope) -> R<c::Tm> {
         let at = self.snapshot(e, s)?;
         Ok(match self.d.ty(e.ty) {
+            t::Ty::Int(i) => {
+                let (width, signed) = self.int(*i);
+                k::int_model_of(width, signed, at)
+            }
+            t::Ty::Bool => at,
+            _ => return unsupported(e.node, "the model of a value of this type"),
+        })
+    }
+
+    /// `unfold!(f(args))` (`logic.unfold`): the proposition that the call
+    /// is the callee's body at the arguments, and its proof, `Eq.refl` of
+    /// the call, which the kernel checks by unfolding `f` once. The body is
+    /// `f`'s definition applied to the arguments.
+    pub(super) fn unfold(&self, call: &t::Expr, s: &mut Scope) -> R<(c::Tm, c::Tm)> {
+        let t::ExprKind::Call { callee, args, .. } = &call.kind else {
+            return unsupported(call.node, "`unfold!` of something other than a call");
+        };
+        let path = self.d.path_of(callee.item);
+        let Some((_, value)) = self.env.logic_fns.get(path) else {
+            return unsupported(
+                call.node,
+                "`unfold!` of a logic fn whose definition does not lower",
+            );
+        };
+        if !matches!(value, c::Tm::Lam { .. }) {
+            return unsupported(call.node, "`unfold!` of a logic fn without a body");
+        }
+        let lhs = self.term(call, s)?;
+        let args = args
+            .iter()
+            .map(|a| self.term(a, s))
+            .collect::<R<Vec<_>>>()?;
+        let ty = self.logical_type(call.node, call.ty)?;
+        let rhs = k::apps(value.clone(), args);
+        let prop = k::eq(ty.clone(), lhs.clone(), rhs);
+        Ok((prop, k::apps(k::c("Eq.refl", &[1]), [ty, lhs])))
+    }
+
+    /// `final!(x)` in a signature (`fn.final`): the model of what the
+    /// `&mut` parameter `x` holds when the borrow ends, `final x`.
+    fn final_value(&self, e: &t::Expr, x: t::LocalId, s: &mut Scope) -> R<c::Tm> {
+        let param = match &self.d.kind {
+            t::DeclKind::Fn(f) => f.params.iter().find(|p| p.local == x),
+            _ => None,
+        };
+        let Some(param) = param.filter(|p| p.mode == t::Mode::Mut && s.modeled.contains(&x)) else {
+            return unsupported(
+                e.node,
+                "`final!` outside the signature that borrows the place",
+            );
+        };
+        let at = c::Tm::Var {
+            x: k::final_name(&s.names[x.0 as usize]),
+        };
+        Ok(match self.d.ty(param.ty) {
             t::Ty::Int(i) => {
                 let (width, signed) = self.int(*i);
                 k::int_model_of(width, signed, at)
