@@ -564,10 +564,14 @@ impl<'a> Emit<'a> {
             if g.kind != GenericKind::Type {
                 return unsupported(decl, "a declaration with a logical or const parameter");
             }
+            let default = match self.sigs.defaults.get(&(self.file, g.decl)) {
+                Some(&ty) => Some(self.ty(decl, ty)?),
+                None => None,
+            };
             type_params.push(t::TyParam {
                 name: g.name.clone(),
                 bounds: Vec::new(),
-                default: None,
+                default,
                 maybe_linear: g.maybe_linear,
             });
         }
@@ -1691,10 +1695,14 @@ pub fn emit_adt(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> R<t::TypedDec
         if g.kind != GenericKind::Type {
             return unsupported(decl, "a declaration with a logical or const parameter");
         }
+        let default = match sigs.defaults.get(&(adt.file, g.decl)) {
+            Some(&ty) => Some(e.ty(decl, ty)?),
+            None => None,
+        };
         type_params.push(t::TyParam {
             name: g.name.clone(),
             bounds: Vec::new(),
-            default: None,
+            default,
             maybe_linear: g.maybe_linear,
         });
     }
