@@ -1010,7 +1010,7 @@ def scopeTests : List Test := [
       letv "r" (.named "_") (call "Lending.enter.u32" [.shr (.loc "e")] [] ["a"]),
       .release "e",
       letv "u" .unit (call "consume" [] [.own "a"]), retU]] },
-  { name := "the deed passed by value to another function", rule := "core.check.enter.deed", accept := false,
+  { name := "the deed passed by value to another function", rule := "core.check.enter.pinned", accept := false,
     prog := withFns [
       consumeFn,
       mainFn .unit ([letv "x" u32 (.use (.nat 5))] ++ usingShr "u32" "e" "r" "x" "a" ++
@@ -1020,13 +1020,13 @@ def scopeTests : List Test := [
       consumeFn,
       mainFn .unit ([letv "x" u32 (.use (.nat 5))] ++ usingShr "u32" "e" "r" "x" "a" ++
         [.release "e", letv "u" .unit (call "consume" [] [.own "a"]), retU])] },
-  { name := "an exit with the deed of another scope", rule := "core.check.enter.deed", accept := false,
+  { name := "an exit with the deed of another scope", rule := "core.check.enter.pinned", accept := false,
     prog := prog .unit ([letv "x" u32 (.use (.nat 5)), letv "y" u32 (.use (.nat 6))] ++
       usingShr "u32" "e" "r" "x" "a" ++ usingShr "u32" "f" "s" "y" "b" ++ [
       letv "u" .unit (call "Lending.exit.u32" [.shr (.loc "f")] [.own "a"]),
       letv "w" .unit (call "Lending.exit.u32" [.shr (.loc "e")] [.own "b"]),
       .release "f", .release "e", retU]) },
-  { name := "a scope's exit on a place never entered", rule := "core.check.enter.deed", accept := false,
+  { name := "a scope's exit on a place never entered", rule := "core.check.enter.pinned", accept := false,
     prog := prog .unit [letv "x" u32 (.use (.nat 5)),
       .holdCall "e" "lend.u32" [.shr (.loc "x")] [] [],
       letv "u" .unit (call "Lending.exit.u32" [.shr (.loc "e")] []),
@@ -1048,11 +1048,11 @@ def staleFn (after : List Stmt) : FnDecl := {
 /-- Hidden escapes of the deed, cleanup missing on one path, nested holds,
 and facts about a version a write has replaced. -/
 def reviewTests : List Test := [
-  { name := "the deed put in a field of a struct", rule := "core.check.enter.deed", accept := false,
+  { name := "the deed put in a field of a struct", rule := "core.check.enter.pinned", accept := false,
     prog := { (prog .unit []) with structs := base.structs ++ [stashDecl], fns := base.fns ++ [
       mainFn .unit ([letv "x" u32 (.use (.nat 5))] ++ usingShr "u32" "e" "r" "x" "a" ++ [
         .var "s" (.named "Stash"), .put (.field "s" "a") "a", retU])] } },
-  { name := "the deed passed to a permission step", rule := "core.check.enter.deed", accept := false,
+  { name := "the deed passed to a permission step", rule := "core.check.enter.pinned", accept := false,
     prog := withFns [consumeStep, mainFn .unit ([letv "x" u32 (.use (.nat 5))] ++ usingShr "u32" "e" "r" "x" "a" ++
       [.step "spend" [.own "a"] [], .release "e", retU])] },
   { name := "the scope exited on one branch only", rule := "core.check.hold.exit", accept := false,
