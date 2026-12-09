@@ -526,56 +526,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     if written.is_none() && !has_propositions(decl, &names) {
         return FnResult::default();
     }
-    let mut fcx = Fcx {
-        cx,
-        file: f.file,
-        text: cx.reader.text(f.file),
-        f,
-        tys: Types::new(&sigs.interner),
-        vars: Vec::new(),
-        locals: FastMap::default(),
-        loops: Vec::new(),
-        diags: Vec::new(),
-        literals: Vec::new(),
-        comparisons: Vec::new(),
-        pattern_literals: Vec::new(),
-        link_types: Vec::new(),
-        guarded: Vec::new(),
-        negations: Vec::new(),
-        result: false,
-        exprs: Vec::new(),
-        pats: Vec::new(),
-        calls: Vec::new(),
-        contract_call: false,
-        call_input_indices: FastMap::default(),
-        lends: FastMap::default(),
-        props: Vec::new(),
-        lending_blocks: FastMap::default(),
-        named_scope_keys: FastMap::default(),
-        lexical_block: None,
-        normalizations: FastMap::default(),
-        filled: f.filled.clone(),
-        call_defaults: Vec::new(),
-        default_notes: FastMap::default(),
-        logic: false,
-        logic_literals: Vec::new(),
-        by_operands: false,
-        by_types: Vec::new(),
-        common: Common {
-            unit: Ty::default(),
-            bool: Ty::default(),
-            unknown: Ty::default(),
-            error: Ty::default(),
-            never: Ty::default(),
-        },
-    };
-    fcx.common = Common {
-        unit: fcx.tys.unit(),
-        bool: fcx.tys.mk(Kind::Bool),
-        unknown: fcx.tys.mk(Kind::Unknown),
-        error: fcx.tys.mk(Kind::Error),
-        never: fcx.tys.mk(Kind::Never),
-    };
+    let mut fcx = Fcx::new(cx, f);
     fcx.params(decl);
     fcx.signature(decl);
     let Some(body) = written else {
@@ -598,6 +549,240 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     }
     fcx.body(body, f.ret, why);
     fcx.finish()
+}
+
+impl<'c, 'r> Fcx<'c, 'r> {
+    /// A checker of code in the scope of `f`: its generics, bounds, `Self`
+    /// and owner.
+    fn new(cx: &'c Cx<'r>, f: &'r FnSig) -> Self {
+        let mut fcx = Fcx {
+            cx,
+            file: f.file,
+            text: cx.reader.text(f.file),
+            f,
+            tys: Types::new(&cx.sigs.interner),
+            vars: Vec::new(),
+            locals: FastMap::default(),
+            loops: Vec::new(),
+            diags: Vec::new(),
+            literals: Vec::new(),
+            comparisons: Vec::new(),
+            negations: Vec::new(),
+            result: false,
+            exprs: Vec::new(),
+            pats: Vec::new(),
+            calls: Vec::new(),
+            contract_call: false,
+            call_input_indices: FastMap::default(),
+            lends: FastMap::default(),
+            props: Vec::new(),
+            lending_blocks: FastMap::default(),
+            named_scope_keys: FastMap::default(),
+            lexical_block: None,
+            normalizations: FastMap::default(),
+            filled: f.filled.clone(),
+            call_defaults: Vec::new(),
+            default_notes: FastMap::default(),
+            logic: false,
+            logic_literals: Vec::new(),
+            by_operands: false,
+            by_types: Vec::new(),
+            common: Common {
+                unit: Ty::default(),
+                bool: Ty::default(),
+                unknown: Ty::default(),
+                error: Ty::default(),
+                never: Ty::default(),
+            },
+        };
+        fcx.common = Common {
+            unit: fcx.tys.unit(),
+            bool: fcx.tys.mk(Kind::Bool),
+            unknown: fcx.tys.mk(Kind::Unknown),
+            error: fcx.tys.mk(Kind::Error),
+            never: fcx.tys.mk(Kind::Never),
+        };
+        fcx
+    }
+}
+
+/// The logical code of an implementation's value of an associated type
+/// with indices, `type Bound<p: Prop> = @(p && q);`: checked in the
+/// implementation's scope, each index a value of the type it is declared
+/// with (`gen.assoc`).
+pub(crate) fn check_associated(cx: &Cx<'_>, id: ImplId, k: usize) -> FnResult {
+    let imp = &cx.sigs.impls[id.0 as usize];
+    let a = &imp.associated[k];
+    let tree = cx.reader.tree(imp.file);
+    let member = tree.node(a.node);
+    let (true, Some(ret), Some(value)) = (
+        a.indexed,
+        a.value,
+        member.children().find(|c| is_type_node(c.kind())),
+    ) else {
+        return FnResult::default();
+    };
+    let names = |tok: u32| cx.reader.def(imp.file, tok);
+    let mut found = Vec::new();
+    if value.kind() == K::ProofType {
+        found.push(value);
+    } else {
+        propositions_in(value, &names, &mut found);
+    }
+    if found.is_empty() {
+        return FnResult::default();
+    }
+    // the implementation's scope; the member yields its value
+    let token = tree.node(a.token);
+    let scope = FnSig {
+        name: a.name.clone(),
+        file: imp.file,
+        node: a.node,
+        name_span: token.span(),
+        vis: Vis::File,
+        visibility_file: imp.file,
+        generics: imp.generics.clone(),
+        logical_results: Vec::new(),
+        receiver: None,
+        written_receiver: None,
+        params: Vec::new(),
+        unit_needs: Vec::new(),
+        record_needs: Vec::new(),
+        record_gives: Vec::new(),
+        contract_tys: Vec::new(),
+        ret,
+        ret_mode: Mode::Val,
+        ret_span: None,
+        logic: true,
+        permission_step: false,
+        owner: Some(id),
+        self_ty: Some(imp.self_ty),
+        trait_owner: None,
+        bounds: imp.bounds.clone(),
+        filled: Vec::new(),
+    };
+    let mut fcx = Fcx::new(cx, &scope);
+    for index in &a.indices {
+        fcx.locals.insert(
+            index.decl,
+            Local {
+                name: index.name.clone(),
+                ty: index.ty,
+                mutable: false,
+                mode: Mode::Val,
+                span: tree.node(index.decl).span(),
+                deferred: false,
+                origin: Origin::Param,
+            },
+        );
+    }
+    for p in found {
+        fcx.proposition(p);
+    }
+    let mut result = fcx.finish();
+    result.logical = result.body.take();
+    result.locals.clear();
+    result
+}
+
+/// The named fields of a struct declaration: each one's name and the
+/// type written for it.
+pub(crate) fn named_fields<'t>(decl: Node<'t>) -> Vec<(Node<'t>, Node<'t>)> {
+    decl.children()
+        .filter(|c| c.kind() == K::FieldList)
+        .flat_map(|c| c.children())
+        .filter(|f| f.kind() == K::Field)
+        .filter_map(|f| {
+            Some((
+                f.child(K::Ident)?,
+                f.children().find(|x| is_type_node(x.kind()))?,
+            ))
+        })
+        .collect()
+}
+
+/// The logical code of a struct's field types, `small: @(n < 100)`:
+/// checked in the struct's scope, each field a value of its type
+/// (`types.struct.fields`).
+pub(crate) fn check_struct(cx: &Cx<'_>, item: ItemId) -> FnResult {
+    let adt = &cx.sigs.adts[&item];
+    if adt.kind != AdtKind::Struct {
+        return FnResult::default();
+    }
+    let node = cx.reader.resolved.world.item(item).node;
+    let decl = cx.reader.tree(adt.file).node(node);
+    if decl.kind() != K::StructItem {
+        return FnResult::default();
+    }
+    let names = |tok: u32| cx.reader.def(adt.file, tok);
+    let fields = named_fields(decl);
+    let mut found = Vec::new();
+    for &(_, ty) in &fields {
+        if ty.kind() == K::ProofType {
+            found.push(ty);
+        } else {
+            propositions_in(ty, &names, &mut found);
+        }
+    }
+    let Some(ret) = adt
+        .fields
+        .first()
+        .map(|f| f.ty)
+        .filter(|_| !found.is_empty())
+    else {
+        return FnResult::default();
+    };
+    // the struct's scope; it yields nothing, so its first field stands for
+    // the result
+    let scope = FnSig {
+        name: adt.name.clone(),
+        file: adt.file,
+        node,
+        name_span: adt.class_span,
+        vis: Vis::File,
+        visibility_file: adt.file,
+        generics: adt.generics.clone(),
+        logical_results: Vec::new(),
+        receiver: None,
+        written_receiver: None,
+        params: Vec::new(),
+        unit_needs: Vec::new(),
+        record_needs: Vec::new(),
+        record_gives: Vec::new(),
+        contract_tys: Vec::new(),
+        ret,
+        ret_mode: Mode::Val,
+        ret_span: None,
+        logic: true,
+        permission_step: false,
+        owner: None,
+        self_ty: None,
+        trait_owner: None,
+        bounds: adt.bounds.clone(),
+        filled: Vec::new(),
+    };
+    let mut fcx = Fcx::new(cx, &scope);
+    for ((name, _), field) in fields.iter().zip(&adt.fields) {
+        fcx.locals.insert(
+            name.index(),
+            Local {
+                name: field.name.clone(),
+                ty: field.ty,
+                mutable: false,
+                mode: Mode::Val,
+                span: name.span(),
+                deferred: false,
+                origin: Origin::Param,
+            },
+        );
+    }
+    for p in found {
+        fcx.proposition(p);
+    }
+    let mut result = fcx.finish();
+    result.logical = result.body.take();
+    result.locals.clear();
+    result
 }
 
 /// What a token of the file names, as resolution found it.
@@ -1391,13 +1576,34 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         // `@true` and `@false` are `@(true)` and `@(false)`
         // (`syntax.type.proof`)
-        let Some(p) = n.child(K::ParenExpr).or_else(|| n.child(K::Lit)) else {
-            return;
-        };
         let prop = self.mk(Kind::Prop);
         let exp = Exp {
             ty: prop,
             why: self.why(n.span(), Reason::Said("a proposition is a `Prop`")),
+        };
+        // `@p`: a name of a value, a parameter or an index, that is the
+        // proposition; a declared `prop` is checked with proofs
+        if let Some(path) = n.child(K::PathType)
+            && let [seg] = segments(path)[..]
+            && let Some(Def::Local(l)) = self.cx.reader.def(self.file, seg.index())
+            && (self.locals.contains_key(&l.decl)
+                || self
+                    .f
+                    .generics
+                    .iter()
+                    .any(|g| g.decl == l.decl && g.kind == GenericKind::Logical))
+        {
+            self.logical(|s| {
+                let found = s.path_value(path);
+                s.expect(path, found, Some(&exp));
+                if s.cx.locals {
+                    s.exprs.push((path.index(), found));
+                }
+            });
+            return;
+        }
+        let Some(p) = n.child(K::ParenExpr).or_else(|| n.child(K::Lit)) else {
+            return;
         };
         self.logical(|s| {
             s.check(p, Some(&exp));

@@ -37,7 +37,16 @@
       "assocs": [
         "Token"
       ],
-      "members": []
+      "members": [],
+      "assoc_decls": [
+        {
+          "name": "Token",
+          "indices": [],
+          "copy": false,
+          "maybe_linear": true,
+          "bounds": []
+        }
+      ]
     }
   }
 }

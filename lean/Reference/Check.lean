@@ -1492,6 +1492,19 @@ partial def proposition (n : Nat) : B Unit := do
       let exp := if params.size == terms.size then some params[i]! else none
       logical do let _ ← expr terms[i]! exp
     return
+  -- `@p`: a name of a value, a parameter or an index, that is the
+  -- proposition; a declared `prop` is checked with proofs
+  if let some path := f.child n "PathType" then
+    let toks := pathToks f path
+    if toks.size == 1 then
+      if let .loc d _ ← nameOf toks[0]! then
+        if (← get).locals.contains d
+            || (← read).sig.generics.any (fun g => g.decl == d && g.kind == .logical) then
+          logical do
+            let t ← pathValue path
+            expect path t (some .prop)
+            record path t
+          return
   -- `@true` and `@false` are `@(true)` and `@(false)` (`syntax.type.proof`)
   let some p := (f.child n "ParenExpr").orElse (fun _ => f.child n "Lit") | return
   logical do let _ ← expr p (some .prop)
@@ -3075,6 +3088,77 @@ private def hasTypedDeedPort (s : FnSig) : Bool :=
     | .tuple parts => parts.any isToken
     | ty => isToken ty
 
+/-- What checking a body does once the body is walked: defaults, numbers
+nothing fixed, comparisons, literals and call requirements. -/
+def finishChecks (w : World) (s : FnSig) (sc : TyScope) : B Unit := do
+  let f := w.files[s.file]!.src
+  -- explicit parameters the body left unfixed take their defaults
+  -- (`gen.param.default.call`)
+  let pending := (← get).callDefaults
+  let mut groups : Array (Nat × Array Nat) := #[]
+  for k in [:pending.size] do
+    if let .var i ← shallow pending[k]!.1 then
+      if (← get).vkinds[i]! == .any then
+        groups := match groups.findIdx? (·.1 == i) with
+          | some g => groups.modify g fun (v, ms) => (v, ms.push k)
+          | none => groups.push (i, #[k])
+  for (i, members) in groups do
+    let mut taken : Option Ty := none
+    let mut clash : Option Nat := none
+    for k in members do
+      let some d := pending[k]!.2.1 | continue
+      let d ← zonk d
+      match taken with
+      | none => taken := some d
+      | some t => if t != d && clash.isNone then clash := some k
+    match taken, clash with
+    | some _, some k =>
+      report "P0200" pending[k]!.2.2
+      bind i .error
+    | some t, none => discard <| unify (.var i) t
+    | none, _ => pure ()
+  -- numbers of logical code nothing fixed are `Nat`s, or `Int`s if
+  -- negative (`types.logical`)
+  for (t, negative) in (← get).logicLiterals do
+    if let .var i ← shallow t then
+      if (← get).vkinds[i]! == .int then bind i (if negative then .logicInt else .nat)
+  -- numbers nothing fixed (`types.primitive`)
+  let st ← get
+  for i in [0:st.vars.size] do
+    if st.vars[i]!.isNone then
+      match st.vkinds[i]! with
+      | .int => bind i (.int "i32")
+      | .float => bind i (.float 64)
+      | .any => pure ()
+  let exprs ← (← get).exprs.mapM fun (n, t) => do return (n, ← resolvedType t)
+  let mut locals : Std.HashMap Nat Local := {}
+  for (d, l) in (← get).locals.toList do
+    let t ← resolvedType l.ty
+    locals := locals.insert d { l with ty := t }
+  modify fun st => { st with exprs, locals }
+  let mut failed : List Nat := []
+  for (n, group, t, equality) in (← get).comparisons do
+    let ok ← if equality then hasEq t else hasOrd t
+    -- a chain whose operands do not compare is one error
+    if !ok && !failed.contains group then
+      report "P0206" n
+      failed := group :: failed
+  for (n, t) in (← get).negations do
+    if let .int name ← zonk t then
+      if !signed name then report "P0206" n
+  for (n, t, magnitude, negative) in (← get).literals do
+    if let .int name ← zonk t then
+      -- The unsigned-minus error already explains this invalid operand.
+      if !(negative && !signed name) && !literalFits name magnitude negative w.pointerBits then
+        report "P0207" n
+  for (n,callee,arguments) in (← get).requirements do
+    if (← get).errorNodes.any (fun pos => n ≤ pos && pos < f.elems[n]!.next) then continue
+    let actual ← arguments.mapM zonk
+    match Queries.callRequirements w sc s.bounds callee actual with
+    | .ok (some _) => report "P0225" n
+    | .ok none => pure ()
+    | .error _ => unsupported "generic call requirements use unrepresented metadata"
+
 /-- The types found in one function's body, or why it was not checked. -/
 def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
   let f := w.files[s.file]!.src
@@ -3131,72 +3215,7 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
         modify fun st => { st with logic := false }
       else
         let _ ← exprR b (some s.ret) true
-    -- explicit parameters the body left unfixed take their defaults
-    -- (`gen.param.default.call`)
-    let pending := (← get).callDefaults
-    let mut groups : Array (Nat × Array Nat) := #[]
-    for k in [:pending.size] do
-      if let .var i ← shallow pending[k]!.1 then
-        if (← get).vkinds[i]! == .any then
-          groups := match groups.findIdx? (·.1 == i) with
-            | some g => groups.modify g fun (v, ms) => (v, ms.push k)
-            | none => groups.push (i, #[k])
-    for (i, members) in groups do
-      let mut taken : Option Ty := none
-      let mut clash : Option Nat := none
-      for k in members do
-        let some d := pending[k]!.2.1 | continue
-        let d ← zonk d
-        match taken with
-        | none => taken := some d
-        | some t => if t != d && clash.isNone then clash := some k
-      match taken, clash with
-      | some _, some k =>
-        report "P0200" pending[k]!.2.2
-        bind i .error
-      | some t, none => discard <| unify (.var i) t
-      | none, _ => pure ()
-    -- numbers of logical code nothing fixed are `Nat`s, or `Int`s if
-    -- negative (`types.logical`)
-    for (t, negative) in (← get).logicLiterals do
-      if let .var i ← shallow t then
-        if (← get).vkinds[i]! == .int then bind i (if negative then .logicInt else .nat)
-    -- numbers nothing fixed (`types.primitive`)
-    let st ← get
-    for i in [0:st.vars.size] do
-      if st.vars[i]!.isNone then
-        match st.vkinds[i]! with
-        | .int => bind i (.int "i32")
-        | .float => bind i (.float 64)
-        | .any => pure ()
-    let exprs ← (← get).exprs.mapM fun (n, t) => do return (n, ← resolvedType t)
-    let mut locals : Std.HashMap Nat Local := {}
-    for (d, l) in (← get).locals.toList do
-      let t ← resolvedType l.ty
-      locals := locals.insert d { l with ty := t }
-    modify fun st => { st with exprs, locals }
-    let mut failed : List Nat := []
-    for (n, group, t, equality) in (← get).comparisons do
-      let ok ← if equality then hasEq t else hasOrd t
-      -- a chain whose operands do not compare is one error
-      if !ok && !failed.contains group then
-        report "P0206" n
-        failed := group :: failed
-    for (n, t) in (← get).negations do
-      if let .int name ← zonk t then
-        if !signed name then report "P0206" n
-    for (n, t, magnitude, negative) in (← get).literals do
-      if let .int name ← zonk t then
-        -- The unsigned-minus error already explains this invalid operand.
-        if !(negative && !signed name) && !literalFits name magnitude negative w.pointerBits then
-          report "P0207" n
-    for (n,callee,arguments) in (← get).requirements do
-      if (← get).errorNodes.any (fun pos => n ≤ pos && pos < f.elems[n]!.next) then continue
-      let actual ← arguments.mapM zonk
-      match Queries.callRequirements w sc s.bounds callee actual with
-      | .ok (some _) => report "P0225" n
-      | .ok none => pure ()
-      | .error _ => unsupported "generic call requirements use unrepresented metadata"
+    finishChecks w s sc
   let ((), st) := (run { w, fi := s.file, sig := s, sc }).run {}
   match st.unsupported with
   | some why => some (.error why)
@@ -3206,6 +3225,74 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
        st.locals.toList.any (fun l => hasLogicalIndices w l.2.ty) then
       some (.error "logical type-index identity is not represented by the runtime reference")
     else some (.ok st)
+
+/-- The logical code of an implementation's value of an associated type
+with indices, `type Bound<p: Prop> = @(p && q);`: checked in the
+implementation's scope, each index a value of the type it is declared with
+(`gen.assoc`). -/
+def checkAssociated (w : World) (i : TraitInstance) (m : Nat) : Option (Except String BSt) := do
+  let f := w.files[i.file]!.src
+  let some g := f.child m "Generics" | none
+  let some v := (f.nodes m).find? (fun c => isType (f.kind c)) | none
+  let props := if f.kind v == "ProofType" then #[v] else propositionsIn f w.files[i.file]!.names v
+  if props.isEmpty then none
+  let sc : TyScope := {file := i.file, generics := i.generics, selfTy := some i.application.receiver}
+  let s : FnSig := {
+    vis := 0, visFile := i.file, name := ((f.child m "Ident").map f.text).getD "", file := i.file,
+    node := m, generics := i.generics, receiver := none, params := #[], ret := readTy w sc v,
+    retMode := .val, logic := true, owner := some i.application.receiver,
+    bounds := boundsOf w sc }
+  let run : B Unit := do
+    for p in f.nodes g do
+      let some name := f.child p "Ident" | continue
+      let bound := ((f.child p "Bounds").map f.nodes).getD #[] |>.filter (f.kind · == "Bound")
+        |>.findSome? (f.child · "PathType")
+      let ty := match bound with
+        | some path => readTy w sc path
+        | none => .unknown
+      modify fun st => { st with locals := st.locals.insert name { ty, mode := .val, mutable := false } }
+    for p in props do proposition p
+    finishChecks w s sc
+  let ((), st) := (run { w, fi := i.file, sig := s, sc }).run {}
+  match st.unsupported with
+  | some why => some (.error why)
+  | none => some (.ok st)
+
+/-- The named fields of a struct declaration: each one's name and the type
+written for it. -/
+def namedFields (f : SFile) (decl : Nat) : Array (Nat × Nat) :=
+  ((f.nodes decl).filter (f.kind · == "FieldList")).flatMap fun l =>
+    ((f.nodes l).filter (f.kind · == "Field")).filterMap fun fl => do
+      let name ← f.child fl "Ident"
+      let ty ← (f.nodes fl).find? (fun c => isType (f.kind c))
+      return (name, ty)
+
+/-- The logical code of a struct's field types, `small: @(n < 100)`:
+checked in the struct's scope, each field a value of its type
+(`types.struct.fields`). -/
+def checkStruct (w : World) (a : Adt) : Option (Except String BSt) := do
+  if a.kind != "StructItem" then none
+  let f := w.files[a.file]!.src
+  let names := w.files[a.file]!.names
+  let fields := namedFields f a.node
+  let props := fields.flatMap fun (_, t) =>
+    if f.kind t == "ProofType" then #[t] else propositionsIn f names t
+  if props.isEmpty then none
+  let some first := a.fields[0]? | none
+  let sc : TyScope := {file := a.file, generics := a.generics, selfTy := none}
+  let s : FnSig := {
+    vis := 0, visFile := a.file, name := a.name, file := a.file, node := a.node,
+    generics := a.generics, receiver := none, params := #[], ret := first.ty,
+    retMode := .val, logic := true, owner := none, bounds := boundsOf w sc }
+  let run : B Unit := do
+    for ((name, _), fl) in fields.zip a.fields do
+      modify fun st => { st with locals := st.locals.insert name { ty := fl.ty, mode := .val, mutable := false } }
+    for p in props do proposition p
+    finishChecks w s sc
+  let ((), st) := (run { w, fi := a.file, sig := s, sc }).run {}
+  match st.unsupported with
+  | some why => some (.error why)
+  | none => some (.ok st)
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
@@ -3521,6 +3608,33 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
         st.locals.toArray.map (fun (d, l) =>
           (d, "local " ++ (if l.mutable then "mut " else "") ++ l.mode.text ++ l.ty.text))
       out := out.modify s.file fun r => { r with uses := r.uses ++ uses, errors := r.errors ++ st.errors }
+  -- the logical code of struct field types
+  for (_, a) in w.adts.toList do
+    let f := w.files[a.file]!.src
+    match checkStruct w a with
+    | none => pure ()
+    | some (.error why) =>
+      let stop := f.elems[a.node]!.next
+      out := out.modify a.file fun r =>
+        { r with skipped := r.skipped.push (a.node, stop, f.line a.node, f.line (stop - 1), why, false) }
+    | some (.ok st) =>
+      let uses := st.exprs.map (fun (n, t) => (n, "expr " ++ t.text))
+      out := out.modify a.file fun r => { r with uses := r.uses ++ uses, errors := r.errors ++ st.errors }
+  -- the logical code of associated values with indices
+  for i in w.instances do
+    let f := w.files[i.file]!.src
+    let some items := f.child i.node "ItemList" | continue
+    for m in f.nodes items do
+      if f.kind m != "TypeItem" then continue
+      match checkAssociated w i m with
+      | none => pure ()
+      | some (.error why) =>
+        let stop := f.elems[m]!.next
+        out := out.modify i.file fun r =>
+          { r with skipped := r.skipped.push (m, stop, f.line m, f.line (stop - 1), why, false) }
+      | some (.ok st) =>
+        let uses := st.exprs.map (fun (n, t) => (n, "expr " ++ t.text))
+        out := out.modify i.file fun r => { r with uses := r.uses ++ uses, errors := r.errors ++ st.errors }
   let keep := (List.range files.size).filter fun i => alone || !files[i]!.standard
   return (keep.toArray.map (out[·]!), #[])
 

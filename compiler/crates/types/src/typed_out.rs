@@ -163,10 +163,31 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
     }
     let mut type_params = e.type_params(decl, &scope, &own)?;
     type_params.remove(0);
+    let mut assoc_decls = Vec::new();
     for a in &tr.associated {
-        if a.indexed || a.logical || !a.bounds.is_empty() {
-            return unsupported(decl, "an associated type with bounds or indices");
+        if a.logical {
+            return unsupported(decl, "a logical associated type");
         }
+        // a plain one is its name alone
+        if a.indices.is_empty() && !a.copy && a.discard && a.bounds.is_empty() {
+            continue;
+        }
+        let member = e.node(a.node);
+        let mut indices = Vec::new();
+        for index in &a.indices {
+            indices.push((index.name.clone(), e.ty(member, index.ty)?));
+        }
+        let mut bounds = Vec::new();
+        for b in &a.bounds {
+            bounds.push(e.trait_ref(member, b)?);
+        }
+        assoc_decls.push(t::AssocDecl {
+            name: a.name.clone(),
+            indices,
+            copy: a.copy,
+            maybe_linear: !a.discard,
+            bounds,
+        });
     }
     let assocs = tr.associated.iter().map(|a| a.name.clone()).collect();
     let mut members = Vec::new();
@@ -179,12 +200,21 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
         supertraits,
         assocs,
         members,
+        assoc_decls,
     });
     Ok(e.finish(path, tr.file, tr.node, kind))
 }
 
 /// The typed tree of an `impl` block: inherent or of a trait.
-pub fn emit_impl(resolved: &Resolved, sigs: &Sigs, id: crate::items::ImplId) -> R<t::TypedDecl> {
+///
+/// `associated` holds, for each associated type of the implementation,
+/// what checking found in the logical code of its value.
+pub fn emit_impl(
+    resolved: &Resolved,
+    sigs: &Sigs,
+    associated: &[Option<Body>],
+    id: crate::items::ImplId,
+) -> R<t::TypedDecl> {
     let imp = &sigs.impls[id.0 as usize];
     let decl = resolved.world.file(imp.file).parsed.tree.node(imp.node);
     let empty = Body::default();
@@ -215,14 +245,54 @@ pub fn emit_impl(resolved: &Resolved, sigs: &Sigs, id: crate::items::ImplId) -> 
     };
     let self_ty = e.ty(decl, imp.self_ty)?;
     let mut assoc_tys = Vec::new();
-    for a in &imp.associated {
+    let mut assoc_values = Vec::new();
+    for (k, a) in imp.associated.iter().enumerate() {
         let Some(value) = a.value else {
             return unsupported(decl, "an associated type with no definition");
         };
-        if a.indexed || a.logical {
-            return unsupported(decl, "an associated type with indices");
+        if a.logical {
+            return unsupported(decl, "a logical associated type");
         }
-        assoc_tys.push((a.name.clone(), e.ty(decl, value)?));
+        if !a.indexed {
+            assoc_tys.push((a.name.clone(), e.ty(decl, value)?));
+            continue;
+        }
+        // its indices are the locals of its value, which may name them
+        let member = e.node(a.node);
+        let Some(written) = member
+            .children()
+            .find(|c| crate::items::is_type_node(c.kind()))
+        else {
+            return unsupported(member, "an associated type with no definition");
+        };
+        let body = associated.get(k).and_then(|b| b.as_ref()).unwrap_or(&empty);
+        let outer = std::mem::replace(&mut e.body, body);
+        let outer_locals = std::mem::take(&mut e.locals);
+        let outer_index = std::mem::take(&mut e.local_index);
+        let mut indices = Vec::new();
+        let mut emitted = Ok(());
+        for index in &a.indices {
+            match e.ty(member, index.ty) {
+                Ok(ty) => {
+                    let token = e.node(index.decl);
+                    indices.push(e.declare(token, &index.name, ty, false));
+                }
+                Err(err) => {
+                    emitted = Err(err);
+                    break;
+                }
+            }
+        }
+        let value = emitted.and_then(|()| e.written_ty(written, value));
+        e.body = outer;
+        let locals = std::mem::replace(&mut e.locals, outer_locals);
+        e.local_index = outer_index;
+        assoc_values.push(t::AssocValue {
+            name: a.name.clone(),
+            indices,
+            locals,
+            value: value?,
+        });
     }
     let mut members = Vec::new();
     for &m in &imp.methods {
@@ -235,6 +305,7 @@ pub fn emit_impl(resolved: &Resolved, sigs: &Sigs, id: crate::items::ImplId) -> 
         self_ty,
         assoc_tys,
         members,
+        assoc_values,
     });
     Ok(e.finish(path, imp.file, imp.node, kind))
 }
@@ -535,6 +606,11 @@ impl<'a> Emit<'a> {
     }
 
     // ---- the declaration ---------------------------------------------
+
+    /// The node `index` of the declaration's file.
+    fn node(&self, index: u32) -> Node<'a> {
+        self.resolved.world.file(self.file).parsed.tree.node(index)
+    }
 
     fn declare(&mut self, token: Node<'_>, name: &str, ty: t::TyId, mutable: bool) -> t::LocalId {
         let id = t::LocalId(self.locals.len() as u32);
@@ -2634,14 +2710,28 @@ fn is_pattern(k: K) -> bool {
 }
 
 /// The typed tree of a struct or enum declaration.
-pub fn emit_adt(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> R<t::TypedDecl> {
+///
+/// `fields` is what checking found in the logical code of a struct's field
+/// types, if it has any.
+pub fn emit_adt(
+    resolved: &Resolved,
+    sigs: &Sigs,
+    fields: Option<&Body>,
+    item: ItemId,
+) -> R<t::TypedDecl> {
     let adt = &sigs.adts[&item];
     let world = &resolved.world;
     let it = world.item(item);
     let file = world.file(it.file);
     let decl = file.parsed.tree.node(it.node);
     let empty = Body::default();
-    let mut e = Emit::new(resolved, sigs, &empty, &adt.generics, adt.file);
+    let mut e = Emit::new(
+        resolved,
+        sigs,
+        fields.unwrap_or(&empty),
+        &adt.generics,
+        adt.file,
+    );
     let path = e.path(item_path(resolved, item));
     let mut type_params = Vec::new();
     for g in &adt.generics {
@@ -2665,22 +2755,61 @@ pub fn emit_adt(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> R<t::TypedDec
     }
     let kind = match adt.kind {
         crate::items::AdtKind::Struct => {
-            if adt.fields.iter().any(|f| f.logical) {
-                return unsupported(decl, "a struct with logical, proof or permission fields");
+            // a field's type may name the fields: each is a local, in order
+            let named = crate::check::named_fields(decl);
+            let dependent = fields.is_some();
+            if dependent {
+                if named.len() != adt.fields.len() {
+                    return unsupported(decl, "a tuple struct with logical code in its fields");
+                }
+                for ((name, _), f) in named.iter().zip(&adt.fields) {
+                    let ty = if f.proof {
+                        e.intern(t::Ty::Prop)
+                    } else {
+                        e.ty(decl, f.ty)?
+                    };
+                    // a proof field's local is never read; its type is
+                    // given below
+                    e.declare(*name, &f.name, ty, false);
+                }
             }
-            let mut fields = Vec::new();
-            for f in &adt.fields {
-                fields.push(t::FieldDecl {
+            let mut out = Vec::new();
+            for (i, f) in adt.fields.iter().enumerate() {
+                let written = named.get(i).map(|&(_, ty)| ty);
+                let value = match e.view.kind(f.ty) {
+                    Kind::Adt(id, _) => sigs.adts.get(&id).is_some_and(|a| a.logical),
+                    k => k.logical(),
+                };
+                if f.logical && !f.proof && !value {
+                    let at = written.unwrap_or(decl);
+                    return unsupported(at, "a permission field");
+                }
+                let ty = match written {
+                    Some(w) if dependent => e.written_ty(w, f.ty)?,
+                    _ if f.proof => return unsupported(decl, "a proof field of a tuple struct"),
+                    _ => e.ty(decl, f.ty)?,
+                };
+                out.push(t::FieldDecl {
                     name: f.name.clone(),
-                    ty: e.ty(decl, f.ty)?,
+                    ty,
                     public: matches!(f.vis, proverb_resolve::Vis::Public),
                 });
             }
+            if dependent {
+                for (i, f) in adt.fields.iter().enumerate() {
+                    if f.proof {
+                        e.locals[i].ty = out[i].ty;
+                    }
+                }
+            }
+            let fields = out;
+            let locals = std::mem::take(&mut e.locals);
             t::DeclKind::Struct(t::StructDecl {
                 type_params,
                 indices: Vec::new(),
                 fields,
                 tuple: adt.tuple,
+                locals,
                 logical: adt.logical,
                 copy: adt.copy,
                 linear: adt.not_discard,
@@ -2785,7 +2914,7 @@ fn emit_where(
             out.push((
                 item.file.0,
                 format!("type {}", item_path(resolved, id)),
-                emit_adt(resolved, sigs, id),
+                emit_adt(resolved, sigs, checked.structs.get(&id), id),
             ));
         }
     }
@@ -2807,7 +2936,7 @@ fn emit_where(
             out.push((
                 imp.file.0,
                 format!("impl {}", impl_path(resolved, sigs, id)),
-                emit_impl(resolved, sigs, id),
+                emit_impl(resolved, sigs, &checked.associated[i], id),
             ));
         }
     }
