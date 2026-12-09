@@ -3103,14 +3103,95 @@ pub fn no_sig(f: &super::Callee) -> CoreError {
 /// whose signature is the member's (`Kernel.Program.implsOk`).
 fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
     let p = k.program;
+    // A default body is a function over `Self: I` and the trait's
+    // parameters, then the member's own, with the member's signature.
+    for t in &p.traits {
+        for (m, f) in &t.defaults {
+            let Some(msig) = lookup(&t.members, m.as_str()) else {
+                fail!(
+                    Rule::CheckTrait,
+                    "{} has a default for {m}, which is not a member",
+                    t.name
+                )
+            };
+            let Some(fs) = k.sig(&super::Callee::Fn { g: f.clone() }) else {
+                fail!(Rule::CheckTrait, "no function {f}")
+            };
+            let lead: Vec<TyParam> = std::iter::once(TyParam {
+                name: "Self".into(),
+                bounds: vec![t.name.clone()],
+                maybe_linear: false,
+                copy: false,
+            })
+            .chain(t.params.iter().map(|a| TyParam {
+                name: a.clone(),
+                bounds: vec![],
+                maybe_linear: false,
+                copy: false,
+            }))
+            .collect();
+            let params = |s: &FnSig| -> Vec<(Mode, Ty)> {
+                s.params
+                    .iter()
+                    .map(|(_, (m, t))| (*m, k.norm_ty(t)))
+                    .collect()
+            };
+            let ret = |s: &FnSig| match &s.ret {
+                FnResult::Owned { ty } => Some(k.norm_ty(ty)),
+                _ => None,
+            };
+            let ok = fs.type_params.len() == lead.len() + msig.type_params.len()
+                && fs.type_params[..lead.len()] == lead[..]
+                && params(&fs) == params(msig)
+                && ret(&fs).is_some()
+                && ret(&fs) == ret(msig)
+                && fs.erased == msig.erased;
+            if !ok {
+                fail!(
+                    Rule::CheckTrait,
+                    "{f} does not have the signature of {}::{m} over Self",
+                    t.name
+                )
+            }
+        }
+    }
+    for t in &p.traits {
+        for s in &t.supers {
+            if !p.traits.iter().any(|u| &u.name == s) {
+                fail!(Rule::CheckTrait, "no trait {s}, a supertrait of {}", t.name)
+            }
+            if k.bound_closure(s).contains(&t.name) {
+                fail!(Rule::CheckTrait, "{} is its own supertrait", t.name)
+            }
+        }
+    }
     for i in &p.impls {
         let Some(t) = p.traits.iter().find(|t| t.name == i.r#trait) else {
             fail!(Rule::CheckTrait, "no trait {}", i.r#trait)
         };
+        let vars: Vec<String> = i.type_params.iter().map(|q| q.name.clone()).collect();
+        let mut head = vec![];
+        for t in std::iter::once(&i.ty).chain(&i.args) {
+            super::kernel::ty_params_of(t, &mut head);
+        }
+        if !vars.iter().all(|a| head.contains(a)) {
+            fail!(
+                Rule::CheckTrait,
+                "a parameter of an implementation of {} is not in its type or arguments",
+                i.r#trait
+            )
+        }
+        if !vars.is_empty() && i.witness.any_var(&|_| true) {
+            fail!(
+                Rule::CheckTrait,
+                "a generic implementation of {} gives a witness that mentions a variable",
+                i.r#trait
+            )
+        }
         let same = p
             .impls
             .iter()
-            .filter(|j| j.ty == i.ty && j.r#trait == i.r#trait && j.args == i.args)
+            .filter(|j| super::kernel::impls_overlap(j, i))
             .count();
         if same != 1 {
             fail!(
@@ -3118,6 +3199,21 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
                 "two implementations of {} for one type",
                 i.r#trait
             )
+        }
+        // Every supertrait is implemented for the type, under the
+        // implementation's own parameters and bounds.
+        if !t.supers.is_empty() {
+            let mut under = Kernel::new(p);
+            under.scope = i.type_params.clone();
+            for s in &t.supers {
+                if !under.implements(&i.ty, s) {
+                    fail!(
+                        Rule::CheckTrait,
+                        "the implementation of {} has no implementation of its supertrait {s}",
+                        i.r#trait
+                    )
+                }
+            }
         }
         if i.args.len() != t.params.len() {
             fail!(
@@ -3137,15 +3233,29 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
         }
         for (m, msig) in &t.members {
             let Some(f) = lookup(&i.members, m.as_str()) else {
+                if lookup(&t.defaults, m.as_str()).is_some() {
+                    continue;
+                }
                 fail!(
                     Rule::CheckTrait,
                     "the implementation of {} names no function for {m}",
                     i.r#trait
                 )
             };
-            let Some(fs) = k.sig(&super::Callee::Fn { g: f.clone() }) else {
+            let Some(mut fs) = k.sig(&super::Callee::Fn { g: f.clone() }) else {
                 fail!(Rule::CheckTrait, "no function {f}")
             };
+            // The function takes the implementation's parameters first, as
+            // it declares them.
+            if fs.type_params.len() < vars.len()
+                || fs.type_params[..vars.len()] != i.type_params[..]
+            {
+                fail!(
+                    Rule::CheckTrait,
+                    "{f} does not take the parameters of its implementation first"
+                )
+            }
+            fs.type_params.drain(..vars.len());
             let mut types = vec![("Self".to_string(), i.ty.clone())];
             types.extend(t.params.iter().cloned().zip(i.args.iter().cloned()));
             let exp = k.subst_sig(&types, msig);
@@ -3558,7 +3668,7 @@ pub fn check_program(p: &Program) -> Chk<()> {
         };
         erased_bodies.push((name.as_str(), body));
     }
-    erase::erased_acyclic(&p.impls, &erased_bodies)?;
+    erase::erased_acyclic(&p.traits, &p.impls, &erased_bodies)?;
     impls_ok(&k)?;
     for (name, (sig, body)) in &p.erased_fns {
         if let Some(body) = body {

@@ -371,14 +371,26 @@ structure TraitDecl where
   params : List String := []
   /-- Its associated types (`core.ty.assoc`). -/
   assocs : List String := []
+  /-- `trait I: I' + ..`: its supertraits, which every implementer also
+  implements and every bound `a: I` brings (`core.check.trait`). -/
+  supers : List String := []
   /-- Its runtime members, with the receiver written as the type parameter
   `Self` and the trait's parameters as type parameters
   (`core.syntax.decls`). -/
   members : List (String × FnSig KTm KTy) := []
+  /-- For a member with a default body, the function that is its body: it
+  takes `Self: I` and the trait's parameters first, then the member's own,
+  and an implementation that names no function for the member uses it at
+  its receiver and arguments (`core.check.trait`). -/
+  defaults : List (String × String) := []
 
 /-- An implementation: the closed term it gives for the trait's family at
 the type's snapshot type. -/
 structure Impl where
+  /-- `impl<a..>`: the parameters its receiver and arguments are written
+  in (`core.syntax.decls`). Each occurs in the receiver or an argument, and
+  each of its functions takes them first, by these names. -/
+  typeParams : List TyParam := []
   ty : Ty
   trait : String
   witness : KTm
@@ -432,19 +444,76 @@ structure Program where
   bodies : List (String × Stmt KTm KTy) := []
   statics : List StaticDecl := []
 
+mutual
+/-- `T` is the pattern `pat` with each of `vars` replaced, extending `σ`
+(first-order matching). -/
+partial def matchTy (vars : List String) (σ : List (String × Ty)) : Ty → Ty → Option (List (String × Ty))
+  | .param a, T =>
+    if vars.contains a then
+      match σ.lookup a with
+      | some U => if U == T then some σ else none
+      | none => some (σ ++ [(a, T)])
+    else if T == .param a then some σ else none
+  | .ptr p, .ptr T | .slice p, .slice T => matchTy vars σ p T
+  | .array p n, .array T m => if n == m then matchTy vars σ p T else none
+  | .tuple ps, .tuple Ts => matchTys vars σ ps Ts
+  | .named n ps is, .named m Ts js => if n == m && is == js then matchTys vars σ ps Ts else none
+  | .fnPtr ms ps r, .fnPtr ns Ts R =>
+    if ms == ns then matchTys vars σ (r :: ps) (R :: Ts) else none
+  | .externFn ps r, .externFn Ts R => matchTys vars σ (r :: ps) (R :: Ts)
+  | p, T => if p == T then some σ else none
+
+partial def matchTys (vars : List String) (σ : List (String × Ty)) :
+    List Ty → List Ty → Option (List (String × Ty))
+  | [], [] => some σ
+  | p :: ps, T :: Ts => do matchTys vars (← matchTy vars σ p T) ps Ts
+  | _, _ => none
+end
+
+/-- The traits a bound on `I` brings: `I` and, transitively, its
+supertraits. A cycle of supertraits stops at the fuel. -/
+def Program.boundClosure (P : Program) (I : String) : List String :=
+  let rec go : Nat → List String → List String → List String
+    | 0, _, seen => seen
+    | _ + 1, [], seen => seen
+    | fuel + 1, J :: rest, seen =>
+      if seen.contains J then go fuel rest seen
+      else go fuel (rest ++ ((P.traits.find? (·.name == J)).map (·.supers)).getD []) (seen ++ [J])
+  go (P.traits.length + 1) [I] []
+
+mutual
 /-- `T` implements `I` (`core.check.trait`): a type parameter by its
-declared bound, any other type by an implementation. -/
-def implementsTy (P : Program) (T : Ty) (I : String) : Bool :=
+declared bound, any other type by an implementation whose bounds hold. -/
+partial def implementsTy (P : Program) (T : Ty) (I : String) : Bool :=
   match T with
-  | .param a => P.scope.any fun q => q.name == a && q.bounds.contains I
-  | _ => P.impls.any fun i => i.ty == T && i.trait == I
+  | .param a => P.scope.any fun q => q.name == a && q.bounds.any fun J => (P.boundClosure J).contains I
+  | _ => P.impls.any fun i => i.trait == I && (implMatch P i [T] true).isSome
+
+/-- The types an implementation's parameters take for the receiver and
+arguments `ts`, when its head matches them and its bounds hold there. With
+`anyArgs`, only the receiver is matched. -/
+partial def implMatch (P : Program) (i : Impl) (ts : List Ty) (anyArgs : Bool := false) :
+    Option (List (String × Ty)) := do
+  let vars := i.typeParams.map (·.name)
+  let σ ← if anyArgs then matchTy vars [] i.ty (ts.headD .never)
+    else matchTys vars [] (i.ty :: i.args) ts
+  guard (i.typeParams.all fun q => q.bounds.all fun J =>
+    match σ.lookup q.name with
+    | some U => implementsTy P U J
+    | none => false)
+  pure σ
+end
 
 /-- The implementation of `I<args>` for a concrete receiver: the unique one
-(`core.check.trait`). -/
-def implOf (P : Program) (recv : Ty) (I : String) (args : List Ty) : Option Impl :=
-  match P.impls.filter fun i => i.ty == recv && i.trait == I && i.args == args with
-  | [i] => some i
+(`core.check.trait`), with the types its parameters take. -/
+def implAt (P : Program) (recv : Ty) (I : String) (args : List Ty) : Option (Impl × List (String × Ty)) :=
+  match P.impls.filterMap fun i =>
+      if i.trait == I then (implMatch P i (recv :: args)).map (i, ·) else none with
+  | [m] => some m
   | _ => none
+
+def implOf (P : Program) (recv : Ty) (I : String) (args : List Ty) : Option Impl :=
+  (implAt P recv I args).map (·.1)
 
 /-- A type with each associated type of a concrete receiver replaced by
 the type its implementation gives (`core.ty.assoc`, `core.check.trait`). An
@@ -464,7 +533,8 @@ partial def normTy (P : Program) : Ty → Ty
       match recv with
       | .param _ => .assoc I N ts is
       | _ =>
-        match (implOf P recv I args).bind (·.assocTys.lookup N) with
+        match (implAt P recv I args).bind (fun (i, σ) =>
+            (i.assocTys.lookup N).map (·.subst σ id id)) with
         | some T => normTy P T
         | none => .assoc I N ts is
     | [] => .assoc I N ts is
@@ -474,7 +544,7 @@ partial def normTy (P : Program) : Ty → Ty
 def witnessOf (P : Program) (T : Ty) (I : String) : Option KTm :=
   match T with
   | .param a => if implementsTy P T I then some (.var (dictName a I)) else none
-  | _ => (P.impls.find? fun i => i.ty == T && i.trait == I).map (·.witness)
+  | _ => (P.impls.find? fun i => i.trait == I && (implMatch P i [T] true).isSome).map (·.witness)
 
 /-- Type arguments as terms for the logical variables of the type
 parameters: each parameter's snapshot type, by `image`, and its dictionary
@@ -570,7 +640,7 @@ def fieldsOf (P : Program) : Ty → Option (List (String × Ty))
 /-- The logical variables of the type parameters in scope. -/
 def scopeContext (P : Program) : List (String × KTy) :=
   P.scope.flatMap fun a =>
-    (a.name, .ty (.sort 1)) :: a.bounds.flatMap fun I =>
+    (a.name, .ty (.sort 1)) :: (a.bounds.flatMap P.boundClosure).eraseDups.flatMap fun I =>
       match P.traits.find? (·.name == I) with
       | some t => (dictName a.name I, .ty (.app t.interface (.var a.name))) ::
           t.assocs.map fun N => (assocName a.name I N, .ty (.sort 1))
@@ -1000,7 +1070,7 @@ def memberSig (P : Program) (I : String) (ts : List Ty) (m : String) : Option (F
   | .param _ => guard (implementsTy P recv I)
   | _ =>
     let i ← implOf P recv I args
-    guard (i.members.lookup m).isSome
+    guard ((i.members.lookup m).isSome || (t.defaults.lookup m).isSome)
   some (substSig P (("Self", recv) :: t.params.zip args) sig)
 
 def decls (P : Program) : Decls KTm KTy where
@@ -1058,8 +1128,10 @@ def erasedAcyclic (P : Program) (fns : List (String × Stmt KTm KTy)) : Chk Unit
     (e.1, e.2.callees.flatMap fun
       | .fn g => if fns.any (·.1 == g) then [g] else []
       /- a member call stands for every implementation's function -/
-      | .member I _ m => P.impls.filterMap fun i =>
-          if i.trait == I then (i.members.lookup m).filter (fun g => fns.any (·.1 == g)) else none)
+      | .member I _ m =>
+        let dflt := ((P.traits.find? (·.name == I)).bind (·.defaults.lookup m)).toList
+        (P.impls.filterMap fun i => if i.trait == I then i.members.lookup m else none) ++ dflt
+          |>.filter (fun g => fns.any (·.1 == g)))
   let rec go (fuel : Nat) (left : List (String × List String)) : Chk Unit :=
     match fuel with
     | 0 => .ok ()
@@ -1071,17 +1143,101 @@ def erasedAcyclic (P : Program) (fns : List (String × Stmt KTm KTy)) : Chk Unit
         else .error (err "fn.erase.body" s!"the erased functions {left.map (·.1)} call each other in a cycle")
   go (calls.length + 1) calls
 
-/-- Each implementation is the unique one for its type and trait
+/-- The type parameters a type mentions. -/
+partial def tyParamsOf : Ty → List String
+  | .param a => [a]
+  | .ptr T | .slice T | .array T _ => tyParamsOf T
+  | .tuple Ts | .named _ Ts _ | .assoc _ _ Ts _ => Ts.flatMap tyParamsOf
+  | .fnPtr _ Ts R | .externFn Ts R => (R :: Ts).flatMap tyParamsOf
+  | _ => []
+
+mutual
+/-- A most general substitution of `vars` that makes two types equal, or
+`none` (first-order unification, with the occurs check). -/
+partial def unifyTy (vars : List String) (σ : List (String × Ty)) (a b : Ty) :
+    Option (List (String × Ty)) :=
+  let walk (T : Ty) : Ty := match T with
+    | .param x => if vars.contains x then (σ.lookup x).getD T else T
+    | _ => T
+  match walk a, walk b with
+  | .param x, T | T, .param x =>
+    if !vars.contains x || (σ.lookup x).isSome then
+      if T == .param x then some σ else
+      match T with
+      | .param y => if vars.contains y && (σ.lookup y).isNone then some (σ ++ [(y, .param x)]) else none
+      | _ => none
+    else if T == .param x then some σ
+    else if (tyParamsOf (T.subst σ id id)).contains x then none
+    else some ((σ.map fun (y, U) => (y, U.subst [(x, T)] id id)) ++ [(x, T)])
+  | .ptr p, .ptr T | .slice p, .slice T => unifyTy vars σ p T
+  | .array p n, .array T m => if n == m then unifyTy vars σ p T else none
+  | .tuple ps, .tuple Ts => unifyTys vars σ ps Ts
+  | .named n ps is, .named m Ts js => if n == m && is == js then unifyTys vars σ ps Ts else none
+  | .fnPtr ms ps r, .fnPtr ns Ts R => if ms == ns then unifyTys vars σ (r :: ps) (R :: Ts) else none
+  | .externFn ps r, .externFn Ts R => unifyTys vars σ (r :: ps) (R :: Ts)
+  | p, T => if p == T then some σ else none
+
+partial def unifyTys (vars : List String) (σ : List (String × Ty)) :
+    List Ty → List Ty → Option (List (String × Ty))
+  | [], [] => some σ
+  | p :: ps, T :: Ts => do unifyTys vars (← unifyTy vars σ p T) ps Ts
+  | _, _ => none
+end
+
+/-- Two implementations of one trait could apply to one type: their heads,
+with the parameters of each renamed apart, unify. -/
+def Impl.overlaps (i j : Impl) : Bool :=
+  let ren := j.typeParams.map fun q => (q.name, (.param (q.name ++ "'") : Ty))
+  let vars := i.typeParams.map (·.name) ++ j.typeParams.map (·.name ++ "'")
+  let jHead := (j.ty :: j.args).map (·.subst ren id id)
+  i.trait == j.trait && (unifyTys vars [] (i.ty :: i.args) jHead).isSome
+
+/-- Each implementation is the only one that applies to its type and trait
 arguments, gives every associated type, and names for each runtime member
 a function whose signature is the member's, with `Self` and the trait's
 parameters replaced, erased exactly when the member is
 (`core.check.trait`, `fn.erase`). -/
 def Program.implsOk (P : Program) : Chk Unit := do
+  -- A default body is a function over `Self: I` and the trait's
+  -- parameters, then the member's own, with the member's signature.
+  for t in P.traits do
+    for (m, f) in t.defaults do
+      let some msig := t.members.lookup m
+        | throw (err "core.check.trait" s!"{t.name} has a default for {m}, which is not a member")
+      let some fs := P.sigs.lookup f
+        | throw (err "core.check.trait" s!"no function {f}")
+      let lead := ({ name := "Self", bounds := [t.name] } : TyParam) :: t.params.map ({ name := · })
+      let key (q : TyParam) := (q.name, q.bounds, q.maybeLinear, q.copy)
+      unless (fs.typeParams.take lead.length).map key == lead.map key
+          && fs.typeParams.length == lead.length + msig.typeParams.length
+          && fs.params.map (fun q => (q.2.1, normTy P q.2.2)) == msig.params.map (fun q => (q.2.1, normTy P q.2.2))
+          && (match fs.ret, msig.ret with
+              | .owned a, .owned b => normTy P a == normTy P b
+              | _, _ => false)
+          && fs.erased == msig.erased do
+        throw (err "core.check.trait" s!"{f} does not have the signature of {t.name}::{m} over Self")
+  for t in P.traits do
+    for S in t.supers do
+      unless P.traits.any (·.name == S) do
+        throw (err "core.check.trait" s!"no trait {S}, a supertrait of {t.name}")
+      if (P.boundClosure S).contains t.name then
+        throw (err "core.check.trait" s!"{t.name} is its own supertrait")
   for i in P.impls do
     let some t := P.traits.find? (·.name == i.trait)
       | throw (err "core.check.trait" s!"no trait {i.trait}")
-    if (P.impls.filter fun j => j.ty == i.ty && j.trait == i.trait && j.args == i.args).length != 1 then
+    let vars := i.typeParams.map (·.name)
+    let head := (i.ty :: i.args).flatMap tyParamsOf
+    unless vars.all head.contains do
+      throw (err "core.check.trait" s!"a parameter of an implementation of {i.trait} is not in its type or arguments")
+    if !vars.isEmpty && i.witness.anyVar (fun _ => true) then
+      throw (err "core.check.trait" s!"a generic implementation of {i.trait} gives a witness that mentions a variable")
+    if (P.impls.filter fun j => j.overlaps i).length != 1 then
       throw (err "core.check.trait" s!"two implementations of {i.trait} for one type")
+    -- Every supertrait is implemented for the type, under the
+    -- implementation's own parameters and bounds.
+    for S in t.supers do
+      unless implementsTy { P with scope := i.typeParams } i.ty S do
+        throw (err "core.check.trait" s!"the implementation of {i.trait} has no implementation of its supertrait {S}")
     if i.args.length != t.params.length then
       throw (err "core.check.trait" s!"the implementation of {i.trait} gives the wrong number of arguments")
     for N in t.assocs do
@@ -1089,9 +1245,16 @@ def Program.implsOk (P : Program) : Chk Unit := do
         throw (err "core.check.trait" s!"the implementation of {i.trait} gives no type {N}")
     for (m, msig) in t.members do
       let some f := i.members.lookup m
-        | throw (err "core.check.trait" s!"the implementation of {i.trait} names no function for {m}")
+        | if (t.defaults.lookup m).isSome then continue
+          else throw (err "core.check.trait" s!"the implementation of {i.trait} names no function for {m}")
       let some fs := P.sigs.lookup f
         | throw (err "core.check.trait" s!"no function {f}")
+      -- The function takes the implementation's parameters first, as it
+      -- declares them.
+      let key (q : TyParam) := (q.name, q.bounds, q.maybeLinear, q.copy)
+      unless (fs.typeParams.take vars.length).map key == i.typeParams.map key do
+        throw (err "core.check.trait" s!"{f} does not take the parameters of its implementation first")
+      let fs := { fs with typeParams := fs.typeParams.drop vars.length }
       let exp := substSig P (("Self", i.ty) :: t.params.zip i.args) msig
       let tys (sig : FnSig KTm KTy) := sig.params.map fun q => (q.2.1, normTy P q.2.2)
       let ret (sig : FnSig KTm KTy) : List (Bool × Ty) := match sig.ret with

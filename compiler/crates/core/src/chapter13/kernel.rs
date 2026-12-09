@@ -646,6 +646,201 @@ fn plain_fuel(c: &Classes, fuel: u32, t: &Ty) -> bool {
     }
 }
 
+/// `t` is the pattern `p` with each of `vars` replaced, extending `s`
+/// (`Kernel.matchTy`, first-order matching).
+pub fn match_ty(vars: &[&str], s: &mut Vec<(String, Ty)>, p: &Ty, t: &Ty) -> Option<()> {
+    match (p, t) {
+        (Ty::Param { name: a }, _) if vars.contains(&a.as_str()) => match lookup(s, a.as_str()) {
+            Some(u) => (u == t).then_some(()),
+            None => {
+                s.push((a.clone(), t.clone()));
+                Some(())
+            }
+        },
+        (Ty::Ptr { target: p }, Ty::Ptr { target: t }) => match_ty(vars, s, p, t),
+        (Ty::Slice { elem: p }, Ty::Slice { elem: t }) => match_ty(vars, s, p, t),
+        (Ty::Array { elem: p, len: n }, Ty::Array { elem: t, len: m }) if n == m => {
+            match_ty(vars, s, p, t)
+        }
+        (Ty::Tuple { elems: ps }, Ty::Tuple { elems: ts }) => match_tys(vars, s, ps, ts),
+        (
+            Ty::Named {
+                name: n,
+                args: ps,
+                indices: is,
+            },
+            Ty::Named {
+                name: m,
+                args: ts,
+                indices: js,
+            },
+        ) if n == m && is == js => match_tys(vars, s, ps, ts),
+        (
+            Ty::FnPtr {
+                modes: ms,
+                params: ps,
+                ret: r,
+            },
+            Ty::FnPtr {
+                modes: ns,
+                params: ts,
+                ret: q,
+            },
+        ) if ms == ns => {
+            match_ty(vars, s, r, q)?;
+            match_tys(vars, s, ps, ts)
+        }
+        (Ty::ExternFn { params: ps, ret: r }, Ty::ExternFn { params: ts, ret: q }) => {
+            match_ty(vars, s, r, q)?;
+            match_tys(vars, s, ps, ts)
+        }
+        _ => (p == t).then_some(()),
+    }
+}
+
+pub fn match_tys(vars: &[&str], s: &mut Vec<(String, Ty)>, ps: &[Ty], ts: &[Ty]) -> Option<()> {
+    if ps.len() != ts.len() {
+        return None;
+    }
+    for (p, t) in ps.iter().zip(ts) {
+        match_ty(vars, s, p, t)?;
+    }
+    Some(())
+}
+
+/// The type parameters a type mentions (`Kernel.tyParamsOf`).
+pub fn ty_params_of(t: &Ty, out: &mut Vec<String>) {
+    match t {
+        Ty::Param { name } => out.push(name.clone()),
+        Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
+            ty_params_of(t, out)
+        }
+        Ty::Tuple { elems: ts } | Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
+            ts.iter().for_each(|t| ty_params_of(t, out))
+        }
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+            ty_params_of(ret, out);
+            params.iter().for_each(|t| ty_params_of(t, out))
+        }
+        _ => {}
+    }
+}
+
+/// A most general substitution of `vars` making two types equal
+/// (`Kernel.unifyTy`, first-order unification with the occurs check).
+pub fn unify_ty(vars: &[String], s: &mut Vec<(String, Ty)>, a: &Ty, b: &Ty) -> Option<()> {
+    let is_var = |x: &str| vars.iter().any(|v| v == x);
+    let walk = |t: &Ty, s: &Vec<(String, Ty)>| match t {
+        Ty::Param { name } if is_var(name) => lookup(s, name.as_str())
+            .cloned()
+            .unwrap_or_else(|| t.clone()),
+        _ => t.clone(),
+    };
+    let (a, b) = (walk(a, s), walk(b, s));
+    match (&a, &b) {
+        (Ty::Param { name: x }, t) | (t, Ty::Param { name: x })
+            if is_var(x) && lookup(s, x.as_str()).is_none() =>
+        {
+            if *t == (Ty::Param { name: x.clone() }) {
+                return Some(());
+            }
+            let t = t.subst(s, &[]);
+            let mut ps = vec![];
+            ty_params_of(&t, &mut ps);
+            if ps.contains(x) {
+                return None;
+            }
+            let one = [(x.clone(), t.clone())];
+            for e in s.iter_mut() {
+                e.1 = e.1.subst(&one, &[]);
+            }
+            s.push((x.clone(), t));
+            Some(())
+        }
+        (Ty::Ptr { target: p }, Ty::Ptr { target: t }) => unify_ty(vars, s, p, t),
+        (Ty::Slice { elem: p }, Ty::Slice { elem: t }) => unify_ty(vars, s, p, t),
+        (Ty::Array { elem: p, len: n }, Ty::Array { elem: t, len: m }) if n == m => {
+            unify_ty(vars, s, p, t)
+        }
+        (Ty::Tuple { elems: ps }, Ty::Tuple { elems: ts }) => unify_tys(vars, s, ps, ts),
+        (
+            Ty::Named {
+                name: n,
+                args: ps,
+                indices: is,
+            },
+            Ty::Named {
+                name: m,
+                args: ts,
+                indices: js,
+            },
+        ) if n == m && is == js => unify_tys(vars, s, ps, ts),
+        (
+            Ty::FnPtr {
+                modes: ms,
+                params: ps,
+                ret: r,
+            },
+            Ty::FnPtr {
+                modes: ns,
+                params: ts,
+                ret: q,
+            },
+        ) if ms == ns => {
+            unify_ty(vars, s, r, q)?;
+            unify_tys(vars, s, ps, ts)
+        }
+        (Ty::ExternFn { params: ps, ret: r }, Ty::ExternFn { params: ts, ret: q }) => {
+            unify_ty(vars, s, r, q)?;
+            unify_tys(vars, s, ps, ts)
+        }
+        _ => (a == b).then_some(()),
+    }
+}
+
+pub fn unify_tys(vars: &[String], s: &mut Vec<(String, Ty)>, ps: &[Ty], ts: &[Ty]) -> Option<()> {
+    if ps.len() != ts.len() {
+        return None;
+    }
+    for (p, t) in ps.iter().zip(ts) {
+        unify_ty(vars, s, p, t)?;
+    }
+    Some(())
+}
+
+/// Two implementations of one trait could apply to one type: their heads,
+/// with the parameters of each renamed apart, unify (`Kernel.Impl.overlaps`).
+pub fn impls_overlap(i: &super::Impl, j: &super::Impl) -> bool {
+    if i.r#trait != j.r#trait {
+        return false;
+    }
+    let ren: Vec<(String, Ty)> = j
+        .type_params
+        .iter()
+        .map(|q| {
+            (
+                q.name.clone(),
+                Ty::Param {
+                    name: format!("{}'", q.name),
+                },
+            )
+        })
+        .collect();
+    let vars: Vec<String> = i
+        .type_params
+        .iter()
+        .map(|q| q.name.clone())
+        .chain(j.type_params.iter().map(|q| format!("{}'", q.name)))
+        .collect();
+    let head = |m: &super::Impl| -> Vec<Ty> {
+        std::iter::once(m.ty.clone())
+            .chain(m.args.iter().cloned())
+            .collect()
+    };
+    let jh: Vec<Ty> = head(j).iter().map(|t| t.subst(&ren, &[])).collect();
+    unify_tys(&vars, &mut vec![], &head(i), &jh).is_some()
+}
+
 impl<'p> Kernel<'p> {
     pub fn new(program: &'p Program) -> Kernel<'p> {
         Kernel {
@@ -659,30 +854,88 @@ impl<'p> Kernel<'p> {
     /// type by an implementation.
     pub fn implements(&self, t: &Ty, i: &str) -> bool {
         match t {
-            Ty::Param { name } => self
-                .scope
-                .iter()
-                .any(|q| &q.name == name && q.bounds.iter().any(|b| b == i)),
-            _ => self
-                .program
-                .impls
-                .iter()
-                .any(|m| &m.ty == t && m.r#trait == i),
+            Ty::Param { name } => self.scope.iter().any(|q| {
+                &q.name == name
+                    && q.bounds
+                        .iter()
+                        .any(|b| self.bound_closure(b).iter().any(|j| j == i))
+            }),
+            _ => self.program.impls.iter().any(|m| {
+                m.r#trait == i && self.impl_match(m, std::slice::from_ref(t), true).is_some()
+            }),
         }
     }
 
+    /// The traits a bound on `i` brings: `i` and, transitively, its
+    /// supertraits (`Kernel.Program.boundClosure`).
+    pub fn bound_closure(&self, i: &str) -> Vec<String> {
+        let mut seen: Vec<String> = vec![];
+        let mut todo = vec![i.to_string()];
+        while let Some(j) = todo.pop() {
+            if seen.contains(&j) {
+                continue;
+            }
+            if let Some(t) = self.program.traits.iter().find(|t| t.name == j) {
+                todo.extend(t.supers.iter().rev().cloned());
+            }
+            seen.push(j);
+        }
+        seen
+    }
+
+    /// The types an implementation's parameters take for the receiver and
+    /// arguments `ts`, when its head matches them and its bounds hold there
+    /// (`Kernel.implMatch`). With `any_args`, only the receiver is matched.
+    pub fn impl_match(
+        &self,
+        m: &super::Impl,
+        ts: &[Ty],
+        any_args: bool,
+    ) -> Option<Vec<(String, Ty)>> {
+        let vars: Vec<&str> = m.type_params.iter().map(|q| q.name.as_str()).collect();
+        let mut s = vec![];
+        if any_args {
+            match_ty(&vars, &mut s, &m.ty, ts.first()?)?;
+        } else {
+            let head: Vec<Ty> = std::iter::once(m.ty.clone())
+                .chain(m.args.iter().cloned())
+                .collect();
+            match_tys(&vars, &mut s, &head, ts)?;
+        }
+        let holds = m.type_params.iter().all(|q| {
+            q.bounds.iter().all(|b| match lookup(&s, q.name.as_str()) {
+                Some(u) => self.implements(u, b),
+                None => false,
+            })
+        });
+        holds.then_some(s)
+    }
+
     /// The implementation of `I<args>` for a concrete receiver: the unique
-    /// one (`core.check.trait`).
-    pub fn impl_of(&self, recv: &Ty, i: &str, args: &[Ty]) -> Option<&'p super::Impl> {
+    /// one (`core.check.trait`), with the types its parameters take.
+    pub fn impl_at(
+        &self,
+        recv: &Ty,
+        i: &str,
+        args: &[Ty],
+    ) -> Option<(&'p super::Impl, Vec<(String, Ty)>)> {
+        let ts: Vec<Ty> = std::iter::once(recv.clone())
+            .chain(args.iter().cloned())
+            .collect();
         let mut found = self
             .program
             .impls
             .iter()
-            .filter(|m| &m.ty == recv && m.r#trait == i && m.args == args);
+            .filter(|m| m.r#trait == i)
+            .filter_map(|m| self.impl_match(m, &ts, false).map(|s| (m, s)));
         match (found.next(), found.next()) {
             (Some(m), None) => Some(m),
             _ => None,
         }
+    }
+
+    pub fn impl_of(&self, recv: &Ty, i: &str, args: &[Ty]) -> Option<&'p super::Impl> {
+        self.impl_at(recv, i, args).map(|m| m.0)
     }
 
     /// A type with each associated type of a concrete receiver replaced by
@@ -734,13 +987,14 @@ impl<'p> Kernel<'p> {
                 };
                 match ts.split_first() {
                     Some((Ty::Param { .. }, _)) | None => kept(),
-                    Some((recv, rest)) => match self
-                        .impl_of(recv, r#trait, rest)
-                        .and_then(|m| lookup(&m.assoc_tys, name.as_str()))
-                    {
-                        Some(u) => self.norm_ty(u),
-                        None => kept(),
-                    },
+                    Some((recv, rest)) => {
+                        match self.impl_at(recv, r#trait, rest).and_then(|(m, s)| {
+                            lookup(&m.assoc_tys, name.as_str()).map(|u| u.subst(&s, &[]))
+                        }) {
+                            Some(u) => self.norm_ty(&u),
+                            None => kept(),
+                        }
+                    }
                 }
             }
             _ => t.clone(),
@@ -803,7 +1057,10 @@ impl<'p> Kernel<'p> {
                 }
             }
             _ => {
-                lookup(&self.impl_of(recv, i, args)?.members, m)?;
+                let imp = self.impl_of(recv, i, args)?;
+                if lookup(&imp.members, m).is_none() && lookup(&t.defaults, m).is_none() {
+                    return None;
+                }
             }
         }
         let mut types = vec![("Self".to_string(), recv.clone())];
@@ -820,7 +1077,9 @@ impl<'p> Kernel<'p> {
                 .program
                 .impls
                 .iter()
-                .find(|m| &m.ty == t && m.r#trait == i)
+                .find(|m| {
+                    m.r#trait == i && self.impl_match(m, std::slice::from_ref(t), true).is_some()
+                })
                 .map(|m| m.witness.clone()),
         }
     }
@@ -1030,7 +1289,15 @@ impl<'p> Kernel<'p> {
                     r#type: Tm::Sort { u: 1 },
                 },
             ));
-            for i in &a.bounds {
+            let mut brought: Vec<String> = vec![];
+            for b in &a.bounds {
+                for j in self.bound_closure(b) {
+                    if !brought.contains(&j) {
+                        brought.push(j);
+                    }
+                }
+            }
+            for i in &brought {
                 if let Some(t) = self.program.traits.iter().find(|t| &t.name == i) {
                     out.push((
                         dict_name(&a.name, i),

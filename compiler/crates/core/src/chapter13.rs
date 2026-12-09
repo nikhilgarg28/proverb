@@ -754,16 +754,31 @@ pub struct TraitDecl {
     /// Its associated types (`core.ty.assoc`).
     #[serde(default)]
     pub assocs: Vec<String>,
+    /// `trait I: I' + ..`: its supertraits, which every implementer also
+    /// implements and every bound `a: I` brings (`core.check.trait`).
+    #[serde(default)]
+    pub supers: Vec<String>,
     /// Its runtime members, the receiver written as the type parameter
     /// `Self` (`core.syntax.decls`).
     #[serde(default)]
     pub members: Vec<(String, FnSig)>,
+    /// For a member with a default body, the function that is its body: it
+    /// takes `Self: I` and the trait's parameters first, then the member's
+    /// own; an implementation that names no function for the member uses
+    /// it at its receiver and arguments (`core.check.trait`).
+    #[serde(default)]
+    pub defaults: Vec<(String, String)>,
 }
 
 /// An implementation: the term it gives for the trait's family at the type.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Impl {
+    /// `impl<a..>`: the parameters its receiver and arguments are written
+    /// in. Each occurs in the receiver or an argument, and each of its
+    /// functions takes them first, by these names (`core.syntax.decls`).
+    #[serde(default)]
+    pub type_params: Vec<TyParam>,
     pub ty: Ty,
     pub r#trait: String,
     pub witness: Tm,
