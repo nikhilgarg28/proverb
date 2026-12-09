@@ -1,0 +1,17 @@
+{
+  "question": "Is a trait default that defines an associated type through itself rejected where it is taken?",
+  "spec": [
+    "core.check.impl.founded.assoc"
+  ],
+  "rfc": "0044",
+  "issue": "issues/impl-termination.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Shape { type Inner = <Self as Shape>::Inner; }\nstruct S {}\nimpl Shape for S {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "is not smaller than"
+  }
+}
