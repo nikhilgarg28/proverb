@@ -37,6 +37,9 @@ pub const GENERIC_REQUIREMENT: Code = Code(225);
 pub const DERIVE_ARGUMENT: Code = Code(240);
 pub const UNREACHABLE: Code = Code(241);
 pub const EMPTY_RANGE: Code = Code(242);
+pub const GUARD_CHANGES: Code = Code(243);
+pub const NAMED_BRANCH: Code = Code(244);
+pub const LINEAR_UNBOUND: Code = Code(245);
 
 /// Every code this crate reports.
 pub const ALL: &[Code] = &[
@@ -71,4 +74,7 @@ pub const ALL: &[Code] = &[
     DERIVE_ARGUMENT,
     UNREACHABLE,
     EMPTY_RANGE,
+    GUARD_CHANGES,
+    NAMED_BRANCH,
+    LINEAR_UNBOUND,
 ];
