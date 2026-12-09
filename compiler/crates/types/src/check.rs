@@ -12,6 +12,7 @@ mod by;
 pub(crate) mod chain;
 pub(crate) mod usefulness;
 mod patterns;
+pub(crate) use patterns::{ConstValue, const_value};
 use crate::items::{
     AdtKind, AdtSig, Filled, FnId, FnSig, Generic, GenericKind, ImplId, Lower, Mode, Reader, Sigs,
     TraitApplication, index_binding, is_type_node, last_args, last_segment, segments, std_name,

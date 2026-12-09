@@ -5,7 +5,7 @@
 use super::usefulness::{self as u, Ctor, Int, Pat, Shape, Shapes, Usefulness, Witness};
 use super::{Fcx, and_list, is_pattern};
 use crate::codes;
-use crate::items::{AdtKind, Mode};
+use crate::items::{AdtKind, Mode, Reader};
 use crate::ty::{IntTy, Kind, Store, Ty};
 use proverb_resolve::{Def, ItemId, ItemKind, LocalKind};
 use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
@@ -139,59 +139,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// The value of a constant, when its initializer is a literal or names
     /// another such constant.
     pub(crate) fn const_value(&self, id: ItemId) -> Option<ConstValue> {
-        let mut id = id;
-        for _ in 0..64 {
-            let world = &self.cx.reader.resolved.world;
-            let item = world.item(id);
-            if item.kind != ItemKind::Const {
-                return None;
-            }
-            let tree = self.cx.reader.tree(item.file);
-            let text = self.cx.reader.text(item.file);
-            let decl = tree.node(item.node);
-            let init = decl
-                .children()
-                .skip_while(|c| c.kind() != K::Eq)
-                .find(|c| !c.is_token())?;
-            let (negative, lit) = match init.kind() {
-                K::PrefixExpr if init.child(K::Minus).is_some() => {
-                    (true, init.children().find(|c| c.kind() == K::Lit)?)
-                }
-                K::Lit => (false, init),
-                K::PathExpr => {
-                    let seg = init.children().filter(|c| c.kind() == K::PathSeg).last()?;
-                    let tok = seg.children().find(|c| c.kind() == K::Ident)?;
-                    match self.cx.reader.def(item.file, tok.index())? {
-                        Def::Item(next) => {
-                            id = next;
-                            continue;
-                        }
-                        _ => return None,
-                    }
-                }
-                _ => return None,
-            };
-            let tok = lit.children().next()?;
-            return match tok.kind() {
-                K::Int => {
-                    let (v, _) = super::int_value(tok.text(text))?;
-                    let v = i128::try_from(v).ok()?;
-                    Some(ConstValue::Int(if negative { -v } else { v }))
-                }
-                K::Char if !negative => proverb_syntax::lex::char_value(tok.text(text))
-                    .map(|c| {
-                        if tok.text(text).starts_with('b') {
-                            ConstValue::Int(c as i128)
-                        } else {
-                            ConstValue::Char(c)
-                        }
-                    }),
-                K::True if !negative => Some(ConstValue::Bool(true)),
-                K::False if !negative => Some(ConstValue::Bool(false)),
-                _ => None,
-            };
-        }
-        None
+        const_value(&self.cx.reader, id)
     }
 
     /// A single value of type `ty` as a constructor.
@@ -1061,4 +1009,62 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         None
     }
+}
+
+/// The value of a constant, when its initializer is a literal or names
+/// another such constant.
+pub(crate) fn const_value(reader: &Reader<'_>, id: ItemId) -> Option<ConstValue> {
+    let mut id = id;
+    for _ in 0..64 {
+        let world = &reader.resolved.world;
+        let item = world.item(id);
+        if item.kind != ItemKind::Const {
+            return None;
+        }
+        let tree = reader.tree(item.file);
+        let text = reader.text(item.file);
+        let decl = tree.node(item.node);
+        let init = decl
+            .children()
+            .skip_while(|c| c.kind() != K::Eq)
+            .find(|c| !c.is_token())?;
+        let (negative, lit) = match init.kind() {
+            K::PrefixExpr if init.child(K::Minus).is_some() => {
+                (true, init.children().find(|c| c.kind() == K::Lit)?)
+            }
+            K::Lit => (false, init),
+            K::PathExpr => {
+                let seg = init.children().filter(|c| c.kind() == K::PathSeg).last()?;
+                let tok = seg.children().find(|c| c.kind() == K::Ident)?;
+                match reader.def(item.file, tok.index())? {
+                    Def::Item(next) => {
+                        id = next;
+                        continue;
+                    }
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
+        let tok = lit.children().next()?;
+        return match tok.kind() {
+            K::Int => {
+                let (v, _) = crate::check::int_value(tok.text(text))?;
+                let v = i128::try_from(v).ok()?;
+                Some(ConstValue::Int(if negative { -v } else { v }))
+            }
+            K::Char if !negative => proverb_syntax::lex::char_value(tok.text(text))
+                .map(|c| {
+                    if tok.text(text).starts_with('b') {
+                        ConstValue::Int(c as i128)
+                    } else {
+                        ConstValue::Char(c)
+                    }
+                }),
+            K::True if !negative => Some(ConstValue::Bool(true)),
+            K::False if !negative => Some(ConstValue::Bool(false)),
+            _ => None,
+        };
+    }
+    None
 }
