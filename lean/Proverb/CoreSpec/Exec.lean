@@ -486,12 +486,18 @@ def gives (S : State Tm LT) : Inst Tm LT → List String → List (String × LT)
     else gives (S.addLogic [(x, K.subst σ A)]) (σ.bind w (K.var x)) xs gs
   | _, _, _ => throw "core.check.call: the names bound differ in number from the gives block"
 
+/-- The message for a callee with no signature (`core.check.call`,
+`core.check.trait`). -/
+def noSig : Callee Tm LT → String
+  | .fn _ => "core.check.call: no such function"
+  | .member I _ m => s!"core.check.trait: {I}::{m} has no implementation for this receiver"
+
 /-- `Passes`. -/
 def passes (S : State Tm LT) (f : Target Tm LT) (as : List (Arg Tm LT)) (ls : List (LArg Tm LT))
     (us : List Tm) :
     M (FnSig Tm LT × Inst Tm LT × State Tm LT × List (RPlace Tm × Tm) ×
       List (RPlace Tm × Mode) × List (String × Mode)) := do
-  let some fs := D.sig f.callee | throw "core.check.call: no such function"
+  let some fs := D.sig f.callee | throw (noSig f.callee)
   let σ0 ← instantiate K O S.logic fs.typeParams fs.generic f
   let (S1, σ1, ws, used) ← args K D O S as fs.params σ0
   let (S2, σ2, lws, lused, pu) ← largs K D O fs.erased S1 ls fs.needs σ1
@@ -604,7 +610,7 @@ def enters (base : State Tm LT) (listed : List (String × String)) (params : Lis
 def rval (S : State Tm LT) : RVal Tm LT → M (CTy Tm LT × Tm × State Tm LT)
   | .use o => operand K D O S o
   | .call f as ls binds us => do
-    let some fs := D.sig f.callee | throw "core.check.call: no such function"
+    let some fs := D.sig f.callee | throw (noSig f.callee)
     if fs.scopeExit then
       -- `RValOk.exitCall`
       let [.shr (.loc x)] := as | throw "core.check.enter.pinned: exit is called with &x for the hold"
@@ -1123,7 +1129,7 @@ def noStatic (b : Bool) : Chk Unit :=
 def erasedRVal : RVal Tm LT → Chk Unit
   | .use o => noStatic o.noStatic
   | .call f as ls _ _ => do
-    let some fs := D.sig f.callee | throw "core.check.call: no such function"
+    let some fs := D.sig f.callee | throw (noSig f.callee)
     need fs.erased "fn.erase.body: a call of a function that is not erased"
     noStatic (as.all (·.noStatic) && ls.all (·.noStatic))
   | .callPtr .. => throw "fn.erase.body: a call through a pointer"

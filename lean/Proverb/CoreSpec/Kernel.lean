@@ -256,6 +256,14 @@ types of its logical members and laws, a closed term. -/
 structure TraitDecl where
   name : String
   interface : KTm
+  /-- The trait's type parameters after the receiver. -/
+  params : List String := []
+  /-- Its associated types (`core.ty.assoc`). -/
+  assocs : List String := []
+  /-- Its runtime members, with the receiver written as the type parameter
+  `Self` and the trait's parameters as type parameters
+  (`core.syntax.decls`). -/
+  members : List (String × FnSig KTm KTy) := []
 
 /-- An implementation: the closed term it gives for the trait's family at
 the type's snapshot type. -/
@@ -263,6 +271,12 @@ structure Impl where
   ty : Ty
   trait : String
   witness : KTm
+  /-- The trait's arguments after the receiver. -/
+  args : List Ty := []
+  /-- The associated types it gives. -/
+  assocTys : List (String × Ty) := []
+  /-- The function it names for each runtime member. -/
+  members : List (String × String) := []
 
 /-- The logical variable for the bound `a: I`. -/
 def dictName (a I : String) : String := a ++ "::" ++ I
@@ -310,6 +324,37 @@ def implementsTy (P : Program) (T : Ty) (I : String) : Bool :=
   match T with
   | .param a => P.scope.any fun q => q.name == a && q.bounds.contains I
   | _ => P.impls.any fun i => i.ty == T && i.trait == I
+
+/-- The implementation of `I<args>` for a concrete receiver: the unique one
+(`core.check.trait`). -/
+def implOf (P : Program) (recv : Ty) (I : String) (args : List Ty) : Option Impl :=
+  match P.impls.filter fun i => i.ty == recv && i.trait == I && i.args == args with
+  | [i] => some i
+  | _ => none
+
+/-- A type with each associated type of a concrete receiver replaced by
+the type its implementation gives (`core.ty.assoc`, `core.check.trait`). An
+associated type of a type parameter stays as written. -/
+partial def normTy (P : Program) : Ty → Ty
+  | .ptr T => .ptr (normTy P T)
+  | .array T n => .array (normTy P T) n
+  | .slice T => .slice (normTy P T)
+  | .tuple Ts => .tuple (Ts.map (normTy P))
+  | .named n ts is => .named n (ts.map (normTy P)) is
+  | .fnPtr ms ps r => .fnPtr ms (ps.map (normTy P)) (normTy P r)
+  | .externFn ps r => .externFn (ps.map (normTy P)) (normTy P r)
+  | .assoc I N ts is =>
+    let ts := ts.map (normTy P)
+    match ts with
+    | recv :: args =>
+      match recv with
+      | .param _ => .assoc I N ts is
+      | _ =>
+        match (implOf P recv I args).bind (·.assocTys.lookup N) with
+        | some T => normTy P T
+        | none => .assoc I N ts is
+    | [] => .assoc I N ts is
+  | T => T
 
 /-- The dictionary of `T` for `I`. -/
 def witnessOf (P : Program) (T : Ty) (I : String) : Option KTm :=
@@ -619,7 +664,7 @@ def logic (P : Program) : Logic KTm KTy where
   substTm σ t := t.subst (typeTerms P (image P) σ.types ++ σ.terms)
   mentionsFinal A := A.anyVar isFinal
   conv L _ A B := accepted (convertible P L A B) = true
-  convTy _ _ T U := T == U
+  convTy _ _ T U := normTy P T == normTy P U
   const
     | .int v w s => intConst v w s
     | .bool b => c (if b then "Bool.true" else "Bool.false")
@@ -700,10 +745,44 @@ def isRoot (P : Program) : KTy → Bool
   | .perm n _ => P.roots.contains n
   | _ => false
 
+/-- A signature with type parameters replaced by types, and the logical
+variables of those parameters (their snapshot types and dictionaries) by
+terms, as in `StructDecl.fieldsAt`. -/
+def substSig (P : Program) (types : List (String × Ty)) (sig : FnSig KTm KTy) :
+    FnSig KTm KTy :=
+  let σ := typeTerms P (image P) types
+  let ty (T : Ty) : Ty := normTy P (T.subst types (KTm.subst σ) (KTy.subst σ))
+  let lt (A : KTy) : KTy := A.subst σ
+  { sig with
+    generic := sig.generic.map fun e => (e.1, lt e.2)
+    params := sig.params.map fun q => (q.1, q.2.1, ty q.2.2)
+    needs := sig.needs.map fun n => { n with ty := lt n.ty, after := n.after.map lt }
+    ret := match sig.ret with
+      | .owned T => .owned (ty T)
+      | .places cs => .places (cs.map fun c => (c.1, ty c.2))
+    gives := sig.gives.map fun e => (e.1, lt e.2) }
+
+/-- The signature of `I::m` for a full trait application, receiver first:
+the member's declaration with `Self` and the trait's parameters replaced.
+The receiver implements `I`: a type parameter by its bound, a concrete type
+by its unique implementation, which names a function for `m`
+(`core.check.trait`). -/
+def memberSig (P : Program) (I : String) (ts : List Ty) (m : String) : Option (FnSig KTm KTy) := do
+  let t ← P.traits.find? (·.name == I)
+  let recv :: args := ts.map (normTy P) | none
+  guard (args.length == t.params.length)
+  let sig ← t.members.lookup m
+  match recv with
+  | .param _ => guard (implementsTy P recv I)
+  | _ =>
+    let i ← implOf P recv I args
+    guard (i.members.lookup m).isSome
+  some (substSig P (("Self", recv) :: t.params.zip args) sig)
+
 def decls (P : Program) : Decls KTm KTy where
   sig
     | .fn f => P.sigs.lookup f
-    | _ => none
+    | .member I ts m => memberSig P I ts m
   implements T I := implementsTy P T I = true
   copy T := isCopy T = true
   plain T := isPlain P T = true
@@ -728,7 +807,7 @@ def decls (P : Program) : Decls KTm KTy where
 def oracle (P : Program) : Oracle KTm KTy where
   hasType L t A := accepted (check P L t A)
   conv L _ A B := accepted (convertible P L A B)
-  convTy _ _ T U := T == U
+  convTy _ _ T U := normTy P T == normTy P U
   implements := implementsTy P
   copy := isCopy
   plain := isPlain P
@@ -747,11 +826,13 @@ def checkFn (P : Program) (sig : FnSig KTm KTy) (body : Stmt KTm KTy) : Except S
 /-- The erased functions with bodies call each other with no cycle
 (`ErasedAcyclic`): repeatedly remove one that calls no erased function
 still left. -/
-def erasedAcyclic (fns : List (String × Stmt KTm KTy)) : Except String Unit :=
+def erasedAcyclic (P : Program) (fns : List (String × Stmt KTm KTy)) : Except String Unit :=
   let calls : List (String × List String) := fns.map fun e =>
-    (e.1, e.2.callees.filterMap fun
-      | .fn g => if fns.any (·.1 == g) then some g else none
-      | _ => none)
+    (e.1, e.2.callees.flatMap fun
+      | .fn g => if fns.any (·.1 == g) then [g] else []
+      /- a member call stands for every implementation's function -/
+      | .member I _ m => P.impls.filterMap fun i =>
+          if i.trait == I then (i.members.lookup m).filter (fun g => fns.any (·.1 == g)) else none)
   let rec go (fuel : Nat) (left : List (String × List String)) : Except String Unit :=
     match fuel with
     | 0 => .ok ()
@@ -763,6 +844,41 @@ def erasedAcyclic (fns : List (String × Stmt KTm KTy)) : Except String Unit :=
         else .error s!"fn.erase.body: the erased functions {left.map (·.1)} call each other in a cycle"
   go (calls.length + 1) calls
 
+/-- Each implementation is the unique one for its type and trait
+arguments, gives every associated type, and names for each runtime member
+a function whose signature is the member's, with `Self` and the trait's
+parameters replaced, erased exactly when the member is
+(`core.check.trait`, `fn.erase`). -/
+def Program.implsOk (P : Program) : Except String Unit := do
+  for i in P.impls do
+    let some t := P.traits.find? (·.name == i.trait)
+      | throw s!"core.check.trait: no trait {i.trait}"
+    if (P.impls.filter fun j => j.ty == i.ty && j.trait == i.trait && j.args == i.args).length != 1 then
+      throw s!"core.check.trait: two implementations of {i.trait} for one type"
+    if i.args.length != t.params.length then
+      throw s!"core.check.trait: the implementation of {i.trait} gives the wrong number of arguments"
+    for N in t.assocs do
+      if (i.assocTys.lookup N).isNone then
+        throw s!"core.check.trait: the implementation of {i.trait} gives no type {N}"
+    for (m, msig) in t.members do
+      let some f := i.members.lookup m
+        | throw s!"core.check.trait: the implementation of {i.trait} names no function for {m}"
+      let some fs := P.sigs.lookup f
+        | throw s!"core.check.trait: no function {f}"
+      let exp := substSig P (("Self", i.ty) :: t.params.zip i.args) msig
+      let tys (sig : FnSig KTm KTy) := sig.params.map fun q => (q.2.1, normTy P q.2.2)
+      let ret (sig : FnSig KTm KTy) : List (Bool × Ty) := match sig.ret with
+        | .owned T => [(false, normTy P T)]
+        | .places cs => (true, .never) :: cs.map fun c => (c.1, normTy P c.2)
+      unless tys fs == tys exp && ret fs == ret exp &&
+          fs.needs.map (fun n => (n.mode, n.ty)) == exp.needs.map (fun n => (n.mode, n.ty)) &&
+          fs.gives.map (·.2) == exp.gives.map (·.2) &&
+          fs.typeParams.length == exp.typeParams.length &&
+          fs.generic.map (·.2) == exp.generic.map (·.2) do
+        throw s!"core.check.trait: {f} does not have the signature of {i.trait}::{m}"
+      if fs.erased != msig.erased then
+        throw s!"fn.erase: {f} is erased exactly when {i.trait}::{m} is"
+
 /-- Every erased function has a body unless it is trusted, the erased
 functions call each other with no cycle, and every body checks. -/
 def Program.check (P : Program) : Except String Unit := do
@@ -771,7 +887,8 @@ def Program.check (P : Program) : Except String Unit := do
     let some body := body
       | throw s!"{name}: core.syntax.functions: no body, and not a trusted declaration"
     erasedBodies := erasedBodies ++ [(name, body)]
-  erasedAcyclic erasedBodies
+  erasedAcyclic P erasedBodies
+  P.implsOk
   for (name, sig, body) in P.erasedFns do
     if let some body := body then
       (checkFn P sig body).mapError (s!"{name}: " ++ ·)
