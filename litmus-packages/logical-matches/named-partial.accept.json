@@ -11,6 +11,6 @@
     "app/src/lib.prvb": "enum Shape { Dot, Line(u32, u32) }\nfn first(s: Shape, a: u32) -> u32 needs(@(matches!(s, Shape::Line(x, _) if x === a))) { a }\nfn f(s: Shape) -> u32 {\n    match s {\n        h: Shape::Line(a, _) => first(s, a)#(h),\n        Shape::Dot => 0,\n    }\n}\n"
   },
   "unparsed": {
-    "app/src/lib.prvb": "`matches!` takes a pattern, which the parser does not read yet (RFC 0039)"
+    "app/src/lib.prvb": "`matches!` takes a pattern and an optional guard, which the parser does not read yet: it reads the arguments as expressions (RFC 0039)"
   }
 }

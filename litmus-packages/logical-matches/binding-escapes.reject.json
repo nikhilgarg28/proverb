@@ -12,6 +12,6 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "`x` is not bound here"
+    "contains": "nothing named `x` is in scope"
   }
 }
