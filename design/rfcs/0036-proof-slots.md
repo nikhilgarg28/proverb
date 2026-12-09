@@ -236,7 +236,10 @@ as bootstrapping needs, with traits and `needs` taking over above the
 primitives. The RFC now gives `by` to the core's primitives only, and B4's
 table covers only those.
 
-Open: whether B2 and B4 as narrowed are what the owner meant.
+The owner confirmed the narrowed B2 and B4 the same day. All of B1 to B5
+are decided. Operators on other types follow the same split through std's
+traits (RFC 0037): the natural form defaults to `Proved` with a scope
+search, and methods give the asserted form and the explicit proof.
 
 Each blocks only the part of chapter 37 that it names. Implementation
 order:
