@@ -205,3 +205,13 @@ For now the driver's default (owner, 06:54Z): dev builds use
 `AlwaysShare`, release builds `AlwaysSpecialize`
 (`Options::specialization`). The policy stays a value, so the profile is
 only its default.
+
+### 2026-12-09, owner decision on drop glue in shared bodies
+
+Point 3 put drop in a bound's member table, but a type parameter with no
+bounds that is not `?Discard` can still be dropped (`core.ctx.drop`).
+Asked whether a shared body finds a parameter's drop glue in its witness
+or in an implicit table of its own. Nikhil chose the witness: a value
+witness is size, alignment and a pointer to the type's drop glue, which
+does nothing for a type with no cleanup. `drop<T>` in a shared body calls
+that pointer.
