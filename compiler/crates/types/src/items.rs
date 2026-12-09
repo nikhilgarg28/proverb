@@ -411,7 +411,7 @@ mod local_functions {
 /// The logical types of the standard library: a generic parameter bounded
 /// by one is a logical parameter, and a field of one holds no data.
 const LOGICAL_STD: &[&str] = &[
-    "Nat", "Int", "Prop", "Seq", "Set", "Lifetime", "AllocId", "Addr", "Asset", "Bool",
+    "Nat", "Int", "Prop", "Set", "Lifetime", "AllocId", "Addr", "Asset", "Bool",
 ];
 
 /// The name of a name of `std` declared with no source, what it is, and

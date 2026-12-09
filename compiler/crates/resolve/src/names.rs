@@ -99,7 +99,6 @@ pub const BUILTIN: &[(&str, &str, Standing)] = &[
     ("Logical", "class", Standing::Trait),
     ("Nat", "logical", Standing::Type),
     ("Int", "logical", Standing::Type),
-    ("Seq", "logical", Standing::Type),
     ("Set", "logical", Standing::Type),
     ("Prop", "logical", Standing::Type),
     ("Snap", "logical", Standing::Type),
@@ -112,6 +111,8 @@ pub const BUILTIN: &[(&str, &str, Standing)] = &[
 /// Provisional: a name the design places in a module of `std`, the module,
 /// and what it is.
 pub const PLANNED: &[(&str, &str, Standing)] = &[
+    // `Seq` is ordinary library code (RFC 0020), not yet written.
+    ("Seq", "logical", Standing::Type),
     ("Vec", "vec", Standing::Type),
     ("VecIn", "vec", Standing::Type),
     ("String", "text", Standing::Type),
