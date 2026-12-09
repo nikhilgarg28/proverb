@@ -431,6 +431,11 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
         Kind::Var(_) => "_".to_string(),
         Kind::Unknown => "unknown".to_string(),
         Kind::Error => "error".to_string(),
+        Kind::Nat => "Nat".to_string(),
+        Kind::LogicInt => "Int".to_string(),
+        Kind::Prop => "Prop".to_string(),
+        Kind::Proof => "proof".to_string(),
+        Kind::Arrow(a, b) => format!("({} -> {})", ty_text(v, w, a), ty_text(v, w, b)),
     }
 }
 

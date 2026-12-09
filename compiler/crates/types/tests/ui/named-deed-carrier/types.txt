@@ -8,7 +8,7 @@ std/lifetime/lifetime.prvb:
   560:10 asset: _
   560:17 deed: Deed<State>
   561:9 key: Lifetime
-  562:9 projection: _
+  562:9 projection: @(..)
   564:9 live: Deed<State>
   568:19 key: Lifetime
   568:34 live: Deed<State>
@@ -16,7 +16,7 @@ std/lifetime/lifetime.prvb:
   578:40 live: Deed<State>
   581:9 ended: Deed<State>
 std/ops/ops.prvb:
-  6:20 p: _
+  6:20 p: @(..)
 std/option/option.prvb:
   33:12 self: Option<T>, held by `&`
   33:18 other: Option<T>, held by `&`

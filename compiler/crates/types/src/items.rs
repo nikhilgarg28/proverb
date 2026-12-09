@@ -620,8 +620,20 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 .help("a reference that is a value is a library type, such as `Ref<k, T>`");
                 self.error(d)
             }
-            // logical types, function pointers, closures: not this stage's
-            K::ProofType | K::FnType | K::ClosureType | K::ArrowType => self.unknown(),
+            // the proposition is outside the type's identity; it is typed
+            // where the proof is checked
+            K::ProofType => self.mk(Kind::Proof),
+            K::ArrowType => {
+                let mut parts = n.children().filter(|c| is_type_node(c.kind()));
+                let (Some(a), Some(b)) = (parts.next(), parts.next()) else {
+                    return self.unknown();
+                };
+                let a = self.ty(a);
+                let b = self.ty(b);
+                self.mk(Kind::Arrow(a, b))
+            }
+            // function pointers, closures: not this stage's yet
+            K::FnType | K::ClosureType => self.unknown(),
             _ => self.unknown(),
         }
     }
@@ -708,6 +720,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                     | K::ProofType
                     | K::FnType
                     | K::ClosureType
+                    | K::ArrowType
                     | K::QualifiedType => self.ty(c),
                     // a literal or an expression: a const or logical argument
                     _ => self.unknown(),
@@ -1335,6 +1348,18 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                         Some(t) => Kind::Int(t),
                         None => Kind::Unknown,
                     },
+                };
+                self.mk(k)
+            }
+            Some(Def::Builtin(i)) if BUILTIN[i as usize].1 == "logical" => {
+                let k = match BUILTIN[i as usize].0 {
+                    "Nat" => Kind::Nat,
+                    "Int" => Kind::LogicInt,
+                    "Prop" => Kind::Prop,
+                    _ => {
+                        self.args(n);
+                        return self.unknown();
+                    }
                 };
                 self.mk(k)
             }

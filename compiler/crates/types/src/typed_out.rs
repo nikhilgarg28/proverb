@@ -401,6 +401,13 @@ impl<'a> Emit<'a> {
             Kind::Char => t::Ty::Char,
             Kind::Str => t::Ty::Str,
             Kind::Never => t::Ty::Never,
+            Kind::Nat => t::Ty::Nat,
+            Kind::LogicInt => t::Ty::IntLogic,
+            Kind::Prop => t::Ty::Prop,
+            Kind::Proof => {
+                return unsupported(at, "a proof type, whose proposition is not typed yet");
+            }
+            Kind::Arrow(..) => return unsupported(at, "a logical function type"),
             Kind::Tuple(l) => {
                 let parts = self.view.list(l).to_vec();
                 t::Ty::Tuple(self.ty_list_in(at, &parts, args)?)
@@ -573,6 +580,7 @@ impl<'a> Emit<'a> {
                 bounds: Vec::new(),
                 default,
                 maybe_linear: g.maybe_linear,
+                copy: g.copy,
             });
         }
         for b in bounds {
@@ -1704,6 +1712,7 @@ pub fn emit_adt(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> R<t::TypedDec
             bounds: Vec::new(),
             default,
             maybe_linear: g.maybe_linear,
+            copy: g.copy,
         });
     }
     if !adt.bounds.is_empty() {
@@ -1728,6 +1737,9 @@ pub fn emit_adt(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> R<t::TypedDec
                 fields,
                 tuple: adt.tuple,
                 logical: adt.logical,
+                copy: adt.copy,
+                linear: adt.not_discard,
+                drops: implements_drop(sigs, adt.item),
             })
         }
         crate::items::AdtKind::Enum => {
@@ -1747,11 +1759,23 @@ pub fn emit_adt(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> R<t::TypedDec
                 type_params,
                 variants,
                 logical: adt.logical,
+                copy: adt.copy,
+                linear: adt.not_discard,
+                drops: implements_drop(sigs, adt.item),
             })
         }
         crate::items::AdtKind::Union => return unsupported(decl, "a union"),
     };
     Ok(e.finish(path, adt.file, it.node, kind))
+}
+
+/// Whether a declaration implements `Drop`.
+fn implements_drop(sigs: &Sigs, item: ItemId) -> bool {
+    sigs.impls_of
+        .get(&item)
+        .into_iter()
+        .flatten()
+        .any(|i| matches!(&sigs.impls[i.0 as usize].interface, Some((_, n)) if n == "Drop"))
 }
 
 /// The typed trees of every declaration of the packages that are not the

@@ -23,7 +23,10 @@
         }
       ],
       "tuple": false,
-      "logical": false
+      "logical": false,
+      "copy": false,
+      "linear": false,
+      "drops": false
     }
   }
 }
@@ -47,7 +50,8 @@
           "name": "T",
           "bounds": [],
           "default": null,
-          "maybe_linear": false
+          "maybe_linear": false,
+          "copy": false
         }
       ],
       "indices": [],
@@ -59,7 +63,10 @@
         }
       ],
       "tuple": false,
-      "logical": false
+      "logical": false,
+      "copy": false,
+      "linear": false,
+      "drops": false
     }
   }
 }
@@ -162,7 +169,8 @@
             }
           ],
           "default": null,
-          "maybe_linear": false
+          "maybe_linear": false,
+          "copy": false
         }
       ],
       "trait": {
@@ -209,7 +217,8 @@
             }
           ],
           "default": null,
-          "maybe_linear": true
+          "maybe_linear": true,
+          "copy": false
         }
       ],
       "generic": [],
@@ -370,7 +379,8 @@
             }
           ],
           "default": null,
-          "maybe_linear": false
+          "maybe_linear": false,
+          "copy": false
         }
       ],
       "generic": [],
@@ -531,7 +541,8 @@
             }
           ],
           "default": null,
-          "maybe_linear": false
+          "maybe_linear": false,
+          "copy": false
         }
       ],
       "generic": [],
@@ -647,7 +658,8 @@
             }
           ],
           "default": null,
-          "maybe_linear": false
+          "maybe_linear": false,
+          "copy": false
         }
       ],
       "generic": [],
