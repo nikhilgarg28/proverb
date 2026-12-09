@@ -1,0 +1,19 @@
+{
+  "question": "Is a pattern whose arity differs from the head's rejected?",
+  "spec": [
+    "ops.using.head"
+  ],
+  "rfc": "0030",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub fn bad(xs: &Vec<u32>, ys: &Vec<u32>) -> usize {\n    using (xs.lend(), ys.lend()) as (a, b, c) { a.len() }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0030 `using` block grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "the pattern has 3 parts but the head has 2"
+  }
+}

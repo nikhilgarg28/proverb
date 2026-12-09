@@ -1,0 +1,19 @@
+{
+  "question": "Is a value whose type mentions the key rejected outside the block?",
+  "spec": [
+    "ops.using.key"
+  ],
+  "rfc": "0030",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub fn bad(set: &Set<u32>) {\n    let keep;\n    using set.lend() as r {\n        keep = r;\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0030 `using` block grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "r's type mentions a key local to the using block"
+  }
+}

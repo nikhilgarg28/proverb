@@ -1,0 +1,20 @@
+{
+  "question": "Is the body rejected when it ends the token the exit needs?",
+  "spec": [
+    "ops.using.token",
+    "ops.using.order"
+  ],
+  "rfc": "0030",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "use std::lifetime::{Alive};\n\npub fn bad(set: &Set<u32>) {\n    using<k> set.lend() as r {\n        end(take Alive(k));\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0030 `using` block grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "the exit at the end of the block has no token"
+  }
+}
