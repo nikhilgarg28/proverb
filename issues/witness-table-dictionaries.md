@@ -114,6 +114,36 @@ the IR.
   development builds only, since release builds specialize. Recommended:
   (b).
 
+## Build notes
+
+The order of the build, each step with its Lean twin and tests:
+
+1. Done: the per-instance policy (`erase_with`), byte-addressed Lean IR
+   memory with the layout twin, the byte forms (`SizeOf`, `AlignOf`,
+   `Offset`, `CopyBytes`), the slot stack (`Slot`, `SlotMark`,
+   `SlotRelease`), and a runnable generic corpus (`GenericRunLitmus`).
+2. Statics whose initializers hold function addresses, in every backend
+   (member tables are such statics).
+3. Shared bodies. A type is *dynamic* when it mentions a type parameter.
+   A shared body takes, before its own parameters, a size and an alignment
+   (`u64`) per type parameter and a member-table pointer per bound; a
+   parameter of dynamic type by value comes as a pointer to the caller's
+   bytes, and a dynamic result goes through an out-pointer. Each dynamic
+   local is a slot made on entry; the sizes, alignments and offsets of the
+   dynamic types the body names are computed on entry by the layout rule
+   as IR arithmetic. A move or copy of a dynamic value is `CopyBytes`; a
+   place under a dynamic root is an `Offset` from the slot, read through a
+   typed pointer where the projected type is concrete. A call at dynamic
+   type arguments goes to the callee's shared body with the arguments'
+   witnesses; a member call through a bound loads the entry from the
+   table; `drop<T>` calls the table's drop entry (empty today).
+4. Adapters: the instance `f<C>` under the `Shared` policy passes the
+   constant witnesses of `C`, the addresses of its member tables, and the
+   addresses of its by-value arguments, and returns its result slot.
+5. Thunks: a member table entry is a thunk with the shared ABI around the
+   implementation's function.
+6. `lean-compare erase` and `diff-run --core` run both policies.
+
 ## Log
 
 ### 2026-12-09, PR #132
