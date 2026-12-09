@@ -15,3 +15,10 @@ fn uses_lemma(x: u32) -> u32 {
     let h = le_refl(x);
     x
 }
+
+// logical parameters: locals at their types; a call passes a hole for each
+logic fn weaken<p: Prop, q: Prop>(b: @p, h: @(p ==> q)) -> @q { _ }
+fn use_weaken(x: u32, b: @(x > 1)) -> u32 {
+    let w = weaken(b, prove!((x > 1) ==> (x > 0)));
+    x
+}
