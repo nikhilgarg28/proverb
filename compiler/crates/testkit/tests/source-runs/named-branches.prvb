@@ -1,0 +1,12 @@
+// Named branches: `h` proves the condition, then its negation.
+// The old path does not lower named branches.
+//~ exit 42
+fn pos(n: u32) -> u32 needs(@(n > 0)) { n }
+fn zero(n: u32) -> u32 needs(@(!(n > 0))) { 2 }
+fn lt(a: u32, b: u32) -> u32 needs(@(a < b)) { 5 }
+fn not7(a: u32) -> u32 needs(@(!(a == 7))) { a }
+fn f(n: u32) -> u32 { if h: n > 0 { pos(n)#(h) } else { zero(n)#(h) } }
+fn k(a: u32) -> u32 { if h: a == 7 { 4 } else if g: a < 9 { lt(a, 9)#(g) } else { not7(a)#(h) } }
+fn main() -> u32 {
+    if f(42) == 42 && f(0) == 2 && k(7) == 4 && k(1) == 5 && k(9) == 9 { 42 } else { 0 }
+}
