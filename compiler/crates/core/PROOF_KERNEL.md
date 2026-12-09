@@ -25,6 +25,12 @@ contains sorts, dependent functions, lambdas, applications, lets, unbounded
 natural literals and a fixed logical prelude. The prelude includes Nat/Bool
 constructors and recursors, mathematical Int constructors, their represented operations, propositional
 constructors/eliminators, natural order, dependent pairs and equality transport.
+A request may also admit inductive types (RFC 0031), before its definitions:
+a type in `Type` with parameters and no indices, whose constructors' fields
+are strictly positive. Admission adds the type, its constructors and the
+recursor `T.rec` (one universe parameter, the motive's), of Lean 4's shape,
+with iota reduction. Mutual and nested types, and single-constructor
+non-recursive ones (structures, which Lean gives eta rules), are refused.
 Natural division and remainder (`Nat.div`, `Nat.mod`) compute on numerals only,
 as Lean's kernel does, with `n / 0 = 0` and `n % 0 = n`. User constants require bodies;
 there are no user axioms, metavariables or unchecked recursive declarations.

@@ -589,6 +589,25 @@ fn in_dependency_order(
 /// `a.add<Proved>(b)`, lowered to a proved primitive with no run-time
 /// test), and their proof is a hole elaboration cannot fill yet.
 fn prim_sig(op: t::PrimOp, ins: &[c::Ty], ret: &c::Ty) -> Option<(String, c::FnSig)> {
+    let (key, i) = prim_op(op);
+    intrinsic_sig(key, i, ins, ret)
+}
+
+/// `x as T` between integers (`ops.int.convert`): exact when every value
+/// of the source fits `T`, and otherwise proved, taking a proof that `x`
+/// fits (RFC 0003, `ops.by.prop`).
+fn convert_sig(from: &c::Ty, to: &c::Ty) -> Option<(String, c::FnSig)> {
+    let mode = |mode| c::Intrinsic::Convert { mode };
+    let from = std::slice::from_ref(from);
+    let (name, sig) = intrinsic_sig("convert.proved", mode(c::OpMode::Proved), from, to)
+        .or_else(|| intrinsic_sig("convert", mode(c::OpMode::Wrapping), from, to))?;
+    // Named by the destination too: `$convert.u32.to.u8`.
+    Some((format!("{name}.to.{}", c::print::ty(to)), sig))
+}
+
+/// The intrinsic an operator on primitive operands is, and the key its
+/// name starts with.
+fn prim_op(op: t::PrimOp) -> (&'static str, c::Intrinsic) {
     use c::{ArithOp as A, CmpOp as C, Intrinsic as I};
     use t::PrimOp as P;
     let arith = |op| I::Arith {
@@ -626,6 +645,17 @@ fn prim_sig(op: t::PrimOp, ins: &[c::Ty], ret: &c::Ty) -> Option<(String, c::FnS
         P::Ge => ("ge", I::Cmp { op: C::Ge }),
         P::Not => ("not", I::Not),
     };
+    (key, i)
+}
+
+/// The primitive operation `i` on operands of types `ins`, named by `key`
+/// and the operand types, when Core admits it (`core.check.prim`).
+fn intrinsic_sig(
+    key: &str,
+    i: c::Intrinsic,
+    ins: &[c::Ty],
+    ret: &c::Ty,
+) -> Option<(String, c::FnSig)> {
     let mut name = format!("${key}");
     for u in ins {
         name.push('.');
@@ -1995,10 +2025,23 @@ impl<'a> Body<'a> {
                 }
                 Ok(())
             }
-            // `abort()` borrows the root permission `Abort`
-            // (`ops.abort.authority`), which a call finds among its
-            // `needs` once contracts are elaborated.
-            K::Abort => unsupported(e.node, "aborting"),
+            // `abort()` borrows the root permission `Abort` the function
+            // holds in its `needs` (`ops.abort.authority`,
+            // `core.check.abort`).
+            K::Abort => {
+                let held = self
+                    .perms
+                    .iter()
+                    .find(|(_, ty)| self.tys.root_of(*ty) == Some(c::RootPerm::Abort));
+                let Some((x, _)) = held else {
+                    return unsupported(e.node, "aborting without the `Abort` permission");
+                };
+                let k = self.names[x.0 as usize].clone();
+                if !self.ended() {
+                    self.end_with(c::Stmt::Abort { k }, vec![]);
+                }
+                Ok(())
+            }
             K::Match { scrutinee, arms } => self.match_(scrutinee, arms, dest),
             K::Assign { place, value } => {
                 let p = self.place(place)?;
@@ -2433,6 +2476,48 @@ impl<'a> Body<'a> {
         })
     }
 
+    /// A call of the primitive operation `prim` on `args`; a proved one
+    /// passes the proof written with `by`, or a hole the checker fills.
+    fn prim_call(
+        &mut self,
+        (g, sig): (String, c::FnSig),
+        args: &[t::Expr],
+        proof: Option<&t::Expr>,
+    ) -> R<c::RVal> {
+        let proved = !sig.needs.is_empty();
+        self.prims.insert(g.clone(), sig);
+        let args = self
+            .operands(args)?
+            .into_iter()
+            .map(|o| c::Arg::Val { o })
+            .collect();
+        // `(e by p)` passes `p`; with no `by` the proof is a hole.
+        let largs = match (proved, proof) {
+            (false, _) => vec![],
+            (true, Some(p)) => vec![c::LArg::Term {
+                t: self.logic_term(p)?,
+            }],
+            (true, None) => {
+                let id = self.next_id;
+                self.next_id += 1;
+                vec![c::LArg::Term {
+                    t: c::Tm::Hole { id },
+                }]
+            }
+        };
+        Ok(c::RVal::Call {
+            f: c::Target {
+                callee: c::Callee::Fn { g },
+                types: vec![],
+                indices: vec![],
+            },
+            args,
+            largs,
+            binds: vec![],
+            apart: vec![],
+        })
+    }
+
     /// The logical arguments of a call, one per entry of the callee's
     /// `needs`: a written proof is its term; a permission is the caller's
     /// own entry of that exact type (`fn.contract.find`).
@@ -2631,41 +2716,16 @@ impl<'a> Body<'a> {
             }
             K::Prim { op, args, proof } => {
                 let ins = args.iter().map(|a| self.ty(a)).collect::<R<Vec<_>>>()?;
-                let Some((g, sig)) = prim_sig(*op, &ins, &self.ty(e)?) else {
+                let Some(prim) = prim_sig(*op, &ins, &self.ty(e)?) else {
                     return unsupported(e.node, "this operator on these operands");
                 };
-                let proved = !sig.needs.is_empty();
-                self.prims.insert(g.clone(), sig);
-                let args = self
-                    .operands(args)?
-                    .into_iter()
-                    .map(|o| c::Arg::Val { o })
-                    .collect();
-                // `(e by p)` passes `p`; with no `by` the proof is a hole.
-                let largs = match (proved, proof) {
-                    (false, _) => vec![],
-                    (true, Some(p)) => vec![c::LArg::Term {
-                        t: self.logic_term(p)?,
-                    }],
-                    (true, None) => {
-                        let id = self.next_id;
-                        self.next_id += 1;
-                        vec![c::LArg::Term {
-                            t: c::Tm::Hole { id },
-                        }]
-                    }
+                self.prim_call(prim, args, proof.as_deref())?
+            }
+            K::Cast { value } => {
+                let Some(prim) = convert_sig(&self.ty(value)?, &self.ty(e)?) else {
+                    return unsupported(e.node, "a cast between these types");
                 };
-                c::RVal::Call {
-                    f: c::Target {
-                        callee: c::Callee::Fn { g },
-                        types: vec![],
-                        indices: vec![],
-                    },
-                    args,
-                    largs,
-                    binds: vec![],
-                    apart: vec![],
-                }
+                self.prim_call(prim, std::slice::from_ref(&**value), None)?
             }
             K::CallPtr { f, args } => c::RVal::CallPtr {
                 o: self.operand(f)?,
@@ -2675,7 +2735,6 @@ impl<'a> Body<'a> {
                 return unsupported(e.node, "a place read without a move or a copy");
             }
             K::Closure(_) => return unsupported(e.node, "a closure"),
-            K::Cast { .. } => return unsupported(e.node, "a cast"),
             K::For { .. } => return unsupported(e.node, "a `for` loop"),
             K::Using { .. } => return unsupported(e.node, "a `using` block"),
             K::Try { .. } => return unsupported(e.node, "the `?` operator"),

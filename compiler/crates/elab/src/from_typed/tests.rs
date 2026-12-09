@@ -731,24 +731,6 @@ fn an_overwrite_reading_its_own_place_reads_first() {
     checks(&[overwrite_fn(|b, x| b.copy(x))]);
 }
 
-/// A form this stage does not cover is reported at its node.
-#[test]
-fn a_cast_is_not_supported_yet() {
-    let mut b = B::default();
-    let i32 = b.i32();
-    let i64 = b.ty(t::Ty::Int(t::IntTy::I64));
-    let x = b.local("x", i32);
-    let v = b.copy(x);
-    let cast = b.e(i64, K::Cast { value: Box::new(v) });
-    let node = cast.node;
-    let body = b.block(i64, vec![], Some(cast));
-    let f = b.func("app::widen", vec![(x, t::Mode::Val)], i64, body);
-    let decls = [f];
-    let err = elaborate_program(&env(&decls), &decls).expect_err("unsupported");
-    assert_eq!(err.node, node);
-    assert_eq!(err.to_string(), "a cast is not supported yet");
-}
-
 /// The same declarations elaborate to the same Core, one by one or all
 /// together.
 #[test]
@@ -2642,4 +2624,127 @@ fn an_array_element_is_bounded_by_the_fact_in_scope() {
     let mut p = elaborated(&decls);
     let e = fill_holes(&mut p).unwrap_err();
     assert_eq!(e.rule, c::error::Rule::ElabHole, "{e}");
+}
+
+/// `fn cast(x: from) -> to needs h: @(x < bound) { x as to }`, with no
+/// `needs` when `bound` is `None`.
+fn cast_fn(from: t::IntTy, to: t::IntTy, bound: Option<u64>) -> t::TypedDecl {
+    let mut b = B::default();
+    let from = b.ty(t::Ty::Int(from));
+    let to = b.ty(t::Ty::Int(to));
+    let nat = b.nat();
+    let prop = b.prop();
+    let x = b.local("x", from);
+    let need = bound.map(|n| {
+        let mx = b.model(x, nat);
+        let n = b.nat_lit(n);
+        let lt = b.op(prop, t::LogicOp::Lt, vec![mx, n]);
+        let h_ty = b.proof_of(lt);
+        (b.local("h", h_ty), h_ty)
+    });
+    let value = Box::new(b.copy(x));
+    let tail = b.e(to, K::Cast { value });
+    let body = b.block(to, vec![], Some(tail));
+    let mut d = b.func("app::cast", vec![(x, t::Mode::Val)], to, body);
+    if let Some((h, h_ty)) = need {
+        fn_decl(&mut d).needs = vec![t::Need {
+            local: h,
+            mode: t::Mode::Val,
+            ty: h_ty,
+            after: None,
+        }];
+    }
+    d
+}
+
+/// A widening `as` is exact; a narrowing one is proved, its proof found
+/// in scope (`ops.int.convert`, RFC 0003).
+#[test]
+fn a_narrowing_cast_is_proved_and_a_widening_one_exact() {
+    let p = checks(&[cast_fn(t::IntTy::U8, t::IntTy::U32, None)]);
+    assert!(p.fns.iter().any(|f| f.0 == "$convert.u8.to.u32"), "{p}");
+    let p = checks(&[cast_fn(t::IntTy::U32, t::IntTy::U8, Some(256))]);
+    assert!(
+        p.fns.iter().any(|f| f.0 == "$convert.proved.u32.to.u8"),
+        "{p}"
+    );
+    let decls = [cast_fn(t::IntTy::U32, t::IntTy::U8, None)];
+    let mut p = elaborated(&decls);
+    let e = fill_holes(&mut p).unwrap_err();
+    assert_eq!(e.rule, c::error::Rule::ElabHole, "{e}");
+}
+
+/// A form this stage does not cover is reported at its node: here an index
+/// into a slice, whose length waits on the model of sequences.
+#[test]
+fn an_unsupported_form_is_reported_at_its_node() {
+    let mut b = B::default();
+    let u32 = b.u32();
+    let usize = b.ty(t::Ty::Int(t::IntTy::Usize));
+    let slice = b.ty(t::Ty::Slice(u32));
+    let s = b.local("s", slice);
+    let i = b.local("i", usize);
+    let base = Box::new(b.place(s));
+    let index = Box::new(b.copy(i));
+    let elem = b.e(
+        u32,
+        K::Index {
+            base,
+            index,
+            via: None,
+        },
+    );
+    let node = elem.node;
+    let tail = b.e(
+        u32,
+        K::Use {
+            mode: t::UseMode::Copy,
+            place: Box::new(elem),
+        },
+    );
+    let body = b.block(u32, vec![], Some(tail));
+    let f = b.func(
+        "app::at",
+        vec![(s, t::Mode::Shr), (i, t::Mode::Val)],
+        u32,
+        body,
+    );
+    let decls = [f];
+    let err = elaborate_program(&env(&decls), &decls).expect_err("unsupported");
+    assert_eq!(err.node, node);
+    assert_eq!(
+        err.to_string(),
+        "an index into a slice is not supported yet"
+    );
+}
+
+/// `fn stop() -> u32 needs ab: &Abort { abort() }`, or without the root.
+fn stop_fn(with_root: bool) -> t::TypedDecl {
+    let mut b = B::default();
+    let u32 = b.u32();
+    let never = b.ty(t::Ty::Never);
+    let abort = b.adt("std::perm::Abort");
+    let ab = b.local("ab", abort);
+    let tail = b.e(never, K::Abort);
+    let body = b.block(u32, vec![], Some(tail));
+    let mut d = b.func("app::stop", vec![], u32, body);
+    if with_root {
+        fn_decl(&mut d).needs = vec![t::Need {
+            local: ab,
+            mode: t::Mode::Shr,
+            ty: abort,
+            after: None,
+        }];
+    }
+    d
+}
+
+/// `abort()` borrows the `Abort` root the function holds
+/// (`core.check.abort`).
+#[test]
+fn abort_borrows_the_root_held() {
+    let p = checks(&[stop_fn(true)]);
+    assert_eq!(body_of(&p, "app::stop"), &c::Stmt::Abort { k: "ab".into() });
+    let decls = [stop_fn(false)];
+    assert!(elaborate_program(&env(&decls), &decls).is_err());
 }
