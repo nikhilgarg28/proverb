@@ -247,6 +247,8 @@ structure EnumDecl where
   /-- Declared `Copy` (`types.class.copy`). The enum is Copy when this
   holds and its payloads' types are Copy. -/
   copy : Bool := false
+  /-- The `drop` method of its `Drop` implementation (`core.check.drop-def`). -/
+  drop : Option String := none
 
 /-- A struct. A field's type may mention the type parameters and the
 indices by name. -/
@@ -264,6 +266,8 @@ structure StructDecl where
   /-- Declared `Copy` (`types.class.copy`). The struct is Copy when this
   holds and its fields' types are Copy. -/
   copy : Bool := false
+  /-- The `drop` method of its `Drop` implementation (`core.check.drop-def`). -/
+  drop : Option String := none
 
 /-- `static X: T = c` or `static mut X: T = c` (`core.syntax.programs`):
 its initializer is a constant. A string literal is a static of type `str`
