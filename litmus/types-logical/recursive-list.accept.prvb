@@ -3,7 +3,7 @@
 //~ rfc: 0030
 
 #[derive(Logical)]
-enum List<A> { Nil, Cons(A, List<A>) }
+enum List<A: Logical> { Nil, Cons(A, List<A>) }
 
 logic fn two() -> List<Nat> { List::Cons(1, List::Cons(2, List::Nil)) }
 

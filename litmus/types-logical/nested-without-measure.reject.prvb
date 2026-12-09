@@ -3,7 +3,7 @@
 //~ rfc: 0030
 
 #[derive(Logical)]
-enum List<A> { Nil, Cons(A, List<A>) }
+enum List<A: Logical> { Nil, Cons(A, List<A>) }
 
 #[derive(Logical)]
 enum Tree { Node(Nat, List<Tree>) }

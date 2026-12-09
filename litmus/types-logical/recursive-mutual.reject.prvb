@@ -3,9 +3,9 @@
 //~ rfc: 0030
 
 #[derive(Logical)]
-enum Even { Zero, Succ(Odd) } //~ error[P0237]: `Even` and `Odd` mention each other
+enum Even { Zero, Succ(Odd) } //~ error[P0239]: `Even` and `Odd` mention each other
 
 #[derive(Logical)]
-enum Odd { Succ(Even) } //~ error[P0237]: `Odd` and `Even` mention each other
+enum Odd { Succ(Even) } //~ error[P0239]: `Odd` and `Even` mention each other
 
 fn main() {}
