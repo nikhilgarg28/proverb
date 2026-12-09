@@ -1385,8 +1385,8 @@ impl P<'_> {
         self.attributes();
         // `h: let p = e else { .. };` names the fact of the `let`
         // (`ops.match.named.let`)
-        let named = (self.at(Ident) && self.nth(1) == Colon && self.nth(2) == Let)
-            .then(|| self.op_span(2));
+        let named =
+            (self.at(Ident) && self.nth(1) == Colon && self.nth(2) == Let).then(|| self.op_span(2));
         if named.is_some() {
             self.bump_n(2);
         }

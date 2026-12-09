@@ -3489,10 +3489,7 @@ mod tests {
 fn has_let_link(cond: Node<'_>) -> bool {
     match cond.kind() {
         Kind::LetExpr => true,
-        Kind::BinExpr => cond
-            .children()
-            .filter(|c| !c.is_token())
-            .any(has_let_link),
+        Kind::BinExpr => cond.children().filter(|c| !c.is_token()).any(has_let_link),
         _ => false,
     }
 }
