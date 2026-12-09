@@ -1748,6 +1748,10 @@ struct LoopCx {
     depth: usize,
     conts: Vec<Flow>,
     breaks: Vec<Flow>,
+    /// The propositions of the loop's `gives`, each exit's to prove
+    /// (`ops.loop.gives`), lowered at each exit so that each reads the
+    /// current values there.
+    gives: Vec<t::TermId>,
 }
 
 /// How an arm ends when its code does not.
@@ -2761,28 +2765,51 @@ impl<'a> Body<'a> {
                 links,
                 body,
                 name,
+                gives,
+                els,
             } => {
-                self.loop_(label, Dest::Discard, |fx, i| {
+                // with an `else` block the loop has a value (`ops.loop.gives`)
+                let into = if els.is_some() { dest.clone() } else { Dest::Discard };
+                self.loop_(label, into, gives, |fx, i| {
                     let ce = ChainEnd::While {
                         body,
                         i,
                         name: *name,
+                        els: els.as_ref(),
                     };
                     fx.chain(links, &ce, &mut vec![])
                 })?;
-                self.unit_into(dest);
+                if els.is_none() {
+                    self.unit_into(dest);
+                }
                 Ok(())
             }
-            K::Loop { label, body } => self.loop_(label, dest, |fx, i| {
+            K::Loop { label, body, gives } => self.loop_(label, dest, gives, |fx, i| {
                 fx.block(body, Dest::Discard)?;
                 fx.continue_(i)
             }),
-            K::While { label, cond, body } => {
-                self.loop_(label, Dest::Discard, |fx, i| fx.while_body(i, cond, body))?;
-                self.unit_into(dest);
+            K::While {
+                label,
+                cond,
+                body,
+                name,
+                gives,
+                els,
+            } => {
+                let into = if els.is_some() { dest.clone() } else { Dest::Discard };
+                self.loop_(label, into, gives, |fx, i| {
+                    fx.while_body(i, cond, body, *name, els.as_ref())
+                })?;
+                if els.is_none() {
+                    self.unit_into(dest);
+                }
                 Ok(())
             }
-            K::Break { label, value } => {
+            K::Break {
+                label,
+                value,
+                entries,
+            } => {
                 let i = self.loop_of(e.node, label)?;
                 if let Some(v) = value {
                     let dest = self.loops[i].dest.clone();
@@ -2791,11 +2818,7 @@ impl<'a> Body<'a> {
                 if self.ended() {
                     return Ok(());
                 }
-                self.end_to(self.loops[i].depth)?;
-                self.loops[i].breaks.push(self.seg.flow.clone());
-                let l = self.loops[i].l.clone();
-                self.end_with(c::Stmt::Break { l, args: vec![] }, vec![]);
-                Ok(())
+                self.exit_loop(i, entries, e.node)
             }
             K::Continue { label } => {
                 let i = self.loop_of(e.node, label)?;
@@ -2913,6 +2936,64 @@ impl<'a> Body<'a> {
         self.loops[i].conts.push(self.seg.flow.clone());
         let l = self.loops[i].l.clone();
         self.end_with(c::Stmt::Continue { l, args: vec![] }, vec![]);
+        Ok(())
+    }
+
+    /// The exit of loop `i` where its condition is false: `h` of
+    /// `while h: c` proves `!c` there, and the `else` block gives the
+    /// loop's value (`ops.loop.named`, `ops.loop.gives`).
+    fn false_exit(
+        &mut self,
+        i: usize,
+        name: Option<(t::LocalId, t::NodeId)>,
+        els: Option<&t::Block>,
+    ) -> R<()> {
+        if let Some((h, at)) = name {
+            self.named_fact(h, at, false)?;
+        }
+        if let Some(b) = els {
+            let dest = self.loops[i].dest.clone();
+            self.block(b, dest)?;
+            if self.ended() {
+                return Ok(());
+            }
+        }
+        self.exit_loop(i, &[], self.at)
+    }
+
+    /// Leave loop `i` with its `gives` entries: those written, or holes
+    /// the search fills where the exit stands, before its temporaries end.
+    fn exit_loop(&mut self, i: usize, entries: &[t::Entry], at: t::NodeId) -> R<()> {
+        let gives = self.loops[i].gives.clone();
+        if !entries.is_empty() && entries.len() != gives.len() {
+            return unsupported(at, "a `break` with the wrong number of entries");
+        }
+        let mut args = vec![];
+        for (k, p) in gives.into_iter().enumerate() {
+            let t = match entries.get(k) {
+                Some(t::Entry::Given(p)) => self.logic_term(p)?,
+                Some(t::Entry::Perm { .. }) => {
+                    return unsupported(at, "a permission passed to a loop's exit");
+                }
+                Some(t::Entry::Hole) | None => {
+                    let r#type = self.logic_term(self.tys.d.term(p))?;
+                    let id = self.next_id;
+                    self.next_id += 1;
+                    let x = self.fresh("q");
+                    self.push(Frame::LetE {
+                        x: x.clone(),
+                        ty: c::LogicalTy::Ty { r#type },
+                        value: c::Tm::Hole { id },
+                    });
+                    c::Tm::Var { x }
+                }
+            };
+            args.push(c::LArg::Term { t });
+        }
+        self.end_to(self.loops[i].depth)?;
+        self.loops[i].breaks.push(self.seg.flow.clone());
+        let l = self.loops[i].l.clone();
+        self.end_with(c::Stmt::Break { l, args }, vec![]);
         Ok(())
     }
 
@@ -3037,8 +3118,31 @@ impl<'a> Body<'a> {
         &mut self,
         label: &Option<String>,
         dest: Dest,
+        gives: &[t::LoopGive],
         body: impl Fn(&mut Self, usize) -> R<()>,
     ) -> R<()> {
+        // what the loop gives: its exit's parameters, which the code after
+        // it knows, by the names a `let` binds or fresh ones
+        // (`ops.loop.gives`)
+        let mut gives_params = vec![];
+        let mut gives_terms = vec![];
+        for g in gives {
+            let t::Ty::Proof(p) = self.tys.d.ty(g.ty) else {
+                return unsupported(self.at, "a loop that gives this");
+            };
+            gives_terms.push(*p);
+            let r#type = self.logic_term(self.tys.d.term(*p))?;
+            let x = match g.local {
+                Some(h) => {
+                    if !self.contract.contains(&h) {
+                        self.contract.push(h);
+                    }
+                    self.local(h)
+                }
+                None => self.fresh("e"),
+            };
+            gives_params.push((x, r#type));
+        }
         let l = self.fresh("l");
         let base = self.seg.flow.clone();
         let fresh = self.fresh;
@@ -3052,6 +3156,7 @@ impl<'a> Body<'a> {
                 depth: base.scope.len(),
                 conts: vec![],
                 breaks: vec![],
+                gives: gives_terms.clone(),
             });
             let i = self.loops.len() - 1;
             let child = Seg::new(head.clone());
@@ -3080,15 +3185,16 @@ impl<'a> Body<'a> {
         // No `break` leaves the loop, so its exit takes a proof of `False`
         // that nothing can give, and the code after it is that dead end.
         let never = cx.breaks.is_empty().then(|| self.fresh("never"));
-        let exit_params = never
-            .iter()
-            .map(|z| {
+        let exit_params = gives_params
+            .into_iter()
+            .map(|(x, r#type)| (x, c::LogicalTy::Ty { r#type }))
+            .chain(never.iter().map(|z| {
                 let r#type = c::Tm::Const {
                     name: "False".into(),
                     levels: vec![],
                 };
                 (z.clone(), c::LogicalTy::Ty { r#type })
-            })
+            }))
             .collect();
         self.push(Frame::Loop {
             l,
@@ -3109,39 +3215,40 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
-    /// `while c { b }` is `loop { if c { b } else { break } }`.
-    fn while_body(&mut self, i: usize, cond: &t::Expr, body: &t::Block) -> R<()> {
+    /// `while c { b } else { e }` is `loop { if c { b } else { e; break } }`;
+    /// `while h: c` names `c` in `b` and `!c` in `e` (`ops.loop.named`).
+    fn while_body(
+        &mut self,
+        i: usize,
+        cond: &t::Expr,
+        body: &t::Block,
+        name: Option<t::LocalId>,
+        els: Option<&t::Block>,
+    ) -> R<()> {
         let o = self.operand(cond)?;
         if self.ended() {
             return Ok(());
         }
         let depth = self.loops[i].depth;
-        let (s1, a1, w1) =
-            self.arm(depth, Exit::Continue(i), |fx| fx.block(body, Dest::Discard))?;
+        let at = cond.node;
+        let (s1, a1, w1) = self.arm(depth, Exit::Continue(i), |fx| {
+            if let Some(h) = name {
+                fx.named_fact(h, at, true)?;
+            }
+            fx.block(body, Dest::Discard)
+        })?;
         self.seg.written.extend(w1);
         if let Some(a) = a1 {
             self.loops[i].conts.push(a);
         }
         let mut exit = Seg::new(self.seg.flow.clone());
         mem::swap(&mut self.seg, &mut exit);
-        self.end_to(depth)?;
-        self.loops[i].breaks.push(self.seg.flow.clone());
+        let r = self.false_exit(i, name.map(|h| (h, at)), els);
         mem::swap(&mut self.seg, &mut exit);
-        let brk = c::Stmt::Break {
-            l: self.loops[i].l.clone(),
-            args: vec![],
-        };
-        let at = self.at;
-        let s2 = close(
-            exit.frames,
-            (
-                brk,
-                vec![Origin {
-                    node: at,
-                    children: vec![],
-                }],
-            ),
-        );
+        r?;
+        self.seg.written.extend(exit.written.iter().cloned());
+        let tail = exit.tail.take().expect("a loop's exit ends");
+        let s2 = close(exit.frames, tail);
         let h = self.fresh("h");
         let case = c::Stmt::Case {
             o,
@@ -3712,12 +3819,14 @@ enum ChainEnd<'e> {
         /// `if h: let ..`: `h` proves the links in `then`.
         name: Option<t::LocalId>,
     },
-    /// The body of loop `i`, then its head; a failed link leaves it.
+    /// The body of loop `i`, then its head; a failed link runs the
+    /// `else` block and leaves it.
     While {
         body: &'e t::Block,
         i: usize,
         /// `while h: let ..`: `h` proves the links in `body`.
         name: Option<t::LocalId>,
+        els: Option<&'e t::Block>,
     },
 }
 
@@ -4164,7 +4273,7 @@ impl<'a> Body<'a> {
                     self.block(then, dest.clone())?;
                     self.leave_to(*depth, *depth, end, arrivals)
                 }
-                ChainEnd::While { body, i, name } => {
+                ChainEnd::While { body, i, name, .. } => {
                     if let Some(h) = name {
                         self.named_fact(*h, body.node, true)?;
                     }
@@ -4300,11 +4409,9 @@ impl<'a> Body<'a> {
                     vec![],
                 );
             }
-            ChainEnd::While { i, .. } => {
-                self.end_to(self.loops[*i].depth)?;
-                self.loops[*i].breaks.push(self.seg.flow.clone());
-                let l = self.loops[*i].l.clone();
-                self.end_with(c::Stmt::Break { l, args: vec![] }, vec![]);
+            ChainEnd::While { i, els, .. } => {
+                // the name of `while h: let ..` is the body's alone
+                self.false_exit(*i, None, *els)?;
             }
         }
         Ok(())

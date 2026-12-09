@@ -335,6 +335,9 @@ struct Emit<'a> {
     /// The call of `f(..) # (..)` being emitted, with what is written for
     /// each entry of its `needs`.
     givens: Option<(u32, Vec<Option<Node<'a>>>)>,
+    /// The `# (..)` names of a `let` around a loop, by the loop's node
+    /// (`ops.loop.gives`).
+    loop_binds: Option<(u32, Node<'a>)>,
 }
 
 fn mode(m: Mode) -> t::Mode {
@@ -433,6 +436,7 @@ impl<'a> Emit<'a> {
             moves: false,
             logic: false,
             givens: None,
+            loop_binds: None,
         }
     }
 
@@ -1116,6 +1120,12 @@ impl<'a> Emit<'a> {
             .children()
             .skip_while(|c| c.kind() != K::Eq)
             .find(|c| !c.is_token());
+        // `let r # (e) = loop gives(..) { .. };` names the loop's entries
+        if let (Some(e), Some(list)) = (init, s.child(K::PermBinds))
+            && matches!(e.kind(), K::LoopExpr | K::WhileExpr | K::ForExpr)
+        {
+            self.loop_binds = Some((e.index(), list));
+        }
         let init = match init {
             // `let p = &e`: `e`'s place, which `p` binds in `&` mode
             // (`values.alias`, `ops.pat.modes`)
@@ -1802,39 +1812,93 @@ impl<'a> Emit<'a> {
             K::Block => t::ExprKind::Block(self.block(n)?),
             K::IfExpr => self.if_expr(n)?,
             K::WhileExpr => {
-                let mut parts = n.children().filter(|c| !c.is_token());
-                let cond = parts.next().unwrap();
-                let body = parts.next().unwrap();
+                let Some((cond, body, els)) = n.conditional_parts() else {
+                    return unsupported(n, "a `while` with no body");
+                };
+                let gives = self.loop_gives(n)?;
                 match self.condition_links(cond)? {
                     Some(links) => {
                         let name = self.named_links(n, &links)?;
+                        let body = self.block(body)?;
+                        let els = match els {
+                            Some(b) => Some(self.block(b)?),
+                            None => None,
+                        };
                         t::ExprKind::WhileLet {
                             label: None,
                             links,
-                            body: self.block(body)?,
+                            body,
                             name,
+                            gives,
+                            els,
                         }
                     }
-                    None => t::ExprKind::While {
-                        label: None,
-                        cond: Box::new(self.value(cond)?),
-                        body: self.block(body)?,
-                    },
+                    None => {
+                        let cond = self.value(cond)?;
+                        // `while h: c` (`ops.loop.named`)
+                        let name = match n.child(K::Ident).filter(|_| n.child(K::Colon).is_some()) {
+                            Some(h) => {
+                                let prop = self.condition_prop(&cond)?;
+                                Some(self.proof_local(h, prop))
+                            }
+                            None => None,
+                        };
+                        let body = self.block(body)?;
+                        let els = match els {
+                            Some(b) => Some(self.block(b)?),
+                            None => None,
+                        };
+                        t::ExprKind::While {
+                            label: None,
+                            cond: Box::new(cond),
+                            body,
+                            name,
+                            gives,
+                            els,
+                        }
+                    }
                 }
             }
             K::LoopExpr => {
+                let gives = self.loop_gives(n)?;
                 let body = n.child(K::Block).unwrap();
                 t::ExprKind::Loop {
                     label: None,
                     body: self.block(body)?,
+                    gives,
                 }
             }
             K::BreakExpr => {
-                let value = match n.children().find(|c| !c.is_token()) {
+                // `break v # (p)`: the value, and the loop's entries
+                // (`ops.loop.gives`)
+                let (value, entries) = match n.children().find(|c| !c.is_token()) {
+                    Some(w) if w.kind() == K::WithPerms => {
+                        let value = w
+                            .children()
+                            .find(|c| !c.is_token() && !matches!(c.kind(), K::Args | K::NamedPerms));
+                        let Some(list) = w.child(K::Args) else {
+                            return unsupported(w, "entries passed to a loop by name");
+                        };
+                        let mut entries = vec![];
+                        for a in list.children().filter(|c| !c.is_token()) {
+                            entries.push(match a.kind() {
+                                K::Hole => t::Entry::Hole,
+                                _ => t::Entry::Given(Box::new(self.expr(a)?)),
+                            });
+                        }
+                        (value, entries)
+                    }
+                    v => (v, vec![]),
+                };
+                let value = match value {
                     Some(v) => Some(Box::new(self.value(v)?)),
                     None => None,
                 };
-                t::ExprKind::Break { label: None, value }
+                t::ExprKind::Break {
+                    label: None,
+                    value,
+                    entries,
+                }
             }
             K::ContinueExpr => t::ExprKind::Continue { label: None },
             K::ReturnExpr => {
@@ -2050,6 +2114,46 @@ impl<'a> Emit<'a> {
     }
 
     /// A local `h` proving `prop`.
+    /// A loop's `gives` (`ops.loop.gives`): each entry's proof type, and
+    /// the local the `let` around the loop binds it to.
+    fn loop_gives(&mut self, n: Node<'a>) -> R<Vec<t::LoopGive>> {
+        let Some(g) = n.child(K::Gives) else {
+            return Ok(vec![]);
+        };
+        let binds: Vec<Option<Node<'a>>> = match self.loop_binds.take() {
+            Some((at, list)) if at == n.index() => {
+                if list.child(K::NamedPerms).is_some() {
+                    return unsupported(list, "a loop's entries bound by name");
+                }
+                list.children()
+                    .filter(|c| matches!(c.kind(), K::Ident | K::Underscore))
+                    .map(|c| (c.kind() == K::Ident).then_some(c))
+                    .collect()
+            }
+            other => {
+                self.loop_binds = other;
+                vec![]
+            }
+        };
+        let mut out = vec![];
+        for (i, entry) in g
+            .children()
+            .filter(|c| c.kind() == K::ContractItem)
+            .enumerate()
+        {
+            let Some(pt) = entry.child(K::ProofType) else {
+                return unsupported(entry, "a loop that gives a permission");
+            };
+            let ty = self.proof_ty(pt)?;
+            let local = match binds.get(i).copied().flatten() {
+                Some(tok) => Some(self.declare(tok, tok.text(self.text), ty, false)),
+                None => None,
+            };
+            out.push(t::LoopGive { ty, local });
+        }
+        Ok(out)
+    }
+
     fn proof_local(&mut self, h: Node<'a>, prop: t::Expr) -> t::LocalId {
         let id = t::TermId(self.terms.len() as u32);
         self.terms.push(prop);
