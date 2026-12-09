@@ -1987,9 +1987,9 @@ impl<'a> Emit<'a> {
                 // (`ops.loop.gives`)
                 let (value, entries) = match n.children().find(|c| !c.is_token()) {
                     Some(w) if w.kind() == K::WithPerms => {
-                        let value = w
-                            .children()
-                            .find(|c| !c.is_token() && !matches!(c.kind(), K::Args | K::NamedPerms));
+                        let value = w.children().find(|c| {
+                            !c.is_token() && !matches!(c.kind(), K::Args | K::NamedPerms)
+                        });
                         let gives = self.loop_gives_nodes.last().copied().flatten();
                         (value, self.exit_entries(w, gives)?)
                     }
@@ -2257,7 +2257,10 @@ impl<'a> Emit<'a> {
     /// order of its `gives`; one not passed is a hole (`ops.loop.gives`).
     fn exit_entries(&mut self, w: Node<'a>, gives: Option<Node<'a>>) -> R<Vec<t::Entry>> {
         let slots: Vec<Option<Node<'a>>> = if let Some(list) = w.child(K::Args) {
-            list.children().filter(|c| !c.is_token()).map(Some).collect()
+            list.children()
+                .filter(|c| !c.is_token())
+                .map(Some)
+                .collect()
         } else if let Some(list) = w.child(K::NamedPerms) {
             let Some(g) = gives else {
                 return unsupported(w, "entries passed to a loop with no `gives`");
@@ -2307,7 +2310,9 @@ impl<'a> Emit<'a> {
                     match crate::items::contract_labels(named, self.text, &labels) {
                         Ok(slots) => slots
                             .into_iter()
-                            .map(|s| s.and_then(|e| e.children().filter(|c| c.kind() == K::Ident).nth(1)))
+                            .map(|s| {
+                                s.and_then(|e| e.children().filter(|c| c.kind() == K::Ident).nth(1))
+                            })
                             .collect(),
                         Err(_) => return unsupported(list, "`#` entries with wrong labels"),
                     }
