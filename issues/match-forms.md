@@ -34,3 +34,10 @@ states all of them and adds the new forms.
 ### 2026-12-09
 
 Raised with RFC 0029. M1 to M5 are recommendations for the owner. M6 to M10 were added after the RFC's review.
+
+### 2026-12-09, the owner's decisions
+
+The owner took (a) for M1 to M10 except M4, where let chains go into the
+subset now (b). M1 (a) becomes `[first, rest @ .., last]` with the
+`n @ pattern` spelling decided in match-binding-spelling. RFC 0029 records
+both as `ops.pat.bind` and the let-chain paragraph of `ops.match.if-let`.
