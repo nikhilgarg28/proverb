@@ -1049,7 +1049,7 @@ impl<'k, 'p> Checker<'k, 'p> {
         us: &[Tm],
     ) -> Chk<(FnSig, Inst, State, Writes, Uses, Vec<(String, Mode)>)> {
         let Some(fs) = self.k.sig(&f.callee) else {
-            fail!("core.check.call: no such function")
+            return Err(no_sig(&f.callee));
         };
         let inst0 = self.instantiate(&s.logic, &fs.type_params, &fs.generic, f)?;
         let (s1, inst1, mut ws, mut used) = self.args(s.clone(), args, &fs.params, inst0)?;
@@ -1348,7 +1348,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                 apart,
             } => {
                 let Some(fs) = k.sig(&f.callee) else {
-                    fail!("core.check.call: no such function")
+                    return Err(no_sig(&f.callee));
                 };
                 if fs.scope_exit {
                     // `RValOk.exitCall`
@@ -2671,6 +2671,107 @@ pub fn check_fn(k: &Kernel<'_>, sig: &FnSig, body: &Stmt) -> Chk<()> {
     Checker::new(k).check_stmt(sig, Joins::Nil, state, body)
 }
 
+/// The message for a callee with no signature (`Exec.noSig`).
+pub fn no_sig(f: &super::Callee) -> String {
+    match f {
+        super::Callee::Fn { .. } => "core.check.call: no such function".into(),
+        super::Callee::Member { r#trait, m, .. } => {
+            format!(
+                "core.check.trait: {trait}::{m} has no implementation for this receiver",
+                r#trait = r#trait
+            )
+        }
+    }
+}
+
+/// Each implementation is the unique one for its type and trait arguments,
+/// gives every associated type, and names for each runtime member a function
+/// whose signature is the member's (`Kernel.Program.implsOk`).
+fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
+    let p = k.program;
+    for i in &p.impls {
+        let Some(t) = p.traits.iter().find(|t| t.name == i.r#trait) else {
+            fail!("core.check.trait: no trait {}", i.r#trait)
+        };
+        let same = p
+            .impls
+            .iter()
+            .filter(|j| j.ty == i.ty && j.r#trait == i.r#trait && j.args == i.args)
+            .count();
+        if same != 1 {
+            fail!(
+                "core.check.trait: two implementations of {} for one type",
+                i.r#trait
+            )
+        }
+        if i.args.len() != t.params.len() {
+            fail!(
+                "core.check.trait: the implementation of {} gives the wrong number of arguments",
+                i.r#trait
+            )
+        }
+        for n in &t.assocs {
+            if lookup(&i.assoc_tys, n.as_str()).is_none() {
+                fail!(
+                    "core.check.trait: the implementation of {} gives no type {n}",
+                    i.r#trait
+                )
+            }
+        }
+        for (m, msig) in &t.members {
+            let Some(f) = lookup(&i.members, m.as_str()) else {
+                fail!(
+                    "core.check.trait: the implementation of {} names no function for {m}",
+                    i.r#trait
+                )
+            };
+            let Some(fs) = k.sig(&super::Callee::Fn { g: f.clone() }) else {
+                fail!("core.check.trait: no function {f}")
+            };
+            let mut types = vec![("Self".to_string(), i.ty.clone())];
+            types.extend(t.params.iter().cloned().zip(i.args.iter().cloned()));
+            let exp = k.subst_sig(&types, msig);
+            let tys = |s: &FnSig| -> Vec<(Mode, Ty)> {
+                s.params
+                    .iter()
+                    .map(|(_, (m, t))| (*m, k.norm_ty(t)))
+                    .collect()
+            };
+            let ret = |s: &FnSig| -> Vec<(bool, Ty)> {
+                match &s.ret {
+                    FnResult::Owned { ty } => vec![(false, k.norm_ty(ty))],
+                    FnResult::Places { components } => std::iter::once((true, Ty::Never))
+                        .chain(components.iter().map(|(b, t)| (*b, k.norm_ty(t))))
+                        .collect(),
+                }
+            };
+            let needs = |s: &FnSig| -> Vec<(Mode, LogicalTy)> {
+                s.needs.iter().map(|n| (n.mode, n.ty.clone())).collect()
+            };
+            let gives =
+                |s: &FnSig| -> Vec<LogicalTy> { s.gives.iter().map(|g| g.1.clone()).collect() };
+            let generic =
+                |s: &FnSig| -> Vec<LogicalTy> { s.generic.iter().map(|g| g.1.clone()).collect() };
+            if !(tys(&fs) == tys(&exp)
+                && ret(&fs) == ret(&exp)
+                && needs(&fs) == needs(&exp)
+                && gives(&fs) == gives(&exp)
+                && fs.type_params.len() == exp.type_params.len()
+                && generic(&fs) == generic(&exp))
+            {
+                fail!(
+                    "core.check.trait: {f} does not have the signature of {}::{m}",
+                    i.r#trait
+                )
+            }
+            if fs.erased != msig.erased {
+                fail!("fn.erase: {f} is erased exactly when {}::{m} is", i.r#trait)
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Every erased function has a body unless it is trusted, the erased
 /// functions call each other with no cycle, and every body checks
 /// (`Kernel.Program.check`).
@@ -2683,7 +2784,8 @@ pub fn check_program(p: &Program) -> Chk<()> {
         };
         erased_bodies.push((name.as_str(), body));
     }
-    erase::erased_acyclic(&erased_bodies)?;
+    erase::erased_acyclic(&p.impls, &erased_bodies)?;
+    impls_ok(&k)?;
     for (name, (sig, body)) in &p.erased_fns {
         if let Some(body) = body {
             k.scope = sig.type_params.clone();

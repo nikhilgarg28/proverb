@@ -344,6 +344,79 @@ def addrSig : Sig :=
 def addrBody : S :=
   .ret (.copy (loc "p")) [.term (refl (c "Addr" []) (apps (c "Ptr.addr" []) [boolTy, v "q"]))]
 
+/-! ## Trait members (`core.check.trait`) -/
+
+/-- `trait Flag { type Out; fn get(x: &Self) -> bool; }`; its logical
+family is trivial. -/
+def flagTrait : TraitDecl :=
+  { name := "Flag", interface := .lam (.sort 1) boolTy, assocs := ["Out"]
+    members := [("get", { params := [("x", .shr, .param "Self")], ret := .owned .bool })] }
+
+def pairGetSig : Sig := { params := [("x", .shr, pair)], ret := .owned .bool }
+def pairGetBody : S := .ret (.copy (.field (loc "x") "a")) []
+
+/-- `impl Flag for Pair { type Out = <out>; get = <f>; }` -/
+def flagImpl (out : Ty := .bool) (f : String := "pair_get") : Impl :=
+  { ty := pair, trait := "Flag", witness := star, assocTys := [("Out", out)], members := [("get", f)] }
+
+def getOf (T : Ty) (x : String) : S :=
+  .var "r" .bool
+    (.assign (loc "r") (.call { callee := .member "Flag" [T] "get" } [.shr (loc x)] [] [] [])
+      (.ret (.copy (loc "r")) []))
+
+/-- `fn main(p: Pair) -> bool { Flag::get<Pair>(&p) }` -/
+def concreteSig : Sig := { params := [("p", .val, pair)], ret := .owned .bool }
+/-- `fn main<T: Flag>(x: &T) -> bool { Flag::get<T>(&x) }` -/
+def boundSig (bounds : List String) : Sig :=
+  { typeParams := [{ name := "T", bounds }], params := [("x", .shr, .param "T")], ret := .owned .bool }
+/-- `fn main() -> Flag::Out<Pair> { true }` -/
+def outSig : Sig := { params := [], ret := .owned (.assoc "Flag" "Out" [pair] []) }
+
+/-- A program-level case: the declarations it changes, its `main`, and the
+rule that rejects it, or `"ok"`. -/
+structure TraitCase where
+  name : String
+  impls : List Impl := [flagImpl]
+  fns : List (String × Sig) := [("pair_get", pairGetSig)]
+  bodies : List (String × S) := [("pair_get", pairGetBody)]
+  sig : Sig
+  body : S
+  expect : String
+
+def traitCases : List TraitCase := [
+  { name := "a member called at a concrete receiver", sig := concreteSig, body := getOf pair "p", expect := "ok" },
+  { name := "a member called at a receiver with no implementation", impls := [], sig := concreteSig,
+    body := getOf pair "p", expect := "core.check.trait" },
+  { name := "a member called through a bound", sig := boundSig ["Flag"], body := getOf (.param "T") "x",
+    expect := "ok" },
+  { name := "a member called at a type parameter without the bound", sig := boundSig [],
+    body := getOf (.param "T") "x", expect := "core.check.trait" },
+  { name := "an associated type is the implementation's", sig := outSig, body := retBool true, expect := "ok" },
+  { name := "an associated type given as another type", impls := [flagImpl (.int 8 false)], sig := outSig,
+    body := retBool true, expect := "core.check.return" },
+  { name := "an implementation's function with another signature",
+    fns := [("pair_get", { pairGetSig with params := [("x", .val, pair)] })],
+    bodies := [("pair_get", .ret (.copy (.field (loc "x") "a")) [])],
+    sig := concreteSig, body := getOf pair "p", expect := "core.check.trait" },
+  { name := "an implementation that names no function for a member",
+    impls := [{ flagImpl with members := [] }], sig := concreteSig, body := getOf pair "p",
+    expect := "core.check.trait" },
+  { name := "an implementation that gives no associated type",
+    impls := [{ flagImpl with assocTys := [] }], sig := concreteSig, body := getOf pair "p",
+    expect := "core.check.trait" },
+  { name := "two implementations for one type", impls := [flagImpl, flagImpl], sig := concreteSig,
+    body := getOf pair "p", expect := "core.check.trait" },
+  { name := "an erased function implementing a runtime member",
+    fns := [("pair_get", { pairGetSig with erased := true })], sig := concreteSig, body := getOf pair "p",
+    expect := "fn.erase" }]
+
+/-- A trait case as a program: `withDecls`, the trait `Flag`, the case's
+implementations and functions, and its `main`. -/
+def traitProgram (P : Program) (t : TraitCase) : Program :=
+  { P with
+    traits := P.traits ++ [flagTrait], impls := P.impls ++ t.impls
+    fns := P.fns ++ t.fns ++ [("main", t.sig)], bodies := t.bodies ++ [("main", t.body)] }
+
 structure Case where
   name : String
   sig : Sig
@@ -419,7 +492,8 @@ declarations of `withDecls`. The base program needs `DeedLitmus.withWitnesses`
 and `Deeds.withDeeds`. -/
 def programs (base : Program) : List (String × Program) :=
   let P := withDecls base
-  cases.map fun t =>
-    (s!"kernel proofs, {t.name}", { P with fns := P.fns ++ [("main", t.sig)], bodies := [("main", t.body)] })
+  cases.map (fun t =>
+    (s!"kernel proofs, {t.name}", { P with fns := P.fns ++ [("main", t.sig)], bodies := [("main", t.body)] })) ++
+  traitCases.map fun t => (s!"trait members, {t.name}", traitProgram P t)
 
 end Proverb.CoreSpec.Kernel.KernelLitmus

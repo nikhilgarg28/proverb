@@ -23,7 +23,17 @@ def main : IO UInt32 := do
     let ok := rule == t.expect
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} {t.name}: {got}"
-  IO.println s!"\n{cases.length - bad} of {cases.length} programs behave as specified"
+  for t in traitCases do
+    let got := match (traitProgram P t).check with
+      | .ok _ => "ok"
+      | .error e => e
+    let rule := if got == "ok" then "ok" else
+      ((got.splitOn ": ").find? fun p => p.startsWith "core." || p.startsWith "fn.").getD got
+    let ok := rule == t.expect
+    unless ok do bad := bad + 1
+    IO.println s!"{if ok then "ok  " else "FAIL"} trait members, {t.name}: {got}"
+  let total := cases.length + traitCases.length
+  IO.println s!"\n{total - bad} of {total} programs behave as specified"
   -- The model's deed litmus programs: its checker on its own syntax, and
   -- this checker on the same programs in chapter 13 form.
   let verdict (e : Except String Unit) : String := match e with

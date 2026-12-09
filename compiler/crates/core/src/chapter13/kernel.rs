@@ -456,6 +456,146 @@ impl<'p> Kernel<'p> {
         }
     }
 
+    /// The implementation of `I<args>` for a concrete receiver: the unique
+    /// one (`core.check.trait`).
+    pub fn impl_of(&self, recv: &Ty, i: &str, args: &[Ty]) -> Option<&'p super::Impl> {
+        let mut found = self
+            .program
+            .impls
+            .iter()
+            .filter(|m| &m.ty == recv && m.r#trait == i && m.args == args);
+        match (found.next(), found.next()) {
+            (Some(m), None) => Some(m),
+            _ => None,
+        }
+    }
+
+    /// A type with each associated type of a concrete receiver replaced by
+    /// the type its implementation gives (`Kernel.normTy`).
+    pub fn norm_ty(&self, t: &Ty) -> Ty {
+        let all = |ts: &[Ty]| ts.iter().map(|t| self.norm_ty(t)).collect::<Vec<_>>();
+        match t {
+            Ty::Ptr { target } => Ty::Ptr {
+                target: Box::new(self.norm_ty(target)),
+            },
+            Ty::Array { elem, len } => Ty::Array {
+                elem: Box::new(self.norm_ty(elem)),
+                len: len.clone(),
+            },
+            Ty::Slice { elem } => Ty::Slice {
+                elem: Box::new(self.norm_ty(elem)),
+            },
+            Ty::Tuple { elems } => Ty::Tuple { elems: all(elems) },
+            Ty::Named {
+                name,
+                args,
+                indices,
+            } => Ty::Named {
+                name: name.clone(),
+                args: all(args),
+                indices: indices.clone(),
+            },
+            Ty::FnPtr { modes, params, ret } => Ty::FnPtr {
+                modes: modes.clone(),
+                params: all(params),
+                ret: Box::new(self.norm_ty(ret)),
+            },
+            Ty::ExternFn { params, ret } => Ty::ExternFn {
+                params: all(params),
+                ret: Box::new(self.norm_ty(ret)),
+            },
+            Ty::Assoc {
+                r#trait,
+                name,
+                args,
+                indices,
+            } => {
+                let ts = all(args);
+                let kept = || Ty::Assoc {
+                    r#trait: r#trait.clone(),
+                    name: name.clone(),
+                    args: ts.clone(),
+                    indices: indices.clone(),
+                };
+                match ts.split_first() {
+                    Some((Ty::Param { .. }, _)) | None => kept(),
+                    Some((recv, rest)) => match self
+                        .impl_of(recv, r#trait, rest)
+                        .and_then(|m| lookup(&m.assoc_tys, name.as_str()))
+                    {
+                        Some(u) => self.norm_ty(u),
+                        None => kept(),
+                    },
+                }
+            }
+            _ => t.clone(),
+        }
+    }
+
+    /// A signature with type parameters replaced by types, and their logical
+    /// variables by terms (`Kernel.substSig`).
+    pub fn subst_sig(&self, types: &[(String, Ty)], sig: &super::FnSig) -> super::FnSig {
+        let s = self.type_terms(&|t| self.image(t), types);
+        let ty = |t: &Ty| self.norm_ty(&t.subst(types, &s));
+        let mut out = sig.clone();
+        out.generic = sig
+            .generic
+            .iter()
+            .map(|(x, a)| (x.clone(), a.subst(&s)))
+            .collect();
+        out.params = sig
+            .params
+            .iter()
+            .map(|(x, (m, t))| (x.clone(), (*m, ty(t))))
+            .collect();
+        out.needs = sig
+            .needs
+            .iter()
+            .map(|n| super::NeedsParam {
+                ty: n.ty.subst(&s),
+                after: n.after.as_ref().map(|a| a.subst(&s)),
+                ..n.clone()
+            })
+            .collect();
+        out.ret = match &sig.ret {
+            super::FnResult::Owned { ty: t } => super::FnResult::Owned { ty: ty(t) },
+            super::FnResult::Places { components } => super::FnResult::Places {
+                components: components.iter().map(|(b, t)| (*b, ty(t))).collect(),
+            },
+        };
+        out.gives = sig
+            .gives
+            .iter()
+            .map(|(x, a)| (x.clone(), a.subst(&s)))
+            .collect();
+        out
+    }
+
+    /// The signature of `I::m` for a full trait application, receiver first
+    /// (`Kernel.memberSig`, `core.check.trait`).
+    pub fn member_sig(&self, i: &str, ts: &[Ty], m: &str) -> Option<super::FnSig> {
+        let t = self.program.traits.iter().find(|t| t.name == i)?;
+        let ts: Vec<Ty> = ts.iter().map(|t| self.norm_ty(t)).collect();
+        let (recv, args) = ts.split_first()?;
+        if args.len() != t.params.len() {
+            return None;
+        }
+        let sig = lookup(&t.members, m)?;
+        match recv {
+            Ty::Param { .. } => {
+                if !self.implements(recv, i) {
+                    return None;
+                }
+            }
+            _ => {
+                lookup(&self.impl_of(recv, i, args)?.members, m)?;
+            }
+        }
+        let mut types = vec![("Self".to_string(), recv.clone())];
+        types.extend(t.params.iter().cloned().zip(args.iter().cloned()));
+        Some(self.subst_sig(&types, sig))
+    }
+
     fn witness_of(&self, t: &Ty, i: &str) -> Option<Tm> {
         match t {
             Ty::Param { name } => self.implements(t, i).then(|| Tm::Var {
@@ -810,7 +950,7 @@ impl<'p> Kernel<'p> {
     }
 
     pub fn conv_ty(&self, t: &Ty, u: &Ty) -> bool {
-        t == u
+        self.norm_ty(t) == self.norm_ty(u)
     }
 
     pub fn const_(&self, k: &Const) -> Tm {
@@ -1032,7 +1172,10 @@ impl<'p> Kernel<'p> {
     /// functions, the functions permission records declare, and the erased
     /// functions with bodies (`Kernel.Program.sigs`).
     pub fn sig(&self, f: &Callee) -> Option<super::FnSig> {
-        let Callee::Fn { g } = f else { return None };
+        let g = match f {
+            Callee::Fn { g } => g,
+            Callee::Member { r#trait, args, m } => return self.member_sig(r#trait, args, m),
+        };
         if let Some(s) = lookup(&self.program.fns, g.as_str()) {
             return Some(s.clone());
         }

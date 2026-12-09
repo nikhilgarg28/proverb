@@ -568,6 +568,16 @@ pub struct StructDecl {
 pub struct TraitDecl {
     pub name: String,
     pub interface: Tm,
+    /// The trait's type parameters after the receiver.
+    #[serde(default)]
+    pub params: Vec<String>,
+    /// Its associated types (`core.ty.assoc`).
+    #[serde(default)]
+    pub assocs: Vec<String>,
+    /// Its runtime members, the receiver written as the type parameter
+    /// `Self` (`core.syntax.decls`).
+    #[serde(default)]
+    pub members: Vec<(String, FnSig)>,
 }
 
 /// An implementation: the term it gives for the trait's family at the type.
@@ -577,6 +587,15 @@ pub struct Impl {
     pub ty: Ty,
     pub r#trait: String,
     pub witness: Tm,
+    /// The trait's arguments after the receiver.
+    #[serde(default)]
+    pub args: Vec<Ty>,
+    /// The associated types it gives.
+    #[serde(default)]
+    pub assoc_tys: Vec<(String, Ty)>,
+    /// The function it names for each runtime member.
+    #[serde(default)]
+    pub members: Vec<(String, String)>,
 }
 
 /// A permission record `perm Name(indices) { values; fields }`.
