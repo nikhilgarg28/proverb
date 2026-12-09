@@ -389,7 +389,7 @@ def getOf (T : Ty) (x : String) : S :=
 /-- `fn main(p: Pair) -> bool { Flag::get<Pair>(&p) }` -/
 def concreteSig : Sig := { params := [("p", .val, pair)], ret := .owned .bool }
 /-- `fn main<T: Flag>(x: &T) -> bool { Flag::get<T>(&x) }` -/
-def boundSig (bounds : List String) : Sig :=
+def boundSig (bounds : List Bound) : Sig :=
   { typeParams := [{ name := "T", bounds }], params := [("x", .shr, .param "T")], ret := .owned .bool }
 /-- `fn main() -> Flag::Out<Pair> { true }` -/
 def outSig : Sig := { params := [], ret := .owned (.assoc "Flag" "Out" [pair] []) }
@@ -464,7 +464,7 @@ def genericImplCases : List TraitCase :=
       (impls := [{ flagImpl with typeParams := [{ name := "U" }] }]) ]
 
 /-- `trait Strict: Flag {}`: no members of its own. -/
-def strictTrait (supers : List String := ["Flag"]) : TraitDecl :=
+def strictTrait (supers : List Bound := ["Flag"]) : TraitDecl :=
   { name := "Strict", interface := .lam (.sort 1) boolTy, supers }
 
 def strictImpl (ps : List TyParam := []) (ty : Ty := pair) : Impl :=
@@ -518,8 +518,35 @@ def defaultCases : List TraitCase :=
     { base with name := "an implementation that names no function for a member with no default"
                 traits := [dfltTrait []], expect := "core.check.trait" } ]
 
+/-- `trait Pick<R> { fn pick(x: &Self) -> bool; }`, implemented for
+`Pair` at `u8` and at `u16`: a trait with an argument, bounded at one. -/
+def pickTrait : TraitDecl :=
+  { name := "Pick", interface := .lam (.sort 1) boolTy, params := ["R"]
+    members := [("pick", { params := [("x", .shr, .param "Self")], ret := .owned .bool })] }
+
+def pickImpl (R : Ty) : Impl :=
+  { ty := pair, trait := "Pick", witness := star, args := [R], members := [("pick", "pair_get")] }
+
+def pickOf (T R : Ty) (x : String) : S :=
+  .var "r" .bool
+    (.assign (loc "r") (.call { callee := .member "Pick" [T, R] "pick" } [.shr (loc x)] [] [] [])
+      (.ret (.copy (loc "r")) []))
+
+def pickCase (name : String) (bound : List Bound) (T R : Ty) (x : String) (expect : String)
+    (sig : Sig := boundSig bound) : TraitCase :=
+  { name, traits := [pickTrait], impls := [flagImpl, pickImpl u8, pickImpl (.int 16 false)], sig,
+    body := pickOf T R x, expect }
+
 def traitCases : List TraitCase := [
   { name := "a member called at a concrete receiver", sig := concreteSig, body := getOf pair "p", expect := "ok" },
+  pickCase "a member called through a bound with an argument" [{ trait := "Pick", args := [u8] }]
+    (.param "T") u8 "x" "ok",
+  pickCase "a member called through a bound at another argument" [{ trait := "Pick", args := [u8] }]
+    (.param "T") (.int 16 false) "x" "core.check.trait",
+  pickCase "a member at a concrete receiver and an implemented argument" [] pair (.int 16 false) "p" "ok"
+    (sig := concreteSig),
+  pickCase "a member at a concrete receiver and an argument with no implementation" [] pair (.int 32 false)
+    "p" "core.check.trait" (sig := concreteSig),
   { name := "a member called at a receiver with no implementation", impls := [], sig := concreteSig,
     body := getOf pair "p", expect := "core.check.trait" },
   { name := "a member called through a bound", sig := boundSig ["Flag"], body := getOf (.param "T") "x",
@@ -683,7 +710,43 @@ def primCases : List TraitCase :=
         (.ret (.copy (loc "r")) [])),
       expect }
   let sumXY := natLt (apps (c "Nat.add") [intModel 8 false "x", intModel 8 false "y"]) (.nat 256)
-  [ call "a proved addition called with a proof over its operands" sumXY "ok",
+  -- `fn main(x: u8, y: u8) -> u8 { c := cmp(copy x, copy y); case c of
+  -- { true => r := op(copy x, copy y; <proof from h>); return copy r | false => return 0 } }`:
+  -- a comparison's result is its decider, so each arm knows it as a fact
+  -- (`core.check.prim`, `core.check.case`).
+  let branch (name : String) (cmp : Intrinsic) (opSig : Sig) (proof : KTm) (expect : String)
+      (cmpSig : Option Sig := none) : TraitCase :=
+    { name, fns := [("pair_get", pairGetSig), ("cmp", cmpSig.getD (primSig cmp [u8, u8] .bool)), ("op", opSig)],
+      bodies := [("pair_get", pairGetBody)],
+      sig := { params := [("x", .val, u8), ("y", .val, u8)], ret := .owned u8 },
+      body := .var "c" .bool (.assign (loc "c")
+        (.call { callee := .fn "cmp" } [.val (.copy (loc "x")), .val (.copy (loc "y"))] [] [] [])
+        (.case (.copy (loc "c")) "h"
+          [("true", none, .var "r" u8 (.assign (loc "r")
+              (.call { callee := .fn "op" } [.val (.copy (loc "x")), .val (.copy (loc "y"))] [.term proof] [] [])
+              (.ret (.copy (loc "r")) []))),
+           ("false", none, .ret (.const (.int 0 8 false)) [])])),
+      expect }
+  let (mx, my) := (intModel 8 false "x", intModel 8 false "y")
+  -- `fn op(a0: u8, a1: u8; pf: @(a0 < a1)) -> u8`, trusted.
+  let ltSig : Sig :=
+    { params := [("a0", .val, u8), ("a1", .val, u8)], ret := .owned u8,
+      needs := [{ name := "pf", ty := .ty (natLt (intModel 8 false "a0") (intModel 8 false "a1")) }] }
+  let divSig := primSig (.arith .div .proved) [u8, u8] u8 nonZero
+  let neProof := apps (c "Nat.beq.refute") [mx, my, apps (c "Bool.not.true") [apps (c "Nat.beq") [mx, my], v "h"]]
+  let ltSound := apps (c "Nat.ble.sound") [.app (c "Nat.succ") mx, my, v "h"]
+  [ branch "a branch on less-than knows the order" (.cmp .lt) ltSig ltSound "ok",
+    branch "a branch on at-most does not know the strict order" (.cmp .le) ltSig ltSound "core.check.call",
+    branch "a branch on less-than through an ordinary function knows nothing" (.cmp .lt) ltSig ltSound
+      "core.check.call" (cmpSig := some { params := [("a0", .val, u8), ("a1", .val, u8)], ret := .owned .bool }),
+    branch "a branch on not-equal knows the operands differ" (.cmp .ne)
+      { ltSig with needs := [{ name := "pf", ty := .ty (notProp (eq (c "Nat") (intModel 8 false "a0") (intModel 8 false "a1"))) }] }
+      neProof "ok",
+    branch "a branch on not-equal does not know the divisor is nonzero" (.cmp .ne) divSig neProof "core.check.call",
+    branch "a branch on greater-than knows the swapped order" (.cmp .gt)
+      { ltSig with needs := [{ name := "pf", ty := .ty (natLt (intModel 8 false "a1") (intModel 8 false "a0")) }] }
+      (apps (c "Nat.ble.sound") [.app (c "Nat.succ") my, mx, v "h"]) "ok",
+    call "a proved addition called with a proof over its operands" sumXY "ok",
     call "a proved addition called with a proof over other values"
       (natLt (apps (c "Nat.add") [intModel 8 false "y", intModel 8 false "y"]) (.nat 256)) "core.check.call",
     prim "a wrapping addition" (primSig (.arith .add .wrapping) [u8, u8] u8) (expect := "ok"),
@@ -1212,7 +1275,30 @@ def arithCases : List Case := [
       (apps (c "Int.beq.sound") [intNum (-7), intNum (-7), refl boolTy (c "Bool.true")]), "ok"⟩,
   ⟨"an Int equality its decider refutes", nowSig,
     factBody (eq (c "Int") (intNum 7) (intNum (-7)))
-      (apps (c "Int.beq.sound") [intNum 7, intNum (-7), refl boolTy (c "Bool.true")]), "core.syntax.terms"⟩]
+      (apps (c "Int.beq.sound") [intNum 7, intNum (-7), refl boolTy (c "Bool.true")]), "core.syntax.terms"⟩,
+  ⟨"Int and of two negatives", nowSig, factBody (intFact "Int.land" (-6) (-11) (-16)).1 (intFact "Int.land" (-6) (-11) (-16)).2, "ok"⟩,
+  ⟨"Int and of mixed signs", nowSig, factBody (intFact "Int.land" 13 (-6) 8).1 (intFact "Int.land" 13 (-6) 8).2, "ok"⟩,
+  ⟨"Int or of mixed signs", nowSig, factBody (intFact "Int.lor" 5 (-8) (-3)).1 (intFact "Int.lor" 5 (-8) (-3)).2, "ok"⟩,
+  ⟨"Int or of two negatives", nowSig, factBody (intFact "Int.lor" (-6) (-11) (-1)).1 (intFact "Int.lor" (-6) (-11) (-1)).2, "ok"⟩,
+  ⟨"Int xor of mixed signs", nowSig, factBody (intFact "Int.xor" 5 (-8) (-3)).1 (intFact "Int.xor" 5 (-8) (-3)).2, "ok"⟩,
+  ⟨"Int xor is not or", nowSig, factBody (intFact "Int.xor" (-6) (-11) (-1)).1 (intFact "Int.xor" (-6) (-11) (-1)).2, "core.syntax.terms"⟩,
+  ⟨"a right shift of a negative Int floors", nowSig,
+    factBody (eq (c "Int") (apps (c "Int.shr") [intNum (-7), .nat 1]) (intNum (-4))) (refl (c "Int") (intNum (-4))), "ok"⟩,
+  ⟨"a left shift of a negative Int", nowSig,
+    factBody (eq (c "Int") (apps (c "Int.shl") [intNum (-3), .nat 2]) (intNum (-12))) (refl (c "Int") (intNum (-12))), "ok"⟩,
+  ⟨"the complement of an Int", nowSig,
+    factBody (eq (c "Int") (.app (c "Int.lnot") (intNum 5)) (intNum (-6))) (refl (c "Int") (intNum (-6))), "ok"⟩,
+  ⟨"Nat xor on numerals", nowSig,
+    factBody (eq (c "Nat") (apps (c "Nat.xor") [.nat 12, .nat 10]) (.nat 6)) (refl (c "Nat") (.nat 6)), "ok"⟩,
+  ⟨"Int inequality by its decider", nowSig,
+    factBody (.pi (eq (c "Int") (intNum 7) (intNum (-7))) (c "False"))
+      (apps (c "Int.beq.refute") [intNum 7, intNum (-7), refl boolTy (c "Bool.false")]), "ok"⟩,
+  ⟨"a Nat order refuted by its decider", nowSig,
+    factBody (.pi (apps (c "Nat.le") [.nat 9, .nat 3]) (c "False"))
+      (apps (c "Nat.ble.refute") [.nat 9, .nat 3, refl boolTy (c "Bool.false")]), "ok"⟩,
+  ⟨"a true order is not refuted", nowSig,
+    factBody (.pi (apps (c "Int.lt") [intNum (-1), intNum 0]) (c "False"))
+      (apps (c "Int.blt.refute") [intNum (-1), intNum 0, refl boolTy (c "Bool.false")]), "core.syntax.terms"⟩]
 
 /-- Each case as a program of its own: its function is `main`, after the
 declarations of `withDecls`. The base program needs `DeedLitmus.withWitnesses`

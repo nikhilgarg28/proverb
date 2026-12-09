@@ -410,11 +410,14 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 .iter()
                 .filter(|b| tys.path(b.r#trait) != MODEL)
                 .map(|b| {
-                    if b.args.is_empty() {
-                        Ok(tys.path(b.r#trait))
-                    } else {
-                        unsupported(d.node, "a supertrait with type arguments")
-                    }
+                    Ok(c::Bound {
+                        r#trait: tys.path(b.r#trait),
+                        args: b
+                            .args
+                            .iter()
+                            .map(|a| tys.ty(d.node, *a))
+                            .collect::<R<_>>()?,
+                    })
                 })
                 .collect::<R<Vec<_>>>()?;
             Ok(Elaborated::Trait(c::TraitDecl {
@@ -926,11 +929,10 @@ impl Types<'_> {
                     .iter()
                     .filter(|b| self.path(b.r#trait) != MODEL)
                     .map(|b| {
-                        if b.args.is_empty() {
-                            Ok(self.path(b.r#trait))
-                        } else {
-                            unsupported(node, "a bound with type arguments")
-                        }
+                        Ok(c::Bound {
+                            r#trait: self.path(b.r#trait),
+                            args: b.args.iter().map(|a| self.ty(node, *a)).collect::<R<_>>()?,
+                        })
                     })
                     .collect::<R<Vec<_>>>()?;
                 Ok(c::TyParam {
@@ -1123,6 +1125,10 @@ enum Frame {
     Unpack {
         p: c::Place,
     },
+    /// Close an open struct whose fields are all whole (`core.check.pack`).
+    Pack {
+        p: c::Place,
+    },
     /// Open a whole owned `!Discard` struct and consume its obligation
     /// (`core.check.destruct`): a by-value pattern takes it apart.
     Destruct {
@@ -1164,6 +1170,15 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                 Frame::End { x } => (c::Stmt::EndE { x, rest }, vec![], chain),
                 Frame::Clear { p } => (c::Stmt::Clear { p, rest }, vec![], chain),
                 Frame::Unpack { p } => (c::Stmt::Unpack { p, rest }, vec![], chain),
+                Frame::Pack { p } => (
+                    c::Stmt::Pack {
+                        p,
+                        proofs: vec![],
+                        rest,
+                    },
+                    vec![],
+                    chain,
+                ),
                 Frame::Destruct { p } => (c::Stmt::Destruct { p, rest }, vec![], chain),
                 Frame::LetE { x, ty, value } => {
                     (c::Stmt::LetE { x, ty, value, rest }, vec![], chain)
@@ -1757,6 +1772,132 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
+    /// `p.f.. = v` (`elab.overwrite` on a field): the new value first, then
+    /// each whole place on the path is opened with `unpack`, the old field
+    /// value ends, the field is written, and each place on the path whose
+    /// fields are then all whole is closed again with `pack`, innermost
+    /// first (`core.check.unpack`, `core.check.pack`).
+    fn assign_field(
+        &mut self,
+        e: &t::Expr,
+        place: &t::Expr,
+        p: c::Place,
+        value: &t::Expr,
+        dest: Dest,
+    ) -> R<()> {
+        fn path<'p>(p: &'p c::Place, out: &mut Vec<&'p str>) -> Option<&'p str> {
+            match p {
+                c::Place::Loc { x } => Some(x),
+                c::Place::Field { p, f } => {
+                    let x = path(p, out)?;
+                    out.push(f);
+                    Some(x)
+                }
+                _ => None,
+            }
+        }
+        let mut fs = Vec::new();
+        let Some(x) = path(&p, &mut fs).map(str::to_string) else {
+            return unsupported(e.node, "an assignment through this place");
+        };
+        let fs: Vec<String> = fs.into_iter().map(str::to_string).collect();
+        if !self.seg.flow.whole.contains(&x) && !self.seg.flow.open.contains_key(&x) {
+            return unsupported(e.node, "an assignment to a field of a moved value");
+        }
+        let mut o = self.operand(value)?;
+        if self.ended() {
+            return Ok(());
+        }
+        if let c::Operand::Copy { p: q } | c::Operand::Move { p: q } = &o
+            && root(q) == Some(x.as_str())
+        {
+            let ty = self.ty(value)?;
+            let t = self.temp(ty.clone());
+            self.write(c::Place::Loc { x: t.clone() }, c::RVal::Use { o });
+            let tp = c::Place::Loc { x: t.clone() };
+            o = if self.copy(&ty) {
+                c::Operand::Copy { p: tp }
+            } else {
+                self.seg.flow.whole.remove(&t);
+                c::Operand::Move { p: tp }
+            };
+        }
+        // Open the path down to the field's parent.
+        let (last, inner) = fs.split_last().expect("a field place");
+        let mut at = c::Place::Loc { x: x.clone() };
+        let mut prefixes = vec![at.clone()];
+        let mut unpacks = Vec::new();
+        if self.seg.flow.whole.remove(&x) {
+            self.seg.flow.open.insert(x.clone(), Opened::new());
+            unpacks.push(at.clone());
+        }
+        let old = {
+            let mut open = self.seg.flow.open.get_mut(&x).expect("the root is open");
+            for f in inner {
+                at = c::Place::Field {
+                    p: Box::new(at),
+                    f: f.clone(),
+                };
+                prefixes.push(at.clone());
+                let part = open.entry(f.clone()).or_insert_with(|| {
+                    unpacks.push(at.clone());
+                    Part::Open(Opened::new())
+                });
+                match part {
+                    Part::Open(next) => open = next,
+                    Part::Moved => {
+                        return unsupported(e.node, "an assignment to a field of a moved value");
+                    }
+                }
+            }
+            open.remove(last)
+        };
+        for q in unpacks {
+            self.push(Frame::Unpack { p: q });
+        }
+        // The old value ends; a field moved out has none.
+        let ty = self.ty(place)?;
+        match old {
+            None if self.plain(&ty) => self.push(Frame::Clear { p: p.clone() }),
+            None => self.drop_value(p.clone(), &ty)?,
+            Some(Part::Moved) => {}
+            Some(Part::Open(fields)) => self.drop_open(p.clone(), &ty, &fields)?,
+        }
+        self.write_at(e.node, p, c::RVal::Use { o });
+        // Close each place on the path whose fields are all whole again.
+        for (depth, q) in prefixes.iter().enumerate().rev() {
+            let mut open = match self.seg.flow.open.get_mut(&x) {
+                Some(open) => open,
+                None => break,
+            };
+            for f in &inner[..depth] {
+                match open.get_mut(f) {
+                    Some(Part::Open(next)) => open = next,
+                    _ => unreachable!("the path was opened"),
+                }
+            }
+            if !open.is_empty() {
+                break;
+            }
+            self.push(Frame::Pack { p: q.clone() });
+            if depth == 0 {
+                self.seg.flow.open.remove(&x);
+                self.seg.flow.whole.insert(x.clone());
+            } else {
+                let mut parent = self.seg.flow.open.get_mut(&x).expect("open");
+                for f in &inner[..depth - 1] {
+                    match parent.get_mut(f) {
+                        Some(Part::Open(next)) => parent = next,
+                        _ => unreachable!("the path was opened"),
+                    }
+                }
+                parent.remove(&inner[depth - 1]);
+            }
+        }
+        self.unit_into(dest);
+        Ok(())
+    }
+
     /// Record a move out of `p` (`values.open.move`). A move of a field
     /// opens the owned local it is in, and each enclosing field, with
     /// `unpack` where it is whole. Anything else the move breaks, Core
@@ -2209,7 +2350,7 @@ impl<'a> Body<'a> {
                 let p = self.place(place)?;
                 let initialized = match &p {
                     c::Place::Loc { x } => self.seg.flow.whole.contains(x),
-                    _ => return unsupported(e.node, "an assignment to a part of a place"),
+                    _ => return self.assign_field(e, place, p, value, dest),
                 };
                 if !initialized {
                     self.expr_into(value, Dest::Place(p, e.node))?;

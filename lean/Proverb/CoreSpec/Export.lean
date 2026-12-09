@@ -42,7 +42,22 @@ instance : FromJson Const where
     if let .ok o := j.getObjVal? "str" then return .str (← o.getObjValAs? String "value")
     throw "not a constant"
 
-deriving instance ToJson, FromJson for RootPerm, ArithOp, CmpOp, OpMode, Intrinsic, Mode, Len, CTy, Place, Operand, Arg, LArg, Callee,
+deriving instance ToJson, FromJson for RootPerm, ArithOp, CmpOp, OpMode, Intrinsic, Mode, Len, CTy
+
+/-- A bound with no arguments is written as its trait's name. -/
+instance {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (Bound Tm L) where
+  toJson b := if b.args.isEmpty then Lean.toJson b.trait
+    else Lean.Json.mkObj [("trait", Lean.toJson b.trait), ("args", Lean.toJson b.args)]
+
+instance {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (Bound Tm L) where
+  fromJson? j := match j.getStr? with
+    | .ok trait => pure { trait }
+    | .error _ => do
+      let trait ← j.getObjValAs? String "trait"
+      let args ← j.getObjValAs? (List (CTy Tm L)) "args"
+      pure { trait, args }
+
+deriving instance ToJson, FromJson for Place, Operand, Arg, LArg, Callee,
   Target, RVal, Stmt, NeedsParam, TyParam, Result, FnSig
 
 namespace Kernel

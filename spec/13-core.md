@@ -162,7 +162,10 @@ mixed with borrowed components is not admitted. This result description is
 not a value type containing references.
 
 The first logical group `y: A` is generic (it may appear in types). A type
-parameter lists the traits that bound it. The
+parameter lists the traits that bound it, each as `I<U..>` with the
+trait's arguments after the receiver, which may name the parameter and the
+others in scope; a trait's supertraits are written the same way over `Self`
+and the trait's parameters. The
 group after the semicolon is the `needs` block; a permission there has a
 mode. The result's logical group is the `gives` block, whose types may
 mention the parameters, the result, and `final x` for each `&mut x`. A
@@ -711,7 +714,13 @@ that result with a `bool` that says whether it differs from the
 mathematical one. `+`, `-`, `*`, `<<`, negation and a conversion take each
 mode; division and remainder are only proved, since a zero divisor has no
 wrapped result; `&`, `|`, `^` and `>>` are only wrapping, which for them is
-exact.
+exact. A comparison's result's content is its decider applied to the
+operands' models, a `Bool` that is `true` exactly when the comparison
+holds (`Nat.ble (a + 1) b` for `a < b` on unsigned operands, `Int.blt a b`
+on signed ones, `Bool.not` of the equality decider for `!=`), and `!` on a
+`bool` is `Bool.not` of its operand, so each arm of a `case` on the result
+knows the comparison's outcome; the prelude's reflection lemmas turn such a
+fact into the comparison or its negation.
 
 The type of a proved operation's proof parameter is the obligation the
 core states for the operation from its operand types, the proposition of

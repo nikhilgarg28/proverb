@@ -315,6 +315,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                 .zip(f.types.iter().cloned())
                 .collect(),
             terms: vec![],
+            params: fs.type_params.clone(),
         };
         let mut indices = vec![];
         for (k, t) in f.indices.iter().enumerate() {
@@ -617,21 +618,23 @@ impl<'k, 'p> Checker<'k, 'p> {
             Rule::CheckCall,
             "the number of type arguments differs"
         );
+        let sigma: Vec<(String, Ty)> = type_params
+            .iter()
+            .map(|q| q.name.clone())
+            .zip(f.types.iter().cloned())
+            .collect();
         need!(
             type_params
                 .iter()
                 .zip(&f.types)
-                .all(|(q, t)| q.bounds.iter().all(|i| self.k.implements(t, i))),
+                .all(|(q, t)| q.bounds.iter().all(|b| self.k.meets(t, &b.subst(&sigma)))),
             Rule::CheckTrait,
             "a type argument does not meet its bound"
         );
         let inst = Inst {
-            types: type_params
-                .iter()
-                .map(|q| q.name.clone())
-                .zip(f.types.iter().cloned())
-                .collect(),
+            types: sigma,
             terms: vec![],
+            params: type_params.to_vec(),
         };
         self.indices(l, inst, &f.indices, generic)
     }
@@ -646,6 +649,17 @@ impl<'k, 'p> Checker<'k, 'p> {
         }
     }
 
+    /// The content of the result `r` of a call of `fs`, its parameters
+    /// bound by `inst` (`Logic.callResult`): the value a primitive operation
+    /// computes, where the logic states one, and otherwise `r`.
+    fn call_result(&self, fs: &FnSig, inst: &Inst, r: &str) -> Tm {
+        let ins: Vec<(&str, &Ty)> = fs.params.iter().map(|p| (p.0.as_str(), &p.1.1)).collect();
+        match fs.intrinsic.and_then(|i| prim_value(i, &ins)) {
+            Some(v) => self.k.subst_tm(inst, &v),
+            None => var(r),
+        }
+    }
+
     /// The fields of a struct value as arguments for the sibling names its
     /// field types mention.
     fn siblings(&self, t: &Tm, fs: &[(String, Ty)]) -> Inst {
@@ -655,6 +669,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                 .iter()
                 .map(|f| (f.0.clone(), self.k.part(t, &RProj::Field(f.0.clone()))))
                 .collect(),
+            params: vec![],
         }
     }
 
@@ -1760,9 +1775,10 @@ impl<'k, 'p> Checker<'k, 'p> {
                     let res = self.fresh(&s3)?;
                     let r = k.subst_ty(&inst, r);
                     let s3 = s3.add_logic([(res.clone(), k.snap(&r))]);
+                    let v = self.call_result(&fs, &inst, &res);
                     let (s4, _) =
-                        self.gives(s3, inst.bind(&fs.result, var(&res)), binds, &fs.gives)?;
-                    Ok((r, var(&res), s4))
+                        self.gives(s3, inst.bind(&fs.result, v.clone()), binds, &fs.gives)?;
+                    Ok((r, v, s4))
                 }
             }
             RVal::CallPtr { o, args } => {
@@ -1822,6 +1838,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                 let inst = Inst {
                     types: vec![],
                     terms: values.clone(),
+                    params: vec![],
                 };
                 need!(
                     rf.iter()
@@ -2189,6 +2206,7 @@ impl<'k, 'p> Checker<'k, 'p> {
             Inst {
                 types: vec![],
                 terms: perm_finals(s),
+                params: vec![],
             },
         )?;
         let mut terms = inst0.terms;
@@ -2198,6 +2216,7 @@ impl<'k, 'p> Checker<'k, 'p> {
             Inst {
                 types: inst.types,
                 terms,
+                params: inst.params,
             },
             gs,
             &sig.gives,
@@ -2521,6 +2540,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                 let inst = Inst {
                     types: vec![],
                     terms: values.clone(),
+                    params: vec![],
                 };
                 need!(
                     cs.iter().all(|e| match lookup(&fs, e.0.as_str()) {
@@ -2809,6 +2829,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                 let inst0 = Inst {
                     types: vec![],
                     terms: vec![(sig.result.clone(), v)],
+                    params: vec![],
                 };
                 self.leaves(sig, &s1, inst0, gives).map(|()| None)
             }
@@ -2853,6 +2874,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                         (final_name(&sig.result), self.result_term(&tuple_ty, finals)),
                         (sig.result.clone(), self.result_term(&tuple_ty, ts)),
                     ],
+                    params: vec![],
                 };
                 self.leaves(sig, &s2, inst0, gives).map(|()| None)
             }
@@ -3267,19 +3289,7 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
             let Some(fs) = k.sig(&super::Callee::Fn { g: f.clone() }) else {
                 fail!(Rule::CheckTrait, "no function {f}")
             };
-            let lead: Vec<TyParam> = std::iter::once(TyParam {
-                name: "Self".into(),
-                bounds: vec![t.name.clone()],
-                maybe_linear: false,
-                copy: false,
-            })
-            .chain(t.params.iter().map(|a| TyParam {
-                name: a.clone(),
-                bounds: vec![],
-                maybe_linear: false,
-                copy: false,
-            }))
-            .collect();
+            let lead = super::kernel::lead(t);
             let params = |s: &FnSig| -> Vec<(Mode, Ty)> {
                 s.params
                     .iter()
@@ -3307,10 +3317,10 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
     }
     for t in &p.traits {
         for s in &t.supers {
-            if !p.traits.iter().any(|u| &u.name == s) {
+            if !p.traits.iter().any(|u| u.name == s.r#trait) {
                 fail!(Rule::CheckTrait, "no trait {s}, a supertrait of {}", t.name)
             }
-            if k.bound_closure(s).contains(&t.name) {
+            if k.bound_closure(&s.r#trait).contains(&t.name) {
                 fail!(Rule::CheckTrait, "{} is its own supertrait", t.name)
             }
         }
@@ -3355,8 +3365,10 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
         if !t.supers.is_empty() {
             let mut under = Kernel::new(p);
             under.scope = i.type_params.clone();
+            let mut sigma = vec![("Self".to_string(), i.ty.clone())];
+            sigma.extend(t.params.iter().cloned().zip(i.args.iter().cloned()));
             for s in &t.supers {
-                if !under.implements(&i.ty, s) {
+                if !under.meets(&i.ty, &s.subst(&sigma)) {
                     fail!(
                         Rule::CheckTrait,
                         "the implementation of {} has no implementation of its supertrait {s}",
@@ -3408,7 +3420,7 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
             fs.type_params.drain(..vars.len());
             let mut types = vec![("Self".to_string(), i.ty.clone())];
             types.extend(t.params.iter().cloned().zip(i.args.iter().cloned()));
-            let exp = k.subst_sig(&types, msig);
+            let exp = k.subst_sig(&types, &super::kernel::lead(t), msig);
             let tys = |s: &FnSig| -> Vec<(Mode, Ty)> {
                 s.params
                     .iter()
@@ -3574,6 +3586,42 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
                 && logicals == proofs(mode)
         }
         _ => false,
+    }
+}
+
+/// A comparison's decider over its operands' models, and `Bool.not` for `!`
+/// on a `bool` (`Kernel.primValue`, `core.check.prim`): the value of the
+/// result of a primitive operation where the logic states one.
+pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)]) -> Option<Tm> {
+    use super::kernel::{app, apps, c, int_model};
+    use super::{CmpOp as C, Intrinsic as I};
+    match (i, ins) {
+        (I::Cmp { op }, [(a, ta), (b, tb)]) => {
+            let (w, s) = int_of(ta)?;
+            if int_of(tb)? != (w, s) {
+                return None;
+            }
+            let (x, y) = (int_model(w, s, a), int_model(w, s, b));
+            let beq = |x, y| apps(c(if s { "Int.beq" } else { "Nat.beq" }, &[]), [x, y]);
+            let ble = |x, y| apps(c(if s { "Int.ble" } else { "Nat.ble" }, &[]), [x, y]);
+            let blt = |x, y| {
+                if s {
+                    apps(c("Int.blt", &[]), [x, y])
+                } else {
+                    apps(c("Nat.ble", &[]), [app(c("Nat.succ", &[]), x), y])
+                }
+            };
+            Some(match op {
+                C::Eq => beq(x, y),
+                C::Ne => app(c("Bool.not", &[]), beq(x, y)),
+                C::Lt => blt(x, y),
+                C::Le => ble(x, y),
+                C::Gt => blt(y, x),
+                C::Ge => ble(y, x),
+            })
+        }
+        (I::Not, [(a, Ty::Bool)]) => Some(app(c("Bool.not", &[]), var(a))),
+        _ => None,
     }
 }
 
