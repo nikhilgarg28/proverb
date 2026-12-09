@@ -346,8 +346,31 @@ def signedFits (w : Nat) (r : KTm) : KTm :=
 with the operands swapped, and `!=` as `Bool.not` of `==`; and `!` on a
 `bool` is `Bool.not`. The deciders agree with the propositions by the
 prelude's reflection lemmas (`D.sound`, `D.refute`), so a branch on the
-result knows the comparison or its negation. -/
-def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy)) : Option KTm :=
+result knows the comparison or its negation.
+
+A proved `+`, `*` or `<<` on unsigned operands, which owes that its exact
+result `e` is below `2^W`, gives the snapshot of `e` itself: its fit,
+`e <= 2^W - 1`, comes from the proof parameter `pf` through the prelude's
+`Nat.ble` lemmas (`Nat.ble (e + 1) 2^W` computes to `Nat.ble e (2^W - 1)`).
+Other operations' results stay fresh variables. -/
+def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (proofs : List String) :
+    Option KTm :=
+  let exactly (w : Nat) (e : KTm) (pf : String) : KTm :=
+    let (domain, range) := intParts w false
+    let lim := 2 ^ w
+    let fits := apps (c "Nat.ble.sound") [e, .nat (lim - 1),
+      apps (c "Nat.ble.complete") [.app (c "Nat.succ") e, .nat lim, .var pf]]
+    apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, e, fits]
+  match i, ins, proofs with
+  | .arith .add .proved, [(a, .int w false), (b, .int w' false)], [pf] =>
+    if w != w' then none else
+    some (exactly w (apps (c "Nat.add") [intModel w false a, intModel w false b]) pf)
+  | .arith .mul .proved, [(a, .int w false), (b, .int w' false)], [pf] =>
+    if w != w' then none else
+    some (exactly w (apps (c "Nat.mul") [intModel w false a, intModel w false b]) pf)
+  | .arith .shl .proved, [(a, .int w false), (n, .int wn false)], [pf] =>
+    some (exactly w (apps (c "Nat.mul") [intModel w false a, .app (c "pow2") (intModel wn false n)]) pf)
+  | _, _, _ =>
   match i, ins with
   | .cmp op, [(a, .int w s), (b, .int w' s')] =>
     if w != w' || s != s' then none else

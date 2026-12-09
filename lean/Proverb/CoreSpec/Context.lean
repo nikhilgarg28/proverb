@@ -178,7 +178,7 @@ structure Logic (Tm LT : Type) where
   comparison's is its decider, a `Bool` that is `true` exactly when the
   comparison holds of the operands' models. `none` leaves the result a
   fresh variable. -/
-  primValue : Intrinsic → List (String × CTy Tm LT) → Option Tm
+  primValue : Intrinsic → List (String × CTy Tm LT) → List String → Option Tm
   /-- `@(i < len)` (`core.check.element`). -/
   inBounds : Tm → Tm → LT
   /-- `@(lo <= hi && hi <= len)` -/
@@ -208,7 +208,7 @@ signature `fs`, its parameters bound by `σ`: the value a primitive
 operation computes, where the logic states one, and otherwise `r`
 (`core.check.call`, `core.check.prim`). -/
 def callResult (fs : FnSig Tm LT) (σ : Inst Tm LT) (r : String) : Tm :=
-  match fs.intrinsic.bind (K.primValue · (fs.params.map fun p => (p.1, p.2.2))) with
+  match fs.intrinsic.bind (K.primValue · (fs.params.map fun p => (p.1, p.2.2)) (fs.needs.map (·.name))) with
   | some v => K.substTm σ v
   | none => K.var r
 
