@@ -2362,7 +2362,29 @@ impl<'a> Body<'a> {
                 self.place(base)
             }
             K::Deref { .. } => unsupported(e.node, "an overloaded dereference"),
-            K::Index { .. } => unsupported(e.node, "an index expression"),
+            // `a[i]` of a built-in array: the element place, its bound a
+            // hole the checker fills from the facts in scope
+            // (`core.check.element`). A slice's length waits on the model
+            // of sequences.
+            K::Index {
+                base,
+                index,
+                via: None,
+            } => {
+                if !matches!(self.tys.d.ty(base.ty), t::Ty::Array { .. }) {
+                    return unsupported(e.node, "an index into a slice");
+                }
+                let p = self.place(base)?;
+                let index = self.operand(index)?;
+                let id = self.next_id;
+                self.next_id += 1;
+                Ok(c::Place::Elem {
+                    p: Box::new(p),
+                    index: Box::new(index),
+                    proof: c::Tm::Hole { id },
+                })
+            }
+            K::Index { .. } => unsupported(e.node, "an overloaded index"),
             _ => {
                 let x = self.temp(self.ty(e)?);
                 let p = c::Place::Loc { x };
@@ -2657,7 +2679,9 @@ impl<'a> Body<'a> {
             K::For { .. } => return unsupported(e.node, "a `for` loop"),
             K::Using { .. } => return unsupported(e.node, "a `using` block"),
             K::Try { .. } => return unsupported(e.node, "the `?` operator"),
-            K::Index { .. } => return unsupported(e.node, "an index expression"),
+            K::Index { .. } => {
+                return unsupported(e.node, "a place read without a move or a copy");
+            }
             K::Borrow { .. } | K::PlaceTuple { .. } => {
                 return unsupported(e.node, "a borrow outside a call");
             }
