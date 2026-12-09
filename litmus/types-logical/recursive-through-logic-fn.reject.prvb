@@ -1,0 +1,13 @@
+//~ question: May a recursive logical type's proof field call a logic fn over the type itself?
+//~ spec: types.logical.recursive.mutual
+//~ rfc: 0030
+
+#[derive(Logical)]
+enum List<A: Logical> { Nil, Cons(A, List<A>) }
+
+#[derive(Logical)]
+struct Fresh { x: Nat, rest: List<Fresh>, h: @(absent(x, rest)) } //~ error[P0239]: `Fresh` and `absent` mention each other
+
+logic fn absent(x: Nat, l: List<Fresh>) -> Prop { .. }
+
+fn main() {}

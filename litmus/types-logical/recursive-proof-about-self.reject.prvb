@@ -1,0 +1,11 @@
+//~ question: May a recursive logical type hold a proof that mentions a field of its own type?
+//~ spec: types.logical.recursive.contents
+//~ rfc: 0030
+
+#[derive(Logical)]
+enum List<A: Logical> { Nil, Cons(A, List<A>) }
+
+#[derive(Logical)]
+struct Twin { a: List<Twin>, b: List<Twin>, same: @(a === b) } //~ error[P0239]: the proof field `same` of `Twin` cannot mention `a`, which holds `Twin`
+
+fn main() {}

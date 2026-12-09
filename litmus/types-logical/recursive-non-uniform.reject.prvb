@@ -3,6 +3,6 @@
 //~ rfc: 0030
 
 #[derive(Logical)]
-enum Nest<A> { Leaf(A), Deep(Nest<(A, A)>) } //~ error[P0237]: `Nest` must be applied to its own parameters `<A>` in its own fields
+enum Nest<A: Logical> { Leaf(A), Deep(Nest<(A, A)>) } //~ error[P0239]: `Nest` must be applied to its own parameters
 
 fn main() {}
