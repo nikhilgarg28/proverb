@@ -11,9 +11,7 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "`..` appears at most once"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0029 pattern and matching grammar awaits implementation; paper source."
+    "contains": "`..` appears at most once",
+    "stage": "syntax"
   }
 }

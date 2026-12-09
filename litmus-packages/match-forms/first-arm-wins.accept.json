@@ -8,8 +8,5 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/lib.prvb": "fn f(n: u32) -> u32 {\n    match n {\n        0..=9 => 0,\n        5..=20 => { prove!(n >= 10); 1 }\n        _ => 2,\n    }\n}\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0029 pattern and matching grammar awaits implementation; paper source."
   }
 }
