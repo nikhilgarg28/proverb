@@ -516,16 +516,42 @@ partial def derive : P Unit := do
   bump
   let o ← tok 0
   bumpN 3
+  deriveList
+  if !(← eat "RBracket") then unclosed o
+  discard <| close m "Bounds"
+
+/-- The derives of a list and its `)`. A derive named by a path may take
+arguments (`gen.derive.args`). -/
+partial def deriveList : P Unit := do
   repeat
     if ← atAny ["RParen", "RBracket", "Eof"] then break
     let b ← openN
     discard <| eat "Bang"
-    discard tyNoArrow
+    if (← atAny ["Ident", "SelfUpper"]) || (← anchored) then
+      let t ← openN
+      pathTypeHere false
+      discard <| close t "PathType"
+      if ← at_ "LParen" then deriveArgs
+    else discard tyNoArrow
     discard <| close b "Bound"
     if !(← eat "Comma") then break
   expect "RParen"
-  if !(← eat "RBracket") then unclosed o
-  discard <| close m "Bounds"
+
+/-- `(derive(A, B))`: each argument a name with an optional list of derives. -/
+partial def deriveArgs : P Unit := do
+  let m ← openN
+  bump
+  repeat
+    if !(← at_ "Ident") then break
+    let a ← openN
+    bump
+    if ← at_ "LParen" then
+      bump
+      deriveList
+    discard <| close a "DeriveArg"
+    if !(← eat "Comma") then break
+  expect "RParen"
+  discard <| close m "DeriveArgs"
 
 partial def useItem : P String := do
   bump
@@ -591,7 +617,7 @@ partial def function : P String := do
   if ← eat "Arrow" then ret
   repeat
     if ← at_ "Where" then whereClause
-    else if (← atAttribute) && ((← atWord 2 "cfg") || (← atWord 2 "cfg_attr")) then
+    else if (← atAttribute) && ((← atWord 2 "cfg") || (← atWord 2 "when")) then
       let saved ← get
       let start := (← tok 0).start
       attributes
@@ -985,8 +1011,8 @@ partial def tyNoArrow : P Nat := do
   close m kind
 
 /-- `a::B<T>::C(t, u)`: a path, each part with its type arguments, then the
-logical indices of a permission or dependent type. -/
-partial def pathTypeHere : P Unit := do
+logical indices of a permission or dependent type, if `values`. -/
+partial def pathTypeHere (values : Bool := true) : P Unit := do
   discard <| eat "ColonColon"
   repeat
     let seg ← openN
@@ -997,7 +1023,7 @@ partial def pathTypeHere : P Unit := do
     bump
     -- `::<` is Rust's spelling of type arguments
     if ← at_ "Lt" then fail TURBOFISH ((← prevEnd) - 2)
-  if ← at_ "LParen" then args "ValueArgs"
+  if values && (← at_ "LParen") then args "ValueArgs"
 
 partial def genericArgs : P Unit := list "Gt" "GenericArgs" atGenericArg genericArg
 

@@ -1,5 +1,5 @@
 {
-  "question": "Does cfg_attr select an attribute while cfg! yields a Boolean?",
+  "question": "Does `when` select an attribute while cfg! yields a Boolean?",
   "spec": [
     "cfg.helpers",
     "builtin.syntax"
@@ -8,6 +8,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "[package]\nname=\"app\"\n",
-    "app/src/lib.prvb": "#[cfg_attr(true, cfg(false))]\nfn absent() { missing(); }\nfn value() -> bool { cfg!(all()) }\n"
+    "app/src/lib.prvb": "#[when(true, cfg(false))]\nfn absent() { missing(); }\nfn value() -> bool { cfg!(all()) }\n"
   }
 }
