@@ -557,9 +557,93 @@ def signaturePropositions (f : SFile) (decl : Nat) : Array Nat :=
     else acc ++ propositionsIn f c
 
 partial def resultBase (f : SFile) (n : Nat) : Nat :=
-  if ["FieldExpr", "IndexExpr", "ParenExpr", "WithPerms"].contains (f.kind n) then
+  if ["FieldExpr", "IndexExpr", "ParenExpr", "WithPerms", "ByExpr"].contains (f.kind n) then
     resultBase f (f.nodes n)[0]!
   else n
+
+/-- What checking found an expression to be, the latest record. -/
+def recorded (n : Nat) : B (Option Ty) := do
+  match ((← get).exprs.toList.reverse.find? (·.1 == n)).map (·.2) with
+  | some t => return some (← shallow t)
+  | none => return none
+
+/-- Whether an operand under `by` is an integer, and signed. -/
+def intOperand (n : Nat) : B (Option Bool) := do
+  match ← recorded n with
+  | some (.int name) => return some (signed name)
+  | some (.var i) => return if (← get).vkinds[i]! == .int then some false else none
+  | _ => return none
+
+/-- Whether an operand is of a built-in scalar type (`ops.trait`). -/
+def builtinScalar (n : Nat) : B Bool := do
+  match ← recorded n with
+  | none | some (.int _) | some (.float _) | some .bool | some .char
+  | some .unknown | some .error | some (.var _) => return true
+  | _ => return false
+
+/-- Whether a conversion may fail on some target (`ops.as.value`); `usize`
+and `isize` are 32 or 64 bits wide. -/
+def narrows (src dst : String) : Bool :=
+  let w := fun (n : String) => if n.endsWith "size" then (32, 64)
+    else ((n.drop 1).toString.toNat!, (n.drop 1).toString.toNat!)
+  let fmax := (w src).2
+  let tmin := (w dst).1
+  match signed src, signed dst with
+  | false, false | true, true => tmin < fmax
+  | false, true => tmin ≤ fmax
+  | true, false => true
+
+partial def throughParens (f : SFile) (e : Nat) : Nat :=
+  if f.kind e == "ParenExpr" && (f.nodes e).size == 1 then throughParens f (f.nodes e)[0]! else e
+
+/-- `ops.by.ops`: 0 if the operation owes a proof, 1 if nothing, 2 if it is
+a call of a library member. -/
+def byOwes (target : Nat) : B Nat := do
+  let f ← file
+  if (← get).logic then return (if f.kind target == "ProveExpr" then 0 else 1)
+  let parts := f.nodes target
+  match f.kind target with
+  | "ProveExpr" => return 0
+  | "BinExpr" | "AssignExpr" =>
+    let op := operator f target
+    let op := if f.kind target == "AssignExpr" && op != "=" && op.endsWith "=" then String.mk op.toList.dropLast else op
+    let some lhs := parts[0]? | return 1
+    let int ← intOperand lhs
+    if ["+", "-", "*", "/", "%", "<<"].contains op && int.isSome then return 0
+    if ["+", "-", "*", "/", "%", "<<", ">>", "&", "|", "^"].contains op && int.isNone && !(← builtinScalar lhs) then return 2
+    return 1
+  | "PrefixExpr" =>
+    if !f.has target "Minus" then return 1
+    let some o := parts[0]? | return 1
+    match ← intOperand o with
+    | some true => return (if f.kind o != "Lit" then 0 else 1)
+    | none => return (if !(← builtinScalar o) then 2 else 1)
+    | _ => return 1
+  | "CastExpr" =>
+    let some v := parts[0]? | return 1
+    match ← recorded v, ← recorded target with
+    | some (.int a), some (.int b) => return (if narrows a b then 0 else 1)
+    | _, _ => return 1
+  | "IndexExpr" =>
+    let some base := parts[0]? | return 1
+    match ← recorded base with
+    | some (.array ..) | some (.slice _) =>
+      let whole := parts[1]?.any fun i => f.kind i == "RangeExpr" && (f.nodes i).isEmpty
+      return (if whole then 1 else 0)
+    | some .unknown | some .error | none => return 1
+    | _ => return 2
+  | _ => return 1
+
+/-- `ops.by.operands`: whether an operand has a name in logic. -/
+partial def byNamed (f : SFile) (n : Nat) : Bool :=
+  match f.kind n with
+  | "PathExpr" | "Lit" => true
+  | "CastExpr" => byNamed f (f.nodes n)[0]!
+  | "ParenExpr" | "FieldExpr" | "IndexExpr" | "BinExpr" | "RangeExpr" | "PrefixExpr" =>
+    (f.nodes n).all (byNamed f)
+  | "ByExpr" => byNamed f (f.nodes n)[0]!
+  | _ => false
+
 
 mutual
 
@@ -590,6 +674,11 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
   match f.kind n with
   | "Lit" => literal n exp
   | "ParenExpr" => exprR parts[0]! exp res
+  | "ByExpr" =>
+    -- `e by p` (`ops.by`)
+    let t ← exprR parts[0]! exp res
+    byCheck parts[0]! parts[1]?
+    return t
   | "Block" => block n exp res
   | "PathExpr" =>
     let t ← pathValue n
@@ -1283,7 +1372,7 @@ partial def placeRoot (n : Nat) : B (Option (Option Nat)) := do
       | _ => return none
     | none => return none
   | "FieldExpr" | "IndexExpr" => placeRoot (f.nodes n)[0]!
-  | "ParenExpr" | "WithPerms" => placeRoot (f.nodes n)[0]!
+  | "ParenExpr" | "WithPerms" | "ByExpr" => placeRoot (f.nodes n)[0]!
   | "PrefixExpr" => return some none
   | "MethodCall" => return some none
   | "CallExpr" =>
@@ -1335,6 +1424,21 @@ partial def changeable (place : Nat) (at_ : Nat) : B Unit := do
     | some l => if !(l.mutable || l.later) then report "P0210" at_
     | none => pure ()
   | _ => pure ()
+
+/-- `p` after `by`: `_`, a procedure, or a proof term about operands
+that have names in logic (`ops.by`, `P0323`, `P0324`). -/
+partial def byCheck (e : Nat) (p : Option Nat) : B Unit := do
+  let f ← file
+  let target := throughParens f e
+  let owes ← byOwes target
+  if owes != 0 then report "P0323" target
+  if let some p := p then
+    if !["Hole", "ComputeProof"].contains (f.kind p) then
+      logical do let _ ← expr p (some .proof)
+      if owes == 0 then
+        let operands := if f.kind target == "CastExpr" then #[(f.nodes target)[0]!]
+          else if f.kind target == "ProveExpr" then #[] else f.nodes target
+        if let some bad := operands.find? (fun o => !byNamed f o) then report "P0324" bad
 
 partial def assign (n : Nat) (exp : Option Ty) : B Ty := do
   let f ← file
@@ -2229,7 +2333,7 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0235", "P0236", "P0238", "P0225"]
+   "P0219", "P0220", "P0221", "P0222", "P0235", "P0236", "P0238", "P0225", "P0323", "P0324"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool
