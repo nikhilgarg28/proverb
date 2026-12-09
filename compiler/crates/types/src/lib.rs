@@ -635,6 +635,7 @@ fn show(reader: &Reader<'_>, sigs: &Sigs, adt: &AdtSig, t: Ty) -> String {
                 format!("{name}<{}>", args.join(", "))
             }
         }
+        Kind::Std(s, l) if list(l).is_empty() => s.name().to_string(),
         Kind::Std(s, l) => format!("{}<{}>", s.name(), list(l).join(", ")),
         Kind::Nat => "Nat".to_string(),
         Kind::LogicInt => "Int".to_string(),

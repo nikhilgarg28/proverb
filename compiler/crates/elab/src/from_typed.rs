@@ -856,52 +856,8 @@ impl Types<'_> {
                 ))
             })
             .collect::<R<Vec<_>>>()?;
-        let logical = contract_locals(f);
-        let mut modeled: Vec<t::LocalId> = f.params.iter().map(|p| p.local).collect();
-        let result = match f.result {
-            Some(l) => {
-                modeled.push(l);
-                names[l.0 as usize].clone()
-            }
-            None => "result".into(),
-        };
-        let mut generic = vec![];
-        for (x, default) in &f.generic {
-            if default.is_some() {
-                return unsupported(node, "a default for a generic logical parameter");
-            }
-            let l = &f.locals[x.0 as usize];
-            generic.push((
-                names[x.0 as usize].clone(),
-                c::LogicalTy::Ty {
-                    r#type: self.logical_type(l.node, l.ty)?,
-                },
-            ));
-        }
-        // Each entry may mention the parameters; `gives` also the result.
-        let params_only = &modeled[..f.params.len()];
-        let mut needs = vec![];
-        for q in &f.needs {
-            if q.after.is_some() {
-                return unsupported(node, "a permission given back at another type");
-            }
-            let mut s = logic::Scope::new(&logical, params_only, names);
-            let (ty, perm) = self.entry_type(node, q.ty, &mut s)?;
-            needs.push(c::NeedsParam {
-                name: names[q.local.0 as usize].clone(),
-                mode: mode(q.mode),
-                ty,
-                perm,
-                after: None,
-            });
-        }
-        let mut gives = vec![];
-        for g in &f.gives {
-            let mut s = logic::Scope::new(&logical, &modeled, names);
-            gives.push((
-                names[g.local.0 as usize].clone(),
-                self.entry_type(node, g.ty, &mut s)?.0,
-            ));
+        if !f.result_parts.is_empty() {
+            return unsupported(node, "a result with names for its parts");
         }
         Ok(c::FnSig {
             type_params: self.ty_params(node, &f.type_params)?,

@@ -682,6 +682,8 @@ where
       | .builtin "logical" "Nat" => .nat
       | .builtin "logical" "Int" => .logicInt
       | .builtin "logical" "Prop" => .prop
+      -- the root permissions (`perm.root`), by their bare names
+      | .builtin "perm" name => .adt name []
       | .builtin _ _ => .unknown
       | .planned _ _ => .unknown
       | .loc _ "associated" | .member =>
