@@ -16,6 +16,12 @@ pub trait Model {
 
 #[attr(Lang { item: "pow2" })]
 pub logic fn pow2(n: Nat) -> Nat { .. }
+
+// An `Int` known to be at least zero, as a `Nat`. Where logical code has an
+// `Int` and a `Nat` is expected, the typer calls it, and its proof is found
+// by search (issues/narrowing-conversions.md).
+#[attr(Lang { item: "int.to_nat" })]
+pub logic fn to_nat(i: Int) -> Nat needs(@(0 <= i)) { .. }
 pub logic fn bit_and(a: Nat, b: Nat) -> Nat { a & b }
 pub logic fn bit_or(a: Nat, b: Nat) -> Nat { a | b }
 pub logic fn bit_xor(a: Nat, b: Nat) -> Nat { a ^ b }
