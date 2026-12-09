@@ -245,3 +245,27 @@ The Lean model mirrors it in `Erase.lowerGlue`/`glueBody` and in the Core
 run (`Run.dropAt` runs the `drop` function or ends the parts). Two generic
 runs cover a struct whose field implements `Drop` and an enum whose payload
 does.
+
+### 2026-12-09, ql41c5: drop glue in shared bodies, open question
+
+The 09:11Z decision puts a drop-glue pointer beside a parameter's size and
+alignment. That serves a type parameter itself, but not a type argument
+built from one: in a shared `nest<T>`, the call `id::<GPair<T>>(..)` must
+pass a witness for `GPair<T>`, whose glue drops two `T`s and so needs
+`T`'s glue, which no fixed function has. Options put to the owner:
+
+- R1 (recommended). A witness is a pointer to a type record
+  `{ size: u64, align: u64, drop: fn(*Record, *u8), args: [*Record; n] }`.
+  A concrete type's record is a static whose `drop` is its glue (ignoring
+  the record argument) or a shared no-op. A compound type built from
+  parameters gets a record made in the frame on entry, beside the layouts
+  computed there: its size and alignment from that layout, `args` the
+  records of its type arguments, and `drop` a shared glue per type
+  constructor that reads its argument records and drops the fields at the
+  offsets they give. A size or alignment read becomes a load, done once on
+  entry. Member tables hold a record pointer per associated type.
+- R2. Keep `(size, align, drop)` for parameters, and pass `(drop, env)` for
+  a compound dynamic type, `env` holding its parameters' witnesses: two
+  witness shapes.
+- R3. Leave a generic call at a compound dynamic type argument with
+  possible cleanup unsupported in shared bodies.
