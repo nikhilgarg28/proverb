@@ -175,6 +175,12 @@ pub fn compare_core(root: &Path) -> bool {
             skipped += 1;
             continue;
         }
+        // The Lean model's own erasure, run by the Lean IR interpreter.
+        let erased = v["erased"].as_str().unwrap_or("missing");
+        if erased != want {
+            eprintln!("{name}: Lean {want}, Lean's erased IR {erased}");
+            bad += 1;
+        }
         let Some(program) = programs.get(name) else {
             eprintln!("error: core-run ran {name}, which the corpus does not hold");
             return false;
