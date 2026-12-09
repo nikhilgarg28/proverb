@@ -1,0 +1,11 @@
+// Models of run-time structs and enums in logical code
+// (`types.logical.model.structural`): a value's model is the same
+// declaration over its arguments' models.
+enum Shape { Dot, Line(u32) }
+struct P { a: u32, b: bool }
+
+fn some(m: Option<u32>, x: u32) -> u32 needs(h: @(m == Some(x))) { x }
+fn dot(s: Shape) -> u32 needs(@(s === Shape::Dot)) { 0 }
+fn line(s: Shape, n: u32) -> u32 needs(@(s === Shape::Line(n))) { n }
+fn point(p: P) -> u32 needs(@(p === P { a: 1, b: true })) { 1 }
+fn short(p: P, a: u32, b: bool) -> u32 needs(@(p === P { a, b })) { a }
