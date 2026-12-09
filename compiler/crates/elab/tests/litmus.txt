@@ -163,7 +163,7 @@ type-numeric/match-replace.accept.prvb: core accepts
 type-numeric/match-replace.reject.prvb: P0307
 type-numeric/native-byte-roundtrip.accept.prvb: 1 left out
 type-numeric/no-saturating-shift.accept.prvb: 1 left out
-type-numeric/optional-bound.accept.prvb: 2 left out
+type-numeric/optional-bound.accept.prvb: 3 left out
 type-numeric/permission-field.accept.prvb: 2 left out
 type-numeric/permission-field.reject.prvb: 2 left out
 type-numeric/pointer-identity.accept.prvb: 1 left out
@@ -197,7 +197,7 @@ type-numeric/truncate.reject.prvb: 1 left out
 type-numeric/tuple-arity.accept.prvb: 1 left out
 type-numeric/unreached-unordered.accept.prvb: 1 left out
 type-numeric/unsigned-negation.accept.prvb: 1 left out
-type-numeric/variant-order.accept.prvb: 6 left out
+type-numeric/variant-order.accept.prvb: 7 left out
 type-numeric/zero-counts.accept.prvb: 3 left out
 type-numeric/zero-counts.reject.prvb: 1 left out
 types-class/not-discard-dropped.reject.prvb: core rejects
@@ -231,12 +231,12 @@ values-element/fact-about-old-version-kept.accept.prvb: 1 left out
 values-element/fact-about-old-version.reject.prvb: core rejects
 values-element/move-out-of-element.reject.prvb: 1 left out
 values-element/part-updates-whole.accept.prvb: core accepts
-values-element/replace-element.accept.prvb: 1 left out
+values-element/replace-element.accept.prvb: core accepts
 values-exclusive/access-ends-with-expression.accept.prvb: 1 left out
 values-exclusive/alias-disjoint-fields.accept.prvb: core accepts
 values-exclusive/two-mut-one-place.reject.prvb: 2 left out
-values-exclusive/two-mut-slice-elements.accept.prvb: 1 left out
-values-exclusive/two-mut-slice-same-element.reject.prvb: 1 left out
+values-exclusive/two-mut-slice-elements.accept.prvb: core rejects
+values-exclusive/two-mut-slice-same-element.reject.prvb: core rejects
 values-exclusive/two-mut-vec-elements.reject.prvb: 1 left out
 values-hold/nested-alias-outer-used.reject.prvb: 1 left out
 values-hold/nested-alias-writes-through.accept.prvb: core accepts

@@ -1,11 +1,12 @@
-trees: 449
-93: a value whose model is not computed yet
+trees: 1510
+124: a type this stage does not check yet
+110: a value whose model is not computed yet
 72: this logical expression (IndexExpr)
 25: a declaration with a logical or const parameter
+21: a call whose implementations this stage did not find
 16: a call of a logic function
 4: a `match` with nothing to match
 4: a type of the standard library's permissions
-4: a type this stage does not check yet
 3: an accessor
 3: this logical expression (ClosureExpr)
 2: a call of a runtime function in logical code
@@ -14,4 +15,5 @@ trees: 449
 1: a declaration with bounds on its parameters
 1: a logical function type
 1: a proposition named by its declaration
+1: a struct with logical, proof or permission fields
 1: this statement
