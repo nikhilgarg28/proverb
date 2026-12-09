@@ -1,0 +1,16 @@
+// The proof search's forms: a bool fact refutes the other outcome, and
+// a double negation follows from what a branch on `!=` knows.
+//~ exit 42
+fn not_true(b: bool) -> u32 needs(@(!(b === true))) { 1u32 }
+
+fn from_false(b: bool) -> u32 needs(@(b === false)) { not_true(b) }
+
+fn not_not(a: u32) -> u32 needs(@(!(a != 9u32))) { a }
+
+fn pick(a: u32) -> u32 {
+    if a != 9u32 { 0u32 } else { not_not(a) }
+}
+
+fn main() -> u32 {
+    if pick(9u32) == 9u32 && from_false(false) == 1u32 { 42u32 } else { 0u32 }
+}

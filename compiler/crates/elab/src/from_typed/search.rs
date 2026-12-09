@@ -2,13 +2,15 @@
 //! asks it at each hole and checks what it returns where the hole stands,
 //! so the search proposes terms and never decides validity itself.
 //!
-//! Three procedures, in order, then reflexivity and `And` by its parts:
+//! Three procedures, in order, then the forms below, reflexivity and `And`
+//! by its parts:
 //!
 //! * facts: the newest fact in scope whose type converts to the goal;
 //! * reflect: a comparison, or its negation, from a fact that its decider
 //!   returned `true` or `false` (`D x y = b`, or `Bool.not (D x y) = b`),
 //!   which a branch on a comparison's result knows (`core.check.prim`), by
-//!   the decider's `sound` or `refute` lemma;
+//!   the decider's `sound` or `refute` lemma; `!(b === v)` on a `bool`
+//!   from `b === !v`; and `!!P` from a proof of `P`;
 //! * compute: a goal with no free variable that a decider of the prelude
 //!   covers is proved by its reflection lemma applied to `Eq.refl true`
 //!   (`Nat.ble.sound a b rfl : Nat.le a b`), and its negation by the
@@ -53,11 +55,17 @@ fn derive(
     let c::LogicalTy::Ty { r#type: goal } = a else {
         return fact(k, l, a);
     };
-    if let Some(t) = fact(k, l, a).or_else(|| reflect(k, l, goal)) {
+    if let Some(t) = fact(k, l, a)
+        .or_else(|| reflect(k, l, goal))
+        .or_else(|| bool_branch(k, l, goal))
+        .or_else(|| double_negation(k, l, goal))
+    {
         return Some(t);
     }
-    if closed(goal) {
-        return compute(goal);
+    if closed(goal)
+        && let Some(t) = compute(goal)
+    {
+        return Some(t);
     }
     let (head, levels, args) = spine(goal)?;
     match (head, args.as_slice()) {
@@ -110,6 +118,88 @@ fn reflect(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm
     let h = direct.or_else(through)?;
     let lemma = format!("{d}.{}", if negated { "refute" } else { "sound" });
     Some(apps(konst(&lemma), [x.clone(), y.clone(), h]))
+}
+
+/// `!(b === v)` on a `bool` from the fact `b === !v`, which a branch on a
+/// `bool` place knows, by the prelude's `Bool.eq_true.ne` or
+/// `Bool.eq_false.ne`.
+fn bool_branch(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::Tm,
+) -> Option<c::Tm> {
+    let inner = negation(goal)?;
+    let (head, levels, args) = spine(inner)?;
+    let ("Eq", [ty, b, v]) = (head, args.as_slice()) else {
+        return None;
+    };
+    if levels != [1] || **ty != c::kernel::bool_ty() {
+        return None;
+    }
+    let other = if **v == bool_const(true) {
+        false
+    } else if **v == bool_const(false) {
+        true
+    } else {
+        return None;
+    };
+    let is = c::LogicalTy::Ty {
+        r#type: c::kernel::eq(c::kernel::bool_ty(), (*b).clone(), bool_const(other)),
+    };
+    let h = fact(k, l, &is)?;
+    let lemma = if other {
+        "Bool.eq_true.ne"
+    } else {
+        "Bool.eq_false.ne"
+    };
+    Some(apps(konst(lemma), [(*b).clone(), h]))
+}
+
+/// `!!P` from a proof `p` of `P`: `fun k => k p`. Only where `p` has no
+/// binder index to shift under the new one.
+fn double_negation(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::Tm,
+) -> Option<c::Tm> {
+    let p = negation(negation(goal)?)?;
+    let proof = derive(k, l, &c::LogicalTy::Ty { r#type: p.clone() })?;
+    if loose_bound(&proof, 0) {
+        return None;
+    }
+    Some(c::Tm::Lam {
+        domain: Box::new(goal_domain(goal)?.clone()),
+        body: Box::new(c::kernel::app(c::Tm::Bound { i: 0 }, proof)),
+    })
+}
+
+/// `P` of `P -> False`.
+fn negation(t: &c::Tm) -> Option<&c::Tm> {
+    match t {
+        c::Tm::Pi { domain, body } if **body == konst("False") => Some(domain),
+        _ => None,
+    }
+}
+
+fn goal_domain(t: &c::Tm) -> Option<&c::Tm> {
+    match t {
+        c::Tm::Pi { domain, .. } => Some(domain),
+        _ => None,
+    }
+}
+
+/// `t` mentions a binder index `depth` or more, or has a form this walk
+/// does not look into.
+fn loose_bound(t: &c::Tm, depth: u32) -> bool {
+    match t {
+        c::Tm::Bound { i } => *i >= depth,
+        c::Tm::Var { .. } | c::Tm::Const { .. } | c::Tm::Nat { .. } | c::Tm::Sort { .. } => false,
+        c::Tm::App { f, a } => loose_bound(f, depth) || loose_bound(a, depth),
+        c::Tm::Lam { domain, body } | c::Tm::Pi { domain, body } => {
+            loose_bound(domain, depth) || loose_bound(body, depth + 1)
+        }
+        _ => true,
+    }
 }
 
 fn bool_const(b: bool) -> c::Tm {
