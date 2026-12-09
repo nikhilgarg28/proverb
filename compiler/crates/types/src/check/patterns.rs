@@ -5,10 +5,10 @@
 use super::usefulness::{self as u, Ctor, Int, Pat, Shape, Shapes, Usefulness, Witness};
 use super::{Fcx, and_list, is_pattern};
 use crate::codes;
-use crate::items::AdtKind;
+use crate::items::{AdtKind, Mode};
 use crate::ty::{IntTy, Kind, Store, Ty};
 use proverb_resolve::{Def, ItemId, ItemKind, LocalKind};
-use proverb_syntax::{Diagnostic, Kind as K, Node};
+use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
 
 /// The values of a constant a pattern names, when its initializer is a
 /// literal or names another such constant.
@@ -756,5 +756,278 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .note("the arms are tried in order, and an arm with a guard matches only when its guard is true")
             .help(format!("remove the {what}, or move it before the ones that match its values")),
         );
+    }
+
+    /// The values of `ty` the pattern `p` does not match, as the source
+    /// writes them, up to three; `None` when its type has no shape here or
+    /// the pattern has an error.
+    fn unmatched(&mut self, p: Node<'r>, ty: Ty) -> Option<Vec<String>> {
+        if matches!(
+            self.kind(ty),
+            Kind::Proof | Kind::Unknown | Kind::Error | Kind::Var(_) | Kind::Param(_)
+        ) {
+            return None;
+        }
+        let mut opaque = false;
+        let pat = self.lower_pat(p, ty, &mut opaque);
+        if opaque {
+            return None;
+        }
+        Some(self.missing(&[pat], ty, 3))
+    }
+
+    /// Whether `p` matches every value of `ty`; a name alone or `_` does
+    /// whatever its type.
+    fn cannot_fail(&mut self, p: Node<'r>, ty: Ty) -> bool {
+        match self.unmatched(p, ty) {
+            Some(missing) => missing.is_empty(),
+            None => match p.kind() {
+                K::WildPat => true,
+                K::IdentPat => p.child(K::Ident).is_some_and(|n| {
+                    matches!(self.cx.reader.def(self.file, n.index()), None | Some(Def::Local(_)))
+                }),
+                _ => false,
+            },
+        }
+    }
+
+    /// `let p = e;`, a `for` pattern, a parameter: `p` matches every value
+    /// (`ops.pat.refutable`).
+    pub(super) fn require_irrefutable(&mut self, p: Node<'r>, ty: Ty, what: &str) {
+        let Some(missing) = self.unmatched(p, ty) else {
+            return;
+        };
+        if missing.is_empty() {
+            return;
+        }
+        let list = and_list(&missing);
+        self.report(
+            Diagnostic::new(
+                codes::NOT_EXHAUSTIVE,
+                format!(
+                    "{list} {} not matched by the pattern of this {what}",
+                    if missing.len() == 1 { "is" } else { "are" }
+                ),
+                p.span(),
+                "a pattern that can fail",
+            )
+            .note(format!("the pattern of a {what} must match every value, since nothing runs when it does not"))
+            .help("use `let .. else { .. }`, `if let` or `match` to handle the other values"),
+        );
+    }
+
+    /// `let p = e else { .. }`, `if let`, `while let`: `p` can fail, or the
+    /// `else` or the loop's end is never reached (`ops.pat.refutable`).
+    pub(super) fn require_refutable(&mut self, p: Node<'r>, ty: Ty, what: &str) {
+        if self.unmatched(p, ty).is_some_and(|m| m.is_empty()) {
+            self.report(
+                Diagnostic::new(
+                    codes::UNREACHABLE,
+                    format!("no value reaches {what}"),
+                    p.span(),
+                    "this pattern matches every value",
+                )
+                .help("bind the value with `let p = e;`"),
+            );
+        }
+    }
+
+    /// `h: p =>` (`ops.match.named`): `h` proves the scrutinee, a place,
+    /// equals `p`, a pattern that can fail and has no alternatives or range.
+    pub(super) fn named_arm(&mut self, h: Node<'r>, p: Option<Node<'r>>, ty: Ty, place: bool) {
+        let proof = self.mk(Kind::Proof);
+        self.bind(h, proof, false, Mode::Val);
+        let Some(p) = p else {
+            return;
+        };
+        let mut top = p;
+        while top.kind() == K::ParenPat {
+            match top.children().find(|c| is_pattern(c.kind())) {
+                Some(inner) => top = inner,
+                None => break,
+            }
+        }
+        let why = if !place {
+            Some(("an arm can be named only in a `match` on a place", "the `match` is on a value"))
+        } else if top.kind() == K::OrPat {
+            Some(("an arm with alternatives cannot be named", "alternatives"))
+        } else if top.kind() == K::RangePat {
+            Some(("an arm with a range cannot be named", "a range"))
+        } else if self.cannot_fail(p, ty) {
+            Some(("this arm's pattern cannot fail, so a name proves nothing", "matches every value"))
+        } else {
+            None
+        };
+        if let Some((message, label)) = why {
+            self.report(
+                Diagnostic::new(codes::NAMED_BRANCH, message, h.span(), "named here")
+                    .also(p.span(), label)
+                    .note("`h: p =>` names a proof that the scrutinee equals `p`, which needs a place, and one shape for `p`")
+                    .help("remove the name"),
+            );
+        }
+    }
+
+    /// Whether values of `ty` must be used exactly once
+    /// (`types.class.discard`): a type declared `!Discard`, or built of one.
+    fn linear_ty(&mut self, ty: Ty) -> bool {
+        match self.kind(ty) {
+            Kind::Tuple(l) => {
+                let parts = self.tys.list(l).to_vec();
+                parts.into_iter().any(|t| self.linear_ty(t))
+            }
+            Kind::Array(e, _) | Kind::Slice(e) => self.linear_ty(e),
+            Kind::Adt(id, l) => {
+                let Some(adt) = self.cx.sigs.adts.get(&id) else {
+                    return false;
+                };
+                if adt.not_discard {
+                    return true;
+                }
+                let open: Vec<bool> = adt.generics.iter().map(|g| g.maybe_linear).collect();
+                let args = self.tys.list(l).to_vec();
+                args.into_iter()
+                    .zip(open)
+                    .any(|(t, open)| open && self.linear_ty(t))
+            }
+            _ => false,
+        }
+    }
+
+    /// A pattern that takes its scrutinee by value leaves no part of a
+    /// linear type under `_` or `..`, which would drop it
+    /// (`ops.pat.linear`). One error, at the first such part.
+    pub(super) fn require_kept(&mut self, p: Node<'r>, ty: Ty, mode: Mode) {
+        // logical values are models, copied and dropped freely
+        if mode != Mode::Val || self.logic {
+            return;
+        }
+        if let Some((what, at)) = self.dropped_part(p, ty) {
+            self.report(
+                Diagnostic::new(
+                    codes::LINEAR_UNBOUND,
+                    format!("{what} is linear, and the pattern would drop it"),
+                    at,
+                    "left unbound here",
+                )
+                .note("a value of a `!Discard` type must be used exactly once, and a part a pattern taken by value does not bind is dropped")
+                .help("bind it and use it, or match by `&` to leave it in place"),
+            );
+        }
+    }
+
+    /// The first linear part a by-value pattern leaves under `_` or `..`:
+    /// how to name it, and where.
+    fn dropped_part(&mut self, p: Node<'r>, ty: Ty) -> Option<(String, Span)> {
+        let subs: Vec<Node<'r>> = p.children().filter(|c| is_pattern(c.kind())).collect();
+        match p.kind() {
+            K::WildPat => self
+                .linear_ty(ty)
+                .then(|| (format!("the `{}`", self.show(ty)), p.span())),
+            K::ParenPat | K::WitnessPat => subs.first().and_then(|s| self.dropped_part(*s, ty)),
+            K::OrPat => subs.iter().find_map(|s| self.dropped_part(*s, ty)),
+            K::TuplePat => {
+                let Kind::Tuple(l) = self.kind(ty) else {
+                    return None;
+                };
+                let parts = self.tys.list(l).to_vec();
+                self.positional_dropped(&subs, &parts, |i| format!("part {i}"))
+            }
+            K::TupleStructPat | K::PathPat => match self.shape(ty) {
+                Shape::Variants(vs) => {
+                    let (_, i) = self.variant_of(p)?;
+                    let parts = vs.get(i)?.clone();
+                    self.positional_dropped(&subs, &parts, |i| format!("part {i} of the payload"))
+                }
+                Shape::Single(parts) => self.positional_dropped(&subs, &parts, |i| format!("`{i}`")),
+                _ => None,
+            },
+            K::StructPat => {
+                let Kind::Adt(id, _) = self.kind(ty) else {
+                    return None;
+                };
+                let Shape::Single(parts) = self.shape(ty) else {
+                    return None;
+                };
+                let names: Vec<String> =
+                    self.cx.sigs.adts[&id].fields.iter().map(|f| f.name.clone()).collect();
+                let mut named = vec![false; parts.len()];
+                for f in p.children().filter(|c| c.kind() == K::FieldPat) {
+                    let Some(name) = f.child(K::Ident) else {
+                        continue;
+                    };
+                    let Some(i) = names.iter().position(|n| n == name.text(self.text)) else {
+                        continue;
+                    };
+                    named[i] = true;
+                    if let Some(sub) = f.children().find(|c| is_pattern(c.kind()))
+                        && let Some(found) = self.dropped_part(sub, parts[i])
+                    {
+                        return Some(found);
+                    }
+                }
+                let rest = p.children().find(|c| c.kind() == K::RestPat)?;
+                (0..parts.len())
+                    .find(|&i| !named[i] && self.linear_ty(parts[i]))
+                    .map(|i| (format!("`{}`", names[i]), rest.span()))
+            }
+            K::SlicePat => {
+                let (elem, len) = match self.kind(ty) {
+                    Kind::Array(e, n) => (e, n),
+                    _ => return None,
+                };
+                for s in &subs {
+                    if s.kind() == K::RestPat {
+                        let written = subs.len() as u64 - 1;
+                        if len.is_some_and(|n| n > written) && self.linear_ty(elem) {
+                            let shown = self.show(elem);
+                            return Some((format!("each `{shown}` under `..`"), s.span()));
+                        }
+                    } else if s.kind() != K::BindPat
+                        && let Some(found) = self.dropped_part(*s, elem)
+                    {
+                        return Some(found);
+                    }
+                }
+                None
+            }
+            // a binding takes the value whole; `&p` borrows
+            _ => None,
+        }
+    }
+
+    /// The parts of a tuple, a tuple struct or a variant a pattern leaves
+    /// under `_` or `..`.
+    fn positional_dropped(
+        &mut self,
+        subs: &[Node<'r>],
+        parts: &[Ty],
+        name: impl Fn(usize) -> String,
+    ) -> Option<(String, Span)> {
+        let rest = subs.iter().position(|s| s.kind() == K::RestPat);
+        let written = subs.len() - usize::from(rest.is_some());
+        if written > parts.len() || (rest.is_none() && written != parts.len()) {
+            return None;
+        }
+        for (i, s) in subs.iter().enumerate() {
+            match rest {
+                Some(r) if i == r => {
+                    let covered = r..r + (parts.len() - written);
+                    if let Some(k) = covered.clone().find(|&k| self.linear_ty(parts[k])) {
+                        return Some((name(k), s.span()));
+                    }
+                }
+                _ => {
+                    let at = match rest {
+                        Some(r) if i > r => parts.len() - (subs.len() - i),
+                        _ => i,
+                    };
+                    if let Some(found) = self.dropped_part(*s, parts[at]) {
+                        return Some(found);
+                    }
+                }
+            }
+        }
+        None
     }
 }

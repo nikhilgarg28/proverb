@@ -94,3 +94,92 @@ error[P0214]: `(false, false)` is not matched by the `match` on `(bool, bool)`
    |     ^^^^^ a value no arm matches
 help: add an arm for `(false, false)`, or `_ => ..` for every value not matched
 
+error[P0214]: `None` is not matched by the pattern of this `let`
+   --> app/main.prvb:100:9
+    |
+100 |     let Some(x) = m;
+    |         ^^^^^^^ a pattern that can fail
+    |
+    = the pattern of a `let` must match every value, since nothing runs when it does not
+help: use `let .. else { .. }`, `if let` or `match` to handle the other values
+
+error[P0200]: the `else` block of `let .. else` must not finish
+   --> app/main.prvb:105:31
+    |
+105 |     let Some(x) = m else { () };
+    |                               ^ the block can finish here, with a `()`
+    |
+    = it runs when the pattern does not match, so there is nothing to bind after it
+help: end it with `return`, `break`, `continue` or a call that does not return
+
+error[P0241]: no value reaches the `else` of this `let`
+   --> app/main.prvb:106:9
+    |
+106 |     let (a, b) = (x, x) else { return 0; };
+    |         ^^^^^^ this pattern matches every value
+help: bind the value with `let p = e;`
+
+error[P0241]: no value reaches the `else` of this `if let`
+   --> app/main.prvb:111:12
+    |
+111 |     if let (a, b) = p { a } else { 0 }
+    |            ^^^^^^ this pattern matches every value
+help: bind the value with `let p = e;`
+
+error[P0243]: a guard cannot change `n`
+   --> app/main.prvb:118:24
+    |
+118 |         _ if bump(&mut n) => 1,
+    |                        ^ borrowed by `&mut` in a guard
+    |
+    = a guard only tests: the arms after it match the scrutinee as it was, and the arm's bindings are borrowed from it
+help: change it in the arm's body, or before the `match`
+
+error[P0244]: this arm's pattern cannot fail, so a name proves nothing
+   --> app/main.prvb:128:9
+    |
+128 |         g: _ => 0,
+    |         ^ named here
+    |            - matches every value
+    |
+    = `h: p =>` names a proof that the scrutinee equals `p`, which needs a place, and one shape for `p`
+help: remove the name
+
+error[P0244]: an arm with a range cannot be named
+   --> app/main.prvb:131:9
+    |
+131 |         r: 0..=9 => 1,
+    |         ^ named here
+    |            ----- a range
+    |
+    = `h: p =>` names a proof that the scrutinee equals `p`, which needs a place, and one shape for `p`
+help: remove the name
+
+error[P0244]: an arm with alternatives cannot be named
+   --> app/main.prvb:132:9
+    |
+132 |         o: 10 | 11 => 2,
+    |         ^ named here
+    |            ------- alternatives
+    |
+    = `h: p =>` names a proof that the scrutinee equals `p`, which needs a place, and one shape for `p`
+help: remove the name
+
+error[P0245]: `b` is linear, and the pattern would drop it
+   --> app/main.prvb:145:19
+    |
+145 |     let Pair { a, .. } = p;
+    |                   ^^ left unbound here
+    |
+    = a value of a `!Discard` type must be used exactly once, and a part a pattern taken by value does not bind is dropped
+help: bind it and use it, or match by `&` to leave it in place
+
+error[P0245]: the `Ticket` is linear, and the pattern would drop it
+   --> app/main.prvb:155:16
+    |
+155 |     match t { (_, n) => n }
+    |                ^ left unbound here
+    |
+    = a value of a `!Discard` type must be used exactly once, and a part a pattern taken by value does not bind is dropped
+help: bind it and use it, or match by `&` to leave it in place
+

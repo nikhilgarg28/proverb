@@ -95,3 +95,62 @@ fn strings(s: &str) -> u32 {
 fn tuples(p: (bool, bool)) -> u32 {
     match p { (true, _) => 0, (_, true) => 1 }
 }
+
+fn refutable_let(m: Option<u32>) -> u32 {
+    let Some(x) = m;
+    x
+}
+
+fn let_else(m: Option<u32>) -> u32 {
+    let Some(x) = m else { () };
+    let (a, b) = (x, x) else { return 0; };
+    a + b
+}
+
+fn if_let_always(p: (u32, u32)) -> u32 {
+    if let (a, b) = p { a } else { 0 }
+}
+
+fn guard_changes(m: u32) -> u32 {
+    let mut n = m;
+    match n {
+        0 => 0,
+        _ if bump(&mut n) => 1,
+        _ => n,
+    }
+}
+
+fn bump(n: &mut u32) -> bool { n = 1u32; true }
+
+fn named(m: Option<u32>, n: u32) -> u32 {
+    let k = match m {
+        h: Some(x) => x,
+        g: _ => 0,
+    };
+    let j = match n {
+        r: 0..=9 => 1,
+        o: 10 | 11 => 2,
+        _ => 3,
+    };
+    if h: k > j { k } else { j }
+}
+
+#[derive(!Discard)]
+struct Ticket { id: u32 }
+
+#[derive(!Discard)]
+struct Pair { a: u32, b: Ticket }
+
+fn dropped(p: Pair) -> u32 {
+    let Pair { a, .. } = p;
+    a
+}
+
+fn kept(p: &Pair) -> u32 {
+    let Pair { a, .. } = p;
+    a
+}
+
+fn dropped_tuple(t: (Ticket, u32)) -> u32 {
+    match t { (_, n) => n }
+}
