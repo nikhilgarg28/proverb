@@ -7,7 +7,7 @@
   "rfc": "0003",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::ops::{Assurance};\n\nfn double<A: Assurance>(x: u32) -> (r: u32)\n    needs(&A::Token, @(A::exempt() || x + x < pow2(32)))\n    gives(@(r === x + x))\n{\n    x.add<A>(x)\n}\n\n// Abort is in scope, and it does not choose the assurance: the call writes it.\nfn twice(x: u32) -> u32 needs(&Abort) {\n    double(x)\n}\n",
+    "app/main.prvb": "use std::ops::{Assurance};\n\nfn double<A: Assurance>(x: u32) -> (r: u32)\n    needs(&A::Token, bound: A::Bound<{x + x < pow2(32)}>)\n    gives(@(r === x + x))\n{\n    x.add<A>(x)\n}\n\n// Abort is in scope, and it does not choose the assurance: the call writes it.\nfn twice(x: u32) -> u32 needs(&Abort) {\n    double(x)\n}\n",
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
   },
   "error": {

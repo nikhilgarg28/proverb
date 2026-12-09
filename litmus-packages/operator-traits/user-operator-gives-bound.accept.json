@@ -1,0 +1,13 @@
+{
+  "question": "Does a returning `add<Asserted>` give back its bound, so the caller knows the sum fit?",
+  "spec": [
+    "ops.trait.gives",
+    "ops.assurance"
+  ],
+  "rfc": "0037",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::ops::{Add, Assurance, Proved, Asserted};\nuse std::logical::pow2;\n\n#[derive(Copy)]\nstruct Meters { v: u32 }\n\nimpl Add for Meters {\n    type Output = Meters;\n    logic fn add_ok(a: ModelOf<Meters>, b: ModelOf<Meters>) -> Prop { a.v + b.v < pow2(32) }\n    logic fn add_value(a: ModelOf<Meters>, b: ModelOf<Meters>) -> ModelOf<Meters> { Meters { v: a.v + b.v } }\n    fn add<A: Assurance = Proved>(self, rhs: Meters) -> (r: Meters)\n        needs(&A::Token, bound: A::Bound<{Self::add_ok(self, rhs)}>)\n        gives(@(Self::add_ok(self, rhs)), @(r === self + rhs))\n    {\n        let ok = unfold!(Self::add_ok(self, rhs));\n        let value = unfold!(Self::add_value(self, rhs));\n        Meters { v: self.v.add<A>(rhs.v) # {bound: A::weaken(bound, _)} }\n    }\n}\n\nfn total(a: Meters, b: Meters) -> (r: Meters)\n    needs(&Abort)\n    gives(@(Meters::add_ok(a, b)), @(r === a + b))\n{\n    a.add<Asserted>(b)\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  }
+}

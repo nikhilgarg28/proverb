@@ -1,12 +1,13 @@
 {
-  "question": "Does `add<Asserted>` on a struct test the bound, needing only `&Abort`?",
+  "question": "Does `add<Asserted>` on a struct test the bound, owing only `&Abort`?",
   "spec": [
-    "ops.trait.forms"
+    "ops.trait.forms",
+    "ops.assurance"
   ],
   "rfc": "0037",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::ops::Add;\nuse std::logical::pow2;\n\n#[derive(Copy)]\nstruct Meters { v: u32 }\n\nimpl Add for Meters {\n    type Out = Meters;\n    logic fn add_ok(a: ModelOf<Meters>, b: ModelOf<Meters>) -> Prop { a.v + b.v < pow2(32) }\n    logic fn add_value(a: ModelOf<Meters>, b: ModelOf<Meters>) -> ModelOf<Meters> { Meters { v: a.v + b.v } }\n    fn add<A: Assurance = Proved>(self, rhs: Meters) -> (r: Meters)\n        needs(&A::Token, bound: @(A::exempt() || Self::add_ok(self, rhs)))\n        gives(@(r === Self::add_value(self, rhs)))\n    {\n        rewrite Self::add_ok(self, rhs) => self.v + rhs.v < pow2(32) using unfold!(Self::add_ok(self, rhs));\n        rewrite Self::add_value(self, rhs) => Meters { v: self.v + rhs.v } using unfold!(Self::add_value(self, rhs));\n        Meters { v: self.v.add<A>(rhs.v) }\n    }\n}\n\nfn total(a: Meters, b: Meters) -> Meters needs(&Abort) {\n    prove!(Asserted::exempt()) by Asserted::exempted();\n    a.add<Asserted>(b)\n}\n",
+    "app/main.prvb": "use std::ops::{Add, Assurance, Proved, Asserted};\nuse std::logical::pow2;\n\n#[derive(Copy)]\nstruct Meters { v: u32 }\n\nimpl Add for Meters {\n    type Output = Meters;\n    logic fn add_ok(a: ModelOf<Meters>, b: ModelOf<Meters>) -> Prop { a.v + b.v < pow2(32) }\n    logic fn add_value(a: ModelOf<Meters>, b: ModelOf<Meters>) -> ModelOf<Meters> { Meters { v: a.v + b.v } }\n    fn add<A: Assurance = Proved>(self, rhs: Meters) -> (r: Meters)\n        needs(&A::Token, bound: A::Bound<{Self::add_ok(self, rhs)}>)\n        gives(@(Self::add_ok(self, rhs)), @(r === self + rhs))\n    {\n        let ok = unfold!(Self::add_ok(self, rhs));\n        let value = unfold!(Self::add_value(self, rhs));\n        Meters { v: self.v.add<A>(rhs.v) # {bound: A::weaken(bound, _)} }\n    }\n}\n\nfn total(a: Meters, b: Meters) -> Meters needs(&Abort) {\n    a.add<Asserted>(b)\n}\n",
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
   }
 }

@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** RFC 0037; std's `ops` and `cmp` modules; operators on non-primitive types in type checking and elaboration
-- **Rules:** `ops.trait`, `ops.trait.shape`, `ops.trait.forms`, `ops.trait.prim`, `ops.trait.compound`, `ops.index.trait`, `ops.trait.given`, `ops.trait.compare`
+- **Rules:** `ops.trait`, `ops.trait.shape`, `ops.trait.logic`, `ops.trait.forms`, `ops.trait.prim`, `ops.trait.gives`, `ops.trait.assign`, `ops.index.trait`, `ops.trait.compare`, `ops.assurance` (revised)
 
 ## Scope
 
@@ -15,18 +15,19 @@ operator to a trait member of `std` that follows the same pattern.
 
 ## Decision
 
-| # | Question | Options | Recommended |
+| # | Question | Options | Decided |
 |---|---|---|---|
-| O1 | Which traits take an assurance | (a) every operator trait, including `&`, `\|`, `^`, `>>`, `!`, whose integer implementations owe `true`; comparisons take none; (b) only those whose integer operation can fail | (a): one rule for every operator, and a user type's `&` may well have a bound |
-| O2 | What a trait says of the result | (a) a logic member giving the exact result, `add_value(a, b)`, and `gives(@(r === add_value(a, b)))`, `Index` included (`index_value`); (b) a relation, `add_rel(a, b, r)`; (c) nothing | (a): generic code can then prove things about sums, and `linear` sees an equation |
-| O3 | How an explicit proof is given | (a) a provided member per trait, `a.add_by(b, h)`, `v.index_by(i, h)`, with `h` a proof of the bound alone; (b) only the call with named entries, `a.add(b) # {bound: Proved::given(Meters::add_ok(a, b), h)}` | (a): the entry is a disjunction with `Proved::exempt()`, so (b) makes every writer wrap the proof |
-| O4 | Operand types | (a) `Add<Rhs = Self>` with an associated `Out`, as Rust; (b) `Self` only, `Out = Self` | (a): needed for `Instant - Instant = Duration` and for shifts by `u32` |
-| O5 | Compound assignment | (a) `x op= e` is `x = x op e`, no trait of its own, so `x` is a local or a place of a `Copy` type; (b) `AddAssign` and the rest, which also serve a non-`Copy` value behind `&mut` | (a): fewer traits now; an in-place trait can come later for large values |
-| O6 | The associated type's name | (a) `Out`, as `ops.index` already writes; (b) `Output`, as Rust | (a): one spelling in std |
-| O7 | `Index`'s permission | (a) an associated `type Needs: ?Discard + Fungible` (`gen.trait.perm`); (b) `ops.index`'s parameter `P`, which occurs only in `needs` and is therefore explicit (`fn.contract.determined`), so `v[i]` would always use `P = ()`; (c) none | (a) |
-| O8 | Comparison members | (a) `ne`, `lt`, `le`, `gt`, `ge` are provided members of `PartialEq` and `PartialOrd`, not overridden, which operators call; (b) overridable, which needs a model order for `PartialOrd` to state their contracts, and `gen.std` has none; (c) operators call `eq` and `partial_cmp` directly | (a) now; (b) once `gen.std` names `PartialOrd`'s order |
-| O9 | Implementation logic bodies are opaque outside the implementation (RFC 0008), so a caller cannot see that `u32::add_ok(a, b)` is `a + b < pow2(32)` | (a) each implementation exports an equation lemma, and `std` does so for the integers (`add_ok_eq`); callers rewrite with it; (b) a new rule that an operator trait's logic members are transparent where the implementation is visible | (a): no new rule, and it is what RFC 0008 already asks of any opaque definition |
-| O10 | Whether `add` gives its bound | (a) no: `gives` states the result only, as `ops.assurance` does for the integer methods; (b) yes, `gives(@(add_ok && r === ..))`, which needs `ops.assurance`'s methods (accepted text) to give their bound too | (a) now; (b) is a small change to RFC 0003's methods if generic code wants it |
+| O1 | Which traits take an assurance | (a) every operator trait, including `&`, `\|`, `^`, `>>`, `!`, whose integer implementations owe `true`; comparisons take none; (b) only those whose integer operation can fail | (a) |
+| O2 | What a trait says of the result | (a) a logic member giving the exact result, and logic `a + b` on the runtime type means it (`ops.trait.logic`); (b) separate logic traits on the model type (`LogicAdd`), like `PartialEquiv`; (c) a relation; (d) nothing | (a): the owner asked for the trait to agree with itself without a second trait |
+| O3 | How an explicit proof is given | (a) RFC 0003's `Assurance` gets `type Bound<p: Prop>` (`@p` at `Proved`, `@true` at `Asserted`), so `a.add(b) # {bound: h}`; (b) a `_by` member per trait over the old disjunction | (a), amending RFC 0003 |
+| O4 | Operand types | (a) `Add<Rhs = Self>` with an associated output type, as Rust; (b) `Self` only | (a) |
+| O5 | Compound assignment | (a) ten `OpAssign` traits, as Rust, taking `&mut self`; (b) `x = x op e`, no trait | (a): it is compatible, and serves a non-`Copy` value behind `&mut` |
+| O6 | The associated type's name | (a) `Output`, as Rust; (b) `Out` | (a) |
+| O7 | `Index`'s permission | (a) an associated `type Needs: ?Discard + Fungible` (`gen.trait.perm`); (b) `ops.index`'s parameter `P`, which is undetermined; (c) none | (a). `Needs` is for permissions, found by type; bounds use `Bound<p>` |
+| O8 | Comparison members | (a) programs write `eq` and `partial_cmp`; `ne`, `lt`, `le`, `gt`, `ge` are provided and not overridden; (b) overridable, which needs a model order in `gen.std` | (a) now |
+| O9 | Implementation logic bodies are opaque outside the implementation (RFC 0008) | (a) each implementation exports equation lemmas, `std` does so for the integers (`add_ok_eq`, `add_value_eq`), and `unfold!` is used inside the implementation; (b) a new transparency rule | (a) |
+| O10 | Whether a member gives its bound | (a) yes, at every assurance, and RFC 0003's integer methods too (`ops.trait.gives`); (b) the result only | (a): functions give the facts their body establishes |
+| O11 | The name of the `_value` members | (a) `model_add`, `model_sub`, ..., `model_index`; (b) `logic_add`, ...; (c) nouns (`sum`, `difference`, ...); (d) `add_value` as drafted | Open; recommended (a) |
 
 ## Log
 
@@ -64,3 +65,16 @@ findings. All are fixed in RFC 0037:
 
 RFC 0036's `v.index(i) # (h)` should read `v.index_by(i, h)`; its author
 was told. The fixes have not had a second review.
+
+### 2026-12-09, owner's answers
+
+The owner took O1, O4, O7 and O8, and chose `Output` (O6), the `OpAssign`
+traits (O5), and that members give their bound (O10), as a principle
+that functions give more proof information. For O3 the owner asked for
+the explicit proof without a new member name, and took the `Bound<p>`
+amendment of RFC 0003. For O2 the owner asked for logic `+` to mean the
+trait's own member rather than a separate logic trait. Both RFC 0003
+amendments are in chapter 38's revision table, and RFC 0003's five
+assurance examples are rewritten to `Bound`. The owner asked for a better
+name than `add_value` (O11). The revision has not had a second review.
+

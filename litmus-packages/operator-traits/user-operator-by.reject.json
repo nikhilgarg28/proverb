@@ -1,19 +1,20 @@
 {
-  "question": "Is `by` after an operator on a struct rejected, with help naming the `_by` member?",
+  "question": "Is `by` after an operator on a struct rejected, with help showing the named-entry form?",
   "spec": [
-    "ops.trait.forms"
+    "ops.trait.forms",
+    "ops.by.ops"
   ],
   "rfc": "0037",
   "entry": "app",
-  "files": {
-    "app/main.prvb": "use std::ops::Add;\nuse std::logical::pow2;\n\n#[derive(Copy)]\nstruct Meters { v: u32 }\n\nimpl Add for Meters {\n    type Out = Meters;\n    logic fn add_ok(a: ModelOf<Meters>, b: ModelOf<Meters>) -> Prop { a.v + b.v < pow2(32) }\n    logic fn add_value(a: ModelOf<Meters>, b: ModelOf<Meters>) -> ModelOf<Meters> { Meters { v: a.v + b.v } }\n    fn add<A: Assurance = Proved>(self, rhs: Meters) -> (r: Meters)\n        needs(&A::Token, bound: @(A::exempt() || Self::add_ok(self, rhs)))\n        gives(@(r === Self::add_value(self, rhs)))\n    {\n        rewrite Self::add_ok(self, rhs) => self.v + rhs.v < pow2(32) using unfold!(Self::add_ok(self, rhs));\n        rewrite Self::add_value(self, rhs) => Meters { v: self.v + rhs.v } using unfold!(Self::add_value(self, rhs));\n        Meters { v: self.v.add<A>(rhs.v) }\n    }\n}\n\nfn total(a: Meters, b: Meters, h: @(Meters::add_ok(a, b))) -> Meters {\n    a + b by h\n}\n",
-    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
-  },
   "error": {
     "path": "app/main.prvb",
-    "contains": "add_by"
+    "contains": "# {bound: h}"
   },
   "unparsed": {
     "app/main.prvb": "`by` after an operation awaits the parser (RFC 0036)"
+  },
+  "files": {
+    "app/main.prvb": "use std::ops::{Add, Assurance, Proved};\nuse std::logical::pow2;\n\n#[derive(Copy)]\nstruct Meters { v: u32 }\n\nimpl Add for Meters {\n    type Output = Meters;\n    logic fn add_ok(a: ModelOf<Meters>, b: ModelOf<Meters>) -> Prop { a.v + b.v < pow2(32) }\n    logic fn add_value(a: ModelOf<Meters>, b: ModelOf<Meters>) -> ModelOf<Meters> { Meters { v: a.v + b.v } }\n    fn add<A: Assurance = Proved>(self, rhs: Meters) -> (r: Meters)\n        needs(&A::Token, bound: A::Bound<{Self::add_ok(self, rhs)}>)\n        gives(@(Self::add_ok(self, rhs)), @(r === self + rhs))\n    {\n        let ok = unfold!(Self::add_ok(self, rhs));\n        let value = unfold!(Self::add_value(self, rhs));\n        Meters { v: self.v.add<A>(rhs.v) # {bound: A::weaken(bound, _)} }\n    }\n}\n\nfn total(a: Meters, b: Meters, h: @(Meters::add_ok(a, b))) -> Meters {\n    a + b by h\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
   }
 }

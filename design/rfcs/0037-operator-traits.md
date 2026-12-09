@@ -7,18 +7,26 @@
 ## Summary
 
 An operator on a type that is not a built-in integer calls a member of a
-trait of `std`: `a + b` calls `Add::add`, `v[i]` calls `Index::index`,
-`a < b` calls `PartialOrd::lt`. Each trait with an obligation follows the
-pattern RFC 0003 set for the integer methods. It states when the
-operation is defined (`add_ok`) and what it gives (`add_value`) as logic
-members. Its runtime member takes an assurance whose default is `Proved`,
-and a provided member takes the proof explicitly:
+trait of `std`: `a + b` calls `Add::add`, `x += e` calls
+`AddAssign::add_assign`, `v[i]` calls `Index::index`, `a < b` calls
+`PartialOrd::lt`. Each trait with an obligation follows the pattern RFC
+0003 set for the integer methods. It states when the operation is
+defined (`add_ok`) and what it gives (`add_value`) as logic members, and
+in logic code `a + b` on such a type means `add_value`. Its runtime
+member takes an assurance whose default is `Proved`, and gives back the
+bound and the result:
 
 | Written | The bound is met |
 |---|---|
 | `a + b` | From the facts in scope, as a hole |
 | `a.add<Asserted>(b)` | By a test that aborts; needs `&Abort` |
-| `a.add_by(b, h)` | By `h`; nothing is searched |
+| `a.add(b) # {bound: h}` | By `h`; nothing is searched |
+
+To make the third form need no new member name, this RFC amends RFC
+0003's `Assurance`: the bound entry is `A::Bound<p>`, an associated proof
+type that is `@p` at `Proved` and `@true` at `Asserted`, in place of the
+disjunction `A::exempt() || p`. It also amends RFC 0003's integer
+methods to give back their bound.
 
 `std` implements the traits for every integer type, with bodies that end
 at the core's primitives, so code generic over `T: Add` compiles at
@@ -26,14 +34,16 @@ at the core's primitives, so code generic over `T: Add` compiles at
 primitive itself, and takes `by` (RFC 0036).
 
 This RFC adds chapter 38 (`ops.trait`, `ops.trait.shape`,
-`ops.trait.forms`, `ops.trait.prim`, `ops.trait.compound`,
-`ops.index.trait`, `ops.trait.given`, `ops.trait.compare`). On
-acceptance `ops.index.trait` replaces `ops.index`, whose member `at`
-becomes `index` with an assurance, and RFC 0036's `ops.by.ops` is
-amended so that the explicit form it names is the `_by` member
-(`v.index_by(i, h)`), not `v.index(i) # (h)`. It depends on RFC 0003 (accepted, PR
-#114), RFC 0036 (accepted, PR #142) and RFC 0018 (language items). Accepting it
-authorizes the chapter and its 16 package examples. Nothing has run.
+`ops.trait.logic`, `ops.trait.forms`, `ops.trait.prim`,
+`ops.trait.gives`, `ops.trait.assign`, `ops.index.trait`,
+`ops.trait.compare`). On acceptance `ops.index.trait` replaces
+`ops.index`, RFC 0003's `ops.assurance` is revised (`Bound<p>`, `weaken`,
+the new `fail`, methods give their bound), and RFC 0036's `ops.by.ops`
+names `v.index(i) # {bound: h}` as the explicit form. It depends on RFC
+0003 (accepted, PR #114), RFC 0036 (accepted, PR #142) and RFC 0018
+(language items). Accepting it authorizes the chapter, its 18 package
+examples, and the rewrite of RFC 0003's five examples that use an assurance to
+`Bound`. Nothing has run.
 
 ## Motivation
 
@@ -47,9 +57,9 @@ every such operator has the same three forms as the integers: a natural
 form that proves, an asserted form, and an explicit proof.
 
 ```
-fn sum<T: Add<Out = T>>(a: T, b: T) -> (r: T)
+fn sum<T: Add<Output = T>>(a: T, b: T) -> (r: T)
     needs(@(T::add_ok(a, b)))
-    gives(@(r === T::add_value(a, b)))
+    gives(@(r === a + b))
 {
     a + b
 }
@@ -69,68 +79,94 @@ path (`mod.std.lang`, RFC 0018).
 
 ```
 pub trait Add<Rhs = Self> {
-    type Out;
+    type Output;
     logic fn add_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
-    logic fn add_value(a: ModelOf<Self>, b: ModelOf<Rhs>) -> ModelOf<Out>;
-    fn add<A: Assurance = Proved>(self, rhs: Rhs) -> (r: Out)
-        needs(&A::Token, bound: @(A::exempt() || Self::add_ok(self, rhs)))
-        gives(@(r === Self::add_value(self, rhs)));
-    fn add_by(self, rhs: Rhs, h: @(Self::add_ok(self, rhs))) -> (r: Out)
-        gives(@(r === Self::add_value(self, rhs)))
-    { self.add<Proved>(rhs) # {bound: Proved::given(Self::add_ok(self, rhs), h)} }
+    logic fn add_value(a: ModelOf<Self>, b: ModelOf<Rhs>) -> ModelOf<Output>;
+    fn add<A: Assurance = Proved>(self, rhs: Rhs) -> (r: Output)
+        needs(&A::Token, bound: A::Bound<{Self::add_ok(self, rhs)}>)
+        gives(@(Self::add_ok(self, rhs)), @(r === self + rhs));
 }
 ```
 
-The logic members are over the operands' models, as `ops.index` already
-wrote. `add_by` exists because the entry `bound` is a disjunction with
-`Proved::exempt()`. The lemma `Proved::given` (`ops.trait.given`) turns a
-proof of the bound alone into that disjunction, and `add_by` does it once
-for every caller. `add`'s `gives` states the result only, as
-`ops.assurance` does for the integer methods. That an `Asserted` call
-that returned had a true bound is not given (O10).
+**Logic operators** (`ops.trait.logic`). In logic, `a + b` whose left
+operand has a runtime type `T` with an `Add` implementation means
+`T::add_value(a, b)`, as `a == b` on a type means its own equivalence
+(`logic.eq.equiv`). Integers keep the built-in `Nat` and `Int`
+arithmetic, and `std` proves that their `add_value` agrees with it. So
+`r === self + rhs` is the trait's own consistency, and generic code says
+`gives(@(r === a + b))`. A bare model value (of type `ModelOf<T>`) has
+no runtime type to look the operator up on, so `T::add_value(a, b)` is
+written there. No separate logic trait is needed.
+
+**Assurance with a bound type.** RFC 0003's entry was
+`@(A::exempt() || p)`. A caller with a proof `h` of `p` could not pass it
+directly: it had to build the disjunction. The revised `Assurance` has
+`type Bound<p: Prop>`, `@p` at `Proved` and `@true` at `Asserted`.
+Associated types are normalized once the implementation is known, so at
+`Proved` the entry is exactly `@p`: a hole searches for it, and
+`# {bound: h}` passes it. At `Asserted` it is `@true`, so the call owes
+only `&Abort`, and the `prove!(Asserted::exempt())` line RFC 0003's
+examples needed is gone. Generic code over `A` passes its own bound on,
+through `A::weaken(bound, h)` where the callee's bound follows from its
+own. `fail` takes the bound and a proof that `p` is false: at `Proved`
+the two contradict each other, so it cannot be reached; at `Asserted` it
+aborts. `Bound<p>` is a proof type at every implementation, so it erases.
+
+**Functions give their bound** (`ops.trait.gives`). A member that takes
+an assurance gives back, when it returns, the bound it was called with:
+at `Asserted` the test passed. The same holds for RFC 0003's integer
+methods. This follows the owner's principle that functions give every
+fact their body establishes about their result.
 
 **Integer implementations** (`ops.trait.prim`):
 
 ```
 impl Add for u32 {
-    type Out = u32;
+    type Output = u32;
     logic fn add_ok(a: Nat, b: Nat) -> Prop { a + b < pow2(32) }
     logic fn add_value(a: Nat, b: Nat) -> Nat { a + b }
     fn add<A: Assurance = Proved>(self, rhs: u32) -> (r: u32)
-        needs(&A::Token, bound: @(A::exempt() || Self::add_ok(self, rhs)))
-        gives(@(r === Self::add_value(self, rhs)))
+        needs(&A::Token, bound: A::Bound<{Self::add_ok(self, rhs)}>)
+        gives(@(Self::add_ok(self, rhs)), @(r === self + rhs))
     { .. }                                   // calls `u32::add<A>` (`ops.assurance`)
     pub logic fn add_ok_eq(a: Nat, b: Nat) -> @(Self::add_ok(a, b) === (a + b < pow2(32))) { .. }
+    pub logic fn add_value_eq(a: Nat, b: Nat) -> @(Self::add_value(a, b) === a + b) { .. }
 }
 ```
 
 **Opaque bodies.** An implementation's logic bodies are opaque outside
-it (`logic.unfold.lookup`, RFC 0008). A caller therefore states its
-needs as `Meters::add_ok(a, b)`, or rewrites with an equation the
-implementation exports. `std` exports `<op>_ok_eq` for every integer
-implementation, so that generic code at `T = u32` can be met from
-`a + b < pow2(32)` (O9).
+it (`logic.unfold.lookup`, RFC 0008): `unfold!` opens them only in the
+implementation's own context. A caller therefore states its needs as
+`Meters::add_ok(a, b)`, or rewrites with an equation the implementation
+exports. `std` exports `<op>_ok_eq` and `<op>_value_eq` for every
+integer implementation.
+
+**Compound assignment** (`ops.trait.assign`) has ten `OpAssign` traits,
+as Rust. `x += e` calls `AddAssign::add_assign(&mut x, e)`, which has its
+own bound and gives `final(self) === self + rhs`. `AddAssign` requires
+`Add<Rhs, Output = Self>` so that the `+` in its `gives` has a meaning.
+It works on any place that may be borrowed mutably, including a large
+value behind `&mut`.
 
 **Indexing** (`ops.index.trait`) has the same shape. Its permission
 parameter `P` from `ops.index` becomes an associated `type Needs`, the
-pattern of `gen.trait.perm`. A parameter that occurs only in `needs` is
+pattern of `gen.trait.perm`: a parameter that occurs only in `needs` is
 explicit (`fn.contract.determined`), so `v[i]` could never have chosen
-it. `v[i]` is the place `*v.index<Proved>(i)`. `v.index<Asserted>(i)`
-tests, and `v.index_by(i, h)` takes the proof. `at` is gone. A total
-method such as `get(i) -> Option<&T>` is ordinary code of the type, as in
-Rust: it owes nothing and never aborts. `Index` gains `index_value`, so
-generic code knows what `v[i]` is. `IndexMut` states no frame.
-
-**Compound assignment** (`ops.trait.compound`) is `x = x op e`, with no
-`AddAssign`. It moves out of `x`, so `x` is a local or a place of a
-`Copy` type (O5).
+it. `Needs` is for permissions, found by type. Bounds are propositions
+about the arguments, so they go through `Bound<p>`, the same associated
+type mechanism indexed by a proposition. `v[i]` is the place
+`*v.index<Proved>(i)`. `v.index<Asserted>(i)` tests, and
+`v.index(i) # {bound: h}` takes the proof. `at` is gone. A total method
+such as `get(i) -> Option<&T>` is ordinary code of the type. `IndexMut`
+states no frame.
 
 **Comparison** (`ops.trait.compare`) calls `eq`, `ne`, `lt`, `le`, `gt`
-and `ge`, which owe nothing and borrow both operands. `ne` states its
-result from `eq`'s. `lt` and the rest are provided from `partial_cmp`,
-are not overridden, and state nothing more than `partial_cmp` does.
-`gen.std` gives `PartialOrd` no named order on the model, so there is
-nothing to state yet. That is a gap in `gen.std`, not in this RFC.
+and `ge`, which owe nothing and borrow both operands. Programs implement
+`PartialEq` and `PartialOrd` by writing `eq` and `partial_cmp`, as in
+Rust. `ne` states its result from `eq`'s. `lt` and the rest are provided
+from `partial_cmp` and are not overridden, because `gen.std` gives
+`PartialOrd` no named order on the model to state an override's contract
+against. That is a gap in `gen.std`, not in this RFC.
 
 **Operands are not dereferenced.** `a < b` with `a: &T` compares `&T`s.
 `ops.deref.dot` applies only left of a dot.
@@ -144,34 +180,38 @@ is a logic member, and the natural form proves it. The panic of Rust's
 
 | Rule | Examples |
 |---|---|
-| `ops.trait` | `litmus-packages/operator-traits/user-operator.accept.json`, `litmus-packages/operator-traits/generic-operator.accept.json`, `litmus-packages/operator-traits/integer-operator-is-primitive.accept.json` |
+| `ops.trait` | `litmus-packages/operator-traits/user-operator.accept.json`, `litmus-packages/operator-traits/generic-operator.accept.json`, `litmus-packages/operator-traits/integer-operator-is-primitive.accept.json`, `litmus-packages/operator-traits/compound-assignment.accept.json` |
 | `ops.trait.shape` | `litmus-packages/operator-traits/user-operator.accept.json`, `litmus-packages/operator-traits/generic-operator.accept.json` |
-| `ops.trait.forms` | `litmus-packages/operator-traits/user-operator.accept.json`, `litmus-packages/operator-traits/user-operator-no-fact.reject.json`, `litmus-packages/operator-traits/user-operator-asserted.accept.json`, `litmus-packages/operator-traits/user-operator-asserted-without-abort.reject.json`, `litmus-packages/operator-traits/user-operator-by-member.accept.json`, `litmus-packages/operator-traits/user-operator-by.reject.json` |
+| `ops.trait.logic` | `litmus-packages/operator-traits/user-operator.accept.json`, `litmus-packages/operator-traits/generic-operator.accept.json` |
+| `ops.trait.forms` | `litmus-packages/operator-traits/user-operator.accept.json`, `litmus-packages/operator-traits/user-operator-no-fact.reject.json`, `litmus-packages/operator-traits/user-operator-asserted.accept.json`, `litmus-packages/operator-traits/user-operator-asserted-without-abort.reject.json`, `litmus-packages/operator-traits/user-operator-explicit.accept.json`, `litmus-packages/operator-traits/user-operator-by.reject.json`, `litmus-packages/operator-traits/index-explicit.accept.json` |
 | `ops.trait.prim` | `litmus-packages/operator-traits/generic-operator-at-integer.accept.json`, `litmus-packages/operator-traits/integer-operator-is-primitive.accept.json` |
-| `ops.trait.compound` | `litmus-packages/operator-traits/compound-assignment.accept.json`, `litmus-packages/operator-traits/compound-assignment-no-fact.reject.json` |
-| `ops.index.trait` | `litmus-packages/operator-traits/index-proved.accept.json`, `litmus-packages/operator-traits/index-no-fact.reject.json`, `litmus-packages/operator-traits/index-asserted.accept.json`, `litmus-packages/operator-traits/index-by-member.accept.json` |
-| `ops.trait.given` | `litmus-packages/operator-traits/user-operator-by-member.accept.json`, `litmus-packages/operator-traits/index-by-member.accept.json` |
+| `ops.trait.gives` | `litmus-packages/operator-traits/user-operator-gives-bound.accept.json` |
+| `ops.trait.assign` | `litmus-packages/operator-traits/compound-assignment.accept.json`, `litmus-packages/operator-traits/compound-assignment-no-fact.reject.json`, `litmus-packages/operator-traits/compound-assignment-without-trait.reject.json` |
+| `ops.index.trait` | `litmus-packages/operator-traits/index-proved.accept.json`, `litmus-packages/operator-traits/index-no-fact.reject.json`, `litmus-packages/operator-traits/index-asserted.accept.json`, `litmus-packages/operator-traits/index-explicit.accept.json` |
 | `ops.trait.compare` | `litmus-packages/operator-traits/comparison.accept.json` |
+| `ops.assurance` | `litmus-packages/ops-assurance/asserted-method.accept.json`, `litmus-packages/ops-assurance/asserted-without-abort.reject.json`, `litmus-packages/ops-assurance/assurance-not-written.reject.json`, `litmus-packages/ops-assurance/generic-over-assurance.accept.json` |
 
-`ops.trait.prim`, `ops.trait.given` and `ops.trait.compare` have no
-rejected example: each states what `std` declares or calls, and a program
-cannot replace `std`. `ops.trait` and `ops.trait.shape` say which member
-an operator calls and what that member states; a program is rejected
-through them only by the member's bound, which `ops.trait.forms`'
-rejected examples show.
+`ops.trait.prim`, `ops.trait.gives` and `ops.trait.compare` have no
+rejected example: each states what `std` declares or gives, and a
+program cannot replace `std`. `ops.trait`, `ops.trait.shape` and
+`ops.trait.logic` say which member an operator calls and what it means;
+a program is rejected through them only by the member's bound, which
+`ops.trait.forms`' rejected examples show. The four `ops.assurance`
+examples are RFC 0003's, rewritten to `Bound`, and so is RFC 0003's
+`litmus-packages/fn-determined/default-taken.accept.json`.
 
 ## Interactions
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | Thirteen operator traits in `std::ops`, each a language item; `Index` gains `index_value` and an associated `Needs` in place of its parameter `P`; `PartialEq` gains `ne` and `PartialOrd` gains `lt`, `le`, `gt`, `ge` as provided members. Type checking types an operator on a non-integer operand as a call of the member, choosing the implementation by the left operand's type and `Rhs` |
-| Contracts, logic and proofs | Each trait has two logic members, opaque outside their implementation (RFC 0008). An operator's bound is a hole like any call's `needs` entry. `Proved::given` and the integer `_ok_eq` lemmas are proved, not trusted |
-| Ownership and permissions | Operands are taken by value, except that comparison borrows both and indexing borrows `v`, as in Rust. `Index::Needs` is found by type, as any permission. Compound assignment moves out of its place |
-| Erasure and runtime behavior | A trait call is an ordinary call: specialized or through a dictionary (`gen.compile`). At `Proved` the integer implementations compile to the primitive with no test |
+| Types and interfaces | Twenty-three operator traits in `std::ops` (thirteen operators and ten `OpAssign`), each a language item; `Index` gains `index_value` and an associated `Needs` in place of its parameter `P`; `PartialEq` gains `ne` and `PartialOrd` gains `lt`, `le`, `gt`, `ge` as provided members. `Assurance` gains `Bound<p>` and `weaken`, loses `exempt`, and `fail` takes the bound and its negation. Type checking types an operator on a non-integer operand, in runtime code, as a call of the member, and in logic code as its `_value` member |
+| Contracts, logic and proofs | Each trait has two logic members, opaque outside their implementation (RFC 0008). An operator's bound is a hole like any call's `needs` entry, at the normalized type `A::Bound<p>`. The integer `_ok_eq` and `_value_eq` lemmas and each `weaken` are proved, not trusted |
+| Ownership and permissions | Operands are taken by value, except that comparison borrows both, indexing borrows `v` and compound assignment borrows `x` mutably, as in Rust. `Index::Needs` is found by type, as any permission |
+| Erasure and runtime behavior | A trait call is an ordinary call: specialized or through a dictionary (`gen.compile`). `Bound<p>` is a proof type and erases. At `Proved` the integer implementations compile to the primitive with no test |
 | Modules, compilation and caching | None beyond RFC 0018's table |
 | C interoperability | None |
-| Diagnostics | A missing bound names the `_ok` member and suggests the three forms. `by` after an operator on a non-primitive type is RFC 0036's P0323, whose help names the `_by` member |
-| Trust model and Lean model | No new trust. The Lean model needs nothing new: these are trait members with contracts |
+| Diagnostics | A missing bound names the `_ok` member and suggests the three forms. `by` after an operator on a non-primitive type is RFC 0036's P0323, whose help shows `# {bound: h}`. `x += e` on a type without `AddAssign` names the trait |
+| Trust model and Lean model | No new trust. The Lean model needs nothing new: these are trait members with contracts, and `Bound<p>` is an associated type with a logical parameter (`gen.assoc`) |
 
 ## Alternatives
 
@@ -181,10 +221,18 @@ rejected examples show.
   precondition either can never fail, which is false for every bounded
   type, or fails silently.
 - **`by` on every operator** (RFC 0036's B2 (b)). The owner narrowed
-  `by` to the core's primitives; the `_by` member is the explicit slot
-  here.
-- **The decisions O1 to O10** of the issue list the other options for
-  each choice.
+  `by` to the core's primitives.
+- **Keep RFC 0003's `exempt() || p`, with a `_by` member per trait**
+  taking the bound alone (this RFC's first draft). It doubles every
+  member and needs a lemma to build the disjunction. `Bound<p>` makes the
+  ordinary member take the proof directly.
+- **Logic arithmetic traits** (`LogicAdd` on the model type, beside
+  `PartialEquiv`). They would need implementations on structural models,
+  which programs cannot write today, and a widening from `Nat` to `Int`
+  for `Sub`. Binding logic `+` to the runtime type's `_value` member
+  needs neither.
+- **Compound assignment as `x = x op e`**, no trait (the first draft).
+  It moves out of `x`, so it fails for a non-`Copy` value behind `&mut`.
 
 ## Prior art
 
@@ -194,13 +242,15 @@ Dafny has no operator overloading. The assurance parameter is RFC 0003's.
 
 ## Unresolved questions
 
-The decisions O1 to O10 are in
-[operator-traits](../../issues/operator-traits.md), each with a
-recommendation. They block this RFC and std's `ops` module. The
-operators' language items are rows of RFC 0018's table, added there.
+The decisions are in [operator-traits](../../issues/operator-traits.md).
+The owner decided them on 2026-12-09 except the name of the `_value`
+members, which is open. The operators' language items are rows of RFC
+0018's table, added there.
 
-Implementation, after acceptance: std declares the traits and the integer
-implementations (std thread); type checking types operators on
-non-integer operands as member calls (types); elaboration needs nothing
-new beyond calls with contracts. Verification: the package examples
-become compiler tests as the stages reach them.
+Implementation, after acceptance: std declares the traits, `Assurance`,
+`Proved`, `Asserted` and the integer implementations (std thread); type
+checking types operators on non-integer operands as member calls, and
+logic operators on such operands as `_value` calls (types); elaboration
+fills the `bound` entry at its normalized type (elaboration).
+Verification: the package examples become compiler tests as the stages
+reach them.

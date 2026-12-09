@@ -6,7 +6,7 @@
   "rfc": "0003",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::ops::{Assurance, Asserted, Proved};\n\nfn double<A: Assurance = Proved>(x: u32) -> (r: u32)\n    needs(&A::Token, @(A::exempt() || x + x < pow2(32)))\n    gives(@(r === x + x))\n{\n    x.add<A>(x)\n}\n\nfn twice(x: u32) -> u32\n    needs(@(x + x < pow2(32)))\n{\n    double(x)                          // A is Proved, by the default\n}\n\nfn twice_tested(x: u32) -> u32 needs(&Abort) {\n    prove!(Asserted::exempt()) by Asserted::exempted();\n    double<Asserted>(x)                // written, so the default is not used\n}\n",
+    "app/main.prvb": "use std::ops::{Assurance, Asserted, Proved};\n\nfn double<A: Assurance = Proved>(x: u32) -> (r: u32)\n    needs(&A::Token, bound: A::Bound<{x + x < pow2(32)}>)\n    gives(@(r === x + x))\n{\n    x.add<A>(x)\n}\n\nfn twice(x: u32) -> u32\n    needs(@(x + x < pow2(32)))\n{\n    double(x)                          // A is Proved, by the default\n}\n\nfn twice_tested(x: u32) -> u32 needs(&Abort) {\n    double<Asserted>(x)                // written, so the default is not used\n}\n",
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
   }
 }
