@@ -8,8 +8,8 @@ trees: 221
 4: `==` on a type that is not primitive
 4: a call this stage did not resolve to a function
 4: this expression (RefExpr)
-4: this statement
 3: `<` on a type that is not primitive
+3: this expression (UsingExpr)
 2: a call whose implementations this stage did not find
 2: an accessor
 1: a `match` with nothing to match
@@ -22,3 +22,4 @@ trees: 221
 1: this expression (Hole)
 1: this expression (ProveExpr)
 1: this name as a value
+1: this statement
