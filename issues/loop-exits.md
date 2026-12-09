@@ -22,7 +22,7 @@ with every proof explicitly capturable.
 | L3 | How does a `break` pass proofs? | (a) `break # (p)` / `break e # (p)`, as `return e # (p)`; holes otherwise; (b) holes only | (a) |
 | L4 | Which loops take `gives`? | (a) `while`, `while let`, `for` and `loop`; (b) `while` only | (a) |
 | L5 | May a loop's `gives` hold permissions? | (a) proofs only; (b) what a function's `gives` holds: proofs and permissions, each exit passing them found by exact type or explicitly | (b) |
-| L6 | How is an explicit proof given at the condition-false exit? | (a) by writing the loop as `loop { if h: !c { break # (p); } .. }`, no new syntax; (b) a `while c gives(..) { .. } else # (p)` clause | (a) |
+| L6 | How is an explicit proof given at the condition-false exit? | (a) by writing the loop as `loop { if h: !c { break # (p); } .. }`, no new syntax; (b) `while c gives(..) { .. } else # (p)` (also `for`): a proof slot only, no code, checked where the condition is false | (b) |
 | L7 | How are a loop's entries bound? | (a) as a call's: `let r # (e) = loop gives(..) { .. };`, `let _ # (e) = while ..;`, unbound entries unnamed facts; the block's names label entries for `break # {h: p}`; (b) the block's names bind after the loop directly | (a) |
 | L8 | How does a `for` loop state a fact about its position (the processed prefix), which most loop postconditions need? | (a) `for x in &mut it` advances a named iterator in place; kept bindings and `gives` mention its model (`r.start`, `it.pos`); `a..b` is a std `Range<T>` with `next` contracts, `&mut I: Iterator`, `ops.for.lend` only when `&mut p` is not an `Iterator`; (b) no change: such loops are written as `while` over a counter | (a) |
 
@@ -63,3 +63,11 @@ stated without the loop variable. Eight worked loops (RFC 0040, "Worked
 loops") show they cannot in general: universal facts over the processed
 prefix need a position; only facts about unwritten state, existential
 facts and facts passed out by `return`/`break` work. New L8.
+
+### 2026-12-09, explicit proof at the false exit
+
+The owner asked for a direct way to supply the condition-false exit's
+proof when search fails. L6 now recommends (b), `else # (p)` after the
+body, a slot like `break # (p)`; the rewrite into `loop` is no longer
+the answer. L8 gets a detailed design in the RFC ("A named iterator in
+place").
