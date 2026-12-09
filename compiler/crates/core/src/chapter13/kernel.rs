@@ -16,7 +16,7 @@ use super::{
     Bound, Callee, Const, EnumDecl, Integer, Len, LogicalTy, Mode, NeedsParam, PermRecord, Program,
     Shape, StructDecl, Tm, Ty, TyParam,
 };
-use crate::proof_kernel::{CheckedLogicEnv, Inductive, Term};
+use crate::proof_kernel::{CheckedLogicEnv, Definition, Inductive, Term};
 use crate::runtime_model;
 use crate::syntax::ModelOrigin;
 use std::cell::RefCell;
@@ -1232,6 +1232,22 @@ impl<'p> Kernel<'p> {
             env: RefCell::new(admit(program)),
             scope: vec![],
         }
+    }
+
+    /// Admit one more definition after the program's own: elaboration
+    /// admits a logic fn's definition once its proofs are found, for the
+    /// search of those after it. The checker's admission of the program
+    /// stays independent of this one.
+    pub fn admit_definition(&self, d: Definition) -> Result<(), String> {
+        let mut env = self.env.borrow_mut();
+        let taken = std::mem::replace(&mut *env, Err(String::new()));
+        *env = match taken {
+            Ok(e) => e
+                .with_definition(d.clone())
+                .map_err(|e| format!("`{}` is not admitted: {e}", d.name)),
+            Err(e) => Err(e),
+        };
+        env.as_ref().map(|_| ()).map_err(|e| e.clone())
     }
 
     /// Why the program's logical declarations are not admitted, and the
