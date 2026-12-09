@@ -69,7 +69,9 @@ pub fn lead(t: &super::TraitDecl) -> Vec<TyParam> {
                 .map(|p| Ty::Param { name: p.clone() })
                 .collect(),
         }],
-        maybe_linear: false,
+        // Any type may implement a trait, linear ones included: a default
+        // body never drops a `Self` value.
+        maybe_linear: true,
         copy: false,
     })
     .chain(t.params.iter().map(|p| TyParam {
