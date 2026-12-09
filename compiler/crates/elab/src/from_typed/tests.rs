@@ -2851,3 +2851,226 @@ fn abort_borrows_the_root_held() {
     let decls = [stop_fn(false)];
     assert!(elaborate_program(&env(&decls), &decls).is_err());
 }
+
+/// `#[derive(Logical)] struct Credits { n: Nat }`, or as `enum Opt<A> {
+/// None, Some(A) }` when `generic`.
+fn logical_adt(generic: bool) -> t::TypedDecl {
+    let mut b = B::default();
+    let (path, kind) = if generic {
+        let a = b.ty(t::Ty::Param("A".into()));
+        let path = b.path("app::Opt");
+        (
+            path,
+            t::DeclKind::Enum(t::EnumDecl {
+                type_params: vec![t::TyParam {
+                    name: "A".into(),
+                    bounds: vec![],
+                    default: None,
+                    maybe_linear: false,
+                    copy: false,
+                }],
+                variants: vec![
+                    ("None".into(), vec![]),
+                    (
+                        "Some".into(),
+                        vec![t::FieldDecl {
+                            name: "0".into(),
+                            ty: a,
+                            public: true,
+                        }],
+                    ),
+                ],
+                logical: true,
+                copy: true,
+                linear: false,
+                drops: false,
+                drop: None,
+            }),
+        )
+    } else {
+        let nat = b.nat();
+        let path = b.path("app::Credits");
+        (
+            path,
+            t::DeclKind::Struct(t::StructDecl {
+                type_params: vec![],
+                indices: vec![],
+                fields: vec![t::FieldDecl {
+                    name: "n".into(),
+                    ty: nat,
+                    public: true,
+                }],
+                tuple: false,
+                logical: true,
+                copy: true,
+                linear: false,
+                drops: false,
+                drop: None,
+            }),
+        )
+    };
+    t::TypedDecl {
+        path,
+        paths: b.paths,
+        file: 0,
+        node: NodeId(0),
+        tys: b.tys,
+        terms: vec![],
+        kind,
+    }
+}
+
+/// A logical struct and enum are inductive types of the kernel
+/// (`core.decl.inductive`): parameters in `Type`, then the fields.
+#[test]
+fn logical_types_are_inductive_types() {
+    use proverb_core::proof_kernel::{Ctor, Inductive, Term};
+    let p = checks(&[logical_adt(false), logical_adt(true)]);
+    let ty = |n: &str| Term::Constant {
+        name: n.into(),
+        levels: vec![],
+    };
+    let pi = |d: Term, b: Term| Term::Pi {
+        domain: Box::new(d),
+        body: Box::new(b),
+    };
+    let s1 = || Term::Sort { level: 1 };
+    let opt_at = |i: u32| Term::App {
+        r#fn: Box::new(ty("app::Opt")),
+        arg: Box::new(Term::Bound { index: i }),
+    };
+    assert_eq!(
+        p.inductives,
+        vec![
+            Inductive {
+                name: "app::Credits".into(),
+                params: 0,
+                r#type: s1(),
+                ctors: vec![Ctor {
+                    name: "app::Credits.mk".into(),
+                    r#type: pi(ty("Nat"), ty("app::Credits")),
+                }],
+            },
+            Inductive {
+                name: "app::Opt".into(),
+                params: 1,
+                r#type: pi(s1(), s1()),
+                ctors: vec![
+                    Ctor {
+                        name: "app::Opt.None".into(),
+                        r#type: pi(s1(), opt_at(0)),
+                    },
+                    Ctor {
+                        name: "app::Opt.Some".into(),
+                        r#type: pi(s1(), pi(Term::Bound { index: 0 }, opt_at(1))),
+                    },
+                ],
+            },
+        ]
+    );
+}
+
+/// `logic fn get(c: Credits) -> Nat { c.n }` and its use in
+/// `fn g(a: u32) -> u32 needs h: @(get(Credits { n: 4 }) === 8) { a }`:
+/// a field is the recursor's projection, a struct expression the
+/// constructor applied to its fields.
+#[test]
+fn a_logical_field_is_its_recursors_projection() {
+    use c::kernel as k;
+    let mut b = B::default();
+    let nat = b.nat();
+    let credits = b.adt("app::Credits");
+    let x = b.local("c", credits);
+    let base = b.lvar(x);
+    let field = b.logic(
+        nat,
+        Role::Term,
+        K::Field {
+            base: Box::new(base),
+            field: "n".into(),
+        },
+    );
+    let body = b.block(nat, vec![], Some(field));
+    let mut get = b.func("app::get", vec![(x, t::Mode::Val)], nat, body);
+    let t::DeclKind::Fn(f) = get.kind else {
+        unreachable!()
+    };
+    get.kind = t::DeclKind::LogicFn(f);
+    // The caller: `get(Credits { n: 4 }) === 8`.
+    let mut b = B::default();
+    let u32 = b.u32();
+    let nat = b.nat();
+    let prop = b.prop();
+    let credits = b.adt("app::Credits");
+    let a = b.local("a", u32);
+    let four = b.nat_lit(4);
+    let made = b.logic(
+        credits,
+        Role::Term,
+        K::Struct {
+            fields: vec![("n".into(), four)],
+            base: None,
+        },
+    );
+    let item = b.path("app::get");
+    let call = b.logic(
+        nat,
+        Role::Term,
+        K::Call {
+            callee: t::Callee {
+                item,
+                types: vec![],
+                logical: vec![],
+                impls: vec![],
+            },
+            args: vec![made],
+            needs: vec![],
+        },
+    );
+    let eight = b.nat_lit(8);
+    let is = b.op(prop, t::LogicOp::StrictEq, vec![call, eight]);
+    let h_ty = b.proof_of(is);
+    let h = b.local("h", h_ty);
+    let tail = b.copy(a);
+    let body = b.block(u32, vec![], Some(tail));
+    let mut g = b.func("app::g", vec![(a, t::Mode::Val)], u32, body);
+    fn_decl(&mut g).needs = vec![t::Need {
+        local: h,
+        mode: t::Mode::Val,
+        ty: h_ty,
+        after: None,
+    }];
+    let p = checks(&[logical_adt(false), get, g]);
+    let d = &p
+        .definitions
+        .iter()
+        .find(|d| d.name == "app::get")
+        .expect("defined");
+    let credits = || k::c("app::Credits", &[]);
+    let value = c::Tm::Lam {
+        domain: Box::new(credits()),
+        body: Box::new(k::apps(
+            k::c("app::Credits.rec", &[1]),
+            [
+                c::Tm::Lam {
+                    domain: Box::new(credits()),
+                    body: Box::new(k::c("Nat", &[])),
+                },
+                c::Tm::Lam {
+                    domain: Box::new(k::c("Nat", &[])),
+                    body: Box::new(c::Tm::Bound { i: 0 }),
+                },
+                c::Tm::Bound { i: 0 },
+            ],
+        )),
+    };
+    assert_eq!(d.value, k::lower_closed(&value).unwrap());
+    let sig = &p.fns.iter().find(|f| f.0 == "app::g").unwrap().1;
+    let made = k::app(k::c("app::Credits.mk", &[]), k::nat(4));
+    let want = k::eq(
+        k::c("Nat", &[]),
+        k::app(k::c("app::get", &[]), made),
+        k::nat(8),
+    );
+    assert_eq!(sig.needs[0].ty, c::LogicalTy::Ty { r#type: want });
+}
