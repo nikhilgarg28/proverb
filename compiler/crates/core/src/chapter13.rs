@@ -888,8 +888,12 @@ pub struct Fixture {
     /// and current value resolves to, by function and id. The verdict is
     /// then the fill's.
     #[serde(default)]
-    pub fills: Option<Vec<(String, Vec<(u32, Tm)>)>>,
+    pub fills: Option<Fills>,
 }
+
+/// What each hole and current value resolves to (`elab.hole`): by
+/// function, each id with its term.
+pub type Fills = Vec<(String, Vec<(u32, Tm)>)>;
 
 /// An `i128` as a decimal string in JSON.
 /// A mathematical integer in the range of the integer types, from
