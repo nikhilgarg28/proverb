@@ -7,33 +7,33 @@ trait std::cmp::PartialEq	uses: it uses `std::cmp::PartialEq::eq`, which is not 
 trait std::cmp::Eq	uses: it uses `std::cmp::PartialEq`, which is not covered
 trait std::cmp::PartialOrd	uses: it uses `std::cmp::PartialEq`, which is not covered
 trait std::cmp::Ord	uses: it uses `std::cmp::Eq`, which is not covered
-trait std::iter::Iterator	uses: it uses `std::iter::Iterator::step`, which is not covered
+trait std::iter::Iterator	uses: it uses `std::iter::Iterator::next`, which is not covered
 trait std::iter::Consume	uses: it uses `std::iter::Iterator`, which is not covered
 trait std::logical::Model	uses: it uses `std::logical::Model::model`, which is not covered
 trait std::ops::Assurance	uses: it uses `std::ops::Assurance::weaken`, which is not covered
-trait std::ops::Add	uses: it uses `std::ops::Add::add_ok`, which is not covered
-trait std::ops::Sub	uses: it uses `std::ops::Sub::sub_ok`, which is not covered
-trait std::ops::Mul	uses: it uses `std::ops::Mul::mul_ok`, which is not covered
-trait std::ops::Div	uses: it uses `std::ops::Div::div_ok`, which is not covered
-trait std::ops::Rem	uses: it uses `std::ops::Rem::rem_ok`, which is not covered
-trait std::ops::BitAnd	uses: it uses `std::ops::BitAnd::bitand_ok`, which is not covered
-trait std::ops::BitOr	uses: it uses `std::ops::BitOr::bitor_ok`, which is not covered
-trait std::ops::BitXor	uses: it uses `std::ops::BitXor::bitxor_ok`, which is not covered
-trait std::ops::Shl	uses: it uses `std::ops::Shl::shl_ok`, which is not covered
-trait std::ops::Shr	uses: it uses `std::ops::Shr::shr_ok`, which is not covered
-trait std::ops::Neg	uses: it uses `std::ops::Neg::neg_ok`, which is not covered
-trait std::ops::Not	uses: it uses `std::ops::Not::not_ok`, which is not covered
-trait std::ops::AddAssign	uses: it uses `std::ops::AddAssign::add_assign_ok`, which is not covered
-trait std::ops::SubAssign	uses: it uses `std::ops::SubAssign::sub_assign_ok`, which is not covered
-trait std::ops::MulAssign	uses: it uses `std::ops::MulAssign::mul_assign_ok`, which is not covered
-trait std::ops::DivAssign	uses: it uses `std::ops::DivAssign::div_assign_ok`, which is not covered
-trait std::ops::RemAssign	uses: it uses `std::ops::RemAssign::rem_assign_ok`, which is not covered
-trait std::ops::BitAndAssign	uses: it uses `std::ops::BitAndAssign::bitand_assign_ok`, which is not covered
-trait std::ops::BitOrAssign	uses: it uses `std::ops::BitOrAssign::bitor_assign_ok`, which is not covered
-trait std::ops::BitXorAssign	uses: it uses `std::ops::BitXorAssign::bitxor_assign_ok`, which is not covered
-trait std::ops::ShlAssign	uses: it uses `std::ops::ShlAssign::shl_assign_ok`, which is not covered
-trait std::ops::ShrAssign	uses: it uses `std::ops::ShrAssign::shr_assign_ok`, which is not covered
-trait std::ops::Index	uses: it uses `std::ops::Index::in_bounds`, which is not covered
+trait std::ops::Add	elaboration: a logical type the kernel does not represent is not supported yet
+trait std::ops::Sub	elaboration: a logical type the kernel does not represent is not supported yet
+trait std::ops::Mul	elaboration: a logical type the kernel does not represent is not supported yet
+trait std::ops::Div	elaboration: a logical type the kernel does not represent is not supported yet
+trait std::ops::Rem	elaboration: a logical type the kernel does not represent is not supported yet
+trait std::ops::BitAnd	elaboration: a logical type the kernel does not represent is not supported yet
+trait std::ops::BitOr	elaboration: a logical type the kernel does not represent is not supported yet
+trait std::ops::BitXor	elaboration: a logical type the kernel does not represent is not supported yet
+trait std::ops::Shl	elaboration: a logical type the kernel does not represent is not supported yet
+trait std::ops::Shr	elaboration: a logical type the kernel does not represent is not supported yet
+trait std::ops::Neg	elaboration: a logical type the kernel does not represent is not supported yet
+trait std::ops::Not	uses: it uses `std::ops::Not::not`, which is not covered
+trait std::ops::AddAssign	elaboration: a logical type the kernel does not represent is not supported yet
+trait std::ops::SubAssign	elaboration: a logical type the kernel does not represent is not supported yet
+trait std::ops::MulAssign	elaboration: a logical type the kernel does not represent is not supported yet
+trait std::ops::DivAssign	elaboration: a logical type the kernel does not represent is not supported yet
+trait std::ops::RemAssign	elaboration: a logical type the kernel does not represent is not supported yet
+trait std::ops::BitAndAssign	elaboration: a logical type the kernel does not represent is not supported yet
+trait std::ops::BitOrAssign	elaboration: a logical type the kernel does not represent is not supported yet
+trait std::ops::BitXorAssign	elaboration: a logical type the kernel does not represent is not supported yet
+trait std::ops::ShlAssign	elaboration: a logical type the kernel does not represent is not supported yet
+trait std::ops::ShrAssign	elaboration: a logical type the kernel does not represent is not supported yet
+trait std::ops::Index	uses: it uses `std::ops::Index::index`, which is not covered
 trait std::ops::IndexMut	uses: it uses `std::ops::Index`, which is not covered
 trait std::perm::Fungible	uses: it uses `std::perm::Fungible::same`, which is not covered
 trait std::perm::Charter	uses: it uses `std::perm::Charter::assoc`, which is not covered
@@ -71,27 +71,27 @@ impl std::prim::impl#1	uses: it uses `std::cmp::PartialEq`, which is not covered
 impl std::prim::impl#2	uses: it uses `std::cmp::Eq`, which is not covered
 impl std::prim::impl#3	uses: it uses `std::cmp::PartialOrd`, which is not covered
 impl std::prim::impl#4	uses: it uses `std::cmp::Ord`, which is not covered
-impl std::prim::impl#5	uses: it uses `std::ops::Add`, which is not covered
-impl std::prim::impl#6	uses: it uses `std::ops::AddAssign`, which is not covered
-impl std::prim::impl#7	uses: it uses `std::ops::Sub`, which is not covered
-impl std::prim::impl#8	uses: it uses `std::ops::SubAssign`, which is not covered
-impl std::prim::impl#9	uses: it uses `std::ops::Mul`, which is not covered
-impl std::prim::impl#10	uses: it uses `std::ops::MulAssign`, which is not covered
-impl std::prim::impl#11	uses: it uses `std::ops::Div`, which is not covered
-impl std::prim::impl#12	uses: it uses `std::ops::DivAssign`, which is not covered
-impl std::prim::impl#13	uses: it uses `std::ops::Rem`, which is not covered
-impl std::prim::impl#14	uses: it uses `std::ops::RemAssign`, which is not covered
-impl std::prim::impl#15	uses: it uses `std::ops::Shl`, which is not covered
-impl std::prim::impl#16	uses: it uses `std::ops::ShlAssign`, which is not covered
-impl std::prim::impl#17	uses: it uses `std::ops::Shr`, which is not covered
-impl std::prim::impl#18	uses: it uses `std::ops::ShrAssign`, which is not covered
-impl std::prim::impl#19	uses: it uses `std::ops::BitAnd`, which is not covered
-impl std::prim::impl#20	uses: it uses `std::ops::BitAndAssign`, which is not covered
-impl std::prim::impl#21	uses: it uses `std::ops::BitOr`, which is not covered
-impl std::prim::impl#22	uses: it uses `std::ops::BitOrAssign`, which is not covered
-impl std::prim::impl#23	uses: it uses `std::ops::BitXor`, which is not covered
-impl std::prim::impl#24	uses: it uses `std::ops::BitXorAssign`, which is not covered
-impl std::prim::impl#25	uses: it uses `std::ops::Neg`, which is not covered
+impl std::prim::impl#5	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#6	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#7	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#8	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#9	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#10	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#11	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#12	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#13	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#14	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#15	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#16	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#17	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#18	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#19	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#20	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#21	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#22	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#23	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#24	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#25	elaboration: a logical member at a run-time type is not supported yet
 impl std::prim::impl#26	uses: it uses `std::ops::Not`, which is not covered
 impl std::prim::impl#27	uses: it uses `std::prim::impl#27::add_ok_eq`, which is not covered
 impl std::prim::impl#28	uses: it uses `std::prim::impl#28::wrapping_add`, which is not covered
@@ -99,27 +99,27 @@ impl std::prim::impl#29	uses: it uses `std::cmp::PartialEq`, which is not covere
 impl std::prim::impl#30	uses: it uses `std::cmp::Eq`, which is not covered
 impl std::prim::impl#31	uses: it uses `std::cmp::PartialOrd`, which is not covered
 impl std::prim::impl#32	uses: it uses `std::cmp::Ord`, which is not covered
-impl std::prim::impl#33	uses: it uses `std::ops::Add`, which is not covered
-impl std::prim::impl#34	uses: it uses `std::ops::AddAssign`, which is not covered
-impl std::prim::impl#35	uses: it uses `std::ops::Sub`, which is not covered
-impl std::prim::impl#36	uses: it uses `std::ops::SubAssign`, which is not covered
-impl std::prim::impl#37	uses: it uses `std::ops::Mul`, which is not covered
-impl std::prim::impl#38	uses: it uses `std::ops::MulAssign`, which is not covered
-impl std::prim::impl#39	uses: it uses `std::ops::Div`, which is not covered
-impl std::prim::impl#40	uses: it uses `std::ops::DivAssign`, which is not covered
-impl std::prim::impl#41	uses: it uses `std::ops::Rem`, which is not covered
-impl std::prim::impl#42	uses: it uses `std::ops::RemAssign`, which is not covered
-impl std::prim::impl#43	uses: it uses `std::ops::Shl`, which is not covered
-impl std::prim::impl#44	uses: it uses `std::ops::ShlAssign`, which is not covered
-impl std::prim::impl#45	uses: it uses `std::ops::Shr`, which is not covered
-impl std::prim::impl#46	uses: it uses `std::ops::ShrAssign`, which is not covered
-impl std::prim::impl#47	uses: it uses `std::ops::BitAnd`, which is not covered
-impl std::prim::impl#48	uses: it uses `std::ops::BitAndAssign`, which is not covered
-impl std::prim::impl#49	uses: it uses `std::ops::BitOr`, which is not covered
-impl std::prim::impl#50	uses: it uses `std::ops::BitOrAssign`, which is not covered
-impl std::prim::impl#51	uses: it uses `std::ops::BitXor`, which is not covered
-impl std::prim::impl#52	uses: it uses `std::ops::BitXorAssign`, which is not covered
-impl std::prim::impl#53	uses: it uses `std::ops::Neg`, which is not covered
+impl std::prim::impl#33	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#34	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#35	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#36	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#37	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#38	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#39	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#40	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#41	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#42	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#43	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#44	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#45	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#46	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#47	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#48	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#49	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#50	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#51	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#52	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#53	elaboration: a logical member at a run-time type is not supported yet
 impl std::prim::impl#54	uses: it uses `std::ops::Not`, which is not covered
 impl std::prim::impl#55	uses: it uses `std::prim::impl#55::add_ok_eq`, which is not covered
 impl std::prim::impl#56	uses: it uses `std::prim::impl#56::wrapping_add`, which is not covered
@@ -127,27 +127,27 @@ impl std::prim::impl#57	uses: it uses `std::cmp::PartialEq`, which is not covere
 impl std::prim::impl#58	uses: it uses `std::cmp::Eq`, which is not covered
 impl std::prim::impl#59	uses: it uses `std::cmp::PartialOrd`, which is not covered
 impl std::prim::impl#60	uses: it uses `std::cmp::Ord`, which is not covered
-impl std::prim::impl#61	uses: it uses `std::ops::Add`, which is not covered
-impl std::prim::impl#62	uses: it uses `std::ops::AddAssign`, which is not covered
-impl std::prim::impl#63	uses: it uses `std::ops::Sub`, which is not covered
-impl std::prim::impl#64	uses: it uses `std::ops::SubAssign`, which is not covered
-impl std::prim::impl#65	uses: it uses `std::ops::Mul`, which is not covered
-impl std::prim::impl#66	uses: it uses `std::ops::MulAssign`, which is not covered
-impl std::prim::impl#67	uses: it uses `std::ops::Div`, which is not covered
-impl std::prim::impl#68	uses: it uses `std::ops::DivAssign`, which is not covered
-impl std::prim::impl#69	uses: it uses `std::ops::Rem`, which is not covered
-impl std::prim::impl#70	uses: it uses `std::ops::RemAssign`, which is not covered
-impl std::prim::impl#71	uses: it uses `std::ops::Shl`, which is not covered
-impl std::prim::impl#72	uses: it uses `std::ops::ShlAssign`, which is not covered
-impl std::prim::impl#73	uses: it uses `std::ops::Shr`, which is not covered
-impl std::prim::impl#74	uses: it uses `std::ops::ShrAssign`, which is not covered
-impl std::prim::impl#75	uses: it uses `std::ops::BitAnd`, which is not covered
-impl std::prim::impl#76	uses: it uses `std::ops::BitAndAssign`, which is not covered
-impl std::prim::impl#77	uses: it uses `std::ops::BitOr`, which is not covered
-impl std::prim::impl#78	uses: it uses `std::ops::BitOrAssign`, which is not covered
-impl std::prim::impl#79	uses: it uses `std::ops::BitXor`, which is not covered
-impl std::prim::impl#80	uses: it uses `std::ops::BitXorAssign`, which is not covered
-impl std::prim::impl#81	uses: it uses `std::ops::Neg`, which is not covered
+impl std::prim::impl#61	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#62	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#63	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#64	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#65	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#66	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#67	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#68	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#69	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#70	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#71	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#72	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#73	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#74	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#75	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#76	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#77	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#78	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#79	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#80	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#81	elaboration: a logical member at a run-time type is not supported yet
 impl std::prim::impl#82	uses: it uses `std::ops::Not`, which is not covered
 impl std::prim::impl#83	uses: it uses `std::prim::impl#83::add_ok_eq`, which is not covered
 impl std::prim::impl#84	uses: it uses `std::prim::impl#84::wrapping_add`, which is not covered
@@ -155,27 +155,27 @@ impl std::prim::impl#85	uses: it uses `std::cmp::PartialEq`, which is not covere
 impl std::prim::impl#86	uses: it uses `std::cmp::Eq`, which is not covered
 impl std::prim::impl#87	uses: it uses `std::cmp::PartialOrd`, which is not covered
 impl std::prim::impl#88	uses: it uses `std::cmp::Ord`, which is not covered
-impl std::prim::impl#89	uses: it uses `std::ops::Add`, which is not covered
-impl std::prim::impl#90	uses: it uses `std::ops::AddAssign`, which is not covered
-impl std::prim::impl#91	uses: it uses `std::ops::Sub`, which is not covered
-impl std::prim::impl#92	uses: it uses `std::ops::SubAssign`, which is not covered
-impl std::prim::impl#93	uses: it uses `std::ops::Mul`, which is not covered
-impl std::prim::impl#94	uses: it uses `std::ops::MulAssign`, which is not covered
-impl std::prim::impl#95	uses: it uses `std::ops::Div`, which is not covered
-impl std::prim::impl#96	uses: it uses `std::ops::DivAssign`, which is not covered
-impl std::prim::impl#97	uses: it uses `std::ops::Rem`, which is not covered
-impl std::prim::impl#98	uses: it uses `std::ops::RemAssign`, which is not covered
-impl std::prim::impl#99	uses: it uses `std::ops::Shl`, which is not covered
-impl std::prim::impl#100	uses: it uses `std::ops::ShlAssign`, which is not covered
-impl std::prim::impl#101	uses: it uses `std::ops::Shr`, which is not covered
-impl std::prim::impl#102	uses: it uses `std::ops::ShrAssign`, which is not covered
-impl std::prim::impl#103	uses: it uses `std::ops::BitAnd`, which is not covered
-impl std::prim::impl#104	uses: it uses `std::ops::BitAndAssign`, which is not covered
-impl std::prim::impl#105	uses: it uses `std::ops::BitOr`, which is not covered
-impl std::prim::impl#106	uses: it uses `std::ops::BitOrAssign`, which is not covered
-impl std::prim::impl#107	uses: it uses `std::ops::BitXor`, which is not covered
-impl std::prim::impl#108	uses: it uses `std::ops::BitXorAssign`, which is not covered
-impl std::prim::impl#109	uses: it uses `std::ops::Neg`, which is not covered
+impl std::prim::impl#89	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#90	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#91	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#92	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#93	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#94	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#95	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#96	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#97	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#98	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#99	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#100	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#101	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#102	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#103	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#104	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#105	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#106	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#107	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#108	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#109	elaboration: a logical member at a run-time type is not supported yet
 impl std::prim::impl#110	uses: it uses `std::ops::Not`, which is not covered
 impl std::prim::impl#111	uses: it uses `std::prim::impl#111::add_ok_eq`, which is not covered
 impl std::prim::impl#112	uses: it uses `std::prim::impl#112::wrapping_add`, which is not covered
@@ -183,27 +183,27 @@ impl std::prim::impl#113	uses: it uses `std::cmp::PartialEq`, which is not cover
 impl std::prim::impl#114	uses: it uses `std::cmp::Eq`, which is not covered
 impl std::prim::impl#115	uses: it uses `std::cmp::PartialOrd`, which is not covered
 impl std::prim::impl#116	uses: it uses `std::cmp::Ord`, which is not covered
-impl std::prim::impl#117	uses: it uses `std::ops::Add`, which is not covered
-impl std::prim::impl#118	uses: it uses `std::ops::AddAssign`, which is not covered
-impl std::prim::impl#119	uses: it uses `std::ops::Sub`, which is not covered
-impl std::prim::impl#120	uses: it uses `std::ops::SubAssign`, which is not covered
-impl std::prim::impl#121	uses: it uses `std::ops::Mul`, which is not covered
-impl std::prim::impl#122	uses: it uses `std::ops::MulAssign`, which is not covered
-impl std::prim::impl#123	uses: it uses `std::ops::Div`, which is not covered
-impl std::prim::impl#124	uses: it uses `std::ops::DivAssign`, which is not covered
-impl std::prim::impl#125	uses: it uses `std::ops::Rem`, which is not covered
-impl std::prim::impl#126	uses: it uses `std::ops::RemAssign`, which is not covered
-impl std::prim::impl#127	uses: it uses `std::ops::Shl`, which is not covered
-impl std::prim::impl#128	uses: it uses `std::ops::ShlAssign`, which is not covered
-impl std::prim::impl#129	uses: it uses `std::ops::Shr`, which is not covered
-impl std::prim::impl#130	uses: it uses `std::ops::ShrAssign`, which is not covered
-impl std::prim::impl#131	uses: it uses `std::ops::BitAnd`, which is not covered
-impl std::prim::impl#132	uses: it uses `std::ops::BitAndAssign`, which is not covered
-impl std::prim::impl#133	uses: it uses `std::ops::BitOr`, which is not covered
-impl std::prim::impl#134	uses: it uses `std::ops::BitOrAssign`, which is not covered
-impl std::prim::impl#135	uses: it uses `std::ops::BitXor`, which is not covered
-impl std::prim::impl#136	uses: it uses `std::ops::BitXorAssign`, which is not covered
-impl std::prim::impl#137	uses: it uses `std::ops::Neg`, which is not covered
+impl std::prim::impl#117	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#118	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#119	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#120	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#121	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#122	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#123	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#124	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#125	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#126	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#127	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#128	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#129	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#130	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#131	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#132	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#133	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#134	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#135	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#136	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#137	elaboration: a logical member at a run-time type is not supported yet
 impl std::prim::impl#138	uses: it uses `std::ops::Not`, which is not covered
 impl std::prim::impl#139	uses: it uses `std::prim::impl#139::add_ok_eq`, which is not covered
 impl std::prim::impl#140	uses: it uses `std::prim::impl#140::wrapping_add`, which is not covered
@@ -211,27 +211,27 @@ impl std::prim::impl#141	uses: it uses `std::cmp::PartialEq`, which is not cover
 impl std::prim::impl#142	uses: it uses `std::cmp::Eq`, which is not covered
 impl std::prim::impl#143	uses: it uses `std::cmp::PartialOrd`, which is not covered
 impl std::prim::impl#144	uses: it uses `std::cmp::Ord`, which is not covered
-impl std::prim::impl#145	uses: it uses `std::ops::Add`, which is not covered
-impl std::prim::impl#146	uses: it uses `std::ops::AddAssign`, which is not covered
-impl std::prim::impl#147	uses: it uses `std::ops::Sub`, which is not covered
-impl std::prim::impl#148	uses: it uses `std::ops::SubAssign`, which is not covered
-impl std::prim::impl#149	uses: it uses `std::ops::Mul`, which is not covered
-impl std::prim::impl#150	uses: it uses `std::ops::MulAssign`, which is not covered
-impl std::prim::impl#151	uses: it uses `std::ops::Div`, which is not covered
-impl std::prim::impl#152	uses: it uses `std::ops::DivAssign`, which is not covered
-impl std::prim::impl#153	uses: it uses `std::ops::Rem`, which is not covered
-impl std::prim::impl#154	uses: it uses `std::ops::RemAssign`, which is not covered
-impl std::prim::impl#155	uses: it uses `std::ops::Shl`, which is not covered
-impl std::prim::impl#156	uses: it uses `std::ops::ShlAssign`, which is not covered
-impl std::prim::impl#157	uses: it uses `std::ops::Shr`, which is not covered
-impl std::prim::impl#158	uses: it uses `std::ops::ShrAssign`, which is not covered
-impl std::prim::impl#159	uses: it uses `std::ops::BitAnd`, which is not covered
-impl std::prim::impl#160	uses: it uses `std::ops::BitAndAssign`, which is not covered
-impl std::prim::impl#161	uses: it uses `std::ops::BitOr`, which is not covered
-impl std::prim::impl#162	uses: it uses `std::ops::BitOrAssign`, which is not covered
-impl std::prim::impl#163	uses: it uses `std::ops::BitXor`, which is not covered
-impl std::prim::impl#164	uses: it uses `std::ops::BitXorAssign`, which is not covered
-impl std::prim::impl#165	uses: it uses `std::ops::Neg`, which is not covered
+impl std::prim::impl#145	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#146	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#147	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#148	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#149	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#150	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#151	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#152	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#153	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#154	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#155	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#156	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#157	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#158	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#159	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#160	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#161	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#162	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#163	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#164	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#165	elaboration: a logical member at a run-time type is not supported yet
 impl std::prim::impl#166	uses: it uses `std::ops::Not`, which is not covered
 impl std::prim::impl#167	uses: it uses `std::prim::impl#167::add_ok_eq`, which is not covered
 impl std::prim::impl#168	uses: it uses `std::prim::impl#168::wrapping_add`, which is not covered
@@ -239,26 +239,26 @@ impl std::prim::impl#169	uses: it uses `std::cmp::PartialEq`, which is not cover
 impl std::prim::impl#170	uses: it uses `std::cmp::Eq`, which is not covered
 impl std::prim::impl#171	uses: it uses `std::cmp::PartialOrd`, which is not covered
 impl std::prim::impl#172	uses: it uses `std::cmp::Ord`, which is not covered
-impl std::prim::impl#173	uses: it uses `std::ops::Add`, which is not covered
-impl std::prim::impl#174	uses: it uses `std::ops::AddAssign`, which is not covered
-impl std::prim::impl#175	uses: it uses `std::ops::Sub`, which is not covered
-impl std::prim::impl#176	uses: it uses `std::ops::SubAssign`, which is not covered
-impl std::prim::impl#177	uses: it uses `std::ops::Mul`, which is not covered
-impl std::prim::impl#178	uses: it uses `std::ops::MulAssign`, which is not covered
-impl std::prim::impl#179	uses: it uses `std::ops::Div`, which is not covered
-impl std::prim::impl#180	uses: it uses `std::ops::DivAssign`, which is not covered
-impl std::prim::impl#181	uses: it uses `std::ops::Rem`, which is not covered
-impl std::prim::impl#182	uses: it uses `std::ops::RemAssign`, which is not covered
-impl std::prim::impl#183	uses: it uses `std::ops::Shl`, which is not covered
-impl std::prim::impl#184	uses: it uses `std::ops::ShlAssign`, which is not covered
-impl std::prim::impl#185	uses: it uses `std::ops::Shr`, which is not covered
-impl std::prim::impl#186	uses: it uses `std::ops::ShrAssign`, which is not covered
-impl std::prim::impl#187	uses: it uses `std::ops::BitAnd`, which is not covered
-impl std::prim::impl#188	uses: it uses `std::ops::BitAndAssign`, which is not covered
-impl std::prim::impl#189	uses: it uses `std::ops::BitOr`, which is not covered
-impl std::prim::impl#190	uses: it uses `std::ops::BitOrAssign`, which is not covered
-impl std::prim::impl#191	uses: it uses `std::ops::BitXor`, which is not covered
-impl std::prim::impl#192	uses: it uses `std::ops::BitXorAssign`, which is not covered
+impl std::prim::impl#173	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#174	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#175	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#176	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#177	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#178	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#179	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#180	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#181	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#182	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#183	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#184	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#185	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#186	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#187	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#188	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#189	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#190	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#191	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#192	elaboration: a logical member at a run-time type is not supported yet
 impl std::prim::impl#193	uses: it uses `std::ops::Not`, which is not covered
 impl std::prim::impl#194	uses: it uses `std::prim::impl#194::add_ok_eq`, which is not covered
 impl std::prim::impl#195	uses: it uses `std::prim::impl#195::wrapping_add`, which is not covered
@@ -266,26 +266,26 @@ impl std::prim::impl#196	uses: it uses `std::cmp::PartialEq`, which is not cover
 impl std::prim::impl#197	uses: it uses `std::cmp::Eq`, which is not covered
 impl std::prim::impl#198	uses: it uses `std::cmp::PartialOrd`, which is not covered
 impl std::prim::impl#199	uses: it uses `std::cmp::Ord`, which is not covered
-impl std::prim::impl#200	uses: it uses `std::ops::Add`, which is not covered
-impl std::prim::impl#201	uses: it uses `std::ops::AddAssign`, which is not covered
-impl std::prim::impl#202	uses: it uses `std::ops::Sub`, which is not covered
-impl std::prim::impl#203	uses: it uses `std::ops::SubAssign`, which is not covered
-impl std::prim::impl#204	uses: it uses `std::ops::Mul`, which is not covered
-impl std::prim::impl#205	uses: it uses `std::ops::MulAssign`, which is not covered
-impl std::prim::impl#206	uses: it uses `std::ops::Div`, which is not covered
-impl std::prim::impl#207	uses: it uses `std::ops::DivAssign`, which is not covered
-impl std::prim::impl#208	uses: it uses `std::ops::Rem`, which is not covered
-impl std::prim::impl#209	uses: it uses `std::ops::RemAssign`, which is not covered
-impl std::prim::impl#210	uses: it uses `std::ops::Shl`, which is not covered
-impl std::prim::impl#211	uses: it uses `std::ops::ShlAssign`, which is not covered
-impl std::prim::impl#212	uses: it uses `std::ops::Shr`, which is not covered
-impl std::prim::impl#213	uses: it uses `std::ops::ShrAssign`, which is not covered
-impl std::prim::impl#214	uses: it uses `std::ops::BitAnd`, which is not covered
-impl std::prim::impl#215	uses: it uses `std::ops::BitAndAssign`, which is not covered
-impl std::prim::impl#216	uses: it uses `std::ops::BitOr`, which is not covered
-impl std::prim::impl#217	uses: it uses `std::ops::BitOrAssign`, which is not covered
-impl std::prim::impl#218	uses: it uses `std::ops::BitXor`, which is not covered
-impl std::prim::impl#219	uses: it uses `std::ops::BitXorAssign`, which is not covered
+impl std::prim::impl#200	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#201	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#202	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#203	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#204	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#205	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#206	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#207	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#208	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#209	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#210	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#211	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#212	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#213	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#214	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#215	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#216	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#217	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#218	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#219	elaboration: a logical member at a run-time type is not supported yet
 impl std::prim::impl#220	uses: it uses `std::ops::Not`, which is not covered
 impl std::prim::impl#221	uses: it uses `std::prim::impl#221::add_ok_eq`, which is not covered
 impl std::prim::impl#222	uses: it uses `std::prim::impl#222::wrapping_add`, which is not covered
@@ -293,26 +293,26 @@ impl std::prim::impl#223	uses: it uses `std::cmp::PartialEq`, which is not cover
 impl std::prim::impl#224	uses: it uses `std::cmp::Eq`, which is not covered
 impl std::prim::impl#225	uses: it uses `std::cmp::PartialOrd`, which is not covered
 impl std::prim::impl#226	uses: it uses `std::cmp::Ord`, which is not covered
-impl std::prim::impl#227	uses: it uses `std::ops::Add`, which is not covered
-impl std::prim::impl#228	uses: it uses `std::ops::AddAssign`, which is not covered
-impl std::prim::impl#229	uses: it uses `std::ops::Sub`, which is not covered
-impl std::prim::impl#230	uses: it uses `std::ops::SubAssign`, which is not covered
-impl std::prim::impl#231	uses: it uses `std::ops::Mul`, which is not covered
-impl std::prim::impl#232	uses: it uses `std::ops::MulAssign`, which is not covered
-impl std::prim::impl#233	uses: it uses `std::ops::Div`, which is not covered
-impl std::prim::impl#234	uses: it uses `std::ops::DivAssign`, which is not covered
-impl std::prim::impl#235	uses: it uses `std::ops::Rem`, which is not covered
-impl std::prim::impl#236	uses: it uses `std::ops::RemAssign`, which is not covered
-impl std::prim::impl#237	uses: it uses `std::ops::Shl`, which is not covered
-impl std::prim::impl#238	uses: it uses `std::ops::ShlAssign`, which is not covered
-impl std::prim::impl#239	uses: it uses `std::ops::Shr`, which is not covered
-impl std::prim::impl#240	uses: it uses `std::ops::ShrAssign`, which is not covered
-impl std::prim::impl#241	uses: it uses `std::ops::BitAnd`, which is not covered
-impl std::prim::impl#242	uses: it uses `std::ops::BitAndAssign`, which is not covered
-impl std::prim::impl#243	uses: it uses `std::ops::BitOr`, which is not covered
-impl std::prim::impl#244	uses: it uses `std::ops::BitOrAssign`, which is not covered
-impl std::prim::impl#245	uses: it uses `std::ops::BitXor`, which is not covered
-impl std::prim::impl#246	uses: it uses `std::ops::BitXorAssign`, which is not covered
+impl std::prim::impl#227	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#228	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#229	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#230	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#231	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#232	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#233	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#234	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#235	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#236	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#237	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#238	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#239	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#240	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#241	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#242	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#243	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#244	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#245	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#246	elaboration: a logical member at a run-time type is not supported yet
 impl std::prim::impl#247	uses: it uses `std::ops::Not`, which is not covered
 impl std::prim::impl#248	uses: it uses `std::prim::impl#248::add_ok_eq`, which is not covered
 impl std::prim::impl#249	uses: it uses `std::prim::impl#249::wrapping_add`, which is not covered
@@ -320,26 +320,26 @@ impl std::prim::impl#250	uses: it uses `std::cmp::PartialEq`, which is not cover
 impl std::prim::impl#251	uses: it uses `std::cmp::Eq`, which is not covered
 impl std::prim::impl#252	uses: it uses `std::cmp::PartialOrd`, which is not covered
 impl std::prim::impl#253	uses: it uses `std::cmp::Ord`, which is not covered
-impl std::prim::impl#254	uses: it uses `std::ops::Add`, which is not covered
-impl std::prim::impl#255	uses: it uses `std::ops::AddAssign`, which is not covered
-impl std::prim::impl#256	uses: it uses `std::ops::Sub`, which is not covered
-impl std::prim::impl#257	uses: it uses `std::ops::SubAssign`, which is not covered
-impl std::prim::impl#258	uses: it uses `std::ops::Mul`, which is not covered
-impl std::prim::impl#259	uses: it uses `std::ops::MulAssign`, which is not covered
-impl std::prim::impl#260	uses: it uses `std::ops::Div`, which is not covered
-impl std::prim::impl#261	uses: it uses `std::ops::DivAssign`, which is not covered
-impl std::prim::impl#262	uses: it uses `std::ops::Rem`, which is not covered
-impl std::prim::impl#263	uses: it uses `std::ops::RemAssign`, which is not covered
-impl std::prim::impl#264	uses: it uses `std::ops::Shl`, which is not covered
-impl std::prim::impl#265	uses: it uses `std::ops::ShlAssign`, which is not covered
-impl std::prim::impl#266	uses: it uses `std::ops::Shr`, which is not covered
-impl std::prim::impl#267	uses: it uses `std::ops::ShrAssign`, which is not covered
-impl std::prim::impl#268	uses: it uses `std::ops::BitAnd`, which is not covered
-impl std::prim::impl#269	uses: it uses `std::ops::BitAndAssign`, which is not covered
-impl std::prim::impl#270	uses: it uses `std::ops::BitOr`, which is not covered
-impl std::prim::impl#271	uses: it uses `std::ops::BitOrAssign`, which is not covered
-impl std::prim::impl#272	uses: it uses `std::ops::BitXor`, which is not covered
-impl std::prim::impl#273	uses: it uses `std::ops::BitXorAssign`, which is not covered
+impl std::prim::impl#254	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#255	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#256	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#257	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#258	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#259	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#260	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#261	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#262	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#263	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#264	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#265	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#266	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#267	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#268	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#269	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#270	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#271	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#272	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#273	elaboration: a logical member at a run-time type is not supported yet
 impl std::prim::impl#274	uses: it uses `std::ops::Not`, which is not covered
 impl std::prim::impl#275	uses: it uses `std::prim::impl#275::add_ok_eq`, which is not covered
 impl std::prim::impl#276	uses: it uses `std::prim::impl#276::wrapping_add`, which is not covered
@@ -347,26 +347,26 @@ impl std::prim::impl#277	uses: it uses `std::cmp::PartialEq`, which is not cover
 impl std::prim::impl#278	uses: it uses `std::cmp::Eq`, which is not covered
 impl std::prim::impl#279	uses: it uses `std::cmp::PartialOrd`, which is not covered
 impl std::prim::impl#280	uses: it uses `std::cmp::Ord`, which is not covered
-impl std::prim::impl#281	uses: it uses `std::ops::Add`, which is not covered
-impl std::prim::impl#282	uses: it uses `std::ops::AddAssign`, which is not covered
-impl std::prim::impl#283	uses: it uses `std::ops::Sub`, which is not covered
-impl std::prim::impl#284	uses: it uses `std::ops::SubAssign`, which is not covered
-impl std::prim::impl#285	uses: it uses `std::ops::Mul`, which is not covered
-impl std::prim::impl#286	uses: it uses `std::ops::MulAssign`, which is not covered
-impl std::prim::impl#287	uses: it uses `std::ops::Div`, which is not covered
-impl std::prim::impl#288	uses: it uses `std::ops::DivAssign`, which is not covered
-impl std::prim::impl#289	uses: it uses `std::ops::Rem`, which is not covered
-impl std::prim::impl#290	uses: it uses `std::ops::RemAssign`, which is not covered
-impl std::prim::impl#291	uses: it uses `std::ops::Shl`, which is not covered
-impl std::prim::impl#292	uses: it uses `std::ops::ShlAssign`, which is not covered
-impl std::prim::impl#293	uses: it uses `std::ops::Shr`, which is not covered
-impl std::prim::impl#294	uses: it uses `std::ops::ShrAssign`, which is not covered
-impl std::prim::impl#295	uses: it uses `std::ops::BitAnd`, which is not covered
-impl std::prim::impl#296	uses: it uses `std::ops::BitAndAssign`, which is not covered
-impl std::prim::impl#297	uses: it uses `std::ops::BitOr`, which is not covered
-impl std::prim::impl#298	uses: it uses `std::ops::BitOrAssign`, which is not covered
-impl std::prim::impl#299	uses: it uses `std::ops::BitXor`, which is not covered
-impl std::prim::impl#300	uses: it uses `std::ops::BitXorAssign`, which is not covered
+impl std::prim::impl#281	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#282	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#283	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#284	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#285	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#286	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#287	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#288	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#289	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#290	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#291	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#292	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#293	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#294	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#295	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#296	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#297	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#298	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#299	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#300	elaboration: a logical member at a run-time type is not supported yet
 impl std::prim::impl#301	uses: it uses `std::ops::Not`, which is not covered
 impl std::prim::impl#302	uses: it uses `std::prim::impl#302::add_ok_eq`, which is not covered
 impl std::prim::impl#303	uses: it uses `std::prim::impl#303::wrapping_add`, which is not covered
@@ -374,26 +374,26 @@ impl std::prim::impl#304	uses: it uses `std::cmp::PartialEq`, which is not cover
 impl std::prim::impl#305	uses: it uses `std::cmp::Eq`, which is not covered
 impl std::prim::impl#306	uses: it uses `std::cmp::PartialOrd`, which is not covered
 impl std::prim::impl#307	uses: it uses `std::cmp::Ord`, which is not covered
-impl std::prim::impl#308	uses: it uses `std::ops::Add`, which is not covered
-impl std::prim::impl#309	uses: it uses `std::ops::AddAssign`, which is not covered
-impl std::prim::impl#310	uses: it uses `std::ops::Sub`, which is not covered
-impl std::prim::impl#311	uses: it uses `std::ops::SubAssign`, which is not covered
-impl std::prim::impl#312	uses: it uses `std::ops::Mul`, which is not covered
-impl std::prim::impl#313	uses: it uses `std::ops::MulAssign`, which is not covered
-impl std::prim::impl#314	uses: it uses `std::ops::Div`, which is not covered
-impl std::prim::impl#315	uses: it uses `std::ops::DivAssign`, which is not covered
-impl std::prim::impl#316	uses: it uses `std::ops::Rem`, which is not covered
-impl std::prim::impl#317	uses: it uses `std::ops::RemAssign`, which is not covered
-impl std::prim::impl#318	uses: it uses `std::ops::Shl`, which is not covered
-impl std::prim::impl#319	uses: it uses `std::ops::ShlAssign`, which is not covered
-impl std::prim::impl#320	uses: it uses `std::ops::Shr`, which is not covered
-impl std::prim::impl#321	uses: it uses `std::ops::ShrAssign`, which is not covered
-impl std::prim::impl#322	uses: it uses `std::ops::BitAnd`, which is not covered
-impl std::prim::impl#323	uses: it uses `std::ops::BitAndAssign`, which is not covered
-impl std::prim::impl#324	uses: it uses `std::ops::BitOr`, which is not covered
-impl std::prim::impl#325	uses: it uses `std::ops::BitOrAssign`, which is not covered
-impl std::prim::impl#326	uses: it uses `std::ops::BitXor`, which is not covered
-impl std::prim::impl#327	uses: it uses `std::ops::BitXorAssign`, which is not covered
+impl std::prim::impl#308	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#309	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#310	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#311	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#312	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#313	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#314	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#315	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#316	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#317	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#318	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#319	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#320	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#321	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#322	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#323	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#324	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#325	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#326	elaboration: a logical member at a run-time type is not supported yet
+impl std::prim::impl#327	elaboration: a logical member at a run-time type is not supported yet
 impl std::prim::impl#328	uses: it uses `std::ops::Not`, which is not covered
 impl std::prim::impl#329	uses: it uses `std::prim::impl#329::add_ok_eq`, which is not covered
 impl std::result::Result	uses: it uses `std::result::Result::is_ok`, which is not covered
@@ -410,8 +410,8 @@ fn std::cmp::PartialOrd::le	uses: it uses `std::cmp::PartialOrd`, which is not c
 fn std::cmp::PartialOrd::gt	uses: it uses `std::cmp::PartialOrd`, which is not covered
 fn std::cmp::PartialOrd::ge	uses: it uses `std::cmp::PartialOrd`, which is not covered
 fn std::cmp::Ord::cmp	typed trees: a value whose model is not computed yet
-fn std::iter::Iterator::step	typed trees: a type this stage does not check yet
-fn std::iter::Iterator::next	typed trees: this expression (FinalExpr)
+fn std::iter::Iterator::step	uses: it uses `std::iter::Iterator`, which is not covered
+fn std::iter::Iterator::next	typed trees: a value whose model is not computed yet
 fn std::iter::Consume::into_iter	uses: it uses `std::iter::Consume`, which is not covered
 fn std::lifetime::read	typed trees: a declaration with a logical or const parameter
 fn std::lifetime::Ref::get	typed trees: a declaration with a logical or const parameter
@@ -470,53 +470,53 @@ fn std::mem::swap	typed trees: a value whose model is not computed yet
 fn std::ops::Assurance::bound	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::ops::Assurance::weaken	typed trees: a declaration with a logical or const parameter
 fn std::ops::Assurance::fail	typed trees: a declaration with a logical or const parameter
-fn std::ops::Add::add_ok	typed trees: a type this stage does not check yet
-fn std::ops::Add::add	typed trees: a call whose implementations this stage did not find
-fn std::ops::Sub::sub_ok	typed trees: a type this stage does not check yet
-fn std::ops::Sub::sub	typed trees: a call whose implementations this stage did not find
-fn std::ops::Mul::mul_ok	typed trees: a type this stage does not check yet
-fn std::ops::Mul::mul	typed trees: a call whose implementations this stage did not find
-fn std::ops::Div::div_ok	typed trees: a type this stage does not check yet
-fn std::ops::Div::div	typed trees: a call whose implementations this stage did not find
-fn std::ops::Rem::rem_ok	typed trees: a type this stage does not check yet
-fn std::ops::Rem::rem	typed trees: a call whose implementations this stage did not find
-fn std::ops::BitAnd::bitand_ok	typed trees: a type this stage does not check yet
-fn std::ops::BitAnd::bitand	typed trees: a call whose implementations this stage did not find
-fn std::ops::BitOr::bitor_ok	typed trees: a type this stage does not check yet
-fn std::ops::BitOr::bitor	typed trees: a call whose implementations this stage did not find
-fn std::ops::BitXor::bitxor_ok	typed trees: a type this stage does not check yet
-fn std::ops::BitXor::bitxor	typed trees: a call whose implementations this stage did not find
-fn std::ops::Shl::shl_ok	typed trees: a type this stage does not check yet
-fn std::ops::Shl::shl	typed trees: a call whose implementations this stage did not find
-fn std::ops::Shr::shr_ok	typed trees: a type this stage does not check yet
-fn std::ops::Shr::shr	typed trees: a call whose implementations this stage did not find
-fn std::ops::Neg::neg_ok	typed trees: a type this stage does not check yet
-fn std::ops::Neg::neg	typed trees: a call whose implementations this stage did not find
-fn std::ops::Not::not_ok	typed trees: a type this stage does not check yet
-fn std::ops::Not::not_value	typed trees: a type this stage does not check yet
+fn std::ops::Add::add_ok	uses: it uses `std::ops::Add`, which is not covered
+fn std::ops::Add::add	typed trees: a value whose model is not computed yet
+fn std::ops::Sub::sub_ok	uses: it uses `std::ops::Sub`, which is not covered
+fn std::ops::Sub::sub	typed trees: a value whose model is not computed yet
+fn std::ops::Mul::mul_ok	uses: it uses `std::ops::Mul`, which is not covered
+fn std::ops::Mul::mul	typed trees: a value whose model is not computed yet
+fn std::ops::Div::div_ok	uses: it uses `std::ops::Div`, which is not covered
+fn std::ops::Div::div	typed trees: a value whose model is not computed yet
+fn std::ops::Rem::rem_ok	uses: it uses `std::ops::Rem`, which is not covered
+fn std::ops::Rem::rem	typed trees: a value whose model is not computed yet
+fn std::ops::BitAnd::bitand_ok	uses: it uses `std::ops::BitAnd`, which is not covered
+fn std::ops::BitAnd::bitand	typed trees: a value whose model is not computed yet
+fn std::ops::BitOr::bitor_ok	uses: it uses `std::ops::BitOr`, which is not covered
+fn std::ops::BitOr::bitor	typed trees: a value whose model is not computed yet
+fn std::ops::BitXor::bitxor_ok	uses: it uses `std::ops::BitXor`, which is not covered
+fn std::ops::BitXor::bitxor	typed trees: a value whose model is not computed yet
+fn std::ops::Shl::shl_ok	uses: it uses `std::ops::Shl`, which is not covered
+fn std::ops::Shl::shl	typed trees: a value whose model is not computed yet
+fn std::ops::Shr::shr_ok	uses: it uses `std::ops::Shr`, which is not covered
+fn std::ops::Shr::shr	typed trees: a value whose model is not computed yet
+fn std::ops::Neg::neg_ok	uses: it uses `std::ops::Neg`, which is not covered
+fn std::ops::Neg::neg	typed trees: a value whose model is not computed yet
+fn std::ops::Not::not_ok	uses: it uses `std::ops::Not`, which is not covered
+fn std::ops::Not::not_value	uses: it uses `std::ops::Not`, which is not covered
 fn std::ops::Not::not	typed trees: a value whose model is not computed yet
-fn std::ops::AddAssign::add_assign_ok	typed trees: a type this stage does not check yet
-fn std::ops::AddAssign::add_assign	typed trees: a call whose implementations this stage did not find
-fn std::ops::SubAssign::sub_assign_ok	typed trees: a type this stage does not check yet
-fn std::ops::SubAssign::sub_assign	typed trees: a call whose implementations this stage did not find
-fn std::ops::MulAssign::mul_assign_ok	typed trees: a type this stage does not check yet
-fn std::ops::MulAssign::mul_assign	typed trees: a call whose implementations this stage did not find
-fn std::ops::DivAssign::div_assign_ok	typed trees: a type this stage does not check yet
-fn std::ops::DivAssign::div_assign	typed trees: a call whose implementations this stage did not find
-fn std::ops::RemAssign::rem_assign_ok	typed trees: a type this stage does not check yet
-fn std::ops::RemAssign::rem_assign	typed trees: a call whose implementations this stage did not find
-fn std::ops::BitAndAssign::bitand_assign_ok	typed trees: a type this stage does not check yet
-fn std::ops::BitAndAssign::bitand_assign	typed trees: a call whose implementations this stage did not find
-fn std::ops::BitOrAssign::bitor_assign_ok	typed trees: a type this stage does not check yet
-fn std::ops::BitOrAssign::bitor_assign	typed trees: a call whose implementations this stage did not find
-fn std::ops::BitXorAssign::bitxor_assign_ok	typed trees: a type this stage does not check yet
-fn std::ops::BitXorAssign::bitxor_assign	typed trees: a call whose implementations this stage did not find
-fn std::ops::ShlAssign::shl_assign_ok	typed trees: a type this stage does not check yet
-fn std::ops::ShlAssign::shl_assign	typed trees: a call whose implementations this stage did not find
-fn std::ops::ShrAssign::shr_assign_ok	typed trees: a type this stage does not check yet
-fn std::ops::ShrAssign::shr_assign	typed trees: a call whose implementations this stage did not find
-fn std::ops::Index::in_bounds	typed trees: a type this stage does not check yet
-fn std::ops::Index::index_value	typed trees: a type this stage does not check yet
+fn std::ops::AddAssign::add_assign_ok	uses: it uses `std::ops::AddAssign`, which is not covered
+fn std::ops::AddAssign::add_assign	typed trees: a value whose model is not computed yet
+fn std::ops::SubAssign::sub_assign_ok	uses: it uses `std::ops::SubAssign`, which is not covered
+fn std::ops::SubAssign::sub_assign	typed trees: a value whose model is not computed yet
+fn std::ops::MulAssign::mul_assign_ok	uses: it uses `std::ops::MulAssign`, which is not covered
+fn std::ops::MulAssign::mul_assign	typed trees: a value whose model is not computed yet
+fn std::ops::DivAssign::div_assign_ok	uses: it uses `std::ops::DivAssign`, which is not covered
+fn std::ops::DivAssign::div_assign	typed trees: a value whose model is not computed yet
+fn std::ops::RemAssign::rem_assign_ok	uses: it uses `std::ops::RemAssign`, which is not covered
+fn std::ops::RemAssign::rem_assign	typed trees: a value whose model is not computed yet
+fn std::ops::BitAndAssign::bitand_assign_ok	uses: it uses `std::ops::BitAndAssign`, which is not covered
+fn std::ops::BitAndAssign::bitand_assign	typed trees: a value whose model is not computed yet
+fn std::ops::BitOrAssign::bitor_assign_ok	uses: it uses `std::ops::BitOrAssign`, which is not covered
+fn std::ops::BitOrAssign::bitor_assign	typed trees: a value whose model is not computed yet
+fn std::ops::BitXorAssign::bitxor_assign_ok	uses: it uses `std::ops::BitXorAssign`, which is not covered
+fn std::ops::BitXorAssign::bitxor_assign	typed trees: a value whose model is not computed yet
+fn std::ops::ShlAssign::shl_assign_ok	uses: it uses `std::ops::ShlAssign`, which is not covered
+fn std::ops::ShlAssign::shl_assign	typed trees: a value whose model is not computed yet
+fn std::ops::ShrAssign::shr_assign_ok	uses: it uses `std::ops::ShrAssign`, which is not covered
+fn std::ops::ShrAssign::shr_assign	typed trees: a value whose model is not computed yet
+fn std::ops::Index::in_bounds	uses: it uses `std::ops::Index`, which is not covered
+fn std::ops::Index::index_value	uses: it uses `std::ops::Index`, which is not covered
 fn std::ops::Index::index	typed trees: an accessor
 fn std::ops::IndexMut::index_mut	typed trees: an accessor
 fn std::ops::unreachable	typed trees: a proposition named by its declaration
@@ -524,30 +524,30 @@ fn std::ops::impl#0::weaken	typed trees: a declaration with a logical or const p
 fn std::ops::impl#0::fail	typed trees: a declaration with a logical or const parameter
 fn std::ops::impl#1::weaken	typed trees: a declaration with a logical or const parameter
 fn std::ops::impl#1::fail	typed trees: a declaration with a logical or const parameter
-fn std::ops::impl#2::step	typed trees: a type this stage does not check yet
-fn std::ops::impl#2::next	typed trees: a `()` entry in `needs`
-fn std::ops::impl#3::step	typed trees: a type this stage does not check yet
-fn std::ops::impl#3::next	typed trees: a `()` entry in `needs`
-fn std::ops::impl#4::step	typed trees: a type this stage does not check yet
-fn std::ops::impl#4::next	typed trees: a `()` entry in `needs`
-fn std::ops::impl#5::step	typed trees: a type this stage does not check yet
-fn std::ops::impl#5::next	typed trees: a `()` entry in `needs`
-fn std::ops::impl#6::step	typed trees: a type this stage does not check yet
-fn std::ops::impl#6::next	typed trees: a `()` entry in `needs`
-fn std::ops::impl#7::step	typed trees: a type this stage does not check yet
-fn std::ops::impl#7::next	typed trees: a `()` entry in `needs`
-fn std::ops::impl#8::step	typed trees: a type this stage does not check yet
-fn std::ops::impl#8::next	typed trees: a `()` entry in `needs`
-fn std::ops::impl#9::step	typed trees: a type this stage does not check yet
-fn std::ops::impl#9::next	typed trees: a `()` entry in `needs`
-fn std::ops::impl#10::step	typed trees: a type this stage does not check yet
-fn std::ops::impl#10::next	typed trees: a `()` entry in `needs`
-fn std::ops::impl#11::step	typed trees: a type this stage does not check yet
-fn std::ops::impl#11::next	typed trees: a `()` entry in `needs`
-fn std::ops::impl#12::step	typed trees: a type this stage does not check yet
-fn std::ops::impl#12::next	typed trees: a `()` entry in `needs`
-fn std::ops::impl#13::step	typed trees: a type this stage does not check yet
-fn std::ops::impl#13::next	typed trees: a `()` entry in `needs`
+fn std::ops::impl#2::step	typed trees: a value whose model is not computed yet
+fn std::ops::impl#2::next	typed trees: a value whose model is not computed yet
+fn std::ops::impl#3::step	typed trees: a value whose model is not computed yet
+fn std::ops::impl#3::next	typed trees: a value whose model is not computed yet
+fn std::ops::impl#4::step	typed trees: a value whose model is not computed yet
+fn std::ops::impl#4::next	typed trees: a value whose model is not computed yet
+fn std::ops::impl#5::step	typed trees: a value whose model is not computed yet
+fn std::ops::impl#5::next	typed trees: a value whose model is not computed yet
+fn std::ops::impl#6::step	typed trees: a value whose model is not computed yet
+fn std::ops::impl#6::next	typed trees: a value whose model is not computed yet
+fn std::ops::impl#7::step	typed trees: a value whose model is not computed yet
+fn std::ops::impl#7::next	typed trees: a value whose model is not computed yet
+fn std::ops::impl#8::step	typed trees: a value whose model is not computed yet
+fn std::ops::impl#8::next	typed trees: a value whose model is not computed yet
+fn std::ops::impl#9::step	typed trees: a value whose model is not computed yet
+fn std::ops::impl#9::next	typed trees: a value whose model is not computed yet
+fn std::ops::impl#10::step	typed trees: a value whose model is not computed yet
+fn std::ops::impl#10::next	typed trees: a value whose model is not computed yet
+fn std::ops::impl#11::step	typed trees: a value whose model is not computed yet
+fn std::ops::impl#11::next	typed trees: a value whose model is not computed yet
+fn std::ops::impl#12::step	typed trees: a value whose model is not computed yet
+fn std::ops::impl#12::next	typed trees: a value whose model is not computed yet
+fn std::ops::impl#13::step	typed trees: a value whose model is not computed yet
+fn std::ops::impl#13::next	typed trees: a value whose model is not computed yet
 fn std::option::Option::is_some	typed trees: a value whose model is not computed yet
 fn std::option::Option::is_none	typed trees: a value whose model is not computed yet
 fn std::option::Option::unwrap	typed trees: a call of a runtime function in logical code
@@ -598,28 +598,28 @@ fn std::prim::impl#0::to_be_bytes	typed trees: this logical expression (IndexExp
 fn std::prim::impl#0::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#0::to_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#4::cmp	typed trees: a value whose model is not computed yet
-fn std::prim::impl#5::add	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#5::add	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#6::add_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#7::sub	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#7::sub	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#8::sub_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#9::mul	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#9::mul	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#10::mul_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#11::div	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#11::div	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#12::div_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#13::rem	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#13::rem	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#14::rem_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#15::shl	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#15::shl	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#16::shl_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#17::shr	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#18::shr_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#19::bitand	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#20::bitand_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#21::bitor	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#22::bitor_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#23::bitxor	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#24::bitxor_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#25::neg	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#26::not	typed trees: a type this stage does not check yet
+fn std::prim::impl#17::shr	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#18::shr_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#19::bitand	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#20::bitand_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#21::bitor	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#22::bitor_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#23::bitxor	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#24::bitxor_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#25::neg	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#26::not	elaboration: a logical member at a run-time type is not supported yet
 fn std::prim::impl#27::add_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#27::add_assign_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#27::sub_ok_eq	elaboration: a logical value of this type is not supported yet
@@ -641,7 +641,7 @@ fn std::prim::impl#27::bitor_assign_ok_eq	elaboration: a logical value of this t
 fn std::prim::impl#27::bitxor_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#27::bitxor_assign_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#27::neg_ok_eq	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#27::not_value_eq	typed trees: a type this stage does not check yet
+fn std::prim::impl#27::not_value_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#28::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#28::checked_add	typed trees: a value whose model is not computed yet
 fn std::prim::impl#28::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
@@ -669,28 +669,28 @@ fn std::prim::impl#28::to_be_bytes	typed trees: this logical expression (IndexEx
 fn std::prim::impl#28::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#28::to_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#32::cmp	typed trees: a value whose model is not computed yet
-fn std::prim::impl#33::add	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#33::add	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#34::add_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#35::sub	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#35::sub	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#36::sub_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#37::mul	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#37::mul	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#38::mul_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#39::div	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#39::div	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#40::div_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#41::rem	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#41::rem	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#42::rem_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#43::shl	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#43::shl	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#44::shl_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#45::shr	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#46::shr_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#47::bitand	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#48::bitand_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#49::bitor	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#50::bitor_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#51::bitxor	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#52::bitxor_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#53::neg	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#54::not	typed trees: a type this stage does not check yet
+fn std::prim::impl#45::shr	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#46::shr_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#47::bitand	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#48::bitand_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#49::bitor	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#50::bitor_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#51::bitxor	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#52::bitxor_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#53::neg	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#54::not	elaboration: a logical member at a run-time type is not supported yet
 fn std::prim::impl#55::add_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#55::add_assign_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#55::sub_ok_eq	elaboration: a logical value of this type is not supported yet
@@ -712,7 +712,7 @@ fn std::prim::impl#55::bitor_assign_ok_eq	elaboration: a logical value of this t
 fn std::prim::impl#55::bitxor_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#55::bitxor_assign_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#55::neg_ok_eq	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#55::not_value_eq	typed trees: a type this stage does not check yet
+fn std::prim::impl#55::not_value_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#56::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#56::checked_add	typed trees: a value whose model is not computed yet
 fn std::prim::impl#56::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
@@ -740,28 +740,28 @@ fn std::prim::impl#56::to_be_bytes	typed trees: this logical expression (IndexEx
 fn std::prim::impl#56::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#56::to_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#60::cmp	typed trees: a value whose model is not computed yet
-fn std::prim::impl#61::add	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#61::add	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#62::add_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#63::sub	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#63::sub	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#64::sub_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#65::mul	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#65::mul	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#66::mul_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#67::div	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#67::div	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#68::div_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#69::rem	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#69::rem	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#70::rem_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#71::shl	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#71::shl	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#72::shl_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#73::shr	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#74::shr_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#75::bitand	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#76::bitand_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#77::bitor	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#78::bitor_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#79::bitxor	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#80::bitxor_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#81::neg	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#82::not	typed trees: a type this stage does not check yet
+fn std::prim::impl#73::shr	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#74::shr_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#75::bitand	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#76::bitand_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#77::bitor	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#78::bitor_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#79::bitxor	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#80::bitxor_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#81::neg	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#82::not	elaboration: a logical member at a run-time type is not supported yet
 fn std::prim::impl#83::add_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#83::add_assign_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#83::sub_ok_eq	elaboration: a logical value of this type is not supported yet
@@ -783,7 +783,7 @@ fn std::prim::impl#83::bitor_assign_ok_eq	elaboration: a logical value of this t
 fn std::prim::impl#83::bitxor_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#83::bitxor_assign_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#83::neg_ok_eq	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#83::not_value_eq	typed trees: a type this stage does not check yet
+fn std::prim::impl#83::not_value_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#84::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#84::checked_add	typed trees: a value whose model is not computed yet
 fn std::prim::impl#84::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
@@ -811,28 +811,28 @@ fn std::prim::impl#84::to_be_bytes	typed trees: this logical expression (IndexEx
 fn std::prim::impl#84::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#84::to_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#88::cmp	typed trees: a value whose model is not computed yet
-fn std::prim::impl#89::add	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#89::add	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#90::add_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#91::sub	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#91::sub	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#92::sub_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#93::mul	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#93::mul	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#94::mul_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#95::div	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#95::div	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#96::div_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#97::rem	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#97::rem	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#98::rem_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#99::shl	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#99::shl	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#100::shl_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#101::shr	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#102::shr_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#103::bitand	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#104::bitand_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#105::bitor	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#106::bitor_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#107::bitxor	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#108::bitxor_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#109::neg	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#110::not	typed trees: a type this stage does not check yet
+fn std::prim::impl#101::shr	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#102::shr_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#103::bitand	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#104::bitand_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#105::bitor	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#106::bitor_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#107::bitxor	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#108::bitxor_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#109::neg	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#110::not	elaboration: a logical member at a run-time type is not supported yet
 fn std::prim::impl#111::add_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#111::add_assign_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#111::sub_ok_eq	elaboration: a logical value of this type is not supported yet
@@ -854,7 +854,7 @@ fn std::prim::impl#111::bitor_assign_ok_eq	elaboration: a logical value of this 
 fn std::prim::impl#111::bitxor_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#111::bitxor_assign_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#111::neg_ok_eq	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#111::not_value_eq	typed trees: a type this stage does not check yet
+fn std::prim::impl#111::not_value_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#112::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#112::checked_add	typed trees: a value whose model is not computed yet
 fn std::prim::impl#112::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
@@ -882,28 +882,28 @@ fn std::prim::impl#112::to_be_bytes	typed trees: this logical expression (IndexE
 fn std::prim::impl#112::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#112::to_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#116::cmp	typed trees: a value whose model is not computed yet
-fn std::prim::impl#117::add	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#117::add	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#118::add_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#119::sub	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#119::sub	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#120::sub_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#121::mul	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#121::mul	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#122::mul_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#123::div	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#123::div	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#124::div_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#125::rem	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#125::rem	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#126::rem_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#127::shl	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#127::shl	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#128::shl_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#129::shr	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#130::shr_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#131::bitand	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#132::bitand_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#133::bitor	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#134::bitor_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#135::bitxor	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#136::bitxor_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#137::neg	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#138::not	typed trees: a type this stage does not check yet
+fn std::prim::impl#129::shr	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#130::shr_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#131::bitand	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#132::bitand_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#133::bitor	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#134::bitor_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#135::bitxor	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#136::bitxor_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#137::neg	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#138::not	elaboration: a logical member at a run-time type is not supported yet
 fn std::prim::impl#139::add_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#139::add_assign_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#139::sub_ok_eq	elaboration: a logical value of this type is not supported yet
@@ -925,7 +925,7 @@ fn std::prim::impl#139::bitor_assign_ok_eq	elaboration: a logical value of this 
 fn std::prim::impl#139::bitxor_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#139::bitxor_assign_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#139::neg_ok_eq	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#139::not_value_eq	typed trees: a type this stage does not check yet
+fn std::prim::impl#139::not_value_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#140::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#140::checked_add	typed trees: a value whose model is not computed yet
 fn std::prim::impl#140::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
@@ -953,28 +953,28 @@ fn std::prim::impl#140::to_be_bytes	typed trees: this logical expression (IndexE
 fn std::prim::impl#140::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#140::to_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#144::cmp	typed trees: a value whose model is not computed yet
-fn std::prim::impl#145::add	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#145::add	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#146::add_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#147::sub	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#147::sub	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#148::sub_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#149::mul	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#149::mul	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#150::mul_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#151::div	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#151::div	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#152::div_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#153::rem	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#153::rem	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#154::rem_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#155::shl	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#155::shl	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#156::shl_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#157::shr	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#158::shr_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#159::bitand	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#160::bitand_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#161::bitor	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#162::bitor_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#163::bitxor	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#164::bitxor_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#165::neg	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#166::not	typed trees: a type this stage does not check yet
+fn std::prim::impl#157::shr	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#158::shr_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#159::bitand	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#160::bitand_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#161::bitor	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#162::bitor_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#163::bitxor	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#164::bitxor_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#165::neg	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#166::not	elaboration: a logical member at a run-time type is not supported yet
 fn std::prim::impl#167::add_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#167::add_assign_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#167::sub_ok_eq	elaboration: a logical value of this type is not supported yet
@@ -996,7 +996,7 @@ fn std::prim::impl#167::bitor_assign_ok_eq	elaboration: a logical value of this 
 fn std::prim::impl#167::bitxor_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#167::bitxor_assign_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#167::neg_ok_eq	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#167::not_value_eq	typed trees: a type this stage does not check yet
+fn std::prim::impl#167::not_value_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#168::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#168::checked_add	typed trees: a value whose model is not computed yet
 fn std::prim::impl#168::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
@@ -1024,27 +1024,27 @@ fn std::prim::impl#168::to_be_bytes	typed trees: this logical expression (IndexE
 fn std::prim::impl#168::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#168::to_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#172::cmp	typed trees: a value whose model is not computed yet
-fn std::prim::impl#173::add	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#173::add	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#174::add_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#175::sub	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#175::sub	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#176::sub_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#177::mul	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#177::mul	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#178::mul_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#179::div	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#179::div	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#180::div_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#181::rem	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#181::rem	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#182::rem_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#183::shl	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#183::shl	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#184::shl_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#185::shr	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#186::shr_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#187::bitand	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#188::bitand_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#189::bitor	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#190::bitor_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#191::bitxor	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#192::bitxor_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#193::not	typed trees: a type this stage does not check yet
+fn std::prim::impl#185::shr	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#186::shr_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#187::bitand	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#188::bitand_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#189::bitor	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#190::bitor_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#191::bitxor	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#192::bitxor_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#193::not	elaboration: a logical member at a run-time type is not supported yet
 fn std::prim::impl#194::add_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#194::add_assign_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#194::sub_ok_eq	elaboration: a logical value of this type is not supported yet
@@ -1065,7 +1065,7 @@ fn std::prim::impl#194::bitor_ok_eq	elaboration: a logical value of this type is
 fn std::prim::impl#194::bitor_assign_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#194::bitxor_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#194::bitxor_assign_ok_eq	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#194::not_value_eq	typed trees: a type this stage does not check yet
+fn std::prim::impl#194::not_value_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#195::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#195::checked_add	typed trees: a value whose model is not computed yet
 fn std::prim::impl#195::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
@@ -1093,27 +1093,27 @@ fn std::prim::impl#195::to_be_bytes	typed trees: this logical expression (IndexE
 fn std::prim::impl#195::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#195::to_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#199::cmp	typed trees: a value whose model is not computed yet
-fn std::prim::impl#200::add	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#200::add	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#201::add_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#202::sub	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#202::sub	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#203::sub_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#204::mul	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#204::mul	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#205::mul_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#206::div	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#206::div	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#207::div_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#208::rem	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#208::rem	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#209::rem_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#210::shl	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#210::shl	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#211::shl_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#212::shr	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#213::shr_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#214::bitand	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#215::bitand_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#216::bitor	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#217::bitor_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#218::bitxor	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#219::bitxor_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#220::not	typed trees: a type this stage does not check yet
+fn std::prim::impl#212::shr	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#213::shr_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#214::bitand	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#215::bitand_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#216::bitor	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#217::bitor_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#218::bitxor	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#219::bitxor_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#220::not	elaboration: a logical member at a run-time type is not supported yet
 fn std::prim::impl#221::add_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#221::add_assign_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#221::sub_ok_eq	elaboration: a logical value of this type is not supported yet
@@ -1134,7 +1134,7 @@ fn std::prim::impl#221::bitor_ok_eq	elaboration: a logical value of this type is
 fn std::prim::impl#221::bitor_assign_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#221::bitxor_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#221::bitxor_assign_ok_eq	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#221::not_value_eq	typed trees: a type this stage does not check yet
+fn std::prim::impl#221::not_value_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#222::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#222::checked_add	typed trees: a value whose model is not computed yet
 fn std::prim::impl#222::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
@@ -1162,27 +1162,27 @@ fn std::prim::impl#222::to_be_bytes	typed trees: this logical expression (IndexE
 fn std::prim::impl#222::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#222::to_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#226::cmp	typed trees: a value whose model is not computed yet
-fn std::prim::impl#227::add	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#227::add	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#228::add_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#229::sub	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#229::sub	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#230::sub_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#231::mul	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#231::mul	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#232::mul_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#233::div	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#233::div	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#234::div_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#235::rem	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#235::rem	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#236::rem_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#237::shl	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#237::shl	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#238::shl_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#239::shr	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#240::shr_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#241::bitand	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#242::bitand_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#243::bitor	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#244::bitor_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#245::bitxor	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#246::bitxor_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#247::not	typed trees: a type this stage does not check yet
+fn std::prim::impl#239::shr	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#240::shr_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#241::bitand	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#242::bitand_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#243::bitor	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#244::bitor_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#245::bitxor	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#246::bitxor_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#247::not	elaboration: a logical member at a run-time type is not supported yet
 fn std::prim::impl#248::add_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#248::add_assign_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#248::sub_ok_eq	elaboration: a logical value of this type is not supported yet
@@ -1203,7 +1203,7 @@ fn std::prim::impl#248::bitor_ok_eq	elaboration: a logical value of this type is
 fn std::prim::impl#248::bitor_assign_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#248::bitxor_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#248::bitxor_assign_ok_eq	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#248::not_value_eq	typed trees: a type this stage does not check yet
+fn std::prim::impl#248::not_value_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#249::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#249::checked_add	typed trees: a value whose model is not computed yet
 fn std::prim::impl#249::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
@@ -1231,27 +1231,27 @@ fn std::prim::impl#249::to_be_bytes	typed trees: this logical expression (IndexE
 fn std::prim::impl#249::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#249::to_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#253::cmp	typed trees: a value whose model is not computed yet
-fn std::prim::impl#254::add	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#254::add	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#255::add_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#256::sub	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#256::sub	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#257::sub_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#258::mul	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#258::mul	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#259::mul_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#260::div	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#260::div	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#261::div_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#262::rem	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#262::rem	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#263::rem_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#264::shl	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#264::shl	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#265::shl_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#266::shr	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#267::shr_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#268::bitand	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#269::bitand_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#270::bitor	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#271::bitor_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#272::bitxor	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#273::bitxor_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#274::not	typed trees: a type this stage does not check yet
+fn std::prim::impl#266::shr	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#267::shr_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#268::bitand	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#269::bitand_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#270::bitor	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#271::bitor_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#272::bitxor	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#273::bitxor_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#274::not	elaboration: a logical member at a run-time type is not supported yet
 fn std::prim::impl#275::add_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#275::add_assign_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#275::sub_ok_eq	elaboration: a logical value of this type is not supported yet
@@ -1272,7 +1272,7 @@ fn std::prim::impl#275::bitor_ok_eq	elaboration: a logical value of this type is
 fn std::prim::impl#275::bitor_assign_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#275::bitxor_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#275::bitxor_assign_ok_eq	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#275::not_value_eq	typed trees: a type this stage does not check yet
+fn std::prim::impl#275::not_value_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#276::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#276::checked_add	typed trees: a value whose model is not computed yet
 fn std::prim::impl#276::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
@@ -1300,27 +1300,27 @@ fn std::prim::impl#276::to_be_bytes	typed trees: this logical expression (IndexE
 fn std::prim::impl#276::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#276::to_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#280::cmp	typed trees: a value whose model is not computed yet
-fn std::prim::impl#281::add	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#281::add	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#282::add_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#283::sub	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#283::sub	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#284::sub_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#285::mul	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#285::mul	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#286::mul_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#287::div	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#287::div	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#288::div_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#289::rem	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#289::rem	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#290::rem_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#291::shl	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#291::shl	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#292::shl_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#293::shr	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#294::shr_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#295::bitand	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#296::bitand_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#297::bitor	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#298::bitor_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#299::bitxor	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#300::bitxor_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#301::not	typed trees: a type this stage does not check yet
+fn std::prim::impl#293::shr	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#294::shr_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#295::bitand	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#296::bitand_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#297::bitor	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#298::bitor_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#299::bitxor	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#300::bitxor_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#301::not	elaboration: a logical member at a run-time type is not supported yet
 fn std::prim::impl#302::add_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#302::add_assign_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#302::sub_ok_eq	elaboration: a logical value of this type is not supported yet
@@ -1341,7 +1341,7 @@ fn std::prim::impl#302::bitor_ok_eq	elaboration: a logical value of this type is
 fn std::prim::impl#302::bitor_assign_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#302::bitxor_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#302::bitxor_assign_ok_eq	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#302::not_value_eq	typed trees: a type this stage does not check yet
+fn std::prim::impl#302::not_value_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#303::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#303::checked_add	typed trees: a value whose model is not computed yet
 fn std::prim::impl#303::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
@@ -1369,27 +1369,27 @@ fn std::prim::impl#303::to_be_bytes	typed trees: this logical expression (IndexE
 fn std::prim::impl#303::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#303::to_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#307::cmp	typed trees: a value whose model is not computed yet
-fn std::prim::impl#308::add	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#308::add	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#309::add_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#310::sub	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#310::sub	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#311::sub_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#312::mul	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#312::mul	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#313::mul_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#314::div	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#314::div	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#315::div_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#316::rem	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#316::rem	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#317::rem_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#318::shl	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#318::shl	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#319::shl_assign	typed trees: a type this stage does not check yet
-fn std::prim::impl#320::shr	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#321::shr_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#322::bitand	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#323::bitand_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#324::bitor	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#325::bitor_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#326::bitxor	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#327::bitxor_assign	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#328::not	typed trees: a type this stage does not check yet
+fn std::prim::impl#320::shr	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#321::shr_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#322::bitand	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#323::bitand_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#324::bitor	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#325::bitor_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#326::bitxor	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#327::bitxor_assign	elaboration: `unfold!` of a logic fn whose definition does not lower is not supported yet
+fn std::prim::impl#328::not	elaboration: a logical member at a run-time type is not supported yet
 fn std::prim::impl#329::add_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#329::add_assign_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#329::sub_ok_eq	elaboration: a logical value of this type is not supported yet
@@ -1410,7 +1410,7 @@ fn std::prim::impl#329::bitor_ok_eq	elaboration: a logical value of this type is
 fn std::prim::impl#329::bitor_assign_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#329::bitxor_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#329::bitxor_assign_ok_eq	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#329::not_value_eq	typed trees: a type this stage does not check yet
+fn std::prim::impl#329::not_value_eq	elaboration: a logical value of this type is not supported yet
 fn std::result::Result::is_ok	typed trees: a value whose model is not computed yet
 fn std::result::Result::is_err	typed trees: a value whose model is not computed yet
 fn std::result::Result::unwrap	typed trees: a call of a runtime function in logical code
