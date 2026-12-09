@@ -88,11 +88,12 @@ end CoreError
 /-- A rejection, with the rule that rejects. -/
 abbrev Chk := Except CoreError
 
-/-- The next fresh name, and for each join point being checked the locals
-found to differ at a jump to it. -/
+/-- The next fresh name, and for each jump to a join point being checked,
+the locals found to differ from the join point's and the locals moved-out
+there. -/
 structure Gen where
   next : Nat := 0
-  diffs : List (String × List String) := []
+  diffs : List (String × List String × List String) := []
 
 abbrev M := StateT Gen Chk
 
@@ -648,14 +649,25 @@ def differing (listed : List (String × String)) (S base : State Tm LT) : Chk (L
     (err "core.check.join" "a local's type differs from that at the join point")
   pure ((mine.zip theirs).filterMap fun e => if e.1.2.content == e.2.2.content then none else some e.1.1)
 
-def recordDiffs (j : String) (d : List String) : M Unit :=
-  modify fun g => { g with diffs := (j, d) :: g.diffs }
+def recordDiffs (j : String) (d moved : List String) : M Unit :=
+  modify fun g => { g with diffs := (j, d, moved) :: g.diffs }
 
-/-- The locals recorded for `j`, which are then forgotten. -/
-def takeDiffs (j : String) : M (List String) := do
+/-- The jumps recorded for `j`, which are then forgotten. -/
+def takeJumps (j : String) : M (List (List String × List String)) := do
   let g ← get
   set { g with diffs := g.diffs.filter (·.1 != j) }
-  pure ((g.diffs.filter (·.1 == j)).flatMap Prod.snd).eraseDups
+  pure ((g.diffs.filter (·.1 == j)).map Prod.snd)
+
+/-- Put back the jumps of an enclosing join point of the same name. -/
+def putJumps (j : String) (es : List (List String × List String)) : M Unit :=
+  modify fun g => { g with diffs := es.reverse.map (fun e => (j, e)) ++ g.diffs }
+
+/-- The locals that differ at some jump to `j`, and those moved-out at every
+jump to it, which are then forgotten. -/
+def takeDiffs (j : String) : M (List String × List String) := do
+  let es ← takeJumps j
+  let d := (es.flatMap Prod.fst).eraseDups
+  pure (d, d.filter fun x => es.all fun e => e.2.contains x)
 
 /-- `Arrives`, with the unavailable locals computed: every unlisted local
 that differs from the join point's must be one that may merge as
@@ -666,16 +678,17 @@ def arrives (S : State Tm LT) (j : String) (sig : JoinSig Tm LT) (as : List (LAr
   let S2 ← jumpArgs K O S σ as sig.params
   need (noLinear K S2) (err "core.check.return" "a linear permission is left in L at a jump")
   let d ← differing sig.listed S sig.base
-  need (d.all (mergeable O sig.base))
-    (err "core.check.join" "a place differs from its state at the join point and is not a plain unborrowed local")
+  let moved := (S.locals.filter fun e => e.2.content == .moved).map Prod.fst
+  need (d.all fun x => mergeable O sig.base x || moved.contains x)
+    (err "core.check.join" "a place differs from its state at the join point and is neither moved-out nor a plain unborrowed local")
   need (S.holds == sig.base.holds) (err "core.check.hold.exit" "the holds in force differ from those at the join point")
   need (lentPerms S2 == lentPerms sig.base)
     (err "core.check.join" "a lent permission differs from its state at the join point")
-  recordDiffs j d
+  recordDiffs j d moved
 
 /-- `Enters`. -/
 def enters (base : State Tm LT) (listed : List (String × String)) (params : List (String × LT))
-    (unavailable : List String) : Chk (State Tm LT) := do
+    (unavailable moved : List String) : Chk (State Tm LT) := do
   let names := listed.map Prod.snd ++ params.map Prod.fst
   need (decide names.Nodup) (err "core.check.join" "a variable or parameter of the join point is repeated")
   need (names.all fun v => decide (v ∉ base.names)) (err "core.check.join" "a variable of the join point is not fresh")
@@ -683,8 +696,8 @@ def enters (base : State Tm LT) (listed : List (String × String)) (params : Lis
     match base.lookup xv.1 with
     | some l => pure (xv.2, K.snap l.ty)
     | none => throw (err "core.check.join" s!"no local {xv.1}")
-  need (unavailable.all fun x => mergeable O base x && x ∉ listed.map Prod.fst)
-    (err "core.check.join" "a local that merges as unavailable is not plain and unborrowed")
+  need (unavailable.all fun x => (mergeable O base x || moved.contains x) && x ∉ listed.map Prod.fst)
+    (err "core.check.join" "a local that merges as unavailable is not plain and unborrowed, nor moved-out on every path")
   pure
     { locals := base.locals.map (fun e =>
         match listed.lookup e.1 with
@@ -1084,11 +1097,11 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     need (O.hasType S.logic pr (K.isVariant t v)) (err "core.check.select" "the proof does not fix the variant")
     inRest <| checkStmt sig J { S with known := (rp, v) :: S.known } s
   | .join j listed params body rest => do
-    let outer ← takeDiffs j
+    let outer ← takeJumps j
     inChild 1 <| checkStmt sig ((j, { listed, params, base := S }) :: J) S rest
-    let U ← takeDiffs j
-    recordDiffs j outer
-    let Sb ← enters K O S listed params U
+    let (U, moved) ← takeDiffs j
+    putJumps j outer
+    let Sb ← enters K O S listed params U moved
     inChild 0 <| checkStmt sig J Sb body
   | .jump j as => do
     let some js := J.lookup j | throw (err "core.check.join" s!"no join point {j}")
@@ -1096,8 +1109,8 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
   | .loop l listed params inits exitListed exitParams body rest => do
     let head : JoinSig Tm LT := { listed, params, base := S }
     let exit : JoinSig Tm LT := { listed := exitListed, params := exitParams, base := S }
-    let outerHead ← takeDiffs l
-    let outerExit ← takeDiffs (l ++ ".exit")
+    let outerHead ← takeJumps l
+    let outerExit ← takeJumps (l ++ ".exit")
     arrives K O S l head inits
     let _ ← takeDiffs l
     let saved ← get
@@ -1106,15 +1119,17 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     for _ in List.range (S.locals.length + 1) do
       if !stable then
         modify fun g => { g with diffs := saved.diffs }
-        let Sb ← enters K O S listed params U
+        -- Entering, every local is as at the loop: none is moved-out on
+        -- every arrival at the head that is not moved-out before it.
+        let Sb ← enters K O S listed params U []
         inChild 0 <| checkStmt sig ((l, head) :: (l ++ ".exit", exit) :: J) Sb body
-        let d ← takeDiffs l
+        let (d, _) ← takeDiffs l
         if d.all (U.contains ·) then stable := true else U := (U ++ d).eraseDups
     need stable (err "core.check.loop" "the locals unavailable at the loop head do not settle")
-    let Ue ← takeDiffs (l ++ ".exit")
-    recordDiffs l outerHead
-    recordDiffs (l ++ ".exit") outerExit
-    let Sa ← enters K O S exitListed exitParams Ue
+    let (Ue, movedE) ← takeDiffs (l ++ ".exit")
+    putJumps l outerHead
+    putJumps (l ++ ".exit") outerExit
+    let Sa ← enters K O S exitListed exitParams Ue movedE
     inChild 1 <| checkStmt sig J Sa rest
   | .continue l as => do
     let some js := J.lookup l | throw (err "core.check.loop" s!"no loop {l}")

@@ -457,6 +457,37 @@ def limit (init : Const := .int 5 8 false) (mutable := false) : StaticDecl :=
 /-- A string literal's static: `str`, initialized with its text. -/
 def hello : StaticDecl := { name := "%str0", ty := .str, init := .str "hello" }
 
+/-! ## Joins (`core.check.join`, `values.open.join`) -/
+
+def opt : Ty := .named "Opt" [] []
+
+/-- `fn sink(o: Opt) -> bool`, which consumes its argument. -/
+def sinkSig : Sig := { params := [("o", .val, opt)], ret := .owned .bool }
+
+/-- `fn spend(c: bool, o: Opt) -> bool`. -/
+def spendSig : Sig := { params := [("c", .val, .bool), ("o", .val, opt)], ret := .owned .bool }
+
+/-- `var r: bool; join j = return r in case c { true => r := sink(move o); jump j
+| false => <other>; jump j }` -/
+def spendBody (other : S) : S :=
+  let sink : S := .assign (loc "r")
+    (.call { callee := .fn "sink" } [.val (.move (loc "o"))] [] [] []) (.jump "j" [])
+  .var "r" .bool (.join "j" [("r", "rv")] [] (.ret (.copy (loc "r")) [])
+    (.case (.copy (loc "c")) "h" [("true", [], sink), ("false", [], other)]))
+
+/-- A place that is not plain may differ at a join only by being moved-out
+on every path (`values.open.join`). -/
+def joinCases : List TraitCase := [
+  { name := "a local moved on every path into a join", fns := [("pair_get", pairGetSig), ("sink", sinkSig)], bodies := [("pair_get", pairGetBody)],
+    sig := spendSig,
+    body := spendBody (.assign (loc "r")
+      (.call { callee := .fn "sink" } [.val (.move (loc "o"))] [] [] []) (.jump "j" [])),
+    expect := "ok" },
+  { name := "a local moved on one path into a join", fns := [("pair_get", pairGetSig), ("sink", sinkSig)], bodies := [("pair_get", pairGetBody)],
+    sig := spendSig,
+    body := spendBody (.assign (loc "r") (.use (.const (.bool true))) (.jump "j" [])),
+    expect := "core.check.join" }]
+
 /-- Statics (`core.check.static`): their content is their initializer's
 term; a string literal is a static of type `str`, never an operand. -/
 def staticCases : List TraitCase := [
@@ -631,6 +662,7 @@ def programs (base : Program) : List (String × Program) :=
     (s!"kernel proofs, {t.name}", { P with fns := P.fns ++ [("main", t.sig)], bodies := [("main", t.body)] })) ++
   traitCases.map (fun t => (s!"trait members, {t.name}", traitProgram P t)) ++
   staticCases.map (fun t => (s!"statics, {t.name}", traitProgram P t)) ++
-  primCases.map fun t => (s!"primitive operations, {t.name}", traitProgram P t)
+  primCases.map (fun t => (s!"primitive operations, {t.name}", traitProgram P t)) ++
+  joinCases.map fun t => (s!"joins, {t.name}", traitProgram P t)
 
 end Proverb.CoreSpec.Kernel.KernelLitmus
