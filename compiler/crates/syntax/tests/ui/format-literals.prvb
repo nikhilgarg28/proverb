@@ -3,3 +3,4 @@ fn b(x: u32) { debug!(f"{}"); }
 fn c(x: u32) { debug!(f"x } y"); }
 fn d(x: u32) { debug!(f"{x:q}"); }
 fn e(x: u32) { debug!(f"{x"); }
+fn g(x: u32) { debug!(f"{x y}"); }
