@@ -1406,9 +1406,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
             && !self.by_model(found, ety)
             && !(self.logic && self.numbers_known(found, ety))
             && !self.unify(found, ety)
+            && !self.own_model(found, ety)
             && !(self.logic && self.stands_for(found, ety))
         {
-            self.mismatch(n, exp, found);
+            self.mismatch(
+                n,
+                &Exp {
+                    ty: ety,
+                    why: exp.why.clone(),
+                },
+                found,
+            );
         }
     }
 
@@ -1714,6 +1722,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             (Kind::Adt(id, _), _) => self.cx.sigs.adts.get(&id).is_some_and(|a| !a.logical),
             (Kind::Array(..) | Kind::Slice(_) | Kind::Param(_) | Kind::Associated(..), _) => true,
+            _ => false,
+        }
+    }
+
+    /// A value where its own model is expected, `x: T` at `<T as Model>::M`,
+    /// stands for it (`types.logical.model`).
+    fn own_model(&mut self, found: Ty, expected: Ty) -> bool {
+        let expected = self.shallow(expected);
+        match self.tys.kind(expected) {
+            Kind::Associated(id, _, l)
+                if Some(id) == self.cx.sigs.model_trait && self.tys.len(l) == 1 =>
+            {
+                let receiver = self.tys.at(l, 0);
+                self.unify(found, receiver)
+            }
             _ => false,
         }
     }
