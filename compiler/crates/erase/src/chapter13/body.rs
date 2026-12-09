@@ -16,7 +16,7 @@ use super::ty::{RTy, Subst, bind};
 use super::{Cx, Instance, Kind, trait_decl, unsupported};
 use crate::ir::*;
 use crate::{IntegerValue, Result};
-pub(crate) use shared::thunk_abi;
+pub(crate) use shared::{byte_ptr, thunk_abi};
 
 pub(crate) struct Lowered {
     pub(crate) function: Function,
@@ -24,7 +24,7 @@ pub(crate) struct Lowered {
     pub(crate) callees: Vec<Instance>,
     /// The member tables it refers to, by trait and concrete type: a static
     /// past the program's own, `Root::Static(statics + k)`, is the `k`th.
-    pub(crate) tables: Vec<(String, Ty)>,
+    pub(crate) tables: Vec<(super::Table, Ty)>,
 }
 
 /// What a name stands for.
@@ -69,7 +69,7 @@ struct Fx<'a, 'p> {
     shared: Option<shared::Shared>,
     /// The member tables the function refers to: a static past the
     /// program's own, `Root::Static(statics + k)`, is the `k`th.
-    tables: Vec<(String, Ty)>,
+    tables: Vec<(super::Table, Ty)>,
 }
 
 fn tuple_index(f: &str) -> Result<usize> {
@@ -1535,6 +1535,7 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
         Kind::Shared => return shared::lower_shared(cx, inst),
         Kind::Thunk { r#trait, member } => return shared::lower_thunk(cx, inst, r#trait, *member),
         Kind::Glue => return lower_glue(cx, inst),
+        Kind::RecordDrop => return lower_record_drop(cx, inst),
         Kind::Instance if shared && !inst.types.is_empty() => {
             return shared::lower_adapter(cx, inst);
         }
@@ -1583,6 +1584,37 @@ fn lower_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
     let work = fx.glue_body(Place::local(x), t)?;
     let ret = fx.emit(Stmt::Return(Operand::Unit));
     let body = fx.emit(Stmt::Block(vec![work, ret]));
+    Ok(fx.finish(instance_name(inst), crate::Linkage::Internal, params, result, Some(body)))
+}
+
+/// The drop entry of a concrete type's record, `fn(record: *u8, value:
+/// *u8)`: the type's drop glue on the value, or nothing for the entry of
+/// the types with no cleanup.
+fn lower_record_drop(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
+    let mut fx = Fx::new(cx, vec![]);
+    let record = fx.new_local("record", shared::byte_ptr());
+    let x = fx.new_local("x", shared::byte_ptr());
+    let params = [record, x]
+        .into_iter()
+        .map(|local| Param {
+            local,
+            mode: Mode::Value,
+        })
+        .collect();
+    let result = fx.type_id(RTy::Tuple(vec![]));
+    if let [t] = inst.types.as_slice() {
+        let rt = fx.rty(t)?;
+        let p = fx.typed_pointer(x, rt);
+        let glue = fx.glue(t)?;
+        let u = fx.temp(RTy::Tuple(vec![]));
+        fx.emit(Stmt::Assign(
+            Place::local(u),
+            Value::Call(glue, vec![Arg::Mutable(Place::local(p).deref())]),
+        ));
+    }
+    fx.emit(Stmt::Return(Operand::Unit));
+    let all = (0..fx.stmts.len()).map(StmtId).collect();
+    let body = fx.emit(Stmt::Block(all));
     Ok(fx.finish(instance_name(inst), crate::Linkage::Internal, params, result, Some(body)))
 }
 
