@@ -112,7 +112,7 @@ where
     // when `a + b` is defined
     logic fn add_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
     fn add<A: Assurance = Proved>(self, rhs: Rhs) -> (r: Output)
-        needs(&A::Token, bound: A::Bound<{Self::add_ok(self, rhs)}>)
+        needs(&A::Token, bound: @(A::bound(Self::add_ok(self, rhs))))
         gives(@(Self::add_ok(self, rhs)), @(widen(r) === self + rhs));
 }
 ```
@@ -205,7 +205,7 @@ where
 {
     logic fn add_assign_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
     fn add_assign<A: Assurance = Proved>(&mut self, rhs: Rhs)
-        needs(&A::Token, bound: A::Bound<{Self::add_assign_ok(self, rhs)}>)
+        needs(&A::Token, bound: @(A::bound(Self::add_assign_ok(self, rhs))))
         gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs));
 }
 ```
@@ -236,14 +236,14 @@ pub trait Index<I> {
     logic fn in_bounds(v: ModelOf<Self>, i: ModelOf<I>) -> Prop;
     logic fn index_value(v: ModelOf<Self>, i: ModelOf<I>) -> ModelOf<Output>;
     fn index<A: Assurance = Proved>(&self, i: I) -> (r: &Output)
-        needs(&Needs, &A::Token, bound: A::Bound<{Self::in_bounds(self, i)}>)
+        needs(&Needs, &A::Token, bound: @(A::bound(Self::in_bounds(self, i))))
         gives(@(Self::in_bounds(self, i)), @(r === Self::index_value(self, i)));
 }
 
 pub trait IndexMut<I>: Index<I> {
     fn index_mut<A: Assurance = Proved>(&mut self, i: I) -> &mut <Self as Index<I>>::Output
         needs(&<Self as Index<I>>::Needs, &A::Token,
-              bound: A::Bound<{Self::in_bounds(self, i)}>)
+              bound: @(A::bound(Self::in_bounds(self, i))))
         gives(@(Self::in_bounds(self, i)));
 }
 ```
@@ -274,56 +274,48 @@ until the owner decides the RFC.
 
 | Rule | Revision |
 |---|---|
-| `ops.assurance` (RFC 0003, accepted) | `Assurance` states a bound with an associated proof type in place of the disjunction with `exempt()`, and a method gives back the bound it was called with. See below |
+| `ops.assurance` (RFC 0003, accepted) | `Assurance` states a bound with a logic member `bound` in place of the disjunction with `exempt()`, and a method gives back the bound it was called with. See below |
 | `ops.index` | Replaced by `ops.index.trait`: the member `at` becomes `index`, with an assurance; the parameter `P` becomes the associated type `Needs`; `index_value` and `IndexMut` are added |
 | `logic.ops.total` | Logic `&`, `\|`, `^`, `<<`, `>>` on `Nat` and `Int`, and `!` on `Int`, are added with the meanings of `ops.trait.logic`; each logic operator other than on `Nat`, `Int` and `Bool` is a call of its trait. `logic.prop.forms` is unchanged: these operators build values, not propositions |
 | `types.logical.snapshot.int` | A bounded integer type has `&`, `\|`, `^`, `>>` and `!` within its width, as `ops.trait.logic` states. It still has no arithmetic |
-| `mod.std.builtin`, `types.class` | A new built-in class `Proof` in `std::class`, beside `Copy`, `Discard` and `Logical`: see `types.class.proof` below |
 | `ops.by.ops` (RFC 0036, accepted) | The explicit form of an operation that is a library member passes the bound by name, as `v.index(i) # {bound: h}` or `a.add(b) # {bound: h}`, not positionally as `v.index(i) # (h)`, since a positional `#` must supply every entry (`fn.contract.explicit.named`). P0323's help shows the named form |
-
-The new rule `types.class.proof`: `Proof` is the class of proof types.
-A type is `Proof` exactly when it is a proof type `@P`, or a type
-parameter or associated type declared `Proof`. An associated type
-declared `Proof` is checked at each implementation, as `Discard` is
-(`gen.assoc.discard`): an implementation whose value is not `Proof` is an
-error. A contract entry whose type is `Proof` is a proof entry
-(`fn.contract`), whether it is written `@(..)` or not, so it is erased,
-filled as a hole, or passed by name. `Proof` is never derived and a user
-type cannot implement it.
 
 The revised `ops.assurance`:
 
 ```
 trait Assurance {
     type Token: ?Discard + Fungible;          // what handling a failure needs
-    type Bound<p: Prop>: Proof;               // a proof type: what a call owes for the bound p
+    // what a call owes for the bound p
+    logic fn bound(p: Prop) -> Prop;
     // a bound owed for `p` serves for anything `p` implies
-    logic fn weaken<p: Prop, q: Prop>(b: Self::Bound<p>, h: @(p ==> q)) -> Self::Bound<q>;
+    logic fn weaken<p: Prop, q: Prop>(b: @(Self::bound(p)), h: @(p ==> q)) -> @(Self::bound(q));
     // what a body does where its bound is false
-    fn fail<p: Prop>(b: Self::Bound<p>, h: @(!p)) -> ! needs(&Token);
+    fn fail<p: Prop>(b: @(Self::bound(p)), h: @(!p)) -> ! needs(&Token);
 }
 ```
 
-A proposition given as `Bound`'s argument is written in braces when it is
-more than a name, as any expression in a generic argument list:
-`A::Bound<{x + x < pow2(32)}>`. `Proved` implements it with `Token = ()` and `Bound<p> = @p`, so its
+A member that takes an assurance owes `@(A::bound(p))`: a proof entry,
+since it is written `@(..)`, so it is erased, and filled as a hole or
+passed by name like any other. `Proved` implements it with
+`Token = ()` and `bound(p) = p`, so its entry is a proof of `p` and its
 `fail` cannot be reached: `b` and `h` contradict each other. `Asserted`
-implements it with `Token = Abort` and `Bound<p> = @true`, which any
-caller holds, and its `fail` calls `abort`. `Bound<p>` is declared
-`Proof`, so every implementation's value must be a proof type
-(`types.class.proof`), and generic code and the core know an entry of
-type `A::Bound<{..}>` is a proof entry: it is erased, and filled as a
-hole or passed by name like any `@(..)` entry. `exempt()`, `fail()`'s old
+implements it with `Token = Abort` and `bound(p) = true`, which any
+caller holds, and its `fail` calls `abort`. `bound` is a logic member
+(`gen.trait.logic`), and in code generic over `A` it is opaque. At
+`Proved` and `Asserted`, which are language items (`mod.attr.lang`), it
+is transparent: the entry at `A = Proved` is `@p` itself and at
+`A = Asserted` it is `@true`, with no lemma to unfold them, as the bodies
+of other implementations' logic members need (RFC 0008). `exempt()`, `fail()`'s old
 signature and the lemma `Asserted::exempted` are withdrawn. Each
 operation of `ops.no-test` has a method on its type with an assurance as
 a type parameter, which is the member of its operator trait
-(`ops.trait.prim`). It needs `&A::Token` and `A::Bound<p>`, where `p` is
+(`ops.trait.prim`). It needs `&A::Token` and `@(A::bound(p))`, where `p` is
 the trait's `_ok` member, which `std` states and exports as the bound,
 fails where `p` is false, and gives `p`:
 
 ```
 fn add<A: Assurance>(self, rhs: u32) -> (r: u32)
-    needs(&A::Token, bound: A::Bound<{Self::add_ok(self, rhs)}>)
+    needs(&A::Token, bound: @(A::bound(Self::add_ok(self, rhs))))
     gives(@(Self::add_ok(self, rhs)), @(widen(r) === self + rhs))
 ```
 

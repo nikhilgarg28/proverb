@@ -27,9 +27,9 @@ bound and the result:
 | `a.add(b) # {bound: h}` | By `h`; nothing is searched |
 
 To make the third form need no new member name, this RFC amends RFC
-0003's `Assurance`: the bound entry is `A::Bound<p>`, an associated proof
-type that is `@p` at `Proved` and `@true` at `Asserted`, in place of the
-disjunction `A::exempt() || p`. It also amends RFC 0003's integer
+0003's `Assurance`: the bound entry is `@(A::bound(p))`, where the logic
+member `bound` is `p` at `Proved` and `true` at `Asserted`, in place of
+the disjunction `A::exempt() || p`. It also amends RFC 0003's integer
 methods to give back their bound.
 
 `std` implements the traits for every integer type, with bodies that end
@@ -41,13 +41,13 @@ This RFC adds chapter 38 (`ops.trait`, `ops.trait.shape`,
 `ops.trait.logic`, `ops.trait.model`, `ops.trait.forms`, `ops.trait.prim`,
 `ops.trait.gives`, `ops.trait.assign`, `ops.index.trait`,
 `ops.trait.compare`). On acceptance `ops.index.trait` replaces
-`ops.index`, RFC 0003's `ops.assurance` is revised (`Bound<p>`, `weaken`,
+`ops.index`, RFC 0003's `ops.assurance` is revised (`bound`, `weaken`,
 the new `fail`, methods give their bound), and RFC 0036's `ops.by.ops`
 names `v.index(i) # {bound: h}` as the explicit form. It depends on RFC
 0003 (accepted, PR #114), RFC 0036 (accepted, PR #142) and RFC 0018
 (language items). Accepting it authorizes the chapter, its 18 package
 examples, and the rewrite of RFC 0003's five examples that use an assurance to
-`Bound`. Nothing has run.
+`bound`. Nothing has run.
 
 ## Motivation
 
@@ -90,7 +90,7 @@ where
     type Output;
     logic fn add_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
     fn add<A: Assurance = Proved>(self, rhs: Rhs) -> (r: Output)
-        needs(&A::Token, bound: A::Bound<{Self::add_ok(self, rhs)}>)
+        needs(&A::Token, bound: @(A::bound(Self::add_ok(self, rhs))))
         gives(@(Self::add_ok(self, rhs)), @(widen(r) === self + rhs));
 }
 ```
@@ -123,23 +123,22 @@ operations on bit positions (infinite two's complement for `Int`), and
 keeps a named member, `not_value`, for its result; the other bit and
 shift traits require their logic traits as `Add` does.
 
-**Assurance with a bound type.** RFC 0003's entry was
+**Assurance with a bound member.** RFC 0003's entry was
 `@(A::exempt() || p)`. A caller with a proof `h` of `p` could not pass it
 directly: it had to build the disjunction. The revised `Assurance` has
-`type Bound<p: Prop>: Proof`, `@p` at `Proved` and `@true` at `Asserted`.
-The class `Proof` (`types.class.proof`, added while building) makes each
-implementation keep the promise that `Bound<p>` is a proof type, and lets
-generic code and the core treat an `A::Bound<{..}>` entry as a proof
-entry without knowing `A`.
-Associated types are normalized once the implementation is known, so at
-`Proved` the entry is exactly `@p`: a hole searches for it, and
+a logic member `bound(p: Prop) -> Prop`, `p` at `Proved` and `true` at
+`Asserted`, and a member owes `@(A::bound(p))`. The entry is written
+`@(..)`, so it is a proof entry by its syntax, in generic code too, with
+no new class. `Proved` and `Asserted` are language items, and their
+`bound` is transparent, so at `Proved` the entry is exactly `@p`: a hole
+searches for it, and
 `# {bound: h}` passes it. At `Asserted` it is `@true`, so the call owes
 only `&Abort`, and the `prove!(Asserted::exempt())` line RFC 0003's
 examples needed is gone. Generic code over `A` passes its own bound on,
 through `A::weaken(bound, h)` where the callee's bound follows from its
 own. `fail` takes the bound and a proof that `p` is false: at `Proved`
 the two contradict each other, so it cannot be reached; at `Asserted` it
-aborts. `Bound<p>` is a proof type at every implementation, so it erases.
+aborts. The entry is a proof, so it erases.
 
 **Functions give their bound** (`ops.trait.gives`). A member that takes
 an assurance gives back, when it returns, the bound it was called with:
@@ -157,7 +156,7 @@ impl Add for u32 {
     type Output = u32;
     logic fn add_ok(a: Nat, b: Nat) -> Prop { a + b < pow2(32) }
     fn add<A: Assurance>(self, rhs: u32) -> (r: u32)
-        needs(&A::Token, bound: A::Bound<{Self::add_ok(self, rhs)}>)
+        needs(&A::Token, bound: @(A::bound(Self::add_ok(self, rhs))))
         gives(@(Self::add_ok(self, rhs)), @(widen(r) === self + rhs))
     { .. }
 }
@@ -192,8 +191,8 @@ parameter `P` from `ops.index` becomes an associated `type Needs`, the
 pattern of `gen.trait.perm`: a parameter that occurs only in `needs` is
 explicit (`fn.contract.determined`), so `v[i]` could never have chosen
 it. `Needs` is for permissions, found by type. Bounds are propositions
-about the arguments, so they go through `Bound<p>`, the same associated
-type mechanism indexed by a proposition. `v[i]` is the place
+about the arguments, so they go through `A::bound(p)`, as for the
+operators. `v[i]` is the place
 `*v.index<Proved>(i)`. `v.index<Asserted>(i)` tests, and
 `v.index(i) # {bound: h}` takes the proof. `at` is gone. A total method
 such as `get(i) -> Option<&T>` is ordinary code of the type. `IndexMut`
@@ -238,21 +237,21 @@ program cannot replace `std`. `ops.trait`, `ops.trait.shape` and
 and `ops.trait.model` only permits an implementation;
 a program is rejected through them only by the member's bound, which
 `ops.trait.forms`' rejected examples show. The four `ops.assurance`
-examples are RFC 0003's, rewritten to `Bound`, and so is RFC 0003's
+examples are RFC 0003's, rewritten to `bound`, and so is RFC 0003's
 `litmus-packages/fn-determined/default-taken.accept.json`.
 
 ## Interactions
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | Twenty-three operator traits in `std::ops` (thirteen operators and ten `OpAssign`) and thirteen logic traits in `std::logical` (`Sum`, `Difference`, `Product`, `Quotient`, `Remainder`, `Negation`, `Intersection`, `Union`, `SymmetricDifference`, `ShiftLeft`, `ShiftRight`, `Complement`, `Widen`); the logic gains bit and shift operators, each a language item; a package may implement traits for its types' models; `Index` gains `index_value` and an associated `Needs` in place of its parameter `P`; `PartialEq` gains `ne` and `PartialOrd` gains `lt`, `le`, `gt`, `ge` as provided members. `Assurance` gains `Bound<p>` and `weaken`, loses `exempt`, and `fail` takes the bound and its negation. Type checking types an operator on a non-integer operand, in runtime code, as a call of the member, and a logic operator on a logical type other than `Nat` and `Int` as a call of the logic trait's member |
-| Contracts, logic and proofs | Each operator trait has a logic `_ok` member (and `Not` a `not_value` member), and each logic trait one member, all opaque outside their implementation (RFC 0008). An operator's bound is a hole like any call's `needs` entry, at the normalized type `A::Bound<p>`. The integer `_ok_eq` and `not_value_eq` lemmas and each `weaken` are proved, not trusted |
+| Types and interfaces | Twenty-three operator traits in `std::ops` (thirteen operators and ten `OpAssign`) and thirteen logic traits in `std::logical` (`Sum`, `Difference`, `Product`, `Quotient`, `Remainder`, `Negation`, `Intersection`, `Union`, `SymmetricDifference`, `ShiftLeft`, `ShiftRight`, `Complement`, `Widen`); the logic gains bit and shift operators, each a language item; a package may implement traits for its types' models; `Index` gains `index_value` and an associated `Needs` in place of its parameter `P`; `PartialEq` gains `ne` and `PartialOrd` gains `lt`, `le`, `gt`, `ge` as provided members. `Assurance` gains `bound` and `weaken`, loses `exempt`, and `fail` takes the bound and its negation. Type checking types an operator on a non-integer operand, in runtime code, as a call of the member, and a logic operator on a logical type other than `Nat` and `Int` as a call of the logic trait's member |
+| Contracts, logic and proofs | Each operator trait has a logic `_ok` member (and `Not` a `not_value` member), and each logic trait one member, all opaque outside their implementation (RFC 0008). An operator's bound is a hole like any call's `needs` entry, at `@(A::bound(p))`, which is `@p` at `Proved`. The integer `_ok_eq` and `not_value_eq` lemmas and each `weaken` are proved, not trusted |
 | Ownership and permissions | Operands are taken by value, except that comparison borrows both, indexing borrows `v` and compound assignment borrows `x` mutably, as in Rust. `Index::Needs` is found by type, as any permission |
-| Erasure and runtime behavior | A trait call is an ordinary call: specialized or through a dictionary (`gen.compile`). `Bound<p>` is a proof type and erases. At `Proved` the integer implementations compile to the primitive with no test |
+| Erasure and runtime behavior | A trait call is an ordinary call: specialized or through a dictionary (`gen.compile`). The bound is a proof entry and erases. At `Proved` the integer implementations compile to the primitive with no test |
 | Modules, compilation and caching | None beyond RFC 0018's table |
 | C interoperability | None |
 | Diagnostics | A missing bound names the `_ok` member and suggests the three forms. `by` after an operator on a non-primitive type is RFC 0036's P0323, whose help shows `# {bound: h}`. `x += e` on a type without `AddAssign` names the trait |
-| Trust model and Lean model | No new trust. The Lean model needs nothing new: these are trait members with contracts, and `Bound<p>` is an associated type with a logical parameter (`gen.assoc`) |
+| Trust model and Lean model | No new trust. The Lean model needs nothing new: these are trait members with contracts, and `bound` is a logic member (`gen.trait.logic`) |
 
 ## Alternatives
 
@@ -263,9 +262,14 @@ examples are RFC 0003's, rewritten to `Bound`, and so is RFC 0003's
   type, or fails silently.
 - **`by` on every operator** (RFC 0036's B2 (b)). The owner narrowed
   `by` to the core's primitives.
+- **An associated proof type `type Bound<p: Prop>: Proof`** (this RFC's
+  third draft, built on the types side). It needed a new built-in class
+  `Proof` so that generic code knew `A::Bound<{p}>` was a proof. The
+  owner chose a logic member instead: `@(A::bound(p))` is a proof by its
+  syntax, and `@p` stays the only way to write a proof type.
 - **Keep RFC 0003's `exempt() || p`, with a `_by` member per trait**
   taking the bound alone (this RFC's first draft). It doubles every
-  member and needs a lemma to build the disjunction. `Bound<p>` makes the
+  member and needs a lemma to build the disjunction. `bound` makes the
   ordinary member take the proof directly.
 - **A logic member on each operator trait** (`add_value`), with logic
   `a + b` on a runtime-typed operand meaning it (this RFC's second draft).
