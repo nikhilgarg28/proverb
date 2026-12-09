@@ -1,0 +1,12 @@
+//~ question: Does a call that selects `Range<u32>`'s implementation see `next`'s restated `gives`?
+//~ spec: gen.trait.contract.restate
+//~ rfc: 0041
+
+fn first() -> u32 {
+    let mut r = 0u32..5u32;
+    let x = r.next();
+    prove!(x === Some(0u32));           // from Range<u32>'s restated `gives`
+    match x { Some(v) => v, None => 9 }
+}
+
+//~ run: first() => 0
