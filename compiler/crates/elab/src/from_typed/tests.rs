@@ -780,7 +780,10 @@ fn a_core_error_maps_back_to_its_source_node() {
     };
     assert_eq!(f.origins.node_at(&e.path), Some(at));
     let (_, all) = elaborate_program_with_origins(&env(&decls), &decls).unwrap();
-    let o = all.iter().find(|o| o.name == e.decl).expect("the function's origins");
+    let o = all
+        .iter()
+        .find(|o| o.name == e.decl)
+        .expect("the function's origins");
     assert_eq!(o.origins.node_at(&e.path), Some(at));
 }
 
@@ -1513,4 +1516,55 @@ fn a_local_moved_in_one_branch_of_an_if_is_dropped_in_the_other() {
     let p = checks(&[f]);
     let text = body_of(&p, "app::keep").to_string();
     assert_eq!(text.matches(DROP).count(), 2, "{text}");
+}
+
+/// `fn area(w: u32, h: u32) -> bool { w * h < w + h }`: each operator on
+/// primitives is a call of a checked primitive operation, declared once.
+#[test]
+fn an_operator_on_primitives_is_a_primitive_operation() {
+    let mut b = B::default();
+    let u32_ = b.ty(t::Ty::Int(t::IntTy::U32));
+    let bool_ = b.bool();
+    let w = b.local("w", u32_);
+    let h = b.local("h", u32_);
+    let prim = |b: &mut B, ty, op, args| b.e(ty, K::Prim { op, args });
+    let (w1, h1, w2, h2) = (b.copy(w), b.copy(h), b.copy(w), b.copy(h));
+    let mul = prim(&mut b, u32_, t::PrimOp::Mul, vec![w1, h1]);
+    let add = prim(&mut b, u32_, t::PrimOp::Add, vec![w2, h2]);
+    let lt = prim(&mut b, bool_, t::PrimOp::Lt, vec![mul, add]);
+    let body = b.block(bool_, vec![], Some(lt));
+    let f = b.func(
+        "app::area",
+        vec![(w, t::Mode::Val), (h, t::Mode::Val)],
+        bool_,
+        body,
+    );
+    let p = checks(&[f]);
+    let names: Vec<&str> = p.fns.iter().map(|f| f.0.as_str()).collect();
+    assert_eq!(
+        names,
+        ["$drop", "$add.u32.u32", "$lt.u32.u32", "$mul.u32.u32", "app::area"]
+    );
+    let text = body_of(&p, "app::area").to_string();
+    assert!(text.contains("$mul.u32.u32(copy w, copy h)"), "{text}");
+}
+
+/// `/` needs a proof that the divisor is not zero, not built yet.
+#[test]
+fn a_division_is_not_supported_yet() {
+    let mut b = B::default();
+    let u32_ = b.ty(t::Ty::Int(t::IntTy::U32));
+    let w = b.local("w", u32_);
+    let (w1, w2) = (b.copy(w), b.copy(w));
+    let div = b.e(
+        u32_,
+        K::Prim {
+            op: t::PrimOp::Div,
+            args: vec![w1, w2],
+        },
+    );
+    let body = b.block(u32_, vec![], Some(div));
+    let f = b.func("app::half", vec![(w, t::Mode::Val)], u32_, body);
+    let err = elaborate_program(&env(&[f.clone()]), &[f]).expect_err("unsupported");
+    assert_eq!(err.construct, "this operator on these operands");
 }

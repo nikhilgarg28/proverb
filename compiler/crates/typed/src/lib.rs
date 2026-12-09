@@ -368,7 +368,15 @@ pub enum ExprKind {
     },
     Closure(Box<Closure>),
 
-    // Calls: a method, an operator and an overloaded form are all `Call`.
+    /// An operator on primitive operands (`ops.split`): the operation the
+    /// compiler provides, named by the operator rather than by a path.
+    Prim {
+        op: PrimOp,
+        args: Vec<Expr>,
+    },
+
+    // Calls: a method, an overloaded operator and an overloaded form are
+    // all `Call`.
     Call {
         callee: Callee,
         args: Vec<Expr>,
@@ -459,6 +467,31 @@ pub enum ExprKind {
         name: String,
         args: Vec<Expr>,
     },
+}
+
+/// A primitive operator (`ops.split`): binary `+ - * / % << >> & | ^`
+/// and comparisons, unary `!` and `-`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PrimOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Shl,
+    Shr,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Not,
+    Neg,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
