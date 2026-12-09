@@ -297,15 +297,17 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   | use {S S1 o T t} : OperandOk K D S o T t S1 → RValOk S (.use o) T t S1
   /-- `core.check.call`, and `core.check.prim` for a primitive operation. A
   function implementing `Scope::enter` is called only by `enter`, and one
-  implementing `Scope::exit` only by `exitCall`. The result's content and
-  each place passed by `&mut` are fresh variables. -/
+  implementing `Scope::exit` only by `exitCall`. Each place passed by
+  `&mut` is a fresh variable, and so is the result's content, except that a
+  primitive operation's is the value the logic states for it
+  (`Logic.callResult`). -/
   | call {S S2 S3 S4 f args largs binds us fs σ σ' ws used pu R r} :
       Passes K D S f args largs us fs σ S2 ws used pu →
       fs.scopeEnter = false → fs.scopeExit = false → fs.ret = .owned R →
       WritesAll K D S2 ws S3 → S3.fresh r →
-      GivesOk K (S3.addLogic [(r, K.snap (K.substTy σ R))]) (σ.bind fs.result (K.var r))
+      GivesOk K (S3.addLogic [(r, K.snap (K.substTy σ R))]) (σ.bind fs.result (K.callResult fs σ r))
         binds fs.gives S4 σ' →
-      RValOk S (.call f args largs binds us) (K.substTy σ R) (K.var r) S4
+      RValOk S (.call f args largs binds us) (K.substTy σ R) (K.callResult fs σ r) S4
   /-- `core.check.enter.pinned`: `exit` takes the pinned permission by value, with
   `&x` for the hold it is pinned to, and only the function the same
   implementation names for `exit`. -/
