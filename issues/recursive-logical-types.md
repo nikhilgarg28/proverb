@@ -2,12 +2,12 @@
 
 - **Kind:** decision
 - **Status:** open
-- **Blocks:** RFC 0030; recursive logical enums in the end-to-end subset (type checking, elaboration, the kernels); RFC 0020 if `Seq`'s representation is recursive
+- **Blocks:** RFC 0031; recursive logical enums in the end-to-end subset (type checking, elaboration, the kernels); RFC 0020 if `Seq`'s representation is recursive
 - **Rules:** `types.logical.recursive`, `types.logical.recursive.nested`, `types.logical.recursive.uniform`, `types.logical.recursive.mutual`, `types.logical.recursive.contents`, `types.logical.size`, `logic.fn.total.nested`, `core.decl.inductive`, `types.class.logical`, `logic.fn.total`, `core.syntax.decls`, `core.syntax.terms`
 
 ## Question
 
-[RFC 0030](../design/rfcs/0030-recursive-logical-types.md) lets a logical
+[RFC 0031](../design/rfcs/0031-recursive-logical-types.md) lets a logical
 struct or enum mention itself, nested occurrences included, and makes
 every logical type an inductive declaration of the kernel. The owner
 decided (2026-12-09) that recursive logical enums, nested ones included,
@@ -26,7 +26,7 @@ are in the end-to-end subset. Six choices remain.
 
 ### 2026-12-09
 
-Raised with RFC 0030. Before the RFC, the owner was asked whether nested
+Raised with RFC 0031. Before the RFC, the owner was asked whether nested
 occurrences belong in the subset and said yes. Agent 3 (elaboration and
 core) asked that the RFC state the core rule as kernel well-formedness
 plus the eliminators elaboration may use, following Lean 4.

@@ -1,6 +1,6 @@
 //~ question: May two logical enums mention each other?
 //~ spec: types.logical.recursive.mutual
-//~ rfc: 0030
+//~ rfc: 0031
 
 #[derive(Logical)]
 enum Even { Zero, Succ(Odd) } //~ error[P0239]: `Even` and `Odd` mention each other
