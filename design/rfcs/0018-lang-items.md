@@ -88,8 +88,6 @@ pub perm Deed<C: ?Discard + Charter>(asset: Asset<C>, stake: C);
 
 ## Design
 
-## Design
-
 ### The data attribute
 
 RFC 0028 closed the set of attributes (`syntax.attr`) and listed
@@ -98,8 +96,10 @@ struct literal whose fields are literals, so it is read without evaluating
 code, written on any declaration, member, field, variant or parameter.
 `Lang` is the one value with a meaning. Any other value is an error
 (P0118) rather than ignored, so that a reader never mistakes an inert
-value for one that does something. A later RFC that gives another value a
-meaning, such as the macros RFC's test marker, adds it.
+value for one that does something. The literal is resolved and checked
+for visibility as an ordinary struct literal of the declaration's module,
+which is what keeps `Lang` in `std`. A later RFC that gives another value
+a meaning adds it to `mod.attr.value`.
 
 ### Marking a language item
 
@@ -107,7 +107,7 @@ meaning, such as the macros RFC's test marker, adds it.
 
 ```
 #[derive(Copy)]
-pub struct Lang { pub(pkg) item: str }
+pub struct Lang { pub(crate) item: &str }
 ```
 
 - `mod.std.lang`: a rule that names a declaration of `std` names it by a
@@ -115,7 +115,7 @@ pub struct Lang { pub(pkg) item: str }
   and `<name>` is in the table below. The value is written as a struct
   literal, so the compiler reads it without evaluating code. A declaration
   has the meaning a rule gives it only through that value. Its name, module
-  path and the names of its members give it none. A declaration without
+  path and the names of its members give it none. A language item's own members (a trait's members and associated types, an enum's variants) are found by the names its rule states for them, and are checked with it. A declaration without
   one is ordinary, even when its name or path is that of a language item.
 - `mod.std.lang.check`: each name in the table is the `item` of exactly one
   declaration of `std`. That declaration has the kind the table gives, and
@@ -130,40 +130,45 @@ constant that yields a `Lang`. A user therefore cannot mark a declaration,
 and no rule says so separately.
 
 The other attribute values the compiler might one day read, such as a test
-marker (the macros RFC sketches `Test { should_fail }`), would follow the same
+marker for a code generator, would follow the same
 pattern: a struct the specification declares in `std`, read from `attr`.
 This RFC adds only `Lang`.
 
 ### The table of language items
 
-The table lists the values of `item`. It lists only declarations that an accepted rule already names. A
-proposed RFC that names another declaration adds its row, and the row binds
-only when that RFC is accepted.
+The table lists the values of `item`. A row binds when the rule that names
+it is accepted; the last column says which RFC that is where the rule is
+not yet in the accepted chapters. A language item's members are not rows:
+they are found by the names its rule gives them (`mod.std.lang`). Each row
+that stands for a family names it by the finite table of its rule, so the
+set of items is closed and `mod.std.lang.check` can find a missing one.
 
 | `item` | Kind | Named by |
 |---|---|---|
-| `charter` | trait | `perm.resource` |
-| `asset` | struct | `perm.loc` |
-| `deed` | perm | `perm.token` |
+| `charter` | trait | `perm.resource`, `perm.charter` after RFC 0017 |
+| `asset` | opaque logical type | `perm.loc`, `perm.asset` after RFC 0017 |
+| `deed` | perm | `perm.token`, `perm.deed` after RFC 0017 |
 | `deed.create`, `deed.split`, `deed.join`, `deed.validate`, `deed.update`, `deed.validate_two` | trusted step | `perm.rules`, `perm.rules.validate-two.borrowed` |
 | `scope` | trait | `ops.using`, `core.check.enter` |
 | `iterator`, `consume` | trait | `ops.for.iter`, `ops.for.consume` |
 | `drop` | trait | `elab.table` |
-| `copy`, `discard` | class | `types.class.copy`, `types.class.discard`, where `std` declares them rather than `mod.std.builtin` |
 | `clone` | trait | `gen.std` |
-| `partial_eq`, `partial_ord` | trait | `gen.std`, `ops.trait.compare` (RFC 0037): what `==` and `<` call |
-| `eq`, `ne`, `lt`, `le`, `gt`, `ge` | trait member | `ops.trait.compare` (RFC 0037) |
+| `partial_eq`, `partial_ord` | trait | `gen.std`; `ops.trait.compare` (RFC 0037) |
 | `option`, `result` | enum | `ops.try`, `gen.std.equality` |
-| `assurance`, `proved`, `asserted` | trait, struct | `ops.assurance`: `a + b` on a non-primitive type means `add<Proved>` (RFC 0037) |
+| `try`, `control_flow` | trait, enum | `ops.try.trait` (RFC 0002) |
+| `assurance` | trait | `ops.assurance` (RFC 0003) |
+| `proved`, `asserted` | struct | `ops.assurance` (RFC 0003); `ops.trait.forms` (RFC 0037) |
 | `add`, `sub`, `mul`, `div`, `rem`, `shl`, `shr`, `bitand`, `bitor`, `bitxor`, `neg`, `not` | trait | `ops.trait` (RFC 0037) |
-| `index`, `index_mut` | trait | `ops.index`, `ops.index.trait` (RFC 0037) |
+| `index`, `index_mut` | trait | `ops.index`; `ops.index.trait` (RFC 0037) |
 | `deref`, `deref_mut` | trait | `ops.deref` |
 | `assert` | function | `ops.assert` |
 | `unreachable` | function | `logic.unreachable` |
-| each memory primitive of `mem.trusted` | trusted function | `mem.trusted` |
-| each rule of `life.rules` | trusted function | `life.rules` |
-| `intrinsic.<op>.<mode>.<type>`, each runtime primitive bound under `core.check.intrinsic` (for example `intrinsic.add.wrapping.u32`, `intrinsic.add.overflowing.u32`) | function with the body `..` | `core.check.intrinsic` |
+| `mem.<name>`, one for each memory primitive in the table of `mem.trusted` | trusted function | `mem.trusted` |
+| `life.<name>`, one for each rule in the table of `life.rules` | trusted function | `life.rules` |
+| `intrinsic.<op>.<mode>.<type>`, one for each entry of the core's table of primitives under `core.check.intrinsic` that `std` exposes, such as `intrinsic.add.wrapping.u32` and `intrinsic.add.overflowing.u32` | function with no body | `core.check.intrinsic` |
 
+`Copy`, `Discard` and `Logical` get no row, and neither does `Abort`,
+which the core knows as a built-in type (RFC 0003, `ops.abort.authority`).
 The declarations of `mod.std.builtin` are declared by the specification, not
 by `std` source, and need no attribute.
 
@@ -184,9 +189,16 @@ language item is checked like every other declaration of `std`
 
 | Rule | Examples |
 |---|---|
-| `mod.attr.value` | `litmus/mod-std-lang/attr-on-member.accept.prvb`, `litmus/mod-std-lang/unknown-attr-value.reject.prvb` |
+| `mod.attr.value` | `litmus/mod-std-lang/unknown-attr-value.reject.prvb` |
 | `mod.std.lang` | `litmus/mod-std-lang/name-alone-is-ordinary.accept.prvb`, `litmus/mod-std-lang/lang-outside-std.reject.prvb` |
 | `mod.std.lang.check` | `litmus/mod-std-lang/std-items-are-found.accept.prvb`, `litmus/mod-std-lang/attr-on-member.accept.prvb` |
+
+`mod.attr.value` has no accepted litmus example: the one value it gives a
+meaning, `Lang`, is written only in `std`, which a litmus program cannot
+replace. `std` itself is its accepted example, checked by the build.
+`std-items-are-found.accept.prvb` and `attr-on-member.accept.prvb` are
+regression examples: they pass only when `std` declares the items they
+use, but they cannot fail on the rule's text alone.
 
 `litmus/mod-std-lang/lang-outside-std.reject.prvb` cites both
 `mod.std.lang` and `mod.vis.fields`. The rejection comes from the second,

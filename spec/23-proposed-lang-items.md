@@ -12,14 +12,17 @@ chapter says what it holds and means.
 
 r[mod.attr.value]
 `#[attr(v)]` may be written on every declaration and member, and on a
-field, a variant and a parameter. `v` is a struct literal whose field
-values are literals, so the compiler reads it without evaluating code. The
-one value with a meaning is a `Lang` value (`mod.std.lang`). Any other
-value is an error, until an accepted RFC gives one a meaning.
+field, a variant and a parameter; written anywhere else that `syntax.attr`
+places an attribute, it is an error. `v` is a struct literal whose field
+values are literals, so the compiler reads it without evaluating code. It
+is resolved and its fields' visibility checked as a struct literal written
+in the declaration's module is (`mod.vis.fields`). The one value with a
+meaning is a `Lang` value (`mod.std.lang`). Any other value is an error
+(P0118), until an accepted RFC gives one a meaning.
 
 ```
-#[attr(Lang { item: "assert" })]              // in std: the language item `assert`
-pub fn assert(c: bool) needs(&Abort) gives(@c) { .. }
+#[attr(Lang { item: "unreachable" })]         // in std: the language item `unreachable`
+pub fn unreachable(p: @False) -> ! { match p {} }
 
 #[attr(Tag { n: 1 })]                         // reject: mod.attr.value
 fn f() {}
@@ -27,11 +30,12 @@ fn f() {}
 
 ## Language items
 
-`std::lang` declares, by the specification:
+`std::lang` declares, by the specification (`std` is one library crate,
+so `pub(crate)` is visible in all of it and nowhere else):
 
 ```
 #[derive(Copy)]
-pub struct Lang { pub(pkg) item: str }
+pub struct Lang { pub(crate) item: &str }
 ```
 
 r[mod.std.lang]
@@ -40,7 +44,7 @@ declaration carries `#[attr(Lang { item: "<name>" })]`, with `<name>` in
 the table of
 [RFC 0018](../design/rfcs/0018-lang-items.md#the-table-of-language-items).
 A declaration has the meaning a rule gives it only through that value. Its
-name, its module path and the names of its members give it none. A
+name, its module path and the names of its members give it none. A language item's own members (a trait's members and associated types, an enum's variants) are found by the names its rule states for them, and are checked with it. A
 declaration without one is ordinary, even when its name or path is that of
 a language item. Outside `std`, `Lang`'s field is not visible
 ([mod.vis.fields](16-modules.md)), so no other package marks a declaration.
@@ -65,5 +69,5 @@ until the owner decides the RFC.
 | Rule | Revision |
 |---|---|
 | `mod.std.builtin` | Adds `Lang`, in `std::lang` |
-| `mod.std.trusted` | A trusted declaration of `std` is a language item, and its `item` says which trusted rule of the trust model it is. A trusted declaration without one is an error |
-| `core.check.intrinsic` | The explicit declaration metadata it requires is the language item. A function of `std` whose body is a primitive of the core has the body `..` and the language item `intrinsic.<op>.<mode>.<type>`; `..` alone still means a body to come |
+| `mod.std.trusted` | A trusted declaration of `std` is a language item, and its `item` says which trusted rule of the trust model it is. A trusted declaration without one is an error. A function with a checked body marked `trusted "reason"` (RFC 0011) is not a trusted declaration and needs no language item |
+| `core.check.intrinsic` | The explicit declaration metadata it requires is the language item. A function of `std` that is a primitive of the core has no body, as a trusted declaration has none, and carries the language item `intrinsic.<op>.<mode>.<type>`; its contract is the primitive's, which the core checks, so it adds no trust. `{ .. }` still means only a body to come (`mod.std.pending`) |

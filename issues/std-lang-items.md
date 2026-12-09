@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** RFC 0018; the removal of name and path matching from the compiler ([core-conformance](core-conformance.md))
-- **Rules:** `mod.std.trusted`, `core.check.intrinsic`, `ops.using`, `perm.rules`
+- **Rules:** `mod.attr.value`, `mod.std.trusted`, `core.check.intrinsic`, `ops.using`, `perm.rules`
 
 ## Question
 
@@ -19,8 +19,9 @@ conformance work that remove name matching from elaboration and erasure.
 
 ## Options
 
-1. **Mark them in `std` with the macros RFC's data attribute, carrying a
-   value of a struct the specification declares (recommended):**
+1. **Mark them in `std` with the data attribute `attr(..)` (in RFC 0028's
+   table of attributes), carrying a value of a struct the specification
+   declares (chosen by the owner, 2026-12-09):**
    `#[attr(Lang { item: "deed" })]`. It adds no attribute name. `Lang`'s
    field is private to `std`, so ordinary visibility keeps the mark out of
    user code. Each item is checked against its rule.
@@ -39,12 +40,16 @@ Sub-questions, each with a recommendation:
   *Decided by the owner: `item`.*
 - `item` names in RFC 0017's vocabulary (`charter`, `asset`, `deed`)?
   *Recommended: yes, landing after 0017.*
-- Order relative to the macros RFC? *Decided by the owner: 0018 lands
-  after it.*
-- `attr` on every declaration and member? *Decided by the owner: yes,
-  through the revision of `macro.attr` in RFC 0018.*
-- Add the operator traits to the table now? *Recommended: yes, if chapter 6
-  names them as the operators' meaning.*
+- Order relative to the macros RFC? *Decided by the owner on 2026-12-08:
+  after it; revised on 2026-12-09: 0018 lands now, on RFC 0028's `attr`.*
+- `attr` on every declaration and member? *Decided by the owner: yes, now
+  by `mod.attr.value`.*
+- L2, the operator traits: rows that bind with RFC 0037 (and the
+  assurances with RFC 0003, `try` with RFC 0002, the permission names
+  with RFC 0017). *Recommended: yes.*
+- L3: primitives bound as `intrinsic.<op>.<mode>.<type>`, with no body.
+  *Recommended.*
+- L4: an `attr` value other than `Lang` is an error. *Recommended.*
 
 ## Log
 
@@ -88,3 +93,22 @@ traits, `Option`, `Result`, the assurances, `Index`, `Deref`, and primitive
 bindings named `intrinsic.<op>.<mode>.<type>`. The new open questions are
 L1 to L4, listed in the RFC with recommendations: L1 yes; L2 rows bind with
 RFC 0037; L3 as written; L4 an error.
+
+### 2026-12-09, review
+
+A fresh-session review found three blockers, all fixed. `pub(pkg)` is a
+rejected visibility, so the field is now `pub(crate)`, `std` being one
+crate. The field was an unsized `str`; it is now `&str`. Members of a
+language item had no way to be found, and are now found by the names
+their rule gives. The should-fix findings are also fixed:
+- the example now uses `unreachable`, not `assert`;
+- the `copy`/`discard` row is gone;
+- `asset` is an opaque logical type;
+- each row says which RFC it binds with;
+- `try` is added;
+- the family rows are closed by their rules' tables;
+- primitive bindings have no body, so they don't clash with
+  `mod.std.pending`;
+- `mod.attr.value` resolves its literal and checks visibility;
+- this issue's stale text is updated;
+- the two regression examples are named as such.

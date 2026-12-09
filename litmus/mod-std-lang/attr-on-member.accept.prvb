@@ -1,5 +1,5 @@
 //~ question: Is a language item found on a trait member of std, here the comparison `PartialEq::eq` that `==` calls?
-//~ spec: mod.attr.value, mod.std.lang.check
+//~ spec: mod.std.lang.check, gen.std
 //~ rfc: 0018
 
 // `a == b` on `Option<u32>` calls the member std marks as the item `eq`.
