@@ -4,6 +4,7 @@ use std::logical::{pow2, shl, shr, count_finite, widen};
 use std::ops::{Assurance, Add, Sub, Mul, Div, Rem, Shl, Shr, BitAnd, BitOr, BitXor, Neg, Not,
     AddAssign, SubAssign, MulAssign, DivAssign, RemAssign, ShlAssign, ShrAssign,
     BitAndAssign, BitOrAssign, BitXorAssign};
+use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
 
 impl i128 {
     pub const MIN: i128 = -170141183460469231731687303715884105728i128;
@@ -149,6 +150,36 @@ impl i128 {
     pub fn to_ne_bytes(self) -> (b: [u8; 16])
         gives(@(forall |i: Nat| i < 16 ==> b[i] === (((self + pow2(128)) % pow2(128)) / pow2(8 * (i))) % 256))
     { .. }
+}
+
+// The comparison traits for `i128` (`gen.std`), so that code generic in
+// `T: PartialEq` or `T: Ord` runs at `T = i128`. Each body is the primitive
+// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `i128`s never
+// calls these.
+impl PartialEq for i128 {
+    fn eq(&self, other: &Self) -> (r: bool)
+        gives(@(r <==> self == other))
+    { self == other }
+}
+
+impl Eq for i128 {}
+
+impl PartialOrd for i128 {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+        if self < other { Some(Ordering::Less) }
+        else if self == other { Some(Ordering::Equal) }
+        else { Some(Ordering::Greater) }
+    }
+}
+
+impl Ord for i128 {
+    fn cmp(&self, other: &Self) -> (r: Ordering)
+        gives(@(match r { Ordering::Equal => self == other, _ => !(self == other) }))
+    {
+        if self < other { Ordering::Less }
+        else if self == other { Ordering::Equal }
+        else { Ordering::Greater }
+    }
 }
 
 // The operator traits for `i128` (`ops.trait.prim`, RFC 0037). Their members
@@ -618,6 +649,36 @@ impl i16 {
     { .. }
 }
 
+// The comparison traits for `i16` (`gen.std`), so that code generic in
+// `T: PartialEq` or `T: Ord` runs at `T = i16`. Each body is the primitive
+// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `i16`s never
+// calls these.
+impl PartialEq for i16 {
+    fn eq(&self, other: &Self) -> (r: bool)
+        gives(@(r <==> self == other))
+    { self == other }
+}
+
+impl Eq for i16 {}
+
+impl PartialOrd for i16 {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+        if self < other { Some(Ordering::Less) }
+        else if self == other { Some(Ordering::Equal) }
+        else { Some(Ordering::Greater) }
+    }
+}
+
+impl Ord for i16 {
+    fn cmp(&self, other: &Self) -> (r: Ordering)
+        gives(@(match r { Ordering::Equal => self == other, _ => !(self == other) }))
+    {
+        if self < other { Ordering::Less }
+        else if self == other { Ordering::Equal }
+        else { Ordering::Greater }
+    }
+}
+
 // The operator traits for `i16` (`ops.trait.prim`, RFC 0037). Their members
 // are also RFC 0003's methods with an assurance (`ops.assurance`):
 // `a.add<Asserted>(b)` tests the bound, and needs `&Abort`. The members of
@@ -1083,6 +1144,36 @@ impl i32 {
     pub fn to_ne_bytes(self) -> (b: [u8; 4])
         gives(@(forall |i: Nat| i < 4 ==> b[i] === (((self + pow2(32)) % pow2(32)) / pow2(8 * (i))) % 256))
     { .. }
+}
+
+// The comparison traits for `i32` (`gen.std`), so that code generic in
+// `T: PartialEq` or `T: Ord` runs at `T = i32`. Each body is the primitive
+// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `i32`s never
+// calls these.
+impl PartialEq for i32 {
+    fn eq(&self, other: &Self) -> (r: bool)
+        gives(@(r <==> self == other))
+    { self == other }
+}
+
+impl Eq for i32 {}
+
+impl PartialOrd for i32 {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+        if self < other { Some(Ordering::Less) }
+        else if self == other { Some(Ordering::Equal) }
+        else { Some(Ordering::Greater) }
+    }
+}
+
+impl Ord for i32 {
+    fn cmp(&self, other: &Self) -> (r: Ordering)
+        gives(@(match r { Ordering::Equal => self == other, _ => !(self == other) }))
+    {
+        if self < other { Ordering::Less }
+        else if self == other { Ordering::Equal }
+        else { Ordering::Greater }
+    }
 }
 
 // The operator traits for `i32` (`ops.trait.prim`, RFC 0037). Their members
@@ -1552,6 +1643,36 @@ impl i64 {
     { .. }
 }
 
+// The comparison traits for `i64` (`gen.std`), so that code generic in
+// `T: PartialEq` or `T: Ord` runs at `T = i64`. Each body is the primitive
+// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `i64`s never
+// calls these.
+impl PartialEq for i64 {
+    fn eq(&self, other: &Self) -> (r: bool)
+        gives(@(r <==> self == other))
+    { self == other }
+}
+
+impl Eq for i64 {}
+
+impl PartialOrd for i64 {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+        if self < other { Some(Ordering::Less) }
+        else if self == other { Some(Ordering::Equal) }
+        else { Some(Ordering::Greater) }
+    }
+}
+
+impl Ord for i64 {
+    fn cmp(&self, other: &Self) -> (r: Ordering)
+        gives(@(match r { Ordering::Equal => self == other, _ => !(self == other) }))
+    {
+        if self < other { Ordering::Less }
+        else if self == other { Ordering::Equal }
+        else { Ordering::Greater }
+    }
+}
+
 // The operator traits for `i64` (`ops.trait.prim`, RFC 0037). Their members
 // are also RFC 0003's methods with an assurance (`ops.assurance`):
 // `a.add<Asserted>(b)` tests the bound, and needs `&Abort`. The members of
@@ -2017,6 +2138,36 @@ impl i8 {
     pub fn to_ne_bytes(self) -> (b: [u8; 1])
         gives(@(forall |i: Nat| i < 1 ==> b[i] === (((self + pow2(8)) % pow2(8)) / pow2(8 * (i))) % 256))
     { .. }
+}
+
+// The comparison traits for `i8` (`gen.std`), so that code generic in
+// `T: PartialEq` or `T: Ord` runs at `T = i8`. Each body is the primitive
+// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `i8`s never
+// calls these.
+impl PartialEq for i8 {
+    fn eq(&self, other: &Self) -> (r: bool)
+        gives(@(r <==> self == other))
+    { self == other }
+}
+
+impl Eq for i8 {}
+
+impl PartialOrd for i8 {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+        if self < other { Some(Ordering::Less) }
+        else if self == other { Some(Ordering::Equal) }
+        else { Some(Ordering::Greater) }
+    }
+}
+
+impl Ord for i8 {
+    fn cmp(&self, other: &Self) -> (r: Ordering)
+        gives(@(match r { Ordering::Equal => self == other, _ => !(self == other) }))
+    {
+        if self < other { Ordering::Less }
+        else if self == other { Ordering::Equal }
+        else { Ordering::Greater }
+    }
 }
 
 // The operator traits for `i8` (`ops.trait.prim`, RFC 0037). Their members
@@ -2486,6 +2637,36 @@ impl isize {
     { .. }
 }
 
+// The comparison traits for `isize` (`gen.std`), so that code generic in
+// `T: PartialEq` or `T: Ord` runs at `T = isize`. Each body is the primitive
+// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `isize`s never
+// calls these.
+impl PartialEq for isize {
+    fn eq(&self, other: &Self) -> (r: bool)
+        gives(@(r <==> self == other))
+    { self == other }
+}
+
+impl Eq for isize {}
+
+impl PartialOrd for isize {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+        if self < other { Some(Ordering::Less) }
+        else if self == other { Some(Ordering::Equal) }
+        else { Some(Ordering::Greater) }
+    }
+}
+
+impl Ord for isize {
+    fn cmp(&self, other: &Self) -> (r: Ordering)
+        gives(@(match r { Ordering::Equal => self == other, _ => !(self == other) }))
+    {
+        if self < other { Ordering::Less }
+        else if self == other { Ordering::Equal }
+        else { Ordering::Greater }
+    }
+}
+
 // The operator traits for `isize` (`ops.trait.prim`, RFC 0037). Their members
 // are also RFC 0003's methods with an assurance (`ops.assurance`):
 // `a.add<Asserted>(b)` tests the bound, and needs `&Abort`. The members of
@@ -2935,6 +3116,36 @@ impl u128 {
     { .. }
 }
 
+// The comparison traits for `u128` (`gen.std`), so that code generic in
+// `T: PartialEq` or `T: Ord` runs at `T = u128`. Each body is the primitive
+// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `u128`s never
+// calls these.
+impl PartialEq for u128 {
+    fn eq(&self, other: &Self) -> (r: bool)
+        gives(@(r <==> self == other))
+    { self == other }
+}
+
+impl Eq for u128 {}
+
+impl PartialOrd for u128 {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+        if self < other { Some(Ordering::Less) }
+        else if self == other { Some(Ordering::Equal) }
+        else { Some(Ordering::Greater) }
+    }
+}
+
+impl Ord for u128 {
+    fn cmp(&self, other: &Self) -> (r: Ordering)
+        gives(@(match r { Ordering::Equal => self == other, _ => !(self == other) }))
+    {
+        if self < other { Ordering::Less }
+        else if self == other { Ordering::Equal }
+        else { Ordering::Greater }
+    }
+}
+
 // The operator traits for `u128` (`ops.trait.prim`, RFC 0037). Their members
 // are also RFC 0003's methods with an assurance (`ops.assurance`):
 // `a.add<Asserted>(b)` tests the bound, and needs `&Abort`. The members of
@@ -3370,6 +3581,36 @@ impl u16 {
     pub fn to_ne_bytes(self) -> (b: [u8; 2])
         gives(@(forall |i: Nat| i < 2 ==> b[i] === (self / pow2(8 * (i))) % 256))
     { .. }
+}
+
+// The comparison traits for `u16` (`gen.std`), so that code generic in
+// `T: PartialEq` or `T: Ord` runs at `T = u16`. Each body is the primitive
+// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `u16`s never
+// calls these.
+impl PartialEq for u16 {
+    fn eq(&self, other: &Self) -> (r: bool)
+        gives(@(r <==> self == other))
+    { self == other }
+}
+
+impl Eq for u16 {}
+
+impl PartialOrd for u16 {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+        if self < other { Some(Ordering::Less) }
+        else if self == other { Some(Ordering::Equal) }
+        else { Some(Ordering::Greater) }
+    }
+}
+
+impl Ord for u16 {
+    fn cmp(&self, other: &Self) -> (r: Ordering)
+        gives(@(match r { Ordering::Equal => self == other, _ => !(self == other) }))
+    {
+        if self < other { Ordering::Less }
+        else if self == other { Ordering::Equal }
+        else { Ordering::Greater }
+    }
 }
 
 // The operator traits for `u16` (`ops.trait.prim`, RFC 0037). Their members
@@ -3809,6 +4050,36 @@ impl u32 {
     { .. }
 }
 
+// The comparison traits for `u32` (`gen.std`), so that code generic in
+// `T: PartialEq` or `T: Ord` runs at `T = u32`. Each body is the primitive
+// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `u32`s never
+// calls these.
+impl PartialEq for u32 {
+    fn eq(&self, other: &Self) -> (r: bool)
+        gives(@(r <==> self == other))
+    { self == other }
+}
+
+impl Eq for u32 {}
+
+impl PartialOrd for u32 {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+        if self < other { Some(Ordering::Less) }
+        else if self == other { Some(Ordering::Equal) }
+        else { Some(Ordering::Greater) }
+    }
+}
+
+impl Ord for u32 {
+    fn cmp(&self, other: &Self) -> (r: Ordering)
+        gives(@(match r { Ordering::Equal => self == other, _ => !(self == other) }))
+    {
+        if self < other { Ordering::Less }
+        else if self == other { Ordering::Equal }
+        else { Ordering::Greater }
+    }
+}
+
 // The operator traits for `u32` (`ops.trait.prim`, RFC 0037). Their members
 // are also RFC 0003's methods with an assurance (`ops.assurance`):
 // `a.add<Asserted>(b)` tests the bound, and needs `&Abort`. The members of
@@ -4244,6 +4515,36 @@ impl u64 {
     pub fn to_ne_bytes(self) -> (b: [u8; 8])
         gives(@(forall |i: Nat| i < 8 ==> b[i] === (self / pow2(8 * (i))) % 256))
     { .. }
+}
+
+// The comparison traits for `u64` (`gen.std`), so that code generic in
+// `T: PartialEq` or `T: Ord` runs at `T = u64`. Each body is the primitive
+// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `u64`s never
+// calls these.
+impl PartialEq for u64 {
+    fn eq(&self, other: &Self) -> (r: bool)
+        gives(@(r <==> self == other))
+    { self == other }
+}
+
+impl Eq for u64 {}
+
+impl PartialOrd for u64 {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+        if self < other { Some(Ordering::Less) }
+        else if self == other { Some(Ordering::Equal) }
+        else { Some(Ordering::Greater) }
+    }
+}
+
+impl Ord for u64 {
+    fn cmp(&self, other: &Self) -> (r: Ordering)
+        gives(@(match r { Ordering::Equal => self == other, _ => !(self == other) }))
+    {
+        if self < other { Ordering::Less }
+        else if self == other { Ordering::Equal }
+        else { Ordering::Greater }
+    }
 }
 
 // The operator traits for `u64` (`ops.trait.prim`, RFC 0037). Their members
@@ -4683,6 +4984,36 @@ impl u8 {
     { .. }
 }
 
+// The comparison traits for `u8` (`gen.std`), so that code generic in
+// `T: PartialEq` or `T: Ord` runs at `T = u8`. Each body is the primitive
+// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `u8`s never
+// calls these.
+impl PartialEq for u8 {
+    fn eq(&self, other: &Self) -> (r: bool)
+        gives(@(r <==> self == other))
+    { self == other }
+}
+
+impl Eq for u8 {}
+
+impl PartialOrd for u8 {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+        if self < other { Some(Ordering::Less) }
+        else if self == other { Some(Ordering::Equal) }
+        else { Some(Ordering::Greater) }
+    }
+}
+
+impl Ord for u8 {
+    fn cmp(&self, other: &Self) -> (r: Ordering)
+        gives(@(match r { Ordering::Equal => self == other, _ => !(self == other) }))
+    {
+        if self < other { Ordering::Less }
+        else if self == other { Ordering::Equal }
+        else { Ordering::Greater }
+    }
+}
+
 // The operator traits for `u8` (`ops.trait.prim`, RFC 0037). Their members
 // are also RFC 0003's methods with an assurance (`ops.assurance`):
 // `a.add<Asserted>(b)` tests the bound, and needs `&Abort`. The members of
@@ -5118,6 +5449,36 @@ impl usize {
     pub fn to_ne_bytes(self) -> (b: [u8; 8])
         gives(@(forall |i: Nat| i < 8 ==> b[i] === (self / pow2(8 * (i))) % 256))
     { .. }
+}
+
+// The comparison traits for `usize` (`gen.std`), so that code generic in
+// `T: PartialEq` or `T: Ord` runs at `T = usize`. Each body is the primitive
+// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `usize`s never
+// calls these.
+impl PartialEq for usize {
+    fn eq(&self, other: &Self) -> (r: bool)
+        gives(@(r <==> self == other))
+    { self == other }
+}
+
+impl Eq for usize {}
+
+impl PartialOrd for usize {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+        if self < other { Some(Ordering::Less) }
+        else if self == other { Some(Ordering::Equal) }
+        else { Some(Ordering::Greater) }
+    }
+}
+
+impl Ord for usize {
+    fn cmp(&self, other: &Self) -> (r: Ordering)
+        gives(@(match r { Ordering::Equal => self == other, _ => !(self == other) }))
+    {
+        if self < other { Ordering::Less }
+        else if self == other { Ordering::Equal }
+        else { Ordering::Greater }
+    }
 }
 
 // The operator traits for `usize` (`ops.trait.prim`, RFC 0037). Their members
