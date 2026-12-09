@@ -1,0 +1,13 @@
+{
+  "question": "May an arm with alternatives be named, proving `matches!` of the alternatives?",
+  "spec": [
+    "ops.match.named"
+  ],
+  "rfc": "0039",
+  "issue": "issues/logical-matches.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn edge(n: u32) -> u32 needs(@(matches!(n, 0 | 255))) { n }\nfn f(n: u32) -> u32 {\n    match n {\n        h: 0 | 255 => edge(n)#(h),\n        _ => 1,\n    }\n}\n"
+  }
+}

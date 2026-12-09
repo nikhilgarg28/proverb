@@ -1,0 +1,17 @@
+{
+  "question": "Is `matches!` rejected in run-time code?",
+  "spec": [
+    "logic.matches"
+  ],
+  "rfc": "0039",
+  "issue": "issues/logical-matches.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(m: Option<u32>) -> bool { matches!(m, Some(_)) }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`matches!` is logical"
+  }
+}
