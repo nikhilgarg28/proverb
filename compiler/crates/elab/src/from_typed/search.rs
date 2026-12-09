@@ -2,9 +2,13 @@
 //! asks it at each hole and checks what it returns where the hole stands,
 //! so the search proposes terms and never decides validity itself.
 //!
-//! Two procedures, in order:
+//! Three procedures, in order, and `And` by its parts:
 //!
 //! * facts: the newest fact in scope whose type converts to the goal;
+//! * reflect: a comparison, or its negation, from a fact that its decider
+//!   returned `true` or `false` (`D x y = b`, or `Bool.not (D x y) = b`),
+//!   which a branch on a comparison's result knows (`core.check.prim`), by
+//!   the decider's `sound` or `refute` lemma;
 //! * compute: a goal with no free variable that a decider of the prelude
 //!   covers is proved by its reflection lemma applied to `Eq.refl true`
 //!   (`Nat.ble.sound a b rfl : Nat.le a b`), and its negation by the
@@ -25,16 +29,83 @@ impl c::check::Search for FactSearch {
         l: &[(String, c::LogicalTy)],
         a: &c::LogicalTy,
     ) -> Option<c::Tm> {
-        let fact = l
-            .iter()
-            .rev()
-            .find(|(_, b)| matches!(b, c::LogicalTy::Ty { .. }) && k.conv(l, b, a))
-            .map(|(x, _)| c::Tm::Var { x: x.clone() });
-        fact.or_else(|| match a {
-            c::LogicalTy::Ty { r#type } if closed(r#type) => compute(r#type),
-            _ => None,
-        })
+        derive(k, l, a)
     }
+}
+
+/// The newest fact in `l` whose type converts to `a`.
+fn fact(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    a: &c::LogicalTy,
+) -> Option<c::Tm> {
+    l.iter()
+        .rev()
+        .find(|(_, b)| matches!(b, c::LogicalTy::Ty { .. }) && k.conv(l, b, a))
+        .map(|(x, _)| c::Tm::Var { x: x.clone() })
+}
+
+fn derive(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    a: &c::LogicalTy,
+) -> Option<c::Tm> {
+    let c::LogicalTy::Ty { r#type: goal } = a else {
+        return fact(k, l, a);
+    };
+    if let Some(t) = fact(k, l, a).or_else(|| reflect(k, l, goal)) {
+        return Some(t);
+    }
+    if closed(goal) {
+        return compute(goal);
+    }
+    let (head, _, args) = spine(goal)?;
+    match (head, args.as_slice()) {
+        ("And", [p, q]) => {
+            let part = |t: &c::Tm| derive(k, l, &c::LogicalTy::Ty { r#type: t.clone() });
+            Some(apps(
+                konst("And.intro"),
+                [(*p).clone(), (*q).clone(), part(p)?, part(q)?],
+            ))
+        }
+        _ => None,
+    }
+}
+
+/// A comparison `goal`, or its negation, from a fact about its decider:
+/// `D x y = true` (or `Bool.not (D x y) = false`) proves it by `D.sound`,
+/// and `D x y = false` (or `Bool.not (D x y) = true`) proves its negation
+/// by `D.refute`, through the prelude's `Bool.not.false` and
+/// `Bool.not.true`.
+fn reflect(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm) -> Option<c::Tm> {
+    let (negated, comparison) = match goal {
+        c::Tm::Pi { domain, body } if **body == konst("False") => (true, &**domain),
+        _ => (false, goal),
+    };
+    let (d, x, y) = decider(comparison)?;
+    let decided = apps(konst(d), [x.clone(), y.clone()]);
+    let is = |t: c::Tm, b: bool| c::LogicalTy::Ty {
+        r#type: c::kernel::eq(c::kernel::bool_ty(), t, bool_const(b)),
+    };
+    // The decider's value, directly or through `Bool.not`.
+    let direct = fact(k, l, &is(decided.clone(), !negated));
+    let through = || {
+        let not = apps(konst("Bool.not"), [decided.clone()]);
+        let h = fact(k, l, &is(not, negated))?;
+        let lemma = if negated {
+            "Bool.not.true"
+        } else {
+            "Bool.not.false"
+        };
+        Some(apps(konst(lemma), [decided.clone(), h]))
+    };
+    let h = direct.or_else(through)?;
+    let lemma = format!("{d}.{}", if negated { "refute" } else { "sound" });
+    Some(apps(konst(&lemma), [x.clone(), y.clone(), h]))
+}
+
+fn bool_const(b: bool) -> c::Tm {
+    konst(if b { "Bool.true" } else { "Bool.false" })
 }
 
 /// No local and no hole: the goal's truth does not depend on the run.
@@ -63,8 +134,10 @@ fn spine(t: &c::Tm) -> Option<(&str, &[u32], Vec<&c::Tm>)> {
 
 /// `Eq.refl.{1} Bool b`, the certificate that a decider returned `b`.
 fn decided_as(b: bool) -> c::Tm {
-    let b = konst(if b { "Bool.true" } else { "Bool.false" });
-    apps(c::kernel::c("Eq.refl", &[1]), [c::kernel::bool_ty(), b])
+    apps(
+        c::kernel::c("Eq.refl", &[1]),
+        [c::kernel::bool_ty(), bool_const(b)],
+    )
 }
 
 /// The decider of a comparison `goal` and its two operands: `Nat.le`,

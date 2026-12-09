@@ -859,9 +859,10 @@ def rval (S : State Tm LT) : RVal Tm LT → M Tm (CTy Tm LT × Tm × State Tm LT
       let .owned R := fs.ret | throw (err "core.check.accessor" "an accessor is called only by hold")
       let S3 ← writesAll K D O S2 ws
       let r ← fresh S3
-      let (S4, _) ← gives K (S3.addLogic [(r, K.snap (K.substTy σ R))]) (σ.bind fs.result (K.var r))
+      let v := K.callResult fs σ r
+      let (S4, _) ← gives K (S3.addLogic [(r, K.snap (K.substTy σ R))]) (σ.bind fs.result v)
         binds fs.gives
-      pure (K.substTy σ R, K.var r, S4)
+      pure (K.substTy σ R, v, S4)
   | .callPtr o as => do
     let (T, _, S1) ← operand K D O S o
     let .fnPtr ms Ts R := T | throw (err "core.check.call-pointer" "the operand is not a function pointer")

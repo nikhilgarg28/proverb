@@ -457,6 +457,29 @@ def refute (d : String) (T : N) (P : N → N → N) : ProofKernel.Definition :=
         [bool, dab, .lam "x" bool (.lam "_" (eqT bool dab (.v "x")) (isTrue (.v "x"))),
          ap (.c (d ++ ".complete")) [.v "a", .v "b", .v "h"], no, .v "f"]
 
+/-- `False` from `h : true = false`. -/
+def trueNeFalse (h : N) : N :=
+  ap (.c "Eq.rec" [0, 1])
+    [bool, yes, .lam "x" bool (.lam "_" (eqT bool yes (.v "x")) (casesBool prop (.v "x") (.c "False") (.c "True"))),
+     .c "True.intro", no, h]
+
+/-- `Bool.not b = v -> b = !v`, for `v` `true` (`Bool.not.true`) or
+`false` (`Bool.not.false`): what a branch on `!=` knows of `==`'s
+decider. -/
+def notEq (v : Bool) : ProofKernel.Definition :=
+  let (val, other) := if v then (yes, no) else (no, yes)
+  let goal (b : N) := .pi "_" (eqT bool (.app (.c "Bool.not") b) val) (eqT bool b other)
+  -- The case where `b` is `other` holds by reflexivity; in the other case
+  -- the hypothesis computes to `!other = val`, which is `val = val`'s
+  -- opposite.
+  let bad (b : N) := .lam "h" (eqT bool (.app (.c "Bool.not") b) val)
+    (ap (.c "False.elim" [0]) [eqT bool b other, if v then falseNeTrue (.v "h") else trueNeFalse (.v "h")])
+  let good (b : N) := .lam "h" (eqT bool (.app (.c "Bool.not") b) val) (reflT bool other)
+  defn (if v then "Bool.not.true" else "Bool.not.false") (.pi "b" bool (goal (.v "b"))) <|
+    .lam "b" bool <|
+      ap (.c "Bool.rec" [0]) [.lam "b" bool (goal (.v "b")),
+        if v then good no else bad no, if v then bad yes else good yes, .v "b"]
+
 /-- The definitions, each after those it names. -/
 def definitions : List ProofKernel.Definition :=
   [order false, order true, negOfNat, subNatNat, neg, add, sub, mul, tdiv, tmod, pow2, shl, shr,
@@ -467,7 +490,7 @@ def definitions : List ProofKernel.Definition :=
    intOrderComplete false, intOrderComplete true,
    refute "Nat.beq" nat (eqT nat), refute "Nat.ble" nat natLe, refute "Int.beq" int (eqT int),
    refute "Int.ble" int (fun a b => ap (.c "Int.le") [a, b]),
-   refute "Int.blt" int (fun a b => ap (.c "Int.lt") [a, b])]
+   refute "Int.blt" int (fun a b => ap (.c "Int.lt") [a, b]), notEq true, notEq false]
 
 /-- A program with integer order and arithmetic. -/
 def withIntegers (P : Program) : Program :=

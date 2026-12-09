@@ -714,7 +714,13 @@ that result with a `bool` that says whether it differs from the
 mathematical one. `+`, `-`, `*`, `<<`, negation and a conversion take each
 mode; division and remainder are only proved, since a zero divisor has no
 wrapped result; `&`, `|`, `^` and `>>` are only wrapping, which for them is
-exact.
+exact. A comparison's result's content is its decider applied to the
+operands' models, a `Bool` that is `true` exactly when the comparison
+holds (`Nat.ble (a + 1) b` for `a < b` on unsigned operands, `Int.blt a b`
+on signed ones, `Bool.not` of the equality decider for `!=`), and `!` on a
+`bool` is `Bool.not` of its operand, so each arm of a `case` on the result
+knows the comparison's outcome; the prelude's reflection lemmas turn such a
+fact into the comparison or its negation.
 
 The type of a proved operation's proof parameter is the obligation the
 core states for the operation from its operand types, the proposition of

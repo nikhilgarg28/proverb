@@ -340,6 +340,32 @@ def signedFits (w : Nat) (r : KTm) : KTm :=
   andProp (apps (c "Int.le") [intLit (-(2 ^ (w - 1) : Int)), r])
     (apps (c "Int.lt") [r, intLit (2 ^ (w - 1))])
 
+/-- A comparison's decider over its operands' models (`core.check.prim`):
+`Nat.beq` and `Nat.ble` on unsigned operands, `Int.beq`, `Int.ble` and
+`Int.blt` on signed ones, with `<` on `Nat` as `a + 1 <= b`, `>` and `>=`
+with the operands swapped, and `!=` as `Bool.not` of `==`; and `!` on a
+`bool` is `Bool.not`. The deciders agree with the propositions by the
+prelude's reflection lemmas (`D.sound`, `D.refute`), so a branch on the
+result knows the comparison or its negation. -/
+def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy)) : Option KTm :=
+  match i, ins with
+  | .cmp op, [(a, .int w s), (b, .int w' s')] =>
+    if w != w' || s != s' then none else
+    let (x, y) := (intModel w s a, intModel w s b)
+    let beq (x y : KTm) := apps (c (if s then "Int.beq" else "Nat.beq")) [x, y]
+    let ble (x y : KTm) := apps (c (if s then "Int.ble" else "Nat.ble")) [x, y]
+    let blt (x y : KTm) :=
+      if s then apps (c "Int.blt") [x, y] else apps (c "Nat.ble") [.app (c "Nat.succ") x, y]
+    some <| match op with
+      | .eq => beq x y
+      | .ne => .app (c "Bool.not") (beq x y)
+      | .lt => blt x y
+      | .le => ble x y
+      | .gt => blt y x
+      | .ge => ble y x
+  | .not, [(a, .bool)] => some (.app (c "Bool.not") (.var a))
+  | _, _ => none
+
 /-- The proposition a proved primitive owes (`core.check.prim`), over its
 operands' models (`ops.by.prop`, RFC 0036), or `none` when it owes none:
 a conversion that cannot fail is not proved. `Int` order and arithmetic and
@@ -1034,6 +1060,7 @@ def logic (P : Program) : Logic KTm KTy where
       .ty (apps (.const "Eq" [1]) [.shapeTy (.enum n vs), t, .variant (.enum n vs) v (.ofList ys)])
     | _, _ => .none
   falseProp := .ty (c "False")
+  primValue := primValue
   indexModel w t := apps (c "PSigma.fst" [1, 0]) [embed (intParts w false).1, embed (intParts w false).2, t]
   inBounds i n := .ty (natLt i n)
   rangeIn lo hi n := .ty (andProp (natLe lo hi) (natLe hi n))
