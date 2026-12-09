@@ -1,0 +1,17 @@
+{
+  "question": "Are two touching `*` between operands one `**`, not a product with a dereference?",
+  "spec": [
+    "syntax.lex.marks",
+    "logic.ops.pow"
+  ],
+  "rfc": "0043",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn scale(a: f64, b: &f64) -> f64 { a**b }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "operator of the logic"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "question": "Is `**` refused in runtime code?",
+  "spec": [
+    "logic.ops.pow"
+  ],
+  "rfc": "0043",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn square(a: u32) -> u32 { a ** 2 }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "operator of the logic"
+  }
+}

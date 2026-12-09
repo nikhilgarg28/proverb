@@ -1,0 +1,17 @@
+{
+  "question": "Does prefix `-` bind tighter than `**`, so that `-2 ** 2` raises an `Int`?",
+  "spec": [
+    "logic.ops.pow",
+    "ops.precedence"
+  ],
+  "rfc": "0043",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn check() {\n    prove!(-2 ** 2 === -4);\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`**` is defined on `Nat`"
+  }
+}
