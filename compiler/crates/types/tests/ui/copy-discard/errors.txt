@@ -1,0 +1,27 @@
+error[P0215]: `Handle` is declared `Copy` and also declared `!Discard`
+ --> app/main.prvb:1:1
+  |
+1 | #[derive(Copy, !Discard)]
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^ declared `Copy` here
+  |
+  = a `Copy` value is copied and dropped freely, so its type cannot also be declared `!Discard`
+help: remove `Copy`, or remove `!Discard`
+
+error[P0215]: `Token` is declared `Copy` and also implements `Drop`
+ --> app/main.prvb:4:1
+  |
+4 | #[derive(Copy)]
+  | ^^^^^^^^^^^^^^^ declared `Copy` here
+  |
+  = a `Copy` value is copied and dropped freely, so its type cannot also implement `Drop`
+help: remove `Copy`, or remove `Drop`
+
+error[P0215]: `T` is bounded both `Copy` and `?Discard`
+  --> app/main.prvb:11:9
+   |
+11 | fn keep<T: Copy + ?Discard>(x: T) -> T { x }
+   |         ^ a `Copy` parameter is always discardable
+   |
+   = a `Copy` value is copied and dropped freely, so it cannot be linear
+help: remove `Copy`, or remove `?Discard`
+
