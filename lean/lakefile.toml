@@ -12,6 +12,14 @@ root = "Main"
 name = "export"
 root = "Export"
 
+[[lean_exe]]
+name = "core-run"
+root = "CoreRunMain"
+
+[[lean_exe]]
+name = "core-erase"
+root = "CoreEraseMain"
+
 [[lean_lib]]
 name = "Reference"
 

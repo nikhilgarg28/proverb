@@ -577,6 +577,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "proverb-diag"
+version = "0.0.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "proverb-driver"
 version = "0.0.0"
 dependencies = [
@@ -594,6 +601,7 @@ dependencies = [
  "proverb-syntax",
  "proverb-target",
  "proverb-testkit",
+ "proverb-typed",
  "proverb-types",
  "semver",
  "serde",
@@ -621,6 +629,7 @@ dependencies = [
 name = "proverb-erase"
 version = "0.0.0"
 dependencies = [
+ "proverb-codegen",
  "proverb-core",
  "proverb-target",
  "serde",
@@ -657,6 +666,7 @@ dependencies = [
 name = "proverb-syntax"
 version = "0.0.0"
 dependencies = [
+ "proverb-diag",
  "serde",
 ]
 

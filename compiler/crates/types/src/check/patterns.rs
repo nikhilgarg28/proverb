@@ -894,12 +894,43 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// A pattern that takes its scrutinee by value leaves no part of a
-    /// linear type under `_` or `..`, which would drop it
-    /// (`ops.pat.linear`). One error, at the first such part.
-    pub(super) fn require_kept(&mut self, p: Node<'r>, ty: Ty, mode: Mode) {
+    /// Whether values of `ty` are copied rather than moved.
+    fn copy_ty(&mut self, ty: Ty) -> bool {
+        match self.kind(ty) {
+            Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char | Kind::Never => true,
+            Kind::Std(crate::ty::Std::Ptr, _) => true,
+            Kind::Tuple(l) => {
+                let parts = self.tys.list(l).to_vec();
+                parts.into_iter().all(|t| self.copy_ty(t))
+            }
+            Kind::Array(e, _) => self.copy_ty(e),
+            Kind::Adt(id, _) => self.cx.sigs.adts.get(&id).is_some_and(|a| a.copy),
+            Kind::Param(i) => self.f.generics.get(i as usize).is_some_and(|g| g.copy),
+            _ => false,
+        }
+    }
+
+    /// Whether a pattern binds a part that is not `Copy` by value, which
+    /// moves it out of the scrutinee (`values.match.move`).
+    pub(super) fn binds_owned(&mut self, p: Node<'r>) -> bool {
+        let mut names = Vec::new();
+        super::binders(p, &mut names);
+        names.into_iter().any(|n| {
+            let Some(local) = self.locals.get(&n).map(|l| (l.mode, l.ty)) else {
+                return false;
+            };
+            local.0 == Mode::Val && !self.copy_ty(local.1)
+        })
+    }
+
+    /// A pattern that consumes its scrutinee leaves no part of a linear
+    /// type under `_` or `..`, which would drop it (`ops.pat.linear`). It
+    /// consumes a value that is not a place, and a place when the pattern
+    /// (or an arm of its `match`) moves a part out of it
+    /// (`values.match.move`). One error, at the first such part.
+    pub(super) fn require_kept(&mut self, p: Node<'r>, ty: Ty, consumed: bool) {
         // logical values are models, copied and dropped freely
-        if mode != Mode::Val || self.logic {
+        if !consumed || self.logic {
             return;
         }
         if let Some((what, at)) = self.dropped_part(p, ty) {

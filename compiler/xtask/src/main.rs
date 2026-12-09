@@ -3,7 +3,10 @@
 mod backend_bench;
 mod bench;
 mod configuration_reference;
+mod lean_erase;
+mod messages;
 mod parse_reference;
+mod pipeline;
 mod proof_control;
 mod proof_kernel;
 mod proof_loop;
@@ -34,6 +37,7 @@ fn main() -> ExitCode {
         },
         Some("coverage") => coverage(&root, args.iter().any(|a| a == "--all")),
         Some("questions") => questions::write(&root),
+        Some("messages") => messages::check(&root, args.iter().any(|a| a == "--record")),
         Some("rfcs") => rfc::list(&root),
         Some("std") => stdgen::write(&root),
         Some("pr-check") => {
@@ -45,6 +49,11 @@ fn main() -> ExitCode {
             )
         }
         Some("lean-compare") => match args.get(1) {
+            Some(stage) if stage == "erase" => lean_erase::compare(
+                &root,
+                flag(&args, "--only").as_deref(),
+                args.iter().any(|a| a == "--verbose"),
+            ),
             Some(stage) => reference::compare(
                 &root,
                 stage,
@@ -90,6 +99,15 @@ fn main() -> ExitCode {
                 .unwrap_or(20000);
             diff_core(&root, fuzz)
         }
+        Some("diff-run") if args.iter().any(|a| a == "--core") => {
+            let corpus = args
+                .iter()
+                .position(|a| a == "--corpus")
+                .and_then(|i| args.get(i + 1))
+                .map(|d| root.join(d));
+            runtime::compare_core(&root, corpus.as_deref())
+        }
+        Some("pipeline") => pipeline::pipeline(&root),
         Some("diff-run") => runtime::compare(
             &root,
             flag(&args, "--fuzz")
@@ -141,6 +159,7 @@ fn usage() -> bool {
          \x20 check                     every repository check\n\
          \x20 context <rule-id>         a rule with its examples and issues; a prefix lists all under it\n\
          \x20 coverage [--all]          rules without examples; what happens to error marks\n\
+         \x20 messages [--record]       diagnostics use no word of diagnostics/banned-words.txt\n\
          \x20 questions                 write QUESTIONS.md: every open question for the owner\n\
          \x20 rfcs                      list numbered RFCs and their decision status\n\
          \x20 std                       write std/prim's integer files from int.template\n\
@@ -673,7 +692,8 @@ fn check(root: &Path) -> bool {
         r.errors.len(),
         r.warnings.len()
     );
-    r.errors.is_empty()
+    let messages = messages::check(root, false);
+    r.errors.is_empty() && messages
 }
 
 fn context(root: &Path, id: &str) -> bool {

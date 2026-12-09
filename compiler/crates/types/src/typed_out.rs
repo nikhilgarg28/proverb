@@ -2336,12 +2336,29 @@ fn implements_drop(sigs: &Sigs, item: ItemId) -> bool {
 /// or why there is none.
 pub fn emit_all(resolved: &Resolved, checked: &crate::Checked) -> Vec<(u32, R<t::TypedDecl>)> {
     emit_where(resolved, checked, |file| !resolved.world.beside_std(file))
+        .into_iter()
+        .map(|(file, _, tree)| (file, tree))
+        .collect()
 }
 
 /// The typed trees of the standard library's declarations, in the order
 /// of [`emit_all`]. The standard library is checked once, as a package of
 /// its own, and joined with each program after.
 pub fn emit_std(resolved: &Resolved, checked: &crate::Checked) -> Vec<(u32, R<t::TypedDecl>)> {
+    emit_std_named(resolved, checked)
+        .into_iter()
+        .map(|(file, _, tree)| (file, tree))
+        .collect()
+}
+
+/// [`emit_std`], with each declaration's name, which a declaration that
+/// has no tree also has: its kind (`type`, `trait`, `impl` or `fn`) and
+/// its canonical path. The kind tells an inherent `impl` from its type,
+/// which share a path.
+pub fn emit_std_named(
+    resolved: &Resolved,
+    checked: &crate::Checked,
+) -> Vec<(u32, String, R<t::TypedDecl>)> {
     emit_where(resolved, checked, |file| resolved.world.beside_std(file))
 }
 
@@ -2349,7 +2366,7 @@ fn emit_where(
     resolved: &Resolved,
     checked: &crate::Checked,
     wanted: impl Fn(FileId) -> bool,
-) -> Vec<(u32, R<t::TypedDecl>)> {
+) -> Vec<(u32, String, R<t::TypedDecl>)> {
     let world = &resolved.world;
     let sigs = &checked.sigs;
     let mut out = Vec::new();
@@ -2358,7 +2375,11 @@ fn emit_where(
     for id in adts {
         let item = world.item(id);
         if wanted(item.file) {
-            out.push((item.file.0, emit_adt(resolved, sigs, id)));
+            out.push((
+                item.file.0,
+                format!("type {}", item_path(resolved, id)),
+                emit_adt(resolved, sigs, id),
+            ));
         }
     }
     let mut traits: Vec<ItemId> = sigs.traits.keys().copied().collect();
@@ -2366,13 +2387,21 @@ fn emit_where(
     for id in traits {
         let item = world.item(id);
         if wanted(item.file) {
-            out.push((item.file.0, emit_trait(resolved, sigs, id)));
+            out.push((
+                item.file.0,
+                format!("trait {}", item_path(resolved, id)),
+                emit_trait(resolved, sigs, id),
+            ));
         }
     }
     for (i, imp) in sigs.impls.iter().enumerate() {
         if wanted(imp.file) {
             let id = crate::items::ImplId(i as u32);
-            out.push((imp.file.0, emit_impl(resolved, sigs, id)));
+            out.push((
+                imp.file.0,
+                format!("impl {}", impl_path(resolved, sigs, id)),
+                emit_impl(resolved, sigs, id),
+            ));
         }
     }
     let empty = Body::default();
@@ -2403,7 +2432,11 @@ fn emit_where(
                 what: "a function whose body was not checked".into(),
             }),
         };
-        out.push((f.file.0, tree));
+        out.push((
+            f.file.0,
+            format!("fn {}", fn_path(resolved, sigs, id)),
+            tree,
+        ));
     }
     out
 }

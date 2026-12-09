@@ -68,6 +68,13 @@ inductive KTm where
   | shapeTy (s : Shape)
   /-- A term of a type that is not represented. -/
   | unrepresented (what : String)
+  /-- A proof left for the checker to find (`elab.hole`): elaboration
+  writes the term found in its place, so a checked program has none. -/
+  | hole (id : Nat)
+  /-- The content of local `x` where the term stands (`logic.capture`):
+  elaboration writes that content in its place, so a checked program has
+  none. -/
+  | now (id : Nat) (x : String)
 inductive KTms where
   | nil
   | cons (t : KTm) (rest : KTms)
@@ -163,12 +170,78 @@ def Fields.anyVar (p : String → Bool) : Fields → Bool
   | .cons _ s rest => s.anyVar p || rest.anyVar p
 end
 
+mutual
+/-- Replace each `hole i` and `now i x` whose `i` has an entry in `σ`
+(`elab.hole`). -/
+def KTm.fill (σ : List (Nat × KTm)) : KTm → KTm
+  | .hole i => (σ.lookup i).getD (.hole i)
+  | .now i x => (σ.lookup i).getD (.now i x)
+  | .app f a => .app (f.fill σ) (a.fill σ)
+  | .lam d b => .lam (d.fill σ) (b.fill σ)
+  | .pi d b => .pi (d.fill σ) (b.fill σ)
+  | .letE A v b => .letE (A.fill σ) (v.fill σ) (b.fill σ)
+  | .field t f => .field (t.fill σ) f
+  | .setField t f v => .setField (t.fill σ) f (v.fill σ)
+  | .record s vs => .record (s.fill σ) (vs.fill σ)
+  | .variant s v vs => .variant (s.fill σ) v (vs.fill σ)
+  | .isBool t b => .isBool (t.fill σ) b
+  | .shapeTy s => .shapeTy (s.fill σ)
+  | t => t
+def KTms.fill (σ : List (Nat × KTm)) : KTms → KTms
+  | .nil => .nil
+  | .cons t rest => .cons (t.fill σ) (rest.fill σ)
+def Shape.fill (σ : List (Nat × KTm)) : Shape → Shape
+  | .scalar A => .scalar (A.fill σ)
+  | .record n fs => .record n (fs.fill σ)
+  | .enum n vs => .enum n (vs.fill σ)
+def Fields.fill (σ : List (Nat × KTm)) : Fields → Fields
+  | .nil => .nil
+  | .cons f s rest => .cons f (s.fill σ) (rest.fill σ)
+end
+
+mutual
+/-- The holes (`none`) and current values (`some x`) of the term, by id,
+in order. -/
+def KTm.holes : KTm → List (Nat × Option String)
+  | .hole i => [(i, none)]
+  | .now i x => [(i, some x)]
+  | .app f a => f.holes ++ a.holes
+  | .lam d b | .pi d b => d.holes ++ b.holes
+  | .letE A v b => A.holes ++ v.holes ++ b.holes
+  | .field t _ | .isBool t _ => t.holes
+  | .setField t _ v => t.holes ++ v.holes
+  | .record s vs | .variant s _ vs => s.holes ++ vs.holes
+  | .shapeTy s => s.holes
+  | _ => []
+def KTms.holes : KTms → List (Nat × Option String)
+  | .nil => []
+  | .cons t rest => t.holes ++ rest.holes
+def Shape.holes : Shape → List (Nat × Option String)
+  | .scalar A => A.holes
+  | .record _ fs | .enum _ fs => fs.holes
+def Fields.holes : Fields → List (Nat × Option String)
+  | .nil => []
+  | .cons _ s rest => s.holes ++ rest.holes
+end
+
 def KTy.subst (σ : List (String × KTm)) : KTy → KTy
   | .ty A => .ty (A.subst σ)
   | .snap s => .snap (s.subst σ)
   | .perm n is => .perm n (is.subst σ)
   | .root r => .root r
   | .none => .none
+
+def KTy.fill (σ : List (Nat × KTm)) : KTy → KTy
+  | .ty A => .ty (A.fill σ)
+  | .snap s => .snap (s.fill σ)
+  | .perm n is => .perm n (is.fill σ)
+  | t => t
+
+def KTy.holes : KTy → List (Nat × Option String)
+  | .ty A => A.holes
+  | .snap s => s.holes
+  | .perm _ is => is.holes
+  | _ => []
 
 def KTy.anyVar (p : String → Bool) : KTy → Bool
   | .ty A => A.anyVar p
@@ -213,7 +286,7 @@ def intTy (width : Nat) (signed : Bool) : KTm :=
 /-- `value <= max` for two numerals, by the recursor: `value <= value + d`
 for every `d`, at `d := max - value`. The kernel checks the sum by
 computation, so the proof has one size for every gap. -/
-private def numeralLe (value max : Nat) : KTerm :=
+def numeralLe (value max : Nat) : KTerm :=
   let v : KTerm := .nat (toString value)
   let le (hi : KTerm) := kapps (kc "Nat.le") [v, hi]
   let add (d : KTerm) := kapps (kc "Nat.add") [v, d]
@@ -246,6 +319,9 @@ def intModel (width : Nat) (signed : Bool) (x : String) : KTm :=
 /-- `a < b` on `Nat`, which is `a + 1 <= b`. -/
 def natLt (a b : KTm) : KTm := apps (c "Nat.le") [.app (c "Nat.succ") a, b]
 
+/-- `a <= b` on `Nat`. -/
+def natLe (a b : KTm) : KTm := apps (c "Nat.le") [a, b]
+
 /-- `!p`, which is `p -> False`. -/
 def notProp (p : KTm) : KTm := .pi p (c "False")
 
@@ -256,14 +332,28 @@ def intLit : Int → KTm
   | .ofNat n => .app (c "Int.ofNat") (.nat n)
   | .negSucc n => .app (c "Int.negSucc") (.nat n)
 
+/-- `-2^(W-1) <= r && r < 2^(W-1)`: `r` fits the signed type of width `w`.
+The bounds are numerals (`Int.negSucc (2^(W-1) - 1)` and
+`Int.ofNat 2^(W-1)`), and `Int.le` and `Int.lt` are the prelude's
+(`CoreSpec.Integers`). -/
+def signedFits (w : Nat) (r : KTm) : KTm :=
+  andProp (apps (c "Int.le") [intLit (-(2 ^ (w - 1) : Int)), r])
+    (apps (c "Int.lt") [r, intLit (2 ^ (w - 1))])
+
 /-- The proposition a proved primitive owes (`core.check.prim`), over its
-operands' models (`ops.by.prop`, RFC 0036), or `none` when the core cannot
-state it: an obligation that needs `Int` order or arithmetic, or `pow2` of
-an operand, waits for those in the kernel's prelude, and a conversion that
-cannot fail owes nothing and so is not proved. -/
+operands' models (`ops.by.prop`, RFC 0036), or `none` when it owes none:
+a conversion that cannot fail is not proved. `Int` order and arithmetic and
+`pow2` are the prelude's definitions (`CoreSpec.Integers`); a shift's
+amount is unsigned, and its model is a `Nat`. -/
 def primBound (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (ret : CTy KTm KTy) : Option KTm :=
   let pow2 (n : Nat) : KTm := .nat (2 ^ n)
+  let pow2Of (n : KTm) : KTm := .app (c "pow2") n
   match i, ins, ret with
+  | .arith .shl .proved, [(a, .int w false), (n, .int wn false)], _ =>
+    some (natLt (apps (c "Nat.mul") [intModel w false a, pow2Of (intModel wn false n)]) (pow2 w))
+  | .arith .shl .proved, [(a, .int w true), (n, .int wn false)], _ =>
+    some (signedFits w (apps (c "Int.mul")
+      [intModel w true a, .app (c "Int.ofNat") (pow2Of (intModel wn false n))]))
   | .arith op .proved, [(a, .int w false), (b, .int w' false)], _ =>
     if w != w' then none else
     let (x, y) := (intModel w false a, intModel w false b)
@@ -278,6 +368,9 @@ def primBound (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (ret : CTy KT
     let (x, y) := (intModel w true a, intModel w true b)
     let min : KTm := intLit (-(2 ^ (w - 1) : Int))
     match op with
+    | .add => some (signedFits w (apps (c "Int.add") [x, y]))
+    | .sub => some (signedFits w (apps (c "Int.sub") [x, y]))
+    | .mul => some (signedFits w (apps (c "Int.mul") [x, y]))
     | .div | .rem =>
       some (andProp (notProp (eq (c "Int") y (intLit 0)))
         (notProp (andProp (eq (c "Int") x min) (eq (c "Int") y (intLit (-1))))))
@@ -288,6 +381,13 @@ def primBound (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (ret : CTy KT
     let x := intModel ws false a
     if !signed && wt < ws then some (natLt x (pow2 wt))
     else if signed && wt <= ws then some (natLt x (pow2 (wt - 1)))
+    else none
+  | .convert .proved, [(a, .int ws true)], .int wt signed =>
+    let x := intModel ws true a
+    let nonNeg := apps (c "Int.le") [intLit 0, x]
+    if !signed && wt >= ws then some nonNeg
+    else if !signed then some (andProp nonNeg (apps (c "Int.lt") [x, intLit (2 ^ wt)]))
+    else if wt < ws then some (signedFits wt x)
     else none
   | _, _, _ => none
 
@@ -354,6 +454,11 @@ structure TraitDecl where
   `Self` and the trait's parameters as type parameters
   (`core.syntax.decls`). -/
   members : List (String × FnSig KTm KTy) := []
+  /-- For a member with a default body, the function that is its body: it
+  takes `Self: I` and the trait's parameters first, then the member's own,
+  and an implementation that names no function for the member uses it at
+  its receiver and arguments (`core.check.trait`). -/
+  defaults : List (String × String) := []
 
 /-- An implementation: the closed term it gives for the trait's family at
 the type's snapshot type. -/
@@ -713,6 +818,8 @@ partial def lower (L : List (String × KTy)) (names : List String) (depth : Nat)
       [kc "Bool", ← lower L names depth t, kc (if b then "Bool.true" else "Bool.false")]
   | .shapeTy s => lowerShape L names depth s
   | .unrepresented what => throw s!"{what} is not represented in the kernel logic"
+  | .hole _ => throw "a proof is left to find"
+  | .now _ x => throw s!"the value of {x} here is left to fill in"
 partial def lowerShape (L : List (String × KTy)) (names : List String) (depth : Nat) :
     Shape → Except String KTerm
   | .scalar A => lower L names depth A
@@ -891,11 +998,12 @@ def logic (P : Program) : Logic KTm KTy where
       .ty (apps (.const "Eq" [1]) [.shapeTy (.enum n vs), t, .variant (.enum n vs) v (.ofList ys)])
     | _, _ => .none
   falseProp := .ty (c "False")
-  inBounds _ _ := .none
-  rangeIn _ _ _ := .none
-  ne _ _ := .none
-  outside _ _ _ := .none
-  rangesApart _ _ _ _ := .none
+  indexModel w t := apps (c "PSigma.fst" [1, 0]) [embed (intParts w false).1, embed (intParts w false).2, t]
+  inBounds i n := .ty (natLt i n)
+  rangeIn lo hi n := .ty (andProp (natLe lo hi) (natLe hi n))
+  ne i j := .ty (notProp (eq (c "Nat") i j))
+  outside i lo hi := .ty (apps (c "Or") [natLt i lo, natLe hi i])
+  rangesApart lo1 hi1 lo2 hi2 := .ty (apps (c "Or") [natLe hi1 lo2, natLe hi2 lo1])
 
 /-- A value of the type may be copied (`core.check.copy`): a primitive, a
 pointer or a function pointer; a tuple or array of Copy types; a type
@@ -1041,7 +1149,7 @@ def memberSig (P : Program) (I : String) (ts : List Ty) (m : String) : Option (F
   | .param _ => guard (implementsTy P recv I)
   | _ =>
     let i ← implOf P recv I args
-    guard (i.members.lookup m).isSome
+    guard ((i.members.lookup m).isSome || (t.defaults.lookup m).isSome)
   some (substSig P (("Self", recv) :: t.params.zip args) sig)
 
 def decls (P : Program) : Decls KTm KTy where
@@ -1085,6 +1193,14 @@ def oracle (P : Program) : Oracle KTm KTy where
   complete _ := true
   erasable := isErasable P
   root := isRoot P
+  holes := KTm.holes
+  holesTy := KTy.holes
+  fill σ t := t.fill σ
+  fillTy σ A := A.fill σ
+  hole? | .hole i => some i | _ => none
+  solve L A := (L.reverse.find? fun e => match e.2 with
+    | .ty _ => accepted (convertible P L e.2 A)
+    | _ => false).map fun e => .var e.1
 
 /-- `FnChecks` for a function of the program, decided. -/
 def checkFn (P : Program) (sig : FnSig KTm KTy) (body : Stmt KTm KTy) : Chk Unit :=
@@ -1099,8 +1215,10 @@ def erasedAcyclic (P : Program) (fns : List (String × Stmt KTm KTy)) : Chk Unit
     (e.1, e.2.callees.flatMap fun
       | .fn g => if fns.any (·.1 == g) then [g] else []
       /- a member call stands for every implementation's function -/
-      | .member I _ m => P.impls.filterMap fun i =>
-          if i.trait == I then (i.members.lookup m).filter (fun g => fns.any (·.1 == g)) else none)
+      | .member I _ m =>
+        let dflt := ((P.traits.find? (·.name == I)).bind (·.defaults.lookup m)).toList
+        (P.impls.filterMap fun i => if i.trait == I then i.members.lookup m else none) ++ dflt
+          |>.filter (fun g => fns.any (·.1 == g)))
   let rec go (fuel : Nat) (left : List (String × List String)) : Chk Unit :=
     match fuel with
     | 0 => .ok ()
@@ -1167,6 +1285,24 @@ a function whose signature is the member's, with `Self` and the trait's
 parameters replaced, erased exactly when the member is
 (`core.check.trait`, `fn.erase`). -/
 def Program.implsOk (P : Program) : Chk Unit := do
+  -- A default body is a function over `Self: I` and the trait's
+  -- parameters, then the member's own, with the member's signature.
+  for t in P.traits do
+    for (m, f) in t.defaults do
+      let some msig := t.members.lookup m
+        | throw (err "core.check.trait" s!"{t.name} has a default for {m}, which is not a member")
+      let some fs := P.sigs.lookup f
+        | throw (err "core.check.trait" s!"no function {f}")
+      let lead := ({ name := "Self", bounds := [t.name] } : TyParam) :: t.params.map ({ name := · })
+      let key (q : TyParam) := (q.name, q.bounds, q.maybeLinear, q.copy)
+      unless (fs.typeParams.take lead.length).map key == lead.map key
+          && fs.typeParams.length == lead.length + msig.typeParams.length
+          && fs.params.map (fun q => (q.2.1, normTy P q.2.2)) == msig.params.map (fun q => (q.2.1, normTy P q.2.2))
+          && (match fs.ret, msig.ret with
+              | .owned a, .owned b => normTy P a == normTy P b
+              | _, _ => false)
+          && fs.erased == msig.erased do
+        throw (err "core.check.trait" s!"{f} does not have the signature of {t.name}::{m} over Self")
   for t in P.traits do
     for S in t.supers do
       unless P.traits.any (·.name == S) do
@@ -1196,7 +1332,8 @@ def Program.implsOk (P : Program) : Chk Unit := do
         throw (err "core.check.trait" s!"the implementation of {i.trait} gives no type {N}")
     for (m, msig) in t.members do
       let some f := i.members.lookup m
-        | throw (err "core.check.trait" s!"the implementation of {i.trait} names no function for {m}")
+        | if (t.defaults.lookup m).isSome then continue
+          else throw (err "core.check.trait" s!"the implementation of {i.trait} names no function for {m}")
       let some fs := P.sigs.lookup f
         | throw (err "core.check.trait" s!"no function {f}")
       -- The function takes the implementation's parameters first, as it
@@ -1218,6 +1355,19 @@ def Program.implsOk (P : Program) : Chk Unit := do
         throw (err "core.check.trait" s!"{f} does not have the signature of {i.trait}::{m}")
       if fs.erased != msig.erased then
         throw (err "fn.erase" s!"{f} is erased exactly when {i.trait}::{m} is")
+
+/-- Fill in the holes and current values of a body (`elab.hole`). -/
+def fillFn (P : Program) (sig : FnSig KTm KTy) (body : Stmt KTm KTy) : Chk (List (Nat × KTm)) :=
+  let P := { P with scope := sig.typeParams }
+  CoreSpec.fillFn (logic P) (decls P) (oracle P) sig body
+
+/-- What each hole and current value of each body resolves to, by function
+and id: elaboration writes these in before the program is checked. -/
+def Program.fill (P : Program) : Chk (List (String × List (Nat × KTm))) :=
+  P.bodies.filterMapM fun (name, body) => do
+    let some sig := P.fns.lookup name | pure none
+    let fs ← (fillFn P sig body).mapError (·.inDecl name)
+    pure (if fs.isEmpty then none else some (name, fs))
 
 /-- Every erased function has a body unless it is trusted, the erased
 functions call each other with no cycle, and every body checks. -/
@@ -1266,10 +1416,10 @@ def Program.check (P : Program) : Chk Unit := do
             | .owned r => primBound i ins r
             | _ => none)
           | throw { decl := name, rule := "core.check.prim",
-                    detail := "the core cannot state the obligation of this proved operation" }
+                    detail := "the operation owes nothing to prove, so it is not written proved" }
         let L := sig.params.map fun (x, _, T) => (x, (logic P).snap T)
-        for (_, A) in sig.generic do
-          unless accepted (convertible P L A (.ty B)) do
+        for q in sig.needs do
+          unless accepted (convertible P L q.ty (.ty B)) do
             throw { decl := name, rule := "core.check.prim",
                     detail := "the proof parameter does not have the operation's obligation" }
   for d in P.statics do

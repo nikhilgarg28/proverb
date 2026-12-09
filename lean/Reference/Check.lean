@@ -76,8 +76,9 @@ structure BSt where
   patternLiterals : Array String := #[]
   /-- the type each `let` link takes apart, by the link's node -/
   linkTypes : Array (Nat × Ty) := #[]
-  /-- inside a guard: the locals it may not change (`ops.match.order`) -/
-  guarded : Array Nat := #[]
+  /-- inside a guard: what it may not change, as a local and a field path:
+  the scrutinee place, and the arm's bindings whole (`ops.match.order`) -/
+  guarded : Array (Nat × List String) := #[]
   /-- the last call checked and the function it calls -/
   lastCall : Option (Nat × FnSig) := none
 
@@ -878,11 +879,72 @@ partial def positionalDropped (subs : Array Nat) (parts : List Ty) : B (Option N
   return none
 end
 
-/-- A pattern that takes its scrutinee by value leaves no linear part under
-`_` or `..` (`ops.pat.linear`). -/
-def requireKept (p : Nat) (t : Ty) (mode : Mode) : B Unit := do
+/-- Whether values of a type are copied rather than moved. -/
+partial def copyTy (t : Ty) : B Bool := do
+  match ← shallow t with
+  | .int _ | .float _ | .bool | .char | .never | .ptr _ => return true
+  | .tuple ts => ts.allM copyTy
+  | .array e _ => copyTy e
+  | .adt key _ => return ((← read).w.adts[key]?).any (·.copy)
+  | .param i =>
+    let cx ← read
+    let some g := cx.sc.generics[i]? | return false
+    let tf := cx.w.files[cx.sc.file]!
+    return g.boundNodes.any fun b =>
+      ((tf.src.child b "PathType").bind (fun p => (segments tf.src p).1.back?)).any fun tok =>
+        match tf.names[tok]? with
+        | some (.builtin _ "Copy") | some (.planned _ "Copy") => true
+        | _ => false
+  | _ => return false
+
+/-- The fields a place selects from its root, outermost last; an index
+selects an unknown part, so the path stops before it. -/
+partial def placePath (f : SFile) (e : Nat) (acc : List String := []) : List String :=
+  match f.kind e with
+  | "FieldExpr" =>
+    let acc := match (f.children e).find? (fun c => f.kind c == "Ident" || f.kind c == "Int") with
+      | some tok => f.text tok :: acc
+      | none => acc
+    match (f.nodes e)[0]? with
+    | some i => placePath f i acc
+    | none => acc
+  | "IndexExpr" =>
+    match (f.nodes e)[0]? with
+    | some i => placePath f i []
+    | none => []
+  | "ParenExpr" | "WithPerms" | "ByExpr" =>
+    match (f.nodes e)[0]? with
+    | some i => placePath f i acc
+    | none => acc
+  | _ => acc
+
+/-- The names a pattern binds, by their tokens. -/
+partial def binderToks (f : SFile) (p : Nat) : Array Nat :=
+  let own := if f.kind p == "IdentPat" then (f.child p "Ident").toArray else #[]
+  (f.nodes p).foldl (init := own) fun acc c =>
+    if isPatternKind (f.kind c) then acc ++ binderToks f c
+    else if f.kind c == "FieldPat" then
+      -- `name` alone binds the field to `name`
+      match (f.nodes c).find? (fun x => isPatternKind (f.kind x)) with
+      | some sub => acc ++ binderToks f sub
+      | none => acc ++ (f.child c "Ident").toArray
+    else acc
+
+/-- Whether a pattern moves a part that is not `Copy` out of its scrutinee
+(`values.match.move`). -/
+def bindsOwned (p : Nat) : B Bool := do
+  let f ← file
+  for tok in binderToks f p do
+    if let some l := (← get).locals[tok]? then
+      if l.mode == .val then
+        if !(← copyTy l.ty) then return true
+  return false
+
+/-- A pattern that consumes its scrutinee leaves no linear part under `_`
+or `..` (`ops.pat.linear`). -/
+def requireKept (p : Nat) (t : Ty) (consumed : Bool) : B Unit := do
   -- logical values are models, copied and dropped freely
-  if mode != .val || (← get).logic then return
+  if !consumed || (← get).logic then return
   if let some at_ ← droppedPart p t then report "P0245" at_
 
 /-- Whether some value of `t` does not match `p`; `none` when the type has
@@ -929,11 +991,6 @@ def namedArm (h : Nat) (p : Option Nat) (t : Ty) (place : Bool) : B Unit := do
     | none => break
   if !place || f.kind top == "OrPat" || f.kind top == "RangePat" || (← cannotFail p t) then
     report "P0244" h
-
-/-- The names a pattern binds, by their tokens. -/
-partial def binderToks (f : SFile) (p : Nat) : Array Nat :=
-  let own := if f.kind p == "IdentPat" then (f.child p "Ident").toArray else #[]
-  (patternsIn f p).foldl (fun acc c => acc ++ binderToks f c) own
 
 
 /-- Read the trait application arguments without choosing a receiver. -/
@@ -1184,7 +1241,7 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     let (t, mode) ← scrutineeOf value
     if let some p := parts.find? (fun c => isPatternKind (f.kind c)) then
       pattern p t mode
-      requireKept p t (← heldMode value mode)
+      requireConsumedKept value mode p t
       modify fun st => { st with linkTypes := st.linkTypes.push (n, t) }
     expect n .bool exp
     return .bool
@@ -1492,7 +1549,7 @@ partial def letStmt (n : Nat) : B Bool := do
     | _ => report "P0200" (((f.children b).back?).getD b)
   if let some p := pat then
     pattern p t mode
-    if mode == .val then requireKept p t (← heldMode init .val)
+    if mode == .val then requireConsumedKept init .val p t
     if otherwise.isSome then requireRefutable p t else requireIrrefutable p t
     -- `let x;` is given its value later
     if init.isNone then
@@ -1572,7 +1629,7 @@ partial def forExpr (n : Nat) (exp : Option Ty) : B Ty := do
     | none => pure .unknown
   if let some p := pat then
     pattern p elem .val
-    requireKept p elem .val
+    requireKept p elem true
     requireIrrefutable p elem
   if let some b := body then loopBody b none
   let t := unit
@@ -1942,7 +1999,8 @@ partial def changeable (place : Nat) (at_ : Nat) : B Unit := do
   match ← placeRoot place with
   | some (some d) =>
     -- a guard only tests (`ops.match.order`)
-    if (← get).guarded.contains d then
+    let path := placePath f place
+    if (← get).guarded.any (fun (g, held) => g == d && (held.isPrefixOf path || path.isPrefixOf held)) then
       report "P0243" place
       return
     match (← get).locals[d]? with
@@ -2591,6 +2649,14 @@ partial def heldMode (scrut : Option Nat) (mode : Mode) : B Mode := do
   | some (some d) => return (((← get).locals[d]?).map (·.mode)).getD .val
   | _ => return .val
 
+/-- `let p = e` and a `let` link: `p` consumes `e` when `e` is a value, or a
+place it moves a part out of. -/
+partial def requireConsumedKept (value : Option Nat) (mode : Mode) (p : Nat) (t : Ty) : B Unit := do
+  let some e := value | return
+  if (← heldMode (some e) mode) != .val then return
+  let consumed := !(← isPlaceExpr e) || (← bindsOwned p)
+  requireKept p t consumed
+
 /-- A condition that is one `let` link can fail (`ops.pat.refutable`);
 `if h: c` names a proof of `c` (`ops.match.named`; the grammar keeps `let`
 links out of a named condition). -/
@@ -2620,17 +2686,15 @@ partial def matchExpr (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     if f.kind arm != "MatchArm" then continue
     let ap := f.nodes arm
     let pat := ap[0]?.filter (fun p => isPatternKind (f.kind p))
-    if let some p := pat then
-      pattern p st mode
-      requireKept p st held
+    if let some p := pat then pattern p st mode
     -- `h: p =>` (`ops.match.named`)
     if let some h := f.child arm "Ident" then namedArm h pat st place
     let rest := ap.extract 1 ap.size
     -- a guard, then the body
     if rest.size == 2 then
       let outer := (← get).guarded
-      let mut guarded := scrutRoot.toArray
-      if let some p := pat then guarded := guarded ++ binderToks f p
+      let mut guarded := (scrutRoot.map (·, placePath f inner)).toArray
+      if let some p := pat then guarded := guarded ++ (binderToks f p).map (·, [])
       modify fun s => { s with guarded }
       let _ ← expr rest[0]! (some .bool)
       modify fun s => { s with guarded := outer }
@@ -2640,6 +2704,14 @@ partial def matchExpr (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
         found := some t
         if result.isNone then result := some t
   checkArms n st (parts.extract 1 parts.size)
+  -- a by-value arm consumes a value, and a place when the arm moves out of
+  -- it; an arm that moves nothing leaves the place whole (`values.match.move`)
+  if held == .val then
+    let pats := (parts.extract 1 parts.size).filterMap fun arm =>
+      if f.kind arm == "MatchArm" then (f.nodes arm)[0]?.filter (fun p => isPatternKind (f.kind p)) else none
+    for p in pats do
+      let consumed := !place || (← bindsOwned p)
+      requireKept p st consumed
   return found.getD .never
 
 /-- A pattern against the type of what it matches, binding its names with

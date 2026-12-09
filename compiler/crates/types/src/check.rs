@@ -341,7 +341,9 @@ struct Fcx<'c, 'r> {
     link_types: Vec<(u32, Ty)>,
     /// inside a guard: the locals it may not change, the scrutinee's
     /// and the arm's bindings (`ops.match.order`)
-    guarded: Vec<u32>,
+    /// what a guard may not change: the scrutinee place, as its root and
+    /// field path, and the arm's bindings, whole (`ops.match.order`)
+    guarded: Vec<(u32, Vec<String>)>,
     /// negations to hold to signed types
     negations: Vec<(Span, Ty)>,
     /// the expression about to be checked is the function's result: the
@@ -440,14 +442,22 @@ fn exprs(n: Node<'_>) -> Vec<Node<'_>> {
 
 /// The first expression directly inside a node.
 /// The names a pattern binds, by their tokens.
-fn binders(p: Node<'_>, out: &mut Vec<u32>) {
+pub(super) fn binders(p: Node<'_>, out: &mut Vec<u32>) {
     if p.kind() == K::IdentPat
         && let Some(n) = p.child(K::Ident)
     {
         out.push(n.index());
     }
-    for c in p.children().filter(|c| is_pattern(c.kind())) {
-        binders(c, out);
+    for c in p.children() {
+        if is_pattern(c.kind()) {
+            binders(c, out);
+        } else if c.kind() == K::FieldPat {
+            // `name` alone binds the field to `name`
+            match c.children().find(|f| is_pattern(f.kind())) {
+                Some(sub) => binders(sub, out),
+                None => out.extend(c.child(K::Ident).map(|n| n.index())),
+            }
+        }
     }
 }
 
@@ -2356,8 +2366,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         if let Some(p) = pat {
             self.pattern(p, ty, Mode::Val);
-            let held = self.held_mode(init, Mode::Val);
-            self.require_kept(p, ty, held);
+            self.require_consumed_kept(init, Mode::Val, p, ty);
             if otherwise.is_some() {
                 self.require_refutable(p, ty, "the `else` of this `let`");
             } else {
@@ -2486,6 +2495,34 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.locals.get(&local.decl).map(|l| (local.decl, l))
     }
 
+    /// The fields a place selects from its root, outermost last; an index
+    /// selects an unknown part, so the path stops before it.
+    fn field_path(&self, mut e: Node<'r>) -> Vec<String> {
+        let mut path = Vec::new();
+        loop {
+            match e.kind() {
+                K::FieldExpr => {
+                    if let Some(tok) = e
+                        .children()
+                        .skip_while(|c| c.kind() != K::Dot)
+                        .find(|c| matches!(c.kind(), K::Ident | K::Int))
+                    {
+                        path.push(tok.text(self.text).to_string());
+                    }
+                }
+                K::IndexExpr => path.clear(),
+                K::ParenExpr | K::WithPerms | K::ByExpr => {}
+                _ => break,
+            }
+            match first_expr(e) {
+                Some(inner) => e = inner,
+                None => break,
+            }
+        }
+        path.reverse();
+        path
+    }
+
     fn place_base(mut base: Node<'r>) -> Node<'r> {
         while matches!(
             base.kind(),
@@ -2587,7 +2624,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let Some((decl, local)) = self.root(e) else {
             return;
         };
-        if self.guarded.contains(&decl) {
+        let path = self.field_path(e);
+        if self.guarded.iter().any(|(d, held)| {
+            *d == decl && (held.starts_with(&path) || path.starts_with(held))
+        }) {
             let name = local.name.clone();
             self.report(
                 Diagnostic::new(
@@ -2974,7 +3014,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 for p in n.children().filter(|c| is_pattern(c.kind())) {
                     let ty = elem.unwrap_or_else(|| self.unknown());
                     self.pattern(p, ty, Mode::Val);
-                    self.require_kept(p, ty, Mode::Val);
+                    self.require_kept(p, ty, true);
                     self.require_irrefutable(p, ty, "`for`");
                 }
                 self.loop_body(n, LoopKind::For, None);
@@ -6267,8 +6307,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let (ty, mode) = self.scrutinee(value);
         if let Some(p) = n.children().find(|c| is_pattern(c.kind())) {
             self.pattern(p, ty, mode);
-            let held = self.held_mode(value, mode);
-            self.require_kept(p, ty, held);
+            self.require_consumed_kept(value, mode, p, ty);
             self.link_types.push((n.index(), ty));
         }
         let b = self.bool();
@@ -6374,6 +6413,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    /// `let p = e` and a `let` link: `p` consumes `e` when `e` is a value,
+    /// or a place it moves a part out of.
+    fn require_consumed_kept(&mut self, value: Option<Node<'r>>, mode: Mode, p: Node<'r>, ty: Ty) {
+        let Some(e) = value else {
+            return;
+        };
+        if self.held_mode(Some(e), mode) != Mode::Val {
+            return;
+        }
+        let consumed = !self.is_place(e) || self.binds_owned(p);
+        self.require_kept(p, ty, consumed);
+    }
+
     /// How a scrutinee's value is held: a place reached through a local
     /// held by `&` or `&mut` is matched in that mode, so a pattern drops
     /// nothing of it (`ops.pat.modes`, `ops.pat.linear`).
@@ -6392,15 +6444,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let arms: Vec<Node<'r>> = n.children().filter(|c| c.kind() == K::MatchArm).collect();
         let inner = scrut.map(|s| if s.kind() == K::RefExpr { first_expr(s).unwrap_or(s) } else { s });
         let place = inner.is_some_and(|s| self.is_place(s));
-        let scrut_root = inner.and_then(|s| self.root(s)).map(|(d, _)| d);
+        let scrut_root = inner.and_then(|s| Some((self.root(s)?.0, self.field_path(s))));
         let mut result: Option<(Ty, Option<Why>)> = exp.map(|e| (e.ty, e.why.clone()));
         let mut out = None;
         for arm in &arms {
             let pat = arm.children().find(|c| is_pattern(c.kind()));
             if let Some(p) = pat {
                 self.pattern(p, sty, mode);
-                let held = self.held_mode(scrut, mode);
-                self.require_kept(p, sty, held);
             }
             // `h: p =>` (`ops.match.named`)
             if let Some(h) = arm.child(K::Ident) {
@@ -6417,9 +6467,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let b = self.bool();
                 let gexp = Exp { ty: b, why: None };
                 let outer = std::mem::take(&mut self.guarded);
-                self.guarded = scrut_root.into_iter().collect();
+                self.guarded = scrut_root.iter().cloned().collect();
                 if let Some(p) = pat {
-                    binders(p, &mut self.guarded);
+                    let mut names = Vec::new();
+                    binders(p, &mut names);
+                    self.guarded.extend(names.into_iter().map(|d| (d, Vec::new())));
                 }
                 self.check(g, Some(&gexp));
                 self.guarded = outer;
@@ -6447,6 +6499,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
             });
         }
         self.check_arms(n, sty, &arms);
+        // a by-value arm consumes a value, and a place when the arm moves
+        // out of it; an arm that moves nothing leaves the place whole, so
+        // its body may still use it (`values.match.move`)
+        let pats: Vec<Node<'r>> = arms
+            .iter()
+            .filter_map(|a| a.children().find(|c| is_pattern(c.kind())))
+            .collect();
+        if self.held_mode(inner, mode) == Mode::Val {
+            for p in pats {
+                let consumed = !place || self.binds_owned(p);
+                self.require_kept(p, sty, consumed);
+            }
+        }
         match (out, result) {
             (_, Some((t, _))) if exp.is_none() => t,
             (Some(o), _) => o,

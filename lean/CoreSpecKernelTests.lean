@@ -12,10 +12,10 @@ open Proverb.CoreSpec Proverb.CoreSpec.Kernel Proverb.CoreSpec.Kernel.KernelLitm
 def main : IO UInt32 := do
   Lean.initSearchPath (← Lean.findSysroot)
   let env ← Lean.importModules #[{ module := `Init }] {}
-  let base := Pointers.withPointers (DeedLitmus.withWitnesses (Deeds.withDeeds { env }))
+  let base := Integers.withIntegers (Pointers.withPointers (DeedLitmus.withWitnesses (Deeds.withDeeds { env })))
   let P := withDecls base
   let mut bad := 0
-  for t in cases do
+  for t in cases ++ arithCases ++ elemCases do
     let (got, rule) := match checkFn P t.sig t.body with
       | .ok _ => ("ok", "ok")
       | .error e => (toString e, e.rule)
@@ -36,7 +36,25 @@ def main : IO UInt32 := do
     let ok := rule == t.expect
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} statics and primitives, {t.name}: {got}"
-  let total := cases.length + traitCases.length + staticCases.length + primCases.length + joinCases.length + dropCases.length + clearCases.length + consumeCases.length + copyCases.length
+  for t in filledCases do
+    let (got, rule) := match checkFn P t.sig t.body with
+      | .ok _ => ("ok", "ok")
+      | .error e => (toString e, e.rule)
+    let ok := rule == t.expect
+    unless ok do bad := bad + 1
+    IO.println s!"{if ok then "ok  " else "FAIL"} holes filled, {t.name}: {got}"
+  for t in fillCases do
+    let got := fillFn P t.sig t.body
+    let ok := match got, t.expect with
+      | .ok fs, .ok want => fs.length == want.length && (fs.zip want).all fun ((a, b) : (Nat × KTm) × (Nat × KTm)) => a.1 == b.1 && toString (Lean.toJson a.2) == toString (Lean.toJson b.2)
+      | .error e, .error r => e.rule == r
+      | _, _ => false
+    unless ok do bad := bad + 1
+    let shown := match got with
+      | .ok fs => s!"fills {fs.map fun (e : Nat × KTm) => (e.1, toString (Lean.toJson e.2))}"
+      | .error e => toString e
+    IO.println s!"{if ok then "ok  " else "FAIL"} holes, {t.name}: {shown}"
+  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + staticCases.length + primCases.length + joinCases.length + dropCases.length + clearCases.length + consumeCases.length + copyCases.length
   IO.println s!"\n{total - bad} of {total} programs behave as specified"
   -- The model's deed litmus programs: its checker on its own syntax, and
   -- this checker on the same programs in chapter 13 form.
@@ -125,7 +143,7 @@ def main : IO UInt32 := do
   IO.println s!"\n{total - differ} of {total} deed litmus programs get the model's verdict in chapter 13 form"
   -- The JSON form: each program read back from its text is the same
   -- program and gets the same result, message included.
-  let shared := Pointers.withPointers (DeedLitmus.withWitnesses (Deeds.withDeeds { env }))
+  let shared := Integers.withIntegers (Pointers.withPointers (DeedLitmus.withWitnesses (Deeds.withDeeds { env })))
   let all := DeedLitmus.programs shared ++ KernelLitmus.programs shared
   let mut lost := 0
   for (name, P) in all do
@@ -138,4 +156,4 @@ def main : IO UInt32 := do
       lost := lost + 1
       IO.println s!"FAIL {name}: the program read back from JSON differs"
   IO.println s!"{all.length - lost} of {all.length} programs survive the JSON form"
-  pure (if bad == 0 && differ == 0 && lost == 0 && all.length == total + cases.length + traitCases.length + staticCases.length + primCases.length + joinCases.length + dropCases.length + clearCases.length + consumeCases.length + copyCases.length then 0 else 1)
+  pure (if bad == 0 && differ == 0 && lost == 0 && all.length == total + filledCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + staticCases.length + primCases.length + joinCases.length + dropCases.length + clearCases.length + consumeCases.length + copyCases.length then 0 else 1)

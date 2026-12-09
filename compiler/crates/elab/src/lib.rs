@@ -16,6 +16,7 @@
 
 mod cleanup;
 pub mod codes;
+pub mod from_source;
 pub mod from_typed;
 mod logic;
 pub mod logical_access;
@@ -23,6 +24,7 @@ mod lower;
 mod permissions;
 mod replay;
 mod source_std;
+pub mod std_coverage;
 
 use proverb_core::{EnumDecl, Linkage, Program, StructDecl};
 use proverb_resolve::{FileId, ItemId, Resolved};

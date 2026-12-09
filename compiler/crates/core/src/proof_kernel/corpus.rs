@@ -455,6 +455,21 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         ),
         true,
     );
+    for (operation, a, b2, value) in [
+        ("Nat.div", 17, 5, 3),
+        ("Nat.mod", 17, 5, 2),
+        ("Nat.div", 17, 0, 0),
+        ("Nat.mod", 17, 0, 17),
+    ] {
+        add(
+            &format!("numeral {operation} {a} {b2} computes"),
+            r(
+                refl(c("Nat"), n(value)),
+                eq(c("Nat"), apps(c(operation), [n(a), n(b2)]), n(value)),
+            ),
+            true,
+        );
+    }
     for operation in ["Nat.add", "Nat.mul", "Nat.sub"] {
         let recursive = apps(c(operation), [b(1), b(0)]);
         let lhs = apps(c(operation), [b(1), a(c("Nat.succ"), b(0))]);
@@ -1097,6 +1112,8 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         "Nat.add",
         "Nat.mul",
         "Nat.sub",
+        "Nat.div",
+        "Nat.mod",
         "Bool",
         "Bool.false",
         "Bool.true",

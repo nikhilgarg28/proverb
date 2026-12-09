@@ -39,9 +39,17 @@ import Proverb.CoreSpec.Examples
 import Proverb.CoreSpec.Exec
 import Proverb.CoreSpec.ExecExamples
 import Proverb.CoreSpec.Kernel
+import Proverb.CoreSpec.Prim
+import Proverb.CoreSpec.Run
+import Proverb.CoreSpec.Erase
+import Proverb.CoreSpec.Layout
+import Proverb.CoreSpec.IRRun
 import Proverb.CoreSpec.Deeds
 import Proverb.CoreSpec.DeedLitmus
 import Proverb.CoreSpec.Pointers
+import Proverb.CoreSpec.Integers
 import Proverb.CoreSpec.KernelLitmus
+import Proverb.CoreSpec.PrimRunLitmus
+import Proverb.CoreSpec.GenericRunLitmus
 import Proverb.CoreSpec.Export
 import Proverb.CoreSpec.Print

@@ -16,7 +16,7 @@ trait Flag {
     fn get(x: &Self) -> (result: val bool);
 }
 
-impl Flag for Pair {
+impl<U> Flag for Pair {
     witness := Bool.true;
     type Out = bool;
     get = pair_get;
@@ -27,6 +27,8 @@ fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
 fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
 
 fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn takes_true<; p: True>() -> (result: val bool);
 
 fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)

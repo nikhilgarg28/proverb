@@ -122,6 +122,18 @@ fn guard_changes(m: u32) -> u32 {
 
 fn bump(n: &mut u32) -> bool { n = 1u32; true }
 
+struct Two { a: u32, b: u32 }
+
+fn guard_sibling(m: u32) -> u32 {
+    let mut p = Two { a: m, b: 0 };
+    match p.a {
+        0 => 0,
+        _ if bump(&mut p.b) => p.b,
+        _ if bump(&mut p.a) => 2,
+        _ => p.a,
+    }
+}
+
 fn named(m: Option<u32>, n: u32) -> u32 {
     let k = match m {
         h: Some(x) => x,
@@ -139,18 +151,23 @@ fn named(m: Option<u32>, n: u32) -> u32 {
 struct Ticket { id: u32 }
 
 #[derive(!Discard)]
-struct Pair { a: u32, b: Ticket }
+struct Pair { a: Ticket, b: Ticket }
 
-fn dropped(p: Pair) -> u32 {
+fn dropped(p: Pair) -> Ticket {
     let Pair { a, .. } = p;
     a
 }
 
 fn kept(p: &Pair) -> u32 {
     let Pair { a, .. } = p;
-    a
+    a.id
+}
+
+fn copied(t: (Ticket, u32)) -> u32 {
+    let (_, n) = t;
+    n
 }
 
 fn dropped_tuple(t: (Ticket, u32)) -> u32 {
-    match t { (_, n) => n }
+    match { t } { (_, n) => n }
 }

@@ -1,0 +1,90 @@
+import Proverb.CoreSpec.Erase
+
+/-!
+# Native layout of IR types
+
+The size, alignment and field offsets in bytes of every IR type: the Lean
+twin of `proverb_codegen::native_layout`, which the C, Cranelift and LLVM
+backends share. `CoreSpec.IRRun` keeps values in byte-addressed memory laid
+out by this rule, so `cargo xtask diff-run --core` checks the offsets the
+backends use against the model (issues/witness-table-dictionaries.md, W4).
+
+- A scalar is as large as it is aligned: `u32`, `char` 4; an integer of
+  `w` bits `w / 8`; `bool` 1; a float of `w` bits `w / 8`; a pointer or
+  function address 8. `()` has size 0 and alignment 1.
+- A slice is a pointer at 0 and a length at 8: size 16, alignment 8.
+- An array of `n` elements is `n` element sizes, aligned as its element,
+  or to 1 when its size is 0.
+- A struct, and the payload of each enum variant, places its fields in
+  order, each at the next multiple of its alignment, and rounds the total
+  up to the largest alignment.
+- An enum is a `u32` tag at 0. When some variant has a payload, the
+  payloads share the space after the tag, starting at 4 rounded up to the
+  largest payload alignment, and the size is rounded up to the enum's
+  alignment.
+- No object is larger than `2^31 - 1` bytes.
+-/
+namespace Proverb.CoreSpec.Layout
+open Proverb.CoreSpec.Erase
+
+structure Layout where
+  size : Nat
+  align : Nat
+  /-- The offset of each field of a struct. -/
+  fields : List Nat := []
+  /-- The offsets of each variant's payload fields, for an enum. -/
+  variants : List (List Nat) := []
+  deriving Inhabited, Repr
+
+def maxObject : Nat := 2 ^ 31 - 1
+
+/-- `n` rounded up to a multiple of `a`. -/
+def alignUp (n a : Nat) : Except String Nat :=
+  let r := (n + a - 1) / a * a
+  if r ≤ maxObject then pure r else throw "native layout exceeds the supported object size"
+
+def scalar (n : Nat) : Layout := { size := n, align := n }
+
+mutual
+
+/-- Fields in order, each at the next multiple of its alignment. -/
+partial def tuple (P : IProgram) (ts : List IType) : Except String Layout := do
+  let mut l : Layout := { size := 0, align := 1 }
+  for t in ts do
+    let f ← layout P t
+    let at_ ← alignUp l.size f.align
+    l := { l with size := at_ + f.size, align := max l.align f.align, fields := l.fields ++ [at_] }
+  pure { l with size := ← alignUp l.size l.align }
+
+partial def layout (P : IProgram) : IType → Except String Layout
+  | .u32 | .char => pure (scalar 4)
+  | .int w _ => pure (scalar (w / 8))
+  | .bool => pure (scalar 1)
+  | .float w => pure (scalar (w / 8))
+  | .unit => pure { size := 0, align := 1 }
+  | .ptr _ | .fnPtr .. => pure (scalar 8)
+  | .slice _ => pure { size := 16, align := 8, fields := [0, 8] }
+  | .array t n => do
+    let e ← layout P t
+    let size := e.size * n
+    if size > maxObject then throw "native array exceeds supported object size"
+    pure { size, align := if size == 0 then 1 else e.align }
+  | .struct n => do
+    let some fs := P.structs.lookup n | throw s!"no struct {n}"
+    tuple P (fs.map (·.2))
+  | .enum n => do
+    let some vs := P.enums.lookup n | throw s!"no enum {n}"
+    let payloads ← vs.mapM fun (_, ts) => tuple P ts
+    let unionSize := payloads.foldl (fun k v => max k v.size) 0
+    let unionAlign := payloads.foldl (fun k v => max k v.align) 1
+    if unionSize == 0 then
+      pure { size := 4, align := 4, variants := payloads.map (·.fields) }
+    else
+      let start ← alignUp 4 unionAlign
+      let align := max 4 unionAlign
+      pure { size := ← alignUp (start + unionSize) align, align,
+             variants := payloads.map fun v => v.fields.map (· + start) }
+
+end
+
+end Proverb.CoreSpec.Layout

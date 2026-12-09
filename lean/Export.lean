@@ -568,10 +568,12 @@ def main (args : List String) : IO UInt32 := do
       Lean.initSearchPath (← Lean.findSysroot)
       let env ← Lean.importModules #[{module := `Init}] {}
       IO.FS.createDirAll dir
-      let base := CoreSpec.Kernel.Pointers.withPointers (CoreSpec.Kernel.DeedLitmus.withWitnesses (CoreSpec.Kernel.Deeds.withDeeds {env}))
+      let base := CoreSpec.Kernel.Integers.withIntegers (CoreSpec.Kernel.Pointers.withPointers (CoreSpec.Kernel.DeedLitmus.withWitnesses (CoreSpec.Kernel.Deeds.withDeeds {env})))
       let prelude := base.exported
       IO.FS.writeFile s!"{dir}/prelude.json" ((Lean.toJson prelude).compress ++ "\n")
       let programs := CoreSpec.Kernel.DeedLitmus.programs base ++ CoreSpec.Kernel.KernelLitmus.programs base
+        ++ CoreSpec.Kernel.PrimRunLitmus.programs base
+        ++ CoreSpec.Kernel.GenericRunLitmus.programs base
       for (name, P) in programs do
         let f ← match CoreSpec.Kernel.fixture prelude name P with
           | .ok f => pure f
@@ -579,7 +581,15 @@ def main (args : List String) : IO UInt32 := do
         let kind := if f.accept then "accept" else "reject"
         IO.FS.writeFile s!"{dir}/{Export.slug name}.{kind}.json" ((Lean.toJson f).compress ++ "\n")
         IO.FS.writeFile s!"{dir}/{Export.slug name}.{kind}.core" (CoreSpec.Print.program f.program)
-      IO.println s!"wrote {programs.length} programs to {dir}"
+      let fills := CoreSpec.Kernel.KernelLitmus.fillPrograms base
+      for (name, P) in fills do
+        let f ← match CoreSpec.Kernel.fillFixture prelude name P with
+          | .ok f => pure f
+          | .error e => throw (IO.userError s!"{name}: {e}")
+        let kind := if f.accept then "accept" else "reject"
+        IO.FS.writeFile s!"{dir}/{Export.slug name}.{kind}.json" ((Lean.toJson f).compress ++ "\n")
+        IO.FS.writeFile s!"{dir}/{Export.slug name}.{kind}.core" (CoreSpec.Print.program f.program)
+      IO.println s!"wrote {programs.length + fills.length} programs to {dir}"
       pure 0
   | ["fuzz", n, file] =>
       let some count := n.toNat? | do IO.eprintln "fuzz: the count is not a number"; pure 1
