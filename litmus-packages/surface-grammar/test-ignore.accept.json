@@ -1,0 +1,12 @@
+{
+  "question": "Is `#[test(ignore)]` an ignored test that is still checked?",
+  "spec": [
+    "test.selection"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[cfg(test)]\nmod tests {\n    #[test(ignore)]\n    fn later() {}\n    #[test(ignore = \"needs the network\")]\n    fn online() {}\n}\n"
+  }
+}
