@@ -546,9 +546,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
 /// order, and the index terms of associated types (`A::Bound<{P}>`).
 fn propositions_in<'t>(n: Node<'t>, out: &mut Vec<Node<'t>>) {
     for c in n.children().filter(|c| !c.is_token()) {
-        if c.kind() == K::ProofType {
-            out.push(c);
-        } else if index_terms(c).is_some() {
+        if c.kind() == K::ProofType || index_terms(c).is_some() {
             out.push(c);
         } else {
             propositions_in(c, out);
