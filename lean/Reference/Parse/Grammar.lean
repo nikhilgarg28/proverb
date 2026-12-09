@@ -371,19 +371,21 @@ def PREFIX := 29
 -- Built-in forms (`builtin.syntax`).
 
 /-- What a form takes in its parentheses: `none`, `exprs min max`, `format`
-or `predicate`. -/
+or `predicate`, or `matchArgs` (an expression, a pattern, a guard). -/
 inductive Args where
   | none
   | exprs (min max : Nat)
   | format
   | predicate
+  | matchArgs
 
 def forms : List (String × String × Args) :=
   [("snap", "SnapExpr", .exprs 1 1), ("model", "ModelExpr", .exprs 1 1),
    ("final", "FinalExpr", .exprs 1 1), ("held", "HeldExpr", .exprs 1 1),
    ("assume", "AssumeExpr", .exprs 1 1), ("cfg", "CfgExpr", .predicate),
    ("abort", "AbortExpr", .none), ("debug", "DebugExpr", .format),
-   ("assert", "AssertExpr", .exprs 1 2), ("assert_eq", "AssertEqExpr", .exprs 2 3)]
+   ("assert", "AssertExpr", .exprs 1 2), ("assert_eq", "AssertEqExpr", .exprs 2 3),
+   ("matches", "MatchesExpr", .matchArgs)]
 
 def isBuiltin (name : String) : Bool :=
   forms.any (·.1 == name) || name == "prove" || name == "unfold"
@@ -1585,6 +1587,18 @@ partial def bangForm : P String := do
     bump
     expect "RParen"
   | .predicate => cfgArgs
+  | .matchArgs =>
+    -- an expression, `,`, an arm's pattern and optional guard (`logic.matches`)
+    let o ← tok 0
+    bump
+    let ns ← enterBrackets
+    expr
+    expect "Comma"
+    patTop
+    if ← eat "If" then expr
+    discard <| eat "Comma"
+    leaveBrackets ns
+    if !(← eat "RParen") then unclosed o
   | .format =>
     let o ← tok 0
     bump
