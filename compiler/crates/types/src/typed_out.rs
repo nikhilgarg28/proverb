@@ -1020,6 +1020,17 @@ impl<'a> Emit<'a> {
             (None, Some(tail)) => tail.ty,
             (None, None) => return unsupported(n, "a proof block with no final expression"),
         };
+        // a `bool` block whose tail is coerced to a proposition is one
+        // (`types.logical.bool`)
+        let ty = if tail
+            .as_ref()
+            .is_some_and(|t| self.tys[t.ty.0 as usize] == t::Ty::Prop)
+            && self.tys[ty.0 as usize] == t::Ty::Bool
+        {
+            self.intern(t::Ty::Prop)
+        } else {
+            ty
+        };
         Ok(t::Block {
             node: t::NodeId(n.index()),
             ty,
@@ -1326,8 +1337,8 @@ impl<'a> Emit<'a> {
     /// copy.
     fn value(&mut self, n: Node<'a>) -> R<t::Expr> {
         let e = self.expr(n)?;
-        // a proof is not moved or copied: it is a term
-        if !self.place_expr(n) || e.role == t::Role::Proof {
+        // a proof is not moved or copied, nor a proposition: each is a term
+        if !self.place_expr(n) || matches!(e.role, t::Role::Proof | t::Role::Prop) {
             return Ok(e);
         }
         let ty = self.body.exprs.get(&n.index()).copied();
@@ -1554,7 +1565,30 @@ impl<'a> Emit<'a> {
             _ => return unsupported(n, format!("this expression ({:?})", n.kind())),
         };
         let ty = self.expr_ty(n)?;
+        let ty = self.coerced_whole(ty, &kind);
         Ok(self.node_expr(n, ty, kind))
+    }
+
+    /// A `bool` conditional or block whose every branch was coerced to a
+    /// proposition is one (`types.logical.bool`).
+    fn coerced_whole(&mut self, ty: t::TyId, kind: &t::ExprKind) -> t::TyId {
+        if self.tys[ty.0 as usize] != t::Ty::Bool {
+            return ty;
+        }
+        let prop = |s: &Self, t: t::TyId| s.tys[t.0 as usize] == t::Ty::Prop;
+        let all = match kind {
+            t::ExprKind::If {
+                then,
+                els: Some(els),
+                ..
+            } => prop(self, then.ty) && prop(self, els.ty),
+            t::ExprKind::Match { arms, .. } => {
+                !arms.is_empty() && arms.iter().all(|a| prop(self, a.body.ty))
+            }
+            t::ExprKind::Block(b) => prop(self, b.ty),
+            _ => false,
+        };
+        if all { self.intern(t::Ty::Prop) } else { ty }
     }
 
     fn lit(&mut self, n: Node<'a>) -> R<t::Lit> {
