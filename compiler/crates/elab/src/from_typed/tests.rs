@@ -2021,6 +2021,68 @@ fn mixed_operands_meet_at_int_and_a_bool_is_compared_to_true() {
     assert_eq!(sig.needs[0].ty, c::LogicalTy::Ty { r#type: expected });
 }
 
+/// `fn g(a: u32, b: i32) -> u32 needs h: @(a / a === a % a && b / b === b % b) { a }`:
+/// `Nat` division is the kernel's `Nat.div` and `Nat.mod`, `Int` division
+/// the prelude's truncating `Int.tdiv` and `Int.tmod` (`ops.int.div`).
+#[test]
+fn logic_division_is_the_kernels_on_nat_and_truncating_on_int() {
+    use c::kernel as k;
+    let mut b = B::default();
+    let u32 = b.u32();
+    let i32 = b.i32();
+    let nat = b.nat();
+    let int = b.ty(t::Ty::IntLogic);
+    let prop = b.prop();
+    let a = b.local("a", u32);
+    let bb = b.local("b", i32);
+    let side = |b: &mut B, x, sort, div, rem| {
+        let (m1, m2, m3, m4) = (
+            b.model(x, sort),
+            b.model(x, sort),
+            b.model(x, sort),
+            b.model(x, sort),
+        );
+        let q = b.op(sort, div, vec![m1, m2]);
+        let r = b.op(sort, rem, vec![m3, m4]);
+        b.op(prop, t::LogicOp::StrictEq, vec![q, r])
+    };
+    let left = side(&mut b, a, nat, t::LogicOp::Div, t::LogicOp::Rem);
+    let right = side(&mut b, bb, int, t::LogicOp::Div, t::LogicOp::Rem);
+    let both = b.op(prop, t::LogicOp::And, vec![left, right]);
+    let h_ty = b.proof_of(both);
+    let h = b.local("h", h_ty);
+    let tail = b.copy(a);
+    let body = b.block(u32, vec![], Some(tail));
+    let mut d = b.func(
+        "app::g",
+        vec![(a, t::Mode::Val), (bb, t::Mode::Val)],
+        u32,
+        body,
+    );
+    fn_decl(&mut d).needs = vec![t::Need {
+        local: h,
+        mode: t::Mode::Val,
+        ty: h_ty,
+        after: None,
+    }];
+    let p = checks(&[d]);
+    let ma = k::int_model(32, false, "a");
+    let mb = k::int_model(32, true, "b");
+    let eq_of = |ty: &str, x: &c::Tm, div: &str, rem: &str| {
+        k::eq(
+            k::c(ty, &[]),
+            k::nat_op(div, x.clone(), x.clone()),
+            k::nat_op(rem, x.clone(), x.clone()),
+        )
+    };
+    let expected = k::and_prop(
+        eq_of("Nat", &ma, "Nat.div", "Nat.mod"),
+        eq_of("Int", &mb, "Int.tdiv", "Int.tmod"),
+    );
+    let sig = &p.fns.iter().find(|f| f.0 == "app::g").unwrap().1;
+    assert_eq!(sig.needs[0].ty, c::LogicalTy::Ty { r#type: expected });
+}
+
 /// `fn pass<n: Nat>(x: u32) -> u32 { x }` called as `pass::<3>(y)`.
 #[test]
 fn a_generic_logical_argument_is_the_calls_index() {
