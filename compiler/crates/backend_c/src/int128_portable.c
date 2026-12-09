@@ -108,11 +108,11 @@ static inline pv_wide_quot_rem pv_wide_divmod(pv_u128 n, pv_u128 d) {
     return (pv_wide_quot_rem){q, n};
 }
 static inline pv_u128 pv_div_u128(pv_u128 a, pv_u128 b) {
-    if (b.hi == 0 && b.lo == 0) pv_abort("integer division by zero");
+    if (b.hi == 0 && b.lo == 0) { pv_abort("integer division by zero"); }
     return pv_wide_divmod(a, b).quotient;
 }
 static inline pv_u128 pv_mod_u128(pv_u128 a, pv_u128 b) {
-    if (b.hi == 0 && b.lo == 0) pv_abort("integer division by zero");
+    if (b.hi == 0 && b.lo == 0) { pv_abort("integer division by zero"); }
     return pv_wide_divmod(a, b).remainder;
 }
 static inline pv_i128 pv_div_i128(pv_i128 a, pv_i128 b) {
@@ -137,7 +137,7 @@ static inline pv_i128 pv_bxor_i128(pv_i128 a, pv_i128 b) { return pv_bxor_u128(a
 
 /* Division by zero aborts in every mode (issues/ir-primitive-modes.md). */
 static inline pv_u128 pv_wide_nonzero(pv_u128 b) {
-    if (b.hi == 0 && b.lo == 0) pv_abort("integer division by zero");
+    if (b.hi == 0 && b.lo == 0) { pv_abort("integer division by zero"); }
     return b;
 }
 /* Wrapping: the result modulo 2^128. */
