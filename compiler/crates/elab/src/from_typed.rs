@@ -253,6 +253,9 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 .iter()
                 .map(|f| Ok((f.name.clone(), tys.ty(d.node, f.ty)?)))
                 .collect::<R<Vec<_>>>()?;
+            if s.drops {
+                return unsupported(d.node, "a type that implements Drop");
+            }
             Ok(Elaborated::Struct(c::StructDecl {
                 name,
                 type_params: tys.ty_params(d.node, &s.type_params)?,
@@ -261,6 +264,7 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 linear: s.linear,
                 copy: s.copy,
                 fields,
+                drop: None,
             }))
         }
         t::DeclKind::Enum(e) => {
@@ -275,12 +279,16 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                     Ok((v.clone(), us))
                 })
                 .collect::<R<Vec<_>>>()?;
+            if e.drops {
+                return unsupported(d.node, "a type that implements Drop");
+            }
             Ok(Elaborated::Enum(c::EnumDecl {
                 name,
                 type_params: tys.ty_params(d.node, &e.type_params)?,
                 variants,
                 plain: !e.linear && !e.drops,
                 copy: e.copy,
+                drop: None,
             }))
         }
         _ => unsupported(d.node, "this kind of declaration"),
