@@ -360,6 +360,7 @@ type EncodedCall = (u32, FnId, Vec<Ty>, Option<Vec<crate::check::CallImpl>>);
 struct CheckedBody {
     arena: Interner,
     exprs: Vec<(u32, Ty)>,
+    pats: Vec<(u32, Ty)>,
     locals: Vec<(u32, BodyLocal)>,
     calls: Vec<EncodedCall>,
     implementations: Vec<crate::ImplId>,
@@ -387,6 +388,11 @@ pub(crate) fn encode_body(sigs: &Sigs, decl: Node<'_>, checked: &FnResult) -> Op
     let mut ty = |ty| import_type(&mut arena, from, ty, &mut memo);
     let exprs = body
         .exprs
+        .iter()
+        .map(|(&index, &value)| Some((node(index)?, ty(value))))
+        .collect::<Option<_>>()?;
+    let pats = body
+        .pats
         .iter()
         .map(|(&index, &value)| Some((node(index)?, ty(value))))
         .collect::<Option<_>>()?;
@@ -449,6 +455,7 @@ pub(crate) fn encode_body(sigs: &Sigs, decl: Node<'_>, checked: &FnResult) -> Op
     postcard::to_allocvec(&CheckedBody {
         arena,
         exprs,
+        pats,
         locals,
         calls,
         implementations: body.implementations.clone(),
@@ -463,6 +470,7 @@ pub(crate) fn decode_body(sigs: &Sigs, decl: Node<'_>, wire: &[u8]) -> Option<Fn
     let CheckedBody {
         arena,
         exprs,
+        pats,
         locals,
         calls,
         call_input_indices,
@@ -494,6 +502,10 @@ pub(crate) fn decode_body(sigs: &Sigs, decl: Node<'_>, wire: &[u8]) -> Option<Fn
             .then(|| import_type(&mut into, from, value, &mut memo))
     };
     let exprs = exprs
+        .into_iter()
+        .map(|(index, value)| Some((node(index)?, ty(value)?)))
+        .collect::<Option<_>>()?;
+    let pats = pats
         .into_iter()
         .map(|(index, value)| Some((node(index)?, ty(value)?)))
         .collect::<Option<_>>()?;
@@ -564,6 +576,7 @@ pub(crate) fn decode_body(sigs: &Sigs, decl: Node<'_>, wire: &[u8]) -> Option<Fn
         body: Some(Body {
             local: into.into_local(),
             exprs,
+            pats,
             locals,
             calls,
             implementations,
