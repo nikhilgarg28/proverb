@@ -55,11 +55,15 @@ impl std::prim::impl#8	uses: it uses `std::prim::impl#8::leading_zeros`, which i
 impl std::prim::impl#9	uses: it uses `std::prim::impl#9::leading_zeros`, which is not covered
 impl std::prim::impl#10	uses: it uses `std::prim::impl#10::leading_zeros`, which is not covered
 impl std::prim::impl#11	uses: it uses `std::prim::impl#11::leading_zeros`, which is not covered
-impl std::result::Result	uses: it uses `std::result::Result::unwrap`, which is not covered
-impl std::result::impl#1	uses: it uses `std::result::impl#1::eq`, which is not covered
-impl std::result::impl#2	uses: it needs `std::result::impl#1`, its type's implementation of a supertrait, which is not covered
-impl std::result::impl#3	uses: it uses `std::result::impl#3::partial_cmp`, which is not covered
-impl std::result::impl#4	uses: it uses `std::result::impl#4::cmp`, which is not covered
+impl std::result::Result	uses: it uses `std::result::Result::is_ok`, which is not covered
+impl std::result::impl#1	uses: it uses `std::cmp::PartialEq`, which is not covered
+impl std::result::impl#2	uses: it uses `std::cmp::Eq`, which is not covered
+impl std::result::impl#3	uses: it uses `std::cmp::PartialOrd`, which is not covered
+impl std::result::impl#4	uses: it uses `std::cmp::Ord`, which is not covered
+fn std::clone::Clone::clone	typed trees: a value whose model is not computed yet
+fn std::cmp::PartialEq::eq	typed trees: a value whose model is not computed yet
+fn std::cmp::PartialOrd::partial_cmp	uses: it uses `std::cmp::PartialOrd`, which is not covered
+fn std::cmp::Ord::cmp	typed trees: a value whose model is not computed yet
 fn std::lifetime::read	typed trees: a declaration with a logical or const parameter
 fn std::lifetime::Ref::get	typed trees: a declaration with a logical or const parameter
 fn std::lifetime::Ref::deref	typed trees: a declaration with a logical or const parameter
