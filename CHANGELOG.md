@@ -3,6 +3,18 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-09
+
+### Language items of `std` ([RFC 0018](design/rfcs/0018-lang-items.md))
+
+- `#[attr(Lang { item: "…" })]` marks the declarations of `std` the
+  language's rules name; `Lang`'s field is private to `std`. Each item is
+  declared once and checked against its row (`mod.std.lang`,
+  `mod.std.lang.check`). The compiler no longer recognizes them by path.
+- `mod.attr.value`: an `attr` value other than `Lang` is an error (P0118).
+- Primitives are bound as `intrinsic.<op>.<mode>.<type>`, with no body
+  (`core.check.intrinsic`).
+
 ## 2026-12-05
 
 ### Local proof assumptions (proposed RFC 0011)

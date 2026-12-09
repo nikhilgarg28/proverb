@@ -1,7 +1,8 @@
 # How the compiler finds the declarations of std that rules name
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** owner accepted RFC 0018, 2026-12-09
 - **Blocks:** RFC 0018; the removal of name and path matching from the compiler ([core-conformance](core-conformance.md))
 - **Rules:** `mod.attr.value`, `mod.std.trusted`, `core.check.intrinsic`, `ops.using`, `perm.rules`
 
@@ -112,3 +113,13 @@ their rule gives. The should-fix findings are also fixed:
 - `mod.attr.value` resolves its literal and checks visibility;
 - this issue's stale text is updated;
 - the two regression examples are named as such.
+
+### 2026-12-09, owner accepts
+
+Nikhil accepted RFC 0018 with L1 to L4 as recommended (17:30Z): item names
+in the Charter/Asset/Deed vocabulary; rows for RFC 0037, 0003, 0002 and
+0017 bind as those land; primitives bound as `intrinsic.<op>.<mode>.<type>`
+with no body; an `attr` value other than `Lang` is an error (P0118). He
+withdrew the `pow2` row's use (std's `pow2` gets a real body, not the
+prelude's), and logical-ness of a type is read from its `derive(Logical)`,
+not a language item.

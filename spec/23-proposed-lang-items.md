@@ -1,9 +1,9 @@
 # 23. Proposed: language items of `std` (RFC 0018)
 
-**Every rule in this chapter is proposed by
-[RFC 0018](../design/rfcs/0018-lang-items.md). None is accepted and none is
-implemented.** If the RFC is accepted, these rules move to chapter 16, and
-the revisions at the end of this chapter apply. The attribute `#[attr(..)]`
+**Every rule in this chapter is accepted with
+[RFC 0018](../design/rfcs/0018-lang-items.md) (2026-12-09) and not yet
+implemented.** As they are built, these rules move to chapter 16, and the
+revisions at the end of this chapter apply. The attribute `#[attr(..)]`
 is one row of the closed table of attributes, `syntax.attr`
 ([RFC 0028](../design/rfcs/0028-surface-grammar.md), accepted); this
 chapter says what it holds and means.

@@ -1,6 +1,6 @@
 # RFC 0018: Language items of `std`
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/std-lang-items.md
 - **Supersedes:** none
 
