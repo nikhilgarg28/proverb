@@ -551,7 +551,11 @@ fn rewrite(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm
 /// The goal from an equation of propositions in scope, `h : P = Q` with
 /// `P` the goal up to conversion, and a derivation of `Q`: what `unfold!`
 /// of a call of a logic fn to `Prop` states (`logic.unfold`).
-fn unfolded(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm) -> Option<c::Tm> {
+fn unfolded(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::Tm,
+) -> Option<c::Tm> {
     for (h, b) in facts(l) {
         let Some(("Eq", levels, args)) = spine(&b) else {
             continue;

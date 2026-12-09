@@ -1388,7 +1388,10 @@ impl Types<'_> {
             }
             _ => self.logical_type(node, f.ret)?,
         };
-        let ty = domains.iter().rev().fold(ret.clone(), |r, d| pi(d.clone(), r));
+        let ty = domains
+            .iter()
+            .rev()
+            .fold(ret.clone(), |r, d| pi(d.clone(), r));
         let mut holes = vec![];
         let value = match (&f.body, &f.attrs.lang) {
             _ if !with_body => k::c("True", &[]),
