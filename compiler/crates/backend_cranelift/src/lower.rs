@@ -436,6 +436,9 @@ impl Lower<'_, '_> {
         let (fb, fs) = shape(&self.shared.p.types[v.ty.0]);
         let (tb, ts) = shape(&self.shared.p.types[to.0]);
         let target = self.scalar(to).unwrap();
+        if fb == 128 || tb == 128 {
+            return self.wide_convert(mode, v.value, (fb, fs), (tb, ts), target);
+        }
         let wide = if fb == 64 {
             v.value
         } else if fs {
@@ -485,6 +488,55 @@ impl Lower<'_, '_> {
             return self.overflow(mode, value, fits, 11);
         }
         value
+    }
+
+    /// A conversion where one side is 128 bits wide. The exact value fits
+    /// when converting the result back gives the source again, and, between
+    /// signednesses, the value is not negative.
+    fn wide_convert(
+        &mut self,
+        mode: Overflow,
+        x: ir::Value,
+        (fb, fs): (u32, bool),
+        (tb, ts): (u32, bool),
+        target: ir::Type,
+    ) -> ir::Value {
+        let extend = |b: &mut FunctionBuilder<'_>, v: ir::Value, signed: bool| {
+            if signed {
+                b.ins().sextend(types::I128, v)
+            } else {
+                b.ins().uextend(types::I128, v)
+            }
+        };
+        let wide = if fb == 128 {
+            x
+        } else {
+            extend(&mut self.b, x, fs)
+        };
+        let value = if tb == 128 {
+            wide
+        } else {
+            self.b.ins().ireduce(target, wide)
+        };
+        if !matches!(mode, Overflow::Checked | Overflow::Flag) {
+            return value;
+        }
+        let back = if tb == 128 {
+            value
+        } else {
+            extend(&mut self.b, value, ts)
+        };
+        let mut fits = self.b.ins().icmp(IntCC::Equal, back, wide);
+        if fs != ts {
+            // The source's sign, or for an unsigned source the result's.
+            let signed = if fs { wide } else { back };
+            let nonnegative = self
+                .b
+                .ins()
+                .icmp_imm_s(IntCC::SignedGreaterThanOrEqual, signed, 0);
+            fits = self.b.ins().band(fits, nonnegative);
+        }
+        self.overflow(mode, value, fits, 11)
     }
 
     fn operand(&mut self, o: &Operand) -> Value {
@@ -943,6 +995,29 @@ impl Lower<'_, '_> {
                     value,
                 }
             }
+            proverb_erase::Value::Count(op, o) => {
+                let v = self.operand(o);
+                let bits = match self.shared.p.types[v.ty.0] {
+                    Type::U32 => 32,
+                    Type::Integer { bits, .. } => bits,
+                    _ => unreachable!("verified bit count"),
+                };
+                let n = match op {
+                    proverb_erase::CountOp::Ones => self.b.ins().popcnt(v.value),
+                    proverb_erase::CountOp::LeadingZeros => self.b.ins().clz(v.value),
+                    proverb_erase::CountOp::TrailingZeros => self.b.ins().ctz(v.value),
+                };
+                // The count, at most 128, as a `u32`.
+                let value = match bits {
+                    32 => n,
+                    b if b < 32 => self.b.ins().uextend(types::I32, n),
+                    _ => self.b.ins().ireduce(types::I32, n),
+                };
+                Value {
+                    ty: self.type_id(Type::U32),
+                    value,
+                }
+            }
             proverb_erase::Value::Not(o) => {
                 let v = self.operand(o);
                 let value = if self.shared.p.types[v.ty.0] == Type::Bool {
@@ -957,8 +1032,15 @@ impl Lower<'_, '_> {
                 let Type::Integer { bits, .. } = self.shared.p.types[v.ty.0] else {
                     unreachable!("verified negation")
                 };
-                let min = -(1i128 << (bits - 1)) as i64;
-                let fits = self.b.ins().icmp_imm_s(IntCC::NotEqual, v.value, min);
+                let fits = if bits == 128 {
+                    let zero = self.b.ins().iconst(types::I64, 0);
+                    let top = self.b.ins().iconst(types::I64, i64::MIN);
+                    let min = self.b.ins().iconcat(zero, top);
+                    self.b.ins().icmp(IntCC::NotEqual, v.value, min)
+                } else {
+                    let min = -(1i128 << (bits - 1)) as i64;
+                    self.b.ins().icmp_imm_s(IntCC::NotEqual, v.value, min)
+                };
                 let negated = self.b.ins().ineg(v.value);
                 let value = self.overflow(*mode, negated, fits, 10);
                 let ty = if *mode == Overflow::Flag {

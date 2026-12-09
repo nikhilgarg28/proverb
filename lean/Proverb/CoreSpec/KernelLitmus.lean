@@ -793,6 +793,39 @@ def primCases : List TraitCase :=
         (proofOf (natLt (intModel 8 false "a0") (.nat 128)))) (expect := "ok"),
     prim "a proved widening conversion, which owes nothing"
       (primSig (.convert .proved) [u8] (.int 32 false) (proofOf (c "True"))) (expect := "core.check.prim"),
+    prim "a count of one bits" (primSig (.bits .countOnes) [.int 64 true] (.int 32 false)) (expect := "ok"),
+    prim "a count of one bits as the operand's type" (primSig (.bits .countOnes) [.int 64 false] (.int 64 false))
+      (expect := "core.check.prim"),
+    prim "a count of zero bits" (primSig (.bits .countZeros) [u8] (.int 32 false)) (expect := "ok"),
+    prim "a count of zero bits of a bool" (primSig (.bits .countZeros) [.bool] (.int 32 false))
+      (expect := "core.check.prim"),
+    prim "a count of leading zeros" (primSig (.bits .leadingZeros) [.int 16 false] (.int 32 false)) (expect := "ok"),
+    prim "a count of leading zeros owing a proof" (primSig (.bits .leadingZeros) [.int 16 false] (.int 32 false) (proofOf (c "True")))
+      (expect := "core.check.prim"),
+    prim "a count of trailing zeros" (primSig (.bits .trailingZeros) [.int 128 false] (.int 32 false)) (expect := "ok"),
+    prim "a count of trailing zeros of two operands" (primSig (.bits .trailingZeros) [.int 128 false, .int 128 false] (.int 32 false))
+      (expect := "core.check.prim"),
+    prim "a left rotation by a u32" (primSig (.bits .rotateLeft) [.int 32 true, .int 32 false] (.int 32 true)) (expect := "ok"),
+    prim "a left rotation by a u8" (primSig (.bits .rotateLeft) [.int 32 true, u8] (.int 32 true))
+      (expect := "core.check.prim"),
+    prim "a right rotation by a u32" (primSig (.bits .rotateRight) [u8, .int 32 false] u8) (expect := "ok"),
+    prim "a right rotation giving another type" (primSig (.bits .rotateRight) [u8, .int 32 false] (.int 8 true))
+      (expect := "core.check.prim"),
+    prim "a byte swap" (primSig (.bits .swapBytes) [.int 64 false] (.int 64 false)) (expect := "ok"),
+    prim "a byte swap giving a count" (primSig (.bits .swapBytes) [.int 64 false] (.int 32 false))
+      (expect := "core.check.prim"),
+    prim "little-endian bytes of a u32" (primSig (.bytes .toLe) [.int 32 false] (.array u8 (.lit 4))) (expect := "ok"),
+    prim "little-endian bytes of a u32 as eight bytes" (primSig (.bytes .toLe) [.int 32 false] (.array u8 (.lit 8)))
+      (expect := "core.check.prim"),
+    prim "big-endian bytes of an i16" (primSig (.bytes .toBe) [.int 16 true] (.array u8 (.lit 2))) (expect := "ok"),
+    prim "big-endian bytes of an i16 as signed bytes" (primSig (.bytes .toBe) [.int 16 true] (.array (.int 8 true) (.lit 2)))
+      (expect := "core.check.prim"),
+    prim "a u64 from little-endian bytes" (primSig (.bytes .fromLe) [.array u8 (.lit 8)] (.int 64 false)) (expect := "ok"),
+    prim "a u64 from four bytes" (primSig (.bytes .fromLe) [.array u8 (.lit 4)] (.int 64 false))
+      (expect := "core.check.prim"),
+    prim "an i8 from big-endian bytes" (primSig (.bytes .fromBe) [.array u8 (.lit 1)] (.int 8 true)) (expect := "ok"),
+    prim "a bool from big-endian bytes" (primSig (.bytes .fromBe) [.array u8 (.lit 1)] .bool)
+      (expect := "core.check.prim"),
     prim "a primitive operation with a body" (primSig (.arith .add .wrapping) [u8, u8] u8)
       [("op", .ret (.copy (loc "a0")) [])] (expect := "core.check.prim") ]
 

@@ -77,6 +77,10 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
                 writeln!(ir, "declare {{ i{bits}, i1 }} @llvm.{sign}{op}.with.overflow.i{bits}(i{bits}, i{bits})").unwrap();
             }
         }
+        // Bit counts (`ops.int.bit-methods`).
+        writeln!(ir, "declare i{bits} @llvm.ctpop.i{bits}(i{bits})").unwrap();
+        writeln!(ir, "declare i{bits} @llvm.ctlz.i{bits}(i{bits}, i1)").unwrap();
+        writeln!(ir, "declare i{bits} @llvm.cttz.i{bits}(i{bits}, i1)").unwrap();
     }
     // Intern foreign declarations by symbol: several checked bindings may name
     // the same C implementation, including a definition exported by this module.

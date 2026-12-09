@@ -89,3 +89,11 @@ static inline pv_i128 pv_mod_w_i128(pv_i128 a, pv_i128 b) {
 }
 #undef PV_I128_MAX
 #undef PV_I128_MIN
+
+/* Bit counts of a 128-bit value (ops.int.bit-methods), from its halves. */
+static inline uint32_t pv_ones_h64(uint64_t x) { uint32_t n = 0; while (x) { n += (uint32_t)(x & 1u); x >>= 1; } return n; }
+static inline uint32_t pv_lz_h64(uint64_t x) { uint32_t n = 64; while (x) { n--; x >>= 1; } return n; }
+static inline uint32_t pv_tz_h64(uint64_t x) { if (!x) return 64; uint32_t n = 0; while (!(x & 1u)) { n++; x >>= 1; } return n; }
+static inline uint32_t pv_ones_u128(pv_u128 x) { return pv_ones_h64(pv_u128_hi(x)) + pv_ones_h64(pv_u128_lo(x)); }
+static inline uint32_t pv_lz_u128(pv_u128 x) { uint64_t hi = pv_u128_hi(x); return hi ? pv_lz_h64(hi) : 64 + pv_lz_h64(pv_u128_lo(x)); }
+static inline uint32_t pv_tz_u128(pv_u128 x) { uint64_t lo = pv_u128_lo(x); return lo ? pv_tz_h64(lo) : 64 + pv_tz_h64(pv_u128_hi(x)); }

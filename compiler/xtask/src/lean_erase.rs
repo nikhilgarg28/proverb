@@ -182,6 +182,14 @@ impl Canon<'_> {
                 ]),
             ),
             Value::Not(o) => tagged("not", self.operand(o)?),
+            Value::Count(op, o) => {
+                let op = match op {
+                    proverb_erase::CountOp::Ones => "ones",
+                    proverb_erase::CountOp::LeadingZeros => "leadingZeros",
+                    proverb_erase::CountOp::TrailingZeros => "trailingZeros",
+                };
+                tagged("count", json!([op, self.operand(o)?]))
+            }
             Value::Neg(mode, o) => tagged("neg", json!([Self::mode(*mode), self.operand(o)?])),
             Value::Convert(mode, o, t) => tagged(
                 "convert",

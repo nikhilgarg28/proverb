@@ -266,6 +266,19 @@ inductive OpMode where
   | proved | wrapping | overflowing
   deriving Repr, DecidableEq, Inhabited
 
+/-- The operations on an integer's `W`-bit representation
+(`ops.int.bit-methods`, `ops.int.rotate`): counts return `u32`; a rotation
+takes a `u32` count; all are total. -/
+inductive BitsOp where
+  | countOnes | countZeros | leadingZeros | trailingZeros | rotateLeft | rotateRight | swapBytes
+  deriving Repr, DecidableEq, Inhabited, BEq
+
+/-- An integer of width `W` to or from `[u8; W/8]`, least or most
+significant byte first (`ops.int.bytes`). -/
+inductive BytesOp where
+  | toLe | toBe | fromLe | fromBe
+  deriving Repr, DecidableEq, Inhabited, BEq
+
 /-- The primitive operation a bodyless function is (`core.check.prim`).
 Elaboration sets it from the standard library item's language attribute,
 and erasure maps it to the machine operation; nothing reads a function's
@@ -279,6 +292,11 @@ inductive Intrinsic where
   /-- `drop<T>(move p)` (`core.ctx.drop`): ends a whole value of a type that
   is `Discard` and not plain. -/
   | drop
+  /-- A total operation on an integer's bits (`ops.int.bit-methods`,
+  `ops.int.rotate`). -/
+  | bits (op : BitsOp)
+  /-- An integer to or from its bytes (`ops.int.bytes`). -/
+  | bytes (op : BytesOp)
   deriving Repr, DecidableEq, Inhabited
 
 /-- The operation takes a proof that its result is exact. -/

@@ -1,0 +1,18 @@
+#[intrinsic(to_be_bytes)]
+fn op(a0: i128) -> (result: val [u8; 16]);
+
+#[intrinsic(from_le_bytes)]
+fn op2(a0: [u8; 16]) -> (result: val i128);
+
+#[intrinsic(eq)]
+fn eq(a0: i128, a1: i128) -> (result: val bool);
+
+fn main() -> (result: val bool) {
+    var r: [u8; 16];
+    r := op(-1i128);
+    var s: i128;
+    s := op2(move r);
+    var b: bool;
+    b := eq(copy s, -1i128);
+    return (copy b)
+}

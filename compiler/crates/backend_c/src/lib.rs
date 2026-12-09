@@ -252,6 +252,8 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
         out.push_str(include_str!("int128_portable.c"));
         out.push_str("#endif\n");
         out.push_str(WIDE_SHIFTS);
+        out.push_str(WIDE_UNARY);
+        wide_conversions(p, &mut out);
     }
     if p.uses_slot_stack() {
         slot_stack(&mut out);
@@ -458,6 +460,133 @@ static inline pv_i128 pv_shl_i128(pv_i128 a, uint32_t b) {
 }
 "#;
 
+/// Complement and negation of 128-bit integers, over the bits of
+/// `int128_*.c` so that both representations share them.
+const WIDE_UNARY: &str = r#"static inline pv_u128 pv_wide_not_bits(pv_u128 a) { return pv_from_bits_u128(~pv_u128_hi(a), ~pv_u128_lo(a)); }
+static inline pv_u128 pv_wide_negate_bits(pv_u128 a) {
+    uint64_t lo = pv_u128_lo(a);
+    return pv_from_bits_u128(~pv_u128_hi(a) + (lo == 0), UINT64_C(0) - lo);
+}
+static inline pv_u128 pv_not_u128(pv_u128 a) { return pv_wide_not_bits(a); }
+static inline pv_i128 pv_not_i128(pv_i128 a) {
+    pv_u128 r = pv_wide_not_bits(pv_i128_bits(a));
+    return pv_from_bits_i128(pv_u128_hi(r), pv_u128_lo(r));
+}
+static inline bool pv_neg_o_i128(pv_i128 a) {
+    pv_u128 b = pv_i128_bits(a);
+    return pv_u128_hi(b) == (UINT64_C(1) << 63) && pv_u128_lo(b) == 0;
+}
+static inline pv_i128 pv_neg_w_i128(pv_i128 a) {
+    pv_u128 r = pv_wide_negate_bits(pv_i128_bits(a));
+    return pv_from_bits_i128(pv_u128_hi(r), pv_u128_lo(r));
+}
+static inline pv_i128 pv_neg_p_i128(pv_i128 a) { return pv_neg_w_i128(a); }
+static inline pv_i128 pv_neg_i128(pv_i128 a) {
+    if (pv_neg_o_i128(a)) pv_abort("integer negation overflow");
+    return pv_neg_w_i128(a);
+}
+"#;
+
+/// Conversions between integer types of which at least one is 128 bits
+/// wide, over the source's two's complement words `hi` and `lo`: the
+/// wrapping result keeps the low bits, and the exact value fits a narrower
+/// type when `hi` is the extension of `lo` and `lo` is in its range.
+fn wide_conversions(p: &Program, out: &mut String) {
+    let mut pairs = std::collections::BTreeSet::new();
+    for f in &p.functions {
+        for st in &f.statements {
+            if let Stmt::Assign(_, Value::Convert(_, o, to)) = st {
+                let from = match *o {
+                    Operand::Read(ref place) => integer_tag(&p.types[p.place_ty(f, place).0]),
+                    Operand::U32(_) => integer_tag(&Type::U32),
+                    Operand::Integer { bits, signed, .. } => {
+                        integer_tag(&Type::Integer { bits, signed })
+                    }
+                    _ => None,
+                };
+                if let (Some(a), Some(b)) = (from, integer_tag(&p.types[to.0]))
+                    && (a.0 == 128 || b.0 == 128)
+                {
+                    pairs.insert((a, b));
+                }
+            }
+        }
+    }
+    let c_ty = |bits: u32, signed: bool| {
+        if bits == 128 {
+            format!("pv_{}128", if signed { "i" } else { "u" })
+        } else {
+            format!("{}int{bits}_t", if signed { "" } else { "u" })
+        }
+    };
+    for ((fb, fs), (tb, ts)) in pairs {
+        let (from, to) = (c_ty(fb, fs), c_ty(tb, ts));
+        let (ft, tt) = (
+            format!("{}{fb}", if fs { "i" } else { "u" }),
+            format!("{}{tb}", if ts { "i" } else { "u" }),
+        );
+        let words = if fb == 128 {
+            let bits = if fs { "pv_i128_bits(a)" } else { "a" };
+            format!("pv_u128 x = {bits}; uint64_t hi = pv_u128_hi(x), lo = pv_u128_lo(x);")
+        } else if fs {
+            "uint64_t lo = (uint64_t)a, hi = a < 0 ? UINT64_MAX : 0;".to_string()
+        } else {
+            "uint64_t lo = (uint64_t)a, hi = 0;".to_string()
+        };
+        let wrap = if tb == 128 {
+            format!("pv_from_bits_{tt}(hi, lo)")
+        } else if ts {
+            format!("pv_decode_i{tb}((uint{tb}_t)lo)")
+        } else {
+            format!("({to})lo")
+        };
+        // Whether the exact value of `a` does not fit `to`.
+        let negative = if fs { "(hi >> 63) != 0" } else { "false" };
+        let overflows = match (tb, ts) {
+            (128, false) => negative.to_string(),
+            (128, true) if !fs && fb == 128 => "(hi >> 63) != 0".to_string(),
+            (128, true) => "false".to_string(),
+            (_, true) => {
+                let big = if fs { "false" } else { "(hi >> 63) != 0" };
+                let range = if tb == 64 {
+                    String::new()
+                } else {
+                    format!(" || (int64_t)lo < INT{tb}_MIN || (int64_t)lo > INT{tb}_MAX")
+                };
+                format!("{big} || hi != ((int64_t)lo < 0 ? UINT64_MAX : 0){range}")
+            }
+            (_, false) => {
+                let range = if tb == 64 {
+                    String::new()
+                } else {
+                    format!(" || lo > UINT{tb}_MAX")
+                };
+                format!("hi != 0{range}")
+            }
+        };
+        writeln!(
+            out,
+            "static inline bool pv_conv_o_{ft}_{tt}({from} a) {{ {words} (void)hi; (void)lo; return {overflows}; }}"
+        )
+        .unwrap();
+        writeln!(
+            out,
+            "static inline {to} pv_conv_w_{ft}_{tt}({from} a) {{ {words} (void)hi; (void)lo; return {wrap}; }}"
+        )
+        .unwrap();
+        writeln!(
+            out,
+            "static inline {to} pv_conv_p_{ft}_{tt}({from} a) {{ return pv_conv_w_{ft}_{tt}(a); }}"
+        )
+        .unwrap();
+        writeln!(
+            out,
+            "static inline {to} pv_conv_{ft}_{tt}({from} a) {{ if (pv_conv_o_{ft}_{tt}(a)) pv_abort(\"integer conversion overflow\"); return pv_conv_w_{ft}_{tt}(a); }}"
+        )
+        .unwrap();
+    }
+}
+
 /// The C helper suffix of an integer type: `u32`, `i64`, ...; `U32` is
 /// `u32`.
 pub(crate) fn integer_tag(t: &Type) -> Option<(u32, bool)> {
@@ -643,6 +772,12 @@ fn integer_helpers(p: &Program, out: &mut String) {
             "static inline uint32_t pv_count_{tag}({ty} b) {{ {count} }}"
         )
         .unwrap();
+        // Bit counts (`ops.int.bit-methods`), on unsigned values only.
+        if !signed {
+            writeln!(out, "static inline uint32_t pv_ones_{tag}({ty} x) {{ uint32_t n = 0; while (x) {{ n += (uint32_t)(x & 1u); x = ({ty})(x >> 1); }} return n; }}").unwrap();
+            writeln!(out, "static inline uint32_t pv_lz_{tag}({ty} x) {{ uint32_t n = {bits}; while (x) {{ n--; x = ({ty})(x >> 1); }} return n; }}").unwrap();
+            writeln!(out, "static inline uint32_t pv_tz_{tag}({ty} x) {{ if (!x) return {bits}; uint32_t n = 0; while (!(x & 1u)) {{ n++; x = ({ty})(x >> 1); }} return n; }}").unwrap();
+        }
         // Wrapping: the result modulo 2^bits; a division by zero aborts.
         for (op, c) in [("add", "+"), ("sub", "-"), ("mul", "*")] {
             let body = decode(&format!("(uint64_t)({u})a {c} (uint64_t)({u})b"));
@@ -737,7 +872,10 @@ fn integer_helpers(p: &Program, out: &mut String) {
                     }
                     _ => None,
                 };
-                if let (Some(a), Some(b)) = (from, integer_tag(&p.types[to.0])) {
+                if let (Some(a), Some(b)) = (from, integer_tag(&p.types[to.0]))
+                    && a.0 <= 64
+                    && b.0 <= 64
+                {
                     pairs.insert((a, b));
                 }
             }

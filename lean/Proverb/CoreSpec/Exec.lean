@@ -325,6 +325,24 @@ def intrinsicOk (i : Intrinsic) (sig : FnSig Tm LT) : Bool :=
     let v := if m == .overflowing then (match r with | .tuple [v, .bool] => v | _ => .bool) else r
     a.intOf?.isSome && v.intOf?.isSome && (m != .overflowing || r matches .tuple [_, .bool]) &&
       sig.needs.length == proofs m
+  -- Total: counts give `u32`; a rotation takes a `u32` count.
+  | .bits op, ins, .owned r => sig.needs.isEmpty &&
+    match op, ins with
+    | .countOnes, [a] | .countZeros, [a] | .leadingZeros, [a] | .trailingZeros, [a] =>
+      a.intOf?.isSome && r == .int 32 false
+    | .rotateLeft, [a, n] | .rotateRight, [a, n] =>
+      a.intOf?.isSome && sameScalar r a && n == .int 32 false
+    | .swapBytes, [a] => a.intOf?.isSome && sameScalar r a
+    | _, _ => false
+  -- `[u8; W/8]` and the integer of width `W`.
+  | .bytes op, [a], .owned r =>
+    let bytes (t : CTy Tm LT) (w : Nat) : Bool := match t with
+      | .array (.int 8 false) (.lit n) => n == w / 8
+      | _ => false
+    sig.needs.isEmpty &&
+    match op with
+    | .toLe | .toBe => (a.intOf?.map fun (w, _) => bytes r w) == some true
+    | .fromLe | .fromBe => (r.intOf?.map fun (w, _) => bytes a w) == some true
   | _, _, _ => false
 
 /-- `IndicesOk`. -/

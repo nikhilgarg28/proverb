@@ -227,9 +227,20 @@ pub enum Overflow {
     /// pair of its `Wrapping` and its `Flag` operation.
     Flag,
 }
+/// A count of the bits of an unsigned integer, as a `u32`
+/// (`ops.int.bit-methods`): its one bits, or the zero bits above its highest
+/// or below its lowest one bit (the width, for zero).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum CountOp {
+    Ones,
+    LeadingZeros,
+    TrailingZeros,
+}
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum Value {
     Use(Operand),
+    /// A count of the bits of an unsigned integer operand, a `u32`.
+    Count(CountOp, Operand),
     Prim(Op, Overflow, Operand, Operand),
     /// Bitwise complement of an integer; logical not of a `bool`.
     Not(Operand),
@@ -315,6 +326,7 @@ impl Stmt {
         match self {
             Stmt::Assign(_, v) => match v {
                 Value::Use(o)
+                | Value::Count(_, o)
                 | Value::Not(o)
                 | Value::Neg(_, o)
                 | Value::Convert(_, o, _)
