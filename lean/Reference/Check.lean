@@ -1204,6 +1204,10 @@ partial def prefixExpr (n : Nat) (exp : Option Ty) : B Ty := do
     if t' == .unknown || t' == .error then
       expect n t exp
       return t
+    -- `Negation` on a model not computed here (`ops.trait.logic`)
+    if ← modelPending t' then
+      expect n .unknown exp
+      return .unknown
     let some num ← number t | do
       report "P0206" n
       expect n .error exp
