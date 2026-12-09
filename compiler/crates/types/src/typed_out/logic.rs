@@ -220,6 +220,7 @@ impl<'a> Emit<'a> {
             K::CallExpr | K::MethodCall => self.logic_call(n)?,
             K::StructExpr => self.logic_struct(n)?,
             K::MatchExpr | K::IfExpr | K::Block => return self.expr_inner(n),
+            K::MatchesExpr => self.matches_form(n)?,
             K::ProveExpr | K::AssumeExpr => return self.prove(n),
             K::UnfoldExpr => return self.unfold(n),
             K::FinalExpr => return self.final_value(n),

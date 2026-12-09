@@ -1325,15 +1325,18 @@ partial def visit (n : Nat) : M Unit := do
           notFound (f.text t) t
           use t .unresolved
   | "MatchArm" =>
+    -- `h: p if g =>`: `h` proves the guard too, so it is in scope in the
+    -- body only (`ops.match.named`)
     push
     let parts := f.nodes n
     if let some p := parts[0]? then
-      if isPattern (f.kind p) then
-        let mut names := #[]
-        if let some h := f.child n "Ident" then names := names.push (f.text h, h, "held")
-        declareAll (names ++ (← pattern p "let"))
+      if isPattern (f.kind p) then declareAll (← pattern p "let")
       else visit p
-    for c in parts.extract 1 parts.size do visit c
+    let rest := parts.extract 1 parts.size
+    for i in [0:rest.size] do
+      if i + 1 == rest.size then
+        if let some h := f.child n "Ident" then declare (f.text h) (.loc h "held")
+      visit rest[i]!
     pop
   | "MatchesExpr" =>
     -- `matches!(e, p if g)`: `p`'s names are in scope in the guard only

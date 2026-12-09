@@ -2574,6 +2574,11 @@ impl<'a> Body<'a> {
                 Ok(())
             }
             K::Match { scrutinee, arms } => self.match_(scrutinee, arms, dest),
+            K::Matches {
+                scrutinee,
+                pat,
+                guard,
+            } => self.matches_(e, scrutinee, pat, guard.as_deref(), dest),
             K::Assign { place, value } => {
                 let p = self.place(place)?;
                 let initialized = match &p {
@@ -3476,6 +3481,44 @@ impl<'a> Body<'a> {
             })
             .collect();
         self.match_rows(rows, &refs, dest)
+    }
+
+    /// `matches!(e, p if g)` at run time (`ops.matches`): the `match`
+    /// `match e { p if g => true, _ => false }`.
+    fn matches_(
+        &mut self,
+        whole: &t::Expr,
+        scrutinee: &t::Expr,
+        pat: &t::Pat,
+        guard: Option<&t::Expr>,
+        dest: Dest,
+    ) -> R<()> {
+        let lit = |b| t::Expr {
+            node: whole.node,
+            ty: whole.ty,
+            role: t::Role::Runtime,
+            kind: t::ExprKind::Lit(t::Lit::Bool(b)),
+        };
+        let wild = t::Pat {
+            node: pat.node,
+            ty: pat.ty,
+            kind: t::PatKind::Wild,
+        };
+        let arms = [
+            t::Arm {
+                pat: pat.clone(),
+                guard: guard.cloned(),
+                body: lit(true),
+                name: None,
+            },
+            t::Arm {
+                pat: wild,
+                guard: None,
+                body: lit(false),
+                name: None,
+            },
+        ];
+        self.match_(scrutinee, &arms, dest)
     }
 
     /// The place a `match` or a `let` takes apart, and whether it is the
@@ -4408,7 +4451,11 @@ impl<'a> Body<'a> {
             if let ArmExit::Join(_) = exits[row.arm] {
                 return unsupported(arm.node, "a named arm reached on more than one path");
             }
-            self.named_fact(h, arm.node)?;
+            // with a guard, the name proves it too: its fact is where the
+            // guard has held (`ops.match.named`)
+            if arm.guard.is_none() {
+                self.named_fact(h, arm.node)?;
+            }
         }
         self.at = at;
         let go = |fx: &mut Self, arrivals: &mut Vec<(String, Flow)>| -> R<()> {
@@ -4443,7 +4490,10 @@ impl<'a> Body<'a> {
         let pass = {
             let child = Seg::new(self.seg.flow.clone());
             let parent = mem::replace(&mut self.seg, child);
-            let r = go(self, arrivals);
+            let r = match arm.name {
+                Some(h) => self.named_fact(h, arm.node).and_then(|()| go(self, arrivals)),
+                None => go(self, arrivals),
+            };
             let mut child = mem::replace(&mut self.seg, parent);
             r?;
             self.seg.written.extend(child.written.iter().cloned());

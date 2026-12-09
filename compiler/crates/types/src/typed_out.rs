@@ -1757,6 +1757,7 @@ impl<'a> Emit<'a> {
                 }
             }
             K::MatchExpr => self.match_expr(n)?,
+            K::MatchesExpr => self.matches_form(n)?,
             K::FieldExpr => {
                 let base = n.children().find(|c| !c.is_token()).unwrap();
                 let field = n
@@ -2191,6 +2192,184 @@ impl<'a> Emit<'a> {
 
     /// A named arm's pattern read as a term (`ops.match.named`): each
     /// binding stands for the part of the scrutinee it names.
+    /// What a named arm proves (`ops.match.named`): `s === p` when every
+    /// part of `p` is named, else `matches!(s, q if x' === x && ..)`, `q`
+    /// being `p` over models with each binding `x` tied to a fresh `x'`; a
+    /// guard `g` adds `&& g`.
+    fn arm_prop(
+        &mut self,
+        node: t::NodeId,
+        s: t::Expr,
+        pat: &t::Pat,
+        guard: Option<&t::Expr>,
+    ) -> R<t::Expr> {
+        let prop = self.intern(t::Ty::Prop);
+        let shape = if fully_named(pat) {
+            let rhs = self.pattern_term(pat)?;
+            t::Expr {
+                node,
+                ty: prop,
+                role: t::Role::Prop,
+                kind: t::ExprKind::LogicOp {
+                    op: t::LogicOp::StrictEq,
+                    args: vec![s, rhs],
+                },
+            }
+        } else {
+            self.shape_matches(node, s, pat)?
+        };
+        let Some(g) = guard else {
+            return Ok(shape);
+        };
+        let g = self.condition_prop(g)?;
+        Ok(t::Expr {
+            node,
+            ty: prop,
+            role: t::Role::Prop,
+            kind: t::ExprKind::LogicOp {
+                op: t::LogicOp::And,
+                args: vec![shape, g],
+            },
+        })
+    }
+
+    /// `matches!(s, q if x' === x && ..)` for a run-time pattern `p`.
+    fn shape_matches(&mut self, node: t::NodeId, s: t::Expr, p: &t::Pat) -> R<t::Expr> {
+        let mut ties = Vec::new();
+        let q = self.model_pattern(p, &mut ties)?;
+        let prop = self.intern(t::Ty::Prop);
+        let mut guard: Option<t::Expr> = None;
+        for (fresh, orig, ty, at) in ties.into_iter().rev() {
+            let fresh_e = t::Expr {
+                node: at,
+                ty,
+                role: t::Role::Term,
+                kind: t::ExprKind::Local(fresh),
+            };
+            let orig_ty = self.locals[orig.0 as usize].ty;
+            let orig_e = t::Expr {
+                node: at,
+                ty: orig_ty,
+                role: t::Role::Runtime,
+                kind: t::ExprKind::Local(orig),
+            };
+            let tie = t::Expr {
+                node: at,
+                ty: prop,
+                role: t::Role::Prop,
+                kind: t::ExprKind::LogicOp {
+                    op: t::LogicOp::StrictEq,
+                    args: vec![fresh_e, self.model_of(&orig_e)?],
+                },
+            };
+            guard = Some(match guard {
+                None => tie,
+                Some(rest) => t::Expr {
+                    node: at,
+                    ty: prop,
+                    role: t::Role::Prop,
+                    kind: t::ExprKind::LogicOp {
+                        op: t::LogicOp::And,
+                        args: vec![tie, rest],
+                    },
+                },
+            });
+        }
+        Ok(t::Expr {
+            node,
+            ty: prop,
+            role: t::Role::Prop,
+            kind: t::ExprKind::Matches {
+                scrutinee: Box::new(s),
+                pat: q,
+                guard: guard.map(Box::new),
+            },
+        })
+    }
+
+    /// `p` over models (`types.logical.model.structural`): each binding a
+    /// fresh logical local, recorded in `ties` with the run-time one, its
+    /// model type and its node; `&` patterns dropped, as a model is not
+    /// borrowed.
+    fn model_pattern(
+        &mut self,
+        p: &t::Pat,
+        ties: &mut Vec<(t::LocalId, t::LocalId, t::TyId, t::NodeId)>,
+    ) -> R<t::Pat> {
+        let ty = self.model_tid(p.node, p.ty)?;
+        let lit = |l: &t::Lit| match l {
+            t::Lit::Char(c) => t::Lit::Int(c.to_string()),
+            l => l.clone(),
+        };
+        let kind = match &p.kind {
+            t::PatKind::Wild => t::PatKind::Wild,
+            t::PatKind::Deref(inner) => return self.model_pattern(inner, ties),
+            t::PatKind::Bind { local, sub, .. } => {
+                let fresh = match ties.iter().find(|t| t.1 == *local) {
+                    Some(t) => t.0,
+                    None => {
+                        let decl = &self.locals[local.0 as usize];
+                        let name = decl.name.clone();
+                        let fresh = t::LocalId(self.locals.len() as u32);
+                        self.locals.push(t::LocalDecl {
+                            name,
+                            ty,
+                            mutable: false,
+                            node: p.node,
+                        });
+                        ties.push((fresh, *local, ty, p.node));
+                        fresh
+                    }
+                };
+                t::PatKind::Bind {
+                    local: fresh,
+                    mode: t::BindMode::ByValue,
+                    sub: match sub {
+                        Some(sub) => Some(Box::new(self.model_pattern(sub, ties)?)),
+                        None => None,
+                    },
+                }
+            }
+            t::PatKind::Lit(l) => t::PatKind::Lit(lit(l)),
+            t::PatKind::Range { lo, hi, inclusive } => t::PatKind::Range {
+                lo: lo.as_ref().map(lit),
+                hi: hi.as_ref().map(lit),
+                inclusive: *inclusive,
+            },
+            t::PatKind::Tuple(ps) => t::PatKind::Tuple(
+                ps.iter().map(|q| self.model_pattern(q, ties)).collect::<R<Vec<_>>>()?,
+            ),
+            t::PatKind::Struct { fields, rest } => t::PatKind::Struct {
+                fields: fields
+                    .iter()
+                    .map(|(n, q)| Ok((n.clone(), self.model_pattern(q, ties)?)))
+                    .collect::<R<Vec<_>>>()?,
+                rest: *rest,
+            },
+            t::PatKind::Variant { variant, fields } => t::PatKind::Variant {
+                variant: variant.clone(),
+                fields: fields
+                    .iter()
+                    .map(|q| self.model_pattern(q, ties))
+                    .collect::<R<Vec<_>>>()?,
+            },
+            t::PatKind::Or(ps) => t::PatKind::Or(
+                ps.iter().map(|q| self.model_pattern(q, ties)).collect::<R<Vec<_>>>()?,
+            ),
+            t::PatKind::Slice { .. } => {
+                return Err(Unsupported {
+                    node: p.node.0,
+                    what: "a named arm with a slice pattern".into(),
+                });
+            }
+        };
+        Ok(t::Pat {
+            node: p.node,
+            ty,
+            kind,
+        })
+    }
+
     fn pattern_term(&mut self, p: &t::Pat) -> R<t::Expr> {
         let unsupported = |what: &str| {
             Err(Unsupported {
@@ -2713,6 +2892,31 @@ impl<'a> Emit<'a> {
     /// `match`: the arms first, so that the scrutinee is read by a move
     /// only when an arm binds a part that is not `Copy` by value;
     /// otherwise a place is matched where it is.
+    /// `matches!(e, p if g)` (`logic.matches`, `ops.matches`): in logic the
+    /// scrutinee is read as its model; at run time a place is matched
+    /// where it is.
+    pub(crate) fn matches_form(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        let mut parts = n.children().filter(|c| !c.is_token());
+        let (Some(e), Some(p)) = (parts.next(), parts.next()) else {
+            return unsupported(n, "a `matches!` with no pattern");
+        };
+        if !is_pattern(p.kind()) {
+            return unsupported(n, "a `matches!` with no pattern");
+        }
+        let scrutinee = if self.logic { self.term(e)? } else { self.scrutinee(e, false)? };
+        let pat = self.pattern(p)?;
+        let guard = match parts.next() {
+            Some(g) if self.logic => Some(Box::new(self.term(g)?)),
+            Some(g) => Some(Box::new(self.value(g)?)),
+            None => None,
+        };
+        Ok(t::ExprKind::Matches {
+            scrutinee: Box::new(scrutinee),
+            pat,
+            guard,
+        })
+    }
+
     fn match_expr(&mut self, n: Node<'a>) -> R<t::ExprKind> {
         let scrut = n
             .children()
@@ -2746,27 +2950,6 @@ impl<'a> Emit<'a> {
                     what: "an arm with no pattern".into(),
                 })?;
             let pat = self.pattern(p)?;
-            // `h: p =>`: `h` proves `s == p` (`ops.match.named`)
-            let name = match (arm.child(K::Ident), &scrut_model) {
-                (Some(h), Some(s)) => {
-                    let prop = self.intern(t::Ty::Prop);
-                    let rhs = self.pattern_term(&pat)?;
-                    let eq = t::Expr {
-                        node: t::NodeId(arm.index()),
-                        ty: prop,
-                        role: t::Role::Prop,
-                        kind: t::ExprKind::LogicOp {
-                            op: t::LogicOp::Eq,
-                            args: vec![s.clone(), rhs],
-                        },
-                    };
-                    let id = t::TermId(self.terms.len() as u32);
-                    self.terms.push(eq);
-                    let ty = self.intern(t::Ty::Proof(id));
-                    Some(self.declare(h, h.text(self.text), ty, false))
-                }
-                _ => None,
-            };
             let mut es = arm.children().filter(|c| is_expr(c.kind()));
             let guard = if arm.child(K::If).is_some() {
                 match es.next() {
@@ -2775,6 +2958,19 @@ impl<'a> Emit<'a> {
                 }
             } else {
                 None
+            };
+            // `h: p if g =>`: `h` proves the arm's proposition
+            // (`ops.match.named`)
+            let name = match (arm.child(K::Ident), &scrut_model) {
+                (Some(h), Some(s)) => {
+                    let prop =
+                        self.arm_prop(t::NodeId(arm.index()), s.clone(), &pat, guard.as_ref())?;
+                    let id = t::TermId(self.terms.len() as u32);
+                    self.terms.push(prop);
+                    let ty = self.intern(t::Ty::Proof(id));
+                    Some(self.declare(h, h.text(self.text), ty, false))
+                }
+                _ => None,
             };
             let body = es.next().ok_or_else(|| Unsupported {
                 node: arm.index(),
@@ -3224,4 +3420,24 @@ fn emit_where(
         ));
     }
     out
+}
+
+/// Whether every part of `p` is named or a literal, so that it reads as a
+/// term (`ops.match.named`).
+fn fully_named(p: &t::Pat) -> bool {
+    match &p.kind {
+        t::PatKind::Bind {
+            mode: t::BindMode::ByValue,
+            sub: None,
+            ..
+        }
+        | t::PatKind::Lit(_) => true,
+        t::PatKind::Bind { sub: Some(sub), .. } => fully_named(sub),
+        t::PatKind::Variant { fields, .. } => fields.iter().all(fully_named),
+        t::PatKind::Struct {
+            fields,
+            rest: false,
+        } => fields.iter().all(|(_, q)| fully_named(q)),
+        _ => false,
+    }
 }

@@ -2911,6 +2911,7 @@ fn logical_adt(generic: bool) -> t::TypedDecl {
         (
             path,
             t::DeclKind::Struct(t::StructDecl {
+                locals: vec![],
                 type_params: vec![],
                 indices: vec![],
                 fields: vec![t::FieldDecl {
@@ -3271,6 +3272,7 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            locals: vec![],
             type_params: vec![],
             indices: vec![],
             fields: vec![

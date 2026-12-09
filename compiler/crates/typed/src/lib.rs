@@ -553,6 +553,15 @@ pub enum ExprKind {
         scrutinee: Box<Expr>,
         arms: Vec<Arm>,
     },
+    /// `matches!(e, p if g)` (`logic.matches`, `ops.matches`): a `bool` at
+    /// run time, a proposition in logic. A run-time place is matched where
+    /// it is, its bindings shared borrows; `p`'s bindings are in scope in
+    /// `g` only.
+    Matches {
+        scrutinee: Box<Expr>,
+        pat: Pat,
+        guard: Option<Box<Expr>>,
+    },
     Loop {
         label: Option<String>,
         body: Block,
