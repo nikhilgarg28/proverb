@@ -92,3 +92,11 @@ function's ordinary inputs. The D1 case is now a rejection.
 
 The owner accepted RFC 0027 (2026-12-09, 03:46 UTC) together with RFCs
 0025, 0026 and 0027, with no further decision.
+
+### 2026-12-09, example fixed and `Self` defaults placed
+
+The owner approved fixing `bound-filled.accept`: `r: &R` takes its
+argument by `&`, so the call is `a.mix(&b)` (an expectation change). The
+owner also chose that a trait parameter's default that mentions `Self`
+is checked where it is taken, at each implementation or bound, the way
+where-clauses are, which keeps the RFC's headline example.

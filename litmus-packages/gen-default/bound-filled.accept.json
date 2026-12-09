@@ -7,6 +7,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "[package]\nname = \"app\"\n",
-    "app/src/lib.prvb": "pub trait Mix<R = Self> { fn mix(&self, r: &R) -> u32; }\npub struct S { pub v: u32 }\nimpl Mix for S { fn mix(&self, r: &S) -> u32 { r.v } }\n\npub fn both<T: Mix>(a: &T, b: &T) -> u32 { a.mix(b) }\n"
+    "app/src/lib.prvb": "pub trait Mix<R = Self> { fn mix(&self, r: &R) -> u32; }\npub struct S { pub v: u32 }\nimpl Mix for S { fn mix(&self, r: &S) -> u32 { r.v } }\n\npub fn both<T: Mix>(a: &T, b: &T) -> u32 { a.mix(&b) }\n"
   }
 }
