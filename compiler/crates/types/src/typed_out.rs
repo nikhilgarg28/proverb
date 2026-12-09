@@ -915,9 +915,7 @@ impl<'a> Emit<'a> {
             return unsupported(n, "a call this stage did not resolve to a function");
         };
         let sig = &self.sigs.fns[call.function.0 as usize];
-        if !sig.record_needs.is_empty()
-            || !sig.record_gives.is_empty()
-        {
+        if !sig.record_needs.is_empty() || !sig.record_gives.is_empty() {
             return unsupported(n, "a call of a function with `needs` or `gives`");
         }
         let Some(found) = &call.impls else {
