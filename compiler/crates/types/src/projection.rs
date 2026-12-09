@@ -17,7 +17,13 @@ fn walk(sigs: &Sigs, store: &mut impl Store, own: Option<ImplId>, t: Ty, depth: 
     if depth > 64 {
         return t;
     }
-    fn each<S: Store>(sigs: &Sigs, store: &mut S, own: Option<ImplId>, l: List, depth: usize) -> List {
+    fn each<S: Store>(
+        sigs: &Sigs,
+        store: &mut S,
+        own: Option<ImplId>,
+        l: List,
+        depth: usize,
+    ) -> List {
         let ts: Vec<Ty> = (0..store.len(l)).map(|i| store.at(l, i)).collect();
         let ts: Vec<Ty> = ts
             .into_iter()
