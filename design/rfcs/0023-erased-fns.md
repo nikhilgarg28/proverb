@@ -23,15 +23,14 @@ Accepting this RFC authorizes the rules of
 `spec/23-proposed-erased-fns.md` and the revisions it lists. It changes the
 accepted rules `logic.fn.kinds`, `logic.fn.step.results`,
 `logic.fn.step.calls`, `core.syntax.steps`, `core.check.step`,
-`core.syntax.functions`, `core.check.call`, `core.check.enter.deed`,
+`core.syntax.functions`, `core.check.call`, `core.check.enter.pinned`,
 `perm.fungible`, `perm.fungible.same.kind`, `mem.trusted`,
-`mem.containers.release` and `logic.unfold.checked`. It builds on RFC 0003's roots (`perm.root`),
-which the owner has accepted, and on the marker syntax `#[attr(..)]` of the
-macros RFC that RFC 0018 also uses. `core.check.enter.deed` is the rule a
-proposed amendment of RFC 0017 renames `core.check.enter.pinned`; this RFC
-follows whichever name lands. Nothing here has been run: the examples are
-fixtures a compiler has not yet checked, and two of them do not parse
-today.
+`mem.containers.release` and `logic.unfold.checked`. It builds on RFC
+0003's roots (`perm.root`), which the owner has accepted, and on the
+marker syntax `#[attr(..)]` of the macros RFC that RFC 0018 also uses.
+`core.check.enter.pinned` is the name RFC 0017 gives the rule that was
+`core.check.enter.deed`. Nothing here has been run: the examples are
+fixtures a compiler has not yet checked.
 
 ## Motivation
 
@@ -55,7 +54,7 @@ promise that it costs nothing, and the check that makes the promise safe.
 In the core, the same split costs a statement form. `step` has its own
 argument rule, its own reading for a body (reading 11 of
 `issues/core-relations-readings.md`), its own clause in
-`core.check.enter.deed`, and a separate signature, while a call already
+`core.check.enter.pinned`, and a separate signature, while a call already
 takes `needs` and binds `gives`.
 
 ## Design
@@ -144,7 +143,7 @@ among the program's erased functions. `core.check.call` takes over the
 text it cited from `core.check.step`: it checks the permissions passed in
 `needs`, and a permission passed by `&mut` comes back at the type the
 signature names for it, or at its own type where the signature names none
-(issue E6). `core.check.enter.deed` keeps its meaning: the pinned
+(issue E6). `core.check.enter.pinned` keeps its meaning: the pinned
 permission is never an argument of an erased function, in any mode, since
 such a function may change its type, as `split` by `&mut` would.
 

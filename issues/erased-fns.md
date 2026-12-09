@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** RFC 0023; stage C of [core-conformance-stages](core-conformance-stages.md), which lowers the deed rules
-- **Rules:** `fn.erase`, `fn.erase.signature`, `fn.erase.body`, `fn.erase.call`, `fn.erase.generated`, `core.check.erase`, `logic.fn.kinds`, `logic.fn.step.results`, `logic.fn.step.calls`, `core.syntax.steps`, `core.check.step`, `core.syntax.functions`, `core.check.call`, `core.check.enter.deed`, `perm.fungible`, `perm.fungible.same.kind`, `mem.trusted`, `mem.containers.release`, `logic.unfold.checked`
+- **Rules:** `fn.erase`, `fn.erase.signature`, `fn.erase.body`, `fn.erase.call`, `fn.erase.generated`, `core.check.erase`, `logic.fn.kinds`, `logic.fn.step.results`, `logic.fn.step.calls`, `core.syntax.steps`, `core.check.step`, `core.syntax.functions`, `core.check.call`, `core.check.enter.pinned`, `perm.fungible`, `perm.fungible.same.kind`, `mem.trusted`, `mem.containers.release`, `logic.unfold.checked`
 
 ## Question
 
