@@ -2770,7 +2770,11 @@ impl<'a> Body<'a> {
                 else_entries,
             } => {
                 // with an `else` block the loop has a value (`ops.loop.gives`)
-                let into = if els.is_some() { dest.clone() } else { Dest::Discard };
+                let into = if els.is_some() {
+                    dest.clone()
+                } else {
+                    Dest::Discard
+                };
                 self.loop_(label, into, gives, |fx, i| {
                     let ce = ChainEnd::While {
                         body,
@@ -2799,7 +2803,11 @@ impl<'a> Body<'a> {
                 els,
                 else_entries,
             } => {
-                let into = if els.is_some() { dest.clone() } else { Dest::Discard };
+                let into = if els.is_some() {
+                    dest.clone()
+                } else {
+                    Dest::Discard
+                };
                 self.loop_(label, into, gives, |fx, i| {
                     fx.while_body(i, cond, body, *name, els.as_ref(), else_entries)
                 })?;

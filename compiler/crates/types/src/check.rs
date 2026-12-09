@@ -3848,9 +3848,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Some(list) => {
                 let arguments = exprs(list);
                 if arguments.len() != expected {
-                    let entries = |n: usize| {
-                        format!("{n} {}", if n == 1 { "entry" } else { "entries" })
-                    };
+                    let entries =
+                        |n: usize| format!("{n} {}", if n == 1 { "entry" } else { "entries" });
                     self.report(Diagnostic::new(
                         codes::WRONG_COUNT,
                         format!(
@@ -3889,11 +3888,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// The entries of `# {h: p, ..}` given or bound by the names of a
     /// loop's `gives`, in the order of the `gives`; `None` when a name is
     /// wrong, which is reported.
-    fn loop_labels(
-        &mut self,
-        list: Node<'r>,
-        gives: Node<'r>,
-    ) -> Option<Vec<Option<Node<'r>>>> {
+    fn loop_labels(&mut self, list: Node<'r>, gives: Node<'r>) -> Option<Vec<Option<Node<'r>>>> {
         let labels: Vec<Option<&str>> = gives
             .children()
             .filter(|c| c.kind() == K::ContractItem)
