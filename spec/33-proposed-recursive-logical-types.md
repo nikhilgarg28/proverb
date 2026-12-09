@@ -101,7 +101,9 @@ adds the type, its constructors, `T.rec` and `T.rec_1` .. for the
 auxiliaries, of Lean 4's shape (motives in block order, minor premises
 per constructor in block order, then induction hypotheses per argument of
 a block type), universe-polymorphic in the motive, with iota reduction.
-A recursive logic fn is a recursor application or `WellFounded.fix` on
+Snapshots of runtime types keep their sum and product encoding. The
+prelude's inductive types are admitted the same way. A recursive logic fn
+is a recursor application or `WellFounded.fix` on
 its measure, never a recursive constant; a measured one has a generated
 unfolding equation, which is what `unfold!` gives for it.
 
@@ -114,5 +116,6 @@ until the owner decides the RFC.
 |---|---|
 | `types.class.logical` | Adds: "It may mention itself as [types.logical.recursive](33-proposed-recursive-logical-types.md) allows; its type parameters are logical types." |
 | `logic.fn.total` | Adds a reference to `logic.fn.total.nested` for what counts as structural. |
+| `core.syntax.programs` | A program also lists its inductive declarations, admitted before its logical definitions. |
 | `core.syntax.decls` | "logic functions and logical types" becomes "logic functions, and logical types as inductive declarations ([core.decl.inductive](33-proposed-recursive-logical-types.md))". |
-| `core.syntax.terms` | Adds: the kernel's prelude includes `Acc`, `WellFounded`, `WellFounded.fix`, `WellFounded.fix_eq`, the well-foundedness of `<` on `Nat`, and `PProd`. |
+| `core.syntax.terms` | Adds: the kernel's prelude includes `Acc`, `WellFounded`, `WellFounded.fix`, `WellFounded.fix_eq`, the well-foundedness of `<` on `Nat`, and `PProd`, as fixed constants with written types; recursors and these constants may have universe parameters, definitions have none. |
