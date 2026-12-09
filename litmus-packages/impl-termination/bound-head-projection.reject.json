@@ -1,0 +1,17 @@
+{
+  "question": "May the head of an implementation name an associated type?",
+  "spec": [
+    "core.check.impl.founded"
+  ],
+  "rfc": "0044",
+  "issue": "issues/impl-termination.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Source { type Item; }\ntrait Tr<D> {}\nstruct Cell<T> { v: T }\nimpl<T: Source> Tr<T::Item> for Cell<T> {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "associated type"
+  }
+}
