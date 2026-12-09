@@ -429,56 +429,42 @@ fn std::lifetime::new_live	typed trees: a type of the standard library's permiss
 fn std::lifetime::end_live	typed trees: a type of the standard library's permissions
 fn std::lifetime::certify_death	typed trees: a type of the standard library's permissions
 fn std::lifetime::end_with_proof	typed trees: a type of the standard library's permissions
-fn std::logical::Model::model	typed trees: a logic function
-fn std::logical::Sum::sum	typed trees: a logic function
-fn std::logical::Difference::difference	typed trees: a logic function
-fn std::logical::Product::product	typed trees: a logic function
-fn std::logical::Quotient::quotient	typed trees: a logic function
-fn std::logical::Remainder::remainder	typed trees: a logic function
-fn std::logical::Negation::negation	typed trees: a logic function
-fn std::logical::Intersection::intersection	typed trees: a logic function
-fn std::logical::Union::unite	typed trees: a logic function
-fn std::logical::SymmetricDifference::symmetric_difference	typed trees: a logic function
-fn std::logical::ShiftLeft::shift_left	typed trees: a logic function
-fn std::logical::ShiftRight::shift_right	typed trees: a logic function
-fn std::logical::Complement::complement	typed trees: a logic function
-fn std::logical::Widen::widen	typed trees: a logic function
-fn std::logical::pow2	typed trees: a logic function
-fn std::logical::bit_and	typed trees: a logic function
-fn std::logical::bit_or	typed trees: a logic function
-fn std::logical::bit_xor	typed trees: a logic function
-fn std::logical::bit_not	typed trees: a logic function
-fn std::logical::shl	typed trees: a logic function
-fn std::logical::shr	typed trees: a logic function
-fn std::logical::bit	typed trees: a logic function
-fn std::logical::count_finite	typed trees: a function whose body was not checked
-fn std::logical::widen	typed trees: a function whose body was not checked
-fn std::logical::impl#0::widen	typed trees: a function whose body was not checked
-fn std::logical::impl#1::widen	typed trees: a function whose body was not checked
-fn std::logical::impl#2::widen	typed trees: a function whose body was not checked
-fn std::logical::impl#3::sum	typed trees: a logic function
-fn std::logical::impl#4::difference	typed trees: a logic function
-fn std::logical::impl#5::product	typed trees: a logic function
-fn std::logical::impl#6::quotient	typed trees: a logic function
-fn std::logical::impl#7::remainder	typed trees: a logic function
-fn std::logical::impl#8::intersection	typed trees: a logic function
-fn std::logical::impl#9::unite	typed trees: a logic function
-fn std::logical::impl#10::symmetric_difference	typed trees: a logic function
-fn std::logical::impl#11::shift_left	typed trees: a logic function
-fn std::logical::impl#12::shift_right	typed trees: a logic function
-fn std::logical::impl#13::sum	typed trees: a logic function
-fn std::logical::impl#14::difference	typed trees: a logic function
-fn std::logical::impl#15::product	typed trees: a logic function
-fn std::logical::impl#16::quotient	typed trees: a logic function
-fn std::logical::impl#17::remainder	typed trees: a logic function
-fn std::logical::impl#18::negation	typed trees: a logic function
-fn std::logical::impl#19::intersection	typed trees: a logic function
-fn std::logical::impl#20::unite	typed trees: a logic function
-fn std::logical::impl#21::symmetric_difference	typed trees: a logic function
-fn std::logical::impl#22::shift_left	typed trees: a logic function
-fn std::logical::impl#23::shift_right	typed trees: a logic function
-fn std::logical::impl#24::complement	typed trees: a logic function
-fn std::ops::Assurance::weaken	typed trees: a logic function
+fn std::logical::Model::model	typed trees: a type this stage does not check yet
+fn std::logical::Sum::sum	elaboration: a generic logic fn is not supported yet
+fn std::logical::Difference::difference	elaboration: a generic logic fn is not supported yet
+fn std::logical::Product::product	elaboration: a generic logic fn is not supported yet
+fn std::logical::Quotient::quotient	elaboration: a generic logic fn is not supported yet
+fn std::logical::Remainder::remainder	elaboration: a generic logic fn is not supported yet
+fn std::logical::Negation::negation	elaboration: a generic logic fn is not supported yet
+fn std::logical::Intersection::intersection	elaboration: a generic logic fn is not supported yet
+fn std::logical::Union::unite	elaboration: a generic logic fn is not supported yet
+fn std::logical::SymmetricDifference::symmetric_difference	elaboration: a generic logic fn is not supported yet
+fn std::logical::ShiftLeft::shift_left	elaboration: a generic logic fn is not supported yet
+fn std::logical::ShiftRight::shift_right	elaboration: a generic logic fn is not supported yet
+fn std::logical::Complement::complement	elaboration: a generic logic fn is not supported yet
+fn std::logical::Widen::widen	elaboration: a generic logic fn is not supported yet
+fn std::logical::bit_and	elaboration: a logic fn without a body is not supported yet
+fn std::logical::bit_or	elaboration: a logic fn without a body is not supported yet
+fn std::logical::bit_xor	elaboration: a logic fn without a body is not supported yet
+fn std::logical::bit_not	elaboration: a logic fn without a body is not supported yet
+fn std::logical::bit	elaboration: a logic fn without a body is not supported yet
+fn std::logical::count_finite	elaboration: a recursive call that is not structural is not supported yet
+fn std::logical::widen	elaboration: a generic logic fn is not supported yet
+fn std::logical::impl#0::widen	elaboration: this logical form is not supported yet
+fn std::logical::impl#1::widen	elaboration: this logical form is not supported yet
+fn std::logical::impl#2::widen	elaboration: this logical form is not supported yet
+fn std::logical::impl#8::intersection	elaboration: a bit operation in logic is not supported yet
+fn std::logical::impl#9::unite	elaboration: a bit operation in logic is not supported yet
+fn std::logical::impl#10::symmetric_difference	elaboration: a bit operation in logic is not supported yet
+fn std::logical::impl#11::shift_left	elaboration: a bit operation in logic is not supported yet
+fn std::logical::impl#12::shift_right	elaboration: a bit operation in logic is not supported yet
+fn std::logical::impl#19::intersection	elaboration: a bit operation in logic is not supported yet
+fn std::logical::impl#20::unite	elaboration: a bit operation in logic is not supported yet
+fn std::logical::impl#21::symmetric_difference	elaboration: a bit operation in logic is not supported yet
+fn std::logical::impl#22::shift_left	elaboration: a bit operation in logic is not supported yet
+fn std::logical::impl#23::shift_right	elaboration: a bit operation in logic is not supported yet
+fn std::logical::impl#24::complement	elaboration: a bit operation in logic is not supported yet
+fn std::ops::Assurance::weaken	typed trees: a declaration with a logical or const parameter
 fn std::ops::Assurance::fail	typed trees: a declaration with a logical or const parameter
 fn std::ops::Add::add_ok	typed trees: a logic function
 fn std::ops::Add::add	typed trees: an associated type
