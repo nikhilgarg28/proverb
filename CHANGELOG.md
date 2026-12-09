@@ -3,6 +3,18 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-09
+
+### Consuming arms of a by-value `case` (RFC 0034)
+
+- A by-value Core `case` arm written with a binder list moves the
+  scrutinee, even an empty one (`V() =>`); `V =>` leaves it. A moving arm
+  takes the payload's permissions into `L`.
+- Elaboration drops a non-plain enum with a `case` whose every arm has a
+  binder list. A one-path move in a source `match` stays rejected
+  (`values.open.join`).
+- The owner accepted the RFC on PR #139 (2026-12-09).
+
 ## 2026-12-08
 
 ### Charter, asset, deed and stake; `perm` records (proposed RFC 0017)

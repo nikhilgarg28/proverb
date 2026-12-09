@@ -1,8 +1,8 @@
 # 35. Proposed: consuming arms of a by-value `case` (RFC 0034)
 
-**Everything in this chapter is proposed by
-[RFC 0034](../design/rfcs/0034-consuming-arms.md). None of it is accepted
-and none is implemented.** It revises two existing rules; the accepted
+**Everything in this chapter is from
+[RFC 0034](../design/rfcs/0034-consuming-arms.md), which the owner accepted
+on 2026-12-09. None is implemented yet.** It revises two existing rules; the accepted
 text stays in chapters 13 and 14 until the owner decides.
 
 ## The statement
