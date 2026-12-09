@@ -417,10 +417,17 @@ impl<'a> Emit<'a> {
             return unsupported(n, "a call with a different number of arguments");
         }
         let mut args = Vec::new();
+        let instance = self.body.calls.get(&n.index()).map(|c| &c.arguments);
         for (a, p) in written.into_iter().zip(params) {
             // a parameter's type in the callee's own terms: logical or not
-            // is all that is asked of it here
-            let logical = self.view.kind(p).logical();
+            // is all that is asked of it here; a type parameter is what
+            // the call instantiates it with
+            let logical = match self.view.kind(p) {
+                Kind::Param(i) => instance
+                    .and_then(|ts| ts.get(i as usize))
+                    .is_some_and(|t| self.view.kind(*t).logical()),
+                k => k.logical(),
+            };
             args.push(if logical {
                 self.term(a)?
             } else {
