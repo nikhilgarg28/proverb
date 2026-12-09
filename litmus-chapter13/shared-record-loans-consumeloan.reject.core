@@ -23,7 +23,7 @@ fn main() -> (result: val u32) {
     hold loan = &fields.permission;
     output := inspect<PUnit.{1}; asset, PUnit.unit.{1}>(&input; &loan);
     var unit: ();
-    unit := Deed::cast<; PUnit.{1}, Charter.unit, asset, PUnit.unit.{1}, asset, PUnit.unit.{1}>(; loan, Eq.refl.{1} (Asset PUnit.{1}) asset, Eq.refl.{1} PUnit.{1} PUnit.unit.{1}) -> (stolen);
+    unit := Deed::cast<; PUnit.{1}, Charter.unit, asset, PUnit.unit.{1}, asset, PUnit.unit.{1}>(; perm loan, Eq.refl.{1} (Asset PUnit.{1}) asset, Eq.refl.{1} PUnit.{1} PUnit.unit.{1}) -> (stolen);
     end unit;
     release loan;
     destruct input;
