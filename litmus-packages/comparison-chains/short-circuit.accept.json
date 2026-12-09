@@ -1,0 +1,12 @@
+{
+  "question": "Is a later link evaluated only after the earlier ones held, knowing them?",
+  "spec": [
+    "ops.compare.chain.eval"
+  ],
+  "rfc": "0035",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(v: &[usize], i: usize) -> bool {\n    i < v.len() <= v[i]\n}\n"
+  }
+}

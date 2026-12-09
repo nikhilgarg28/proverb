@@ -1,0 +1,12 @@
+{
+  "question": "Are bases, `_` between digits, fractions, exponents and type suffixes read?",
+  "spec": [
+    "syntax.lex.numbers"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f() -> u32 { 1_000u32 + 0b1010u32 + 0o17u32 + 0xFFu32 }\nfn g() -> f64 { 2.5e3f64 + 0.5f64 }\n"
+  }
+}

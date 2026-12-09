@@ -3074,3 +3074,356 @@ fn a_logical_field_is_its_recursors_projection() {
     );
     assert_eq!(sig.needs[0].ty, c::LogicalTy::Ty { r#type: want });
 }
+
+/// `logic fn get(o: Opt<Nat>) -> Nat { match o { Opt::Some(x) => x,
+/// other => 0 } }`: a `match` in logic is the recursor, one minor premise
+/// per constructor in declaration order, each from the first arm that
+/// covers it; a binding of the whole value is the constructor at the
+/// fields.
+#[test]
+fn a_logic_match_is_the_recursor() {
+    use c::kernel as k;
+    let mut b = B::default();
+    let nat = b.nat();
+    let opt_path = b.path("app::Opt");
+    let opt = b.ty(t::Ty::Adt {
+        path: opt_path,
+        args: vec![nat],
+        indices: vec![],
+    });
+    let o = b.local("o", opt);
+    let x = b.local("x", nat);
+    let other = b.local("other", opt);
+    let xp = b.bind(x);
+    let some = b.pat(
+        opt,
+        t::PatKind::Variant {
+            variant: "Some".into(),
+            fields: vec![xp],
+        },
+    );
+    let xv = b.lvar(x);
+    let arm1 = b.arm(some, None, xv);
+    let op = b.bind(other);
+    let zero = b.nat_lit(0);
+    let arm2 = b.arm(op, None, zero);
+    let scrutinee = b.lvar(o);
+    let m = b.match_(nat, scrutinee, vec![arm1, arm2]);
+    let body = b.block(nat, vec![], Some(m));
+    let mut get = b.func("app::get", vec![(o, t::Mode::Val)], nat, body);
+    let t::DeclKind::Fn(f) = get.kind else {
+        unreachable!()
+    };
+    get.kind = t::DeclKind::LogicFn(f);
+    let p = checks(&[logical_adt(true), get]);
+    let d = &p
+        .definitions
+        .iter()
+        .find(|d| d.name == "app::get")
+        .expect("defined");
+    let nat = || k::c("Nat", &[]);
+    let opt = || k::app(k::c("app::Opt", &[]), nat());
+    // None: `other` is `Opt.None Nat`, and the body is 0.
+    let none = c::Tm::LetE {
+        ty: Box::new(opt()),
+        value: Box::new(k::app(k::c("app::Opt.None", &[]), nat())),
+        body: Box::new(k::nat(0)),
+    };
+    let some = c::Tm::Lam {
+        domain: Box::new(nat()),
+        body: Box::new(c::Tm::Bound { i: 0 }),
+    };
+    let value = c::Tm::Lam {
+        domain: Box::new(opt()),
+        body: Box::new(k::apps(
+            k::c("app::Opt.rec", &[1]),
+            [
+                nat(),
+                c::Tm::Lam {
+                    domain: Box::new(opt()),
+                    body: Box::new(nat()),
+                },
+                none,
+                some,
+                c::Tm::Bound { i: 0 },
+            ],
+        )),
+    };
+    assert_eq!(d.value, k::lower_closed(&value).unwrap());
+}
+
+/// `#[derive(Logical)] enum Nats { Nil, Cons(Nat, Nats) }` and
+/// `logic fn head(l: Nats) -> Nat { match l { Nats::Cons(h, _) => h,
+/// _ => 0 } }`: the minor premise of a recursive constructor takes an
+/// induction hypothesis after its fields.
+#[test]
+fn a_logic_match_on_a_recursive_type_skips_the_hypothesis() {
+    use c::kernel as k;
+    let mut b = B::default();
+    let nat = b.nat();
+    let nats = b.adt("app::Nats");
+    let path = b.path("app::Nats");
+    let field = |name: &str, ty| t::FieldDecl {
+        name: name.into(),
+        ty,
+        public: true,
+    };
+    let decl = t::TypedDecl {
+        path,
+        paths: b.paths.clone(),
+        file: 0,
+        node: NodeId(0),
+        tys: b.tys.clone(),
+        terms: vec![],
+        kind: t::DeclKind::Enum(t::EnumDecl {
+            type_params: vec![],
+            variants: vec![
+                ("Nil".into(), vec![]),
+                ("Cons".into(), vec![field("0", nat), field("1", nats)]),
+            ],
+            logical: true,
+            copy: true,
+            linear: false,
+            drops: false,
+            drop: None,
+        }),
+    };
+    let l = b.local("l", nats);
+    let h = b.local("h", nat);
+    let hp = b.bind(h);
+    let wild = b.pat(nats, t::PatKind::Wild);
+    let cons = b.pat(
+        nats,
+        t::PatKind::Variant {
+            variant: "Cons".into(),
+            fields: vec![hp, wild],
+        },
+    );
+    let hv = b.lvar(h);
+    let arm1 = b.arm(cons, None, hv);
+    let rest = b.pat(nats, t::PatKind::Wild);
+    let zero = b.nat_lit(0);
+    let arm2 = b.arm(rest, None, zero);
+    let scrutinee = b.lvar(l);
+    let m = b.match_(nat, scrutinee, vec![arm1, arm2]);
+    let body = b.block(nat, vec![], Some(m));
+    let mut head = b.func("app::head", vec![(l, t::Mode::Val)], nat, body);
+    let t::DeclKind::Fn(f) = head.kind else {
+        unreachable!()
+    };
+    head.kind = t::DeclKind::LogicFn(f);
+    let p = checks(&[decl, head]);
+    let d = &p
+        .definitions
+        .iter()
+        .find(|d| d.name == "app::head")
+        .expect("defined");
+    let (nat, nats) = (|| k::c("Nat", &[]), || k::c("app::Nats", &[]));
+    let lam = |d: c::Tm, b: c::Tm| c::Tm::Lam {
+        domain: Box::new(d),
+        body: Box::new(b),
+    };
+    // Cons: fun (h: Nat) (t: Nats) (ih: Nat) => h
+    let cons = lam(nat(), lam(nats(), lam(nat(), c::Tm::Bound { i: 2 })));
+    let value = lam(
+        nats(),
+        k::apps(
+            k::c("app::Nats.rec", &[1]),
+            [lam(nats(), nat()), k::nat(0), cons, c::Tm::Bound { i: 0 }],
+        ),
+    );
+    assert_eq!(d.value, k::lower_closed(&value).unwrap());
+}
+
+/// `struct Account { bal: u32, credits: Credits }` with `Credits` logical,
+/// and `fn open(a: u32) -> Account { Account { bal: a, credits: Credits {
+/// n: 3 } } }`: the logical field is a term of the struct value.
+#[test]
+fn a_logical_field_of_a_runtime_struct_is_a_term() {
+    use c::kernel as k;
+    let mut b = B::default();
+    let u32 = b.u32();
+    let credits = b.adt("app::Credits");
+    let path = b.path("app::Account");
+    let account_decl = t::TypedDecl {
+        path,
+        paths: b.paths.clone(),
+        file: 0,
+        node: NodeId(0),
+        tys: b.tys.clone(),
+        terms: vec![],
+        kind: t::DeclKind::Struct(t::StructDecl {
+            type_params: vec![],
+            indices: vec![],
+            fields: vec![
+                t::FieldDecl {
+                    name: "bal".into(),
+                    ty: u32,
+                    public: true,
+                },
+                t::FieldDecl {
+                    name: "credits".into(),
+                    ty: credits,
+                    public: true,
+                },
+            ],
+            tuple: false,
+            logical: false,
+            copy: false,
+            linear: false,
+            drops: false,
+            drop: None,
+        }),
+    };
+    let mut b = B::default();
+    let u32 = b.u32();
+    let credits = b.adt("app::Credits");
+    let account = b.adt("app::Account");
+    let a = b.local("a", u32);
+    let three = b.nat_lit(3);
+    let made = b.logic(
+        credits,
+        Role::Term,
+        K::Struct {
+            fields: vec![("n".into(), three)],
+            base: None,
+        },
+    );
+    let bal = b.copy(a);
+    let value = b.e(
+        account,
+        K::Struct {
+            fields: vec![("bal".into(), bal), ("credits".into(), made)],
+            base: None,
+        },
+    );
+    let body = b.block(account, vec![], Some(value));
+    let open = b.func("app::open", vec![(a, t::Mode::Val)], account, body);
+    let p = checks(&[logical_adt(false), account_decl, open]);
+    let s = p.structs.iter().find(|s| s.name == "app::Account").unwrap();
+    assert_eq!(
+        s.fields[1].1,
+        c::Ty::Logical {
+            ty: c::LogicalTy::Ty {
+                r#type: k::c("app::Credits", &[])
+            }
+        }
+    );
+    let text = format!("{:?}", body_of(&p, "app::open"));
+    assert!(text.contains("app::Credits.mk"), "{text}");
+}
+
+/// `#[derive(Logical)] enum Nats { Nil, Cons(Nat, Nats) }`.
+fn nats_decl() -> t::TypedDecl {
+    let mut b = B::default();
+    let nat = b.nat();
+    let nats = b.adt("app::Nats");
+    let path = b.path("app::Nats");
+    let field = |name: &str, ty| t::FieldDecl {
+        name: name.into(),
+        ty,
+        public: true,
+    };
+    t::TypedDecl {
+        path,
+        paths: b.paths,
+        file: 0,
+        node: NodeId(0),
+        tys: b.tys,
+        terms: vec![],
+        kind: t::DeclKind::Enum(t::EnumDecl {
+            type_params: vec![],
+            variants: vec![
+                ("Nil".into(), vec![]),
+                ("Cons".into(), vec![field("0", nat), field("1", nats)]),
+            ],
+            logical: true,
+            copy: true,
+            linear: false,
+            drops: false,
+            drop: None,
+        }),
+    }
+}
+
+/// `logic fn len(l: Nats) -> Nat { match l { Nats::Cons(_, t) => len(t) + 1,
+/// _ => 0 } }`: a structural recursive call is the recursor's induction
+/// hypothesis for the field (`logic.fn.total.nested`).
+#[test]
+fn a_structural_recursive_call_is_the_induction_hypothesis() {
+    use c::kernel as k;
+    let mut b = B::default();
+    let nat = b.nat();
+    let nats = b.adt("app::Nats");
+    let l = b.local("l", nats);
+    let tl = b.local("t", nats);
+    let wild = b.pat(nat, t::PatKind::Wild);
+    let tp = b.bind(tl);
+    let cons = b.pat(
+        nats,
+        t::PatKind::Variant {
+            variant: "Cons".into(),
+            fields: vec![wild, tp],
+        },
+    );
+    let item = b.path("app::len");
+    let arg = b.lvar(tl);
+    let call = b.logic(
+        nat,
+        Role::Term,
+        K::Call {
+            callee: t::Callee {
+                item,
+                types: vec![],
+                logical: vec![],
+                impls: vec![],
+            },
+            args: vec![arg],
+            needs: vec![],
+        },
+    );
+    let one = b.nat_lit(1);
+    let plus = b.op(nat, t::LogicOp::Add, vec![call, one]);
+    let arm1 = b.arm(cons, None, plus);
+    let rest = b.pat(nats, t::PatKind::Wild);
+    let zero = b.nat_lit(0);
+    let arm2 = b.arm(rest, None, zero);
+    let scrutinee = b.lvar(l);
+    let m = b.match_(nat, scrutinee, vec![arm1, arm2]);
+    let body = b.block(nat, vec![], Some(m));
+    let mut len = b.func("app::len", vec![(l, t::Mode::Val)], nat, body);
+    let t::DeclKind::Fn(f) = len.kind else {
+        unreachable!()
+    };
+    len.kind = t::DeclKind::LogicFn(f);
+    let p = checks(&[nats_decl(), len]);
+    let d = &p
+        .definitions
+        .iter()
+        .find(|d| d.name == "app::len")
+        .expect("defined");
+    let (nat, nats) = (|| k::c("Nat", &[]), || k::c("app::Nats", &[]));
+    let lam = |d: c::Tm, b: c::Tm| c::Tm::Lam {
+        domain: Box::new(d),
+        body: Box::new(b),
+    };
+    // Cons: fun (h: Nat) (t: Nats) (ih: Nat) => ih + 1
+    let cons = lam(
+        nat(),
+        lam(
+            nats(),
+            lam(
+                nat(),
+                k::nat_op("Nat.add", c::Tm::Bound { i: 0 }, k::nat(1)),
+            ),
+        ),
+    );
+    let value = lam(
+        nats(),
+        k::apps(
+            k::c("app::Nats.rec", &[1]),
+            [lam(nats(), nat()), k::nat(0), cons, c::Tm::Bound { i: 0 }],
+        ),
+    );
+    assert_eq!(d.value, k::lower_closed(&value).unwrap());
+}
