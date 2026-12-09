@@ -34,6 +34,7 @@ pub const IMPL_OVERLAP: Code = Code(235);
 pub const UNFOUNDED_QUERY: Code = Code(236);
 pub const BLANKET_IMPL: Code = Code(238);
 pub const GENERIC_REQUIREMENT: Code = Code(225);
+pub const DERIVE_ARGUMENT: Code = Code(240);
 
 /// Every code this crate reports.
 pub const ALL: &[Code] = &[
@@ -65,4 +66,5 @@ pub const ALL: &[Code] = &[
     UNFOUNDED_QUERY,
     BLANKET_IMPL,
     GENERIC_REQUIREMENT,
+    DERIVE_ARGUMENT,
 ];

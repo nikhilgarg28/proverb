@@ -7,6 +7,8 @@
 //! says (`mod.declaration.complete`).
 
 use crate::codes;
+
+pub(crate) mod chain;
 use crate::items::{
     AdtKind, AdtSig, Filled, FnId, FnSig, Generic, GenericKind, ImplId, Lower, Mode, Reader, Sigs,
     TraitApplication, index_binding, is_type_node, last_args, last_segment, segments, std_name,
@@ -327,7 +329,9 @@ struct Fcx<'c, 'r> {
     /// the value with its sign
     literals: Vec<(Span, Ty, Option<u128>, bool)>,
     /// Compare the inferred receiver once all numeric defaults and later uses are known.
-    comparisons: Vec<(u32, Span, Ty)>,
+    /// Each runtime comparison: its key, the comparison or chain it is a
+    /// link of, the operator and the operands' type.
+    comparisons: Vec<(u32, u32, Span, Ty)>,
     /// negations to hold to signed types
     negations: Vec<(Span, Ty)>,
     /// the expression about to be checked is the function's result: the
@@ -1237,7 +1241,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// `@( P )`: `P` is a proposition (`logic.prop`). A proposition named
     /// by a path, `@Name(..)`, is a declared `prop`, checked with proofs.
     fn proposition(&mut self, n: Node<'r>) {
-        let Some(p) = n.child(K::ParenExpr) else {
+        // `@true` and `@false` are `@(true)` and `@(false)`
+        // (`syntax.type.proof`)
+        let Some(p) = n.child(K::ParenExpr).or_else(|| n.child(K::Lit)) else {
             return;
         };
         let prop = self.mk(Kind::Prop);
@@ -1394,25 +1400,33 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             "==" | "!=" | "<" | "<=" | ">" | ">=" | "===" | "!==" => {
                 let lt = self.check(l, None);
-                if self.number(lt).is_some() {
-                    let rt = self.check(r, None);
-                    if self.numbers(lt, rt).is_none() {
-                        let exp = Exp {
-                            ty: lt,
-                            why: self.why(l.span(), Reason::Said("the other operand")),
-                        };
-                        self.expect(r, rt, Some(&exp));
-                    }
-                } else {
-                    let exp = Exp {
-                        ty: lt,
-                        why: self.why(l.span(), Reason::Said("the other operand")),
-                    };
-                    self.check(r, Some(&exp));
-                }
+                self.logic_compare(l.span(), lt, r);
                 prop
             }
             _ => self.runtime_binary(n, l, r, op, span),
+        }
+    }
+
+    /// The right operand of a comparison in logical code, against the left
+    /// one's type: numbers meet at `Nat` or `Int`, anything else compares
+    /// with its own type. The right operand's type.
+    fn logic_compare(&mut self, left: Span, lt: Ty, r: Node<'r>) -> Ty {
+        if self.number(lt).is_some() {
+            let rt = self.check(r, None);
+            if self.numbers(lt, rt).is_none() {
+                let exp = Exp {
+                    ty: lt,
+                    why: self.why(left, Reason::Said("the other operand")),
+                };
+                self.expect(r, rt, Some(&exp));
+            }
+            rt
+        } else {
+            let exp = Exp {
+                ty: lt,
+                why: self.why(left, Reason::Said("the other operand")),
+            };
+            self.check(r, Some(&exp))
         }
     }
 
@@ -1573,7 +1587,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let mut implementations = Vec::new();
         let mut comparison_calls = Vec::new();
         let mut comparison_receivers = std::collections::HashSet::new();
-        for (node, span, ty) in std::mem::take(&mut self.comparisons) {
+        let mut failed_chains = std::collections::HashSet::new();
+        for (node, group, span, ty) in std::mem::take(&mut self.comparisons) {
             let op = &self.text[span.start as usize..span.end as usize];
             let ordered = !matches!(op, "==" | "!=");
             if self.cx.locals
@@ -1603,7 +1618,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 } else {
                     "equality is defined on primitive types, and on types that implement `PartialEq`"
                 };
-                self.no_operator(op, span, ty, what);
+                // a chain whose operands do not compare is one error
+                if failed_chains.insert(group) {
+                    self.no_operator(op, span, ty, what);
+                }
             }
         }
         for (span, ty) in std::mem::take(&mut self.negations) {
@@ -2545,6 +2563,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     | K::ArrayExpr
                     | K::RepeatExpr
                     | K::BinExpr
+                    | K::ChainExpr
                     | K::PrefixExpr
                     | K::CastExpr
             )
@@ -2819,6 +2838,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::FieldExpr => self.field(n),
             K::IndexExpr => self.index(n),
             K::BinExpr => self.binary(n),
+            K::ChainExpr => self.chain(n),
             K::PrefixExpr => self.prefix(n),
             K::CastExpr => self.cast(n),
             K::AssignExpr => self.assign(n),
@@ -5518,7 +5538,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     why: self.why(l.span(), Reason::Said("the other operand")),
                 };
                 self.check(r, Some(&exp));
-                self.comparisons.push((n.index(), span, lt));
+                self.comparisons.push((n.index(), n.index(), span, lt));
                 self.bool()
             }
             "===" | "!==" | "==>" | "<==>" => {

@@ -16,3 +16,6 @@ fn not_a_proposition(x: u32) needs(@(x + 1)) {}
 fn not_a_proof(x: u32) {
     let k = prove!(x > 0) by 3;
 }
+
+// `@true` and `@false` are `@(true)` and `@(false)` (`syntax.type.proof`)
+fn trivially(x: u32, t: @true) needs(f: @false) {}

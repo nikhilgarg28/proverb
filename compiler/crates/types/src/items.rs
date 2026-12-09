@@ -1680,6 +1680,79 @@ pub(crate) fn declared_class(reader: &Reader<'_>, id: ItemId) -> (bool, bool, bo
     (copy, not_discard, logical, Some(bounds.span()))
 }
 
+/// The arguments of the derives of a declaration (`gen.derive.args`): a
+/// derive that generates a type, `Model`, takes `derive(..)`, the derives
+/// of the generated type; any other derive takes none.
+fn derive_arguments(
+    reader: &Reader<'_>,
+    file: FileId,
+    decl: Node<'_>,
+    diags: &mut Vec<(FileId, Diagnostic)>,
+) {
+    if let Some(bounds) = decl.child(K::Bounds) {
+        derive_list_arguments(reader, file, bounds, diags);
+    }
+}
+
+/// The arguments of the derives of one list, and of the lists in them.
+fn derive_list_arguments(
+    reader: &Reader<'_>,
+    file: FileId,
+    list: Node<'_>,
+    diags: &mut Vec<(FileId, Diagnostic)>,
+) {
+    let text = reader.text(file);
+    for bound in list.children().filter(|b| b.kind() == K::Bound) {
+        let (Some(path), Some(args)) = (bound.child(K::PathType), bound.child(K::DeriveArgs))
+        else {
+            continue;
+        };
+        for arg in args.children().filter(|a| a.kind() == K::DeriveArg) {
+            derive_list_arguments(reader, file, arg, diags);
+        }
+        let Some(last) = last_segment(path) else {
+            continue;
+        };
+        let name = last.text(text);
+        let generates = matches!(
+            reader.def(file, last.index()),
+            Some(Def::Item(id)) if reader.resolved.world.is_std_item(id, "logical", "Model")
+        );
+        if !generates {
+            diags.push((
+                file,
+                Diagnostic::new(
+                    codes::DERIVE_ARGUMENT,
+                    format!("`{name}` takes no arguments"),
+                    args.span(),
+                    "arguments of a derive that takes none",
+                )
+                .note("only a derive that generates a type, such as `Model`, takes arguments: `derive(..)`, the derives of the type it generates")
+                .help(format!("write `{name}` alone")),
+            ));
+            continue;
+        }
+        for arg in args.children().filter(|a| a.kind() == K::DeriveArg) {
+            let Some(word) = arg.child(K::Ident) else {
+                continue;
+            };
+            if word.text(text) != "derive" {
+                diags.push((
+                    file,
+                    Diagnostic::new(
+                        codes::DERIVE_ARGUMENT,
+                        format!("`{name}` takes `derive(..)`, not `{}`", word.text(text)),
+                        word.span(),
+                        "not an argument of this derive",
+                    )
+                    .note(format!("`{name}(derive(..))` names the derives of the type `{name}` generates"))
+                    .help(format!("write `{name}(derive(..))`")),
+                ));
+            }
+        }
+    }
+}
+
 /// The mode a parameter's or a result's type node is written with, and the
 /// node of the type itself.
 pub(crate) fn mode_of(n: Node<'_>) -> (Mode, Option<Node<'_>>) {
@@ -1951,6 +2024,7 @@ fn collect_file(
         let decl = tree.node(item.node);
         let generics = read_generics(&reader, file, decl, &[]);
         let (copy, not_discard, logical, class_span) = declared_class(&reader, id);
+        derive_arguments(&reader, file, decl, &mut sigs.diags);
         let args: Vec<Ty> = (0..generics.len() as u32)
             .map(|i| sigs.interner.mk(Kind::Param(i)))
             .collect();
