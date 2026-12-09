@@ -82,18 +82,77 @@ pub struct Program {
     pub enums: Vec<Enum>,
     pub functions: Vec<Function>,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub enum Place {
-    Static(usize),
-    StaticElement(usize, Index),
-    Local(LocalId),
-    Field(LocalId, usize),
-    Deref(LocalId),
-    DerefField(LocalId, usize),
-    Element(LocalId, Index),
-    DerefElement(LocalId, Index),
+/// A place is a root followed by projections, applied left to right:
+/// `x.f[i]` is `Local(x)` then `Field(f)`, then `Element(i)`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+pub struct Place {
+    pub root: Root,
+    pub path: Vec<Proj>,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+pub enum Root {
+    Local(LocalId),
+    Static(usize),
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+pub enum Proj {
+    /// The pointee of a pointer.
+    Deref,
+    Field(usize),
+    /// An element of an array or slice.
+    Element(Index),
+    /// A field of one variant's payload. Core proved the enum holds that variant.
+    Payload {
+        variant: usize,
+        field: usize,
+    },
+}
+impl Place {
+    pub fn local(l: LocalId) -> Self {
+        Place {
+            root: Root::Local(l),
+            path: Vec::new(),
+        }
+    }
+    pub fn static_(s: usize) -> Self {
+        Place {
+            root: Root::Static(s),
+            path: Vec::new(),
+        }
+    }
+    pub fn then(mut self, p: Proj) -> Self {
+        self.path.push(p);
+        self
+    }
+    pub fn deref(self) -> Self {
+        self.then(Proj::Deref)
+    }
+    pub fn field(self, f: usize) -> Self {
+        self.then(Proj::Field(f))
+    }
+    pub fn element(self, i: Index) -> Self {
+        self.then(Proj::Element(i))
+    }
+    /// The local this place is a bare name for, if it has no projections.
+    pub fn as_local(&self) -> Option<LocalId> {
+        match (self.root, self.path.is_empty()) {
+            (Root::Local(l), true) => Some(l),
+            _ => None,
+        }
+    }
+    /// The place one projection shorter, and that projection.
+    pub fn split_last(&self) -> Option<(Place, Proj)> {
+        let (last, rest) = self.path.split_last()?;
+        Some((
+            Place {
+                root: self.root,
+                path: rest.to_vec(),
+            },
+            *last,
+        ))
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum Operand {
     Function(usize),
     Read(Place),
@@ -107,7 +166,7 @@ pub enum Operand {
     Char(u32),
     Unit,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum Arg {
     Value(Operand),
     Shared(Place),
@@ -181,6 +240,35 @@ pub enum Stmt {
 }
 
 impl Program {
+    /// The type of a root in function `f`.
+    pub fn root_ty(&self, f: &Function, r: Root) -> TypeId {
+        match r {
+            Root::Local(l) => f.locals[l.0].ty,
+            Root::Static(s) => self.statics[s].ty,
+        }
+    }
+    /// The type reached by one projection from a value of type `ty`, or `None`
+    /// when the projection does not apply to that type.
+    pub fn project(&self, ty: TypeId, p: Proj) -> Option<TypeId> {
+        match (&self.types[ty.0], p) {
+            (Type::Pointer(t), Proj::Deref) => Some(*t),
+            (Type::Struct(s), Proj::Field(i)) => self.structs[*s].fields.get(i).map(|f| f.ty),
+            (Type::Array(t, _) | Type::Slice(t), Proj::Element(_)) => Some(*t),
+            (Type::Enum(e), Proj::Payload { variant, field }) => self.enums[*e]
+                .variants
+                .get(variant)?
+                .fields
+                .get(field)
+                .copied(),
+            _ => None,
+        }
+    }
+    /// The type of a well-formed place; the verifier checks well-formedness.
+    pub fn place_ty(&self, f: &Function, p: &Place) -> TypeId {
+        p.path.iter().fold(self.root_ty(f, p.root), |t, &proj| {
+            self.project(t, proj).expect("verified place")
+        })
+    }
     /// Payload size is zero recursively; ownership and effects remain in core.
     pub fn zero_sized(&self, ty: TypeId) -> bool {
         fn visit(p: &Program, t: TypeId, path: &mut Vec<TypeId>) -> bool {
@@ -203,11 +291,31 @@ impl Program {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub enum Index {
     Local(LocalId),
     Deref(LocalId),
     Literal(u64),
+}
+
+impl Operand {
+    pub fn as_place(&self) -> Option<&Place> {
+        match self {
+            Operand::Read(p) => Some(p),
+            _ => None,
+        }
+    }
+}
+
+impl Index {
+    /// The index read from place `p`, where the index forms can name it.
+    pub fn of_place(p: &Place) -> Option<Index> {
+        match (p.root, p.path.as_slice()) {
+            (Root::Local(l), []) => Some(Index::Local(l)),
+            (Root::Local(l), [Proj::Deref]) => Some(Index::Deref(l)),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

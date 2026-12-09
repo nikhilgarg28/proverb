@@ -9,7 +9,7 @@
 //! agree.
 
 use proverb_erase::{
-    Arg, Index, Operand, Place, Program, Stmt, StmtId, Type, TypeId, Value,
+    Arg, Index, Operand, Place, Program, Proj, Root, Stmt, StmtId, Type, TypeId, Value,
 };
 use serde_json::{Value as J, json};
 use std::collections::BTreeMap;
@@ -59,26 +59,26 @@ impl Canon<'_> {
         }
     }
 
-    fn place(p: Place) -> Result<J, String> {
-        let (root, path) = match p {
-            Place::Local(l) => (l.0, vec![]),
-            Place::Deref(l) => (l.0, vec![json!("deref")]),
-            Place::Field(l, f) => (l.0, vec![tagged("field", json!(f))]),
-            Place::DerefField(l, f) => (l.0, vec![json!("deref"), tagged("field", json!(f))]),
-            Place::Element(l, i) => (l.0, vec![tagged("element", Self::index(i))]),
-            Place::DerefElement(l, i) => {
-                (l.0, vec![json!("deref"), tagged("element", Self::index(i))])
-            }
-            Place::Static(_) | Place::StaticElement(..) => {
-                return Err("a static place has no canonical form yet".into());
-            }
+    fn place(p: &Place) -> Result<J, String> {
+        let Root::Local(root) = p.root else {
+            return Err("a static place has no canonical form yet".into());
         };
-        Ok(json!({ "root": root, "path": path }))
+        let path = p
+            .path
+            .iter()
+            .map(|proj| match *proj {
+                Proj::Deref => json!("deref"),
+                Proj::Field(f) => tagged("field", json!(f)),
+                Proj::Element(i) => tagged("element", Self::index(i)),
+                Proj::Payload { variant, field } => tagged("payload", json!([variant, field])),
+            })
+            .collect::<Vec<_>>();
+        Ok(json!({ "root": root.0, "path": path }))
     }
 
-    fn operand(&self, o: Operand) -> Result<J, String> {
-        Ok(match o {
-            Operand::Read(p) => tagged("read", Self::place(p)?),
+    fn operand(&self, o: &Operand) -> Result<J, String> {
+        Ok(match *o {
+            Operand::Read(ref p) => tagged("read", Self::place(p)?),
             Operand::Function(f) => tagged("function", json!(self.p.functions[f].name)),
             Operand::U32(n) => tagged("u32", json!(n)),
             Operand::Integer {
@@ -96,9 +96,9 @@ impl Canon<'_> {
         args.iter()
             .map(|a| {
                 Ok(match a {
-                    Arg::Value(o) => tagged("value", self.operand(*o)?),
-                    Arg::Shared(p) => tagged("shared", Self::place(*p)?),
-                    Arg::Mutable(p) => tagged("mutable", Self::place(*p)?),
+                    Arg::Value(o) => tagged("value", self.operand(o)?),
+                    Arg::Shared(p) => tagged("shared", Self::place(p)?),
+                    Arg::Mutable(p) => tagged("mutable", Self::place(p)?),
                 })
             })
             .collect::<Result<Vec<_>, String>>()
@@ -107,20 +107,19 @@ impl Canon<'_> {
 
     fn operands(&self, os: &[Operand]) -> Result<J, String> {
         os.iter()
-            .map(|o| self.operand(*o))
+            .map(|o| self.operand(o))
             .collect::<Result<Vec<_>, String>>()
             .map(J::from)
     }
 
     fn value(&self, v: &Value) -> Result<J, String> {
         Ok(match v {
-            Value::Use(o) => tagged("use", self.operand(*o)?),
-            Value::Call(f, args) => tagged(
-                "call",
-                json!([self.p.functions[*f].name, self.args(args)?]),
-            ),
+            Value::Use(o) => tagged("use", self.operand(o)?),
+            Value::Call(f, args) => {
+                tagged("call", json!([self.p.functions[*f].name, self.args(args)?]))
+            }
             Value::CallPtr(o, args) => {
-                tagged("callPtr", json!([self.operand(*o)?, self.args(args)?]))
+                tagged("callPtr", json!([self.operand(o)?, self.args(args)?]))
             }
             Value::Struct(s, os) => tagged(
                 "struct",
@@ -130,14 +129,14 @@ impl Canon<'_> {
                 "enum",
                 json!([self.p.enums[*e].name, v, self.operands(os)?]),
             ),
-            Value::Address(p) => tagged("address", Self::place(*p)?),
+            Value::Address(p) => tagged("address", Self::place(p)?),
             Value::Array(os) => tagged("array", self.operands(os)?),
-            Value::ArrayRepeat(o) => tagged("arrayRepeat", self.operand(*o)?),
+            Value::ArrayRepeat(o) => tagged("arrayRepeat", self.operand(o)?),
             Value::Range(p, lo, hi) => tagged(
                 "range",
-                json!([Self::place(*p)?, Self::index(*lo), Self::index(*hi)]),
+                json!([Self::place(p)?, Self::index(*lo), Self::index(*hi)]),
             ),
-            Value::Len(p, bits) => tagged("len", json!([Self::place(*p)?, bits])),
+            Value::Len(p, bits) => tagged("len", json!([Self::place(p)?, bits])),
             other => return Err(format!("{other:?} has no canonical form")),
         })
     }
@@ -151,10 +150,10 @@ impl Canon<'_> {
                     .collect::<Result<Vec<_>, _>>()?
                     .into(),
             ),
-            Stmt::Assign(p, v) => tagged("assign", json!([Self::place(*p)?, self.value(v)?])),
+            Stmt::Assign(p, v) => tagged("assign", json!([Self::place(p)?, self.value(v)?])),
             Stmt::If(o, a, b) => tagged(
                 "if",
-                json!([self.operand(*o)?, self.stmt(f, *a)?, self.stmt(f, *b)?]),
+                json!([self.operand(o)?, self.stmt(f, *a)?, self.stmt(f, *b)?]),
             ),
             Stmt::Case(o, arms) => {
                 let arms = arms
@@ -167,19 +166,19 @@ impl Canon<'_> {
                         ]))
                     })
                     .collect::<Result<Vec<_>, String>>()?;
-                tagged("case", json!([self.operand(*o)?, arms]))
+                tagged("case", json!([self.operand(o)?, arms]))
             }
             Stmt::CasePlace(p, arms) => {
                 let arms = arms
                     .iter()
                     .map(|a| Ok(json!([a.variant, self.stmt(f, a.body)?])))
                     .collect::<Result<Vec<_>, String>>()?;
-                tagged("casePlace", json!([Self::place(*p)?, arms]))
+                tagged("casePlace", json!([Self::place(p)?, arms]))
             }
             Stmt::Loop(l, b) => tagged("loop", json!([l, self.stmt(f, *b)?])),
             Stmt::Break(l) => tagged("break", json!(l)),
             Stmt::Continue(l) => tagged("continue", json!(l)),
-            Stmt::Return(o) => tagged("return", self.operand(*o)?),
+            Stmt::Return(o) => tagged("return", self.operand(o)?),
             Stmt::Abort => json!("abort"),
             Stmt::End(l) => tagged("end", json!(l.0)),
             other => return Err(format!("{other:?} has no canonical form")),
@@ -209,7 +208,10 @@ impl Canon<'_> {
                     .variants
                     .iter()
                     .map(|v| {
-                        json!([v.name, v.fields.iter().map(|t| self.ty(*t)).collect::<Vec<_>>()])
+                        json!([
+                            v.name,
+                            v.fields.iter().map(|t| self.ty(*t)).collect::<Vec<_>>()
+                        ])
                     })
                     .collect();
                 (e.name.as_str(), json!([e.name, vs]))
@@ -269,7 +271,10 @@ pub fn compare(root: &Path, only: Option<&str>, verbose: bool) -> bool {
     let output = match Command::new(&model).arg(&corpus).output() {
         Ok(o) if o.status.success() => o,
         Ok(o) => {
-            eprintln!("error: core-erase failed: {}", String::from_utf8_lossy(&o.stderr));
+            eprintln!(
+                "error: core-erase failed: {}",
+                String::from_utf8_lossy(&o.stderr)
+            );
             return false;
         }
         Err(e) => {
