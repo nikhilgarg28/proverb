@@ -642,31 +642,39 @@ fn a_move_passes_a_value_on() {
     checks(&decls);
 }
 
-/// `let x = 1; x = 2;`: today's `core.check.assign` writes only a
-/// moved-out place, so overwriting a plain local is rejected until the
-/// rule says otherwise.
-#[test]
-fn overwriting_a_plain_local_is_rejected_by_todays_assign_rule() {
+fn overwrite_fn(value: impl FnOnce(&mut B, LocalId) -> Expr) -> t::TypedDecl {
     let mut b = B::default();
     let (i32, unit) = (b.i32(), b.unit());
     let x = b.local("x", i32);
     let one = b.int(1);
     let let_x = b.let_(x, Some(one));
     let px = b.place(x);
-    let two = b.int(2);
+    let v = value(&mut b, x);
     let assign = b.e(
         unit,
         K::Assign {
             place: Box::new(px),
-            value: Box::new(two),
+            value: Box::new(v),
         },
     );
     let tail = b.copy(x);
     let body = b.block(i32, vec![let_x, t::Stmt::Expr(assign)], Some(tail));
-    let f = b.func("app::again", vec![], i32, body);
-    let p = elaborated(&[f]);
-    let e = check_program(&p).expect_err("rejected");
-    assert_eq!(e.rule, Rule::CheckAssign);
+    b.func("app::again", vec![], i32, body)
+}
+
+/// `let x = 1; x = 2;` is `clear x; x := 2` (`elab.overwrite`, RFC 0032).
+#[test]
+fn overwriting_a_plain_local_clears_it_first() {
+    let p = checks(&[overwrite_fn(|b, _| b.int(2))]);
+    let text = serde_json::to_string(body_of(&p, "app::again")).unwrap();
+    assert!(text.contains("\"clear\""), "{text}");
+}
+
+/// `x = x;` reads the old value before it ends: the read goes to a
+/// temporary first.
+#[test]
+fn an_overwrite_reading_its_own_place_reads_first() {
+    checks(&[overwrite_fn(|b, x| b.copy(x))]);
 }
 
 /// A form this stage does not cover is reported at its node.
@@ -712,17 +720,10 @@ fn a_core_error_maps_back_to_its_source_node() {
     let x = b.local("x", i32);
     let one = b.int(1);
     let let_x = b.let_(x, Some(one));
-    let px = b.place(x);
-    let two = b.int(2);
-    let assign = b.e(
-        unit,
-        K::Assign {
-            place: Box::new(px),
-            value: Box::new(two),
-        },
-    );
-    let at = assign.node;
-    let then = b.block(unit, vec![t::Stmt::Expr(assign)], None);
+    // A call of a function the program does not declare.
+    let call = b.call("app::missing", unit, vec![]);
+    let at = call.node;
+    let then = b.block(unit, vec![t::Stmt::Expr(call)], None);
     let c0 = b.copy(cond);
     let iff = b.if_(unit, c0, then, None);
     let tail = b.copy(x);
@@ -731,7 +732,7 @@ fn a_core_error_maps_back_to_its_source_node() {
     let decls = [f];
     let p = elaborated(&decls);
     let e = check_program(&p).expect_err("rejected");
-    assert_eq!(e.rule, Rule::CheckAssign);
+    assert_eq!(e.rule, Rule::CheckCall);
     assert!(e.path.len() > 1, "inside an arm: {:?}", e.path);
     let Elaborated::Fn(f) = elaborate(&env(&decls), &decls[0]).unwrap() else {
         panic!("a function")

@@ -1192,6 +1192,13 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     need (discardable O l.ty l.content) (err "core.check.end" s!"{x} is neither moved-out nor plain")
     need (S.held.all fun e => e.1.root != .loc x) (err "core.check.end" s!"a hold is in force on {x}")
     inRest <| checkStmt sig J (S.removeLocal x) s
+  | .clear p s => do
+    let (rp, T, c) ← place K D O S p
+    need rp.clearable (err "core.check.clear" "the place is not a local or a field of one")
+    need (discardable O T c) (err "core.check.clear" "the place is neither moved-out nor plain")
+    need (canWrite K S rp) (err "core.check.hold" "the place is held, or is not exclusive")
+    let S1 ← writes K D O S rp .moved
+    inRest <| checkStmt sig J S1 s
   | .hold x ex p us s => do
     let (rp, T, c) ← place K D O S p
     let .whole t := c | throw (err "core.check.hold" "the place is not whole")
@@ -1291,6 +1298,7 @@ partial def erasedBody : Stmt Tm LT → Chk Unit
     erasedBody s
   | .assign p r s => do noStatic p.noStatic; erasedRVal D r; erasedBody s
   | .letE _ _ _ s | .endE _ s | .release _ _ s => erasedBody s
+  | .clear p s => do noStatic p.noStatic; erasedBody s
   | .take _ p s | .put p _ s | .unpack p s | .destruct p s | .pack p _ s | .select p _ _ s
   | .hold _ _ p _ s => do noStatic p.noStatic; erasedBody s
   | .case o _ arms => do noStatic o.noStatic; for a in arms do erasedBody a.2.2

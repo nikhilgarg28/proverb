@@ -858,7 +858,7 @@ partial def chain : Stmt KTm KTy → LM Unit
     chain rest
   | .assign p r rest => do assign P p r; chain rest
   | .letE _ _ _ rest | .take _ _ rest | .put _ _ rest | .unpack _ rest | .destruct _ rest
-  | .pack _ _ rest | .select _ _ _ rest => chain rest
+  | .pack _ _ rest | .select _ _ _ rest | .clear _ rest => chain rest
   | .release x _ rest => do
     setNames ((← names).filter (·.1 != x))
     chain rest

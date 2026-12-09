@@ -478,6 +478,12 @@ pub enum Stmt {
         x: String,
         rest: Box<Stmt>,
     },
+    /// `clear p; s` (RFC 0032): the plain value in `p` ends, and `p` is
+    /// moved-out.
+    Clear {
+        p: Place,
+        rest: Box<Stmt>,
+    },
     Hold {
         x: String,
         exclusive: bool,

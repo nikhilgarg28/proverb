@@ -195,6 +195,8 @@ inductive Stmt (Tm LT : Type) where
   | abort
   /-- `end x; s` -/
   | endE (x : String) (rest : Stmt Tm LT)
+  /-- `clear p; s` (RFC 0032): the plain value in `p` ends; `p` is moved-out. -/
+  | clear (p : Place Tm LT) (rest : Stmt Tm LT)
   /-- `hold x = M p apart (t..); s` -/
   | hold (x : String) (exclusive : Bool) (p : Place Tm LT) (apart : List Tm) (rest : Stmt Tm LT)
   /-- `hold x = f(arg..; a..) -> (y..) apart (t..); s` -/
