@@ -1,0 +1,17 @@
+{
+  "question": "Is a `let` not followed by `;` rejected?",
+  "spec": [
+    "syntax.stmt"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f() {\n    let x = 1u32\n    let y = 2u32;\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "expected `;` after a `let`, found `let`",
+    "stage": "syntax"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "question": "Is `x @ y` with two new names rejected?",
+  "spec": [
+    "ops.pat.bind"
+  ],
+  "rfc": "0029",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(n: u32) -> u32 {\n    match n {\n        x @ y => x,\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "binds one value twice"
+  }
+}

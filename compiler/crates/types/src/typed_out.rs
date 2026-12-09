@@ -16,7 +16,7 @@
 //! declaration, so its bytes depend on the declaration and the signatures
 //! alone, never on the number of threads.
 
-use crate::check::{Body, CallImpl};
+use crate::check::{Body, CallImpl, ConstValue};
 use crate::items::{FnId, FnSig, GenericKind, Mode, Sigs};
 use crate::ty::{Kind, Std, Ty, View};
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, Resolved};
@@ -1092,9 +1092,20 @@ impl<'a> Emit<'a> {
                 node: s.index(),
                 what: "a `let` without a pattern".into(),
             })?;
-        if s.child(K::Else).is_some() {
-            return unsupported(s, "`let .. else`");
-        }
+        // `let p = e else { .. }` (`ops.match.let-else`)
+        let els = match s.child(K::Else) {
+            Some(_) => {
+                let Some(b) = s
+                    .children()
+                    .skip_while(|c| c.kind() != K::Else)
+                    .find(|c| c.kind() == K::Block)
+                else {
+                    return unsupported(s, "`let .. else` with no block");
+                };
+                Some(b)
+            }
+            None => None,
+        };
         let init = s
             .children()
             .skip_while(|c| c.kind() != K::Eq)
@@ -1113,16 +1124,22 @@ impl<'a> Emit<'a> {
             Some(ty) => self.proof_pattern(pattern, ty)?,
             None => self.pattern(pattern)?,
         };
-        Ok(t::Stmt::Let {
-            pat,
-            init,
-            els: None,
-        })
+        let els = match els {
+            Some(b) => Some(self.block(b)?),
+            None => None,
+        };
+        Ok(t::Stmt::Let { pat, init, els })
     }
 
     // ---- patterns ----------------------------------------------------
 
     fn pattern(&mut self, p: Node<'a>) -> R<t::Pat> {
+        if p.kind() == K::ParenPat {
+            return match p.children().find(|c| is_pattern(c.kind())) {
+                Some(inner) => self.pattern(inner),
+                None => unsupported(p, "empty brackets in a pattern"),
+            };
+        }
         let ty = match self.body.pats.get(&p.index()) {
             Some(&ty) => ty,
             None => return unsupported(p, "a pattern this stage did not type"),
@@ -1145,10 +1162,54 @@ impl<'a> Emit<'a> {
                         variant: name.text(self.text).to_string(),
                         fields: Vec::new(),
                     },
-                    Some(Def::Item(_)) => return unsupported(p, "a constant in a pattern"),
+                    Some(Def::Item(id)) => t::PatKind::Lit(self.constant(p, id)?),
                     _ => self.binding(name, pat_ty)?,
                 }
             }
+            K::OrPat => {
+                let alts = p
+                    .children()
+                    .filter(|c| is_pattern(c.kind()))
+                    .map(|a| self.pattern(a))
+                    .collect::<R<Vec<_>>>()?;
+                t::PatKind::Or(alts)
+            }
+            // `x @ p` (`ops.pat.bind`)
+            K::BindPat => {
+                let parts: Vec<Node<'a>> = p.children().filter(|c| is_pattern(c.kind())).collect();
+                let name = parts.first().and_then(|n| n.child(K::Ident));
+                let (Some(name), Some(&sub)) = (name, parts.get(1)) else {
+                    return unsupported(p, "a binding with no pattern after `@`");
+                };
+                if !matches!(self.def_at(name), None | Some(Def::Local(_))) {
+                    return unsupported(p, "a proof named after its constructor");
+                }
+                let t::PatKind::Bind { local, mode, .. } = self.binding(name, pat_ty)? else {
+                    return unsupported(p, "a binding this stage did not type");
+                };
+                t::PatKind::Bind {
+                    local,
+                    mode,
+                    sub: Some(Box::new(self.pattern(sub)?)),
+                }
+            }
+            K::RangePat => {
+                let ends: Vec<Node<'a>> = p.children().filter(|c| is_pattern(c.kind())).collect();
+                let inclusive = p.child(K::DotDotEq).is_some();
+                let starts_open = p.children().next().is_some_and(|c| c.is_token());
+                let (lo, hi) = match (starts_open, ends.as_slice()) {
+                    (true, [hi]) => (None, Some(*hi)),
+                    (false, [lo]) => (Some(*lo), None),
+                    (false, [lo, hi]) => (Some(*lo), Some(*hi)),
+                    _ => return unsupported(p, "a range with no ends"),
+                };
+                t::PatKind::Range {
+                    lo: lo.map(|e| self.range_end(e)).transpose()?,
+                    hi: hi.map(|e| self.range_end(e)).transpose()?,
+                    inclusive,
+                }
+            }
+            K::SlicePat => self.slice_pattern(p, pat_ty, &subs(p))?,
             K::LitPat => {
                 let negated = p.child(K::Minus).is_some();
                 let tok =
@@ -1260,6 +1321,26 @@ impl<'a> Emit<'a> {
 
     /// A binding of a local, held as checking found.
     fn binding(&mut self, name: Node<'a>, ty: t::TyId) -> R<t::PatKind> {
+        // a later alternative's name is the first's local (`ops.pat.or`)
+        if let Some(Def::Local(l)) = self.def_at(name)
+            && l.decl != name.index()
+        {
+            let (Some(&id), Some(local)) = (
+                self.local_index.get(&l.decl),
+                self.body.locals.get(&l.decl).copied(),
+            ) else {
+                return unsupported(name, "a binding this stage did not type");
+            };
+            return Ok(t::PatKind::Bind {
+                local: id,
+                mode: match local.mode {
+                    Mode::Val => t::BindMode::ByValue,
+                    Mode::Shr => t::BindMode::ByRef,
+                    Mode::Mut => t::BindMode::ByRefMut,
+                },
+                sub: None,
+            });
+        }
         let Some(local) = self.body.locals.get(&name.index()).copied() else {
             return unsupported(name, "a binding this stage did not type");
         };
@@ -1275,6 +1356,121 @@ impl<'a> Emit<'a> {
                 Mode::Mut => t::BindMode::ByRefMut,
             },
             sub: None,
+        })
+    }
+
+    /// The value of a constant a pattern names (`ops.pat.const`).
+    fn constant(&mut self, at: Node<'a>, id: ItemId) -> R<t::Lit> {
+        let reader = crate::items::Reader {
+            resolved: self.resolved,
+        };
+        Ok(match crate::check::const_value(&reader, id) {
+            Some(ConstValue::Int(v)) => t::Lit::Int(v.to_string()),
+            Some(ConstValue::Char(c)) => t::Lit::Char(c as u32),
+            Some(ConstValue::Bool(b)) => t::Lit::Bool(b),
+            None => return unsupported(at, "a constant whose value is not a literal"),
+        })
+    }
+
+    /// An end of a range pattern: a literal or a constant.
+    fn range_end(&mut self, e: Node<'a>) -> R<t::Lit> {
+        match e.kind() {
+            K::LitPat => {
+                let negated = e.child(K::Minus).is_some();
+                let Some(tok) = e.children().find(|c| c.kind() != K::Minus) else {
+                    return unsupported(e, "an empty literal");
+                };
+                self.lit_token(e, tok, negated)
+            }
+            K::IdentPat | K::PathPat => {
+                let name = e
+                    .children()
+                    .filter(|c| matches!(c.kind(), K::Ident | K::PathSeg))
+                    .last();
+                let tok = match name {
+                    Some(n) if n.kind() == K::PathSeg => {
+                        n.children().filter(|c| c.kind() == K::Ident).last()
+                    }
+                    other => other,
+                };
+                match tok.and_then(|t| self.def_at(t)) {
+                    Some(Def::Item(id)) => self.constant(e, id),
+                    _ => unsupported(e, "a range end that is not a constant"),
+                }
+            }
+            _ => unsupported(e, "a range end that is not a literal or a constant"),
+        }
+    }
+
+    /// `[p, .., q]` (`ops.pat.slice`): the parts before `..`, what `..`
+    /// stands for (bound by `rest @ ..`, else a wildcard), the parts after.
+    fn slice_pattern(&mut self, p: Node<'a>, ty: t::TyId, subs: &[Node<'a>]) -> R<t::PatKind> {
+        let (elem, len) = match self.tys[ty.0 as usize].clone() {
+            t::Ty::Array { elem, len } => (elem, Some(len)),
+            t::Ty::Slice(elem) => (elem, None),
+            _ => {
+                return unsupported(
+                    p,
+                    "a slice pattern of a value that is not an array or slice",
+                );
+            }
+        };
+        let is_rest = |s: &Node<'_>| {
+            s.kind() == K::RestPat
+                || (s.kind() == K::BindPat && s.children().any(|c| c.kind() == K::RestPat))
+        };
+        let at = subs.iter().position(is_rest);
+        let (before, after) = match at {
+            Some(i) => (&subs[..i], &subs[i + 1..]),
+            None => (subs, &subs[..0]),
+        };
+        let prefix = before
+            .iter()
+            .map(|s| self.pattern(*s))
+            .collect::<R<Vec<_>>>()?;
+        let suffix = after
+            .iter()
+            .map(|s| self.pattern(*s))
+            .collect::<R<Vec<_>>>()?;
+        let rest = match at.map(|i| subs[i]) {
+            None => None,
+            Some(r) => {
+                let name = r
+                    .children()
+                    .find(|c| c.kind() == K::IdentPat)
+                    .and_then(|n| n.child(K::Ident));
+                let rest_ty = match (&name, len) {
+                    (Some(n), _) => match self.body.locals.get(&n.index()).copied() {
+                        Some(local) => self.ty(*n, local.ty)?,
+                        None => return unsupported(r, "a binding this stage did not type"),
+                    },
+                    (None, Some(t::LenKey::Lit(len))) => {
+                        let written = (prefix.len() + suffix.len()) as u64;
+                        self.intern(t::Ty::Array {
+                            elem,
+                            len: t::LenKey::Lit(len.saturating_sub(written)),
+                        })
+                    }
+                    (None, Some(t::LenKey::Param(_))) => {
+                        return unsupported(r, "`..` in an array of a length that is a parameter");
+                    }
+                    (None, None) => self.intern(t::Ty::Slice(elem)),
+                };
+                let kind = match name {
+                    Some(n) => self.binding(n, rest_ty)?,
+                    None => t::PatKind::Wild,
+                };
+                Some(Box::new(t::Pat {
+                    node: t::NodeId(r.index()),
+                    ty: rest_ty,
+                    kind,
+                }))
+            }
+        };
+        Ok(t::PatKind::Slice {
+            prefix,
+            rest,
+            suffix,
         })
     }
 
@@ -1553,19 +1749,47 @@ impl<'a> Emit<'a> {
                     .collect::<R<Vec<_>>>()?;
                 t::ExprKind::Tuple(parts)
             }
+            K::ArrayExpr => {
+                let elems = n
+                    .children()
+                    .filter(|c| !c.is_token())
+                    .map(|c| self.value(c))
+                    .collect::<R<Vec<_>>>()?;
+                t::ExprKind::Array(elems)
+            }
+            K::RepeatExpr => {
+                let value = n.children().find(|c| !c.is_token()).unwrap();
+                let value = Box::new(self.value(value)?);
+                let ty = self.expr_ty(n)?;
+                let t::Ty::Array {
+                    len: t::LenKey::Lit(len),
+                    ..
+                } = self.tys[ty.0 as usize]
+                else {
+                    return unsupported(
+                        n,
+                        "an array repeated a number of times that is not a literal",
+                    );
+                };
+                t::ExprKind::Repeat { value, len }
+            }
             K::Block => t::ExprKind::Block(self.block(n)?),
             K::IfExpr => self.if_expr(n)?,
             K::WhileExpr => {
-                if n.child(K::Let).is_some() {
-                    return unsupported(n, "`while let`");
-                }
                 let mut parts = n.children().filter(|c| !c.is_token());
                 let cond = parts.next().unwrap();
                 let body = parts.next().unwrap();
-                t::ExprKind::While {
-                    label: None,
-                    cond: Box::new(self.value(cond)?),
-                    body: self.block(body)?,
+                match self.condition_links(cond)? {
+                    Some(links) => t::ExprKind::WhileLet {
+                        label: None,
+                        links,
+                        body: self.block(body)?,
+                    },
+                    None => t::ExprKind::While {
+                        label: None,
+                        cond: Box::new(self.value(cond)?),
+                        body: self.block(body)?,
+                    },
                 }
             }
             K::LoopExpr => {
@@ -1759,13 +1983,23 @@ impl<'a> Emit<'a> {
     }
 
     fn if_expr(&mut self, n: Node<'a>) -> R<t::ExprKind> {
-        if n.child(K::Let).is_some() {
-            return unsupported(n, "`if let`");
+        if n.child(K::Colon).is_some() {
+            return unsupported(n, "a named branch");
         }
         let mut parts = n.children().filter(|c| !c.is_token());
         let cond = parts.next().unwrap();
         let then = parts.next().unwrap();
         let els = parts.next();
+        if let Some(links) = self.condition_links(cond)? {
+            return Ok(t::ExprKind::IfLet {
+                links,
+                then: self.block(then)?,
+                els: match els {
+                    Some(e) => Some(Box::new(self.expr(e)?)),
+                    None => None,
+                },
+            });
+        }
         Ok(t::ExprKind::If {
             cond: Box::new(self.value(cond)?),
             then: self.block(then)?,
@@ -2277,7 +2511,18 @@ impl<'a> Emit<'a> {
             arms.push(t::Arm { pat, guard, body });
         }
         let moves = std::mem::replace(&mut self.moves, outer);
-        let scrutinee = if scrut.kind() == K::RefExpr {
+        let scrutinee = self.scrutinee(scrut, moves)?;
+        Ok(t::ExprKind::Match {
+            scrutinee: Box::new(scrutinee),
+            arms,
+        })
+    }
+
+    /// What a `match` or a `let` link takes apart: `&e` and `&mut e` as the
+    /// place `e`, a place where it is unless a pattern `moves` a part out,
+    /// else the value.
+    fn scrutinee(&mut self, scrut: Node<'a>, moves: bool) -> R<t::Expr> {
+        if scrut.kind() == K::RefExpr {
             let inner = scrut
                 .children()
                 .find(|c| !c.is_token())
@@ -2288,16 +2533,52 @@ impl<'a> Emit<'a> {
             if !self.place_expr(inner) {
                 return unsupported(scrut, "a borrow of a value that is not a place");
             }
-            self.expr(inner)?
+            self.expr(inner)
         } else if self.place_expr(scrut) && !moves {
-            self.expr(scrut)?
+            self.expr(scrut)
         } else {
-            self.value(scrut)?
-        };
-        Ok(t::ExprKind::Match {
-            scrutinee: Box::new(scrutinee),
-            arms,
-        })
+            self.value(scrut)
+        }
+    }
+
+    /// The links of an `if` or `while` condition joined by `&&`, when one
+    /// is `let p = e` (`ops.match.if-let`); `None` for a plain condition.
+    fn condition_links(&mut self, cond: Node<'a>) -> R<Option<Vec<t::Link>>> {
+        let mut parts = Vec::new();
+        let mut work = vec![cond];
+        while let Some(n) = work.pop() {
+            // a bracketed `&&` is one Boolean link
+            if n.kind() == K::BinExpr && self.operator_token(n) == Some("&&") {
+                let sides: Vec<Node<'a>> = n.children().filter(|c| is_expr(c.kind())).collect();
+                work.extend(sides.into_iter().rev());
+            } else {
+                parts.push(n);
+            }
+        }
+        if !parts.iter().any(|p| p.kind() == K::LetExpr) {
+            return Ok(None);
+        }
+        let mut links = Vec::with_capacity(parts.len());
+        for part in parts {
+            if part.kind() != K::LetExpr {
+                links.push(t::Link::Test(self.value(part)?));
+                continue;
+            }
+            let (Some(p), Some(value)) = (
+                part.children().find(|c| is_pattern(c.kind())),
+                part.children()
+                    .skip_while(|c| c.kind() != K::Eq)
+                    .find(|c| is_expr(c.kind())),
+            ) else {
+                return unsupported(part, "a `let` link with no pattern or value");
+            };
+            let outer = std::mem::replace(&mut self.moves, false);
+            let pat = self.pattern(p)?;
+            let moves = std::mem::replace(&mut self.moves, outer);
+            let value = self.scrutinee(value, moves)?;
+            links.push(t::Link::Let { pat, value });
+        }
+        Ok(Some(links))
     }
 
     fn struct_expr(&mut self, n: Node<'a>) -> R<t::ExprKind> {
@@ -2353,6 +2634,8 @@ fn is_expr(k: K) -> bool {
             | K::PathExpr
             | K::ParenExpr
             | K::TupleExpr
+            | K::ArrayExpr
+            | K::RepeatExpr
             | K::Block
             | K::IfExpr
             | K::WhileExpr
@@ -2370,6 +2653,7 @@ fn is_expr(k: K) -> bool {
             | K::MatchExpr
             | K::MethodCall
             | K::IndexExpr
+            | K::LetExpr
     )
 }
 
@@ -2384,6 +2668,13 @@ fn is_pattern(k: K) -> bool {
             | K::PathPat
             | K::TupleStructPat
             | K::StructPat
+            | K::RestPat
+            | K::WitnessPat
+            | K::BindPat
+            | K::OrPat
+            | K::RangePat
+            | K::SlicePat
+            | K::ParenPat
     )
 }
 

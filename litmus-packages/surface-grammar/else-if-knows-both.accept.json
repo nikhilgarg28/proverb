@@ -1,0 +1,12 @@
+{
+  "question": "Does an `else if d` branch know `!c && d`, and the final `else` know `!c && !d`?",
+  "spec": [
+    "logic.facts.flow"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(n: u32, d: u32) -> u32 {\n    if d == 0 { 0 } else if n > 4 { n / d } else { prove!(n <= 4 && d != 0); n / d }\n}\n"
+  }
+}

@@ -245,3 +245,128 @@ The Lean model mirrors it in `Erase.lowerGlue`/`glueBody` and in the Core
 run (`Run.dropAt` runs the `drop` function or ends the parts). Two generic
 runs cover a struct whose field implements `Drop` and an enum whose payload
 does.
+
+### 2026-12-09, ql41c5: drop glue in shared bodies, open question
+
+The 09:11Z decision puts a drop-glue pointer beside a parameter's size and
+alignment. That serves a type parameter itself, but not a type argument
+built from one: in a shared `nest<T>`, the call `id::<GPair<T>>(..)` must
+pass a witness for `GPair<T>`, whose glue drops two `T`s and so needs
+`T`'s glue, which no fixed function has. Options put to the owner:
+
+- R1 (recommended). A witness is a pointer to a type record
+  `{ size: u64, align: u64, drop: fn(*Record, *u8), args: [*Record; n] }`.
+  A concrete type's record is a static whose `drop` is its glue (ignoring
+  the record argument) or a shared no-op. A compound type built from
+  parameters gets a record made in the frame on entry, beside the layouts
+  computed there: its size and alignment from that layout, `args` the
+  records of its type arguments, and `drop` a shared glue per type
+  constructor that reads its argument records and drops the fields at the
+  offsets they give. A size or alignment read becomes a load, done once on
+  entry. Member tables hold a record pointer per associated type.
+- R2. Keep `(size, align, drop)` for parameters, and pass `(drop, env)` for
+  a compound dynamic type, `env` holding its parameters' witnesses: two
+  witness shapes.
+- R3. Leave a generic call at a compound dynamic type argument with
+  possible cleanup unsupported in shared bodies.
+
+### 2026-12-09, ql41c5: R1 built (for owner review)
+
+The R1 card had no answer yet, so under the overnight rule the
+recommended option is built (9b44cdc1 for the record ABI, then drops
+through it). Rust and Lean agree: lean-compare 211 programs under three
+policies, diff-run 176 programs on every backend, 0 disagreements. Calls
+made while building it, each easy to change:
+
+- R1a. Record layout: `{ size: u64, align: u64, drop: fn(*u8, *u8), args:
+  [*u8; n] }`, pointers passed as byte pointers. A shared body takes one
+  record pointer per type parameter, before its bound tables, and loads
+  size and alignment from it once on entry.
+- R1b. A concrete type's record is a static `record for T` whose drop entry
+  is `$drop.record<T>` (a thunk calling `T`'s concrete glue) or the shared
+  `$drop.none` when `T` has no cleanup.
+- R1c. A dynamic compound type gets a record built in the frame on entry.
+  Its drop entry is `$drop.none` when the type is plain even with its
+  parameters unknown, else the shared glue of its constructor,
+  `$drop.shared<GPair>` (`<tuple n>` for a tuple). That glue reads its
+  parameters' records from `args`, computes the layout, and calls the
+  `Drop` implementation's function through its shared body, or else ends
+  each field that may have cleanup (dynamic fields through their record,
+  concrete fields through concrete glue), or for an enum the fields of the
+  variant its tag names.
+- R1d. Associated types: a member table holds `size, align, drop` per
+  associated type (it held `size, align`); the record of an associated type
+  in a shared body is made in the frame from those three.
+- R1e. Not supported yet: a `Drop` implementation whose type parameters
+  have bounds, reached through a shared glue (the record carries no member
+  tables); arrays with cleanup (as G3).
+- R1f. Erasure's plainness test in a shared body treats every type
+  parameter as possibly not plain, so a `T: Copy` parameter's compound
+  types still get shared glue that ends up calling `$drop.none`. That is
+  correct but does work it need not; passing the signature's parameters as
+  the class scope would skip it.
+- Also added: building a tuple of a dynamic type in a shared body
+  (`(x, 5)`), which the fixtures needed.
+
+Fixtures: four `generic runs, .. dropped in a generic body` programs
+(GenericRunLitmus.lean). The `Drop` functions in the corpus do nothing
+observable, so the runs check that drops are reached and well formed, not
+that they ran. An observable drop needs a fixture whose `drop` writes
+through a pointer or aborts.
+
+### 2026-12-09, ql41c5: bounded Drop implementations in shared bodies (for owner review)
+
+- R1g. `core.check.drop-def` now also requires the `drop` function's type
+  parameters to carry exactly the bounds the type declares, as Rust's
+  `Drop` rule does (spec ch13 sentence added; Rust and Lean kernels; new
+  message "its drop does not take the type's own type parameters, with the
+  bounds the type declares"). Six `drop definitions, ..` kernel litmus
+  cases. Reversible: if a `Drop` impl should be allowed fewer bounds, the
+  check becomes "a subset" and the glue passes only those tables.
+- R1h. A record made in a shared body for `Name<A..>` holds, after the
+  records of its arguments, the member tables of the bounds `Name`
+  declares on each parameter (closure order, as a shared body takes them).
+  The shared glue loads them and passes them to the `drop` function's
+  shared body, and they are also there for parts whose types are the
+  bound's associated types. Concrete argument: its static table; type
+  parameter: the caller's table. A bound at a compound dynamic argument is
+  still unsupported (as for calls).
+- Fixture: `generic runs, a generic struct whose Drop implementation is
+  bounded, dropped in a generic body` (its `drop` calls `Val::val`).
+- G3 done (concrete arrays): the glue of `[T; n]` with `T` having cleanup
+  is a loop over a `u64` index calling `T`'s glue on each element, first
+  to last (Rust `glue_body`, Lean `glueBody`; the Lean Core run's `dropAt`
+  ends each element too). The index step is a proved add (`i < n`).
+  Fixture `generic runs, an array of a type that implements Drop, dropped
+  here and in a generic body` (also through a concrete type's record).
+  Still unsupported: an array of a dynamic type in a shared body, which
+  needs dynamic array layouts first.
+- 2026-12-09 16:44Z: the owner chose R1 (type records, like Swift's
+  value witness tables) on the drop-glue card. R1a-R1h stand.
+- R1i (bug fix). A shared call at type arguments of which only some are
+  dynamic (`second::<T, u32>(x, 5)` in a shared body) passed the concrete
+  argument by value, while the callee's shared body takes every parameter
+  whose declared type is generic by address. The caller now follows the
+  declared types: a concrete argument is spilled to a temporary and passed
+  by address, and a concrete result of a generic declared type is written
+  through the address of a temporary. Fixture `generic runs, a shared call
+  at type arguments only some of which are dynamic` (it failed IR
+  validation on every backend before).
+- R1j. Generic trait members through a bound in a shared body (`fn
+  step<U>(&self, x: U)` called as `s.step::<V>(..)` with `S: Step`). A
+  member table entry for a generic member takes the member's own type
+  parameters as a shared body does: their records, then their bounds'
+  tables, then the parameters (declared-generic ones by address), then an
+  out address for a declared-generic result. The entry ("thunk") is itself
+  a small shared body: it calls the implementation's function through its
+  shared body at the implementation's arguments and those parameters. The
+  caller passes records and tables for the member's type arguments (a
+  concrete argument's static record and table) and follows the declared
+  types for arguments and result (R1i). Fixture `generic runs, generic
+  trait members called through a bound`; the pipeline's
+  litmus/gen-recursion/member-argument-same.accept.prvb now erases and
+  runs. Generic members are never specialized through tables; under
+  AlwaysSpecialize no table is used at all.
+- The pipeline corpus (`cargo xtask pipeline`) now writes each program with
+  its holes filled, so `diff-run --core --corpus target/pipeline-corpus`
+  runs them: 18 source programs, 0 disagreements.

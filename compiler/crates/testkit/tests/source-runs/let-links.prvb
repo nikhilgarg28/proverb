@@ -1,0 +1,33 @@
+// if-let chains, else-if-let, let-else, while-let, a destructuring let, an or-pattern in a let link.
+// The old path does not lower these patterns.
+//~ exit 42
+enum Shape { Dot, Circle(u32), Rect(u32, u32) }
+
+fn chained(o: Option<u32>, flag: bool) -> u32 {
+    if flag && let Some(x) = o && x > 2 { x } else if let None = o { 1 } else { 0 }
+}
+fn unwrap_or(o: Option<u32>, d: u32) -> u32 {
+    let Some(x) = o else { return d; };
+    x
+}
+fn drain(mut o: Option<u32>) -> u32 {
+    let mut total = 0u32;
+    while let Some(x) = o {
+        total = x;
+        o = None;
+    }
+    total
+}
+fn pair(p: (u32, u32)) -> u32 {
+    let (a, b) = p;
+    if a == 1 { b } else { a }
+}
+fn sized(s: Shape) -> u32 {
+    if let Shape::Circle(r) | Shape::Rect(r, _) = s { r } else { 0 }
+}
+fn main() -> u32 {
+    if chained(Some(5u32), true) == 5 && chained(Some(1u32), true) == 0 && chained(None, true) == 1
+       && chained(Some(9u32), false) == 0 && unwrap_or(Some(3u32), 4) == 3 && unwrap_or(None, 4) == 4
+       && drain(Some(7u32)) == 7 && drain(None) == 0 && pair((1, 6)) == 6 && pair((2, 6)) == 2
+       && sized(Shape::Rect(8, 1)) == 8 && sized(Shape::Circle(3)) == 3 && sized(Shape::Dot) == 0 { 42 } else { 0 }
+}

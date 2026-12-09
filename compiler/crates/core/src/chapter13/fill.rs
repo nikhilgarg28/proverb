@@ -1,4 +1,4 @@
-//! Writing what the checker's fill pass found (`check::fill_program`,
+//! Writing what the checking pass filled in (`check::check_program_with`,
 //! `elab.hole`) into a body: each `hole i` and `now i x` whose id has an
 //! entry becomes its term. The fill pass resolves them at the logical
 //! arguments and indices of calls, the proofs of element and range places
@@ -6,7 +6,7 @@
 //! and `absurd`; every term of a statement is written here, so a site the
 //! pass resolves later needs no change.
 
-use super::{Arg, LArg, Operand, Place, RVal, Stmt, Tm};
+use super::{Arg, LArg, LogicalTy, Operand, Place, RVal, Stmt, Tm};
 
 fn terms(ts: &mut [Tm], fs: &[(u32, Tm)]) {
     ts.iter_mut().for_each(|t| *t = t.fill(fs));
@@ -159,13 +159,23 @@ impl Stmt {
                     terms(&mut f.indices, fs);
                     rest
                 }
-                Stmt::Join { body, rest, .. } => {
+                Stmt::Join {
+                    params, body, rest, ..
+                } => {
+                    params_fill(params, fs);
                     body.fill(fs);
                     rest
                 }
                 Stmt::Loop {
-                    inits, body, rest, ..
+                    params,
+                    exit_params,
+                    inits,
+                    body,
+                    rest,
+                    ..
                 } => {
+                    params_fill(params, fs);
+                    params_fill(exit_params, fs);
                     largs(inits, fs);
                     body.fill(fs);
                     rest
@@ -210,5 +220,11 @@ impl Stmt {
                 }
             };
         }
+    }
+}
+
+fn params_fill(ps: &mut [(String, LogicalTy)], fs: &[(u32, Tm)]) {
+    for (_, a) in ps {
+        *a = a.fill(fs);
     }
 }

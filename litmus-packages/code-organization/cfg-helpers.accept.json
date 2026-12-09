@@ -1,5 +1,5 @@
 {
-  "question": "Does `when` select an attribute while cfg! yields a Boolean?",
+  "question": "Does `#[when(p, attributes)]` select an attribute while cfg! yields a Boolean?",
   "spec": [
     "cfg.helpers",
     "builtin.syntax"

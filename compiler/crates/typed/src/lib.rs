@@ -423,6 +423,16 @@ pub struct Arm {
     pub body: Expr,
 }
 
+/// A link of an `if` or `while` condition (`ops.match.if-let`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Link {
+    /// A Boolean expression: the chain goes on when it is true.
+    Test(Expr),
+    /// `let pat = value`: the chain goes on when the value matches.
+    Let { pat: Pat, value: Expr },
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ExprKind {
@@ -523,7 +533,14 @@ pub enum ExprKind {
         then: Block,
         els: Option<Box<Expr>>,
     },
-    /// Also `if let`, `let .. else` and `while let`, written out.
+    /// `if` whose condition has a `let` link (`ops.match.if-let`):
+    /// the links run in order, and the first that fails runs `els`. A
+    /// `let` link's bindings are in scope in the later links and `then`.
+    IfLet {
+        links: Vec<Link>,
+        then: Block,
+        els: Option<Box<Expr>>,
+    },
     Match {
         scrutinee: Box<Expr>,
         arms: Vec<Arm>,
@@ -535,6 +552,14 @@ pub enum ExprKind {
     While {
         label: Option<String>,
         cond: Box<Expr>,
+        body: Block,
+    },
+    /// `while` whose condition has a `let` link (`ops.match.while-let`):
+    /// the links run before each iteration, and the first that fails
+    /// leaves the loop.
+    WhileLet {
+        label: Option<String>,
+        links: Vec<Link>,
         body: Block,
     },
     For {

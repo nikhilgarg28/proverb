@@ -371,7 +371,7 @@ def addrBody : S :=
 /-- `trait Flag { type Out; fn get(x: &Self) -> bool; }`; its logical
 family is trivial. -/
 def flagTrait : TraitDecl :=
-  { name := "Flag", interface := .lam (.sort 1) boolTy, assocs := ["Out"]
+  { name := "Flag", interface := .lam (.sort 1) (.lam (.sort 1) boolTy), assocs := ["Out"]
     members := [("get", { params := [("x", .shr, .param "Self")], ret := .owned .bool })] }
 
 def pairGetSig : Sig := { params := [("x", .shr, pair)], ret := .owned .bool }
@@ -389,7 +389,7 @@ def getOf (T : Ty) (x : String) : S :=
 /-- `fn main(p: Pair) -> bool { Flag::get<Pair>(&p) }` -/
 def concreteSig : Sig := { params := [("p", .val, pair)], ret := .owned .bool }
 /-- `fn main<T: Flag>(x: &T) -> bool { Flag::get<T>(&x) }` -/
-def boundSig (bounds : List String) : Sig :=
+def boundSig (bounds : List Bound) : Sig :=
   { typeParams := [{ name := "T", bounds }], params := [("x", .shr, .param "T")], ret := .owned .bool }
 /-- `fn main() -> Flag::Out<Pair> { true }` -/
 def outSig : Sig := { params := [], ret := .owned (.assoc "Flag" "Out" [pair] []) }
@@ -464,7 +464,7 @@ def genericImplCases : List TraitCase :=
       (impls := [{ flagImpl with typeParams := [{ name := "U" }] }]) ]
 
 /-- `trait Strict: Flag {}`: no members of its own. -/
-def strictTrait (supers : List String := ["Flag"]) : TraitDecl :=
+def strictTrait (supers : List Bound := ["Flag"]) : TraitDecl :=
   { name := "Strict", interface := .lam (.sort 1) boolTy, supers }
 
 def strictImpl (ps : List TyParam := []) (ty : Ty := pair) : Impl :=
@@ -518,8 +518,50 @@ def defaultCases : List TraitCase :=
     { base with name := "an implementation that names no function for a member with no default"
                 traits := [dfltTrait []], expect := "core.check.trait" } ]
 
+/-- `trait Pick<R> { fn pick(x: &Self) -> bool; }`, implemented for
+`Pair` at `u8` and at `u16`: a trait with an argument, bounded at one. -/
+def pickTrait : TraitDecl :=
+  { name := "Pick", interface := .lam (.sort 1) (.lam (.sort 1) boolTy), params := ["R"]
+    members := [("pick", { params := [("x", .shr, .param "Self")], ret := .owned .bool })] }
+
+def pickImpl (R : Ty) : Impl :=
+  { ty := pair, trait := "Pick", witness := star, args := [R], members := [("pick", "pair_get")] }
+
+def pickOf (T R : Ty) (x : String) : S :=
+  .var "r" .bool
+    (.assign (loc "r") (.call { callee := .member "Pick" [T, R] "pick" } [.shr (loc x)] [] [] [])
+      (.ret (.copy (loc "r")) []))
+
+def pickCase (name : String) (bound : List Bound) (T R : Ty) (x : String) (expect : String)
+    (sig : Sig := boundSig bound) : TraitCase :=
+  { name, traits := [pickTrait], impls := [flagImpl, pickImpl u8, pickImpl (.int 16 false)], sig,
+    body := pickOf T R x, expect }
+
+/-- `Pick` whose interface is the argument's snapshot type, so a witness
+is a value of it: the witness is checked at the implementation's argument
+(`core.check.trait`). -/
+def pickValued (w8 w16 : KTm) (expect : String) (name : String) : TraitCase :=
+  { pickCase name [] pair u8 "p" expect (sig := concreteSig) with
+    traits := [{ pickTrait with interface := .lam (.sort 1) (.lam (.sort 1) (.bound 0)) }],
+    impls := [flagImpl, { pickImpl u8 with witness := w8 }, { pickImpl (.int 16 false) with witness := w16 }] }
+
 def traitCases : List TraitCase := [
   { name := "a member called at a concrete receiver", sig := concreteSig, body := getOf pair "p", expect := "ok" },
+  pickValued (intConst 0 8 false) (intConst 0 16 false) "ok"
+    "an implementation's witness has the interface at its argument",
+  pickValued (intConst 0 8 false) (intConst 0 8 false) "core.check.trait"
+    "an implementation's witness has the interface at another argument",
+  { pickCase "an implementation's witness of another type" [] pair u8 "p" "core.check.trait"
+      (sig := concreteSig) with
+    impls := [flagImpl, { pickImpl u8 with witness := c "Nat.zero" }, pickImpl (.int 16 false)] },
+  pickCase "a member called through a bound with an argument" [{ trait := "Pick", args := [u8] }]
+    (.param "T") u8 "x" "ok",
+  pickCase "a member called through a bound at another argument" [{ trait := "Pick", args := [u8] }]
+    (.param "T") (.int 16 false) "x" "core.check.trait",
+  pickCase "a member at a concrete receiver and an implemented argument" [] pair (.int 16 false) "p" "ok"
+    (sig := concreteSig),
+  pickCase "a member at a concrete receiver and an argument with no implementation" [] pair (.int 32 false)
+    "p" "core.check.trait" (sig := concreteSig),
   { name := "a member called at a receiver with no implementation", impls := [], sig := concreteSig,
     body := getOf pair "p", expect := "core.check.trait" },
   { name := "a member called through a bound", sig := boundSig ["Flag"], body := getOf (.param "T") "x",
@@ -683,7 +725,67 @@ def primCases : List TraitCase :=
         (.ret (.copy (loc "r")) [])),
       expect }
   let sumXY := natLt (apps (c "Nat.add") [intModel 8 false "x", intModel 8 false "y"]) (.nat 256)
-  [ call "a proved addition called with a proof over its operands" sumXY "ok",
+  -- `fn main(x: u8, y: u8) -> u8 { c := cmp(copy x, copy y); case c of
+  -- { true => r := op(copy x, copy y; <proof from h>); return copy r | false => return 0 } }`:
+  -- a comparison's result is its decider, so each arm knows it as a fact
+  -- (`core.check.prim`, `core.check.case`).
+  let branch (name : String) (cmp : Intrinsic) (opSig : Sig) (proof : KTm) (expect : String)
+      (cmpSig : Option Sig := none) : TraitCase :=
+    { name, fns := [("pair_get", pairGetSig), ("cmp", cmpSig.getD (primSig cmp [u8, u8] .bool)), ("op", opSig)],
+      bodies := [("pair_get", pairGetBody)],
+      sig := { params := [("x", .val, u8), ("y", .val, u8)], ret := .owned u8 },
+      body := .var "c" .bool (.assign (loc "c")
+        (.call { callee := .fn "cmp" } [.val (.copy (loc "x")), .val (.copy (loc "y"))] [] [] [])
+        (.case (.copy (loc "c")) "h"
+          [("true", none, .var "r" u8 (.assign (loc "r")
+              (.call { callee := .fn "op" } [.val (.copy (loc "x")), .val (.copy (loc "y"))] [.term proof] [] [])
+              (.ret (.copy (loc "r")) []))),
+           ("false", none, .ret (.const (.int 0 8 false)) [])])),
+      expect }
+  let (mx, my) := (intModel 8 false "x", intModel 8 false "y")
+  -- `fn op(a0: u8, a1: u8; pf: @(a0 < a1)) -> u8`, trusted.
+  let ltSig : Sig :=
+    { params := [("a0", .val, u8), ("a1", .val, u8)], ret := .owned u8,
+      needs := [{ name := "pf", ty := .ty (natLt (intModel 8 false "a0") (intModel 8 false "a1")) }] }
+  let divSig := primSig (.arith .div .proved) [u8, u8] u8 nonZero
+  let neProof := apps (c "Nat.beq.refute") [mx, my, apps (c "Bool.not.true") [apps (c "Nat.beq") [mx, my], v "h"]]
+  let ltSound := apps (c "Nat.ble.sound") [.app (c "Nat.succ") mx, my, v "h"]
+  -- `fn main(x: u8, y: u8; h: @(x + y < 256)) -> u8 { r := op(copy x, copy y; h);
+  -- s := sum(copy x, copy y, copy r; Eq.refl (x + y)); return copy s }`: a
+  -- proved addition's result is the exact sum (`core.check.prim`).
+  let exact (name : String) (opSig : Sig) (expect : String) : TraitCase :=
+    let sumSig : Sig :=
+      { params := [("a0", .val, u8), ("a1", .val, u8), ("a2", .val, u8)], ret := .owned u8,
+        needs := [{ name := "pf", ty := .ty (eq (c "Nat") (intModel 8 false "a2")
+          (apps (c "Nat.add") [intModel 8 false "a0", intModel 8 false "a1"])) }] }
+    { name, fns := [("pair_get", pairGetSig), ("op", opSig), ("sum", sumSig)],
+      bodies := [("pair_get", pairGetBody)],
+      sig := { params := [("x", .val, u8), ("y", .val, u8)], ret := .owned u8,
+               needs := if opSig.needs.isEmpty then [] else [{ name := "h", ty := .ty sumXY }] },
+      body := .var "r" u8 (.assign (loc "r")
+        (.call { callee := .fn "op" } [.val (.copy (loc "x")), .val (.copy (loc "y"))]
+          (if opSig.needs.isEmpty then [] else [.term (v "h")]) [] [])
+        (.var "s" u8 (.assign (loc "s")
+          (.call { callee := .fn "sum" } [.val (.copy (loc "x")), .val (.copy (loc "y")), .val (.copy (loc "r"))]
+            [.term (apps (c "Eq.refl" [1]) [c "Nat", apps (c "Nat.add") [intModel 8 false "x", intModel 8 false "y"]])] [] [])
+          (.ret (.copy (loc "s")) [])))),
+      expect }
+  [ exact "a proved addition's result is the exact sum"
+      (primSig (.arith .add .proved) [u8, u8] u8 (proofOf sumFits)) "ok",
+    exact "a wrapping addition's result is not known to be the exact sum"
+      (primSig (.arith .add .wrapping) [u8, u8] u8) "core.check.call",
+    branch "a branch on less-than knows the order" (.cmp .lt) ltSig ltSound "ok",
+    branch "a branch on at-most does not know the strict order" (.cmp .le) ltSig ltSound "core.check.call",
+    branch "a branch on less-than through an ordinary function knows nothing" (.cmp .lt) ltSig ltSound
+      "core.check.call" (cmpSig := some { params := [("a0", .val, u8), ("a1", .val, u8)], ret := .owned .bool }),
+    branch "a branch on not-equal knows the operands differ" (.cmp .ne)
+      { ltSig with needs := [{ name := "pf", ty := .ty (notProp (eq (c "Nat") (intModel 8 false "a0") (intModel 8 false "a1"))) }] }
+      neProof "ok",
+    branch "a branch on not-equal does not know the divisor is nonzero" (.cmp .ne) divSig neProof "core.check.call",
+    branch "a branch on greater-than knows the swapped order" (.cmp .gt)
+      { ltSig with needs := [{ name := "pf", ty := .ty (natLt (intModel 8 false "a1") (intModel 8 false "a0")) }] }
+      (apps (c "Nat.ble.sound") [.app (c "Nat.succ") my, mx, v "h"]) "ok",
+    call "a proved addition called with a proof over its operands" sumXY "ok",
     call "a proved addition called with a proof over other values"
       (natLt (apps (c "Nat.add") [intModel 8 false "y", intModel 8 false "y"]) (.nat 256)) "core.check.call",
     prim "a wrapping addition" (primSig (.arith .add .wrapping) [u8, u8] u8) (expect := "ok"),
@@ -793,6 +895,39 @@ def primCases : List TraitCase :=
         (proofOf (natLt (intModel 8 false "a0") (.nat 128)))) (expect := "ok"),
     prim "a proved widening conversion, which owes nothing"
       (primSig (.convert .proved) [u8] (.int 32 false) (proofOf (c "True"))) (expect := "core.check.prim"),
+    prim "a count of one bits" (primSig (.bits .countOnes) [.int 64 true] (.int 32 false)) (expect := "ok"),
+    prim "a count of one bits as the operand's type" (primSig (.bits .countOnes) [.int 64 false] (.int 64 false))
+      (expect := "core.check.prim"),
+    prim "a count of zero bits" (primSig (.bits .countZeros) [u8] (.int 32 false)) (expect := "ok"),
+    prim "a count of zero bits of a bool" (primSig (.bits .countZeros) [.bool] (.int 32 false))
+      (expect := "core.check.prim"),
+    prim "a count of leading zeros" (primSig (.bits .leadingZeros) [.int 16 false] (.int 32 false)) (expect := "ok"),
+    prim "a count of leading zeros owing a proof" (primSig (.bits .leadingZeros) [.int 16 false] (.int 32 false) (proofOf (c "True")))
+      (expect := "core.check.prim"),
+    prim "a count of trailing zeros" (primSig (.bits .trailingZeros) [.int 128 false] (.int 32 false)) (expect := "ok"),
+    prim "a count of trailing zeros of two operands" (primSig (.bits .trailingZeros) [.int 128 false, .int 128 false] (.int 32 false))
+      (expect := "core.check.prim"),
+    prim "a left rotation by a u32" (primSig (.bits .rotateLeft) [.int 32 true, .int 32 false] (.int 32 true)) (expect := "ok"),
+    prim "a left rotation by a u8" (primSig (.bits .rotateLeft) [.int 32 true, u8] (.int 32 true))
+      (expect := "core.check.prim"),
+    prim "a right rotation by a u32" (primSig (.bits .rotateRight) [u8, .int 32 false] u8) (expect := "ok"),
+    prim "a right rotation giving another type" (primSig (.bits .rotateRight) [u8, .int 32 false] (.int 8 true))
+      (expect := "core.check.prim"),
+    prim "a byte swap" (primSig (.bits .swapBytes) [.int 64 false] (.int 64 false)) (expect := "ok"),
+    prim "a byte swap giving a count" (primSig (.bits .swapBytes) [.int 64 false] (.int 32 false))
+      (expect := "core.check.prim"),
+    prim "little-endian bytes of a u32" (primSig (.bytes .toLe) [.int 32 false] (.array u8 (.lit 4))) (expect := "ok"),
+    prim "little-endian bytes of a u32 as eight bytes" (primSig (.bytes .toLe) [.int 32 false] (.array u8 (.lit 8)))
+      (expect := "core.check.prim"),
+    prim "big-endian bytes of an i16" (primSig (.bytes .toBe) [.int 16 true] (.array u8 (.lit 2))) (expect := "ok"),
+    prim "big-endian bytes of an i16 as signed bytes" (primSig (.bytes .toBe) [.int 16 true] (.array (.int 8 true) (.lit 2)))
+      (expect := "core.check.prim"),
+    prim "a u64 from little-endian bytes" (primSig (.bytes .fromLe) [.array u8 (.lit 8)] (.int 64 false)) (expect := "ok"),
+    prim "a u64 from four bytes" (primSig (.bytes .fromLe) [.array u8 (.lit 4)] (.int 64 false))
+      (expect := "core.check.prim"),
+    prim "an i8 from big-endian bytes" (primSig (.bytes .fromBe) [.array u8 (.lit 1)] (.int 8 true)) (expect := "ok"),
+    prim "a bool from big-endian bytes" (primSig (.bytes .fromBe) [.array u8 (.lit 1)] .bool)
+      (expect := "core.check.prim"),
     prim "a primitive operation with a body" (primSig (.arith .add .wrapping) [u8, u8] u8)
       [("op", .ret (.copy (loc "a0")) [])] (expect := "core.check.prim") ]
 
@@ -888,6 +1023,29 @@ def copyCases : List TraitCase :=
     case_ "a struct declared Copy and !Discard" (twoOf u8) [] "core.check.copy" [two true (linear := true)],
     case_ "a type parameter bounded Copy and ?Discard" T [{ name := "T", copy := true, maybeLinear := true }]
       "core.check.copy" ]
+
+/-- A `Drop` implementation's `drop` (`core.check.drop-def`):
+`struct Hold<T: Flag> { v: T }` with `impl<T: Flag> Drop for Hold<T>`,
+whose `drop` must take the type's own parameters with the bounds the
+type declares. `fn main() -> bool { true }`. -/
+def dropDefCases : List TraitCase :=
+  let flag : TyParam := { name := "T", bounds := ["Flag"] }
+  let hold (ps : List TyParam) (plain := false) : StructDecl :=
+    { name := "Hold", typeParams := ps, fields := [("v", .param "T")], plain, drop := some "hold_drop" }
+  let holdDrop (ps : List TyParam) (dropDef := true) : Sig :=
+    { typeParams := ps, params := [("self", .mut, .named "Hold" [.param "T"] [])], ret := .owned (.tuple [])
+      dropDef }
+  let case_ (name : String) (decl : List TyParam) (drop : List TyParam) (expect : String) (plain := false)
+      (dropDef := true) : TraitCase :=
+    { name, structs := [hold decl plain], fns := [("pair_get", pairGetSig), ("hold_drop", holdDrop drop dropDef)]
+      bodies := [("pair_get", pairGetBody), ("hold_drop", .ret (.const .unit) [])]
+      sig := { params := [], ret := .owned .bool }, body := .ret (.const (.bool true)) [], expect }
+  [ case_ "a drop at the type's bounded parameter" [flag] [flag] "ok",
+    case_ "a drop at an unbounded parameter" [{ name := "T" }] [{ name := "T" }] "ok",
+    case_ "a drop that leaves out the type's bound" [flag] [{ name := "T" }] "core.check.drop-def",
+    case_ "a drop that adds a bound the type does not declare" [{ name := "T" }] [flag] "core.check.drop-def",
+    case_ "a drop of a type declared with no cleanup" [flag] [flag] "core.check.drop-def" (plain := true),
+    case_ "a drop not marked as a Drop implementation's" [flag] [flag] "core.check.drop-def" (dropDef := false) ]
 
 /-- `clear p` (RFC 0032, `core.check.clear`): `fn main(..) -> bool`. -/
 def clearCases : List TraitCase :=
@@ -1179,8 +1337,63 @@ def arithCases : List Case := [
     factBody (eq (c "Int") w (intNum (2^128 - 1))) (refl (c "Int") (intNum (2^128 - 1))), "ok"⟩,
   ⟨"Nat division on numerals", nowSig,
     factBody (eq (c "Nat") (apps (c "Nat.div") [.nat 17, .nat 5]) (.nat 3)) (refl (c "Nat") (.nat 3)), "ok"⟩,
+  ⟨"a shift right on Nat divides by a power of two", nowSig,
+    factBody (eq (c "Nat") (apps (c "shr") [.nat 1000, .nat 3]) (.nat 125)) (refl (c "Nat") (.nat 125)), "ok"⟩,
+  ⟨"a shift left on Nat multiplies by a power of two", nowSig,
+    factBody (eq (c "Nat") (apps (c "shl") [.nat 3, .nat 4]) (.nat 48)) (refl (c "Nat") (.nat 48)), "ok"⟩,
   ⟨"Nat remainder by zero leaves the dividend", nowSig,
-    factBody (eq (c "Nat") (apps (c "Nat.mod") [.nat 17, .nat 0]) (.nat 17)) (refl (c "Nat") (.nat 17)), "ok"⟩]
+    factBody (eq (c "Nat") (apps (c "Nat.mod") [.nat 17, .nat 0]) (.nat 17)) (refl (c "Nat") (.nat 17)), "ok"⟩,
+  ⟨"a negative Int is below a positive one, decided", nowSig,
+    factBody (eq boolTy (apps (c "Int.blt") [intNum (-3), intNum 2]) (c "Bool.true")) (refl boolTy (c "Bool.true")), "ok"⟩,
+  ⟨"Int.ble decides the order of two negatives", nowSig,
+    factBody (eq boolTy (apps (c "Int.ble") [intNum (-2), intNum (-3)]) (c "Bool.false")) (refl boolTy (c "Bool.false")), "ok"⟩,
+  ⟨"Int.blt is strict", nowSig,
+    factBody (eq boolTy (apps (c "Int.blt") [intNum 5, intNum 5]) (c "Bool.true")) (refl boolTy (c "Bool.true")), "core.syntax.terms"⟩,
+  ⟨"Int.beq tells the constructors apart", nowSig,
+    factBody (eq boolTy (apps (c "Int.beq") [intNum (-1), intNum 0]) (c "Bool.false")) (refl boolTy (c "Bool.false")), "ok"⟩,
+  ⟨"Bool.and of the deciders", nowSig,
+    factBody (eq boolTy (apps (c "Bool.and") [apps (c "Nat.beq") [.nat 4, .nat 4], apps (c "Nat.ble") [.nat 9, .nat 2]]) (c "Bool.false")) (refl boolTy (c "Bool.false")), "ok"⟩,
+  ⟨"a negative Int below a positive one, by its decider", nowSig,
+    factBody (apps (c "Int.lt") [intNum (-3), intNum 2])
+      (apps (c "Int.blt.sound") [intNum (-3), intNum 2, refl boolTy (c "Bool.true")]), "ok"⟩,
+  ⟨"two negatives ordered by their decider", nowSig,
+    factBody (apps (c "Int.le") [intNum (-9), intNum (-4)])
+      (apps (c "Int.ble.sound") [intNum (-9), intNum (-4), refl boolTy (c "Bool.true")]), "ok"⟩,
+  ⟨"a strict order its decider refutes", nowSig,
+    factBody (apps (c "Int.lt") [intNum 5, intNum 5])
+      (apps (c "Int.blt.sound") [intNum 5, intNum 5, refl boolTy (c "Bool.true")]), "core.syntax.terms"⟩,
+  ⟨"Nat order by its decider", nowSig,
+    factBody (apps (c "Nat.le") [.nat 3, .nat 9])
+      (apps (c "Nat.ble.sound") [.nat 3, .nat 9, refl boolTy (c "Bool.true")]), "ok"⟩,
+  ⟨"Int equality by its decider", nowSig,
+    factBody (eq (c "Int") (intNum (-7)) (intNum (-7)))
+      (apps (c "Int.beq.sound") [intNum (-7), intNum (-7), refl boolTy (c "Bool.true")]), "ok"⟩,
+  ⟨"an Int equality its decider refutes", nowSig,
+    factBody (eq (c "Int") (intNum 7) (intNum (-7)))
+      (apps (c "Int.beq.sound") [intNum 7, intNum (-7), refl boolTy (c "Bool.true")]), "core.syntax.terms"⟩,
+  ⟨"Int and of two negatives", nowSig, factBody (intFact "Int.land" (-6) (-11) (-16)).1 (intFact "Int.land" (-6) (-11) (-16)).2, "ok"⟩,
+  ⟨"Int and of mixed signs", nowSig, factBody (intFact "Int.land" 13 (-6) 8).1 (intFact "Int.land" 13 (-6) 8).2, "ok"⟩,
+  ⟨"Int or of mixed signs", nowSig, factBody (intFact "Int.lor" 5 (-8) (-3)).1 (intFact "Int.lor" 5 (-8) (-3)).2, "ok"⟩,
+  ⟨"Int or of two negatives", nowSig, factBody (intFact "Int.lor" (-6) (-11) (-1)).1 (intFact "Int.lor" (-6) (-11) (-1)).2, "ok"⟩,
+  ⟨"Int xor of mixed signs", nowSig, factBody (intFact "Int.xor" 5 (-8) (-3)).1 (intFact "Int.xor" 5 (-8) (-3)).2, "ok"⟩,
+  ⟨"Int xor is not or", nowSig, factBody (intFact "Int.xor" (-6) (-11) (-1)).1 (intFact "Int.xor" (-6) (-11) (-1)).2, "core.syntax.terms"⟩,
+  ⟨"a right shift of a negative Int floors", nowSig,
+    factBody (eq (c "Int") (apps (c "Int.shr") [intNum (-7), .nat 1]) (intNum (-4))) (refl (c "Int") (intNum (-4))), "ok"⟩,
+  ⟨"a left shift of a negative Int", nowSig,
+    factBody (eq (c "Int") (apps (c "Int.shl") [intNum (-3), .nat 2]) (intNum (-12))) (refl (c "Int") (intNum (-12))), "ok"⟩,
+  ⟨"the complement of an Int", nowSig,
+    factBody (eq (c "Int") (.app (c "Int.lnot") (intNum 5)) (intNum (-6))) (refl (c "Int") (intNum (-6))), "ok"⟩,
+  ⟨"Nat xor on numerals", nowSig,
+    factBody (eq (c "Nat") (apps (c "Nat.xor") [.nat 12, .nat 10]) (.nat 6)) (refl (c "Nat") (.nat 6)), "ok"⟩,
+  ⟨"Int inequality by its decider", nowSig,
+    factBody (.pi (eq (c "Int") (intNum 7) (intNum (-7))) (c "False"))
+      (apps (c "Int.beq.refute") [intNum 7, intNum (-7), refl boolTy (c "Bool.false")]), "ok"⟩,
+  ⟨"a Nat order refuted by its decider", nowSig,
+    factBody (.pi (apps (c "Nat.le") [.nat 9, .nat 3]) (c "False"))
+      (apps (c "Nat.ble.refute") [.nat 9, .nat 3, refl boolTy (c "Bool.false")]), "ok"⟩,
+  ⟨"a true order is not refuted", nowSig,
+    factBody (.pi (apps (c "Int.lt") [intNum (-1), intNum 0]) (c "False"))
+      (apps (c "Int.blt.refute") [intNum (-1), intNum 0, refl boolTy (c "Bool.false")]), "core.syntax.terms"⟩]
 
 /-- Each case as a program of its own: its function is `main`, after the
 declarations of `withDecls`. The base program needs `DeedLitmus.withWitnesses`
@@ -1196,7 +1409,8 @@ def programs (base : Program) : List (String × Program) :=
   dropCases.map (fun t => (s!"drops, {t.name}", traitProgram P t)) ++
   clearCases.map (fun t => (s!"clears, {t.name}", traitProgram P t)) ++
   consumeCases.map (fun t => (s!"consuming arms, {t.name}", traitProgram P t)) ++
-  copyCases.map fun t => (s!"copies, {t.name}", traitProgram P t)
+  copyCases.map (fun t => (s!"copies, {t.name}", traitProgram P t)) ++
+  dropDefCases.map fun t => (s!"drop definitions, {t.name}", traitProgram P t)
 
 /-- Each fill case as a program of its own, its function `main`. -/
 def fillPrograms (base : Program) : List (String × Program) :=

@@ -108,11 +108,11 @@ static inline pv_wide_quot_rem pv_wide_divmod(pv_u128 n, pv_u128 d) {
     return (pv_wide_quot_rem){q, n};
 }
 static inline pv_u128 pv_div_u128(pv_u128 a, pv_u128 b) {
-    if (b.hi == 0 && b.lo == 0) pv_abort("integer division by zero");
+    if (b.hi == 0 && b.lo == 0) { pv_abort("integer division by zero"); }
     return pv_wide_divmod(a, b).quotient;
 }
 static inline pv_u128 pv_mod_u128(pv_u128 a, pv_u128 b) {
-    if (b.hi == 0 && b.lo == 0) pv_abort("integer division by zero");
+    if (b.hi == 0 && b.lo == 0) { pv_abort("integer division by zero"); }
     return pv_wide_divmod(a, b).remainder;
 }
 static inline pv_i128 pv_div_i128(pv_i128 a, pv_i128 b) {
@@ -137,7 +137,7 @@ static inline pv_i128 pv_bxor_i128(pv_i128 a, pv_i128 b) { return pv_bxor_u128(a
 
 /* Division by zero aborts in every mode (issues/ir-primitive-modes.md). */
 static inline pv_u128 pv_wide_nonzero(pv_u128 b) {
-    if (b.hi == 0 && b.lo == 0) pv_abort("integer division by zero");
+    if (b.hi == 0 && b.lo == 0) { pv_abort("integer division by zero"); }
     return b;
 }
 /* Wrapping: the result modulo 2^128. */
@@ -193,14 +193,22 @@ static inline bool pv_mul_o_i128(pv_i128 a, pv_i128 b) {
 }
 #define PV_WIDE_CHECKED(tag, ty) \
 static inline ty pv_add_##tag(ty a, ty b) { \
-    if (pv_add_o_##tag(a, b)) pv_abort("integer addition overflow"); return pv_add_w_##tag(a, b); \
+    if (pv_add_o_##tag(a, b)) { pv_abort("integer addition overflow"); } return pv_add_w_##tag(a, b); \
 } \
 static inline ty pv_sub_##tag(ty a, ty b) { \
-    if (pv_sub_o_##tag(a, b)) pv_abort("integer subtraction overflow"); return pv_sub_w_##tag(a, b); \
+    if (pv_sub_o_##tag(a, b)) { pv_abort("integer subtraction overflow"); } return pv_sub_w_##tag(a, b); \
 } \
 static inline ty pv_mul_##tag(ty a, ty b) { \
-    if (pv_mul_o_##tag(a, b)) pv_abort("integer multiplication overflow"); return pv_mul_w_##tag(a, b); \
+    if (pv_mul_o_##tag(a, b)) { pv_abort("integer multiplication overflow"); } return pv_mul_w_##tag(a, b); \
 }
 PV_WIDE_CHECKED(u128, pv_u128)
 PV_WIDE_CHECKED(i128, pv_i128)
 #undef PV_WIDE_CHECKED
+
+/* Bit counts of a 128-bit value (ops.int.bit-methods), from its halves. */
+static inline uint32_t pv_ones_h64(uint64_t x) { uint32_t n = 0; while (x) { n += (uint32_t)(x & 1u); x >>= 1; } return n; }
+static inline uint32_t pv_lz_h64(uint64_t x) { uint32_t n = 64; while (x) { n--; x >>= 1; } return n; }
+static inline uint32_t pv_tz_h64(uint64_t x) { if (!x) return 64; uint32_t n = 0; while (!(x & 1u)) { n++; x >>= 1; } return n; }
+static inline uint32_t pv_ones_u128(pv_u128 x) { return pv_ones_h64(pv_u128_hi(x)) + pv_ones_h64(pv_u128_lo(x)); }
+static inline uint32_t pv_lz_u128(pv_u128 x) { uint64_t hi = pv_u128_hi(x); return hi ? pv_lz_h64(hi) : 64 + pv_lz_h64(pv_u128_lo(x)); }
+static inline uint32_t pv_tz_u128(pv_u128 x) { uint64_t lo = pv_u128_lo(x); return lo ? pv_tz_h64(lo) : 64 + pv_tz_h64(pv_u128_hi(x)); }

@@ -1,0 +1,267 @@
+#[plain]
+struct GPair<T> { a: T, b: T }
+
+#[drop(guard_drop)]
+struct Guard { n: u32 }
+
+#[plain]
+struct Outer { g: Guard, x: u32 }
+
+#[drop(holder_drop)]
+struct Holder<T> { v: T }
+
+#[drop(vhold_drop)]
+struct VHold<T: Val> { v: T }
+
+#[plain]
+enum GOpt<T> { None, Some(T) }
+
+trait Val {
+    interface := fun _: Sort 1 => Bool;
+    fn val(x: &Self) -> (result: val u32);
+}
+
+trait Big: Val {
+    interface := fun _: Sort 1 => Bool;
+    fn big(x: &Self) -> (result: val u32);
+    default big = big_default;
+}
+
+trait Pass {
+    interface := fun _: Sort 1 => Bool;
+    fn pass<U>(x: &Self, y: U) -> (result: val U);
+    fn keep<U>(x: &Self, y: U, n: u32) -> (result: val u32);
+}
+
+impl Val for u8 {
+    witness := Bool.true;
+    val = u8_val;
+}
+
+impl Val for u64 {
+    witness := Bool.true;
+    val = u64_val;
+}
+
+impl<T: Val> Val for GPair<T> {
+    witness := Bool.true;
+    val = pair_val;
+}
+
+impl Pass for u8 {
+    witness := Bool.true;
+    pass = u8_pass;
+    keep = u8_keep;
+}
+
+impl Big for u8 {
+    witness := Bool.true;
+    big = u8_big;
+}
+
+impl Big for u64 {
+    witness := Bool.true;
+}
+
+#[intrinsic(drop)]
+fn drop<T>(x: T) -> (result: val ());
+
+#[intrinsic(add wrapping)]
+fn add(a0: u32, a1: u32) -> (result: val u32);
+
+fn u8_val(x: &u8) -> (result: val u32) {
+    return (10u32)
+}
+
+fn u64_val(x: &u64) -> (result: val u32) {
+    return (20u32)
+}
+
+fn u8_big(x: &u8) -> (result: val u32) {
+    return (100u32)
+}
+
+#[drop_def]
+fn guard_drop(self: &mut Guard) -> (result: val ()) {
+    return (())
+}
+
+fn id<T>(x: T) -> (result: val T) {
+    return (move x)
+}
+
+fn mk<T>(x: T, y: T) -> (result: val GPair<T>) {
+    var p: GPair<T>;
+    p := GPair<T> { a = move x, b = move y };
+    return (move p)
+}
+
+fn swap<T>(p: GPair<T>) -> (result: val GPair<T>) {
+    unpack p;
+    var q: GPair<T>;
+    q := GPair<T> { a = move p.b, b = move p.a };
+    return (move q)
+}
+
+fn nest<T>(x: T, y: T) -> (result: val GPair<T>) {
+    var p: GPair<T>;
+    p := mk<T>(move x, move y);
+    var q: GPair<T>;
+    q := id<GPair<T>>(move p);
+    return (move q)
+}
+
+fn sum<T: Val>(x: &T, y: &T) -> (result: val u32) {
+    var a: u32;
+    a := Val<T>::val(&x);
+    var b: u32;
+    b := Val<T>::val(&y);
+    var r: u32;
+    r := add(copy a, copy b);
+    return (copy r)
+}
+
+fn get_or<T>(o: GOpt<T>, d: T) -> (result: val T) {
+    case move o as h of {
+        None() => {
+            return (move d)
+        }
+        Some(x) => {
+            var u: ();
+            u := drop<T>(move d);
+            return (move x)
+        }
+    }
+}
+
+fn big_default<Self: Big>(x: &Self) -> (result: val u32) {
+    var a: u32;
+    a := Val<Self>::val(&x);
+    return (copy a)
+}
+
+fn pair_val<T: Val>(x: &GPair<T>) -> (result: val u32) {
+    return (30u32)
+}
+
+fn both<T: Big>(x: &T) -> (result: val u32) {
+    var a: u32;
+    a := Big<T>::big(&x);
+    var b: u32;
+    b := Val<T>::val(&x);
+    var r: u32;
+    r := add(copy a, copy b);
+    return (copy r)
+}
+
+fn second<A, B>(x: A, y: B) -> (result: val B) {
+    var u: ();
+    u := drop<A>(move x);
+    return (move y)
+}
+
+fn mixed<T>(x: T) -> (result: val u32) {
+    var r: u32;
+    r := second<T, u32>(move x, 5u32);
+    return (copy r)
+}
+
+fn u8_pass<U>(x: &u8, y: U) -> (result: val U) {
+    return (move y)
+}
+
+fn u8_keep<U>(x: &u8, y: U, n: u32) -> (result: val u32) {
+    var u: ();
+    u := drop<U>(move y);
+    return (copy n)
+}
+
+fn pass_dyn<T: Pass, V>(s: &T, v: V) -> (result: val V) {
+    var r: V;
+    r := Pass<T>::pass<V>(&s, move v);
+    return (move r)
+}
+
+fn pass_u32<T: Pass>(s: &T) -> (result: val u32) {
+    var r: u32;
+    r := Pass<T>::pass<u32>(&s, 6u32);
+    return (copy r)
+}
+
+fn keep_dyn<T: Pass, V>(s: &T, v: V) -> (result: val u32) {
+    var r: u32;
+    r := Pass<T>::keep<V>(&s, move v, 4u32);
+    return (copy r)
+}
+
+fn consume<T>(x: T) -> (result: val u32) {
+    var u: ();
+    u := drop<T>(move x);
+    return (1u32)
+}
+
+fn pair_drop<T>(x: T, y: T) -> (result: val u32) {
+    var v: GPair<T>;
+    v := GPair<T> { a = move x, b = move y };
+    var u: ();
+    u := drop<GPair<T>>(move v);
+    return (2u32)
+}
+
+fn opt_drop<T>(x: T) -> (result: val u32) {
+    var v: GOpt<T>;
+    v := GOpt<T>::Some(move x);
+    var u: ();
+    u := drop<GOpt<T>>(move v);
+    return (3u32)
+}
+
+fn tup_drop<T>(x: T) -> (result: val u32) {
+    var v: (T, u32);
+    v := (move x, 5u32);
+    var u: ();
+    u := drop<(T, u32)>(move v);
+    return (4u32)
+}
+
+fn hold_drop<T>(x: T) -> (result: val u32) {
+    var v: Holder<T>;
+    v := Holder<T> { v = move x };
+    var u: ();
+    u := drop<Holder<T>>(move v);
+    return (5u32)
+}
+
+#[drop_def]
+fn holder_drop<T>(self: &mut Holder<T>) -> (result: val ()) {
+    return (())
+}
+
+#[drop_def]
+fn vhold_drop<T: Val>(self: &mut VHold<T>) -> (result: val ()) {
+    var n: u32;
+    n := Val<T>::val(&self.v);
+    return (())
+}
+
+fn vhold_dropper<T: Val>(x: T) -> (result: val u32) {
+    var v: VHold<T>;
+    v := VHold<T> { v = move x };
+    var u: ();
+    u := drop<VHold<T>>(move v);
+    return (6u32)
+}
+
+fn main() -> (result: val u32) {
+    var g: Guard;
+    g := Guard { n = 1u32 };
+    var h: Guard;
+    h := Guard { n = 2u32 };
+    var a: u32;
+    a := pair_drop<Guard>(move g, move h);
+    var b: u32;
+    b := pair_drop<u64>(1u64, 2u64);
+    var r: u32;
+    r := add(copy a, copy b);
+    return (copy r)
+}

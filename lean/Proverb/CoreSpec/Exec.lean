@@ -25,6 +25,8 @@ variable {Tm LT : Type} [DecidableEq Tm] [DecidableEq LT]
 deriving instance BEq for RProj
 deriving instance BEq for RPlace
 deriving instance BEq for CTy
+deriving instance BEq for Bound
+deriving instance BEq for TyParam
 deriving instance BEq for Callee
 deriving instance BEq for Target
 deriving instance BEq for Content
@@ -41,7 +43,7 @@ structure Oracle (Tm LT : Type) where
   hasType : List (String × LT) → Tm → LT → Bool
   conv : List (String × LT) → List Tm → LT → LT → Bool
   convTy : List (String × LT) → List Tm → CTy Tm LT → CTy Tm LT → Bool
-  implements : CTy Tm LT → String → Bool
+  implements : CTy Tm LT → Bound Tm LT → Bool
   copy : CTy Tm LT → Bool
   plain : CTy Tm LT → Bool
   droppable : CTy Tm LT → Bool
@@ -61,6 +63,8 @@ structure Oracle (Tm LT : Type) where
   fillTy : List (Nat × Tm) → LT → LT := fun _ A => A
   /-- The id of a term that is a hole. -/
   hole? : Tm → Option Nat := fun _ => none
+  /-- The term that names a logical variable. -/
+  var : String → Option Tm := fun _ => none
   /-- A hole's first step (`logic.hole`): the newest fact in `L` whose type
   is the one wanted, up to evaluation. -/
   solve : List (String × LT) → LT → Option Tm := fun _ _ => none
@@ -325,6 +329,24 @@ def intrinsicOk (i : Intrinsic) (sig : FnSig Tm LT) : Bool :=
     let v := if m == .overflowing then (match r with | .tuple [v, .bool] => v | _ => .bool) else r
     a.intOf?.isSome && v.intOf?.isSome && (m != .overflowing || r matches .tuple [_, .bool]) &&
       sig.needs.length == proofs m
+  -- Total: counts give `u32`; a rotation takes a `u32` count.
+  | .bits op, ins, .owned r => sig.needs.isEmpty &&
+    match op, ins with
+    | .countOnes, [a] | .countZeros, [a] | .leadingZeros, [a] | .trailingZeros, [a] =>
+      a.intOf?.isSome && r == .int 32 false
+    | .rotateLeft, [a, n] | .rotateRight, [a, n] =>
+      a.intOf?.isSome && sameScalar r a && n == .int 32 false
+    | .swapBytes, [a] => a.intOf?.isSome && sameScalar r a
+    | _, _ => false
+  -- `[u8; W/8]` and the integer of width `W`.
+  | .bytes op, [a], .owned r =>
+    let bytes (t : CTy Tm LT) (w : Nat) : Bool := match t with
+      | .array (.int 8 false) (.lit n) => n == w / 8
+      | _ => false
+    sig.needs.isEmpty &&
+    match op with
+    | .toLe | .toBe => (a.intOf?.map fun (w, _) => bytes r w) == some true
+    | .fromLe | .fromBe => (r.intOf?.map fun (w, _) => bytes a w) == some true
   | _, _, _ => false
 
 /-- `IndicesOk`. -/
@@ -337,12 +359,13 @@ def indices (L : List (String × LT)) : Inst Tm LT → List Tm → List (String 
   | _, _, _ => throw (err "core.check.call" "the number of logical indices differs")
 
 /-- `Instantiates`. -/
-def instantiate (L : List (String × LT)) (typeParams : List TyParam)
+def instantiate (L : List (String × LT)) (typeParams : List (TyParam Tm LT))
     (generic : List (String × LT)) (f : Target Tm LT) : Chk (Inst Tm LT) := do
   need (f.types.length == typeParams.length) (err "core.check.call" "the number of type arguments differs")
-  need ((typeParams.zip f.types).all fun e => e.1.bounds.all fun I => O.implements e.2 I)
+  let types := (typeParams.map TyParam.name).zip f.types
+  need ((typeParams.zip f.types).all fun e => e.1.bounds.all fun b => O.implements e.2 (b.subst types))
     (err "core.check.trait" "a type argument does not meet its bound")
-  indices K O L { types := (typeParams.map TyParam.name).zip f.types } f.indices generic
+  indices K O L { types, params := typeParams } f.indices generic
 
 def Operand.isMove : Operand Tm LT → Bool
   | .move _ => true
@@ -373,6 +396,24 @@ def nowsHere (S : State Tm LT) (hs : List (Nat × Option String)) : M Tm (List (
 def tyHere (S : State Tm LT) (A : LT) : M Tm LT := do
   let vs ← nowsHere S (O.holesTy A)
   pure (O.fillTy vs A)
+
+/-- A join point's or loop's parameters, their current values read where
+it is declared; a listed place's current value is its listed variable,
+which each arrival binds to the place's content there (`core.check.join`). -/
+def paramsHere (S : State Tm LT) (listed : List (String × String))
+    (ps : List (String × LT)) : M Tm (List (String × LT)) :=
+  ps.mapM fun (x, A) => do
+    let hs := O.holesTy A
+    let isListed (h : Nat × Option String) : Bool :=
+      match h.2 with
+      | some y => listed.any (·.1 == y)
+      | none => false
+    let mine := (hs.filter isListed).filterMap fun
+      | (i, some y) => (listed.lookup y).bind fun v => (O.var v).map ((i, ·))
+      | _ => none
+    modify fun g => { g with fills := g.fills ++ mine }
+    let vs ← nowsHere S (hs.filter (! isListed ·))
+    pure (x, O.fillTy (mine ++ vs) A)
 
 /-- A term written where a term of type `A` is wanted, with its current
 values filled in and, when it is a hole, the proof found for it
@@ -699,7 +740,7 @@ def passes (S : State Tm LT) (f : Target Tm LT) (as : List (Arg Tm LT)) (ls : Li
     M Tm (FnSig Tm LT × Inst Tm LT × State Tm LT × List (RPlace Tm × Tm) ×
       List (RPlace Tm × Mode) × List (String × Mode)) := do
   let some fs := D.sig f.callee | throw (noSig f.callee)
-  let idx ← indicesHere K O S { types := (fs.typeParams.map TyParam.name).zip f.types } f.indices fs.generic
+  let idx ← indicesHere K O S { types := (fs.typeParams.map TyParam.name).zip f.types, params := fs.typeParams } f.indices fs.generic
   let f := { f with indices := idx }
   let σ0 ← instantiate K O S.logic fs.typeParams fs.generic f
   need (fs.intrinsic != some .drop || f.types.all O.droppable)
@@ -856,9 +897,10 @@ def rval (S : State Tm LT) : RVal Tm LT → M Tm (CTy Tm LT × Tm × State Tm LT
       let .owned R := fs.ret | throw (err "core.check.accessor" "an accessor is called only by hold")
       let S3 ← writesAll K D O S2 ws
       let r ← fresh S3
-      let (S4, _) ← gives K (S3.addLogic [(r, K.snap (K.substTy σ R))]) (σ.bind fs.result (K.var r))
+      let v := K.callResult fs σ r
+      let (S4, _) ← gives K (S3.addLogic [(r, K.snap (K.substTy σ R))]) (σ.bind fs.result v)
         binds fs.gives
-      pure (K.substTy σ R, K.var r, S4)
+      pure (K.substTy σ R, v, S4)
   | .callPtr o as => do
     let (T, _, S1) ← operand K D O S o
     let .fnPtr ms Ts R := T | throw (err "core.check.call-pointer" "the operand is not a function pointer")
@@ -1216,6 +1258,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     inRest <| checkStmt sig J { S with known := (rp, v) :: S.known } s
   | .join j listed params body rest => do
     let outer ← takeJumps j
+    let params ← paramsHere O S listed params
     inChild 1 <| checkStmt sig ((j, { listed, params, base := S }) :: J) S rest
     let (U, moved) ← takeDiffs j
     putJumps j outer
@@ -1225,6 +1268,8 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let some js := J.lookup j | throw (err "core.check.join" s!"no join point {j}")
     arrives K O S j js as
   | .loop l listed params inits exitListed exitParams body rest => do
+    let params ← paramsHere O S listed params
+    let exitParams ← paramsHere O S exitListed exitParams
     let head : JoinSig Tm LT := { listed, params, base := S }
     let exit : JoinSig Tm LT := { listed := exitListed, params := exitParams, base := S }
     let outerHead ← takeJumps l

@@ -16,7 +16,7 @@ use super::ty::{RTy, Subst, bind};
 use super::{Cx, Instance, Kind, trait_decl, unsupported};
 use crate::ir::*;
 use crate::{IntegerValue, Result};
-pub(crate) use shared::thunk_abi;
+pub(crate) use shared::{byte_ptr, thunk_abi};
 
 pub(crate) struct Lowered {
     pub(crate) function: Function,
@@ -24,7 +24,7 @@ pub(crate) struct Lowered {
     pub(crate) callees: Vec<Instance>,
     /// The member tables it refers to, by trait and concrete type: a static
     /// past the program's own, `Root::Static(statics + k)`, is the `k`th.
-    pub(crate) tables: Vec<(String, Ty)>,
+    pub(crate) tables: Vec<(super::Table, Ty)>,
 }
 
 /// What a name stands for.
@@ -69,7 +69,7 @@ struct Fx<'a, 'p> {
     shared: Option<shared::Shared>,
     /// The member tables the function refers to: a static past the
     /// program's own, `Root::Static(statics + k)`, is the `k`th.
-    tables: Vec<(String, Ty)>,
+    tables: Vec<(super::Table, Ty)>,
 }
 
 fn tuple_index(f: &str) -> Result<usize> {
@@ -386,7 +386,17 @@ impl Fx<'_, '_> {
                     ));
                 }
             },
-            c::Operand::Const { c } => Some(constant(c)?),
+            c::Operand::Const { c } => {
+                // The program's type table holds every integer type an
+                // operand has, even one no local has.
+                if let Const::Int { width, signed, .. } = c {
+                    self.type_id(RTy::Int {
+                        bits: *width,
+                        signed: *signed,
+                    });
+                }
+                Some(constant(c)?)
+            }
             c::Operand::FnAddr { g, types, .. } => {
                 let types = types.iter().map(|t| self.close(t)).collect();
                 Some(Operand::Function(self.callee(g, types)?))
@@ -524,7 +534,8 @@ impl Fx<'_, '_> {
         }
         let args = self.args(&sig.params, args)?;
         if let Some(i) = sig.intrinsic {
-            return self.intrinsic(i, &sig.ret, args).map(Some);
+            let ins: Vec<Ty> = sig.params.iter().map(|q| q.1.1.clone()).collect();
+            return self.intrinsic(i, &ins, &sig.ret, args).map(Some);
         }
         Ok(Some(Value::Call(self.callee(&g, types)?, args)))
     }
@@ -626,6 +637,55 @@ impl Fx<'_, '_> {
             let id = self.callee(&f, args)?;
             return Ok(call(self, id, p));
         }
+        if let Ty::Array { elem, len } = t {
+            // Each element's glue, first to last, in a loop over the index.
+            let c::Len::Lit { n } = len else {
+                return Err(unsupported("an array whose length is a parameter"));
+            };
+            let g = self.glue(elem)?;
+            let u64t = RTy::Int {
+                bits: 64,
+                signed: false,
+            };
+            let u64c = |v: u64| Operand::Integer {
+                bits: 64,
+                signed: false,
+                value: IntegerValue::Unsigned(u128::from(v)),
+            };
+            let i = self.temp(u64t);
+            let init = self.emit(Stmt::Assign(Place::local(i), Value::Use(u64c(0))));
+            let done = self.temp(RTy::Bool);
+            let test = self.emit(Stmt::Assign(
+                Place::local(done),
+                Value::Prim(
+                    Op::Eq,
+                    Overflow::Checked,
+                    Operand::Read(Place::local(i)),
+                    u64c(*n),
+                ),
+            ));
+            let label = self.next_label;
+            self.next_label += 1;
+            let brk = self.emit(Stmt::Break(label));
+            let stay = self.emit(Stmt::Block(vec![]));
+            let exit = self.emit(Stmt::If(Operand::Read(Place::local(done)), brk, stay));
+            let mut q = p.clone();
+            q.path.push(Proj::Element(Index::Local(i)));
+            let drop = call(self, g, q);
+            // `i < n`, so `i + 1` fits.
+            let step = self.emit(Stmt::Assign(
+                Place::local(i),
+                Value::Prim(
+                    Op::Add,
+                    Overflow::Proved,
+                    Operand::Read(Place::local(i)),
+                    u64c(1),
+                ),
+            ));
+            let body = self.emit(Stmt::Block(vec![test, exit, drop, step]));
+            let looped = self.emit(Stmt::Loop(label, body));
+            return Ok(self.emit(Stmt::Block(vec![init, looped])));
+        }
         let calls = match t {
             Ty::Tuple { elems } => parts(self, &p, elems, &Proj::Field)?,
             Ty::Named { .. } if self.cx.structs.contains_key(named(t)) => {
@@ -653,9 +713,212 @@ impl Fx<'_, '_> {
         Ok(self.emit(Stmt::Block(stmts)))
     }
 
+    /// A total operation on an integer's bits or bytes (`ops.int.bit-methods`,
+    /// `ops.int.rotate`, `ops.int.bytes`), on the unsigned value of the same
+    /// bits: a count is the machine's; a rotation is two shifts joined by
+    /// `|`; bytes are shifts and conversions to and from `u8`.
+    fn bits_value(
+        &mut self,
+        i: c::Intrinsic,
+        ins: &[Ty],
+        ret: &Ty,
+        operands: Vec<Operand>,
+    ) -> Result<Value> {
+        let int = match (i, ins, ret) {
+            (
+                c::Intrinsic::Bytes {
+                    op: c::BytesOp::FromLe | c::BytesOp::FromBe,
+                },
+                _,
+                r,
+            ) => r,
+            (_, [a, ..], _) => a,
+            _ => return Err(unsupported("a primitive operation with the wrong operands")),
+        };
+        let Ty::Int { width: w, signed } = *int else {
+            return Err(unsupported("a primitive operation with the wrong operands"));
+        };
+        let unsigned = RTy::Int {
+            bits: w,
+            signed: false,
+        };
+        let u32c = |n: u32| Operand::U32(n);
+        // `o` as the unsigned integer of its bits.
+        let bits_of = |fx: &mut Self, o: Operand| -> Operand {
+            if !signed {
+                return o;
+            }
+            let to = fx.type_id(unsigned.clone());
+            let t = fx.temp(unsigned.clone());
+            fx.emit(Stmt::Assign(
+                Place::local(t),
+                Value::Convert(Overflow::Wrapping, o, to),
+            ));
+            Operand::Read(Place::local(t))
+        };
+        // The unsigned value `v` as the integer of the operation's type.
+        let of_bits = |fx: &mut Self, v: Value| -> Value {
+            if !signed {
+                return v;
+            }
+            let t = fx.temp(unsigned.clone());
+            fx.emit(Stmt::Assign(Place::local(t), v));
+            let to = fx.type_id(RTy::Int { bits: w, signed });
+            Value::Convert(Overflow::Wrapping, Operand::Read(Place::local(t)), to)
+        };
+        let tmp = |fx: &mut Self, rt: RTy, v: Value| -> Operand {
+            let t = fx.temp(rt);
+            fx.emit(Stmt::Assign(Place::local(t), v));
+            Operand::Read(Place::local(t))
+        };
+        let u8t = RTy::Int {
+            bits: 8,
+            signed: false,
+        };
+        // The bytes of the unsigned `u`, least significant first.
+        let to_bytes = |fx: &mut Self, u: Operand| -> Vec<Operand> {
+            let to = fx.type_id(u8t.clone());
+            (0..w / 8)
+                .map(|k| {
+                    let s = tmp(
+                        fx,
+                        unsigned.clone(),
+                        Value::Prim(Op::Shr, Overflow::Wrapping, u.clone(), u32c(8 * k)),
+                    );
+                    tmp(fx, u8t.clone(), Value::Convert(Overflow::Wrapping, s, to))
+                })
+                .collect()
+        };
+        // The unsigned value whose bytes, least significant first, are `bs`.
+        let from_bytes = |fx: &mut Self, bs: Vec<Operand>| -> Value {
+            let to = fx.type_id(unsigned.clone());
+            let mut acc: Option<Operand> = None;
+            for (k, b) in bs.into_iter().enumerate() {
+                let t = tmp(
+                    fx,
+                    unsigned.clone(),
+                    Value::Convert(Overflow::Wrapping, b, to),
+                );
+                let s = tmp(
+                    fx,
+                    unsigned.clone(),
+                    Value::Prim(Op::Shl, Overflow::Wrapping, t, u32c(8 * k as u32)),
+                );
+                acc = Some(match acc {
+                    None => s,
+                    Some(a) => tmp(
+                        fx,
+                        unsigned.clone(),
+                        Value::Prim(Op::BitOr, Overflow::Checked, a, s),
+                    ),
+                });
+            }
+            Value::Use(acc.expect("an integer has a byte"))
+        };
+        let mut operands = operands.into_iter();
+        let a = operands
+            .next()
+            .ok_or_else(|| unsupported("a primitive operation with the wrong operands"))?;
+        Ok(match i {
+            c::Intrinsic::Bits { op } => {
+                let u = bits_of(self, a);
+                match op {
+                    c::BitsOp::CountOnes => Value::Count(CountOp::Ones, u),
+                    c::BitsOp::CountZeros => {
+                        let n = tmp(
+                            self,
+                            RTy::Int {
+                                bits: 32,
+                                signed: false,
+                            },
+                            Value::Count(CountOp::Ones, u),
+                        );
+                        Value::Prim(Op::Sub, Overflow::Proved, u32c(w), n)
+                    }
+                    c::BitsOp::LeadingZeros => Value::Count(CountOp::LeadingZeros, u),
+                    c::BitsOp::TrailingZeros => Value::Count(CountOp::TrailingZeros, u),
+                    c::BitsOp::RotateLeft | c::BitsOp::RotateRight => {
+                        let n = operands
+                            .next()
+                            .ok_or_else(|| unsupported("a rotation with no count"))?;
+                        let u32t = RTy::Int {
+                            bits: 32,
+                            signed: false,
+                        };
+                        // `k = n % W` and `W - k`; shifts are exact, so a
+                        // shift by `W` gives zero.
+                        let k = tmp(
+                            self,
+                            u32t.clone(),
+                            Value::Prim(Op::Mod, Overflow::Wrapping, n, u32c(w)),
+                        );
+                        let j = tmp(
+                            self,
+                            u32t,
+                            Value::Prim(Op::Sub, Overflow::Proved, u32c(w), k.clone()),
+                        );
+                        let (first, second) = if op == c::BitsOp::RotateLeft {
+                            (Op::Shl, Op::Shr)
+                        } else {
+                            (Op::Shr, Op::Shl)
+                        };
+                        let x = tmp(
+                            self,
+                            unsigned.clone(),
+                            Value::Prim(first, Overflow::Wrapping, u.clone(), k),
+                        );
+                        let y = tmp(
+                            self,
+                            unsigned.clone(),
+                            Value::Prim(second, Overflow::Wrapping, u, j),
+                        );
+                        of_bits(self, Value::Prim(Op::BitOr, Overflow::Checked, x, y))
+                    }
+                    c::BitsOp::SwapBytes => {
+                        let mut bs = to_bytes(self, u);
+                        bs.reverse();
+                        let v = from_bytes(self, bs);
+                        of_bits(self, v)
+                    }
+                }
+            }
+            c::Intrinsic::Bytes { op } => match op {
+                c::BytesOp::ToLe | c::BytesOp::ToBe => {
+                    let u = bits_of(self, a);
+                    let mut bs = to_bytes(self, u);
+                    if op == c::BytesOp::ToBe {
+                        bs.reverse();
+                    }
+                    Value::Array(bs)
+                }
+                c::BytesOp::FromLe | c::BytesOp::FromBe => {
+                    // The array in a temporary, read byte by byte.
+                    let arr = RTy::Array(Box::new(u8t.clone()), u64::from(w / 8));
+                    let t = self.temp(arr);
+                    self.emit(Stmt::Assign(Place::local(t), Value::Use(a)));
+                    let mut bs: Vec<Operand> = (0..u64::from(w / 8))
+                        .map(|k| Operand::Read(Place::local(t).element(Index::Literal(k))))
+                        .collect();
+                    if op == c::BytesOp::FromBe {
+                        bs.reverse();
+                    }
+                    let v = from_bytes(self, bs);
+                    of_bits(self, v)
+                }
+            },
+            _ => unreachable!("a bits or bytes operation"),
+        })
+    }
+
     /// A primitive operation: its runtime arguments are its operands, and
     /// its proofs, if any, are erased already (`core.check.prim`).
-    fn intrinsic(&mut self, i: c::Intrinsic, ret: &FnResult, args: Vec<Arg>) -> Result<Value> {
+    fn intrinsic(
+        &mut self,
+        i: c::Intrinsic,
+        ins: &[Ty],
+        ret: &FnResult,
+        args: Vec<Arg>,
+    ) -> Result<Value> {
         let operands = args
             .into_iter()
             .map(|a| match a {
@@ -663,6 +926,12 @@ impl Fx<'_, '_> {
                 _ => Err(unsupported("a primitive operation on a borrowed place")),
             })
             .collect::<Result<Vec<_>>>()?;
+        if matches!(i, c::Intrinsic::Bits { .. } | c::Intrinsic::Bytes { .. }) {
+            let FnResult::Owned { ty: r } = ret else {
+                return Err(unsupported("a primitive operation that returns places"));
+            };
+            return self.bits_value(i, ins, r, operands);
+        }
         // An overflowing operation (`core.check.prim`) gives the pair of its
         // wrapped result and whether the exact one did not fit: two machine
         // operations, `Wrapping` and `Flag`, into temporaries.
@@ -1554,6 +1823,8 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
         Kind::Shared => return shared::lower_shared(cx, inst),
         Kind::Thunk { r#trait, member } => return shared::lower_thunk(cx, inst, r#trait, *member),
         Kind::Glue => return lower_glue(cx, inst),
+        Kind::RecordDrop => return lower_record_drop(cx, inst),
+        Kind::SharedGlue => return shared::lower_shared_glue(cx, inst),
         Kind::Instance if shared && !inst.types.is_empty() => {
             return shared::lower_adapter(cx, inst);
         }
@@ -1602,6 +1873,43 @@ fn lower_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
     let work = fx.glue_body(Place::local(x), t)?;
     let ret = fx.emit(Stmt::Return(Operand::Unit));
     let body = fx.emit(Stmt::Block(vec![work, ret]));
+    Ok(fx.finish(
+        instance_name(inst),
+        crate::Linkage::Internal,
+        params,
+        result,
+        Some(body),
+    ))
+}
+
+/// The drop entry of a concrete type's record, `fn(record: *u8, value:
+/// *u8)`: the type's drop glue on the value, or nothing for the entry of
+/// the types with no cleanup.
+fn lower_record_drop(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
+    let mut fx = Fx::new(cx, vec![]);
+    let record = fx.new_local("record", shared::byte_ptr());
+    let x = fx.new_local("x", shared::byte_ptr());
+    let params = [record, x]
+        .into_iter()
+        .map(|local| Param {
+            local,
+            mode: Mode::Value,
+        })
+        .collect();
+    let result = fx.type_id(RTy::Tuple(vec![]));
+    if let [t] = inst.types.as_slice() {
+        let rt = fx.rty(t)?;
+        let p = fx.typed_pointer(x, rt);
+        let glue = fx.glue(t)?;
+        let u = fx.temp(RTy::Tuple(vec![]));
+        fx.emit(Stmt::Assign(
+            Place::local(u),
+            Value::Call(glue, vec![Arg::Mutable(Place::local(p).deref())]),
+        ));
+    }
+    fx.emit(Stmt::Return(Operand::Unit));
+    let all = (0..fx.stmts.len()).map(StmtId).collect();
+    let body = fx.emit(Stmt::Block(all));
     Ok(fx.finish(
         instance_name(inst),
         crate::Linkage::Internal,

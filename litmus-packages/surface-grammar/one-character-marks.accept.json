@@ -1,0 +1,12 @@
+{
+  "question": "Do `>>` closing two type argument lists and `>>` as a shift both read?",
+  "spec": [
+    "syntax.lex.marks"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(v: Option<Option<u32>>, a: u32) -> bool {\n    a >> 1u32 > 0u32 && a<<1u32 >= 2u32 || a < 2u32\n}\n"
+  }
+}

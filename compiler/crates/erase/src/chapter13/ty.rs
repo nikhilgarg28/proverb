@@ -40,6 +40,10 @@ pub(crate) enum RTy {
     /// The member table of a trait: a function pointer per runtime member,
     /// of the shared ABI (`body::thunk_abi`).
     Table(String),
+    /// A type record, a type argument's witness in the shared ABI: its size,
+    /// its alignment, its drop `fn(*u8 record, *u8 value)` and the records
+    /// of `n` type arguments (issues/witness-table-dictionaries.md, R1).
+    Record(usize),
 }
 
 impl RTy {
@@ -107,6 +111,7 @@ impl fmt::Display for RTy {
             RTy::Never => f.write_str("!"),
             RTy::Erased => f.write_str("_"),
             RTy::Table(t) => write!(f, "table {t}"),
+            RTy::Record(n) => write!(f, "record {n}"),
         }
     }
 }

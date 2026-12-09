@@ -225,10 +225,19 @@ structure NeedsParam (LT : Type) where
   perm : Bool := false
   after : Option LT := none
 
+/-- A bound `I<U..>`: a trait and its arguments after the receiver, which
+may name the bounded parameter and the others in scope (`core.check.trait`). -/
+structure Bound (Tm LT : Type) where
+  trait : String
+  args : List (CTy Tm LT) := []
+  deriving Inhabited
+
+instance {Tm LT : Type} : Coe String (Bound Tm LT) := ⟨fun trait => { trait }⟩
+
 /-- A type parameter with the traits that bound it. -/
-structure TyParam where
+structure TyParam (Tm LT : Type) where
   name : String
-  bounds : List String := []
+  bounds : List (Bound Tm LT) := []
   /-- Marked `?Discard` (`types.param.discard`): no `drop` exists for it. -/
   maybeLinear : Bool := false
   /-- Bounded `Copy` (`types.param.copy`): its values may be copied
@@ -266,6 +275,19 @@ inductive OpMode where
   | proved | wrapping | overflowing
   deriving Repr, DecidableEq, Inhabited
 
+/-- The operations on an integer's `W`-bit representation
+(`ops.int.bit-methods`, `ops.int.rotate`): counts return `u32`; a rotation
+takes a `u32` count; all are total. -/
+inductive BitsOp where
+  | countOnes | countZeros | leadingZeros | trailingZeros | rotateLeft | rotateRight | swapBytes
+  deriving Repr, DecidableEq, Inhabited, BEq
+
+/-- An integer of width `W` to or from `[u8; W/8]`, least or most
+significant byte first (`ops.int.bytes`). -/
+inductive BytesOp where
+  | toLe | toBe | fromLe | fromBe
+  deriving Repr, DecidableEq, Inhabited, BEq
+
 /-- The primitive operation a bodyless function is (`core.check.prim`).
 Elaboration sets it from the standard library item's language attribute,
 and erasure maps it to the machine operation; nothing reads a function's
@@ -279,6 +301,11 @@ inductive Intrinsic where
   /-- `drop<T>(move p)` (`core.ctx.drop`): ends a whole value of a type that
   is `Discard` and not plain. -/
   | drop
+  /-- A total operation on an integer's bits (`ops.int.bit-methods`,
+  `ops.int.rotate`). -/
+  | bits (op : BitsOp)
+  /-- An integer to or from its bytes (`ops.int.bytes`). -/
+  | bytes (op : BytesOp)
   deriving Repr, DecidableEq, Inhabited
 
 /-- The operation takes a proof that its result is exact. -/
@@ -291,7 +318,7 @@ def Intrinsic.proved : Intrinsic → Bool
 `Scope::exit` says so (`core.check.enter`), and so does a function with the
 C ABI (`core.check.fn-address`, `core.check.foreign`). -/
 structure FnSig (Tm LT : Type) where
-  typeParams : List TyParam := []
+  typeParams : List (TyParam Tm LT) := []
   generic : List (String × LT) := []
   params : List (String × Mode × CTy Tm LT) := []
   needs : List (NeedsParam LT) := []

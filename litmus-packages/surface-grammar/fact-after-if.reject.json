@@ -1,0 +1,16 @@
+{
+  "question": "Is a branch's fact unknown after the `if` ends?",
+  "spec": [
+    "logic.facts.flow"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(n: u32, d: u32) -> u32 {\n    if d == 0 { } else { }\n    n / d\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove"
+  }
+}

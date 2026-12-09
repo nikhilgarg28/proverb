@@ -93,6 +93,8 @@ pub enum Rule {
     CtxDrop,
     #[serde(rename = "core.ctx.unsized")]
     CtxUnsized,
+    #[serde(rename = "core.syntax.decls")]
+    SyntaxDecls,
     #[serde(rename = "core.syntax.functions")]
     SyntaxFunctions,
     #[serde(rename = "core.syntax.places")]
@@ -157,6 +159,7 @@ impl Rule {
             Rule::Ctx => "core.ctx",
             Rule::CtxDrop => "core.ctx.drop",
             Rule::CtxUnsized => "core.ctx.unsized",
+            Rule::SyntaxDecls => "core.syntax.decls",
             Rule::SyntaxFunctions => "core.syntax.functions",
             Rule::SyntaxPlaces => "core.syntax.places",
             Rule::SyntaxStatements => "core.syntax.statements",

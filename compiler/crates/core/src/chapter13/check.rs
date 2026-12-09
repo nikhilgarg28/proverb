@@ -213,10 +213,20 @@ pub struct Checker<'k, 'p> {
     /// from the join point's, and the locals moved-out there.
     diffs: Vec<(String, Jump)>,
     /// Filling (`elab.hole`): holes and current values are resolved where
-    /// they stand, and what each resolved to is listed by id. Otherwise a
-    /// program holding one is rejected.
-    filling: bool,
+    /// they stand, each hole by elaboration's search and the proof it
+    /// returns checked there, and what each resolved to is listed by id.
+    /// With no search a program holding one is rejected.
+    search: Option<&'k dyn Search>,
     fills: Vec<(u32, Tm)>,
+}
+
+/// Elaboration's search for the proofs it leaves as holes (`elab.hole`):
+/// asked where a hole stands, with the facts in scope there and the
+/// proposition to prove. The checker checks the proof it returns as it
+/// checks a written one, so a search can make a program fail, never pass
+/// wrongly.
+pub trait Search {
+    fn solve(&self, k: &Kernel<'_>, l: &[(String, LogicalTy)], a: &LogicalTy) -> Option<Tm>;
 }
 
 impl<'k, 'p> Checker<'k, 'p> {
@@ -225,7 +235,7 @@ impl<'k, 'p> Checker<'k, 'p> {
             k,
             next: 0,
             diffs: vec![],
-            filling: false,
+            search: None,
             fills: vec![],
         }
     }
@@ -237,7 +247,7 @@ impl<'k, 'p> Checker<'k, 'p> {
     /// (`logic.capture`). They are listed by id.
     fn nows_here(&mut self, s: &State, hs: Vec<(u32, Option<String>)>) -> Chk<Vec<(u32, Tm)>> {
         need!(
-            hs.is_empty() || self.filling,
+            hs.is_empty() || self.search.is_some(),
             Rule::SyntaxTerms,
             "a proof or a value is left for elaboration to fill in"
         );
@@ -262,6 +272,38 @@ impl<'k, 'p> Checker<'k, 'p> {
         Ok(a.fill(&vs))
     }
 
+    /// A join point's or loop's parameters, their current values read
+    /// where it is declared.
+    ///
+    /// A listed place's current value is its listed variable, which each
+    /// arrival binds to the place's content there (`core.check.join`).
+    fn params_here(
+        &mut self,
+        s: &State,
+        listed: &[(String, String)],
+        ps: &[(String, LogicalTy)],
+    ) -> Chk<Vec<(String, LogicalTy)>> {
+        let mut out = vec![];
+        for (x, a) in ps {
+            let (mine, rest): (Vec<_>, Vec<_>) = a.holes().into_iter().partition(|(_, y)| {
+                y.as_ref()
+                    .is_some_and(|y| listed.iter().any(|(p, _)| p == y))
+            });
+            let mut vs: Vec<(u32, Tm)> = mine
+                .into_iter()
+                .filter_map(|(i, y)| {
+                    let y = y?;
+                    let (_, v) = listed.iter().find(|(p, _)| *p == y)?;
+                    Some((i, Tm::Var { x: v.clone() }))
+                })
+                .collect();
+            self.fills.extend(vs.iter().cloned());
+            vs.extend(self.nows_here(s, rest)?);
+            out.push((x.clone(), a.fill(&vs)));
+        }
+        Ok(out)
+    }
+
     /// A term written where a term of type `a` is wanted, with its current
     /// values filled in and, when it is a hole, the proof found for it
     /// (`elab.hole`). Whether it checks is left to the caller.
@@ -276,12 +318,19 @@ impl<'k, 'p> Checker<'k, 'p> {
         if let Some((_, p)) = self.fills.iter().find(|(i, _)| *i == id) {
             return Ok(p.clone());
         }
-        let Some(p) = self.solve(&s.logic, a) else {
+        let found = self.search.and_then(|f| f.solve(self.k, &s.logic, a));
+        let Some(p) = found else {
             fail!(
                 Rule::ElabHole,
                 "no fact in scope proves what the hole needs"
             );
         };
+        if let Err(e) = self.k.check(&s.logic, &p, a) {
+            fail!(
+                Rule::ElabHole,
+                "the proof found for the hole does not prove it: {e}"
+            );
+        }
         self.fills.push((id, p.clone()));
         Ok(p)
     }
@@ -298,6 +347,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                 .zip(f.types.iter().cloned())
                 .collect(),
             terms: vec![],
+            params: fs.type_params.clone(),
         };
         let mut indices = vec![];
         for (k, t) in f.indices.iter().enumerate() {
@@ -315,15 +365,6 @@ impl<'k, 'p> Checker<'k, 'p> {
             indices,
             ..f.clone()
         })
-    }
-
-    /// A hole's first step (`logic.hole`): the newest fact in `l` whose
-    /// type is the one wanted, up to evaluation.
-    fn solve(&self, l: &[(String, LogicalTy)], a: &LogicalTy) -> Option<Tm> {
-        l.iter()
-            .rev()
-            .find(|(_, b)| matches!(b, LogicalTy::Ty { .. }) && self.k.conv(l, b, a))
-            .map(|(x, _)| var(x))
     }
 
     // -- Places apart -------------------------------------------------------
@@ -609,21 +650,23 @@ impl<'k, 'p> Checker<'k, 'p> {
             Rule::CheckCall,
             "the number of type arguments differs"
         );
+        let sigma: Vec<(String, Ty)> = type_params
+            .iter()
+            .map(|q| q.name.clone())
+            .zip(f.types.iter().cloned())
+            .collect();
         need!(
             type_params
                 .iter()
                 .zip(&f.types)
-                .all(|(q, t)| q.bounds.iter().all(|i| self.k.implements(t, i))),
+                .all(|(q, t)| q.bounds.iter().all(|b| self.k.meets(t, &b.subst(&sigma)))),
             Rule::CheckTrait,
             "a type argument does not meet its bound"
         );
         let inst = Inst {
-            types: type_params
-                .iter()
-                .map(|q| q.name.clone())
-                .zip(f.types.iter().cloned())
-                .collect(),
+            types: sigma,
             terms: vec![],
+            params: type_params.to_vec(),
         };
         self.indices(l, inst, &f.indices, generic)
     }
@@ -638,6 +681,18 @@ impl<'k, 'p> Checker<'k, 'p> {
         }
     }
 
+    /// The content of the result `r` of a call of `fs`, its parameters
+    /// bound by `inst` (`Logic.callResult`): the value a primitive operation
+    /// computes, where the logic states one, and otherwise `r`.
+    fn call_result(&self, fs: &FnSig, inst: &Inst, r: &str) -> Tm {
+        let ins: Vec<(&str, &Ty)> = fs.params.iter().map(|p| (p.0.as_str(), &p.1.1)).collect();
+        let proofs: Vec<&str> = fs.needs.iter().map(|q| q.name.as_str()).collect();
+        match fs.intrinsic.and_then(|i| prim_value(i, &ins, &proofs)) {
+            Some(v) => self.k.subst_tm(inst, &v),
+            None => var(r),
+        }
+    }
+
     /// The fields of a struct value as arguments for the sibling names its
     /// field types mention.
     fn siblings(&self, t: &Tm, fs: &[(String, Ty)]) -> Inst {
@@ -647,6 +702,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                 .iter()
                 .map(|f| (f.0.clone(), self.k.part(t, &RProj::Field(f.0.clone()))))
                 .collect(),
+            params: vec![],
         }
     }
 
@@ -1752,9 +1808,10 @@ impl<'k, 'p> Checker<'k, 'p> {
                     let res = self.fresh(&s3)?;
                     let r = k.subst_ty(&inst, r);
                     let s3 = s3.add_logic([(res.clone(), k.snap(&r))]);
+                    let v = self.call_result(&fs, &inst, &res);
                     let (s4, _) =
-                        self.gives(s3, inst.bind(&fs.result, var(&res)), binds, &fs.gives)?;
-                    Ok((r, var(&res), s4))
+                        self.gives(s3, inst.bind(&fs.result, v.clone()), binds, &fs.gives)?;
+                    Ok((r, v, s4))
                 }
             }
             RVal::CallPtr { o, args } => {
@@ -1814,6 +1871,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                 let inst = Inst {
                     types: vec![],
                     terms: values.clone(),
+                    params: vec![],
                 };
                 need!(
                     rf.iter()
@@ -2181,6 +2239,7 @@ impl<'k, 'p> Checker<'k, 'p> {
             Inst {
                 types: vec![],
                 terms: perm_finals(s),
+                params: vec![],
             },
         )?;
         let mut terms = inst0.terms;
@@ -2190,6 +2249,7 @@ impl<'k, 'p> Checker<'k, 'p> {
             Inst {
                 types: inst.types,
                 terms,
+                params: inst.params,
             },
             gs,
             &sig.gives,
@@ -2513,6 +2573,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                 let inst = Inst {
                     types: vec![],
                     terms: values.clone(),
+                    params: vec![],
                 };
                 need!(
                     cs.iter().all(|e| match lookup(&fs, e.0.as_str()) {
@@ -2680,6 +2741,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                 rest,
             } => {
                 let outer = self.take_jumps(name);
+                let params = &self.params_here(&s, listed, params)?;
                 let js = JoinSig {
                     listed: listed.clone(),
                     params: params.clone(),
@@ -2711,6 +2773,8 @@ impl<'k, 'p> Checker<'k, 'p> {
                 rest,
             } => {
                 let exit_name = format!("{l}.exit");
+                let params = &self.params_here(&s, listed, params)?;
+                let exit_params = &self.params_here(&s, exit_listed, exit_params)?;
                 let head = JoinSig {
                     listed: listed.clone(),
                     params: params.clone(),
@@ -2801,6 +2865,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                 let inst0 = Inst {
                     types: vec![],
                     terms: vec![(sig.result.clone(), v)],
+                    params: vec![],
                 };
                 self.leaves(sig, &s1, inst0, gives).map(|()| None)
             }
@@ -2845,6 +2910,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                         (final_name(&sig.result), self.result_term(&tuple_ty, finals)),
                         (sig.result.clone(), self.result_term(&tuple_ty, ts)),
                     ],
+                    params: vec![],
                 };
                 self.leaves(sig, &s2, inst0, gives).map(|()| None)
             }
@@ -3147,13 +3213,27 @@ impl<'k, 'p> Checker<'k, 'p> {
 
 /// `FnChecks`.
 pub fn check_fn(k: &Kernel<'_>, sig: &FnSig, body: &Stmt) -> Chk<()> {
+    check_fn_with(k, sig, body, None).map(|_| ())
+}
+
+/// `check_fn`, filling the body's holes and current values where they
+/// stand when elaboration's `search` is given (`elab.hole`): what each id
+/// resolved to, in the one pass that checks the body.
+pub fn check_fn_with<'k>(
+    k: &'k Kernel<'_>,
+    sig: &FnSig,
+    body: &Stmt,
+    search: Option<&'k dyn Search>,
+) -> Chk<Vec<(u32, Tm)>> {
     if sig.erased {
         erase::erased_sig(k, sig)?;
         erase::erased_body(k, body)?;
     }
-    Checker::new(k)
-        .check_stmt(sig, Joins::Nil, entry_state(k, sig), body)
-        .map_err(CoreError::here)
+    let mut c = Checker::new(k);
+    c.search = search;
+    c.check_stmt(sig, Joins::Nil, entry_state(k, sig), body)
+        .map_err(CoreError::here)?;
+    Ok(c.fills)
 }
 
 /// The state a function body is checked from (`FnChecks`).
@@ -3215,36 +3295,6 @@ fn entry_state(k: &Kernel<'_>, sig: &FnSig) -> State {
     }
 }
 
-/// Fill in the holes and current values of a body (`elab.hole`): check it
-/// as `check_fn` does, resolving each where it stands, and list what each
-/// id resolved to. Elaboration writes these in, and the program it then
-/// gives is checked with none left.
-pub fn fill_fn(k: &Kernel<'_>, sig: &FnSig, body: &Stmt) -> Chk<Vec<(u32, Tm)>> {
-    let mut c = Checker::new(k);
-    c.filling = true;
-    c.check_stmt(sig, Joins::Nil, entry_state(k, sig), body)
-        .map_err(CoreError::here)?;
-    Ok(c.fills)
-}
-
-/// What each hole and current value of each body resolves to, by function
-/// and id: elaboration writes these in before the program is checked.
-pub fn fill_program(p: &Program) -> Chk<super::Fills> {
-    let mut k = Kernel::new(p);
-    let mut out = vec![];
-    for (name, body) in &p.bodies {
-        let Some(sig) = lookup(&p.fns, name.as_str()) else {
-            continue;
-        };
-        k.scope = sig.type_params.clone();
-        let fs = fill_fn(&k, sig, body).map_err(|e| e.in_decl(name))?;
-        if !fs.is_empty() {
-            out.push((name.clone(), fs));
-        }
-    }
-    Ok(out)
-}
-
 /// The message for a callee with no signature (`Exec.noSig`).
 pub fn no_sig(f: &super::Callee) -> CoreError {
     match f {
@@ -3275,19 +3325,7 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
             let Some(fs) = k.sig(&super::Callee::Fn { g: f.clone() }) else {
                 fail!(Rule::CheckTrait, "no function {f}")
             };
-            let lead: Vec<TyParam> = std::iter::once(TyParam {
-                name: "Self".into(),
-                bounds: vec![t.name.clone()],
-                maybe_linear: false,
-                copy: false,
-            })
-            .chain(t.params.iter().map(|a| TyParam {
-                name: a.clone(),
-                bounds: vec![],
-                maybe_linear: false,
-                copy: false,
-            }))
-            .collect();
+            let lead = super::kernel::lead(t);
             let params = |s: &FnSig| -> Vec<(Mode, Ty)> {
                 s.params
                     .iter()
@@ -3315,10 +3353,10 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
     }
     for t in &p.traits {
         for s in &t.supers {
-            if !p.traits.iter().any(|u| &u.name == s) {
+            if !p.traits.iter().any(|u| u.name == s.r#trait) {
                 fail!(Rule::CheckTrait, "no trait {s}, a supertrait of {}", t.name)
             }
-            if k.bound_closure(s).contains(&t.name) {
+            if k.bound_closure(&s.r#trait).contains(&t.name) {
                 fail!(Rule::CheckTrait, "{} is its own supertrait", t.name)
             }
         }
@@ -3363,8 +3401,10 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
         if !t.supers.is_empty() {
             let mut under = Kernel::new(p);
             under.scope = i.type_params.clone();
+            let mut sigma = vec![("Self".to_string(), i.ty.clone())];
+            sigma.extend(t.params.iter().cloned().zip(i.args.iter().cloned()));
             for s in &t.supers {
-                if !under.implements(&i.ty, s) {
+                if !under.meets(&i.ty, &s.subst(&sigma)) {
                     fail!(
                         Rule::CheckTrait,
                         "the implementation of {} has no implementation of its supertrait {s}",
@@ -3385,6 +3425,29 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
                 fail!(
                     Rule::CheckTrait,
                     "the implementation of {} gives no type {n}",
+                    i.r#trait
+                )
+            }
+        }
+        // The witness has the trait's interface type at the implementation's
+        // receiver, arguments and associated types, under its parameters.
+        {
+            let mut under = Kernel::new(p);
+            under.scope = i.type_params.clone();
+            let assocs = t
+                .assocs
+                .iter()
+                .map(|n| under.image(lookup(&i.assoc_tys, n.as_str()).unwrap_or(&Ty::Never)))
+                .collect();
+            let args = i.args.iter().map(|u| under.image(u)).collect();
+            let want = super::kernel::dict_ty(t, under.image(&i.ty), args, assocs);
+            if under
+                .check(&[], &i.witness, &LogicalTy::Ty { r#type: want })
+                .is_err()
+            {
+                fail!(
+                    Rule::CheckTrait,
+                    "the witness of the implementation of {} does not have the trait's interface type",
                     i.r#trait
                 )
             }
@@ -3416,7 +3479,7 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
             fs.type_params.drain(..vars.len());
             let mut types = vec![("Self".to_string(), i.ty.clone())];
             types.extend(t.params.iter().cloned().zip(i.args.iter().cloned()));
-            let exp = k.subst_sig(&types, msig);
+            let exp = k.subst_sig(&types, &super::kernel::lead(t), msig);
             let tys = |s: &FnSig| -> Vec<(Mode, Ty)> {
                 s.params
                     .iter()
@@ -3503,7 +3566,7 @@ fn same_scalar(a: &Ty, b: &Ty) -> bool {
 /// The signature has the shape of the primitive operation
 /// (`Exec.intrinsicOk`, `core.check.prim`).
 pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
-    use super::{ArithOp as A, Intrinsic as I, OpMode};
+    use super::{ArithOp as A, BitsOp as B, BytesOp, Intrinsic as I, Len, OpMode};
     let proofs = |m: OpMode| usize::from(m == OpMode::Proved);
     let ins: Vec<&Ty> = sig.params.iter().map(|q| &q.1.1).collect();
     // A proved operation's proof is a `needs` entry, after the parameters
@@ -3581,7 +3644,117 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
                 && v.is_some_and(|v| int_of(v).is_some())
                 && logicals == proofs(mode)
         }
+        // Total: counts give `u32`; a rotation takes a `u32` count.
+        (I::Bits { op }, ins) => {
+            let u32t = Ty::Int {
+                width: 32,
+                signed: false,
+            };
+            logicals == 0
+                && match (op, ins) {
+                    (B::CountOnes | B::CountZeros | B::LeadingZeros | B::TrailingZeros, [a]) => {
+                        int_of(a).is_some() && *r == u32t
+                    }
+                    (B::RotateLeft | B::RotateRight, [a, n]) => {
+                        int_of(a).is_some() && same_scalar(r, a) && **n == u32t
+                    }
+                    (B::SwapBytes, [a]) => int_of(a).is_some() && same_scalar(r, a),
+                    _ => false,
+                }
+        }
+        // `[u8; W/8]` and the integer of width `W`.
+        (I::Bytes { op }, [a]) => {
+            let bytes = |t: &Ty, w: u32| {
+                matches!(t, Ty::Array { elem, len: Len::Lit { n } }
+                    if **elem == Ty::Int { width: 8, signed: false } && u64::from(w / 8) == *n)
+            };
+            logicals == 0
+                && match op {
+                    BytesOp::ToLe | BytesOp::ToBe => int_of(a).is_some_and(|(w, _)| bytes(r, w)),
+                    BytesOp::FromLe | BytesOp::FromBe => {
+                        int_of(r).is_some_and(|(w, _)| bytes(a, w))
+                    }
+                }
+        }
         _ => false,
+    }
+}
+
+/// A comparison's decider over its operands' models, and `Bool.not` for `!`
+/// on a `bool` (`Kernel.primValue`, `core.check.prim`): the value of the
+/// result of a primitive operation where the logic states one. A proved
+/// `+`, `*` or `<<` on unsigned operands gives the snapshot of its exact
+/// result `e`, whose fit `e <= 2^W - 1` comes from the proof parameter
+/// through `Nat.ble.complete` and `Nat.ble.sound`.
+pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> Option<Tm> {
+    use super::kernel::{app, apps, c, embed, int_model, nat, pow2};
+    use super::{ArithOp as A, CmpOp as C, Intrinsic as I, OpMode::Proved};
+    let exactly = |w: u32, e: Tm, pf: &str| -> Option<Tm> {
+        let (domain, range) = crate::runtime_model::integer_snapshot(w, false).ok()?;
+        let lim = pow2(w);
+        // `2^W - 1`, the largest value of the type.
+        let below = nat(u128::MAX >> (128 - w.min(128)));
+        let fits = apps(
+            c("Nat.ble.sound", &[]),
+            [
+                e.clone(),
+                below,
+                apps(
+                    c("Nat.ble.complete", &[]),
+                    [app(c("Nat.succ", &[]), e.clone()), lim, var(pf)],
+                ),
+            ],
+        );
+        Some(apps(
+            c("PSigma.mk", &[1, 0]),
+            [embed(&domain), embed(&range), e, fits],
+        ))
+    };
+    let unsigned = |t: &Ty| match t {
+        Ty::Int {
+            width,
+            signed: false,
+        } => Some(*width),
+        _ => None,
+    };
+    if let (I::Arith { op, mode: Proved }, [(a, ta), (b, tb)], [pf]) = (i, ins, proofs) {
+        let w = unsigned(ta)?;
+        let wb = unsigned(tb)?;
+        let (x, y) = (int_model(w, false, a), int_model(wb, false, b));
+        return match op {
+            A::Add if w == wb => exactly(w, apps(c("Nat.add", &[]), [x, y]), pf),
+            A::Mul if w == wb => exactly(w, apps(c("Nat.mul", &[]), [x, y]), pf),
+            A::Shl => exactly(w, apps(c("Nat.mul", &[]), [x, app(c("pow2", &[]), y)]), pf),
+            _ => None,
+        };
+    }
+    match (i, ins) {
+        (I::Cmp { op }, [(a, ta), (b, tb)]) => {
+            let (w, s) = int_of(ta)?;
+            if int_of(tb)? != (w, s) {
+                return None;
+            }
+            let (x, y) = (int_model(w, s, a), int_model(w, s, b));
+            let beq = |x, y| apps(c(if s { "Int.beq" } else { "Nat.beq" }, &[]), [x, y]);
+            let ble = |x, y| apps(c(if s { "Int.ble" } else { "Nat.ble" }, &[]), [x, y]);
+            let blt = |x, y| {
+                if s {
+                    apps(c("Int.blt", &[]), [x, y])
+                } else {
+                    apps(c("Nat.ble", &[]), [app(c("Nat.succ", &[]), x), y])
+                }
+            };
+            Some(match op {
+                C::Eq => beq(x, y),
+                C::Ne => app(c("Bool.not", &[]), beq(x, y)),
+                C::Lt => blt(x, y),
+                C::Le => ble(x, y),
+                C::Gt => blt(y, x),
+                C::Ge => ble(y, x),
+            })
+        }
+        (I::Not, [(a, Ty::Bool)]) => Some(app(c("Bool.not", &[]), var(a))),
+        _ => None,
     }
 }
 
@@ -3720,7 +3893,8 @@ fn copy_decls_ok(p: &Program) -> Chk<()> {
     }
     // A `Drop` implementation's `drop` (`core.check.drop-def`): a function
     // written `fn drop(self: &mut T)` for the type at its own parameters,
-    // of a type declared with cleanup (`Kernel.Program.check`).
+    // with the same bounds, of a type declared with cleanup
+    // (`Kernel.Program.check`).
     let drops = p
         .structs
         .iter()
@@ -3751,14 +3925,19 @@ fn copy_decls_ok(p: &Program) -> Chk<()> {
         };
         let unit =
             matches!(&sig.ret, FnResult::Owned { ty: Ty::Tuple { elems } } if elems.is_empty());
+        if !sig
+            .type_params
+            .iter()
+            .map(|q| (&q.name, &q.bounds))
+            .eq(ps.iter().map(|q| (&q.name, &q.bounds)))
+        {
+            return bad(
+                "its drop does not take the type's own type parameters, with the bounds the type declares",
+            );
+        }
         if !(sig.drop_def
             && sig.intrinsic.is_none()
             && !sig.erased
-            && sig
-                .type_params
-                .iter()
-                .map(|q| &q.name)
-                .eq(ps.iter().map(|q| &q.name))
             && sig.params.len() == 1
             && sig.params.iter().all(|q| q.1 == (Mode::Mut, this.clone()))
             && sig.needs.is_empty()
@@ -3790,7 +3969,19 @@ fn copy_decls_ok(p: &Program) -> Chk<()> {
 }
 
 pub fn check_program(p: &Program) -> Chk<()> {
+    check_program_with(p, None).map(|_| ())
+}
+
+/// `check_program`, filling each body's holes and current values in the
+/// same pass when elaboration's `search` is given (`elab.hole`): what each
+/// resolved to, by function and id, for elaboration to write in. The
+/// program with them written in is the one this pass checked.
+pub fn check_program_with(p: &Program, search: Option<&dyn Search>) -> Chk<super::Fills> {
+    let mut out = vec![];
     let mut k = Kernel::new(p);
+    if let Some(e) = k.admission_error() {
+        return Err(CoreError::new(Rule::SyntaxDecls, e));
+    }
     copy_decls_ok(p)?;
     for (name, sig) in &p.fns {
         if let Some(i) = sig.intrinsic {
@@ -3837,7 +4028,10 @@ pub fn check_program(p: &Program) -> Chk<()> {
     for (name, (sig, body)) in &p.erased_fns {
         if let Some(body) = body {
             k.scope = sig.type_params.clone();
-            check_fn(&k, sig, body).map_err(|e| e.in_decl(name))?;
+            let fs = check_fn_with(&k, sig, body, search).map_err(|e| e.in_decl(name))?;
+            if !fs.is_empty() {
+                out.push((name.clone(), fs));
+            }
         }
     }
     for (name, body) in &p.bodies {
@@ -3847,7 +4041,10 @@ pub fn check_program(p: &Program) -> Chk<()> {
             );
         };
         k.scope = sig.type_params.clone();
-        check_fn(&k, sig, body).map_err(|e| e.in_decl(name))?;
+        let fs = check_fn_with(&k, sig, body, search).map_err(|e| e.in_decl(name))?;
+        if !fs.is_empty() {
+            out.push((name.clone(), fs));
+        }
     }
-    Ok(())
+    Ok(out)
 }
