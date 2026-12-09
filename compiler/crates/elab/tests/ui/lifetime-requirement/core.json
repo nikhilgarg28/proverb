@@ -1,7 +1,7 @@
 {
   "logical_definitions": [
     {
-      "name": "$source opaque type 10",
+      "name": "$source opaque type 11",
       "type": {
         "sort": {
           "level": 1
