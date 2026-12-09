@@ -54,6 +54,13 @@ impl Emit<'_> {
     fn operand(&self, o: &Operand) -> String {
         match *o {
             Operand::Read(ref p) => self.place(p),
+            // A zero-sized type has no C declaration; by the layout rule it
+            // has size 0 and alignment 1. `layout_assertions` checks the
+            // others against the rule where the C compiler lays them out.
+            Operand::SizeOf(t) if self.p.zero_sized(t) => "UINT64_C(0)".into(),
+            Operand::AlignOf(t) if self.p.zero_sized(t) => "UINT64_C(1)".into(),
+            Operand::SizeOf(t) => format!("((uint64_t)sizeof({}))", c_type(t)),
+            Operand::AlignOf(t) => format!("((uint64_t)_Alignof({}))", c_type(t)),
             Operand::Function(id) => c_function(id),
             Operand::Integer {
                 bits,
@@ -300,6 +307,12 @@ impl Emit<'_> {
             }
             Value::Load(id) => format!("*({})", self.local(*id)),
             Value::PointerCast(o, t) => format!("(({})({}))", c_type(*t), self.operand(o)),
+            // `void *` converts to the destination's pointer type.
+            Value::Offset(base, bytes) => format!(
+                "((void *)((unsigned char *)({}) + ({})))",
+                self.operand(base),
+                self.operand(bytes)
+            ),
         }
     }
     fn operand_ty(&self, o: &Operand) -> TypeId {
@@ -316,6 +329,10 @@ impl Emit<'_> {
                     Operand::Bool(_) => Type::Bool,
                     Operand::Char(_) => Type::Char,
                     Operand::Unit => Type::Unit,
+                    Operand::SizeOf(_) | Operand::AlignOf(_) => Type::Integer {
+                        bits: 64,
+                        signed: false,
+                    },
                     _ => unreachable!(),
                 };
                 TypeId(self.p.types.iter().position(|t| *t == ty).unwrap())
@@ -456,6 +473,12 @@ impl Emit<'_> {
                     self.line(format!("*({}) = {};", self.local(*id), self.operand(o)))
                 }
             }
+            Stmt::CopyBytes(dst, src, n) => self.line(format!(
+                "memcpy({}, {}, (size_t)({}));",
+                self.operand(dst),
+                self.operand(src),
+                self.operand(n)
+            )),
         }
     }
 }

@@ -187,6 +187,11 @@ inductive IOperand where
   | bool (b : Bool)
   | char (c : Nat)
   | unit
+  /-- The size in bytes of a concrete type, a `u64`, by the backends'
+  layout rule (`CoreSpec.Layout`). -/
+  | sizeOf (t : IType)
+  /-- The alignment in bytes of a concrete type, a `u64`. -/
+  | alignOf (t : IType)
   deriving Inhabited
 
 inductive IArg where
@@ -227,6 +232,9 @@ inductive IValue where
   | arrayRepeat (o : IOperand)
   | range (p : IPlace) (lo hi : Index)
   | len (p : IPlace) (bits : Nat)
+  /-- A pointer plus a number of bytes (a `u64`), as a pointer of the
+  destination's type. -/
+  | offset (base bytes : IOperand)
   deriving Inhabited
 
 inductive IStmt where
@@ -241,6 +249,9 @@ inductive IStmt where
   | ret (o : IOperand)
   | abort
   | endE (l : Nat)
+  /-- Copy a number of bytes (a `u64`) from the second pointer to the
+  first; the ranges do not overlap. -/
+  | copyBytes (dst src n : IOperand)
   deriving Inhabited
 
 structure IFunction where
@@ -1168,6 +1179,8 @@ def IOperand.json : IOperand → Json
   | .bool b => tagged "bool" (toJson b)
   | .char c => tagged "char" (toJson c)
   | .unit => "unit"
+  | .sizeOf t => tagged "sizeOf" t.json
+  | .alignOf t => tagged "alignOf" t.json
 
 def IArg.json : IArg → Json
   | .value o => tagged "value" o.json
@@ -1189,6 +1202,7 @@ def IValue.json : IValue → Json
   | .not o => tagged "not" o.json
   | .neg m o => tagged "neg" (arr [toJson m.name, o.json])
   | .convert m o t => tagged "convert" (arr [toJson m.name, o.json, t.json])
+  | .offset a b => tagged "offset" (arr [a.json, b.json])
 
 partial def IStmt.json : IStmt → Json
   | .block ss => tagged "block" (arr (ss.map IStmt.json))
@@ -1204,6 +1218,7 @@ partial def IStmt.json : IStmt → Json
   | .ret o => tagged "return" o.json
   | .abort => "abort"
   | .endE l => tagged "end" (toJson l)
+  | .copyBytes a b n => tagged "copyBytes" (arr [a.json, b.json, n.json])
 
 def IProgram.json (p : IProgram) : Json :=
   Json.mkObj [

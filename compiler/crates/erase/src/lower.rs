@@ -323,6 +323,12 @@ impl<'a, 'p> Lower<'a, 'p> {
             Operand::Bool(_) => self.checked.types[&Type::Bool],
             Operand::Char(_) => self.checked.types[&Type::Char],
             Operand::Unit => self.checked.types[&Type::Unit],
+            Operand::SizeOf(_) | Operand::AlignOf(_) => {
+                self.checked.types[&Type::Integer {
+                    bits: 64,
+                    signed: false,
+                }]
+            }
         }
     }
     fn value(&mut self, r: &c::RVal) -> Result<(Value, TypeId)> {

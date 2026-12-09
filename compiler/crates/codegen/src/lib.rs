@@ -217,7 +217,7 @@ pub fn references(function: &Function, mut visit: impl FnMut(Reference)) {
                             operand(o, &mut visit);
                         }
                     }
-                    Value::Prim(_, _, a, b) => {
+                    Value::Prim(_, _, a, b) | Value::Offset(a, b) => {
                         operand(a, &mut visit);
                         operand(b, &mut visit);
                     }
@@ -234,6 +234,11 @@ pub fn references(function: &Function, mut visit: impl FnMut(Reference)) {
             | Stmt::Case(o, _) => operand(o, &mut visit),
             Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => {
                 place(p, &mut visit)
+            }
+            Stmt::CopyBytes(a, b, n) => {
+                for o in [a, b, n] {
+                    operand(o, &mut visit);
+                }
             }
             Stmt::Block(_)
             | Stmt::Unreachable

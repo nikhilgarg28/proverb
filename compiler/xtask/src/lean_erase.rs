@@ -120,6 +120,8 @@ impl Canon<'_> {
             Operand::Bool(b) => tagged("bool", json!(b)),
             Operand::Char(c) => tagged("char", json!(c)),
             Operand::Unit => json!("unit"),
+            Operand::SizeOf(t) => tagged("sizeOf", self.ty(t)),
+            Operand::AlignOf(t) => tagged("alignOf", self.ty(t)),
         })
     }
 
@@ -183,6 +185,7 @@ impl Canon<'_> {
                 "convert",
                 json!([Self::mode(*mode), self.operand(o)?, self.ty(*t)]),
             ),
+            Value::Offset(a, b) => tagged("offset", json!([self.operand(a)?, self.operand(b)?])),
             other => return Err(format!("{other:?} has no canonical form")),
         })
     }
@@ -227,6 +230,10 @@ impl Canon<'_> {
             Stmt::Return(o) => tagged("return", self.operand(o)?),
             Stmt::Abort => json!("abort"),
             Stmt::End(l) => tagged("end", json!(l.0)),
+            Stmt::CopyBytes(a, b, n) => tagged(
+                "copyBytes",
+                json!([self.operand(a)?, self.operand(b)?, self.operand(n)?]),
+            ),
             other => return Err(format!("{other:?} has no canonical form")),
         })
     }

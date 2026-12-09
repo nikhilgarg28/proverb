@@ -223,6 +223,7 @@ def constType : IOperand → Option IType
   | .char _ => some .char
   | .unit => some .unit
   | .function _ => some (.ptr .unit)
+  | .sizeOf _ | .alignOf _ => some usize
   | .read _ => none
 
 /-- An operand's image, and its type. -/
@@ -238,6 +239,8 @@ def operand (P : IProgram) (fr : Frame) : IOperand → M (Image × IType)
   | .bool b => pure (scalar (.bool b) 1, .bool)
   | .char c => pure (scalar (.char c) 4, .char)
   | .unit => pure (#[], .unit)
+  | .sizeOf t => do pure (scalar (.int (← size P t)) 8, usize)
+  | .alignOf t => do pure (scalar (.int (← lay P t).align) 8, usize)
 
 def cell (P : IProgram) (fr : Frame) (o : IOperand) : M Cell := do
   scalarOf (← operand P fr o).1
@@ -369,6 +372,10 @@ partial def value (P : IProgram) (fr : Frame) (dest : IType) : IValue → M Imag
     let (l, t) ← placeOf P fr p
     let (_, n, _) ← sequence P l t
     pure (scalar (.int n) (← size P dest))
+  | .offset base bytes => do
+    let l ← asLoc (← cell P fr base)
+    let n ← asNat (← cell P fr bytes)
+    pure (scalar (.ptr l.block (l.off + n)) 8)
 
 partial def exec (P : IProgram) (fr : Frame) : IStmt → M Flow
   | .block ss => do
@@ -416,6 +423,14 @@ partial def exec (P : IProgram) (fr : Frame) : IStmt → M Flow
   | .ret o => do pure (.ret (← operand P fr o).1)
   | .abort => throw .abort
   | .endE _ => pure .normal
+  | .copyBytes dst src n => do
+    let d ← asLoc (← cell P fr dst)
+    let s ← asLoc (← cell P fr src)
+    let n ← asNat (← cell P fr n)
+    if d.block == s.block && d.off < s.off + n && s.off < d.off + n then
+      stuck "a byte copy between overlapping ranges"
+    writeImage d (← readImage s n)
+    pure .normal
 
 end
 

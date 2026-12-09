@@ -364,10 +364,13 @@ impl<'a, 'p> Types<'a, 'p> {
         for local in &mut f.locals {
             local.ty = ty(local.ty)?;
         }
-        let operand = |o: &mut Operand| {
-            if let Operand::Function(i) = o {
-                *i = callees[*i];
+        let operand = |o: &mut Operand| -> Result<()> {
+            match o {
+                Operand::Function(i) => *i = callees[*i],
+                Operand::SizeOf(t) | Operand::AlignOf(t) => *t = ty(*t)?,
+                _ => {}
             }
+            Ok(())
         };
         for s in &mut f.statements {
             match s {
@@ -377,43 +380,47 @@ impl<'a, 'p> Types<'a, 'p> {
                     | Value::FloatBitConversion(o)
                     | Value::ArrayRepeat(o)
                     | Value::Not(o)
-                    | Value::Neg(_, o) => operand(o),
+                    | Value::Neg(_, o) => operand(o)?,
                     Value::Convert(_, o, t) => {
-                        operand(o);
+                        operand(o)?;
                         *t = ty(*t)?;
                     }
                     Value::Prim(_, _, a, b) => {
-                        operand(a);
-                        operand(b);
+                        operand(a)?;
+                        operand(b)?;
                     }
                     Value::Call(g, args) => {
                         *g = callees[*g];
                         for a in args {
                             if let Arg::Value(o) = a {
-                                operand(o);
+                                operand(o)?;
                             }
                         }
                     }
                     Value::CallPtr(o, args) => {
-                        operand(o);
+                        operand(o)?;
                         for a in args {
                             if let Arg::Value(o) = a {
-                                operand(o);
+                                operand(o)?;
                             }
                         }
                     }
                     Value::Struct(sid, os) => {
                         *sid = self.struct_index(&l.types[*sid])?;
-                        os.iter_mut().for_each(operand);
+                        os.iter_mut().try_for_each(operand)?;
                     }
                     Value::Enum(eid, _, os) => {
                         *eid = self.enum_index(&l.types[*eid])?;
-                        os.iter_mut().for_each(operand);
+                        os.iter_mut().try_for_each(operand)?;
                     }
-                    Value::Array(os) => os.iter_mut().for_each(operand),
+                    Value::Array(os) => os.iter_mut().try_for_each(operand)?,
                     Value::PointerCast(o, t) => {
-                        operand(o);
+                        operand(o)?;
                         *t = ty(*t)?;
+                    }
+                    Value::Offset(a, b) => {
+                        operand(a)?;
+                        operand(b)?;
                     }
                     Value::Address(_) | Value::Load(_) | Value::Range(..) | Value::Len(..) => {}
                 },
@@ -421,7 +428,12 @@ impl<'a, 'p> Types<'a, 'p> {
                 | Stmt::Case(o, _)
                 | Stmt::Return(o)
                 | Stmt::Assert(o)
-                | Stmt::Store(_, o) => operand(o),
+                | Stmt::Store(_, o) => operand(o)?,
+                Stmt::CopyBytes(a, b, n) => {
+                    operand(a)?;
+                    operand(b)?;
+                    operand(n)?;
+                }
                 Stmt::Block(_)
                 | Stmt::CasePlace(..)
                 | Stmt::CaseMove(..)
