@@ -493,6 +493,7 @@ impl<'a> Emit<'a> {
                     r#trait: self.path(item_path(self.resolved, item)),
                     name,
                     args: self.ty_list_in(at, &parts, args)?,
+                    indices: Vec::new(),
                 }
             }
             Kind::ScopedIndex(..) | Kind::LocalIndex(..) => {
@@ -611,7 +612,13 @@ impl<'a> Emit<'a> {
         let gives = self.gives(decl, f)?;
         let body = match decl.child(K::Block).filter(|b| !crate::check::elided(*b)) {
             Some(block) if !f.logic || f.permission_step => Some(self.block(block)?),
-            Some(block) => return unsupported(block, "the body of a logic function"),
+            // a logic fn's body is logical code: a term, or a proof
+            Some(block) => {
+                let was = std::mem::replace(&mut self.logic, true);
+                let body = self.block(block);
+                self.logic = was;
+                Some(body?)
+            }
             None => None,
         };
         Ok(t::FnDecl {
@@ -759,16 +766,29 @@ impl<'a> Emit<'a> {
         &mut self,
         at: Node<'_>,
         f: &FnSig,
-        entry: Node<'_>,
+        entry: Node<'a>,
         args: Option<&[t::TyId]>,
     ) -> R<(t::Mode, t::TyId)> {
         let Some(e) = f.contract_tys.iter().find(|e| e.node == entry.index()) else {
             return unsupported(at, "a permission this stage did not type");
         };
-        match self.view.kind(e.ty) {
-            Kind::Unknown | Kind::Error => unsupported(at, "a permission this stage did not type"),
-            _ => Ok((mode(e.mode), self.ty_in(at, e.ty, args)?)),
+        if matches!(self.view.kind(e.ty), Kind::Unknown | Kind::Error) {
+            return unsupported(at, "a permission this stage did not type");
         }
+        let ty = self.ty_in(at, e.ty, args)?;
+        if args.is_some() {
+            // at a call, an index term is the callee's
+            return Ok((mode(e.mode), ty));
+        }
+        let written = entry
+            .child(K::RefType)
+            .and_then(|r| r.children().find(|c| crate::items::is_type_node(c.kind())))
+            .or_else(|| entry.child(K::PathType));
+        let ty = match written {
+            Some(w) => self.with_indices(w, ty)?,
+            None => ty,
+        };
+        Ok((mode(e.mode), ty))
     }
 
     /// The type parameters in scope, each with the bounds whose receiver
@@ -1658,6 +1678,30 @@ impl<'a> Emit<'a> {
                     .collect::<R<Vec<_>>>()?;
                 t::ExprKind::Tuple(parts)
             }
+            K::ArrayExpr => {
+                let elems = n
+                    .children()
+                    .filter(|c| !c.is_token())
+                    .map(|c| self.value(c))
+                    .collect::<R<Vec<_>>>()?;
+                t::ExprKind::Array(elems)
+            }
+            K::RepeatExpr => {
+                let value = n.children().find(|c| !c.is_token()).unwrap();
+                let value = Box::new(self.value(value)?);
+                let ty = self.expr_ty(n)?;
+                let t::Ty::Array {
+                    len: t::LenKey::Lit(len),
+                    ..
+                } = self.tys[ty.0 as usize]
+                else {
+                    return unsupported(
+                        n,
+                        "an array repeated a number of times that is not a literal",
+                    );
+                };
+                t::ExprKind::Repeat { value, len }
+            }
             K::Block => t::ExprKind::Block(self.block(n)?),
             K::IfExpr => self.if_expr(n)?,
             K::WhileExpr => {
@@ -2496,6 +2540,8 @@ fn is_expr(k: K) -> bool {
             | K::PathExpr
             | K::ParenExpr
             | K::TupleExpr
+            | K::ArrayExpr
+            | K::RepeatExpr
             | K::Block
             | K::IfExpr
             | K::WhileExpr

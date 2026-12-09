@@ -27,7 +27,10 @@ use proverb_typed as t;
 
 mod logic;
 mod ranges;
+mod search;
+
 use ranges::Values;
+pub use search::FactSearch;
 #[cfg(test)]
 mod tests;
 
@@ -479,7 +482,6 @@ pub struct FnOrigins {
     pub origins: Origins,
 }
 
-/// Elaborate a set of declarations into one program, in their order.
 /// Check a program, filling each body's holes and current values by
 /// elaboration's search in the same pass, and write what each resolved to
 /// in (`elab.hole`): the program it leaves is the one that pass checked.
@@ -489,25 +491,7 @@ pub fn fill_holes(p: &mut c::Program) -> Result<(), c::error::CoreError> {
     Ok(())
 }
 
-/// Elaboration's search for a hole's proof (`elab.hole`): the newest fact
-/// in scope whose type converts to the proposition. The checker checks
-/// what it returns where the hole stands.
-pub struct FactSearch;
-
-impl c::check::Search for FactSearch {
-    fn solve(
-        &self,
-        k: &c::kernel::Kernel<'_>,
-        l: &[(String, c::LogicalTy)],
-        a: &c::LogicalTy,
-    ) -> Option<c::Tm> {
-        l.iter()
-            .rev()
-            .find(|(_, b)| matches!(b, c::LogicalTy::Ty { .. }) && k.conv(l, b, a))
-            .map(|(x, _)| c::Tm::Var { x: x.clone() })
-    }
-}
-
+/// Elaborate a set of declarations into one program, in their order.
 pub fn elaborate_program(env: &Env, decls: &[t::TypedDecl]) -> R<c::Program> {
     elaborate_program_with_origins(env, decls).map(|(p, _)| p)
 }
@@ -889,12 +873,16 @@ impl Types<'_> {
                 r#trait,
                 name,
                 args,
-            } => c::Ty::Assoc {
+                indices,
+            } if indices.is_empty() => c::Ty::Assoc {
                 r#trait: self.path(*r#trait),
                 name: name.clone(),
                 args: tys(args)?,
                 indices: vec![],
             },
+            t::Ty::Assoc { .. } => {
+                return unsupported(node, "an associated type with index terms");
+            }
             t::Ty::FnPtr { modes, params, ret } => c::Ty::FnPtr {
                 modes: modes.iter().map(|m| mode(*m)).collect(),
                 params: tys(params)?,
@@ -3606,10 +3594,8 @@ impl<'a> Body<'a> {
                     | t::PatKind::Range { .. }
                     | t::PatKind::Variant { .. }
                     | t::PatKind::Tuple(_)
-                    | t::PatKind::Struct { .. } => i += 1,
-                    t::PatKind::Slice { .. } => {
-                        return unsupported(col.pat.node, "a slice pattern");
-                    }
+                    | t::PatKind::Struct { .. }
+                    | t::PatKind::Slice { .. } => i += 1,
                 }
             }
             match split {
@@ -3643,6 +3629,9 @@ impl<'a> Body<'a> {
             let col = first.cols[0].clone();
             match self.step(&col)? {
                 Step::Product(fields) => work.push(self.expand(rows, &col, &fields)?),
+                Step::Elems(n) => work.push(self.expand_elems(rows, &col, n, |i| {
+                    elem_place(&col.place, i, 0, c::Tm::Hole { id: 0 })
+                })?),
                 Step::Test(ctors) => {
                     for (v, n) in &ctors {
                         work.push(
@@ -3691,6 +3680,10 @@ impl<'a> Body<'a> {
                     self.open_product(&col)?;
                 }
                 let rows = self.expand(rows, &col, &fields)?;
+                self.tree(rows, arms, exits, end, depth, dest, arrivals)
+            }
+            Step::Elems(n) => {
+                let rows = self.copy_elems(rows, &col, n)?;
                 self.tree(rows, arms, exits, end, depth, dest, arrivals)
             }
             Step::Compare => match self.compare_split(&rows, &col)? {
@@ -4145,6 +4138,23 @@ impl<'a> Body<'a> {
                 };
                 Step::Product(d.fields.iter().map(|f| f.0.clone()).collect())
             }
+            t::PatKind::Slice { .. } => {
+                let t::Ty::Array {
+                    elem,
+                    len: t::LenKey::Lit(n),
+                } = self.tys.d.ty(col.ty)
+                else {
+                    return unsupported(col.pat.node, "a slice pattern on a slice");
+                };
+                let elem = self.tys.ty(col.pat.node, *elem)?;
+                if !self.tys.env.classes(&self.scope).copy(&elem) {
+                    return unsupported(
+                        col.pat.node,
+                        "a slice pattern on an array whose elements are not `Copy`",
+                    );
+                }
+                Step::Elems(*n)
+            }
             t::PatKind::Lit(t::Lit::Bool(_)) => {
                 Step::Test(vec![("true".into(), 0), ("false".into(), 0)])
             }
@@ -4201,6 +4211,103 @@ impl<'a> Body<'a> {
         self.normalize(out)
     }
 
+    /// The indices of an array of `n` elements that the slice patterns at
+    /// the place of `col` name, each with the pattern a row gives it.
+    fn elem_subs<'e>(
+        &self,
+        row: &Row<'e>,
+        col: &Col<'e>,
+        n: u64,
+    ) -> R<Option<Vec<(u64, &'e t::Pat)>>> {
+        let Some(c0) = row.cols.iter().find(|c| c.place == col.place) else {
+            return Ok(None);
+        };
+        let t::PatKind::Slice {
+            prefix,
+            rest,
+            suffix,
+        } = &c0.pat.kind
+        else {
+            return unsupported(c0.pat.node, "this pattern");
+        };
+        if let Some(r) = rest
+            && !matches!(r.kind, t::PatKind::Wild)
+        {
+            return unsupported(r.node, "binding the rest of an array");
+        }
+        let after = n - suffix.len() as u64;
+        Ok(Some(
+            (0..).zip(prefix).chain((after..).zip(suffix)).collect(),
+        ))
+    }
+
+    /// Split the array place of `col` into the elements at `place(i)`.
+    fn expand_elems<'e>(
+        &self,
+        rows: Vec<Row<'e>>,
+        col: &Col<'e>,
+        n: u64,
+        place: impl Fn(u64) -> c::Place,
+    ) -> R<Vec<Row<'e>>> {
+        let mut out = vec![];
+        for mut row in rows {
+            if let Some(subs) = self.elem_subs(&row, col, n)? {
+                let i = row
+                    .cols
+                    .iter()
+                    .position(|c| c.place == col.place)
+                    .expect("found");
+                row.cols.remove(i);
+                let new = subs.into_iter().map(|(k, p)| Col {
+                    place: place(k),
+                    by_value: true,
+                    ty: p.ty,
+                    pat: p,
+                    known: None,
+                });
+                row.cols.splice(i..i, new);
+            }
+            out.push(row);
+        }
+        self.normalize(out)
+    }
+
+    /// Copy each element some row names out of the array place of `col`
+    /// into a temporary of its own, its bound a hole
+    /// (`core.check.element`), and split the rows onto them: an element
+    /// place is only ever copied, so what the rows test or bind is a
+    /// copy.
+    fn copy_elems<'e>(&mut self, rows: Vec<Row<'e>>, col: &Col<'e>, n: u64) -> R<Vec<Row<'e>>> {
+        let mut named = BTreeSet::new();
+        for row in &rows {
+            if let Some(subs) = self.elem_subs(row, col, n)? {
+                named.extend(subs.iter().map(|s| s.0));
+            }
+        }
+        let t::Ty::Array { elem, .. } = self.tys.d.ty(col.ty) else {
+            return unsupported(col.pat.node, "a slice pattern on a slice");
+        };
+        let elem = self.tys.ty(col.pat.node, *elem)?;
+        let width = self.tys.env.pointer_width;
+        let at = mem::replace(&mut self.at, col.pat.node);
+        let mut temps = BTreeMap::new();
+        for k in named {
+            let x = self.temp(elem.clone());
+            let id = self.next_id;
+            self.next_id += 1;
+            let p = elem_place(&col.place, k, width, c::Tm::Hole { id });
+            self.write(
+                c::Place::Loc { x: x.clone() },
+                c::RVal::Use {
+                    o: c::Operand::Copy { p },
+                },
+            );
+            temps.insert(k, c::Place::Loc { x });
+        }
+        self.at = at;
+        self.expand_elems(rows, col, n, |k| temps[&k].clone())
+    }
+
     /// The rows that agree with variant `v` at the place of `col`, its
     /// payload's fields at the places `field` names.
     fn specialize<'e>(
@@ -4254,6 +4361,9 @@ impl<'a> Body<'a> {
 
 enum Step {
     Product(Vec<String>),
+    /// A slice pattern on an array of `n` `Copy` elements: the elements it
+    /// names are copied out, each at an index shown in bounds.
+    Elems(u64),
     Test(Vec<(String, usize)>),
     /// A literal or range on an integer or `char`: tested by comparisons.
     Compare,
@@ -4275,6 +4385,21 @@ enum Split<'e> {
 /// The place is the local `x` or a part of it.
 fn mentions(p: &c::Place, x: &str) -> bool {
     root(p) == Some(x)
+}
+
+/// `p[i; proof]`, `i` a `usize` of `width` bits.
+fn elem_place(p: &c::Place, i: u64, width: u32, proof: c::Tm) -> c::Place {
+    c::Place::Elem {
+        p: Box::new(p.clone()),
+        index: Box::new(c::Operand::Const {
+            c: c::Const::Int {
+                value: c::Integer::new(false, i.into()).expect("an index fits"),
+                width,
+                signed: false,
+            },
+        }),
+        proof,
+    }
 }
 
 fn payload_place(p: &c::Place, v: &str, i: usize) -> c::Place {

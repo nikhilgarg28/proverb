@@ -1,5 +1,5 @@
 // if-let chains, else-if-let, let-else, while-let, a destructuring let, an or-pattern in a let link.
-// The old path does not cover these forms.
+// The old path does not lower these patterns.
 //~ exit 42
 enum Shape { Dot, Circle(u32), Rect(u32, u32) }
 

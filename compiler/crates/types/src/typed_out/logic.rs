@@ -38,7 +38,62 @@ impl<'a> Emit<'a> {
         if self.view.kind(ty) == Kind::Proof {
             return unsupported(syntax, "a proof type inside another type");
         }
-        self.ty(syntax, ty)
+        let id = self.ty(syntax, ty)?;
+        self.with_indices(syntax, id)
+    }
+
+    /// An associated type written with index terms, `A::Bound<{P}>`: the
+    /// type with them, each in the term table.
+    pub(super) fn with_indices(&mut self, syntax: Node<'a>, id: t::TyId) -> R<t::TyId> {
+        let uses = &self.resolved.files[self.file.0 as usize].uses;
+        let names = |tok: u32| {
+            uses.binary_search_by_key(&tok, |u| u.at)
+                .ok()
+                .map(|i| uses[i].def)
+        };
+        let Some(blocks) = crate::check::index_terms(syntax, &names) else {
+            return Ok(id);
+        };
+        let t::Ty::Assoc {
+            r#trait,
+            name,
+            args,
+            ..
+        } = self.tys[id.0 as usize].clone()
+        else {
+            return Ok(id);
+        };
+        let mut indices = Vec::new();
+        for block in blocks {
+            let was = std::mem::replace(&mut self.logic, true);
+            let term = self.index_term(block);
+            self.logic = was;
+            let term = term?;
+            indices.push(t::TermId(self.terms.len() as u32));
+            self.terms.push(term);
+        }
+        Ok(self.intern(t::Ty::Assoc {
+            r#trait,
+            name,
+            args,
+            indices,
+        }))
+    }
+
+    /// `{e}`: the term `e`; a bare name `p`: the term `p`.
+    fn index_term(&mut self, block: Node<'a>) -> R<t::Expr> {
+        if block.kind() == K::PathType {
+            return self.read(block);
+        }
+        let inner: Vec<Node<'a>> = block.children().filter(|c| !c.is_token()).collect();
+        match inner[..] {
+            [only] if only.kind() == K::ExprStmt => match only.children().find(|c| !c.is_token()) {
+                Some(e) => self.term(e),
+                None => unsupported(block, "an empty index term"),
+            },
+            [only] if only.kind() != K::LetStmt => self.term(only),
+            _ => self.term(block),
+        }
     }
 
     /// A proposition: a `bool` there is `b === true`.
@@ -412,6 +467,14 @@ impl<'a> Emit<'a> {
             } =>
             {
                 (t::LogicOp::Complement, self.term(operand)?)
+            }
+            // on a `bool`, its negation, a `bool`
+            "!" if {
+                let ty = self.expr_ty(n)?;
+                self.tys[ty.0 as usize] == t::Ty::Bool
+            } =>
+            {
+                (t::LogicOp::Not, self.term(operand)?)
             }
             "!" => (t::LogicOp::Not, self.prop(operand)?),
             "-" => (t::LogicOp::Neg, self.term(operand)?),
