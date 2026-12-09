@@ -216,10 +216,45 @@ pub fn organized_standard(target: proverb_target::Target) -> organization::Organ
                 .map(|(path, text)| (path.to_string(), text.to_string()))
                 .collect();
             proverb_std::specialize(&mut files, target);
-            organization::read_embedded_standard(files, &Default::default())
+            organization::read_embedded_standard("std".into(), files, &Default::default())
                 .expect("the compiler embeds a complete standard module tree")
         })
         .clone()
+}
+
+/// The standard library read from the source directory `directory`, in
+/// place of the one the compiler was built with, specialized for `target`.
+pub fn organized_standard_at(
+    directory: &std::path::Path,
+    target: proverb_target::Target,
+) -> std::io::Result<organization::OrganizedCrate> {
+    fn walk(
+        root: &std::path::Path,
+        directory: &std::path::Path,
+        files: &mut Vec<(String, String)>,
+    ) -> std::io::Result<()> {
+        for entry in std::fs::read_dir(directory)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                walk(root, &path, files)?;
+            } else if path.extension().is_some_and(|e| e == "prvb") {
+                let relative = path.strip_prefix(root).expect("walked under the root");
+                let relative = relative
+                    .components()
+                    .map(|part| part.as_os_str().to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                files.push((relative, std::fs::read_to_string(&path)?));
+            }
+        }
+        Ok(())
+    }
+    let directory = directory.canonicalize()?;
+    let mut files = Vec::new();
+    walk(&directory, &directory, &mut files)?;
+    files.sort();
+    proverb_std::specialize(&mut files, target);
+    organization::read_embedded_standard(directory, files, &Default::default())
 }
 
 /// The standard library the compiler was built with (`mod.std`).
