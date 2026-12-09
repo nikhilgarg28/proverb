@@ -164,12 +164,12 @@ def toNat : ProofKernel.Definition :=
 /-- `a << n` on `Nat`, `a * 2^n` (`ops.int.bits`). -/
 def shl : ProofKernel.Definition :=
   defn "shl" (.pi "_" nat (.pi "_" nat nat)) <|
-    .lam "a" nat <| .lam "n" nat <| ap (.c "Nat.mul") [.v "a", .app (.c "pow2") (.v "n")]
+    .lam "a" nat <| .lam "n" nat <| ap (.c "Nat.mul") [.v "a", ap (.c "Nat.pow") [.nat 2, .v "n"]]
 
 /-- `a >> n` on `Nat`, `a / 2^n` (`ops.int.bits`). -/
 def shr : ProofKernel.Definition :=
   defn "shr" (.pi "_" nat (.pi "_" nat nat)) <|
-    .lam "a" nat <| .lam "n" nat <| ap (.c "Nat.div") [.v "a", .app (.c "pow2") (.v "n")]
+    .lam "a" nat <| .lam "n" nat <| ap (.c "Nat.div") [.v "a", ap (.c "Nat.pow") [.nat 2, .v "n"]]
 
 /-! ## Bit operations
 
@@ -208,7 +208,7 @@ def intLnot : ProofKernel.Definition :=
 
 def intShl : ProofKernel.Definition :=
   defn "Int.shl" (.pi "_" int (.pi "_" nat int)) <|
-    .lam "a" int <| .lam "n" nat <| ap (.c "Int.mul") [.v "a", ofNat (.app (.c "pow2") (.v "n"))]
+    .lam "a" int <| .lam "n" nat <| ap (.c "Int.mul") [.v "a", ofNat (ap (.c "Nat.pow") [.nat 2, .v "n"])]
 
 def intShr : ProofKernel.Definition :=
   defn "Int.shr" (.pi "_" int (.pi "_" nat int)) <|
