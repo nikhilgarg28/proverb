@@ -82,6 +82,24 @@ the IR.
   more stack) or slots reused across disjoint lifetimes. Recommended: one
   each for now.
 
+- **W4. Where the layout rule lives in shared bodies.** Plan step 6 left
+  open how a shared body computes offsets and sizes from witnesses.
+  (a) Symbolic IR forms (a layout value, a field offset of a shape, a
+  slot of a witness's size), which every backend and the Lean IR
+  interpreter evaluate: the layout rule is written four times (C,
+  Cranelift, LLVM, Lean), and the Lean interpreter keeps counting cells,
+  so it cannot catch a byte-offset mistake. (b) Byte-level shared bodies:
+  erasure (Rust, with its Lean twin) writes the layout rule once, as
+  ordinary IR arithmetic on `usize` over the witnesses, and the backends
+  gain only four small forms: a stack slot of a run-time size and
+  alignment, a pointer plus a byte count, a copy of a run-time number of
+  bytes, and the size and alignment of a concrete IR type as a constant.
+  The Lean IR interpreter moves to byte-addressed memory with a Lean twin
+  of `native_layout`, so `diff-run --core` checks layouts byte for byte
+  against the backends. Recommended: (b); it is one rule instead of four,
+  and the model then checks the thing most likely to go wrong. Its cost
+  is the interpreter's memory model, a one-time rewrite of `IRRun.lean`.
+
 ## Log
 
 ### 2026-12-09, PR #132
