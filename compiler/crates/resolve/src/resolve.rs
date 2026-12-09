@@ -3418,6 +3418,15 @@ impl<'w> R<'w> {
     }
 }
 
+/// Whether a condition has a `let` link (`ops.match.let-chain`).
+fn has_let_link(cond: Node<'_>) -> bool {
+    match cond.kind() {
+        Kind::LetExpr => true,
+        Kind::BinExpr => cond.children().filter(|c| !c.is_token()).any(has_let_link),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::distance;
@@ -3482,14 +3491,5 @@ mod tests {
                 }
             }
         }
-    }
-}
-
-/// Whether a condition has a `let` link (`ops.match.let-chain`).
-fn has_let_link(cond: Node<'_>) -> bool {
-    match cond.kind() {
-        Kind::LetExpr => true,
-        Kind::BinExpr => cond.children().filter(|c| !c.is_token()).any(has_let_link),
-        _ => false,
     }
 }
