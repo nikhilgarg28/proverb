@@ -85,6 +85,9 @@ structure Item where
   variants : Array String
   /-- whether each variant holds nothing -/
   units : Array Bool
+  /-- a tuple struct: its name is also its constructor, a value
+  (`mod.names.struct`) -/
+  ctor : Bool := false
   deriving Inhabited
 
 structure Module where
@@ -127,6 +130,16 @@ permission families name types; their constructors are values. -/
 def typeKind (k : String) : Bool :=
   !["FnItem", "ConstItem", "StaticItem", "PropItem"].contains k
 
+/-- Whether a declaration is in the type namespace (`ty`) or the value
+namespace; a tuple struct is in both. -/
+def Item.inNs (it : Item) (ty : Bool) : Bool :=
+  it.ctor || typeKind it.kind == ty
+
+/-- Whether two declarations share a namespace, so one name cannot have
+both. -/
+def Item.shareNs (a b : Item) : Bool :=
+  [true, false].any fun ty => a.inNs ty && b.inNs ty
+
 def builtinType (n : String) : Bool :=
   !["size_of", "align_of", "model", "snap", "final", "assert", "unreachable",
     "cell_ref", "cell_mut", "init", "take", "free", "leak", "swap", "replace",
@@ -137,7 +150,7 @@ def builtinType (n : String) : Bool :=
 /-- Namespace recorded separately from a local's stable declaration identity. -/
 def inNamespace (w : World) (locals : Array (Nat × Bool)) (d : Def) (ty : Bool) : Bool :=
   match d with
-  | .item i => typeKind w.items[i]!.kind == ty
+  | .item i => w.items[i]!.inNs ty
   | .variant .. => !ty
   | .module _ | .selfType => ty
   | .loc n _ => (locals.find? (·.1 == n)).map (·.2) |>.getD false |> fun b => b == ty
@@ -220,7 +233,8 @@ def build (pkgs : Array SPackage) (planned : Array (String × String)) : World :
             let vs := variantsOf f c
             let it : Item :=
               { name := f.text n, kind := f.kind c, vis := visOf f c, file := fi, node := c,
-                nameTok := n, module := m, variants := vs.map (·.1), units := vs.map (·.2) }
+                nameTok := n, module := m, variants := vs.map (·.1), units := vs.map (·.2),
+                ctor := f.kind c == "StructItem" && (f.child c "TupleFieldList").isSome }
             w := { w with items := w.items.push it }
   return w
 
@@ -303,7 +317,7 @@ def headerSegments (f : SFile) (n : Nat) : List String :=
     ((f.children seg).find? (fun t => ["Ident", "SelfUpper"].contains (f.kind t))).map f.text
 
 def moduleMember (w : World) (fi m : Nat) (name : String) : Option Def :=
-  ((w.named m name).find? (fun i => typeKind w.items[i]!.kind && w.visible w.items[i]! fi)).map Def.item
+  ((w.named m name).find? (fun i => w.items[i]!.inNs true && w.visible w.items[i]! fi)).map Def.item
     <|> ((w.modules[m]!.children.find? (·.1 == name)).map (fun (_, m) => Def.module m))
     <|> w.byRule m name
 
@@ -552,12 +566,12 @@ def lookupLocal (name : String) (ty : Bool := false) : M (Option Def) := do
 can see. -/
 def inModule (m : Nat) (name : String) (ty : Bool := false) : M (Option Def) := do
   let c ← read
-  return ((c.w.named m name).find? (fun i => c.w.visible c.w.items[i]! c.fi && typeKind c.w.items[i]!.kind == ty)).map Def.item
+  return ((c.w.named m name).find? (fun i => c.w.visible c.w.items[i]! c.fi && c.w.items[i]!.inNs ty)).map Def.item
 
 /-- A declaration of a module the file cannot see. -/
 def hidden (m : Nat) (name : String) (ty : Bool := false) : M (Option Nat) := do
   let c ← read
-  return ((c.w.named m name).filter (fun i => typeKind c.w.items[i]!.kind == ty)).head?
+  return ((c.w.named m name).filter (fun i => c.w.items[i]!.inNs ty)).head?
 
 /-- The first name of a path. A declaration of the module hides a standard
 name even where the file cannot see it (`mod.prelude`), and is then not
@@ -1175,19 +1189,21 @@ def importTargets (m : Nat) (tok : Nat) : M (Array Def) := do
     else
       notFound name tok
       use tok .unresolved
-  for d in ds do use tok d
-  return ds
+  let unique := ds.foldl (fun acc d => if acc.contains d then acc else acc.push d) #[]
+  for d in unique do use tok d
+  return unique
 
 def bring (tok : Nat) (d : Def) : M Unit := do
   let c ← read
   let s ← get
   let name := c.f.text tok
-  let ty := inNamespace c.w s.localTypes d true
+  let share (a b : Def) : Bool :=
+    [true, false].any fun ty => inNamespace c.w s.localTypes a ty && inNamespace c.w s.localTypes b ty
   let fm := c.w.files[c.fi]!.module
   let declared := (c.w.named fm name).any fun i =>
-    c.w.visible c.w.items[i]! c.fi && typeKind c.w.items[i]!.kind == ty
+    c.w.visible c.w.items[i]! c.fi && share (.item i) d
   let imported := s.imports.any fun (nm, old) =>
-    nm == name && inNamespace c.w s.localTypes old ty
+    nm == name && share old d
   if declared || imported then report "P0104" tok
   else modify fun st => { st with imports := st.imports.push (name, d) }
 
@@ -1291,7 +1307,7 @@ def duplicates (w : World) : Array (Nat × String × Nat) := Id.run do
     let a := w.items[i]!
     let clash := (List.range i).any fun j =>
       let b := w.items[j]!
-      b.module == a.module && b.name == a.name && typeKind a.kind == typeKind b.kind &&
+      b.module == a.module && b.name == a.name && a.shareNs b &&
       (a.vis != .file || b.vis != .file || a.file == b.file)
     if clash then out := out.push (a.file, "P0101", a.nameTok)
   return out
