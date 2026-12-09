@@ -1,16 +1,17 @@
-trees: 540
+trees: 542
 80: a value whose model is not computed yet
 13: a declaration with a logical or const parameter
 12: this logical expression (ClosureExpr)
-10: a type of the standard library's permissions
-6: a type that depends on a logical parameter
+9: a type of the standard library's permissions
+6: a type this stage does not check yet
 6: this statement
 4: a `match` with nothing to match
-4: a type this stage does not check yet
 3: an accessor
 2: a call of a runtime function in logical code
 2: a type parameter out of place
+2: this expression (PathType)
 2: this logical expression (SnapExpr)
+1: a call this stage did not resolve to a function
 1: a declaration with bounds on its parameters
 1: a logical function type
 1: a proposition named by its declaration
