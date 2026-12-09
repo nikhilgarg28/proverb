@@ -443,9 +443,6 @@ fn std::logical::ShiftLeft::shift_left	elaboration: a generic logic fn is not su
 fn std::logical::ShiftRight::shift_right	elaboration: a generic logic fn is not supported yet
 fn std::logical::Complement::complement	elaboration: a generic logic fn is not supported yet
 fn std::logical::Widen::widen	elaboration: a generic logic fn is not supported yet
-fn std::logical::bit_and	elaboration: a logic fn without a body is not supported yet
-fn std::logical::bit_or	elaboration: a logic fn without a body is not supported yet
-fn std::logical::bit_xor	elaboration: a logic fn without a body is not supported yet
 fn std::logical::bit_not	elaboration: a logic fn without a body is not supported yet
 fn std::logical::bit	elaboration: a logic fn without a body is not supported yet
 fn std::logical::count_finite	elaboration: a recursive call that is not structural is not supported yet
@@ -453,17 +450,6 @@ fn std::logical::widen	elaboration: a generic logic fn is not supported yet
 fn std::logical::impl#0::widen	elaboration: this logical form is not supported yet
 fn std::logical::impl#1::widen	elaboration: this logical form is not supported yet
 fn std::logical::impl#2::widen	elaboration: this logical form is not supported yet
-fn std::logical::impl#8::intersection	elaboration: a bit operation in logic is not supported yet
-fn std::logical::impl#9::unite	elaboration: a bit operation in logic is not supported yet
-fn std::logical::impl#10::symmetric_difference	elaboration: a bit operation in logic is not supported yet
-fn std::logical::impl#11::shift_left	elaboration: a bit operation in logic is not supported yet
-fn std::logical::impl#12::shift_right	elaboration: a bit operation in logic is not supported yet
-fn std::logical::impl#19::intersection	elaboration: a bit operation in logic is not supported yet
-fn std::logical::impl#20::unite	elaboration: a bit operation in logic is not supported yet
-fn std::logical::impl#21::symmetric_difference	elaboration: a bit operation in logic is not supported yet
-fn std::logical::impl#22::shift_left	elaboration: a bit operation in logic is not supported yet
-fn std::logical::impl#23::shift_right	elaboration: a bit operation in logic is not supported yet
-fn std::logical::impl#24::complement	elaboration: a bit operation in logic is not supported yet
 fn std::ops::Assurance::weaken	typed trees: a declaration with a logical or const parameter
 fn std::ops::Assurance::fail	typed trees: a declaration with a logical or const parameter
 fn std::ops::Add::add_ok	typed trees: a type this stage does not check yet
@@ -579,7 +565,6 @@ fn std::prim::impl#18::bitor_assign	typed trees: a call whose implementations th
 fn std::prim::impl#19::bitxor	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#20::bitxor_assign	typed trees: a call whose implementations this stage did not find
 fn std::prim::impl#21::neg	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#22::not_value	elaboration: a bit operation in logic is not supported yet
 fn std::prim::impl#22::not	typed trees: a type this stage does not check yet
 fn std::prim::impl#23::add_ok_eq	typed trees: a proof type, whose proposition is not typed yet
 fn std::prim::impl#23::add_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
@@ -638,7 +623,6 @@ fn std::prim::impl#42::bitor_assign	typed trees: a call whose implementations th
 fn std::prim::impl#43::bitxor	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#44::bitxor_assign	typed trees: a call whose implementations this stage did not find
 fn std::prim::impl#45::neg	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#46::not_value	elaboration: a bit operation in logic is not supported yet
 fn std::prim::impl#46::not	typed trees: a type this stage does not check yet
 fn std::prim::impl#47::add_ok_eq	typed trees: a proof type, whose proposition is not typed yet
 fn std::prim::impl#47::add_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
@@ -697,7 +681,6 @@ fn std::prim::impl#66::bitor_assign	typed trees: a call whose implementations th
 fn std::prim::impl#67::bitxor	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#68::bitxor_assign	typed trees: a call whose implementations this stage did not find
 fn std::prim::impl#69::neg	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#70::not_value	elaboration: a bit operation in logic is not supported yet
 fn std::prim::impl#70::not	typed trees: a type this stage does not check yet
 fn std::prim::impl#71::add_ok_eq	typed trees: a proof type, whose proposition is not typed yet
 fn std::prim::impl#71::add_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
@@ -756,7 +739,6 @@ fn std::prim::impl#90::bitor_assign	typed trees: a call whose implementations th
 fn std::prim::impl#91::bitxor	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#92::bitxor_assign	typed trees: a call whose implementations this stage did not find
 fn std::prim::impl#93::neg	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#94::not_value	elaboration: a bit operation in logic is not supported yet
 fn std::prim::impl#94::not	typed trees: a type this stage does not check yet
 fn std::prim::impl#95::add_ok_eq	typed trees: a proof type, whose proposition is not typed yet
 fn std::prim::impl#95::add_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
@@ -815,7 +797,6 @@ fn std::prim::impl#114::bitor_assign	typed trees: a call whose implementations t
 fn std::prim::impl#115::bitxor	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#116::bitxor_assign	typed trees: a call whose implementations this stage did not find
 fn std::prim::impl#117::neg	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#118::not_value	elaboration: a bit operation in logic is not supported yet
 fn std::prim::impl#118::not	typed trees: a type this stage does not check yet
 fn std::prim::impl#119::add_ok_eq	typed trees: a proof type, whose proposition is not typed yet
 fn std::prim::impl#119::add_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet
@@ -874,7 +855,6 @@ fn std::prim::impl#138::bitor_assign	typed trees: a call whose implementations t
 fn std::prim::impl#139::bitxor	typed trees: this expression (UnfoldExpr)
 fn std::prim::impl#140::bitxor_assign	typed trees: a call whose implementations this stage did not find
 fn std::prim::impl#141::neg	elaboration: a logical value of this type is not supported yet
-fn std::prim::impl#142::not_value	elaboration: a bit operation in logic is not supported yet
 fn std::prim::impl#142::not	typed trees: a type this stage does not check yet
 fn std::prim::impl#143::add_ok_eq	typed trees: a proof type, whose proposition is not typed yet
 fn std::prim::impl#143::add_assign_ok_eq	typed trees: a proof type, whose proposition is not typed yet

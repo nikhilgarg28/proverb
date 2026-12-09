@@ -16,15 +16,13 @@ pub trait Model {
 
 #[attr(Lang { item: "pow2" })]
 pub logic fn pow2(n: Nat) -> Nat { .. }
-pub logic fn bit_and(a: Nat, b: Nat) -> Nat { .. }
-pub logic fn bit_or(a: Nat, b: Nat) -> Nat { .. }
-pub logic fn bit_xor(a: Nat, b: Nat) -> Nat { .. }
+pub logic fn bit_and(a: Nat, b: Nat) -> Nat { a & b }
+pub logic fn bit_or(a: Nat, b: Nat) -> Nat { a | b }
+pub logic fn bit_xor(a: Nat, b: Nat) -> Nat { a ^ b }
 // the complement within `w` bits
 pub logic fn bit_not(a: Nat, w: Nat) -> Nat { .. }
-#[attr(Lang { item: "shl" })]
-pub logic fn shl(a: Nat, n: Nat) -> Nat { .. }
-#[attr(Lang { item: "shr" })]
-pub logic fn shr(a: Nat, n: Nat) -> Nat { .. }
+pub logic fn shl(a: Nat, n: Nat) -> Nat { a << n }
+pub logic fn shr(a: Nat, n: Nat) -> Nat { a >> n }
 // bit `i` of `n`
 pub logic fn bit(n: Nat, i: Nat) -> bool { .. }
 
