@@ -235,6 +235,9 @@ struct Missing<'w> {
     near: Option<String>,
     /// a local of this name in the same declaration, no longer in scope
     gone: Option<Local>,
+    /// a name of this text that a condition of an enclosing `if` chain
+    /// binds for one branch only (`ops.match.if-let`, `ops.match.named`)
+    branch: Option<Span>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -259,6 +262,9 @@ struct R<'w> {
     locals: Vec<(&'w str, Local)>,
     /// the locals of the declaration being resolved that are out of scope
     gone: Vec<(&'w str, Local)>,
+    /// the names the conditions of the enclosing `if` and `while` chains
+    /// bind, each for its own branch
+    branch_names: Vec<(&'w str, Span)>,
     uses: Vec<Use>,
     diags: Vec<Diagnostic>,
     missing: Vec<Missing<'w>>,
@@ -537,6 +543,7 @@ impl<'w> R<'w> {
             qualified_argument_spaces: HashMap::new(),
             locals: Vec::new(),
             gone: Vec::new(),
+            branch_names: Vec::new(),
             uses: Vec::new(),
             diags: Vec::new(),
             missing: Vec::new(),
@@ -1395,11 +1402,18 @@ impl<'w> R<'w> {
                         .rev()
                         .find(|(n, _)| *n == text)
                         .map(|(_, l)| *l);
+                    let branch = self
+                        .branch_names
+                        .iter()
+                        .rev()
+                        .find(|(n, _)| *n == text)
+                        .map(|(_, s)| *s);
                     self.missing.push(Missing {
                         name: text,
                         spans: vec![name.span()],
                         near,
                         gone,
+                        branch,
                     });
                 }
             }
@@ -1410,6 +1424,21 @@ impl<'w> R<'w> {
     /// One error for each name that was not found, at its first use.
     fn report_missing(&mut self) {
         for m in std::mem::take(&mut self.missing) {
+            if let Some(bound) = m.branch {
+                let mut d = Diagnostic::new(
+                    codes::UNRESOLVED,
+                    format!("`{}` is not bound here", m.name),
+                    m.spans[0],
+                    "not bound here",
+                )
+                .also(bound, "bound here, for one branch only")
+                .note("a name a condition binds, as in `if let p = e` or `if h: c`, is bound only in the branch that condition leads to");
+                for span in m.spans.iter().skip(1).take(2) {
+                    d = d.also(*span, "and here");
+                }
+                self.error(d);
+                continue;
+            }
             let mut d = Diagnostic::new(
                 codes::UNRESOLVED,
                 format!("nothing named `{}` is in scope", m.name),
@@ -1776,6 +1805,22 @@ impl<'w> R<'w> {
                 let Some(name) = p.child(Kind::Ident) else {
                     return;
                 };
+                if let Some(generic) = self.const_generic(name) {
+                    // `N` would bind a new name, hiding the parameter
+                    // (`ops.pat.const`)
+                    self.used(name, Def::Local(generic));
+                    self.error(
+                        Diagnostic::new(
+                            codes::NOT_A_VALUE,
+                            "a const generic parameter is not a pattern",
+                            name.span(),
+                            "a const generic parameter",
+                        )
+                        .note("a pattern names a constant item or a literal; the value of a const generic parameter is known only at each use")
+                        .help(format!("bind the value and compare it in a guard: `x if x == {}`", self.text(name))),
+                    );
+                    return;
+                }
                 match self.matched_name(name) {
                     Some(def) => self.used(name, def),
                     None => self.bind_group(group, name, LocalKind::Let),
@@ -1922,6 +1967,18 @@ impl<'w> R<'w> {
     /// unit variant or a constructor with no payload (`ops.pat.const`);
     /// `None` when the name binds. A local of the name hides either
     /// (choice 1).
+    /// The const generic parameter a pattern's name would hide, if the
+    /// innermost value of that name is one.
+    fn const_generic(&self, name: Node<'w>) -> Option<Local> {
+        let text = self.text(name);
+        self.locals
+            .iter()
+            .rev()
+            .find(|(n, l)| *n == text && !l.type_namespace)
+            .map(|(_, l)| *l)
+            .filter(|l| l.kind == LocalKind::Generic)
+    }
+
     fn matched_name(&mut self, name: Node<'w>) -> Option<Def> {
         let text = self.text(name);
         let outer = if self
@@ -1991,6 +2048,8 @@ impl<'w> R<'w> {
             return;
         };
         let name = n.child(Kind::Ident);
+        let outer = self.branch_names.len();
+        self.chain_names(n);
         let scope = self.locals.len();
         self.walk(cond);
         if let Some(h) = name {
@@ -2005,6 +2064,53 @@ impl<'w> R<'w> {
             self.walk(e);
             self.leave(scope);
         }
+        self.branch_names.truncate(outer);
+    }
+
+    /// The names the conditions of an `if` chain bind, read before any
+    /// branch is resolved: its `let` links' bindings and `if h: c` names,
+    /// down the `else if`s.
+    fn chain_names(&mut self, n: Node<'w>) {
+        let mut at = Some(n);
+        while let Some(cur) = at {
+            let Some((cond, _, els)) = cur.conditional_parts() else {
+                break;
+            };
+            if let Some(h) = cur.child(Kind::Ident) {
+                self.branch_names.push((self.text(h), h.span()));
+            }
+            self.link_names(cond);
+            at = els.filter(|e| e.kind() == Kind::IfExpr);
+        }
+    }
+
+    fn link_names(&mut self, c: Node<'w>) {
+        match c.kind() {
+            Kind::LetExpr => {
+                for p in c.children().filter(|p| is_pattern(p.kind())) {
+                    self.pattern_names(p);
+                }
+            }
+            Kind::BinExpr | Kind::ParenExpr => {
+                for sub in c.children().filter(|s| !s.is_token()) {
+                    self.link_names(sub);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn pattern_names(&mut self, p: Node<'w>) {
+        // a constant's name is found wherever it is used, so it is never
+        // looked up here
+        if p.kind() == Kind::IdentPat
+            && let Some(name) = p.child(Kind::Ident)
+        {
+            self.branch_names.push((self.text(name), name.span()));
+        }
+        for sub in p.children().filter(|s| is_pattern(s.kind())) {
+            self.pattern_names(sub);
+        }
     }
 
     /// `p | q | ..` (`ops.pat.or`): every alternative binds the names of
@@ -2017,40 +2123,39 @@ impl<'w> R<'w> {
         let start = self.locals.len();
         self.pattern(first, group);
         let names: Vec<(&'w str, Local)> = self.locals[start..].to_vec();
+        // the first name some alternative leaves out or adds, and where
+        let mut problem: Option<(&'w str, Span, String)> = None;
         for &alt in rest {
             let here = self.locals.len();
             self.pattern(alt, here);
             let bound: Vec<(&'w str, Local)> = self.locals.drain(here..).collect();
+            for (name, _) in &names {
+                if problem.is_none() && !bound.iter().any(|(n, _)| n == name) {
+                    problem = Some((name, alt.span(), format!("no `{name}` here")));
+                }
+            }
             for (name, local) in &bound {
                 let at = self.f.parsed.tree.node(local.decl);
                 match names.iter().find(|(n, _)| n == name) {
                     Some((_, same)) => self.used(at, Def::Local(*same)),
-                    None => self.error(
-                        Diagnostic::new(
-                            codes::PATTERN_BINDINGS,
-                            format!("`{name}` is bound by this alternative and not by the first"),
-                            at.span(),
-                            "not bound by the first alternative",
-                        )
-                        .note("every alternative of `p | q` binds the same names, so the arm sees them whichever matched")
-                        .also(first.span(), "the first alternative"),
-                    ),
+                    None if problem.is_none() => {
+                        problem = Some((name, at.span(), "not bound by the first alternative".into()));
+                    }
+                    None => {}
                 }
             }
-            for (name, _) in &names {
-                if !bound.iter().any(|(n, _)| n == name) {
-                    self.error(
-                        Diagnostic::new(
-                            codes::PATTERN_BINDINGS,
-                            format!("this alternative does not bind `{name}`"),
-                            alt.span(),
-                            format!("no `{name}` here"),
-                        )
-                        .note("every alternative of `p | q` binds the same names, so the arm sees them whichever matched")
-                        .also(first.span(), format!("`{name}` is bound here")),
-                    );
-                }
-            }
+        }
+        if let Some((name, at, label)) = problem {
+            self.error(
+                Diagnostic::new(
+                    codes::PATTERN_BINDINGS,
+                    format!("`{name}` is not bound in every alternative"),
+                    at,
+                    label,
+                )
+                .note("every alternative of `p | q` binds the same names, so the arm sees them whichever matched")
+                .also(first.span(), "the first alternative"),
+            );
         }
     }
 
