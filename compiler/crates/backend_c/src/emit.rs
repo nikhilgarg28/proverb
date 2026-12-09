@@ -283,6 +283,11 @@ impl Emit<'_> {
             Value::Address(p) => {
                 if self.p.zero_sized(self.p.place_ty(self.f, p)) {
                     "((void *)0)".into()
+                } else if matches!(p.root, Root::Static(_)) {
+                    // Checked Core only reads an immutable static through
+                    // its address (a member table, for one).
+                    let t = self.p.place_ty(self.f, p);
+                    format!("(({} *)&({}))", c_type(t), self.place(p))
                 } else {
                     format!("&({})", self.place(p))
                 }

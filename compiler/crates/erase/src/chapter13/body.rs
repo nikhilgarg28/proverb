@@ -10,15 +10,21 @@
 use proverb_core::chapter13::{self as c, Arg as CArg, Callee, Const, FnResult, Mode as CMode, Ty};
 use proverb_core::intern::FxMap;
 
+mod shared;
+
 use super::ty::{RTy, Subst, bind};
-use super::{Cx, Instance, unsupported};
+use super::{Cx, Instance, Kind, unsupported};
 use crate::ir::*;
 use crate::{IntegerValue, Result};
+pub(crate) use shared::thunk_abi;
 
 pub(crate) struct Lowered {
     pub(crate) function: Function,
     pub(crate) types: Vec<RTy>,
     pub(crate) callees: Vec<Instance>,
+    /// The member tables it refers to, by trait and concrete type: a static
+    /// past the program's own, `Root::Static(statics + k)`, is the `k`th.
+    pub(crate) tables: Vec<(String, Ty)>,
 }
 
 /// What a name stands for.
@@ -30,6 +36,9 @@ enum Bind {
     Split(Vec<Option<Place>>, Ty),
     /// Something of a logical type.
     Erased(Ty),
+    /// In a shared body, a place of a type that mentions a type parameter:
+    /// the local holding its address (`shared`).
+    Dyn(LocalId, Ty),
 }
 
 /// A place of the core, lowered.
@@ -39,6 +48,9 @@ enum PlaceL {
     /// The payload of a variant: the enum's place, the variant, its payload.
     Payload(Place, usize, Vec<Ty>),
     Erased(Ty),
+    /// In a shared body, a place of a type that mentions a type parameter:
+    /// the local holding its address.
+    Dyn(LocalId, Ty),
 }
 
 struct Fx<'a, 'p> {
@@ -53,6 +65,11 @@ struct Fx<'a, 'p> {
     names: FxMap<String, Bind>,
     labels: FxMap<String, usize>,
     next_label: usize,
+    /// Set when lowering a shared body.
+    shared: Option<shared::Shared>,
+    /// The member tables the function refers to: a static past the
+    /// program's own, `Root::Static(statics + k)`, is the `k`th.
+    tables: Vec<(String, Ty)>,
 }
 
 fn tuple_index(f: &str) -> Result<usize> {
@@ -122,6 +139,7 @@ impl Fx<'_, '_> {
             name: name.to_string(),
             types,
             key: key.clone(),
+            kind: Kind::Instance,
         });
         self.callee_ids.insert(key, self.callees.len() - 1);
         Ok(self.callees.len() - 1)
@@ -135,6 +153,7 @@ impl Fx<'_, '_> {
                 Some(Bind::Place(path, t)) => PlaceL::Whole(path.clone(), t.clone()),
                 Some(Bind::Split(parts, t)) => PlaceL::Split(parts.clone(), t.clone()),
                 Some(Bind::Erased(t)) => PlaceL::Erased(t.clone()),
+                Some(Bind::Dyn(l, t)) => PlaceL::Dyn(*l, t.clone()),
                 None => return Err(unsupported("a name bound by no statement")),
             },
             c::Place::Stat { x } => {
@@ -167,6 +186,7 @@ impl Fx<'_, '_> {
             }
             c::Place::Field { p, f } => match self.place(p)? {
                 PlaceL::Whole(path, t) => self.field(path, &t, f)?,
+                PlaceL::Dyn(l, t) => self.dyn_field(l, &t, f)?,
                 PlaceL::Split(parts, t) => {
                     let i = tuple_index(f)?;
                     let Ty::Tuple { elems } = &t else {
@@ -360,6 +380,11 @@ impl Fx<'_, '_> {
                 }
                 PlaceL::Payload(..) => return Err(unsupported("a whole payload as a value")),
                 PlaceL::Erased(_) => None,
+                PlaceL::Dyn(..) => {
+                    return Err(unsupported(
+                        "a value of a type parameter where a scalar is needed",
+                    ));
+                }
             },
             c::Operand::Const { c } => Some(constant(c)?),
             c::Operand::FnAddr { g, types, .. } => {
@@ -482,6 +507,9 @@ impl Fx<'_, '_> {
                     (_, PlaceL::Split(..) | PlaceL::Payload(..)) => {
                         return Err(unsupported("lending a split place or a payload"));
                     }
+                    (_, PlaceL::Dyn(..)) => {
+                        return Err(unsupported("lending a place of a generic type"));
+                    }
                 }
             }
             _ => {
@@ -495,6 +523,9 @@ impl Fx<'_, '_> {
 
     /// The call's value, or nothing for a call of an erased function.
     fn call(&mut self, f: &c::Target, args: &[CArg]) -> Result<Option<Value>> {
+        if let Some(v) = self.call_shared(f, args, None)? {
+            return Ok(Some(v));
+        }
         let Some((g, types, sig)) = self.target(f)? else {
             return Ok(None);
         };
@@ -673,10 +704,14 @@ impl Fx<'_, '_> {
     fn assign(&mut self, p: &c::Place, r: &c::RVal, out: &mut Vec<StmtId>) -> Result<()> {
         let start = self.stmts.len();
         let dest = self.place(p)?;
+        if let PlaceL::Dyn(l, t) = &dest {
+            return self.assign_dyn(*l, &t.clone(), r, start, out);
+        }
         let (t, write) = match &dest {
             PlaceL::Whole(path, t) => (t.clone(), Some(path.clone())),
             PlaceL::Split(_, t) | PlaceL::Erased(t) => (t.clone(), None),
             PlaceL::Payload(..) => return Err(unsupported("writing a whole payload")),
+            PlaceL::Dyn(..) => unreachable!("handled above"),
         };
         let value = self.value(r, &t)?;
         self.flush(start, out);
@@ -716,12 +751,22 @@ impl Fx<'_, '_> {
     /// Statements emitted since `start` that no block holds yet (temporaries
     /// of a place or a value) go into `out` in order.
     fn flush(&mut self, start: usize, out: &mut Vec<StmtId>) {
-        out.extend((start..self.stmts.len()).map(StmtId));
+        let prologue = self.shared.as_ref().map(|s| &s.prologue_ids);
+        out.extend(
+            (start..self.stmts.len())
+                .filter(|i| prologue.is_none_or(|p| !p.contains(i)))
+                .map(StmtId),
+        );
     }
 
     // ---- statements ----
 
     fn bind_local(&mut self, x: &str, t: Ty) -> Result<Option<LocalId>> {
+        if self.is_dyn(&t) {
+            let l = self.dyn_slot(x, &t)?;
+            self.names.insert(x.to_string(), Bind::Dyn(l, t));
+            return Ok(None);
+        }
         let rt = self.rty(&t)?;
         if !rt.is_runtime() {
             self.names.insert(x.to_string(), Bind::Erased(t));
@@ -840,6 +885,10 @@ impl Fx<'_, '_> {
                     out.push(id);
                     break;
                 }
+                c::Stmt::Ret { o, .. } if self.shared.is_some() => {
+                    self.ret_shared(o, start, &mut out)?;
+                    break;
+                }
                 c::Stmt::Ret { o, .. } => {
                     let o = self.operand(o)?.unwrap_or(Operand::Unit);
                     self.flush(start, &mut out);
@@ -920,6 +969,7 @@ impl Fx<'_, '_> {
             PlaceL::Split(parts, t) => Bind::Split(parts, t),
             PlaceL::Erased(t) => Bind::Erased(t),
             PlaceL::Payload(..) => return Err(unsupported("holding a whole payload")),
+            PlaceL::Dyn(l, t) => Bind::Dyn(l, t),
         };
         self.names.insert(x.to_string(), bind);
         Ok(())
@@ -1027,6 +1077,7 @@ impl Fx<'_, '_> {
             c::Operand::Copy { p } | c::Operand::Move { p } => match self.place(p)? {
                 PlaceL::Whole(_, t) | PlaceL::Erased(t) | PlaceL::Split(_, t) => t,
                 PlaceL::Payload(..) => return Err(unsupported("a case on a whole payload")),
+                PlaceL::Dyn(l, t) => return self.case_dyn(l, &t, arms, start, out),
             },
             c::Operand::Const {
                 c: Const::Bool { .. },
@@ -1170,47 +1221,42 @@ pub(crate) fn result_rty(cx: &Cx<'_>, r: &FnResult) -> Result<RTy> {
     })
 }
 
-/// Lower one instance: the work item.
-pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
-    let sig = cx
-        .fns
-        .get(inst.name.as_str())
-        .copied()
-        .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
-    let s = bind(&sig.type_params, &inst.types)?;
-    let closed = close_sig(cx, sig, &s);
-    let mut fx = Fx {
-        cx,
-        s,
-        locals: vec![],
-        stmts: vec![],
-        types: vec![],
-        type_ids: FxMap::default(),
-        callees: vec![],
-        callee_ids: FxMap::default(),
-        names: FxMap::default(),
-        labels: FxMap::default(),
-        next_label: 0,
-    };
-    let mut params = vec![];
-    for (x, (mode, t)) in &closed.params {
-        let rt = fx.rty(t)?;
-        if !rt.is_runtime() {
-            fx.names.insert(x.clone(), Bind::Erased(t.clone()));
-            continue;
+impl<'a, 'p> Fx<'a, 'p> {
+    fn new(cx: &'a Cx<'p>, s: Subst) -> Self {
+        Fx {
+            cx,
+            s,
+            locals: vec![],
+            stmts: vec![],
+            types: vec![],
+            type_ids: FxMap::default(),
+            callees: vec![],
+            callee_ids: FxMap::default(),
+            names: FxMap::default(),
+            labels: FxMap::default(),
+            next_label: 0,
+            shared: None,
+            tables: vec![],
         }
-        let ir_mode = match mode {
-            CMode::Val => Mode::Value,
-            CMode::Shr => Mode::Shared,
-            CMode::Mut => Mode::Mutable,
-        };
+    }
+
+    /// The IR parameters of core parameter `x` of a concrete type, `x` bound
+    /// to them: none for a logical one, one per runtime component for a
+    /// lent tuple.
+    fn param(&mut self, x: &str, mode: CMode, t: &Ty, params: &mut Vec<Param>) -> Result<()> {
+        let rt = self.rty(t)?;
+        if !rt.is_runtime() {
+            self.names.insert(x.to_string(), Bind::Erased(t.clone()));
+            return Ok(());
+        }
+        let ir_mode = super::link::mode(mode);
         match (mode, t) {
             (CMode::Shr | CMode::Mut, Ty::Tuple { elems }) => {
                 let mut parts = vec![];
                 for (i, et) in elems.iter().enumerate() {
-                    let ert = fx.rty(et)?;
+                    let ert = self.rty(et)?;
                     if ert.is_runtime() {
-                        let local = fx.new_local(&format!("{x}.{i}"), ert);
+                        let local = self.new_local(&format!("{x}.{i}"), ert);
                         params.push(Param {
                             local,
                             mode: ir_mode,
@@ -1220,18 +1266,80 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
                         parts.push(None);
                     }
                 }
-                fx.names.insert(x.clone(), Bind::Split(parts, t.clone()));
+                self.names
+                    .insert(x.to_string(), Bind::Split(parts, t.clone()));
             }
             _ => {
-                let local = fx.new_local(x, rt);
+                let local = self.new_local(x, rt);
                 params.push(Param {
                     local,
                     mode: ir_mode,
                 });
-                fx.names
-                    .insert(x.clone(), Bind::Place(Place::local(local), t.clone()));
+                self.names
+                    .insert(x.to_string(), Bind::Place(Place::local(local), t.clone()));
             }
         }
+        Ok(())
+    }
+
+    /// The lowered function.
+    fn finish(
+        self,
+        name: String,
+        linkage: crate::Linkage,
+        params: Vec<Param>,
+        result: TypeId,
+        body: Option<StmtId>,
+    ) -> Lowered {
+        Lowered {
+            function: Function {
+                name,
+                linkage,
+                params,
+                result,
+                locals: self.locals,
+                body,
+                statements: self.stmts,
+            },
+            types: self.types,
+            callees: self.callees,
+            tables: self.tables,
+        }
+    }
+}
+
+/// The name of a function at type arguments.
+pub(crate) fn instance_name(inst: &Instance) -> String {
+    if inst.key.1.is_empty() {
+        inst.name.clone()
+    } else {
+        let args: Vec<String> = inst.key.1.iter().map(|t| t.to_string()).collect();
+        format!("{}<{}>", inst.name, args.join(", "))
+    }
+}
+
+/// Lower one instance: the work item. `shared` says to compile a generic
+/// function at its type arguments as an adapter to its shared body.
+pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowered> {
+    match &inst.kind {
+        Kind::Shared => return shared::lower_shared(cx, inst),
+        Kind::Thunk { r#trait, member } => return shared::lower_thunk(cx, inst, r#trait, *member),
+        Kind::Instance if shared && !inst.types.is_empty() => {
+            return shared::lower_adapter(cx, inst);
+        }
+        Kind::Instance => {}
+    }
+    let sig = cx
+        .fns
+        .get(inst.name.as_str())
+        .copied()
+        .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
+    let s = bind(&sig.type_params, &inst.types)?;
+    let closed = close_sig(cx, sig, &s);
+    let mut fx = Fx::new(cx, s);
+    let mut params = vec![];
+    for (x, (mode, t)) in &closed.params {
+        fx.param(x, *mode, t, &mut params)?;
     }
     let result_rt = result_rty(cx, &closed.ret)?;
     let result = fx.type_id(result_rt);
@@ -1239,29 +1347,12 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         Some(b) => Some(fx.block(b)?),
         None => None,
     };
-    let name = if inst.types.is_empty() {
-        inst.name.clone()
+    let linkage = if sig.c_abi {
+        crate::Linkage::C
     } else {
-        let args: Vec<String> = inst.key.1.iter().map(|t| t.to_string()).collect();
-        format!("{}<{}>", inst.name, args.join(", "))
+        crate::Linkage::Internal
     };
-    Ok(Lowered {
-        function: Function {
-            name,
-            linkage: if sig.c_abi {
-                crate::Linkage::C
-            } else {
-                crate::Linkage::Internal
-            },
-            params,
-            result,
-            locals: fx.locals,
-            body,
-            statements: fx.stmts,
-        },
-        types: fx.types,
-        callees: fx.callees,
-    })
+    Ok(fx.finish(instance_name(inst), linkage, params, result, body))
 }
 
 /// The IR operand of a runtime constant.

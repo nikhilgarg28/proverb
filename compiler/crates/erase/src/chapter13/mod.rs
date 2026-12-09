@@ -133,6 +133,39 @@ pub(crate) struct Instance {
     /// The identity of the instance: its name and the runtime types of its
     /// arguments.
     pub(crate) key: (String, Vec<ty::RTy>),
+    pub(crate) kind: Kind,
+}
+
+/// What an instance is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// A function at its type arguments: the generic body specialized, or
+    /// an adapter to the shared body, as the policy says.
+    Instance,
+    /// The shared body of a generic function (`name`, no types).
+    Shared,
+    /// The entry of the member table of `trait` at the concrete type
+    /// `types[0]` for its `member`th runtime member: the member's
+    /// implementation, called through the shared ABI.
+    Thunk { r#trait: String, member: usize },
+}
+
+pub(crate) fn trait_decl<'p>(cx: &Cx<'p>, r#trait: &str) -> Result<&'p c::TraitDecl> {
+    cx.p.traits
+        .iter()
+        .find(|d| d.name == r#trait)
+        .ok_or_else(|| unsupported("a trait the program does not declare"))
+}
+
+/// The runtime members of a trait, in declaration order: the first entries
+/// of its member table. A size and an alignment per associated type follow
+/// them.
+pub(crate) fn runtime_members<'p>(
+    cx: &Cx<'p>,
+    r#trait: &str,
+) -> Result<Vec<&'p (String, c::FnSig)>> {
+    let decl = trait_decl(cx, r#trait)?;
+    Ok(decl.members.iter().filter(|(_, s)| !s.erased).collect())
 }
 
 /// How one instance of a generic function is compiled
@@ -155,6 +188,11 @@ pub type Policy<'a> = &'a (dyn Fn(&str, &[c::Ty]) -> Compile + Sync);
 /// The policy that specializes every instance.
 pub fn specialize_all(_: &str, _: &[c::Ty]) -> Compile {
     Compile::Specialized
+}
+
+/// The policy that compiles every instance through the shared body.
+pub fn share_all(_: &str, _: &[c::Ty]) -> Compile {
+    Compile::Shared
 }
 
 /// Erase a checked chapter 13 program, specializing every generic function.

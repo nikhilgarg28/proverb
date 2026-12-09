@@ -509,6 +509,9 @@ fn emit_impl(
                 proverb_erase::Operand::Bool(b) => u128::from(*b),
                 proverb_erase::Operand::Char(n) => u128::from(*n),
                 proverb_erase::Operand::Unit => 0,
+                // A witness in a member table.
+                proverb_erase::Operand::SizeOf(t) => u128::from(layouts[t.0].size),
+                proverb_erase::Operand::AlignOf(t) => u128::from(layouts[t.0].align),
                 _ => return Err("unsupported native static initializer".into()),
             };
             bytes[at..at + size].copy_from_slice(&bits.to_le_bytes()[..size]);

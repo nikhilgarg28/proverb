@@ -37,6 +37,9 @@ pub(crate) enum RTy {
     Never,
     /// A logical type: nothing at run time.
     Erased,
+    /// The member table of a trait: a function pointer per runtime member,
+    /// of the shared ABI (`body::thunk_abi`).
+    Table(String),
 }
 
 impl RTy {
@@ -103,6 +106,7 @@ impl fmt::Display for RTy {
             }
             RTy::Never => f.write_str("!"),
             RTy::Erased => f.write_str("_"),
+            RTy::Table(t) => write!(f, "table {t}"),
         }
     }
 }
