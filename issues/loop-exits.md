@@ -21,8 +21,9 @@ with every proof explicitly capturable.
 | L2 | Does `while h: c` name the condition? | (a) yes: `@C` in the body, `@!C` after a loop no `break` leaves, out of scope otherwise; (b) in the body only | (a) |
 | L3 | How does a `break` pass proofs? | (a) `break # (p)` / `break e # (p)`, as `return e # (p)`; holes otherwise; (b) holes only | (a) |
 | L4 | Which loops take `gives`? | (a) `while`, `while let`, `for` and `loop`; (b) `while` only | (a) |
-| L5 | May a loop's `gives` hold permissions? | (a) not in this RFC: proofs only; permissions stay kept bindings; (b) yes, each exit passing them by exact type | (a) |
+| L5 | May a loop's `gives` hold permissions? | (a) proofs only; (b) what a function's `gives` holds: proofs and permissions, each exit passing them found by exact type or explicitly | (b) |
 | L6 | How is an explicit proof given at the condition-false exit? | (a) by writing the loop as `loop { if h: !c { break # (p); } .. }`, no new syntax; (b) a `while c gives(..) { .. } else # (p)` clause | (a) |
+| L7 | How are a loop's entries bound? | (a) as a call's: `let r # (e) = loop gives(..) { .. };`, `let _ # (e) = while ..;`, unbound entries unnamed facts; the block's names label entries for `break # {h: p}`; (b) the block's names bind after the loop directly | (a) |
 
 ## Log
 
@@ -41,3 +42,15 @@ binding of entry names and shadowing; `for` exits; what is and is not an
 exit; `break # (..)` without `gives`; `break f(x) # (p)` (the `#` is the
 break's, as for `return`); the contextual `gives`; `kept-at-exit` and
 `break-explicit` and two error texts; and 11 missing examples, added.
+
+### 2026-12-09, owner questions
+
+The owner wants no invariant construct (kept proof bindings plus this
+syntax cover it), asked how `for` loops work, whether a loop's `gives`
+holds what a function's does, and whether a loop binds like a call. The
+RFC now has: examples (the invariant case with a kept binding, a search
+with an early break, `for` over a range, `while let` over an iterator,
+nested loops, `continue`, `loop` with a value and a proof, a permission);
+L5 recommends (b), proofs and permissions as for functions (logical
+values are results, which for a loop is its `break` value, as
+`fn.contract.only` puts them); new L7, the loop binds like a call.
