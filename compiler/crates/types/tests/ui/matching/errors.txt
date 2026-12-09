@@ -1,32 +1,32 @@
-error[P0214]: the `match` on `Light` has no arm for `Green`
+error[P0214]: the `match` on `Light` does not match `Green`
  --> app/main.prvb:4:13
   |
 4 |     let a = match l {
-  |             ^^^^^ a variant not matched
-help: add an arm for `Green`
+  |             ^^^^^ a value no arm matches
+help: add an arm for `Green`, or `_ => ..` for every value not matched
 
-error[P0214]: the `match` on `u32` does not match every value
+error[P0214]: the `match` on `u32` does not match `2`
  --> app/main.prvb:8:13
   |
 8 |     let c = match n {
-  |             ^^^^^ some values match no arm
-help: add an arm `_ => ..` for the values not matched
+  |             ^^^^^ a value no arm matches
+help: add an arm for `2`, or `_ => ..` for every value not matched
 
-error[P0214]: the `match` on `Option<u32>` has no arm for `Some`
+error[P0214]: the `match` on `Option<u32>` does not match `Some(_)`
   --> app/main.prvb:12:13
    |
 12 |     let d = match o {
-   |             ^^^^^ a variant not matched
+   |             ^^^^^ a value no arm matches
    |
    = an arm with a guard does not count, since its guard may be false
-help: add an arm for `Some`
+help: add an arm for `Some(_)`, or `_ => ..` for every value not matched
 
-error[P0214]: the `match` on `bool` has no arm for `false`
+error[P0214]: the `match` on `bool` does not match `false`
   --> app/main.prvb:16:13
    |
 16 |     let e = match b {
-   |             ^^^^^ a value not matched
-help: add an arm for `false`
+   |             ^^^^^ a value no arm matches
+help: add an arm for `false`, or `_ => ..` for every value not matched
 
 error[P0201]: `Light::Amber` holds no value, and is matched without `(..)`
   --> app/main.prvb:21:9
@@ -37,46 +37,32 @@ help: remove the parentheses
    |
 21 |         Light::Amber => 2u32,
 
-error[P0214]: the `match` on `First` has no arm for `Ready`
-  --> app/main.prvb:32:36
-   |
-32 | fn wrong_owner(x: First) -> bool { match x { Second::Ready => true } }
-   |                                    ^^^^^ a variant not matched
-   |
-   = the arms for `Ready` match only some of its values
-help: add an arm for `Ready`
-
 error[P0200]: expected `First`, found `Second`
   --> app/main.prvb:32:46
    |
 32 | fn wrong_owner(x: First) -> bool { match x { Second::Ready => true } }
    |                                              ^^^^^^^^^^^^^ this is `Second`
 
-error[P0214]: the `match` on `Reading` has no arm for `Sample`
+error[P0214]: the `match` on `Reading` does not match `Sample(false)`
   --> app/main.prvb:36:5
    |
 36 |     match x { Reading::Sample(true) => true, Reading::Missing => false }
-   |     ^^^^^ a variant not matched
-   |
-   = the arms for `Sample` match only some of its values
-help: add an arm for `Sample`
+   |     ^^^^^ a value no arm matches
+help: add an arm for `Sample(false)`, or `_ => ..` for every value not matched
 
-error[P0214]: the `match` on `Pair<Bit, Bit>` has no arm for `Both`
+error[P0214]: the `match` on `Pair<Bit, Bit>` does not match `Both(One, Zero)`
   --> app/main.prvb:45:5
    |
 45 |     match x { Pair::Both(Bit::Zero, _) => true, Pair::Both(_, Bit::One) => false }
-   |     ^^^^^ a variant not matched
-   |
-   = the arms for `Both` match only some of its values
-help: add an arm for `Both`
+   |     ^^^^^ a value no arm matches
+help: add an arm for `Both(One, Zero)`, or `_ => ..` for every value not matched
 
-error[P0214]: the `match` on `Pair<Bit, Bit>` has no arm for `Both`
+error[P0214]: the `match` on `Pair<Bit, Bit>` does not match `Both(Zero, _)`
   --> app/main.prvb:48:5
    |
 48 |     match x { Pair::Both(Bit::Zero, _) if b => true, Pair::Both(Bit::One, _) => false }
-   |     ^^^^^ a variant not matched
+   |     ^^^^^ a value no arm matches
    |
-   = the arms for `Both` match only some of its values
    = an arm with a guard does not count, since its guard may be false
-help: add an arm for `Both`
+help: add an arm for `Both(Zero, _)`, or `_ => ..` for every value not matched
 
