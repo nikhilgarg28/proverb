@@ -62,6 +62,9 @@ pub struct Env {
     /// The structs and enums as Core declares them, for deciding which
     /// values need a drop (`core.ctx.drop`).
     pub adts: (Vec<c::StructDecl>, Vec<c::EnumDecl>),
+    /// The `drop` function of each `Drop` implementation, by path
+    /// (`core.check.drop-def`).
+    pub drop_fns: BTreeSet<String>,
 }
 
 /// The trait `Model` (`types.logical.model`). Every type has a model,
@@ -115,6 +118,7 @@ impl Env {
             perms: BTreeSet::new(),
             enums: BTreeMap::new(),
             adts: (vec![], vec![]),
+            drop_fns: BTreeSet::new(),
         };
         for d in decls {
             if let t::DeclKind::Perm(_) = d.kind {
@@ -143,6 +147,9 @@ impl Env {
                         .map(|f| (f.name.clone(), env.logical(d, f.ty)))
                         .collect();
                     env.structs.insert(path, StructFields { fields });
+                    if let Some(f) = s.drop {
+                        env.drop_fns.insert(d.path_of(f).to_string());
+                    }
                 }
                 t::DeclKind::Enum(e) => {
                     let variants = e
@@ -154,6 +161,9 @@ impl Env {
                         })
                         .collect();
                     env.enums.insert(path, variants);
+                    if let Some(f) = e.drop {
+                        env.drop_fns.insert(d.path_of(f).to_string());
+                    }
                 }
                 _ => {}
             }
@@ -247,11 +257,15 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
     match &d.kind {
         t::DeclKind::Fn(f) => {
             let names = local_names(f);
-            let sig = tys.sig(f, &names)?;
+            let mut sig = tys.sig(f, &names)?;
+            // `fn drop(self: &mut T)` of a `Drop` implementation, checked as
+            // taking `self` by value (`core.check.drop-def`).
+            sig.drop_def = env.drop_fns.contains(&name);
             let (body, origins, prims) = match &f.body {
                 Some(b) => {
                     let scope = sig.type_params.clone();
-                    let ((s, chain), prims) = Body::new(tys, f, names, scope, d.node)?.run(b)?;
+                    let body = Body::new(tys, f, names, scope, d.node, sig.drop_def)?;
+                    let ((s, chain), prims) = body.run(b)?;
                     (Some(s), Origins { chain }, prims)
                 }
                 None => (None, Origins::default(), BTreeMap::new()),
@@ -273,9 +287,6 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 .iter()
                 .map(|f| Ok((f.name.clone(), tys.ty(d.node, f.ty)?)))
                 .collect::<R<Vec<_>>>()?;
-            if s.drops {
-                return unsupported(d.node, "a type that implements Drop");
-            }
             Ok(Elaborated::Struct(c::StructDecl {
                 name,
                 type_params: tys.ty_params(d.node, &s.type_params)?,
@@ -284,7 +295,7 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 linear: s.linear,
                 copy: s.copy,
                 fields,
-                drop: None,
+                drop: s.drop.map(|f| d.path_of(f).to_string()),
             }))
         }
         t::DeclKind::Enum(e) => {
@@ -299,16 +310,13 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                     Ok((v.clone(), us))
                 })
                 .collect::<R<Vec<_>>>()?;
-            if e.drops {
-                return unsupported(d.node, "a type that implements Drop");
-            }
             Ok(Elaborated::Enum(c::EnumDecl {
                 name,
                 type_params: tys.ty_params(d.node, &e.type_params)?,
                 variants,
                 plain: !e.linear && !e.drops,
                 copy: e.copy,
-                drop: None,
+                drop: e.drop.map(|f| d.path_of(f).to_string()),
             }))
         }
         t::DeclKind::Trait(tr) => {
@@ -1014,6 +1022,9 @@ struct Body<'a> {
     contract: Vec<t::LocalId>,
     /// The permissions of the function's `needs`, with their types.
     perms: Vec<(t::LocalId, t::TyId)>,
+    /// In the `drop` of a `Drop` implementation, `self`, whose remaining
+    /// fields are dropped at each return (`core.check.drop-def`).
+    drop_self: Option<String>,
 }
 
 /// The state of the locals `scope` that every flow in `arrivals` agrees on:
@@ -1065,6 +1076,7 @@ impl<'a> Body<'a> {
         names: Vec<String>,
         scope: Vec<c::TyParam>,
         at: t::NodeId,
+        drop_def: bool,
     ) -> R<Body<'a>> {
         if !f.gives.is_empty() {
             return unsupported(at, "a body whose function gives a proposition");
@@ -1075,11 +1087,17 @@ impl<'a> Body<'a> {
             .map(|p| names[p.local.0 as usize].clone())
             .collect();
         let mut owned = BTreeMap::new();
-        for (p, x) in f.params.iter().zip(&params) {
-            if p.mode == t::Mode::Val {
+        for (k, (p, x)) in f.params.iter().zip(&params).enumerate() {
+            // A drop's `self` is owned: the drop ends what of it is left.
+            if p.mode == t::Mode::Val || (drop_def && k == 0) {
                 owned.insert(x.clone(), tys.ty(at, p.ty)?);
             }
         }
+        let drop_self = if drop_def {
+            params.first().cloned()
+        } else {
+            None
+        };
         let flow = Flow {
             whole: params.iter().cloned().collect(),
             scope: params,
@@ -1104,6 +1122,7 @@ impl<'a> Body<'a> {
                 .filter(|q| !matches!(tys.d.ty(q.ty), t::Ty::Proof(_)))
                 .map(|q| (q.local, q.ty))
                 .collect(),
+            drop_self,
         })
     }
 
@@ -1128,12 +1147,43 @@ impl<'a> Body<'a> {
             };
             if self.seg.tail.is_none() {
                 self.at = b.tail.as_ref().map_or(b.node, |e| e.node);
-                self.drop_all()?;
-                self.end_with(c::Stmt::Ret { o, gives: vec![] }, vec![]);
+                let ty = match &b.tail {
+                    Some(e) => Some(self.ty(e)?),
+                    None => None,
+                };
+                self.ret(o, ty)?;
             }
         }
         let tail = self.seg.tail.take().expect("a body ends");
         Ok((close(mem::take(&mut self.seg.frames), tail), self.prims))
+    }
+
+    /// Return `o`, of type `ty`, after dropping every owned local in scope.
+    /// Where there is something to drop, a result read from a place is
+    /// moved to a temporary first, outside the scope the drops end, so that
+    /// no drop ends what it reads.
+    fn ret(&mut self, o: c::Operand, ty: Option<c::Ty>) -> R<()> {
+        let drops = self.seg.flow.scope.iter().any(|x| {
+            (self.seg.flow.whole.contains(x) || self.seg.flow.open.contains_key(x))
+                && self.owned.get(x).is_some_and(|t| !self.plain(t))
+        });
+        let o = match (o, ty) {
+            (o @ (c::Operand::Copy { .. } | c::Operand::Move { .. }), Some(ty)) if drops => {
+                let t = self.temp(ty.clone());
+                self.write(c::Place::Loc { x: t.clone() }, c::RVal::Use { o });
+                self.seg.flow.scope.retain(|y| *y != t);
+                let p = c::Place::Loc { x: t };
+                if self.copy(&ty) {
+                    c::Operand::Copy { p }
+                } else {
+                    c::Operand::Move { p }
+                }
+            }
+            (o, _) => o,
+        };
+        self.drop_all()?;
+        self.end_with(c::Stmt::Ret { o, gives: vec![] }, vec![]);
+        Ok(())
     }
 
     fn fresh(&mut self, what: &str) -> String {
@@ -1221,10 +1271,69 @@ impl<'a> Body<'a> {
             return Ok(());
         }
         self.seg.flow.whole.remove(x);
-        match self.owned.get(x).cloned() {
-            Some(ty) => self.drop_value(c::Place::Loc { x: x.to_string() }, &ty),
-            None => Ok(()),
+        let Some(ty) = self.owned.get(x).cloned() else {
+            return Ok(());
+        };
+        let p = c::Place::Loc { x: x.to_string() };
+        if self.drop_self.as_deref() == Some(x) {
+            return self.drop_fields(p, &ty);
         }
+        self.drop_value(p, &ty)
+    }
+
+    /// The end of a drop's whole `self` (`core.check.drop-def`): the drops
+    /// of its fields, in declaration order, after opening it, and nothing
+    /// when every field is plain.
+    fn drop_fields(&mut self, p: c::Place, ty: &c::Ty) -> R<()> {
+        if let c::Ty::Named { name, .. } = ty
+            && self.tys.env.adts.1.iter().any(|e| e.name == *name)
+        {
+            // Core ends a drop's `self` only whole or open, never moved
+            // apart by a `case`, so an enum's payloads cannot be dropped
+            // here.
+            return unsupported(self.at, "a `Drop` implementation for an enum");
+        }
+        let fields = self.fields_of(ty)?;
+        if fields.iter().all(|(_, u)| self.plain(u)) {
+            return Ok(());
+        }
+        self.push(Frame::Unpack { p: p.clone() });
+        self.drop_open(p, ty, &Opened::new())
+    }
+
+    /// `drop<T>(move p)` (`core.ctx.drop`): the drop of a type parameter's
+    /// class, or of a type's `Drop` implementation.
+    fn drop_call(&mut self, p: c::Place, ty: &c::Ty) -> R<()> {
+        let u = self.temp(c::Ty::Tuple { elems: vec![] });
+        let call = c::RVal::Call {
+            f: c::Target {
+                callee: c::Callee::Fn { g: DROP.into() },
+                types: vec![ty.clone()],
+                indices: vec![],
+            },
+            args: vec![c::Arg::Val {
+                o: c::Operand::Move { p },
+            }],
+            largs: vec![],
+            binds: vec![],
+            apart: vec![],
+        };
+        self.push(Frame::Assign {
+            p: c::Place::Loc { x: u.clone() },
+            r: call,
+        });
+        self.end(&u)
+    }
+
+    /// The `Drop` implementation's function of a struct or enum type.
+    fn drop_impl(&self, ty: &c::Ty) -> Option<&str> {
+        let c::Ty::Named { name, .. } = ty else {
+            return None;
+        };
+        let env = self.tys.env;
+        let s = env.adts.0.iter().find(|d| d.name == *name).map(|d| &d.drop);
+        let e = env.adts.1.iter().find(|d| d.name == *name).map(|d| &d.drop);
+        s.or(e)?.as_deref()
     }
 
     /// Drop every owned local in scope, latest first, before a return.
@@ -1243,28 +1352,11 @@ impl<'a> Body<'a> {
         if self.plain(ty) {
             return Ok(());
         }
+        if self.drop_impl(ty).is_some() {
+            return self.drop_call(p, ty);
+        }
         match ty {
-            c::Ty::Param { .. } => {
-                let u = self.temp(c::Ty::Tuple { elems: vec![] });
-                let call = c::RVal::Call {
-                    f: c::Target {
-                        callee: c::Callee::Fn { g: DROP.into() },
-                        types: vec![ty.clone()],
-                        indices: vec![],
-                    },
-                    args: vec![c::Arg::Val {
-                        o: c::Operand::Move { p },
-                    }],
-                    largs: vec![],
-                    binds: vec![],
-                    apart: vec![],
-                };
-                self.push(Frame::Assign {
-                    p: c::Place::Loc { x: u.clone() },
-                    r: call,
-                });
-                self.end(&u)
-            }
+            c::Ty::Param { .. } => self.drop_call(p, ty),
             c::Ty::Tuple { .. } => {
                 self.push(Frame::Unpack { p: p.clone() });
                 self.drop_open(p, ty, &Opened::new())
@@ -1737,8 +1829,11 @@ impl<'a> Body<'a> {
                     None => c::Operand::Const { c: c::Const::Unit },
                 };
                 if !self.ended() {
-                    self.drop_all()?;
-                    self.end_with(c::Stmt::Ret { o, gives: vec![] }, vec![]);
+                    let ty = match v {
+                        Some(v) => Some(self.ty(v)?),
+                        None => None,
+                    };
+                    self.ret(o, ty)?;
                 }
                 Ok(())
             }
