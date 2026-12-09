@@ -67,6 +67,25 @@ fn the_exported_corpus_reads_and_writes_back_unchanged() {
 
 /// The compiler's chapter 13 checker gives every program of the corpus the
 /// model's verdict, and rejects with the model's message.
+/// The model's search (`Exec.solve`): the newest fact in scope whose type
+/// converts to the proposition. Elaboration has its own; this one is the
+/// model's, for comparing with it.
+struct NewestFact;
+
+impl super::check::Search for NewestFact {
+    fn solve(
+        &self,
+        k: &super::kernel::Kernel<'_>,
+        l: &[(String, super::LogicalTy)],
+        a: &super::LogicalTy,
+    ) -> Option<super::Tm> {
+        l.iter()
+            .rev()
+            .find(|(_, b)| matches!(b, super::LogicalTy::Ty { .. }) && k.conv(l, b, a))
+            .map(|(x, _)| super::Tm::Var { x: x.clone() })
+    }
+}
+
 #[test]
 fn the_checker_agrees_with_the_model_on_every_program() {
     let prelude: Program = serde_json::from_value(read(&corpus().join("prelude.json"))).unwrap();
@@ -82,7 +101,7 @@ fn the_checker_agrees_with_the_model_on_every_program() {
         let whole = fixture.program.after(&prelude);
         if let Some(want) = &fixture.fills {
             // A program to fill in: the fill's verdict, and what it resolves to.
-            let got = super::check::fill_program(&whole);
+            let got = super::check::check_program_with(&whole, Some(&NewestFact));
             let same = match &got {
                 Ok(fs) => fixture.error.is_none() && fs == want,
                 Err(e) => fixture.error.as_ref() == Some(e) && want.is_empty(),
