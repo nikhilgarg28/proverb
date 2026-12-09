@@ -52,7 +52,11 @@ std/lifetime/lifetime.prvb:
   578:40 live: Deed<State>
   581:9 ended: Deed<State>
 std/ops/ops.prvb:
-  6:20 p: @(..)
+  7:20 p: @(..)
+  38:22 b: @(..)
+  38:29 h: @(..)
+  48:22 b: @(..)
+  48:34 h: @(..)
 std/option/option.prvb:
   33:12 self: Option<T>, held by `&`
   33:18 other: Option<T>, held by `&`
