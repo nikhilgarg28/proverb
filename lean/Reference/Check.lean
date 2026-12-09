@@ -162,7 +162,7 @@ partial def unify (a b : Ty) : B Bool := do
       bind i t
       return true
     | .int =>
-      if isInt t then
+      if isInt t || t == .nat || t == .logicInt then
         bind i t
         return true
       return false
@@ -201,11 +201,20 @@ partial def unify (a b : Ty) : B Bool := do
   | .param i, .param j => return i == j
   | _, _ => return false
 
+/-- A value where a logical type is expected stands for its model
+(`types.logical.model.structural`): an unsigned integer is a `Nat`, any
+integer and a `Nat` an `Int`, and a `bool` a proposition. -/
+def byModel : Ty → Ty → Bool
+  | .int s, .nat => !signed s
+  | .int _, .logicInt | .nat, .logicInt | .bool, .prop => true
+  | _, _ => false
+
 /-- What an expression is found to be, against what it is expected to be
 (`P0200`). An expression that does not return agrees with any. -/
 def expect (n : Nat) (found : Ty) (exp : Option Ty) : B Unit := do
   let some e := exp | return
   if (← shallow found) == .never then return
+  if byModel (← shallow found) (← shallow e) then return
   if !(← unify found e) then report "P0200" n
 
 /-- Fresh variables for the generic parameters of a declaration. -/
@@ -906,6 +915,15 @@ partial def binary (n : Nat) (exp : Option Ty) : B Ty := do
   -- arithmetic and bits: both operands of one type
   let a ← expr l exp
   let _ ← expr r (some a)
+  let logical := match ← shallow a with | .nat | .logicInt => true | _ => false
+  if logical then
+    -- the logic's numbers have `+`, `-` and `*`; a difference of naturals
+    -- can be negative
+    if !["+", "-", "*"].contains op then
+      report "P0206" n
+      return .error
+    if op == "-" && (← shallow a) == .nat then return .logicInt
+    return a
   let bits := ["&", "|", "^"].contains op
   if !(← numeric a bits (!bits)) then
     report "P0206" n
@@ -996,7 +1014,7 @@ partial def prefixExpr (n : Nat) (exp : Option Ty) : B Ty := do
     | .int _ | .var _ =>
       modify fun s => { s with negations := s.negations.push (n, t) }
       return t
-    | .float _ | .unknown | .error | .param _ => return t
+    | .float _ | .unknown | .error | .param _ | .logicInt => return t
     | _ =>
       report "P0206" n
       return .error

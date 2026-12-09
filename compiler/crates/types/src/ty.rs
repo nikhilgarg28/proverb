@@ -214,6 +214,17 @@ pub enum Kind {
     Arrow(Ty, Ty),
 }
 
+impl Kind {
+    /// A type with no runtime values: the logical numbers, propositions,
+    /// proofs and logical functions.
+    pub fn logical(self) -> bool {
+        matches!(
+            self,
+            Kind::Nat | Kind::LogicInt | Kind::Prop | Kind::Proof | Kind::Arrow(..)
+        )
+    }
+}
+
 /// A hash for the compiler's own tables: a multiply and a rotate a word,
 /// as rustc's `FxHasher`. Its input is never chosen against it.
 #[derive(Default, Clone, Copy)]
