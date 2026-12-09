@@ -163,17 +163,53 @@ def outerDecl : StructDecl := { name := "Outer", fields := [("g", guard), ("x", 
 def guardDropSig : Sg :=
   { params := [("self", .mut, guard)], ret := .owned (.tuple []), dropDef := true }
 
+/-- `struct Holder<T> { v: T }` with `impl<T> Drop for Holder<T>`, whose
+`drop` does nothing. -/
+def holder (t : Ty) : Ty := .named "Holder" [t] []
+def holderDecl : StructDecl :=
+  { name := "Holder", typeParams := [{ name := "T" }], fields := [("v", T)], drop := some "holder_drop" }
+def holderDropSig : Sg :=
+  { typeParams := [{ name := "T" }], params := [("self", .mut, holder T)], ret := .owned (.tuple [])
+    dropDef := true }
+
+/-- `drop(x); n` -/
+def dropThen (t : Ty) (x : String) (n : Int) : S :=
+  .var "u" (.tuple []) (.assign (loc "u") (call "drop" [t] [.val (.move (loc x))])
+    (.ret (int n 32 false) []))
+
+/-- `fn <name><T>(x: T) -> u32 { drop(<built from x>); n }`: a value of a
+type that mentions `T`, dropped in the generic body. -/
+def dropperSig : Sg := { typeParams := [{ name := "T" }], params := [("x", .val, T)], ret := .owned u32 }
+def dropper (t : Ty) (v : RVal KTm KTy) (n : Int) : S :=
+  .var "v" t (.assign (loc "v") v (dropThen t "v" n))
+
+/-- `fn pair_drop<T>(x: T, y: T) -> u32 { drop(GPair { a: x, b: y }); 2 }` -/
+def pairDropSig : Sg :=
+  { typeParams := [{ name := "T" }], params := [("x", .val, T), ("y", .val, T)], ret := .owned u32 }
+def pairDropBody : S :=
+  dropper (gpair T) (.struct (gpair T) [("a", .move (loc "x")), ("b", .move (loc "y"))] []) 2
+
+/-- The generic functions that drop values of a type that mentions `T`:
+`consume` drops `x`; `opt_drop`, `tup_drop` and `holder_drop` drop
+`GOpt::Some(x)`, `(x, 5)` and `Holder { v: x }`. -/
+def droppers : List (String × Sg × S) :=
+  [("consume", dropperSig, dropThen T "x" 1), ("pair_drop", pairDropSig, pairDropBody),
+   ("opt_drop", dropperSig, dropper (gopt T) (.variant (gopt T) "Some" [.move (loc "x")] []) 3),
+   ("tup_drop", dropperSig, dropper (.tuple [T, u32]) (.tuple [.move (loc "x"), int 5 32 false]) 4),
+   ("hold_drop", dropperSig, dropper (holder T) (.struct (holder T) [("v", .move (loc "x"))] []) 5),
+   ("holder_drop", holderDropSig, .ret (.const .unit) [])]
+
 /-- The generic functions every program declares. -/
 def generics : List (String × Sg × S) :=
   [("id", idSig, idBody), ("mk", mkSig, mkBody), ("swap", swapSig, swapBody), ("nest", nestSig, nestBody),
    ("sum", sumSig, sumBody), ("get_or", getOrSig, getOrBody), ("big_default", bigDefaultSig, bigDefaultBody),
-   ("pair_val", pairValSig, .ret (int 30 32 false) []), ("both", bothSig, bothBody)]
+   ("pair_val", pairValSig, .ret (int 30 32 false) []), ("both", bothSig, bothBody)] ++ droppers
 
 def withGenerics (P : Program) : Program :=
   let (u8Sig, u8Body) := valFn (.int 8 false) 10
   let (u64Sig, u64Body) := valFn u64 20
   { P with
-    structs := P.structs ++ [gpairDecl, guardDecl, outerDecl]
+    structs := P.structs ++ [gpairDecl, guardDecl, outerDecl, holderDecl]
     enums := P.enums ++ [goptDecl]
     traits := P.traits ++ [valTrait, bigTrait]
     impls := P.impls ++ [valImpl (.int 8 false) "u8_val", valImpl u64 "u64_val", pairValImpl] ++ bigImpls
@@ -189,7 +225,31 @@ def program (P : Program) (R : Ty) (body : S) : Program :=
   let P := withGenerics P
   { P with fns := P.fns ++ [("main", { params := [], ret := .owned R })], bodies := P.bodies ++ [("main", body)] }
 
+/-- `let g = Guard { n }; <rest>` -/
+def withGuard (g : String) (n : Int) (rest : S) : S :=
+  .var g guard (.assign (loc g) (.struct guard [("n", int n 32 false)] []) rest)
+
+/-- `let a = f::<t>(args); let b = ..; a + b`, for two calls. -/
+def addCalls (a b : String × List Ty × List (Arg KTm KTy)) : S :=
+  .var "a" u32 (.assign (loc "a") (call a.1 a.2.1 a.2.2)
+    (.var "b" u32 (.assign (loc "b") (call b.1 b.2.1 b.2.2)
+      (.var "r" u32 (.assign (loc "r") (call "add" [] [.val (.copy (loc "a")), .val (.copy (loc "b"))])
+        (.ret (.copy (loc "r")) []))))))
+
 def cases : List (String × Ty × S) := [
+  ("a value of a type parameter dropped in a generic body", u32,
+    withGuard "g" 1 (addCalls ("consume", [guard], [.val (.move (loc "g"))])
+      ("consume", [u32], [.val (int 9 32 false)]))),
+  ("a generic struct holding a type that implements Drop, dropped in a generic body", u32,
+    withGuard "g" 1 (withGuard "h" 2 (addCalls
+      ("pair_drop", [guard], [.val (.move (loc "g")), .val (.move (loc "h"))])
+      ("pair_drop", [u64], [.val (int 1 64 false), .val (int 2 64 false)])))),
+  ("a generic enum and a tuple holding a type that implements Drop, dropped in a generic body", u32,
+    withGuard "g" 1 (withGuard "h" 2 (addCalls ("opt_drop", [guard], [.val (.move (loc "g"))])
+      ("tup_drop", [guard], [.val (.move (loc "h"))])))),
+  ("a generic struct that implements Drop, dropped in a generic body", u32,
+    withGuard "g" 1 (addCalls ("hold_drop", [guard], [.val (.move (loc "g"))])
+      ("hold_drop", [u32], [.val (int 7 32 false)]))),
   ("an identity at two instances", i32,
     .var "a" i32 (.assign (loc "a") (call "id" [i32] [.val (int 5 32 true)])
       (.var "b" (.int 8 false) (.assign (loc "b") (call "id" [.int 8 false] [.val (int 7 8 false)])
