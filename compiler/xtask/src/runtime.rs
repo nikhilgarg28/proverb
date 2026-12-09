@@ -113,7 +113,11 @@ pub fn compare_core(root: &Path, corpus: Option<&Path>) -> bool {
         return false;
     }
     let corpus = corpus.map_or_else(|| root.join("litmus-chapter13"), Path::to_path_buf);
-    let output = match Command::new(&runner).arg(&corpus).output() {
+    let output = match Command::new(&runner)
+        .arg(&corpus)
+        .arg(crate::lean_erase::COMPARE_THRESHOLD.to_string())
+        .output()
+    {
         Ok(o) if o.status.success() => o,
         Ok(o) => {
             eprintln!(
@@ -177,7 +181,11 @@ pub fn compare_core(root: &Path, corpus: Option<&Path>) -> bool {
             continue;
         }
         // The Lean model's own erasure, run by the Lean IR interpreter.
-        for (key, what) in [("erased", ""), ("erasedShared", " through shared bodies")] {
+        for (key, what) in [
+            ("erased", ""),
+            ("erasedShared", " through shared bodies"),
+            ("erasedThreshold", " under the size threshold"),
+        ] {
             let erased = v[key].as_str().unwrap_or("missing");
             if erased != want {
                 eprintln!("{name}: Lean {want}, Lean's erased IR{what} {erased}");
@@ -189,23 +197,28 @@ pub fn compare_core(root: &Path, corpus: Option<&Path>) -> bool {
             return false;
         };
         use proverb_erase::chapter13 as ch13;
-        let erase = |policy: ch13::Policy<'_>| {
+        let erase = |policy| {
             ch13::Checked13::new(program)
                 .and_then(|c| ch13::erase_with(&c, policy, 1))
                 .map_err(|e| e.to_string())
         };
-        let specialized = erase(&ch13::specialize_all);
-        // Every instance through its shared body, where that changes the
-        // program.
-        let shared = erase(&ch13::share_all);
-        let mut policies = vec![("", specialized.clone())];
-        let same = match (&specialized, &shared) {
-            (Ok(a), Ok(b)) => serde_json::to_string(a).ok() == serde_json::to_string(b).ok(),
-            _ => false,
-        };
-        if !same {
-            policies.push((" shared", shared));
-            through_shared += 1;
+        // Each policy whose program differs from those before it.
+        let mut policies: Vec<(&str, Result<proverb_erase::Program, String>)> = vec![];
+        for (policy, _, _, what) in crate::lean_erase::compared_policies() {
+            let ir = erase(policy);
+            let text = |r: &Result<proverb_erase::Program, String>| {
+                r.as_ref().ok().and_then(|p| serde_json::to_string(p).ok())
+            };
+            if policies
+                .iter()
+                .any(|(_, p)| text(p).is_some() && text(p) == text(&ir))
+            {
+                continue;
+            }
+            if policy == ch13::Specialization::AlwaysShare {
+                through_shared += 1;
+            }
+            policies.push((what, ir));
         }
         ran += 1;
         type Run = fn(&proverb_erase::Program) -> Result<String, String>;
