@@ -1,6 +1,6 @@
 //~ question: Do wrapping and overflowing left shifts report discarded bits?
 //~ spec: ops.int.shift-methods
-//~ rfc: 0031
+//~ rfc: 0033
 
 fn shifted() -> (r: (u8, bool)) gives(@(r === (0, true))) { 128u8.overflowing_shl(1u32) }
 fn full() -> (r: (u8, bool)) gives(@(r === (0, true))) { 1u8.overflowing_shl(8u32) }
