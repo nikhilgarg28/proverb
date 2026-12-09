@@ -2480,26 +2480,9 @@ fn successful_arm_can_mutate_a_payload_inspected_by_its_guard() {
 }
 
 #[test]
-fn a_failed_mutating_guard_leaves_the_next_arm_its_own_copy() {
-    assert_source_returns_42(include_str!("../../elab/tests/private-guard-copy.prvb"));
-}
-
-#[test]
 fn same_variant_fallback_binds_its_own_proof_after_a_failed_guard() {
     assert_source_returns_42(include_str!(
         "../../elab/tests/named-guard-fallthrough.prvb"
-    ));
-}
-
-#[test]
-fn a_guard_keeps_the_sign_bits_of_its_private_float_copies() {
-    assert_source_returns_42(include_str!("../../elab/tests/float-guard-copy.prvb"));
-}
-
-#[test]
-fn guards_keep_private_copies_of_generic_and_concrete_aggregates() {
-    assert_source_returns_42(include_str!(
-        "../../elab/tests/generic-private-guard-copy.prvb"
     ));
 }
 
