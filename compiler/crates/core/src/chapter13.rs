@@ -831,6 +831,10 @@ pub fn prelude() -> &'static Program {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Program {
+    /// The logical inductive types (RFC 0031), admitted before the
+    /// definitions.
+    #[serde(default)]
+    pub inductives: Vec<crate::proof_kernel::Inductive>,
     pub definitions: Vec<Definition>,
     pub structs: Vec<StructDecl>,
     pub enums: Vec<EnumDecl>,
@@ -881,6 +885,7 @@ impl Program {
             first.iter().cloned().chain(rest).collect()
         }
         Program {
+            inductives: join(&prelude.inductives, self.inductives),
             definitions: join(&prelude.definitions, self.definitions),
             structs: join(&prelude.structs, self.structs),
             enums: join(&prelude.enums, self.enums),
