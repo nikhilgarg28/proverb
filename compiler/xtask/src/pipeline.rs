@@ -13,7 +13,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use proverb_core::chapter13 as c;
-use proverb_elab::from_typed::{Env, elaborate_program};
+use proverb_elab::from_typed::{Env, elaborate, elaborate_program};
 use proverb_erase::chapter13::{Checked13, erase_with, share_all, specialize_all};
 use proverb_resolve::{PackageSource, resolve};
 use proverb_types::{check_with_locals, typed_out};
@@ -40,7 +40,7 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 /// The program's elaboration, or the stage it stops at and why.
-fn elaborate(text: &str) -> Result<c::Program, (&'static str, String)> {
+fn elaborate_source(text: &str) -> Result<c::Program, (&'static str, String)> {
     let resolved = resolve(PackageSource::from_example(text));
     if resolved.errors() > 0 {
         return Err(("resolution", "rejected".into()));
@@ -56,8 +56,15 @@ fn elaborate(text: &str) -> Result<c::Program, (&'static str, String)> {
             Err(why) => return Err(("typed trees", why.what)),
         }
     }
+    // The standard library's declarations that have trees and elaborate
+    // today; operators and trait members name them.
+    let package = decls.len();
+    decls.extend(typed_out::emit_std(&resolved, &checked).into_iter().filter_map(|t| t.1.ok()));
     let env = Env::of(64, &decls);
-    elaborate_program(&env, &decls).map_err(|e| ("elaboration", e.to_string()))
+    let mut kept = decls[..package].to_vec();
+    kept.extend(decls[package..].iter().filter(|d| elaborate(&env, d).is_ok()).cloned());
+    let env = Env::of(64, &kept);
+    elaborate_program(&env, &kept).map_err(|e| ("elaboration", e.to_string()))
 }
 
 /// The general shape of a reason: its text up to a colon or a name in
@@ -115,7 +122,7 @@ pub fn pipeline(root: &Path) -> bool {
             .unwrap_or(path)
             .to_string_lossy()
             .to_string();
-        let result = elaborate(&text).and_then(|p| {
+        let result = elaborate_source(&text).and_then(|p| {
             let joined = p.clone().after(&prelude);
             let checked =
                 Checked13::new(&joined).map_err(|e| ("the chapter 13 checker", e.to_string()))?;
@@ -134,7 +141,9 @@ pub fn pipeline(root: &Path) -> bool {
             Err((stage, why)) => {
                 // The programs written for this pipeline are expected to
                 // run: name each one that does not.
-                if rel.contains("source-runs") && !text.contains("//~ pending:") {
+                if (rel.contains("source-runs") && !text.contains("//~ pending:"))
+                    || std::env::var_os("PIPELINE_VERBOSE").is_some()
+                {
                     println!("{rel}: stops at {stage}: {why}");
                 }
                 *stops.entry((stage, shape(&why))).or_default() += 1
