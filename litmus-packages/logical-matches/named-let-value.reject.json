@@ -1,0 +1,20 @@
+{
+  "question": "Is a named `let` on a value that is not a place rejected?",
+  "spec": [
+    "ops.match.named.let"
+  ],
+  "rfc": "0039",
+  "issue": "issues/logical-matches.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn make() -> Option<u32> { None }\nfn f() -> u32 {\n    if h: let Some(x) = make() { x } else { 0 }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "can be named only"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "`matches!` takes a pattern and an optional guard, which the parser does not read yet: it reads the arguments as expressions (RFC 0039)"
+  }
+}

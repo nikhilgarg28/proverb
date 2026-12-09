@@ -1,0 +1,17 @@
+{
+  "question": "Is a `==` fact on an enum, which is not sameness, not used to prove a `matches!`?",
+  "spec": [
+    "logic.matches.use"
+  ],
+  "rfc": "0039",
+  "issue": "issues/logical-matches.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn get(m: Option<u32>) -> u32 needs(@(matches!(m, Some(_)))) { 1 }\nfn wrap(m: Option<u32>, x: u32) -> u32 needs(h: @(m == Some(x))) { get(m) }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove"
+  }
+}

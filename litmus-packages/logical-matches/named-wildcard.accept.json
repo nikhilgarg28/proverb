@@ -1,0 +1,13 @@
+{
+  "question": "Does a named arm with `_` in its pattern prove `matches!` of its pattern?",
+  "spec": [
+    "ops.match.named"
+  ],
+  "rfc": "0039",
+  "issue": "issues/logical-matches.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn get(m: Option<u32>) -> u32 needs(@(matches!(m, Some(_)))) { 1 }\nfn f(m: Option<u32>) -> u32 {\n    match m {\n        h: Some(_) => get(m)#(h),\n        None => 0,\n    }\n}\n"
+  }
+}
