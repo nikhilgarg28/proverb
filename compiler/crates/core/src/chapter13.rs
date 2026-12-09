@@ -677,6 +677,23 @@ pub enum Intrinsic {
     Drop,
 }
 
+impl Intrinsic {
+    /// The operation takes a proof that its result is exact.
+    pub fn proved(self) -> bool {
+        matches!(
+            self,
+            Intrinsic::Arith {
+                mode: OpMode::Proved,
+                ..
+            } | Intrinsic::Neg {
+                mode: OpMode::Proved
+            } | Intrinsic::Convert {
+                mode: OpMode::Proved
+            }
+        )
+    }
+}
+
 /// An enum: each variant with its payload types, which may mention the
 /// type parameters.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
