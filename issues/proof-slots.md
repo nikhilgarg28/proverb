@@ -32,3 +32,13 @@ it is not being found. Primitive operations take a proof with `by`, and
 otherwise search the scope. Methods and generics (`add<Proved>`,
 `add<Asserted>`, std operator interfaces for non-primitive types) are
 layered on top. B1 to B5 are the edge cases RFC 0036 raises.
+
+### 2026-12-09, review
+
+The review agent was not available in this session, so the author
+reviewed the draft against the playbook. It found two problems. First,
+how far the proof after `by` extends: the proof is now one tight operand,
+so `a + b by h > c` compares the result, and a proof block in an
+`if`/`while`/`for`/`match` head goes in parentheses. Second, `prove!(P)
+by e` needed separating from the new form. Both are fixed in RFC 0036.
+The P0323 and P0324 codes are unused on every branch.

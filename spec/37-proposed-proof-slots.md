@@ -14,7 +14,14 @@ An operation that has an obligation takes its proof after `by`:
 `e by p`, where `e` is the operation and `p` is a proof expression
 (`logic.prove`), a block whose value is a proof, or one of the procedure
 names `compute` and `linear`. Without `by`, the obligation is a hole
-(`logic.hole`), as today. `by _` means the same as no `by`.
+(`logic.hole`), as today. `by _` means the same as no `by`. The proof
+after `by` is one operand of the tightest kind: a name, a path, a call,
+`_`, a procedure name, or an expression in parentheses or braces. So
+`a + b by h > c` gives `h` to the `+` and then compares, and a proof
+built with operators is written in parentheses. In the head of an `if`,
+`while`, `for` or `match`, a proof block is written in parentheses, as a
+struct literal is there. `prove!(P) by e` is not this form: `prove!` is
+not an operation, and `logic.prove` gives that `by` its meaning.
 
 ```
 fn sum(a: u32, b: u32, fits: @(a + b < pow2(32))) -> u32 {
