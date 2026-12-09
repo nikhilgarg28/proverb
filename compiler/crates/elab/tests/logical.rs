@@ -10710,13 +10710,12 @@ fn borrowed_constructor_proofs_describe_the_value_at_dispatch() {
     let (core, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
-    for invalid in [source.replace(
+    let invalid = source.replace(
         "Reading::Pair(_, _) => 42",
         "h: Reading::Pair(_, _) => { prove(r === Reading::Pair(6, 7)) by h; 42 }",
-    )] {
-        let (_, diagnostics) = elaborate(&invalid);
-        assert!(diagnostics.contains("P0200"), "{diagnostics}");
-    }
+    );
+    let (_, diagnostics) = elaborate(&invalid);
+    assert!(diagnostics.contains("P0200"), "{diagnostics}");
 }
 
 #[test]

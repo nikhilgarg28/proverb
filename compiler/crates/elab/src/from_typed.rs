@@ -3133,17 +3133,15 @@ impl<'a> Body<'a> {
                 let at = fx.at;
                 let child = Seg::new(flow);
                 let parent = mem::replace(&mut fx.seg, child);
-                let r = (|| {
-                    fx.at = arms[i].node;
-                    fx.arm_code(
-                        &arms[i].code,
-                        inner_depth,
-                        depth,
-                        &end,
-                        &dest,
-                        &mut arrivals,
-                    )
-                })();
+                fx.at = arms[i].node;
+                let r = fx.arm_code(
+                    &arms[i].code,
+                    inner_depth,
+                    depth,
+                    &end,
+                    &dest,
+                    &mut arrivals,
+                );
                 let mut child = mem::replace(&mut fx.seg, parent);
                 fx.at = at;
                 r?;
