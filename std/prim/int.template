@@ -145,46 +145,50 @@ impl {T} {
 #end
 
     // Shifts by a `u32` that do not abort (`ops.int.variants`,
-    // `ops.int.bits`). The wrapping forms shift by the amount modulo the
-    // width.
+    // `ops.int.shift-methods`). A left shift means `self * 2^n` and a right
+    // shift `floor(self / 2^n)`, for every count; a right shift always fits.
 #unsigned
     #[attr(Lang { item: "intrinsic.shl.wrapping.{T}" })]
     pub fn wrapping_shl(self, n: u32) -> (r: {T})
-        gives(@(r === shl(self, n % {W}) % pow2({W})));
+        gives(@(r === shl(self, n) % pow2({W})));
     pub fn checked_shl(self, n: u32) -> (r: Option<{T}>)
-        gives(@(match r { Some(v) => n < {W} && v === shl(self, n) % pow2({W}), None => n >= {W} }))
+        gives(@(match r { Some(v) => v === shl(self, n), None => shl(self, n) >= pow2({W}) }))
     { .. }
     #[attr(Lang { item: "intrinsic.shl.overflowing.{T}" })]
     pub fn overflowing_shl(self, n: u32) -> (r: {T}, o: bool)
-        gives(@(r === shl(self, n % {W}) % pow2({W}) && (o <==> n >= {W})));
+        gives(@(r === shl(self, n) % pow2({W}) && (o <==> shl(self, n) >= pow2({W}))));
     #[attr(Lang { item: "intrinsic.shr.wrapping.{T}" })]
     pub fn wrapping_shr(self, n: u32) -> (r: {T})
-        gives(@(r === shr(self, n % {W})));
+        gives(@(r === shr(self, n)));
     pub fn checked_shr(self, n: u32) -> (r: Option<{T}>)
-        gives(@(match r { Some(v) => n < {W} && v === shr(self, n), None => n >= {W} }))
+        gives(@(match r { Some(v) => v === shr(self, n), None => false }))
     { .. }
     pub fn overflowing_shr(self, n: u32) -> (r: {T}, o: bool)
-        gives(@(r === shr(self, n % {W}) && (o <==> n >= {W})))
+        gives(@(r === shr(self, n) && o === false))
     { .. }
 #end
 #signed
     #[attr(Lang { item: "intrinsic.shl.wrapping.{T}" })]
     pub fn wrapping_shl(self, n: u32) -> (r: {T})
-        gives(@(r === (({SELF_BITS} * pow2((n % {W})) + pow2({W1})) % pow2({W}) - pow2({W1}))));
+        gives(@(r === ((self * pow2(n) + pow2({W1})) % pow2({W}) + pow2({W})) % pow2({W}) - pow2({W1})));
     pub fn checked_shl(self, n: u32) -> (r: Option<{T}>)
-        gives(@(match r { Some(v) => n < {W} && v === (({SELF_BITS} * pow2(n) + pow2({W1})) % pow2({W}) - pow2({W1})), None => n >= {W} }))
+        gives(@(match r {
+            Some(v) => v === self * pow2(n),
+            None => self * pow2(n) < 0 - pow2({W1}) || self * pow2(n) >= pow2({W1}),
+        }))
     { .. }
     #[attr(Lang { item: "intrinsic.shl.overflowing.{T}" })]
     pub fn overflowing_shl(self, n: u32) -> (r: {T}, o: bool)
-        gives(@(r === (({SELF_BITS} * pow2((n % {W})) + pow2({W1})) % pow2({W}) - pow2({W1})) && (o <==> n >= {W})));
+        gives(@(r === ((self * pow2(n) + pow2({W1})) % pow2({W}) + pow2({W})) % pow2({W}) - pow2({W1})
+            && (o <==> self * pow2(n) < 0 - pow2({W1}) || self * pow2(n) >= pow2({W1}))));
     #[attr(Lang { item: "intrinsic.shr.wrapping.{T}" })]
     pub fn wrapping_shr(self, n: u32) -> (r: {T})
-        gives(@(r === (self - ((self % pow2((n % {W})) + pow2((n % {W}))) % pow2((n % {W})))) / pow2((n % {W}))));
+        gives(@(r === (self - ((self % pow2(n) + pow2(n)) % pow2(n))) / pow2(n)));
     pub fn checked_shr(self, n: u32) -> (r: Option<{T}>)
-        gives(@(match r { Some(v) => n < {W} && v === (self - ((self % pow2(n) + pow2(n)) % pow2(n))) / pow2(n), None => n >= {W} }))
+        gives(@(match r { Some(v) => v === (self - ((self % pow2(n) + pow2(n)) % pow2(n))) / pow2(n), None => false }))
     { .. }
     pub fn overflowing_shr(self, n: u32) -> (r: {T}, o: bool)
-        gives(@(r === (self - ((self % pow2((n % {W})) + pow2((n % {W}))) % pow2((n % {W})))) / pow2((n % {W})) && (o <==> n >= {W})))
+        gives(@(r === (self - ((self % pow2(n) + pow2(n)) % pow2(n))) / pow2(n) && o === false))
     { .. }
 #end
 
