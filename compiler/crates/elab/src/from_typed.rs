@@ -1828,11 +1828,7 @@ impl<'a> Body<'a> {
                         p: col.place.clone(),
                     })
                 } else {
-                    // Core writes the tested place's content in each arm
-                    // (`core.check.case`), so a join after the match lists it.
-                    if let Some(x) = root(&col.place) {
-                        self.seg.written.insert(x.to_string());
-                    }
+                    // A case on a place keeps its content (`core.check.case`).
                     None
                 };
                 for (v, n) in &ctors {

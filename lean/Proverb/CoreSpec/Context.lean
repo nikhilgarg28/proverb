@@ -310,13 +310,18 @@ structure Hold (Tm LT : Type) where
 /-- `G` with its holds, and `L`: the pure logical variables, and the
 permission variables, each there until it is used. `known` lists the places
 whose variant a `case` arm or a `select` has fixed (`core.check.case`,
-`core.check.select`). -/
+`core.check.select`). `payloads` holds, for a place a `case` on it has not
+changed, the arm's value of it `V(y..)` over the payload's names: the place
+keeps its content, and its payload `p@V` reads as `y..`
+(`G[p@V -> payload]`). The first write through the payload sets the place
+to that value. -/
 structure State (Tm LT : Type) where
   locals : List (String × Local Tm LT) := []
   holds : List (Hold Tm LT) := []
   logic : List (String × LT) := []
   perms : List (String × PermVar Tm LT) := []
   known : List (RPlace Tm × String) := []
+  payloads : List (RPlace Tm × String × Tm) := []
 
 /-- A join point's or loop's signature, with the state at its statement and
 the plain locals that merge as unavailable (`core.check.join`,
@@ -393,7 +398,22 @@ def owned (S : State Tm LT) (p : RPlace Tm) : Prop :=
 /-- The variant facts that survive a change of the place `p`: those about
 places `p` is no part of. -/
 def forget [DecidableEq Tm] (S : State Tm LT) (p : RPlace Tm) : State Tm LT :=
-  { S with known := S.known.filter fun e => !p.prefixOf e.1 }
+  { S with
+    known := S.known.filter fun e => !p.prefixOf e.1
+    payloads := S.payloads.filter fun e => !p.prefixOf e.1 }
+
+/-- The content of `p@V`, for `p` of content `t`: the arm's payload names
+while a `case` on `p` has not changed it (`core.check.case`). -/
+def payloadTerm [DecidableEq Tm] (K : Logic Tm LT) (S : State Tm LT) (p : RPlace Tm) (V : String)
+    (t : Tm) : Tm :=
+  match S.payloads.find? (fun e => e.1 = p && e.2.1 = V) with
+  | some e => K.part e.2.2 (.payload V)
+  | none => K.part t (.payload V)
+
+/-- The payload entry a write of `p` goes through, if any. -/
+def payloadUnder [DecidableEq Tm] (S : State Tm LT) (p : RPlace Tm) :
+    Option (RPlace Tm × String × Tm) :=
+  S.payloads.find? fun e => (e.1.push (.payload e.2.1)).prefixOf p
 
 end State
 
@@ -499,9 +519,16 @@ variable [DecidableEq Tm]
 
 /-- `G[p -> c]`. Only a place rooted in a local is written
 (`core.check.static`). -/
-def Writes (S : State Tm LT) (p : RPlace Tm) (c : Content Tm LT) (S' : State Tm LT) : Prop :=
+def WritesHere (S : State Tm LT) (p : RPlace Tm) (c : Content Tm LT) (S' : State Tm LT) : Prop :=
   ∃ x l c1, p.root = .loc x ∧ S.lookup x = some l ∧ Replace K D l.ty l.content p.path c c1 ∧
     S' = (S.setContent x c1).forget p
+
+/-- `core.check.case`: a write through a payload a `case` fixed first sets
+the place to the arm's value of it. -/
+def Writes (S : State Tm LT) (p : RPlace Tm) (c : Content Tm LT) (S' : State Tm LT) : Prop :=
+  match S.payloadUnder p with
+  | none => WritesHere K D S p c S'
+  | some e => ∃ S0, WritesHere K D S e.1 (.whole e.2.2) S0 ∧ WritesHere K D S0 p c S'
 
 inductive WritesAll : State Tm LT → List (RPlace Tm × Tm) → State Tm LT → Prop
   | nil {S} : WritesAll S [] S
@@ -566,7 +593,7 @@ inductive PlaceOk : State Tm LT → Place Tm LT → RPlace Tm → CTy Tm LT → 
       PlaceOk S p rp T (.whole t) → (rp, V) ∈ S.known →
       (D.variants T = some vs ∨ D.union T = some vs) → vs.lookup V = some Us →
       PlaceOk S (.payload p V) (rp.push (.payload V)) (.tuple Us)
-        (.whole (K.part t (.payload V)))
+        (.whole (S.payloadTerm K rp V t))
 
 /-- `core.check.move`, `core.check.copy`, `core.check.literal`,
 `core.check.fn-address`: `o` has type `T` and value `t`, and leaves `S'`. A

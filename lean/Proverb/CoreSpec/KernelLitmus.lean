@@ -313,6 +313,15 @@ def lookBody : S :=
      ("Some", .var "r" .bool (.assign (.loc "r") (.use (.copy (.field (.payload (loc "o") "Some") "0")))
         (.ret (.copy (loc "r")) [.term (v "h")])))]
 
+/-- `fn peek(o: &Opt) -> bool` with both arms jumping to one join point that
+lists only `r`: a `case` on a place leaves its content as it was
+(`core.check.case`), so `o` agrees at the join. -/
+def peekJoinBody : S :=
+  let read : S := .assign (.loc "r") (.use (.copy (.field (.payload (loc "o") "Some") "0"))) (.jump "j" [])
+  .var "r" .bool (.join "j" [("r", "rv")] [] (.ret (.copy (loc "r")) [])
+    (.casePlace false (loc "o") "h"
+      [("None", .assign (.loc "r") (.use (.const (.bool false))) (.jump "j" [])), ("Some", read)]))
+
 /-- `fn unwrap(o: Opt) -> (bool; pf: @(o = <expected result>))`: the arm's
 fact `h : @(o === Some(h.0))` is the proof. `None` aborts. -/
 def unwrapOptSig (expected : KTm) : Sig :=
@@ -676,6 +685,7 @@ def cases : List Case := [
   ⟨"two pointers are not known to share an address", addrSig, addrBody, "core.check.join"⟩,
   ⟨"a payload read in its arm", peekSig, peekBody false, "ok"⟩,
   ⟨"a payload read in another variant's arm", peekSig, peekBody true, "core.check.select"⟩,
+  ⟨"a place matched in its arms keeps its content at the join", peekSig, peekJoinBody, "ok"⟩,
   ⟨"a payload read through the place is the arm's name", lookSig, lookBody, "ok"⟩,
   ⟨"the arm's equation proves the payload", unwrapOptSig (some_ (v "result")), unwrapOptBody, "ok"⟩,
   ⟨"the arm's equation is not of another variant", unwrapOptSig none_, unwrapOptBody, "core.check.join"⟩,

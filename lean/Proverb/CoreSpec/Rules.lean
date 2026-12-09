@@ -277,6 +277,10 @@ def Enters (base : State Tm LT) (listed : List (String × String)) (params : Lis
         known := base.known.filter fun e =>
           match e.1.root with
           | .loc x => x ∉ listed.map Prod.fst
+          | .stat _ => true
+        payloads := base.payloads.filter fun e =>
+          match e.1.root with
+          | .loc x => x ∉ listed.map Prod.fst
           | .stat _ => true }
 
 /-! ## Right-hand sides -/
@@ -711,20 +715,20 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       (∀ a ∈ arms, ∀ Us, vs.lookup a.1 = some Us →
         Checks J (armState K S S1 T t h a.1 a.2.1 Us) a.2.2) →
       Checks J S (.case o h arms)
-  /-- `core.check.case`, on the tag of a place: the payload is `p@V` in each
-  arm. -/
+  /-- `core.check.case`, on the tag of a place: the place keeps its content,
+  and its payload `p@V` is the arm's payload names in each arm
+  (`G[p@V -> payload]`). -/
   | casePlace {J S ex p rp T t h arms vs} :
       PlaceOk K D S p rp T (.whole t) → D.variants T = some vs →
       arms.map Prod.fst = vs.map Prod.fst → S.fresh h →
       (if ex then S.canWrite K rp else S.canRead K rp) →
+      (∀ a ∈ arms, ∀ Us, vs.lookup a.1 = some Us → ∀ y ∈ payloadNames h Us.length, S.fresh y) →
       (∀ a ∈ arms, ∀ Us, vs.lookup a.1 = some Us →
-        (∀ y ∈ payloadNames h Us.length, S.fresh y) ∧
-        ∃ S2, Writes K D (S.addLogic (armFacts K T t h a.1 Us)) rp
-            (.whole (K.variant T a.1 ((payloadNames h Us.length).map K.var))) S2) →
-      (∀ a ∈ arms, ∀ Us, vs.lookup a.1 = some Us → ∀ S2,
-        Writes K D (S.addLogic (armFacts K T t h a.1 Us)) rp
-            (.whole (K.variant T a.1 ((payloadNames h Us.length).map K.var))) S2 →
-          Checks J { S2 with known := (rp, a.1) :: S2.known } a.2) →
+        let S2 := S.addLogic (armFacts K T t h a.1 Us)
+        Checks J { S2 with
+          known := (rp, a.1) :: S2.known
+          payloads := (rp, a.1, K.variant T a.1 ((payloadNames h Us.length).map K.var)) ::
+            S2.payloads } a.2) →
       Checks J S (.casePlace ex p h arms)
   /-- `core.check.select`: there is no `case` on a union. -/
   | select {J S p rp T t vs v pr s} :
