@@ -42,9 +42,6 @@ impl std::lifetime::Ref	typed trees: a declaration with a logical or const param
 impl std::lifetime::RefMut	typed trees: a declaration with a logical or const parameter
 impl std::lifetime::State	uses: it uses `std::lifetime::State::cases`, which is not covered
 impl std::lifetime::impl#4	uses: it uses `std::perm::Charter`, which is not covered
-impl std::logical::impl#0	uses: it uses `std::logical::impl#0::widen`, which is not covered
-impl std::logical::impl#1	uses: it uses `std::logical::impl#1::widen`, which is not covered
-impl std::logical::impl#2	uses: it uses `std::logical::impl#2::widen`, which is not covered
 impl std::ops::impl#0	elaboration: a logical member at a run-time type is not supported yet
 impl std::ops::impl#1	elaboration: a logical member at a run-time type is not supported yet
 impl std::ops::impl#2	uses: it uses `std::iter::Iterator`, which is not covered
@@ -423,17 +420,17 @@ fn std::lifetime::RefMut::freeze	typed trees: a declaration with a logical or co
 fn std::lifetime::begin_mutable	typed trees: a type parameter out of place
 fn std::lifetime::end_mutable	typed trees: a declaration with a logical or const parameter
 fn std::lifetime::State::cases	typed trees: a logical function type
-fn std::lifetime::State::empty_left	typed trees: a value whose model is not computed yet
-fn std::lifetime::State::empty_right	typed trees: a value whose model is not computed yet
-fn std::lifetime::State::conflict_left	typed trees: a value whose model is not computed yet
-fn std::lifetime::State::conflict_right	typed trees: a value whose model is not computed yet
-fn std::lifetime::State::live_live	typed trees: a value whose model is not computed yet
-fn std::lifetime::State::live_ended	typed trees: a value whose model is not computed yet
-fn std::lifetime::State::ended_live	typed trees: a value whose model is not computed yet
-fn std::lifetime::State::ended_ended	typed trees: a value whose model is not computed yet
+fn std::lifetime::State::empty_left	elaboration: a logical value of this type is not supported yet
+fn std::lifetime::State::empty_right	typed trees: this logical expression (ClosureExpr)
+fn std::lifetime::State::conflict_left	elaboration: a logical value of this type is not supported yet
+fn std::lifetime::State::conflict_right	typed trees: this logical expression (ClosureExpr)
+fn std::lifetime::State::live_live	elaboration: a logical value of this type is not supported yet
+fn std::lifetime::State::live_ended	elaboration: a logical value of this type is not supported yet
+fn std::lifetime::State::ended_live	elaboration: a logical value of this type is not supported yet
+fn std::lifetime::State::ended_ended	elaboration: a logical value of this type is not supported yet
 fn std::lifetime::State::comm_live	typed trees: this logical expression (ClosureExpr)
 fn std::lifetime::State::comm_ended	typed trees: this logical expression (ClosureExpr)
-fn std::lifetime::State::assoc_through	typed trees: a value whose model is not computed yet
+fn std::lifetime::State::assoc_through	typed trees: a call of a logic function
 fn std::lifetime::State::assoc_live_live	typed trees: a call of a logic function
 fn std::lifetime::State::assoc_live_ended	typed trees: a call of a logic function
 fn std::lifetime::State::assoc_live	typed trees: a call of a logic function
@@ -443,9 +440,8 @@ fn std::lifetime::State::assoc_ended	typed trees: a call of a logic function
 fn std::lifetime::State::end_with_frame	typed trees: a call of a logic function
 fn std::lifetime::State::end_frame	typed trees: a call of a logic function
 fn std::lifetime::State::valid_live	typed trees: this statement
-fn std::lifetime::impl#4::join	typed trees: a value whose model is not computed yet
+fn std::lifetime::impl#4::join	elaboration: this logical form is not supported yet
 fn std::lifetime::impl#4::valid	typed trees: a type this stage does not check yet
-fn std::lifetime::impl#4::empty	typed trees: a value whose model is not computed yet
 fn std::lifetime::impl#4::comm	typed trees: this logical expression (ClosureExpr)
 fn std::lifetime::impl#4::assoc	typed trees: a call of a logic function
 fn std::lifetime::impl#4::unit	typed trees: a call of a logic function
@@ -456,13 +452,9 @@ fn std::lifetime::end_live	typed trees: a type of the standard library's permiss
 fn std::lifetime::certify_death	typed trees: a type of the standard library's permissions
 fn std::lifetime::end_with_proof	typed trees: a type of the standard library's permissions
 fn std::logical::Model::model	typed trees: a type this stage does not check yet
-fn std::logical::to_nat	elaboration: a logic fn with `needs` or `gives` is not supported yet
 fn std::logical::bit_not	elaboration: a logic fn without a body is not supported yet
 fn std::logical::bit	elaboration: a logic fn without a body is not supported yet
 fn std::logical::count_finite	elaboration: a recursive call that is not structural is not supported yet
-fn std::logical::impl#0::widen	elaboration: this logical form is not supported yet
-fn std::logical::impl#1::widen	elaboration: this logical form is not supported yet
-fn std::logical::impl#2::widen	elaboration: this logical form is not supported yet
 fn std::logical::len	typed trees: a value whose model is not computed yet
 fn std::logical::get	typed trees: a type this stage does not check yet
 fn std::mem::replace	typed trees: a value whose model is not computed yet
@@ -524,37 +516,37 @@ fn std::ops::impl#0::weaken	typed trees: a declaration with a logical or const p
 fn std::ops::impl#0::fail	typed trees: a declaration with a logical or const parameter
 fn std::ops::impl#1::weaken	typed trees: a declaration with a logical or const parameter
 fn std::ops::impl#1::fail	typed trees: a declaration with a logical or const parameter
-fn std::ops::impl#2::step	typed trees: a value whose model is not computed yet
-fn std::ops::impl#2::next	typed trees: a value whose model is not computed yet
-fn std::ops::impl#3::step	typed trees: a value whose model is not computed yet
-fn std::ops::impl#3::next	typed trees: a value whose model is not computed yet
-fn std::ops::impl#4::step	typed trees: a value whose model is not computed yet
-fn std::ops::impl#4::next	typed trees: a value whose model is not computed yet
-fn std::ops::impl#5::step	typed trees: a value whose model is not computed yet
-fn std::ops::impl#5::next	typed trees: a value whose model is not computed yet
-fn std::ops::impl#6::step	typed trees: a value whose model is not computed yet
-fn std::ops::impl#6::next	typed trees: a value whose model is not computed yet
-fn std::ops::impl#7::step	typed trees: a value whose model is not computed yet
-fn std::ops::impl#7::next	typed trees: a value whose model is not computed yet
-fn std::ops::impl#8::step	typed trees: a value whose model is not computed yet
-fn std::ops::impl#8::next	typed trees: a value whose model is not computed yet
-fn std::ops::impl#9::step	typed trees: a value whose model is not computed yet
-fn std::ops::impl#9::next	typed trees: a value whose model is not computed yet
-fn std::ops::impl#10::step	typed trees: a value whose model is not computed yet
-fn std::ops::impl#10::next	typed trees: a value whose model is not computed yet
-fn std::ops::impl#11::step	typed trees: a value whose model is not computed yet
-fn std::ops::impl#11::next	typed trees: a value whose model is not computed yet
-fn std::ops::impl#12::step	typed trees: a value whose model is not computed yet
-fn std::ops::impl#12::next	typed trees: a value whose model is not computed yet
-fn std::ops::impl#13::step	typed trees: a value whose model is not computed yet
-fn std::ops::impl#13::next	typed trees: a value whose model is not computed yet
+fn std::ops::impl#2::step	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#2::next	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#3::step	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#3::next	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#4::step	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#4::next	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#5::step	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#5::next	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#6::step	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#6::next	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#7::step	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#7::next	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#8::step	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#8::next	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#9::step	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#9::next	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#10::step	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#10::next	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#11::step	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#11::next	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#12::step	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#12::next	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#13::step	elaboration: a logical value of this type is not supported yet
+fn std::ops::impl#13::next	elaboration: a logical value of this type is not supported yet
 fn std::option::Option::is_some	typed trees: a value whose model is not computed yet
 fn std::option::Option::is_none	typed trees: a value whose model is not computed yet
 fn std::option::Option::unwrap	typed trees: a call of a runtime function in logical code
 fn std::option::Option::get	typed trees: an accessor
 fn std::option::impl#1::eq	typed trees: a value whose model is not computed yet
-fn std::option::impl#3::partial_cmp	typed trees: a `match` with nothing to match
-fn std::option::impl#4::cmp	typed trees: a `match` with nothing to match
+fn std::option::impl#3::partial_cmp	uses: it uses `std::cmp::PartialOrd`, which is not covered
+fn std::option::impl#4::cmp	uses: it uses `std::cmp::Ord`, which is not covered
 fn std::perm::Fungible::same	typed trees: this logical expression (SnapExpr)
 fn std::perm::Charter::join	uses: it uses `std::perm::Charter`, which is not covered
 fn std::perm::Charter::valid	uses: it uses `std::perm::Charter`, which is not covered
@@ -572,32 +564,26 @@ fn std::perm::impl#1::join	typed trees: a declaration with a logical or const pa
 fn std::perm::impl#1::update	typed trees: a declaration with a logical or const parameter
 fn std::perm::impl#1::validate_two	typed trees: a declaration with a logical or const parameter
 fn std::prim::impl#0::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#0::checked_add	typed trees: a value whose model is not computed yet
 fn std::prim::impl#0::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#0::wrapping_sub	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#0::checked_sub	typed trees: a value whose model is not computed yet
 fn std::prim::impl#0::overflowing_sub	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#0::wrapping_mul	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#0::checked_mul	typed trees: a value whose model is not computed yet
 fn std::prim::impl#0::overflowing_mul	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#0::checked_neg	typed trees: a value whose model is not computed yet
 fn std::prim::impl#0::wrapping_shl	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#0::checked_shl	typed trees: a value whose model is not computed yet
 fn std::prim::impl#0::overflowing_shl	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#0::wrapping_shr	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#0::checked_shr	typed trees: a value whose model is not computed yet
 fn std::prim::impl#0::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#0::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#0::leading_zeros	elaboration: a call of a logic fn with `needs` is not supported yet
-fn std::prim::impl#0::rotate_left	elaboration: a call of a logic fn with `needs` is not supported yet
-fn std::prim::impl#0::swap_bytes	elaboration: a call of a logic fn with `needs` is not supported yet
+fn std::prim::impl#0::leading_zeros	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#0::rotate_left	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#0::swap_bytes	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#0::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#0::from_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#0::to_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#0::to_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#0::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#0::to_ne_bytes	typed trees: this logical expression (IndexExpr)
-fn std::prim::impl#4::cmp	typed trees: a value whose model is not computed yet
+fn std::prim::impl#4::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#5::add	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#6::add_assign	typed trees: a type this stage does not check yet
 fn std::prim::impl#7::sub	uses: it uses `std::ops::Assurance`, which is not covered
@@ -643,32 +629,26 @@ fn std::prim::impl#27::bitxor_assign_ok_eq	elaboration: a logical value of this 
 fn std::prim::impl#27::neg_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#27::not_value_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#28::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#28::checked_add	typed trees: a value whose model is not computed yet
 fn std::prim::impl#28::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#28::wrapping_sub	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#28::checked_sub	typed trees: a value whose model is not computed yet
 fn std::prim::impl#28::overflowing_sub	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#28::wrapping_mul	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#28::checked_mul	typed trees: a value whose model is not computed yet
 fn std::prim::impl#28::overflowing_mul	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#28::checked_neg	typed trees: a value whose model is not computed yet
 fn std::prim::impl#28::wrapping_shl	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#28::checked_shl	typed trees: a value whose model is not computed yet
 fn std::prim::impl#28::overflowing_shl	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#28::wrapping_shr	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#28::checked_shr	typed trees: a value whose model is not computed yet
 fn std::prim::impl#28::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#28::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#28::leading_zeros	elaboration: a call of a logic fn with `needs` is not supported yet
-fn std::prim::impl#28::rotate_left	elaboration: a call of a logic fn with `needs` is not supported yet
-fn std::prim::impl#28::swap_bytes	elaboration: a call of a logic fn with `needs` is not supported yet
+fn std::prim::impl#28::leading_zeros	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#28::rotate_left	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#28::swap_bytes	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#28::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#28::from_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#28::to_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#28::to_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#28::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#28::to_ne_bytes	typed trees: this logical expression (IndexExpr)
-fn std::prim::impl#32::cmp	typed trees: a value whose model is not computed yet
+fn std::prim::impl#32::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#33::add	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#34::add_assign	typed trees: a type this stage does not check yet
 fn std::prim::impl#35::sub	uses: it uses `std::ops::Assurance`, which is not covered
@@ -714,32 +694,26 @@ fn std::prim::impl#55::bitxor_assign_ok_eq	elaboration: a logical value of this 
 fn std::prim::impl#55::neg_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#55::not_value_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#56::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#56::checked_add	typed trees: a value whose model is not computed yet
 fn std::prim::impl#56::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#56::wrapping_sub	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#56::checked_sub	typed trees: a value whose model is not computed yet
 fn std::prim::impl#56::overflowing_sub	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#56::wrapping_mul	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#56::checked_mul	typed trees: a value whose model is not computed yet
 fn std::prim::impl#56::overflowing_mul	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#56::checked_neg	typed trees: a value whose model is not computed yet
 fn std::prim::impl#56::wrapping_shl	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#56::checked_shl	typed trees: a value whose model is not computed yet
 fn std::prim::impl#56::overflowing_shl	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#56::wrapping_shr	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#56::checked_shr	typed trees: a value whose model is not computed yet
 fn std::prim::impl#56::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#56::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#56::leading_zeros	elaboration: a call of a logic fn with `needs` is not supported yet
-fn std::prim::impl#56::rotate_left	elaboration: a call of a logic fn with `needs` is not supported yet
-fn std::prim::impl#56::swap_bytes	elaboration: a call of a logic fn with `needs` is not supported yet
+fn std::prim::impl#56::leading_zeros	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#56::rotate_left	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#56::swap_bytes	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#56::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#56::from_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#56::to_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#56::to_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#56::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#56::to_ne_bytes	typed trees: this logical expression (IndexExpr)
-fn std::prim::impl#60::cmp	typed trees: a value whose model is not computed yet
+fn std::prim::impl#60::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#61::add	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#62::add_assign	typed trees: a type this stage does not check yet
 fn std::prim::impl#63::sub	uses: it uses `std::ops::Assurance`, which is not covered
@@ -785,32 +759,26 @@ fn std::prim::impl#83::bitxor_assign_ok_eq	elaboration: a logical value of this 
 fn std::prim::impl#83::neg_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#83::not_value_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#84::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#84::checked_add	typed trees: a value whose model is not computed yet
 fn std::prim::impl#84::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#84::wrapping_sub	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#84::checked_sub	typed trees: a value whose model is not computed yet
 fn std::prim::impl#84::overflowing_sub	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#84::wrapping_mul	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#84::checked_mul	typed trees: a value whose model is not computed yet
 fn std::prim::impl#84::overflowing_mul	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#84::checked_neg	typed trees: a value whose model is not computed yet
 fn std::prim::impl#84::wrapping_shl	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#84::checked_shl	typed trees: a value whose model is not computed yet
 fn std::prim::impl#84::overflowing_shl	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#84::wrapping_shr	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#84::checked_shr	typed trees: a value whose model is not computed yet
 fn std::prim::impl#84::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#84::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#84::leading_zeros	elaboration: a call of a logic fn with `needs` is not supported yet
-fn std::prim::impl#84::rotate_left	elaboration: a call of a logic fn with `needs` is not supported yet
-fn std::prim::impl#84::swap_bytes	elaboration: a call of a logic fn with `needs` is not supported yet
+fn std::prim::impl#84::leading_zeros	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#84::rotate_left	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#84::swap_bytes	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#84::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#84::from_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#84::to_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#84::to_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#84::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#84::to_ne_bytes	typed trees: this logical expression (IndexExpr)
-fn std::prim::impl#88::cmp	typed trees: a value whose model is not computed yet
+fn std::prim::impl#88::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#89::add	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#90::add_assign	typed trees: a type this stage does not check yet
 fn std::prim::impl#91::sub	uses: it uses `std::ops::Assurance`, which is not covered
@@ -856,32 +824,26 @@ fn std::prim::impl#111::bitxor_assign_ok_eq	elaboration: a logical value of this
 fn std::prim::impl#111::neg_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#111::not_value_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#112::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#112::checked_add	typed trees: a value whose model is not computed yet
 fn std::prim::impl#112::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#112::wrapping_sub	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#112::checked_sub	typed trees: a value whose model is not computed yet
 fn std::prim::impl#112::overflowing_sub	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#112::wrapping_mul	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#112::checked_mul	typed trees: a value whose model is not computed yet
 fn std::prim::impl#112::overflowing_mul	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#112::checked_neg	typed trees: a value whose model is not computed yet
 fn std::prim::impl#112::wrapping_shl	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#112::checked_shl	typed trees: a value whose model is not computed yet
 fn std::prim::impl#112::overflowing_shl	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#112::wrapping_shr	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#112::checked_shr	typed trees: a value whose model is not computed yet
 fn std::prim::impl#112::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#112::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#112::leading_zeros	elaboration: a call of a logic fn with `needs` is not supported yet
-fn std::prim::impl#112::rotate_left	elaboration: a call of a logic fn with `needs` is not supported yet
-fn std::prim::impl#112::swap_bytes	elaboration: a call of a logic fn with `needs` is not supported yet
+fn std::prim::impl#112::leading_zeros	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#112::rotate_left	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#112::swap_bytes	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#112::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#112::from_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#112::to_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#112::to_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#112::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#112::to_ne_bytes	typed trees: this logical expression (IndexExpr)
-fn std::prim::impl#116::cmp	typed trees: a value whose model is not computed yet
+fn std::prim::impl#116::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#117::add	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#118::add_assign	typed trees: a type this stage does not check yet
 fn std::prim::impl#119::sub	uses: it uses `std::ops::Assurance`, which is not covered
@@ -927,32 +889,26 @@ fn std::prim::impl#139::bitxor_assign_ok_eq	elaboration: a logical value of this
 fn std::prim::impl#139::neg_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#139::not_value_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#140::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#140::checked_add	typed trees: a value whose model is not computed yet
 fn std::prim::impl#140::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#140::wrapping_sub	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#140::checked_sub	typed trees: a value whose model is not computed yet
 fn std::prim::impl#140::overflowing_sub	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#140::wrapping_mul	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#140::checked_mul	typed trees: a value whose model is not computed yet
 fn std::prim::impl#140::overflowing_mul	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#140::checked_neg	typed trees: a value whose model is not computed yet
 fn std::prim::impl#140::wrapping_shl	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#140::checked_shl	typed trees: a value whose model is not computed yet
 fn std::prim::impl#140::overflowing_shl	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#140::wrapping_shr	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#140::checked_shr	typed trees: a value whose model is not computed yet
 fn std::prim::impl#140::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#140::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#140::leading_zeros	elaboration: a call of a logic fn with `needs` is not supported yet
-fn std::prim::impl#140::rotate_left	elaboration: a call of a logic fn with `needs` is not supported yet
-fn std::prim::impl#140::swap_bytes	elaboration: a call of a logic fn with `needs` is not supported yet
+fn std::prim::impl#140::leading_zeros	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#140::rotate_left	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#140::swap_bytes	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#140::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#140::from_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#140::to_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#140::to_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#140::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#140::to_ne_bytes	typed trees: this logical expression (IndexExpr)
-fn std::prim::impl#144::cmp	typed trees: a value whose model is not computed yet
+fn std::prim::impl#144::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#145::add	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#146::add_assign	typed trees: a type this stage does not check yet
 fn std::prim::impl#147::sub	uses: it uses `std::ops::Assurance`, which is not covered
@@ -998,32 +954,26 @@ fn std::prim::impl#167::bitxor_assign_ok_eq	elaboration: a logical value of this
 fn std::prim::impl#167::neg_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#167::not_value_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#168::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#168::checked_add	typed trees: a value whose model is not computed yet
 fn std::prim::impl#168::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#168::wrapping_sub	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#168::checked_sub	typed trees: a value whose model is not computed yet
 fn std::prim::impl#168::overflowing_sub	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#168::wrapping_mul	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#168::checked_mul	typed trees: a value whose model is not computed yet
 fn std::prim::impl#168::overflowing_mul	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#168::checked_neg	typed trees: a value whose model is not computed yet
 fn std::prim::impl#168::wrapping_shl	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#168::checked_shl	typed trees: a value whose model is not computed yet
 fn std::prim::impl#168::overflowing_shl	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#168::wrapping_shr	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#168::checked_shr	typed trees: a value whose model is not computed yet
 fn std::prim::impl#168::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#168::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#168::leading_zeros	elaboration: a call of a logic fn with `needs` is not supported yet
-fn std::prim::impl#168::rotate_left	elaboration: a call of a logic fn with `needs` is not supported yet
-fn std::prim::impl#168::swap_bytes	elaboration: a call of a logic fn with `needs` is not supported yet
+fn std::prim::impl#168::leading_zeros	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#168::rotate_left	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#168::swap_bytes	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#168::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#168::from_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#168::to_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#168::to_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#168::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#168::to_ne_bytes	typed trees: this logical expression (IndexExpr)
-fn std::prim::impl#172::cmp	typed trees: a value whose model is not computed yet
+fn std::prim::impl#172::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#173::add	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#174::add_assign	typed trees: a type this stage does not check yet
 fn std::prim::impl#175::sub	uses: it uses `std::ops::Assurance`, which is not covered
@@ -1067,32 +1017,26 @@ fn std::prim::impl#194::bitxor_ok_eq	elaboration: a logical value of this type i
 fn std::prim::impl#194::bitxor_assign_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#194::not_value_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#195::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#195::checked_add	typed trees: a value whose model is not computed yet
 fn std::prim::impl#195::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#195::wrapping_sub	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#195::checked_sub	typed trees: a value whose model is not computed yet
 fn std::prim::impl#195::overflowing_sub	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#195::wrapping_mul	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#195::checked_mul	typed trees: a value whose model is not computed yet
 fn std::prim::impl#195::overflowing_mul	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#195::checked_neg	typed trees: a value whose model is not computed yet
 fn std::prim::impl#195::wrapping_shl	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#195::checked_shl	typed trees: a value whose model is not computed yet
 fn std::prim::impl#195::overflowing_shl	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#195::wrapping_shr	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#195::checked_shr	typed trees: a value whose model is not computed yet
 fn std::prim::impl#195::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#195::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#195::leading_zeros	elaboration: a call of a logic fn with `needs` is not supported yet
-fn std::prim::impl#195::rotate_left	elaboration: a call of a logic fn with `needs` is not supported yet
-fn std::prim::impl#195::swap_bytes	elaboration: a call of a logic fn with `needs` is not supported yet
+fn std::prim::impl#195::leading_zeros	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#195::rotate_left	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#195::swap_bytes	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#195::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#195::from_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#195::to_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#195::to_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#195::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#195::to_ne_bytes	typed trees: this logical expression (IndexExpr)
-fn std::prim::impl#199::cmp	typed trees: a value whose model is not computed yet
+fn std::prim::impl#199::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#200::add	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#201::add_assign	typed trees: a type this stage does not check yet
 fn std::prim::impl#202::sub	uses: it uses `std::ops::Assurance`, which is not covered
@@ -1136,32 +1080,26 @@ fn std::prim::impl#221::bitxor_ok_eq	elaboration: a logical value of this type i
 fn std::prim::impl#221::bitxor_assign_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#221::not_value_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#222::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#222::checked_add	typed trees: a value whose model is not computed yet
 fn std::prim::impl#222::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#222::wrapping_sub	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#222::checked_sub	typed trees: a value whose model is not computed yet
 fn std::prim::impl#222::overflowing_sub	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#222::wrapping_mul	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#222::checked_mul	typed trees: a value whose model is not computed yet
 fn std::prim::impl#222::overflowing_mul	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#222::checked_neg	typed trees: a value whose model is not computed yet
 fn std::prim::impl#222::wrapping_shl	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#222::checked_shl	typed trees: a value whose model is not computed yet
 fn std::prim::impl#222::overflowing_shl	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#222::wrapping_shr	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#222::checked_shr	typed trees: a value whose model is not computed yet
 fn std::prim::impl#222::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#222::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#222::leading_zeros	elaboration: a call of a logic fn with `needs` is not supported yet
-fn std::prim::impl#222::rotate_left	elaboration: a call of a logic fn with `needs` is not supported yet
-fn std::prim::impl#222::swap_bytes	elaboration: a call of a logic fn with `needs` is not supported yet
+fn std::prim::impl#222::leading_zeros	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#222::rotate_left	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#222::swap_bytes	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#222::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#222::from_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#222::to_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#222::to_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#222::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#222::to_ne_bytes	typed trees: this logical expression (IndexExpr)
-fn std::prim::impl#226::cmp	typed trees: a value whose model is not computed yet
+fn std::prim::impl#226::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#227::add	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#228::add_assign	typed trees: a type this stage does not check yet
 fn std::prim::impl#229::sub	uses: it uses `std::ops::Assurance`, which is not covered
@@ -1205,32 +1143,26 @@ fn std::prim::impl#248::bitxor_ok_eq	elaboration: a logical value of this type i
 fn std::prim::impl#248::bitxor_assign_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#248::not_value_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#249::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#249::checked_add	typed trees: a value whose model is not computed yet
 fn std::prim::impl#249::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#249::wrapping_sub	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#249::checked_sub	typed trees: a value whose model is not computed yet
 fn std::prim::impl#249::overflowing_sub	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#249::wrapping_mul	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#249::checked_mul	typed trees: a value whose model is not computed yet
 fn std::prim::impl#249::overflowing_mul	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#249::checked_neg	typed trees: a value whose model is not computed yet
 fn std::prim::impl#249::wrapping_shl	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#249::checked_shl	typed trees: a value whose model is not computed yet
 fn std::prim::impl#249::overflowing_shl	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#249::wrapping_shr	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#249::checked_shr	typed trees: a value whose model is not computed yet
 fn std::prim::impl#249::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#249::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#249::leading_zeros	elaboration: a call of a logic fn with `needs` is not supported yet
-fn std::prim::impl#249::rotate_left	elaboration: a call of a logic fn with `needs` is not supported yet
-fn std::prim::impl#249::swap_bytes	elaboration: a call of a logic fn with `needs` is not supported yet
+fn std::prim::impl#249::leading_zeros	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#249::rotate_left	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#249::swap_bytes	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#249::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#249::from_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#249::to_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#249::to_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#249::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#249::to_ne_bytes	typed trees: this logical expression (IndexExpr)
-fn std::prim::impl#253::cmp	typed trees: a value whose model is not computed yet
+fn std::prim::impl#253::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#254::add	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#255::add_assign	typed trees: a type this stage does not check yet
 fn std::prim::impl#256::sub	uses: it uses `std::ops::Assurance`, which is not covered
@@ -1274,32 +1206,26 @@ fn std::prim::impl#275::bitxor_ok_eq	elaboration: a logical value of this type i
 fn std::prim::impl#275::bitxor_assign_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#275::not_value_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#276::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#276::checked_add	typed trees: a value whose model is not computed yet
 fn std::prim::impl#276::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#276::wrapping_sub	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#276::checked_sub	typed trees: a value whose model is not computed yet
 fn std::prim::impl#276::overflowing_sub	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#276::wrapping_mul	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#276::checked_mul	typed trees: a value whose model is not computed yet
 fn std::prim::impl#276::overflowing_mul	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#276::checked_neg	typed trees: a value whose model is not computed yet
 fn std::prim::impl#276::wrapping_shl	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#276::checked_shl	typed trees: a value whose model is not computed yet
 fn std::prim::impl#276::overflowing_shl	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#276::wrapping_shr	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#276::checked_shr	typed trees: a value whose model is not computed yet
 fn std::prim::impl#276::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#276::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#276::leading_zeros	elaboration: a call of a logic fn with `needs` is not supported yet
-fn std::prim::impl#276::rotate_left	elaboration: a call of a logic fn with `needs` is not supported yet
-fn std::prim::impl#276::swap_bytes	elaboration: a call of a logic fn with `needs` is not supported yet
+fn std::prim::impl#276::leading_zeros	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#276::rotate_left	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#276::swap_bytes	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#276::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#276::from_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#276::to_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#276::to_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#276::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#276::to_ne_bytes	typed trees: this logical expression (IndexExpr)
-fn std::prim::impl#280::cmp	typed trees: a value whose model is not computed yet
+fn std::prim::impl#280::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#281::add	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#282::add_assign	typed trees: a type this stage does not check yet
 fn std::prim::impl#283::sub	uses: it uses `std::ops::Assurance`, which is not covered
@@ -1343,32 +1269,26 @@ fn std::prim::impl#302::bitxor_ok_eq	elaboration: a logical value of this type i
 fn std::prim::impl#302::bitxor_assign_ok_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#302::not_value_eq	elaboration: a logical value of this type is not supported yet
 fn std::prim::impl#303::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#303::checked_add	typed trees: a value whose model is not computed yet
 fn std::prim::impl#303::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#303::wrapping_sub	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#303::checked_sub	typed trees: a value whose model is not computed yet
 fn std::prim::impl#303::overflowing_sub	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#303::wrapping_mul	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#303::checked_mul	typed trees: a value whose model is not computed yet
 fn std::prim::impl#303::overflowing_mul	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#303::checked_neg	typed trees: a value whose model is not computed yet
 fn std::prim::impl#303::wrapping_shl	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#303::checked_shl	typed trees: a value whose model is not computed yet
 fn std::prim::impl#303::overflowing_shl	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#303::wrapping_shr	elaboration: a `gives` on a primitive operation is not supported yet
-fn std::prim::impl#303::checked_shr	typed trees: a value whose model is not computed yet
 fn std::prim::impl#303::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#303::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#303::leading_zeros	elaboration: a call of a logic fn with `needs` is not supported yet
-fn std::prim::impl#303::rotate_left	elaboration: a call of a logic fn with `needs` is not supported yet
-fn std::prim::impl#303::swap_bytes	elaboration: a call of a logic fn with `needs` is not supported yet
+fn std::prim::impl#303::leading_zeros	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#303::rotate_left	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#303::swap_bytes	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#303::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#303::from_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#303::to_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#303::to_be_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#303::from_ne_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#303::to_ne_bytes	typed trees: this logical expression (IndexExpr)
-fn std::prim::impl#307::cmp	typed trees: a value whose model is not computed yet
+fn std::prim::impl#307::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#308::add	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#309::add_assign	typed trees: a type this stage does not check yet
 fn std::prim::impl#310::sub	uses: it uses `std::ops::Assurance`, which is not covered
@@ -1416,5 +1336,5 @@ fn std::result::Result::is_err	typed trees: a value whose model is not computed 
 fn std::result::Result::unwrap	typed trees: a call of a runtime function in logical code
 fn std::result::Result::or_abort	typed trees: a value whose model is not computed yet
 fn std::result::impl#1::eq	typed trees: a value whose model is not computed yet
-fn std::result::impl#3::partial_cmp	typed trees: a `match` with nothing to match
-fn std::result::impl#4::cmp	typed trees: a `match` with nothing to match
+fn std::result::impl#3::partial_cmp	uses: it uses `std::cmp::PartialOrd`, which is not covered
+fn std::result::impl#4::cmp	uses: it uses `std::cmp::Ord`, which is not covered

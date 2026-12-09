@@ -353,6 +353,16 @@ partial def value (P : IProgram) (fr : Frame) (dest : IType) : IValue → M Imag
     | .and => arith .and | .or => arith .or | .xor => arith .xor
     | .eq => compare .eq | .ne => compare .ne | .lt => compare .lt
     | .le => compare .le | .gt => compare .gt | .ge => compare .ge
+  | .count op o => do
+    match intType (← operand P fr o).2, ← cell P fr o with
+    | some (w, _), .int x =>
+      let u := Prim.bits w x
+      let n := match op with
+        | .ones => Prim.popcount w u
+        | .leadingZeros => Prim.leadingZeros w u
+        | .trailingZeros => Prim.trailingZeros w u
+      pure (scalar (.int n) 4)
+    | _, _ => stuck "a bit count of an operand of another type"
   | .not o => do
     match intType dest, ← cell P fr o with
     | some (w, s), .int x => pure (scalar (.int (Prim.not w s x)) (w / 8))

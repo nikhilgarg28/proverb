@@ -38,6 +38,9 @@ structure RunCase where
   /-- For an overflowing operation: the half of its pair `main` returns,
   its value `0` or its flag `1`. -/
   half : Option String := none
+  /-- A second operation applied to the first's result, and its result
+  type: `main` then returns (or compares) that. -/
+  next : Option (Intrinsic × Ty) := none
 
 /-- What `main` returns of the operation's result, and its type. -/
 def RunCase.result (t : RunCase) : Place KTm KTy × Ty :=
@@ -48,18 +51,26 @@ def RunCase.result (t : RunCase) : Place KTm KTy × Ty :=
 def RunCase.program (P : Program) (t : RunCase) : Program :=
   let call : RVal KTm KTy := .call { callee := .fn "op" } (t.args.map .val) [] [] []
   let (res, resTy) := t.result
+  -- With a second operation, `s := op2(move r)` and `s` is the result.
+  let (res, resTy, wrap, nextFns) : Place KTm KTy × Ty × (S → S) × List (String × KernelLitmus.Sig) :=
+    match t.next with
+    | none => (res, resTy, id, [])
+    | some (op2, r2) =>
+      (loc "s", r2, fun k => .var "s" r2 (.assign (loc "s")
+        (.call { callee := .fn "op2" } [.val (.move (loc "r"))] [] [] []) k),
+       [("op2", primSig op2 [t.ret] r2)])
   let (mainRet, body) : Ty × S := match t.want with
-    | none => (resTy, .var "r" t.ret (.assign (loc "r") call (.ret (.copy res) [])))
+    | none => (resTy, .var "r" t.ret (.assign (loc "r") call (wrap (.ret (.copy res) []))))
     | some w =>
-      (.bool, .var "r" t.ret (.assign (loc "r") call
+      (.bool, .var "r" t.ret (.assign (loc "r") call (wrap
         (.var "b" .bool (.assign (loc "b")
           (.call { callee := .fn "eq" } [.val (.copy res), .val w] [] [] [])
-          (.ret (.copy (loc "b")) [])))))
+          (.ret (.copy (loc "b")) []))))))
   let eqFns := match t.want with
     | none => []
     | some _ => [("eq", primSig (.cmp .eq) [resTy, resTy] .bool)]
   { P with
-    fns := P.fns ++ [("op", primSig t.op t.ins t.ret)] ++ eqFns
+    fns := P.fns ++ [("op", primSig t.op t.ins t.ret)] ++ nextFns ++ eqFns
       ++ [("main", { params := [], ret := .owned mainRet })]
     bodies := P.bodies ++ [("main", body)] }
 
@@ -142,7 +153,92 @@ def unary (name : String) (op : Intrinsic) (T R : Ty) (a : Operand KTm KTy) : Ru
 def wideOverflowing (name : String) (op : ArithOp) (s : Bool) (a b want : Int) : List RunCase :=
   overflowing { wide name op .wrapping s a b want with want := none } (some (int want 128 s))
 
-def cases : List RunCase := shiftCases ++
+def u16 : Ty := .int 16 false
+def i16 : Ty := .int 16 true
+
+/-- `op(a)` of a bits operation at `T`, a count giving `u32`. -/
+def count (name : String) (op : BitsOp) (T : Ty) (w : Nat) (s : Bool) (a : Int) : RunCase :=
+  { name, op := .bits op, ins := [T], ret := u32, args := [int a w s] }
+
+/-- A rotation of `a : T` by `n`, compared with `want` at 128 bits. -/
+def rotate (name : String) (op : BitsOp) (T : Ty) (w : Nat) (s : Bool) (a n : Int)
+    (want : Option Int := none) : RunCase :=
+  { name, op := .bits op, ins := [T, u32], ret := T, args := [int a w s, int n 32 false],
+    want := want.map (int · w s) }
+
+/-- The bytes of `a : T` by `to`, read back as an integer by `back`. -/
+def bytesRound (name : String) (to back : BytesOp) (T : Ty) (w : Nat) (s : Bool) (a : Int)
+    (want : Option Int := none) : RunCase :=
+  { name, op := .bytes to, ins := [T], ret := .array u8 (.lit (w / 8)), args := [int a w s],
+    next := some (.bytes back, T), want := want.map (int · w s) }
+
+/-- Counts, rotations and bytes (`ops.int.bit-methods`, `ops.int.rotate`,
+`ops.int.bytes`) at several widths, signed and unsigned. -/
+def bitsCases : List RunCase := [
+  count "a count of one bits of minus one" .countOnes i8 8 true (-1),
+  count "a count of one bits of a u64" .countOnes u64 64 false 61680,
+  count "a count of one bits of a u128" .countOnes u128 128 false (2 ^ 127 + 1),
+  count "a count of zero bits of a u16" .countZeros u16 16 false 1,
+  count "a count of zero bits of minus one" .countZeros i32 32 true (-1),
+  count "a count of leading zeros of one" .leadingZeros u8 8 false 1,
+  count "a count of leading zeros of zero" .leadingZeros u32 32 false 0,
+  count "a count of leading zeros of a negative value" .leadingZeros i64 64 true (-1),
+  count "a count of leading zeros of a u128" .leadingZeros u128 128 false 1,
+  count "a count of trailing zeros of a u16" .trailingZeros u16 16 false 8,
+  count "a count of trailing zeros of zero" .trailingZeros u64 64 false 0,
+  count "a count of trailing zeros of a u128" .trailingZeros u128 128 false (2 ^ 100),
+  count "a count of trailing zeros of the minimum" .trailingZeros i8 8 true (-128),
+  rotate "a left rotation carrying the top bit" .rotateLeft u8 8 false 129 1,
+  rotate "a left rotation of the minimum past the width" .rotateLeft i8 8 true (-128) 9,
+  rotate "a left rotation by the width" .rotateLeft u32 32 false 1 32,
+  rotate "a right rotation carrying the low bit" .rotateRight u16 16 false 1 1,
+  rotate "a right rotation of a u128" .rotateRight u128 128 false 1 1 (some (2 ^ 127)),
+  rotate "a left rotation of an i64" .rotateLeft i64 64 true (-2) 63,
+  { name := "a byte swap of a u32", op := .bits .swapBytes, ins := [u32], ret := u32,
+    args := [int 16909060 32 false] },
+  { name := "a byte swap of an i16", op := .bits .swapBytes, ins := [i16], ret := i16,
+    args := [int 258 16 true] },
+  { name := "a byte swap of a u8", op := .bits .swapBytes, ins := [u8], ret := u8,
+    args := [int 5 8 false] },
+  { name := "a byte swap of a u128", op := .bits .swapBytes, ins := [u128], ret := u128,
+    args := [int 1 128 false], want := some (int (2 ^ 120) 128 false) },
+  bytesRound "little-endian bytes read back big-endian" .toLe .fromBe u32 32 false 16909060,
+  bytesRound "big-endian bytes of a negative value read back" .toBe .fromBe i64 64 true (-2),
+  bytesRound "little-endian bytes of an i16 read back" .toLe .fromLe i16 16 true (-300),
+  bytesRound "little-endian bytes of a u128 read back" .toLe .fromLe u128 128 false
+    (2 ^ 100 + 77) (some (2 ^ 100 + 77)),
+  bytesRound "big-endian bytes of an i128 read back little-endian" .toBe .fromLe i128 128 true
+    (-1) (some (-1))]
+
+/-- Complement, negation and conversions at 128 bits, in each mode. -/
+def wideUnaryCases : List RunCase :=
+  let conv (name : String) (T R : Ty) (a : Operand KTm KTy) (want : Option (Operand KTm KTy) := none) :=
+    overflowing (unary name (.convert .wrapping) T R a) want
+  let wide (v : Int) (s : Bool) := some (int v 128 s)
+  conv "an overflowing conversion of a large u128 to u8" u128 u8 (int (2 ^ 100 + 300) 128 false) ++
+  conv "an overflowing conversion of a small u128 to u8" u128 u8 (int 200 128 false) ++
+  conv "an overflowing conversion of a negative i128 to i8" i128 i8 (int (-100) 128 true) ++
+  conv "an overflowing conversion of a negative i128 past i8" i128 i8 (int (-129) 128 true) ++
+  conv "an overflowing conversion of a large i128 to i64" i128 i64 (int (2 ^ 63) 128 true) ++
+  conv "an overflowing conversion of a negative i128 to u64" i128 u64 (int (-1) 128 true) ++
+  conv "an overflowing conversion of an i64 to i128" i64 i128 (int (-5) 64 true) (wide (-5) true) ++
+  conv "an overflowing conversion of a negative i8 to u128" i8 u128 (int (-1) 8 true)
+    (wide (2 ^ 128 - 1) false) ++
+  conv "an overflowing conversion of a u128 past i128" u128 i128 (int (2 ^ 127) 128 false)
+    (wide (-(2 ^ 127)) true) ++
+  conv "an overflowing conversion of a negative i128 to u128" i128 u128 (int (-2) 128 true)
+    (wide (2 ^ 128 - 2) false) ++
+  overflowing (unary "an overflowing negation of the 128-bit minimum" (.neg .wrapping) i128 i128
+    (int (-(2 ^ 127)) 128 true)) (wide (-(2 ^ 127)) true) ++
+  overflowing (unary "an overflowing negation of a 128-bit value" (.neg .wrapping) i128 i128
+    (int (2 ^ 64) 128 true)) (wide (-(2 ^ 64)) true) ++ [
+  { unary "a complement of a u128" .not u128 u128 (int 0 128 false) with
+    want := wide (2 ^ 128 - 1) false },
+  { unary "a complement of an i128" .not i128 i128 (int (2 ^ 64) 128 true) with
+    want := wide (-(2 ^ 64) - 1) true },
+  unary "a wrapping conversion of a u128 to u32" (.convert .wrapping) u128 u32 (int (2 ^ 64 + 7) 128 false)]
+
+def cases : List RunCase := shiftCases ++ bitsCases ++ wideUnaryCases ++
   overflowing (arith "an overflowing addition that fits" .add .wrapping u8 8 false 100 27) ++
   overflowing (arith "an overflowing addition past the maximum" .add .wrapping u8 8 false 200 100) ++
   overflowing (arith "an overflowing subtraction below zero" .sub .wrapping u8 8 false 3 5) ++

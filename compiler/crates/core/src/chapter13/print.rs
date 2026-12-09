@@ -89,6 +89,10 @@ fn closed(t: &Tm) -> bool {
             shape_closed(s) && values.iter().all(closed)
         }
         Tm::ShapeTy { s } => shape_closed(s),
+        Tm::Cases { s, t, r, arms } => {
+            shape_closed(s) && closed(t) && closed(r) && arms.iter().all(closed)
+        }
+        Tm::Model { t, r } => closed(t) && closed(r),
         _ => true,
     }
 }
@@ -134,6 +138,13 @@ fn raw(t: &Tm) -> String {
         }
         Tm::IsBool { t, value } => format!("@({} === {value})", term(t)),
         Tm::ShapeTy { s } => format!("Snap({})", shape(s)),
+        Tm::Cases { t, r, arms, .. } => format!(
+            "cases {} : {} {{{}}}",
+            atom(t),
+            atom(r),
+            commas(arms.iter().map(term))
+        ),
+        Tm::Model { t, r } => format!("model {} : {}", atom(t), atom(r)),
         Tm::Unrepresented { what } => format!("unrepresented({what})"),
         Tm::Hole { id } => format!("?{id}"),
         Tm::Now { id, x } => format!("now{id}({x})"),
@@ -812,6 +823,23 @@ fn intrinsic(i: Intrinsic) -> String {
         Intrinsic::Neg { mode: m } => format!("neg {}", op_mode(m)),
         Intrinsic::Convert { mode: m } => format!("convert {}", op_mode(m)),
         Intrinsic::Drop => "drop".into(),
+        Intrinsic::Bits { op } => match op {
+            BitsOp::CountOnes => "count_ones",
+            BitsOp::CountZeros => "count_zeros",
+            BitsOp::LeadingZeros => "leading_zeros",
+            BitsOp::TrailingZeros => "trailing_zeros",
+            BitsOp::RotateLeft => "rotate_left",
+            BitsOp::RotateRight => "rotate_right",
+            BitsOp::SwapBytes => "swap_bytes",
+        }
+        .into(),
+        Intrinsic::Bytes { op } => match op {
+            BytesOp::ToLe => "to_le_bytes",
+            BytesOp::ToBe => "to_be_bytes",
+            BytesOp::FromLe => "from_le_bytes",
+            BytesOp::FromBe => "from_be_bytes",
+        }
+        .into(),
     }
 }
 

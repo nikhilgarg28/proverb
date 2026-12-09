@@ -68,6 +68,19 @@ kernel, `L |- t : A`, where `L` is a logical context. A term never has a
 permission type and never mentions a permission variable, except to read
 its snapshot.
 
+Two terms are the core's own, because they read the snapshot encoding.
+`cases t : R {a1, .., an}` eliminates `t`, a snapshot of an enum, into the
+type `R`: each arm `ai`, in variant order, is a function of the variant's
+payload components to `R`. `model t : R` is the structural model
+([types.logical.model.structural](02-types.md)) of `t`, a snapshot of a
+struct or enum, as a value of `R`, an inductive type whose constructors
+are the variants in order (one for a struct), each taking the models of
+the variant's fields: an integer's value, any other scalar itself, a
+nested struct or enum's model at the constructor's field type. Elaboration
+declares that inductive type for each struct and enum whose model it
+represents. The shape of `t` is read from `L`, or for a variable the term
+binds, from the binder's snapshot type.
+
 r[core.syntax.steps]
 A permission step `g` is one of: the deed rules; the construction or
 taking apart of a logical struct or enum that contains a permission; `cast`
@@ -679,7 +692,8 @@ hold must be restored before its owner can resume access.
 
 r[core.check.drop-def]
 The `drop` method of a `Drop` implementation is written with `&mut self`
-and checked as a function that takes `self` by value. At each return the
+for the type at its own type parameters, each with the bounds the type
+declares and no others, and checked as a function that takes `self` by value. At each return the
 place `self` is open or whole; elaboration then drops every field that is
 still whole, in declaration order, and a field of a linear type must
 already be moved-out. The return rule for `&mut` parameters does not apply
@@ -747,6 +761,17 @@ owes `Int.le 0 x` to an unsigned type at least as wide, that and
 `Wt` to a narrower signed one. A conversion that cannot fail owes nothing
 and is never proved.
 
+The bit and byte operations of [ops.int.bit-methods](06-operations.md),
+[ops.int.rotate](06-operations.md) and [ops.int.bytes](06-operations.md)
+are total, have no mode and no proof parameter, and act on the `W` bits
+of their integer operand, signed or not. `count_ones`, `count_zeros`,
+`leading_zeros` and `trailing_zeros` take one integer and give a `u32`;
+`rotate_left` and `rotate_right` take an integer and a `u32` count and give
+the integer's type; `swap_bytes` gives its operand's type. `to_le_bytes`
+and `to_be_bytes` take an integer of width `W` and give `[u8; W/8]`, and
+`from_le_bytes` and `from_be_bytes` take `[u8; W/8]` and give an integer
+of width `W`.
+
 r[core.check.foreign]
 The core checker validates every defined C-ABI function against the
 conservative entry rules before erasure, including functions never called
@@ -810,6 +835,8 @@ which is checked to have the interface at its receiver, arguments and
 associated types. The kernel checks logical calls
 against their declarations and checks their definitions under the ordinary
 totality rules; an implementation is not evidence for its own unproved law.
+The interface and its witnesses exist only in the core: a program never
+names them, and no diagnostic mentions them.
 
 r[core.check.static]
 `static X` is a place of the static's type whose content is the term of its

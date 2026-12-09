@@ -1,0 +1,12 @@
+{
+  "question": "Are ordinary, raw and byte strings and characters read with their escapes?",
+  "spec": [
+    "syntax.lex.strings"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f() {\n    let s = \"tab\\tquote\\\" \\u{1F600}\";\n    let r = r\"C:\\dir\";\n    let b = b\"ab\";\n    let c = 'x';\n}\n"
+  }
+}

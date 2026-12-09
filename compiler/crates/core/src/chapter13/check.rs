@@ -272,6 +272,38 @@ impl<'k, 'p> Checker<'k, 'p> {
         Ok(a.fill(&vs))
     }
 
+    /// A join point's or loop's parameters, their current values read
+    /// where it is declared.
+    ///
+    /// A listed place's current value is its listed variable, which each
+    /// arrival binds to the place's content there (`core.check.join`).
+    fn params_here(
+        &mut self,
+        s: &State,
+        listed: &[(String, String)],
+        ps: &[(String, LogicalTy)],
+    ) -> Chk<Vec<(String, LogicalTy)>> {
+        let mut out = vec![];
+        for (x, a) in ps {
+            let (mine, rest): (Vec<_>, Vec<_>) = a.holes().into_iter().partition(|(_, y)| {
+                y.as_ref()
+                    .is_some_and(|y| listed.iter().any(|(p, _)| p == y))
+            });
+            let mut vs: Vec<(u32, Tm)> = mine
+                .into_iter()
+                .filter_map(|(i, y)| {
+                    let y = y?;
+                    let (_, v) = listed.iter().find(|(p, _)| *p == y)?;
+                    Some((i, Tm::Var { x: v.clone() }))
+                })
+                .collect();
+            self.fills.extend(vs.iter().cloned());
+            vs.extend(self.nows_here(s, rest)?);
+            out.push((x.clone(), a.fill(&vs)));
+        }
+        Ok(out)
+    }
+
     /// A term written where a term of type `a` is wanted, with its current
     /// values filled in and, when it is a hole, the proof found for it
     /// (`elab.hole`). Whether it checks is left to the caller.
@@ -2709,6 +2741,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                 rest,
             } => {
                 let outer = self.take_jumps(name);
+                let params = &self.params_here(&s, listed, params)?;
                 let js = JoinSig {
                     listed: listed.clone(),
                     params: params.clone(),
@@ -2740,6 +2773,8 @@ impl<'k, 'p> Checker<'k, 'p> {
                 rest,
             } => {
                 let exit_name = format!("{l}.exit");
+                let params = &self.params_here(&s, listed, params)?;
+                let exit_params = &self.params_here(&s, exit_listed, exit_params)?;
                 let head = JoinSig {
                     listed: listed.clone(),
                     params: params.clone(),
@@ -3531,7 +3566,7 @@ fn same_scalar(a: &Ty, b: &Ty) -> bool {
 /// The signature has the shape of the primitive operation
 /// (`Exec.intrinsicOk`, `core.check.prim`).
 pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
-    use super::{ArithOp as A, Intrinsic as I, OpMode};
+    use super::{ArithOp as A, BitsOp as B, BytesOp, Intrinsic as I, Len, OpMode};
     let proofs = |m: OpMode| usize::from(m == OpMode::Proved);
     let ins: Vec<&Ty> = sig.params.iter().map(|q| &q.1.1).collect();
     // A proved operation's proof is a `needs` entry, after the parameters
@@ -3608,6 +3643,38 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
             int_of(a).is_some()
                 && v.is_some_and(|v| int_of(v).is_some())
                 && logicals == proofs(mode)
+        }
+        // Total: counts give `u32`; a rotation takes a `u32` count.
+        (I::Bits { op }, ins) => {
+            let u32t = Ty::Int {
+                width: 32,
+                signed: false,
+            };
+            logicals == 0
+                && match (op, ins) {
+                    (B::CountOnes | B::CountZeros | B::LeadingZeros | B::TrailingZeros, [a]) => {
+                        int_of(a).is_some() && *r == u32t
+                    }
+                    (B::RotateLeft | B::RotateRight, [a, n]) => {
+                        int_of(a).is_some() && same_scalar(r, a) && **n == u32t
+                    }
+                    (B::SwapBytes, [a]) => int_of(a).is_some() && same_scalar(r, a),
+                    _ => false,
+                }
+        }
+        // `[u8; W/8]` and the integer of width `W`.
+        (I::Bytes { op }, [a]) => {
+            let bytes = |t: &Ty, w: u32| {
+                matches!(t, Ty::Array { elem, len: Len::Lit { n } }
+                    if **elem == Ty::Int { width: 8, signed: false } && u64::from(w / 8) == *n)
+            };
+            logicals == 0
+                && match op {
+                    BytesOp::ToLe | BytesOp::ToBe => int_of(a).is_some_and(|(w, _)| bytes(r, w)),
+                    BytesOp::FromLe | BytesOp::FromBe => {
+                        int_of(r).is_some_and(|(w, _)| bytes(a, w))
+                    }
+                }
         }
         _ => false,
     }
@@ -3826,7 +3893,8 @@ fn copy_decls_ok(p: &Program) -> Chk<()> {
     }
     // A `Drop` implementation's `drop` (`core.check.drop-def`): a function
     // written `fn drop(self: &mut T)` for the type at its own parameters,
-    // of a type declared with cleanup (`Kernel.Program.check`).
+    // with the same bounds, of a type declared with cleanup
+    // (`Kernel.Program.check`).
     let drops = p
         .structs
         .iter()
@@ -3857,14 +3925,19 @@ fn copy_decls_ok(p: &Program) -> Chk<()> {
         };
         let unit =
             matches!(&sig.ret, FnResult::Owned { ty: Ty::Tuple { elems } } if elems.is_empty());
+        if !sig
+            .type_params
+            .iter()
+            .map(|q| (&q.name, &q.bounds))
+            .eq(ps.iter().map(|q| (&q.name, &q.bounds)))
+        {
+            return bad(
+                "its drop does not take the type's own type parameters, with the bounds the type declares",
+            );
+        }
         if !(sig.drop_def
             && sig.intrinsic.is_none()
             && !sig.erased
-            && sig
-                .type_params
-                .iter()
-                .map(|q| &q.name)
-                .eq(ps.iter().map(|q| &q.name))
             && sig.params.len() == 1
             && sig.params.iter().all(|q| q.1 == (Mode::Mut, this.clone()))
             && sig.needs.is_empty()

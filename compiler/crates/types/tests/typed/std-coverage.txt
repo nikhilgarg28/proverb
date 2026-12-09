@@ -1,13 +1,12 @@
-trees: 1575
-156: a value whose model is not computed yet
+trees: 1695
 75: a type this stage does not check yet
 72: this logical expression (IndexExpr)
+37: a value whose model is not computed yet
 25: a declaration with a logical or const parameter
-16: a call of a logic function
-4: a `match` with nothing to match
+17: a call of a logic function
+5: this logical expression (ClosureExpr)
 4: a type of the standard library's permissions
 3: an accessor
-3: this logical expression (ClosureExpr)
 2: a call of a runtime function in logical code
 2: a type parameter out of place
 2: this logical expression (SnapExpr)

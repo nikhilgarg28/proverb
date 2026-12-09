@@ -63,6 +63,8 @@ structure Oracle (Tm LT : Type) where
   fillTy : List (Nat × Tm) → LT → LT := fun _ A => A
   /-- The id of a term that is a hole. -/
   hole? : Tm → Option Nat := fun _ => none
+  /-- The term that names a logical variable. -/
+  var : String → Option Tm := fun _ => none
   /-- A hole's first step (`logic.hole`): the newest fact in `L` whose type
   is the one wanted, up to evaluation. -/
   solve : List (String × LT) → LT → Option Tm := fun _ _ => none
@@ -327,6 +329,24 @@ def intrinsicOk (i : Intrinsic) (sig : FnSig Tm LT) : Bool :=
     let v := if m == .overflowing then (match r with | .tuple [v, .bool] => v | _ => .bool) else r
     a.intOf?.isSome && v.intOf?.isSome && (m != .overflowing || r matches .tuple [_, .bool]) &&
       sig.needs.length == proofs m
+  -- Total: counts give `u32`; a rotation takes a `u32` count.
+  | .bits op, ins, .owned r => sig.needs.isEmpty &&
+    match op, ins with
+    | .countOnes, [a] | .countZeros, [a] | .leadingZeros, [a] | .trailingZeros, [a] =>
+      a.intOf?.isSome && r == .int 32 false
+    | .rotateLeft, [a, n] | .rotateRight, [a, n] =>
+      a.intOf?.isSome && sameScalar r a && n == .int 32 false
+    | .swapBytes, [a] => a.intOf?.isSome && sameScalar r a
+    | _, _ => false
+  -- `[u8; W/8]` and the integer of width `W`.
+  | .bytes op, [a], .owned r =>
+    let bytes (t : CTy Tm LT) (w : Nat) : Bool := match t with
+      | .array (.int 8 false) (.lit n) => n == w / 8
+      | _ => false
+    sig.needs.isEmpty &&
+    match op with
+    | .toLe | .toBe => (a.intOf?.map fun (w, _) => bytes r w) == some true
+    | .fromLe | .fromBe => (r.intOf?.map fun (w, _) => bytes a w) == some true
   | _, _, _ => false
 
 /-- `IndicesOk`. -/
@@ -376,6 +396,24 @@ def nowsHere (S : State Tm LT) (hs : List (Nat × Option String)) : M Tm (List (
 def tyHere (S : State Tm LT) (A : LT) : M Tm LT := do
   let vs ← nowsHere S (O.holesTy A)
   pure (O.fillTy vs A)
+
+/-- A join point's or loop's parameters, their current values read where
+it is declared; a listed place's current value is its listed variable,
+which each arrival binds to the place's content there (`core.check.join`). -/
+def paramsHere (S : State Tm LT) (listed : List (String × String))
+    (ps : List (String × LT)) : M Tm (List (String × LT)) :=
+  ps.mapM fun (x, A) => do
+    let hs := O.holesTy A
+    let isListed (h : Nat × Option String) : Bool :=
+      match h.2 with
+      | some y => listed.any (·.1 == y)
+      | none => false
+    let mine := (hs.filter isListed).filterMap fun
+      | (i, some y) => (listed.lookup y).bind fun v => (O.var v).map ((i, ·))
+      | _ => none
+    modify fun g => { g with fills := g.fills ++ mine }
+    let vs ← nowsHere S (hs.filter (! isListed ·))
+    pure (x, O.fillTy (mine ++ vs) A)
 
 /-- A term written where a term of type `A` is wanted, with its current
 values filled in and, when it is a hole, the proof found for it
@@ -1220,6 +1258,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     inRest <| checkStmt sig J { S with known := (rp, v) :: S.known } s
   | .join j listed params body rest => do
     let outer ← takeJumps j
+    let params ← paramsHere O S listed params
     inChild 1 <| checkStmt sig ((j, { listed, params, base := S }) :: J) S rest
     let (U, moved) ← takeDiffs j
     putJumps j outer
@@ -1229,6 +1268,8 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let some js := J.lookup j | throw (err "core.check.join" s!"no join point {j}")
     arrives K O S j js as
   | .loop l listed params inits exitListed exitParams body rest => do
+    let params ← paramsHere O S listed params
+    let exitParams ← paramsHere O S exitListed exitParams
     let head : JoinSig Tm LT := { listed, params, base := S }
     let exit : JoinSig Tm LT := { listed := exitListed, params := exitParams, base := S }
     let outerHead ← takeJumps l

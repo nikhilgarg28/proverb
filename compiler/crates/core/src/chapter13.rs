@@ -92,6 +92,25 @@ pub enum Tm {
     ShapeTy {
         s: Shape,
     },
+    /// `cases t : R`, case analysis of `t`, a value of the enum shape `s`,
+    /// into the type `r`: each arm, in variant order, a function of its
+    /// variant's payload to `r`.
+    Cases {
+        s: Shape,
+        t: Box<Tm>,
+        r: Box<Tm>,
+        arms: Vec<Tm>,
+    },
+    /// `model t : r`, the model of `t`, a snapshot of a struct or enum
+    /// value, as a value of `r`, an inductive type whose constructors
+    /// correspond to the variants in order (one for a struct), each taking
+    /// the models of the variant's fields: an integer's value, any other
+    /// scalar itself, a struct or enum field's model at the constructor's
+    /// field type.
+    Model {
+        t: Box<Tm>,
+        r: Box<Tm>,
+    },
     /// A term of a type that is not represented.
     Unrepresented {
         what: String,
@@ -760,6 +779,41 @@ pub enum Intrinsic {
     /// `drop<T>(move p)` (`core.ctx.drop`): ends a whole value of a type
     /// that is `Discard` and not plain.
     Drop,
+    /// A total operation on an integer's bits (`ops.int.bit-methods`,
+    /// `ops.int.rotate`).
+    Bits {
+        op: BitsOp,
+    },
+    /// An integer to or from its bytes (`ops.int.bytes`).
+    Bytes {
+        op: BytesOp,
+    },
+}
+
+/// The operations on an integer's `W`-bit representation
+/// (`ops.int.bit-methods`, `ops.int.rotate`): counts return `u32`; a
+/// rotation takes a `u32` count; all are total.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BitsOp {
+    CountOnes,
+    CountZeros,
+    LeadingZeros,
+    TrailingZeros,
+    RotateLeft,
+    RotateRight,
+    SwapBytes,
+}
+
+/// An integer of width `W` to or from `[u8; W/8]`, least or most
+/// significant byte first (`ops.int.bytes`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BytesOp {
+    ToLe,
+    ToBe,
+    FromLe,
+    FromBe,
 }
 
 impl Intrinsic {

@@ -1,0 +1,15 @@
+//~ exit 42
+// Proofs a logic fn's body leaves to the search: a call's `needs` proved
+// by the caller's own `needs`, or by the condition of the `if` around it.
+logic fn pred(n: Nat) -> Nat needs(@(1 <= n)) { n }
+logic fn guarded(n: Nat) -> Nat { if 1 <= n { pred(n) } else { 0 } }
+logic fn passed(n: Nat) -> Nat needs(h: @(1 <= n)) { pred(n) }
+// The left side of `&&`, or its negation for `||`, is a fact for the right.
+logic fn both(n: Nat) -> Prop { 1 <= n && pred(n) == n }
+logic fn either(n: Nat) -> Prop { n < 1 || pred(n) == n }
+// A fact proves either side of a disjunction it is needed as.
+logic fn small(n: Nat) -> Nat needs(@(n === 3 || n === 4)) { n }
+logic fn three(n: Nat) -> Nat needs(h: @(n === 3)) { small(n) }
+logic fn four(n: Nat) -> Nat needs(h: @(n === 4)) { small(n) }
+
+fn main() -> u32 { 42 }

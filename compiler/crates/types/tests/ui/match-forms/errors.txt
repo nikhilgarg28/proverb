@@ -1,0 +1,174 @@
+error[P0200]: expected `u32`, found `bool`
+  --> app/main.prvb:14:25
+   |
+14 |         (x, true) | (_, x) => 0,
+   |          - bound by the first alternative
+   |                         ^ this is `bool`
+
+error[P0214]: `128` is not matched by the `match` on `u8`
+  --> app/main.prvb:32:5
+   |
+32 |     match b { 0..=127 => 1, 129..=255 => 2 }
+   |     ^^^^^ a value no arm matches
+help: add an arm for `128`, or `_ => ..` for every value not matched
+
+error[P0242]: the range `20..=13` matches nothing
+  --> app/main.prvb:36:15
+   |
+36 |     match n { 20..=13 => 0, 3..3 => 1, _ => 2 }
+   |               ^^^^^^^ no `u32` is in it
+   |
+   = `a..=b` matches the values from `a` to `b`, both included; `a..b` leaves out `b`
+help: write the smaller end first
+
+error[P0242]: the range `3..3` matches nothing
+  --> app/main.prvb:36:29
+   |
+36 |     match n { 20..=13 => 0, 3..3 => 1, _ => 2 }
+   |                             ^^^^ no `u32` is in it
+   |
+   = `a..=b` matches the values from `a` to `b`, both included; `a..b` leaves out `b`
+help: write the smaller end first
+
+error[P0241]: no value reaches this arm
+  --> app/main.prvb:44:23
+   |
+44 |     match n { _ => 0, 3 => 1 }
+   |                       ^ every value it matches is matched before it
+   |
+   = the arms are tried in order, and an arm with a guard matches only when its guard is true
+help: remove the arm, or move it before the ones that match its values
+
+error[P0241]: no value reaches this alternative
+  --> app/main.prvb:48:27
+   |
+48 |     match n { 0..=9 => 0, 5 | 10 => 1, _ => 2 }
+   |                           ^ every value it matches is matched before it
+   |
+   = the arms are tried in order, and an arm with a guard matches only when its guard is true
+help: remove the alternative, or move it before the ones that match its values
+
+error[P0214]: `[_]` is not matched by the `match` on `[bool]`
+  --> app/main.prvb:60:5
+   |
+60 |     match v { [] => 0, [_, _, ..] => 2 }
+   |     ^^^^^ a value no arm matches
+help: add an arm for `[_]`, or `_ => ..` for every value not matched
+
+error[P0201]: the pattern has 2 parts, and `[u32; 3]` has 3
+  --> app/main.prvb:64:15
+   |
+64 |     match v { [a, b] => a + b, _ => 0 }
+   |               ^^^^^^ 2 parts
+
+error[P0214]: `_` is not matched by the `match` on `usize`
+  --> app/main.prvb:76:5
+   |
+76 |     match n { 0..=18446744073709551615 => 0 }
+   |     ^^^^^ a value no arm matches
+   |
+   = the size of `usize` and `isize` depends on the target, so only `_`, a binding or a range open at its end matches all of them
+help: add an arm for `_`, or `_ => ..` for every value not matched
+
+error[P0200]: a range pattern, where the value is `(u32, u32)`
+  --> app/main.prvb:88:15
+   |
+88 |     match p { 1..=2 => 0, _ => 1 }
+   |               ^^^^^ a range of values
+   |
+   = a range pattern matches integers or characters
+
+error[P0241]: no value reaches this arm
+  --> app/main.prvb:92:25
+   |
+92 |     match s { "a" => 0, "a" => 1, _ => 2 }
+   |                         ^^^ every value it matches is matched before it
+   |
+   = the arms are tried in order, and an arm with a guard matches only when its guard is true
+help: remove the arm, or move it before the ones that match its values
+
+error[P0214]: `(false, false)` is not matched by the `match` on `(bool, bool)`
+  --> app/main.prvb:96:5
+   |
+96 |     match p { (true, _) => 0, (_, true) => 1 }
+   |     ^^^^^ a value no arm matches
+help: add an arm for `(false, false)`, or `_ => ..` for every value not matched
+
+error[P0214]: `None` is not matched by the pattern of this `let`
+   --> app/main.prvb:100:9
+    |
+100 |     let Some(x) = m;
+    |         ^^^^^^^ a pattern that can fail
+    |
+    = the pattern of a `let` must match every value, since nothing runs when it does not
+help: use `let .. else { .. }`, `if let` or `match` to handle the other values
+
+error[P0200]: the `else` block of `let .. else` must not finish
+   --> app/main.prvb:105:31
+    |
+105 |     let Some(x) = m else { () };
+    |                               ^ the block can finish here, with a `()`
+    |
+    = it runs when the pattern does not match, so there is nothing to bind after it
+help: end it with `return`, `break`, `continue` or a call that does not return
+
+error[P0241]: no value reaches the `else` of this `let`
+   --> app/main.prvb:106:9
+    |
+106 |     let (a, b) = (x, x) else { return 0; };
+    |         ^^^^^^ this pattern matches every value
+help: bind the value with `let p = e;`
+
+error[P0241]: no value reaches the `else` of this `if let`
+   --> app/main.prvb:111:12
+    |
+111 |     if let (a, b) = p { a } else { 0 }
+    |            ^^^^^^ this pattern matches every value
+help: bind the value with `let p = e;`
+
+error[P0243]: a guard cannot change `n`
+   --> app/main.prvb:118:24
+    |
+118 |         _ if bump(&mut n) => 1,
+    |                        ^ borrowed by `&mut` in a guard
+    |
+    = a guard only tests: the arms after it match the scrutinee as it was, and the arm's bindings are borrowed from it
+help: change it in the arm's body, or before the `match`
+
+error[P0243]: a guard cannot change `p`
+   --> app/main.prvb:132:24
+    |
+132 |         _ if bump(&mut p.a) => 2,
+    |                        ^^^ borrowed by `&mut` in a guard
+    |
+    = a guard only tests: the arms after it match the scrutinee as it was, and the arm's bindings are borrowed from it
+help: change it in the arm's body, or before the `match`
+
+error[P0244]: this arm's pattern cannot fail, so a name proves nothing
+   --> app/main.prvb:140:9
+    |
+140 |         g: _ => 0,
+    |         ^ named here
+    |            - matches every value
+    |
+    = `h: p =>` names a proof that the scrutinee has the shape `p`, which needs a place
+help: remove the name
+
+error[P0245]: `b` is linear, and the pattern would drop it
+   --> app/main.prvb:157:19
+    |
+157 |     let Pair { a, .. } = p;
+    |                   ^^ left unbound here
+    |
+    = a value of a `!Discard` type must be used exactly once, and a part a pattern taken by value does not bind is dropped
+help: bind it and use it, or match by `&` to leave it in place
+
+error[P0245]: the `Ticket` is linear, and the pattern would drop it
+   --> app/main.prvb:172:20
+    |
+172 |     match { t } { (_, n) => n }
+    |                    ^ left unbound here
+    |
+    = a value of a `!Discard` type must be used exactly once, and a part a pattern taken by value does not bind is dropped
+help: bind it and use it, or match by `&` to leave it in place
+

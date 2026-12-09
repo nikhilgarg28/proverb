@@ -12,6 +12,37 @@ only the current rules; the history lives here.
   for its marker traits. `mod.std.builtin` and the prelude table of
   `mod.prelude` say so; nothing else changes.
 
+### What a loop's exits prove ([RFC 0040](design/rfcs/0040-loop-exits.md))
+
+- `while h: c` names the condition: `@C` in the body, `@!C` in the loop's
+  `else` block; a loop's names are never in scope after it
+  (`ops.loop.named`).
+- `while`, `while let`, `for` and `loop` take a `gives` of proofs and
+  permissions, proved at every exit; a loop binds them like a call
+  (`let r # (e) = loop ..;`), `break v # (p)` passes them, and an `else`
+  block after a `while` or `for` body runs at the condition-false exit,
+  giving the loop's value and entries (`ops.loop.gives`).
+- `for x # (st) in &mut it` iterates a named iterator in place, so kept
+  bindings can state facts about the loop's position; `st` names each
+  step's `next` proof (`ops.for.place`). There is no loop-invariant
+  construct: kept bindings serve.
+
+### `matches!`, and named arms of any shape ([RFC 0039](design/rfcs/0039-logical-matches.md))
+
+- `matches!(e, p)` and `matches!(e, p if c)`: a proposition in logic, a
+  `bool` at run time (`logic.matches`, `ops.matches`). As a condition the
+  run-time form makes the proposition known.
+- A proof of `matches!` is used through its meaning, a logical `match`:
+  excluded arms close with `unreachable(_)`, the selected arm knows its
+  guard (`logic.matches.use`). Arms of a match on a run-time place see
+  their facts refined (`logic.match.refine`); a hole takes a goal at `v`
+  for a known `x === v` with `v` closed or constructor-headed
+  (`logic.hole`).
+- Named arms may hold `_`, `..`, `@`, ranges and alternatives, proving a
+  `matches!` with each name tied; a fully named arm proves `s === p`
+  (was `s == p`) (`ops.match.named`). Every arm knows its proposition
+  (`ops.match.facts`).
+
 ### Core forms for abort, absurd and proved-primitive obligations ([RFC 0038](design/rfcs/0038-core-abort-absurd-prim-bounds.md))
 
 - `abort &k` borrows the root permission `Abort`; `absurd t` ends a path
@@ -49,6 +80,39 @@ only the current rules; the history lives here.
   and whole on others, is dropped at the end of each path that has it
   whole, instead of being rejected. There are still no run-time drop flags;
   a value is dropped at the end of the branch rather than of the scope.
+
+### The surface grammar (RFC 0028)
+
+- Chapter 30 states the grammar: words and marks, declarations, types,
+  patterns, statements and expressions, each production naming its rule.
+- The attributes are a closed set: `derive`, `cfg`, `test`, `path`,
+  `decreases`, `attr` and `when`. `#[cfg_attr(p, a)]` is now
+  `#[when(p, a)]`, `#[ignore]` is `#[test(ignore)]`, and
+  `#[model(derive(..))]` is `#[derive(Model(derive(..)))]`, since a derive
+  may take arguments (`gen.derive.args`). An unknown attribute is an error.
+- `@true` and `@false` are proof types; ranges do not chain; an `else`
+  branch knows the negation of its condition (`logic.facts.flow`).
+- The owner accepted the RFC on PR #140 (2026-12-09).
+
+### Comparison chains (RFC 0035)
+
+- Comparisons chain in one direction: `0 <= i < n` is `0 <= i && i < n`,
+  `a == b == c` is `a == b && b == c`. A chain holds `<`, `<=` and `==`,
+  or `>`, `>=` and `==` (`===` as `==`); `!=` and `!==` never chain, and
+  a mixed direction is an error.
+- Each operand is evaluated at most once, left to right, stopping at the
+  first false link; a middle place is borrowed until its second link.
+- The owner accepted the RFC on PR #141 (2026-12-09).
+
+### Patterns and matching (RFC 0029)
+
+- Chapter 31 states the patterns (or, ranges, slices, `n @ pattern`,
+  constants), the order arms are tried, exhaustiveness, what each arm
+  knows, `if let` with let chains, `let .. else` and `while let`.
+- Named branches: `if h: c` gives `h` a proof of `c` in its branch and of
+  `!c` in later branches; `h: pat =>` proves the scrutinee equals the
+  pattern.
+- The owner accepted the RFC on PR #136 (2026-12-09).
 
 ## 2026-12-08
 

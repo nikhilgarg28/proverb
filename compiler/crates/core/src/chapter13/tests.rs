@@ -62,7 +62,7 @@ fn the_exported_corpus_reads_and_writes_back_unchanged() {
         );
         count += 1;
     }
-    assert_eq!(count, 468);
+    assert_eq!(count, 555);
 }
 
 /// The compiler's chapter 13 checker gives every program of the corpus the
@@ -193,7 +193,7 @@ fn the_printer_agrees_with_the_model_on_every_program() {
             ));
         }
     }
-    assert_eq!(paths.len(), 468);
+    assert_eq!(paths.len(), 555);
     assert!(
         differ.is_empty(),
         "{} of {} differ:\n{}",
@@ -264,4 +264,233 @@ fn a_definition_the_kernel_does_not_admit_is_named() {
     let e = super::check::check_program(&p).expect_err("not admitted");
     assert_eq!(e.rule, super::error::Rule::SyntaxDecls);
     assert!(e.detail.contains("`ok`"), "{}", e.detail);
+}
+
+/// `cases` on an enum value reduces to the arm of its variant applied to
+/// the payload, and on a variable it is a term of the result type.
+#[test]
+fn enum_cases_reduce_on_a_variant() {
+    use super::kernel::Kernel;
+    use super::{LogicalTy, Shape, Tm};
+    let k = Kernel::new(super::prelude());
+    let con = |n: &str, ls: &[u32]| Tm::Const {
+        name: n.into(),
+        levels: ls.to_vec(),
+    };
+    let app = |f: Tm, a: Tm| Tm::App {
+        f: Box::new(f),
+        a: Box::new(a),
+    };
+    let nat = con("Nat", &[]);
+    let num = |n: &str| Tm::Nat { n: n.into() };
+    let shape = Shape::Enum {
+        name: "Opt".into(),
+        variants: vec![
+            (
+                "None".into(),
+                Shape::Record {
+                    name: "Opt::None".into(),
+                    fields: vec![],
+                },
+            ),
+            (
+                "Some".into(),
+                Shape::Record {
+                    name: "Opt::Some".into(),
+                    fields: vec![(
+                        "0".into(),
+                        Shape::Scalar {
+                            r#type: Box::new(nat.clone()),
+                        },
+                    )],
+                },
+            ),
+        ],
+    };
+    let cases = |t: Tm| Tm::Cases {
+        s: shape.clone(),
+        t: Box::new(t),
+        r: Box::new(nat.clone()),
+        arms: vec![
+            num("0"),
+            Tm::Lam {
+                domain: Box::new(nat.clone()),
+                body: Box::new(app(app(con("Nat.add", &[]), Tm::Bound { i: 0 }), num("1"))),
+            },
+        ],
+    };
+    let variant = |v: &str, values: Vec<Tm>| Tm::Variant {
+        s: shape.clone(),
+        v: v.into(),
+        values,
+    };
+    let eq = |a: Tm, b: Tm| LogicalTy::Ty {
+        r#type: app(app(app(con("Eq", &[1]), nat.clone()), a), b),
+    };
+    let refl = |a: Tm| app(app(con("Eq.refl", &[1]), nat.clone()), a);
+    let some = cases(variant("Some", vec![num("5")]));
+    assert_eq!(k.check(&[], &refl(num("6")), &eq(some, num("6"))), Ok(()));
+    let none = cases(variant("None", vec![]));
+    assert_eq!(k.check(&[], &refl(num("0")), &eq(none, num("0"))), Ok(()));
+    let wrong = cases(variant("Some", vec![num("5")]));
+    assert!(k.check(&[], &refl(num("5")), &eq(wrong, num("5"))).is_err());
+    let l = vec![("o".to_string(), LogicalTy::Snap { s: shape.clone() })];
+    let nat_ty = LogicalTy::Ty {
+        r#type: nat.clone(),
+    };
+    let on_var = cases(Tm::Var { x: "o".into() });
+    assert_eq!(k.check(&l, &on_var, &nat_ty), Ok(()));
+}
+
+/// `model t : r` of a struct or enum value reduces to the constructor of
+/// `r` for its variant applied to the fields' models, nested ones too.
+#[test]
+fn models_of_struct_and_enum_values_reduce() {
+    use super::kernel::Kernel;
+    use super::{LogicalTy, Shape, Tm};
+    use crate::proof_kernel::{Ctor, Inductive, Term};
+    let kc = |n: &str| Term::Constant {
+        name: n.into(),
+        levels: vec![],
+    };
+    let pi = |d: Term, b: Term| Term::Pi {
+        domain: Box::new(d),
+        body: Box::new(b),
+    };
+    let kapp = |f: Term, a: Term| Term::App {
+        r#fn: Box::new(f),
+        arg: Box::new(a),
+    };
+    let s1 = || Term::Sort { level: 1 };
+    let mut p = super::prelude().clone();
+    // `Opt.model T` with `None` and `Some(T)`; `Pair.model` with `mk(Nat, Opt.model Nat)`.
+    let opt_t = |t: Term| kapp(kc("Opt.model"), t);
+    p.inductives.push(Inductive {
+        name: "Opt.model".into(),
+        params: 1,
+        r#type: pi(s1(), s1()),
+        ctors: vec![
+            Ctor {
+                name: "Opt.model.None".into(),
+                r#type: pi(s1(), opt_t(Term::Bound { index: 0 })),
+            },
+            Ctor {
+                name: "Opt.model.Some".into(),
+                r#type: pi(
+                    s1(),
+                    pi(Term::Bound { index: 0 }, opt_t(Term::Bound { index: 1 })),
+                ),
+            },
+        ],
+    });
+    p.inductives.push(Inductive {
+        name: "Pair.model".into(),
+        params: 0,
+        r#type: s1(),
+        ctors: vec![Ctor {
+            name: "Pair.model.mk".into(),
+            r#type: pi(kc("Nat"), pi(opt_t(kc("Nat")), kc("Pair.model"))),
+        }],
+    });
+    let k = Kernel::new(&p);
+    let con = |n: &str, ls: &[u32]| Tm::Const {
+        name: n.into(),
+        levels: ls.to_vec(),
+    };
+    let app = |f: Tm, a: Tm| Tm::App {
+        f: Box::new(f),
+        a: Box::new(a),
+    };
+    let nat = con("Nat", &[]);
+    let num = |n: &str| Tm::Nat { n: n.into() };
+    let scalar = || Shape::Scalar {
+        r#type: Box::new(nat.clone()),
+    };
+    let record = |name: &str, fields: Vec<(&str, Shape)>| Shape::Record {
+        name: name.into(),
+        fields: fields
+            .into_iter()
+            .map(|(f, s)| (f.to_string(), s))
+            .collect(),
+    };
+    let opt = Shape::Enum {
+        name: "Opt".into(),
+        variants: vec![
+            ("None".into(), record("Opt::None", vec![])),
+            ("Some".into(), record("Opt::Some", vec![("0", scalar())])),
+        ],
+    };
+    let pair = record("Pair", vec![("a", scalar()), ("b", opt.clone())]);
+    let opt_nat = app(con("Opt.model", &[]), nat.clone());
+    let model = |t: Tm, r: Tm| Tm::Model {
+        t: Box::new(t),
+        r: Box::new(r),
+    };
+    let eq = |ty: Tm, a: Tm, b: Tm| LogicalTy::Ty {
+        r#type: app(app(app(con("Eq", &[1]), ty), a), b),
+    };
+    let refl = |ty: Tm, a: Tm| app(app(con("Eq.refl", &[1]), ty), a);
+    let some = |v: Tm| app(app(con("Opt.model.Some", &[]), nat.clone()), v);
+    let some5 = Tm::Variant {
+        s: opt.clone(),
+        v: "Some".into(),
+        values: vec![num("5")],
+    };
+    // model Some(5) === Opt.model.Some Nat 5
+    let lhs = model(some5.clone(), opt_nat.clone());
+    assert_eq!(
+        k.check(
+            &[],
+            &refl(opt_nat.clone(), some(num("5"))),
+            &eq(opt_nat.clone(), lhs, some(num("5")))
+        ),
+        Ok(())
+    );
+    // model Pair{a: 1, b: Some(5)} === Pair.model.mk 1 (Opt.model.Some Nat 5)
+    let pair_nat = con("Pair.model", &[]);
+    let v = Tm::Record {
+        s: pair.clone(),
+        values: vec![num("1"), some5],
+    };
+    let want = app(app(con("Pair.model.mk", &[]), num("1")), some(num("5")));
+    assert_eq!(
+        k.check(
+            &[],
+            &refl(pair_nat.clone(), want.clone()),
+            &eq(pair_nat.clone(), model(v, pair_nat.clone()), want)
+        ),
+        Ok(())
+    );
+    // On a variable, a term of the model type; at the wrong type, refused.
+    let l = vec![("o".to_string(), LogicalTy::Snap { s: pair.clone() })];
+    let on_var = model(Tm::Var { x: "o".into() }, pair_nat.clone());
+    assert_eq!(
+        k.check(
+            &l,
+            &on_var,
+            &LogicalTy::Ty {
+                r#type: pair_nat.clone()
+            }
+        ),
+        Ok(())
+    );
+    // Under a binder whose domain is the snapshot type.
+    let shape_ty = Tm::ShapeTy { s: pair.clone() };
+    let under = Tm::Lam {
+        domain: Box::new(shape_ty.clone()),
+        body: Box::new(model(Tm::Bound { i: 0 }, pair_nat.clone())),
+    };
+    let fun_ty = Tm::Pi {
+        domain: Box::new(shape_ty),
+        body: Box::new(pair_nat.clone()),
+    };
+    assert_eq!(
+        k.check(&[], &under, &LogicalTy::Ty { r#type: fun_ty }),
+        Ok(())
+    );
+    let wrong = model(Tm::Var { x: "o".into() }, opt_nat.clone());
+    assert!(
+        k.check(&l, &wrong, &LogicalTy::Ty { r#type: opt_nat })
+            .is_err()
+    );
 }

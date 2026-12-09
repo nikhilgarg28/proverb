@@ -89,6 +89,8 @@ partial def raw : KTm → String
   | .variant s v vs => shape s ++ "::" ++ v ++ "(" ++ commas (vs.toList.map term) ++ ")"
   | .isBool t b => "@(" ++ term t ++ " === " ++ toString b ++ ")"
   | .shapeTy s => "Snap(" ++ shape s ++ ")"
+  | .cases _ t R arms => "cases " ++ atom t ++ " : " ++ atom R ++ " {" ++ commas (arms.toList.map term) ++ "}"
+  | .model t R => "model " ++ atom t ++ " : " ++ atom R
   | .unrepresented w => "unrepresented(" ++ w ++ ")"
   | .hole i => s!"?{i}"
   | .now i x => s!"now{i}({x})"
@@ -318,6 +320,12 @@ def intrinsic : CoreSpec.Intrinsic → String
   | .neg m => "neg " ++ opMode m
   | .convert m => "convert " ++ opMode m
   | .drop => "drop"
+  | .bits op => match op with
+      | .countOnes => "count_ones" | .countZeros => "count_zeros" | .leadingZeros => "leading_zeros"
+      | .trailingZeros => "trailing_zeros" | .rotateLeft => "rotate_left" | .rotateRight => "rotate_right"
+      | .swapBytes => "swap_bytes"
+  | .bytes op => match op with
+      | .toLe => "to_le_bytes" | .toBe => "to_be_bytes" | .fromLe => "from_le_bytes" | .fromBe => "from_be_bytes"
 
 /-- The attribute lines of a signature's flags. -/
 def flags (s : CoreSpec.FnSig KTm KTy) : String :=

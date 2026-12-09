@@ -314,7 +314,21 @@ partial def bindArg (P : Kernel.Program) (fr : Frame) (T : Kernel.Ty) : Arg KTm 
 
 /-- A primitive operation on its operands' cells, giving a value P of type
 `R` (`core.check.prim`, `CoreSpec.Prim`). -/
-partial def prim (i : Intrinsic) (R : Kernel.Ty) (operands : List (List Cell)) : M (List Cell) := do
+partial def prim (i : Intrinsic) (R : Kernel.Ty) (ins : List Kernel.Ty) (operands : List (List Cell)) :
+    M (List Cell) := do
+  -- The total operations on bits and bytes, by the operand's type.
+  match i, ins, operands with
+  | .bits op, .int w s :: _, [.int a] :: rest =>
+    let n := match rest with | [[.int n]] => n | _ => 0
+    return [.int (Prim.bitsOp op w s a n)]
+  | .bytes .toLe, [.int w _], [[.int a]] => return (Prim.toLeBytes w a).map .int
+  | .bytes .toBe, [.int w _], [[.int a]] => return (Prim.toLeBytes w a).reverse.map .int
+  | .bytes .fromLe, _, [bs] | .bytes .fromBe, _, [bs] =>
+    let .int w s := R | stuck "bytes to a value that is not an integer"
+    let bs ← bs.mapM fun | .int b => pure b | _ => stuck "a byte that is not an integer"
+    let bs := if i == .bytes .fromBe then bs.reverse else bs
+    return [.int (Prim.fromLeBytes w s bs)]
+  | _, _, _ => pure ()
   -- An overflowing operation gives the pair of its wrapped result and its
   -- flag; `R` is the pair's type.
   let (R, overflowing) := match i, R with
@@ -345,6 +359,11 @@ partial def dropAt (P : Kernel.Program) (b : Binding) : M Unit := do
   if let some (f, ts) := dropFnOf P T then
     let _ ← callFn P f ts [b]
     return
+  if let .array U (.lit n) := T then
+    let w ← sizeM P U
+    for i in [0:n] do
+      dropAt P (.at ⟨l.block, l.off + i * w⟩ U none)
+    return
   if let some fs := fieldsOf P T then
     for (f, _) in fs do
       let (off, U) ← component P T f
@@ -369,7 +388,8 @@ partial def callFn (P : Kernel.Program) (g : String) (types : List Kernel.Ty) (a
     return .ret []
   if let some i := sig.intrinsic then
     let .owned R := sig.ret | stuck "a primitive operation that returns places"
-    return .ret (← prim i R (← args.mapM (read P)))
+    let ins := sig.params.map fun (_, _, t) => normTy P (t.subst ((sig.typeParams.map TyParam.name).zip types) id id)
+    return .ret (← prim i R ins (← args.mapM (read P)))
   let some body := P.bodies.lookup g | stuck s!"{g} has no body to run"
   let fr : Frame := {
     types := (sig.typeParams.map TyParam.name).zip types

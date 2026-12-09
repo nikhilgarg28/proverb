@@ -39,6 +39,13 @@ pub const NO_PROOF_SLOT: Code = Code(323);
 /// a proof term about an operand with no name in logic (`ops.by.operands`)
 pub const UNNAMED_OPERAND: Code = Code(324);
 pub const DERIVE_ARGUMENT: Code = Code(240);
+pub const UNREACHABLE: Code = Code(241);
+pub const EMPTY_RANGE: Code = Code(242);
+pub const GUARD_CHANGES: Code = Code(243);
+pub const NAMED_BRANCH: Code = Code(244);
+pub const LINEAR_UNBOUND: Code = Code(245);
+/// a pattern `matches!` does not take in logical code (`logic.matches`)
+pub const LOGICAL_PATTERN: Code = Code(246);
 
 /// Every code this crate reports.
 pub const ALL: &[Code] = &[
@@ -73,4 +80,10 @@ pub const ALL: &[Code] = &[
     NO_PROOF_SLOT,
     UNNAMED_OPERAND,
     DERIVE_ARGUMENT,
+    UNREACHABLE,
+    EMPTY_RANGE,
+    GUARD_CHANGES,
+    NAMED_BRANCH,
+    LINEAR_UNBOUND,
+    LOGICAL_PATTERN,
 ];

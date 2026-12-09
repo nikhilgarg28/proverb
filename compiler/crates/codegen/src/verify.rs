@@ -366,14 +366,6 @@ impl Verify<'_> {
     }
     /// The backends implement not, negation and conversion only up to 64
     /// bits so far (`issues/ir-primitive-modes.md`).
-    fn narrow(&self, t: TypeId) -> Result<()> {
-        if matches!(self.p.types[t.0], Type::Integer { bits: 128, .. }) {
-            return Err(
-                "not, negation and conversion of 128-bit integers are not implemented yet".into(),
-            );
-        }
-        Ok(())
-    }
     fn pointee(&self, l: LocalId) -> Result<TypeId> {
         match self.p.types[self.local(l)?.0] {
             Type::Pointer(t) => Ok(t),
@@ -514,9 +506,15 @@ impl Verify<'_> {
                     Ok(a)
                 }
             }
+            Value::Count(_, o) => {
+                let t = self.operand(o)?;
+                match self.p.types[t.0] {
+                    Type::U32 | Type::Integer { signed: false, .. } => self.ty(Type::U32),
+                    _ => Err("a bit count requires an unsigned integer".into()),
+                }
+            }
             Value::Not(o) => {
                 let t = self.operand(o)?;
-                self.narrow(t)?;
                 match self.p.types[t.0] {
                     Type::U32 | Type::Integer { .. } | Type::Bool => Ok(t),
                     _ => Err("not requires an integer or bool".into()),
@@ -524,7 +522,6 @@ impl Verify<'_> {
             }
             Value::Neg(mode, o) => {
                 let t = self.operand(o)?;
-                self.narrow(t)?;
                 match self.p.types[t.0] {
                     Type::Integer { signed: true, .. } if *mode == Overflow::Flag => {
                         self.ty(Type::Bool)
@@ -544,8 +541,6 @@ impl Verify<'_> {
                 if !integer(from) || !integer(*to) {
                     return Err("conversion requires integers".into());
                 }
-                self.narrow(from)?;
-                self.narrow(*to)?;
                 if *mode == Overflow::Flag {
                     self.ty(Type::Bool)
                 } else {
