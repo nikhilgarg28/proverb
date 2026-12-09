@@ -6,9 +6,10 @@
 //! constructors' fields are strictly positive: a field either does not
 //! mention the type, or is the type at its parameters, possibly under
 //! function arguments that do not mention it. Not yet: mutual and nested
-//! types (RFC 0031's auxiliary blocks), and a type with one constructor and
-//! no recursive field, which Lean treats as a structure, with eta rules this
-//! kernel does not have: such a value is a record of the logic's shapes.
+//! types (RFC 0031's auxiliary blocks). A type with one constructor and no
+//! recursive field is admitted too; Lean treats it as a structure, with eta
+//! rules and projections this kernel does not have, so this kernel accepts
+//! fewer conversions on it than Lean's, never more.
 
 use super::{Context, Id, Kernel, Node, Result, Term};
 use serde::{Deserialize, Serialize};
@@ -213,13 +214,6 @@ impl Kernel {
                 return Err(e);
             }
         };
-        if let [only] = &ctors[..]
-            && only.recursive.iter().all(Option::is_none)
-        {
-            self.inductives.remove(&i.name);
-            self.inductive_types.remove(&i.name);
-            return Err("a structure is a record, not an inductive type".into());
-        }
         for (k, c) in ctors.iter().enumerate() {
             self.ctor_of.insert(c.name.clone(), (i.name.clone(), k));
         }
@@ -505,11 +499,10 @@ mod tests {
         }
     }
 
-    /// One constructor and no recursive field is a structure, which Lean
-    /// gives eta rules this kernel does not have: refused, as a record of
-    /// the logic's shapes stands for it.
+    /// One constructor and no recursive field is a structure: admitted,
+    /// without Lean's eta rules.
     #[test]
-    fn a_structure_is_not_admitted() {
+    fn a_structure_is_admitted() {
         let pair = Inductive {
             name: "Pair".into(),
             params: 0,
@@ -522,10 +515,7 @@ mod tests {
                 ),
             )],
         };
-        let e = CheckedLogicEnv::with_inductives(&[pair], vec![])
-            .err()
-            .unwrap();
-        assert!(e.contains("structure"), "{e}");
+        assert!(CheckedLogicEnv::with_inductives(&[pair], vec![]).is_ok());
     }
 
     /// A nested occurrence (the type as an argument of another inductive)
