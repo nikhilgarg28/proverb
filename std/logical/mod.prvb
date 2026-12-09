@@ -14,6 +14,7 @@ pub trait Model {
 // operators (`ops.int.bits`), and the powers of two the wrapping methods
 // are stated with (`ops.int.variants`).
 
+#[attr(Lang { item: "pow2" })]
 pub logic fn pow2(n: Nat) -> Nat { .. }
 pub logic fn bit_and(a: Nat, b: Nat) -> Nat { .. }
 pub logic fn bit_or(a: Nat, b: Nat) -> Nat { .. }

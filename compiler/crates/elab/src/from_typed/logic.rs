@@ -166,6 +166,13 @@ impl Types<'_> {
                 body,
             } => self.forall(binders, body, s),
             K::Quant { .. } => unsupported(e.node, "an existential proposition"),
+            K::Call {
+                callee,
+                args,
+                needs,
+            } => self.logic_call(e, callee, args, needs, s),
+            K::If { cond, then, els } => self.logic_if(e, cond, then, els.as_deref(), s),
+            K::Block(b) => self.logic_block(b, s),
             _ => unsupported(e.node, "this logical form"),
         }
     }
@@ -236,9 +243,123 @@ impl Types<'_> {
         Ok(pi(domain, body))
     }
 
+    /// A call of a logic fn: the application of its definition, named by
+    /// its path (`logic.fn`).
+    fn logic_call(
+        &self,
+        e: &t::Expr,
+        callee: &t::Callee,
+        args: &[t::Expr],
+        needs: &[t::Entry],
+        s: &mut Scope,
+    ) -> R<c::Tm> {
+        if !callee.types.is_empty() || !callee.logical.is_empty() || !callee.impls.is_empty() {
+            return unsupported(e.node, "a call of a generic logic fn");
+        }
+        if !needs.is_empty() {
+            return unsupported(e.node, "a call of a logic fn with `needs`");
+        }
+        let f = k::c(self.d.path_of(callee.item), &[]);
+        let args = args
+            .iter()
+            .map(|a| self.term(a, s))
+            .collect::<R<Vec<_>>>()?;
+        Ok(k::apps(f, args))
+    }
+
+    /// `if c { a } else { b }` in logic, on a `bool` condition: `Bool.rec`
+    /// at the result's type. A condition that is a proposition does not
+    /// compute, and is not supported yet.
+    fn logic_if(
+        &self,
+        e: &t::Expr,
+        cond: &t::Expr,
+        then: &t::Block,
+        els: Option<&t::Expr>,
+        s: &mut Scope,
+    ) -> R<c::Tm> {
+        if self.sort(cond.node, cond.ty)? != Sort::Bool {
+            return unsupported(cond.node, "an `if` on a proposition in logic");
+        }
+        let Some(els) = els else {
+            return unsupported(e.node, "an `if` without `else` in logic");
+        };
+        let result = self.sort(e.node, e.ty)?;
+        let level = if result == Sort::Prop { 0 } else { 1 };
+        let motive = c::Tm::Lam {
+            domain: Box::new(k::c("Bool", &[])),
+            body: Box::new(sort_type(result)),
+        };
+        let c = self.term(cond, s)?;
+        let a = self.logic_block(then, s)?;
+        let b = self.term(els, s)?;
+        Ok(k::apps(k::c("Bool.rec", &[level]), [motive, b, a, c]))
+    }
+
+    /// A block in logic: its value, with no statements.
+    fn logic_block(&self, b: &t::Block, s: &mut Scope) -> R<c::Tm> {
+        match (&b.stmts[..], &b.tail) {
+            ([], Some(tail)) => self.term(tail, s),
+            _ => unsupported(b.node, "a block with statements in logic"),
+        }
+    }
+
+    /// A `logic fn` as a definition of the kernel (`logic.fn`): its type
+    /// the function type of its parameters' logical types, its value the
+    /// abstraction of its body. A body elided (`..`) is the prelude's
+    /// definition of the language item it declares (`attr(Lang)`); a
+    /// recursive body needs the recursors of RFC 0031, not built yet.
+    pub(super) fn logic_fn(&self, f: &t::FnDecl, names: &[String]) -> R<(c::Tm, c::Tm)> {
+        let node = self.d.node;
+        if !f.type_params.is_empty() || !f.generic.is_empty() {
+            return unsupported(node, "a generic logic fn");
+        }
+        if !f.needs.is_empty() || !f.gives.is_empty() {
+            return unsupported(node, "a logic fn with `needs` or `gives`");
+        }
+        let domains = f
+            .params
+            .iter()
+            .map(|q| self.logical_type(node, q.ty))
+            .collect::<R<Vec<_>>>()?;
+        let ty = domains
+            .iter()
+            .rev()
+            .fold(self.logical_type(node, f.ret)?, |r, d| pi(d.clone(), r));
+        let value = match (&f.body, &f.attrs.lang) {
+            (None, Some(item)) => match logic_lang_item(item) {
+                Some(name) => k::c(name, &[]),
+                None => return unsupported(node, "this language item in logic"),
+            },
+            (None, None) => return unsupported(node, "a logic fn without a body"),
+            (Some(b), _) => {
+                let mut scope = Scope::new(&[], &[], names);
+                let params: Vec<_> = f.params.iter().map(|q| q.local).collect();
+                let body = self.under_all(&params, &mut scope, |s| self.logic_block(b, s))?;
+                domains.iter().rev().fold(body, |b, d| c::Tm::Lam {
+                    domain: Box::new(d.clone()),
+                    body: Box::new(b),
+                })
+            }
+        };
+        Ok((ty, value))
+    }
+
+    fn under_all<T>(
+        &self,
+        xs: &[t::LocalId],
+        s: &mut Scope,
+        f: impl FnOnce(&mut Scope) -> R<T>,
+    ) -> R<T> {
+        match xs.split_first() {
+            None => f(s),
+            Some((x, rest)) => s.under(Some(*x), |s| self.under_all(rest, s, f)),
+        }
+    }
+
     fn d_fn_local(&self, node: t::NodeId, x: t::LocalId) -> R<t::LocalDecl> {
         match &self.d.kind {
-            t::DeclKind::Fn(f) => match f.locals.get(x.0 as usize) {
+            t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f) => match f.locals.get(x.0 as usize) {
                 Some(l) => Ok(l.clone()),
                 None => unsupported(node, "a binder this declaration does not declare"),
             },
@@ -378,6 +499,15 @@ impl Types<'_> {
             }
         })
     }
+}
+
+/// The prelude definition a logical language item is (`attr(Lang)`): the
+/// logic fns std declares with an elided body.
+fn logic_lang_item(item: &str) -> Option<&'static str> {
+    Some(match item {
+        "pow2" => "pow2",
+        _ => return None,
+    })
 }
 
 /// The root permission a standard library path names (`perm.root`).

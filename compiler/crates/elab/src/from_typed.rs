@@ -232,6 +232,8 @@ pub enum Elaborated {
     Trait(c::TraitDecl),
     /// An implementation of a trait.
     Impl(c::Impl),
+    /// A `logic fn`: a definition of the kernel (`logic.fn`).
+    Definition(proverb_core::proof_kernel::Definition),
     /// A declaration Core has nothing for: an inherent `impl` block, whose
     /// members are ordinary functions.
     Nothing,
@@ -277,6 +279,26 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 origins,
                 prims,
             })))
+        }
+        t::DeclKind::LogicFn(f) => {
+            let names = local_names(f);
+            let (ty, value) = tys.logic_fn(f, &names)?;
+            let lower = |t: &c::Tm| {
+                c::kernel::lower_closed(t)
+                    .or_else(|_| unsupported(d.node, "a logic fn the kernel does not represent"))
+            };
+            let value = lower(&value)?;
+            if constants(&value).contains(name.as_str()) {
+                return unsupported(d.node, "a recursive logic fn");
+            }
+            Ok(Elaborated::Definition(
+                proverb_core::proof_kernel::Definition {
+                    name,
+                    r#type: lower(&ty)?,
+                    value,
+                    opaque_body: false,
+                },
+            ))
         }
         t::DeclKind::Struct(s) => {
             if !s.indices.is_empty() {
@@ -472,9 +494,11 @@ pub fn elaborate_program_with_origins(
             Elaborated::Enum(e) => p.enums.push(e),
             Elaborated::Trait(t) => p.traits.push(t),
             Elaborated::Impl(i) => p.impls.push(i),
+            Elaborated::Definition(def) => p.definitions.push(def),
             Elaborated::Nothing => {}
         }
     }
+    p.definitions = in_dependency_order(mem::take(&mut p.definitions));
     // In the order the trait declares them.
     for d in decls {
         let t::DeclKind::Trait(tr) = &d.kind else {
@@ -501,6 +525,59 @@ pub fn elaborate_program_with_origins(
     fns.append(&mut p.fns);
     p.fns = fns;
     Ok((p, origins))
+}
+
+/// The constants a kernel term names.
+fn constants(t: &proverb_core::proof_kernel::Term) -> BTreeSet<&str> {
+    use proverb_core::proof_kernel::Term as T;
+    fn go<'t>(t: &'t T, out: &mut BTreeSet<&'t str>) {
+        match t {
+            T::Constant { name, .. } => {
+                out.insert(name);
+            }
+            T::App { r#fn: a, arg: b }
+            | T::Lam { domain: a, body: b }
+            | T::Pi { domain: a, body: b } => {
+                go(a, out);
+                go(b, out);
+            }
+            T::LetE {
+                r#type,
+                value,
+                body,
+            } => {
+                go(r#type, out);
+                go(value, out);
+                go(body, out);
+            }
+            T::Sort { .. } | T::Bound { .. } | T::Nat { .. } => {}
+        }
+    }
+    let mut out = BTreeSet::new();
+    go(t, &mut out);
+    out
+}
+
+/// Definitions each after those it names (the kernel admits them in
+/// order); among those free to go, in the order given. Recursive ones
+/// are refused before this, so the order exists.
+fn in_dependency_order(
+    mut rest: Vec<proverb_core::proof_kernel::Definition>,
+) -> Vec<proverb_core::proof_kernel::Definition> {
+    let mut done: Vec<proverb_core::proof_kernel::Definition> = Vec::new();
+    while !rest.is_empty() {
+        let names: BTreeSet<String> = rest.iter().map(|d| d.name.clone()).collect();
+        let ready = rest
+            .iter()
+            .position(|d| {
+                let mut used = constants(&d.r#type);
+                used.extend(constants(&d.value));
+                used.iter().all(|n| !names.contains(*n))
+            })
+            .unwrap_or(0);
+        done.push(rest.remove(ready));
+    }
+    done
 }
 
 /// The primitive operation for `op` on operands of types `ins` with a
