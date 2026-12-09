@@ -12,7 +12,8 @@ use crate::from_typed::{Env, FnOrigins, elaborate, elaborate_program_with_origin
 /// Where a program stops before it is one chapter 13 program, and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stop {
-    /// `"typed trees"` or `"elaboration"`.
+    /// `"typed trees"`, `"elaboration"`, or for a standard declaration
+    /// `"uses"`: it uses one that stops.
     pub stage: &'static str,
     pub why: String,
 }
@@ -86,7 +87,7 @@ pub fn std_declarations(
         .cloned()
         .collect();
     let env = Env::of(pointer_width, &trees);
-    named
+    let mut out: Vec<_> = named
         .into_iter()
         .map(|(_, path, tree)| {
             let outcome = match tree {
@@ -98,5 +99,59 @@ pub fn std_declarations(
             };
             (path, outcome)
         })
-        .collect()
+        .collect();
+    uses_only_covered(&mut out);
+    out
+}
+
+/// The standard library reaches the core as one program, so a declaration
+/// is covered only when everything it uses is: an implementation whose
+/// member stops, or a function that calls one that stops, stops too, with
+/// the first such use as why. Uses are the paths a typed tree names.
+/// Functions, types and traits are what a use can name; an inherent
+/// implementation is not a declaration of the core, and shares its type's
+/// path.
+fn uses_only_covered(
+    decls: &mut [(
+        String,
+        Result<proverb_typed::TypedDecl, (&'static str, String)>,
+    )],
+) {
+    let target = |key: &str| {
+        ["fn ", "type ", "trait "]
+            .iter()
+            .find_map(|k| key.strip_prefix(k))
+            .map(str::to_string)
+    };
+    let mut stopped: std::collections::BTreeSet<String> = decls
+        .iter()
+        .filter(|(_, o)| o.is_err())
+        .filter_map(|(k, _)| target(k))
+        .collect();
+    loop {
+        let mut changed = false;
+        for (key, outcome) in decls.iter_mut() {
+            let Ok(d) = outcome else { continue };
+            let own = d.paths.get(d.path.0 as usize).cloned();
+            let Some(used) = d
+                .paths
+                .iter()
+                .find(|p| Some(*p) != own.as_ref() && stopped.contains(*p))
+                .cloned()
+            else {
+                continue;
+            };
+            *outcome = Err((
+                "uses",
+                format!("it uses `{used}`, which is not covered"),
+            ));
+            if let Some(t) = target(key) {
+                stopped.insert(t);
+            }
+            changed = true;
+        }
+        if !changed {
+            break;
+        }
+    }
 }
