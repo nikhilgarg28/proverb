@@ -143,6 +143,11 @@ pub enum Std {
     /// The primitive deed's carrier. Its value indices are checked by the
     /// typed charter checker in elaboration.
     Deed,
+    /// The root permissions (`perm.root`), declared by rule in `std::perm`
+    /// (`mod.std.builtin`).
+    Abort,
+    Heap,
+    Globals,
 }
 
 impl Std {
@@ -151,12 +156,16 @@ impl Std {
             Std::Ptr => "Ptr",
             Std::Alive => "Alive",
             Std::Deed => "Deed",
+            Std::Abort => "Abort",
+            Std::Heap => "Heap",
+            Std::Globals => "Globals",
         }
     }
 
     pub fn params(self) -> usize {
         match self {
             Std::Ptr | Std::Alive | Std::Deed => 1,
+            Std::Abort | Std::Heap | Std::Globals => 0,
         }
     }
 }
