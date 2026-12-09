@@ -1,0 +1,9 @@
+// A struct and a function share a name (`mod.names.struct`); the
+// struct's model is declared once.
+struct Point { x: u32 }
+fn Point(x: u32) -> Point { Point { x } }
+
+fn main() -> u32 {
+    let p = Point(42);
+    p.x
+}

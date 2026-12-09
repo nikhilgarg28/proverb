@@ -1515,11 +1515,16 @@ impl super::Env {
     /// model does not lower, when its model is recursive (through any
     /// other models), or when the kernel type does not lower.
     pub(super) fn declare_models(&mut self, decls: &[t::TypedDecl]) {
+        // The struct or enum declaring each path: a function may share
+        // its name (`mod.names.struct`).
         let mut ctors = BTreeMap::new();
+        let mut owners = vec![];
         for d in decls {
             let tys = Types { env: self, d };
             if let Some(Ok(cs)) = tys.model_ctors() {
-                ctors.insert(d.path_of(d.path).to_string(), cs);
+                let path = d.path_of(d.path).to_string();
+                ctors.insert(path.clone(), cs);
+                owners.push((path, d));
             }
         }
         self.models.retain(|p, _| ctors.contains_key(p));
@@ -1580,14 +1585,13 @@ impl super::Env {
             .collect();
         self.models.retain(|p, _| !bad.contains(p));
         let mut inductives = vec![];
-        for d in decls {
-            let path = d.path_of(d.path);
-            let Some(a) = self.models.get(path) else {
+        for (path, d) in owners {
+            let Some(a) = self.models.get(&path) else {
                 continue;
             };
             let tys = Types { env: self, d };
             if let Ok(i) = tys.inductive_from(&a.name, &a.params, a.ctors.clone()) {
-                inductives.push((path.to_string(), i));
+                inductives.push((path, i));
             }
         }
         self.models

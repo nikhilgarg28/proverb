@@ -522,7 +522,24 @@ fn equations(l: &[(String, c::LogicalTy)]) -> Vec<(c::Tm, c::Tm, c::Tm, c::Tm)> 
         match b {
             c::LogicalTy::Ty {
                 r#type: c::Tm::IsBool { t, value },
-            } => out.push((konst("Bool"), (**t).clone(), bool_const(*value), h)),
+            } => {
+                // A comparison's decider at `true` is also the equation it
+                // decides, by the decider's `sound` lemma.
+                if *value
+                    && let Some((d, _, a)) = spine(t)
+                    && let &[x, y] = a.as_slice()
+                    && (d == "Nat.beq" || d == "Int.beq")
+                    && closed(y)
+                {
+                    let ty = konst(if d == "Nat.beq" { "Nat" } else { "Int" });
+                    let sound = apps(
+                        konst(&format!("{d}.sound")),
+                        [x.clone(), y.clone(), h.clone()],
+                    );
+                    out.push((ty, x.clone(), y.clone(), sound));
+                }
+                out.push((konst("Bool"), (**t).clone(), bool_const(*value), h))
+            }
             c::LogicalTy::Ty { r#type } => {
                 if let Some(("Eq", levels, args)) = spine(r#type)
                     && levels == [1]
@@ -575,7 +592,10 @@ fn congruence(
     );
     let mut any = false;
     for i in 0..parts.len() {
-        let Some((fty, t, v, h)) = facts.iter().find(|f| f.2 == parts[i] && f.1 != parts[i]) else {
+        let Some((fty, t, v, h)) = facts
+            .iter()
+            .find(|f| f.1 != parts[i] && k.same(l, &f.2, &parts[i]))
+        else {
             continue;
         };
         let mut with = state.clone();
