@@ -1,7 +1,8 @@
 # Overflow modes of primitive operations in the runtime IR
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** PR #132 (every mode built in the IR, the backends and the Lean models)
 - **Blocks:** erasure of calls of primitive operations (`core.check.intrinsic`)
 - **Rules:** `core.check.intrinsic`
 
@@ -83,3 +84,20 @@ programs across the Lean Core run, the Lean IR run, C, Cranelift and LLVM,
 and `lean-compare erase` on all 104 programs. Shifts stay in their one old
 form (count `u32`) and chapter 13 erasure reports a shift as not supported
 until the shift question is answered. The issue stays open for that.
+
+### 2026-12-09, owner (via the project chat)
+The owner chose the mathematical meaning of shifts: checked `<<` aborts
+unless `a * 2^n` fits, wrapping `<<` is `a * 2^n` modulo `2^width` (so a
+count of at least the width gives 0), and `>>` is `floor(a / 2^n)` and
+never aborts. `<<` defaults to the same mode as `+` and `*` (checked, or
+proved where the facts allow); wrapping stays explicit. The source-level
+spec (`ops.int.bits`, `ops.int.shift-methods`) still describes the old
+reading; an RFC to amend it is being drafted on its own branch.
+
+### 2026-12-09, PR #132 (shifts built)
+Shifts built as decided, in the IR, the verifier (a count is any integer
+up to 64 bits), C, Cranelift, LLVM and both Lean models. A negative count
+aborts unless the operation is proved, where it is undefined; that case
+was not in the decision and is the least committal reading. 23 runnable
+programs for shifts join `CoreSpec/PrimRunLitmus.lean`; `diff-run --core`
+agrees on all 123 runnable programs and `lean-compare erase` on all 137.

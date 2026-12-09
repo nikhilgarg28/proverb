@@ -528,11 +528,8 @@ impl Fx<'_, '_> {
                     c::ArithOp::And => Op::BitAnd,
                     c::ArithOp::Or => Op::BitOr,
                     c::ArithOp::Xor => Op::BitXor,
-                    // Their meaning at counts past the width is undecided
-                    // (issues/ir-primitive-modes.md).
-                    c::ArithOp::Shl | c::ArithOp::Shr => {
-                        return Err(unsupported("a shift"));
-                    }
+                    c::ArithOp::Shl => Op::Shl,
+                    c::ArithOp::Shr => Op::Shr,
                 };
                 Value::Prim(op, mode(m), a.clone(), b.clone())
             }

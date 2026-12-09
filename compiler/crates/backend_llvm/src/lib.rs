@@ -209,4 +209,6 @@ const MESSAGES: &[&str] = &[
     "proverb: integer division overflow\n",
     "proverb: integer negation overflow\n",
     "proverb: integer conversion overflow\n",
+    "proverb: integer shift overflow\n",
+    "proverb: negative shift count\n",
 ];
