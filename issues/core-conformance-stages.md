@@ -239,3 +239,16 @@ and pointers done; place tuples and closures-as-structs by RFC; trait
 member calls) → the old stages D to F as elaboration only, emitting the
 chapter 13 core and deleting the old one, with erasure's lowering ported →
 the type-checking gaps → the grammar chapter and parser conformance.
+
+### 2026-12-09, the subset's match forms and tuple structs
+
+The owner put every match form in the end-to-end subset except binding a
+value while testing it (Rust's `n @ pat`), whose spelling clashes with
+proof patterns: [match-binding-spelling](match-binding-spelling.md). In the
+subset: literals, `_`, bindings, nested destructuring of tuples, structs,
+enums and slices with rest patterns, or-patterns, ranges, guards, `if let`,
+`let .. else` and `while let`. The core needs no new form; one match
+compiler in elaboration builds a decision tree, carries each test's fact
+into its arm, and checks exhaustiveness. Tuple structs `struct P(u16, bool);`
+are in the subset too, by a short RFC: every field type is allowed, and no
+field's type mentions another field.
