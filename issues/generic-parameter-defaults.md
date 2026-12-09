@@ -72,3 +72,12 @@ drafted: every kind of generic parameter, on every declaration but `impl`
 headers, trailing, earlier parameters only, checked once; at a call a
 default is taken only for a parameter nothing else fixes, after the
 body's inference. D1 left to the owner.
+
+A fresh review of the draft (2026-12-09) found that inference could fix
+a parameter RFC 0003 keeps to what the call writes, that the order of
+defaults and literal fallback was undefined, and that a default's scope
+disagreed with `gen.param.scope`. Determined parameters now never take a
+default at a call; explicit ones take it after inference and before
+literal fallback, and only type parameters outside entries are fixed by
+inference; defaults see the whole list and reject forward references.
+Traits, implementation members and associated types were stated.

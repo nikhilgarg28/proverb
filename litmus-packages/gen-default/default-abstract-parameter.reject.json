@@ -1,0 +1,16 @@
+{
+  "question": "Is a default checked against its bound with the earlier parameters abstract?",
+  "spec": [
+    "gen.param.default.check"
+  ],
+  "rfc": "0027",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub struct Two<T, U: Copy = T> { pub t: T, pub u: U }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "Copy"
+  }
+}

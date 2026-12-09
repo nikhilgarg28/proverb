@@ -6,10 +6,11 @@
   "rfc": "0027",
   "entry": "app",
   "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
     "app/src/lib.prvb": "pub trait Size { fn size(&self) -> u32; }\npub struct Box1<T> { pub t: T }\n\nimpl<T = u32> Size for Box1<T> {\n    fn size(&self) -> u32 { 1u32 }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "impl"
+    "contains": "default"
   }
 }

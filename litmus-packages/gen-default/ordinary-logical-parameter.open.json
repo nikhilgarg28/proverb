@@ -6,6 +6,7 @@
   "rfc": "0027",
   "entry": "app",
   "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
     "app/src/lib.prvb": "pub fn read<T: Copy>(p: Ptr<T>, f: Frac = 1) -> T needs(&PointsTo<T>(p.addr, f));\n"
   },
   "unparsed": {

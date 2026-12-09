@@ -6,6 +6,7 @@
   "rfc": "0027",
   "entry": "app",
   "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
     "app/src/lib.prvb": "pub fn id<T = u8>(x: T) -> T { x }\n\npub fn get() -> u32 { id(5u32) }\n"
   }
 }

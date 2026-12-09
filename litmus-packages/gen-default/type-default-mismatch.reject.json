@@ -6,10 +6,11 @@
   "rfc": "0027",
   "entry": "app",
   "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
     "app/src/lib.prvb": "pub struct Pair<A, B = u32> { pub a: A, pub b: B }\n\npub fn second(p: Pair<bool>) -> u8 { p.b }\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "u8"
+    "contains": "from the default"
   }
 }

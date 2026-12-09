@@ -7,6 +7,7 @@
   "rfc": "0027",
   "entry": "app",
   "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
     "app/src/lib.prvb": "pub struct Buf<const N: usize = 4> { pub items: [u8; N] }\n\npub fn first(b: &Buf) -> u8 { b.items[0] }\n"
   },
   "unparsed": {

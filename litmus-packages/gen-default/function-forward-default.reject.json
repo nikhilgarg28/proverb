@@ -1,0 +1,16 @@
+{
+  "question": "Is a function's default that mentions a later parameter rejected?",
+  "spec": [
+    "gen.param.default.order"
+  ],
+  "rfc": "0027",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub fn pick<A = B, B = u8>() -> Option<A> { None }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "later parameter"
+  }
+}
