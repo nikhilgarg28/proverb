@@ -1,0 +1,12 @@
+{
+  "question": "Are the attributes the specification defines accepted where it allows them?",
+  "spec": [
+    "syntax.attr"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[derive(Copy, Clone)]\nstruct P { x: u32 }\n#[cfg(test)]\nmod tests {\n    #[test]\n    #[ignore = \"slow\"]\n    fn slow() {}\n}\n#[attr(Lang { item: \"point\" })]\nstruct Q {}\n"
+  }
+}

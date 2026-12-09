@@ -41,3 +41,15 @@ Of the 99 code fences in `spec/`, 41 parse as files and 23 more parse inside a f
 - 1, in chapter 15, writes a quantifier as `forall j: Nat. body`. Everywhere else the specification and the litmus programs write `forall |j: Nat| body`, which is what the parser accepts. One of the two spellings is a slip.
 
 So no construct the examples use is missing from the parser, and the specification has one inconsistency of syntax to settle.
+
+### 2026-12-09, the owner's choices
+
+The owner took all eleven recommendations, numbered as in RFC 0028:
+lookahead for type arguments; no struct literal in a head except inside
+brackets; chapter 6's precedence, ranges not chaining; the contextual
+words stay names; strings on one line; attributes a closed set, including
+`attr(..)` (and `wrap(..)` if the macros RFC is accepted); `..` as a body
+only in `std`; `@true` and `@false` as proof types; `forall |j: Nat|` as
+the one quantifier spelling; Rust spellings keep their errors; `if` with
+braces, the `else` branch knowing the negation. RFC 0028 writes them as
+chapter 30. This issue closes when the RFC is accepted.

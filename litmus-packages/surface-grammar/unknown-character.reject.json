@@ -1,0 +1,17 @@
+{
+  "question": "Is a character that begins no token rejected?",
+  "spec": [
+    "syntax.lex.tokens"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f() -> u32 { 1u32 $ 2u32 }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`$` means nothing in Proverb",
+    "stage": "syntax"
+  }
+}
