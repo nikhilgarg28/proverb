@@ -1,0 +1,234 @@
+//! A rejection of the chapter 13 checker, as structure: the rule that
+//! rejects, the function, the statement and the rest of the message. The
+//! model's `CoreError` (`CoreSpec.Exec`) has the same fields, and the
+//! corpus compares the two field by field.
+
+use serde::{Deserialize, Serialize};
+use std::fmt;
+
+/// A rule of chapter 13 (or of erased functions) that can reject.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Rule {
+    #[serde(rename = "core.check.accessor")]
+    CheckAccessor,
+    #[serde(rename = "core.check.accessor-def")]
+    CheckAccessorDef,
+    #[serde(rename = "core.check.accessor.pass")]
+    CheckAccessorPass,
+    #[serde(rename = "core.check.apart")]
+    CheckApart,
+    #[serde(rename = "core.check.assign")]
+    CheckAssign,
+    #[serde(rename = "core.check.call")]
+    CheckCall,
+    #[serde(rename = "core.check.call-pointer")]
+    CheckCallPointer,
+    #[serde(rename = "core.check.call.part")]
+    CheckCallPart,
+    #[serde(rename = "core.check.case")]
+    CheckCase,
+    #[serde(rename = "core.check.clear")]
+    CheckClear,
+    #[serde(rename = "core.check.construct")]
+    CheckConstruct,
+    #[serde(rename = "core.check.copy")]
+    CheckCopy,
+    #[serde(rename = "core.check.destruct")]
+    CheckDestruct,
+    #[serde(rename = "core.check.drop-def")]
+    CheckDropDef,
+    #[serde(rename = "core.check.element")]
+    CheckElement,
+    #[serde(rename = "core.check.end")]
+    CheckEnd,
+    #[serde(rename = "core.check.enter")]
+    CheckEnter,
+    #[serde(rename = "core.check.enter.pinned")]
+    CheckEnterPinned,
+    #[serde(rename = "core.check.fn-address")]
+    CheckFnAddress,
+    #[serde(rename = "core.check.hold")]
+    CheckHold,
+    #[serde(rename = "core.check.hold.exit")]
+    CheckHoldExit,
+    #[serde(rename = "core.check.join")]
+    CheckJoin,
+    #[serde(rename = "core.check.len")]
+    CheckLen,
+    #[serde(rename = "core.check.literal")]
+    CheckLiteral,
+    #[serde(rename = "core.check.loop")]
+    CheckLoop,
+    #[serde(rename = "core.check.move")]
+    CheckMove,
+    #[serde(rename = "core.check.pack")]
+    CheckPack,
+    #[serde(rename = "core.check.prim")]
+    CheckPrim,
+    #[serde(rename = "core.check.place-tuple")]
+    CheckPlaceTuple,
+    #[serde(rename = "core.check.put")]
+    CheckPut,
+    #[serde(rename = "core.check.release")]
+    CheckRelease,
+    #[serde(rename = "core.check.return")]
+    CheckReturn,
+    #[serde(rename = "core.check.select")]
+    CheckSelect,
+    #[serde(rename = "core.check.static")]
+    CheckStatic,
+    #[serde(rename = "core.check.take")]
+    CheckTake,
+    #[serde(rename = "core.check.trait")]
+    CheckTrait,
+    #[serde(rename = "core.check.unpack")]
+    CheckUnpack,
+    #[serde(rename = "core.ctx")]
+    Ctx,
+    #[serde(rename = "core.ctx.drop")]
+    CtxDrop,
+    #[serde(rename = "core.ctx.unsized")]
+    CtxUnsized,
+    #[serde(rename = "core.syntax.functions")]
+    SyntaxFunctions,
+    #[serde(rename = "core.syntax.places")]
+    SyntaxPlaces,
+    #[serde(rename = "core.syntax.statements")]
+    SyntaxStatements,
+    #[serde(rename = "core.syntax.terms")]
+    SyntaxTerms,
+    #[serde(rename = "fn.erase")]
+    FnErase,
+    #[serde(rename = "fn.erase.body")]
+    FnEraseBody,
+    #[serde(rename = "fn.erase.signature")]
+    FnEraseSignature,
+}
+
+impl Rule {
+    /// The rule's identifier in the specification.
+    pub fn id(self) -> &'static str {
+        match self {
+            Rule::CheckAccessor => "core.check.accessor",
+            Rule::CheckAccessorDef => "core.check.accessor-def",
+            Rule::CheckAccessorPass => "core.check.accessor.pass",
+            Rule::CheckApart => "core.check.apart",
+            Rule::CheckAssign => "core.check.assign",
+            Rule::CheckCall => "core.check.call",
+            Rule::CheckCallPointer => "core.check.call-pointer",
+            Rule::CheckCallPart => "core.check.call.part",
+            Rule::CheckCase => "core.check.case",
+            Rule::CheckClear => "core.check.clear",
+            Rule::CheckConstruct => "core.check.construct",
+            Rule::CheckCopy => "core.check.copy",
+            Rule::CheckDestruct => "core.check.destruct",
+            Rule::CheckDropDef => "core.check.drop-def",
+            Rule::CheckElement => "core.check.element",
+            Rule::CheckEnd => "core.check.end",
+            Rule::CheckEnter => "core.check.enter",
+            Rule::CheckEnterPinned => "core.check.enter.pinned",
+            Rule::CheckFnAddress => "core.check.fn-address",
+            Rule::CheckHold => "core.check.hold",
+            Rule::CheckHoldExit => "core.check.hold.exit",
+            Rule::CheckJoin => "core.check.join",
+            Rule::CheckLen => "core.check.len",
+            Rule::CheckLiteral => "core.check.literal",
+            Rule::CheckLoop => "core.check.loop",
+            Rule::CheckMove => "core.check.move",
+            Rule::CheckPack => "core.check.pack",
+            Rule::CheckPrim => "core.check.prim",
+            Rule::CheckPlaceTuple => "core.check.place-tuple",
+            Rule::CheckPut => "core.check.put",
+            Rule::CheckRelease => "core.check.release",
+            Rule::CheckReturn => "core.check.return",
+            Rule::CheckSelect => "core.check.select",
+            Rule::CheckStatic => "core.check.static",
+            Rule::CheckTake => "core.check.take",
+            Rule::CheckTrait => "core.check.trait",
+            Rule::CheckUnpack => "core.check.unpack",
+            Rule::Ctx => "core.ctx",
+            Rule::CtxDrop => "core.ctx.drop",
+            Rule::CtxUnsized => "core.ctx.unsized",
+            Rule::SyntaxFunctions => "core.syntax.functions",
+            Rule::SyntaxPlaces => "core.syntax.places",
+            Rule::SyntaxStatements => "core.syntax.statements",
+            Rule::SyntaxTerms => "core.syntax.terms",
+            Rule::FnErase => "fn.erase",
+            Rule::FnEraseBody => "fn.erase.body",
+            Rule::FnEraseSignature => "fn.erase.signature",
+        }
+    }
+}
+
+impl fmt::Display for Rule {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.id())
+    }
+}
+
+/// A rejection. `decl` names the function whose signature or body is
+/// rejected, empty for the program as a whole. `path` locates the
+/// statement in the body: `[n]` is the `n`th statement of the body's chain
+/// (from 0), and `n, i, p..` the statement at `p..` in child `i` of the
+/// `n`th statement, where a `case`'s children are its arms in order and a
+/// `join`'s or `loop`'s are its body (0) and its rest (1). An error outside
+/// any statement has the empty path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CoreError {
+    #[serde(default)]
+    pub decl: String,
+    pub rule: Rule,
+    #[serde(default)]
+    pub path: Vec<u32>,
+    pub detail: String,
+}
+
+impl CoreError {
+    pub fn new(rule: Rule, detail: impl Into<String>) -> Self {
+        CoreError {
+            decl: String::new(),
+            rule,
+            path: vec![],
+            detail: detail.into(),
+        }
+    }
+
+    /// The error seen from the statement before: one further along the chain.
+    pub fn next(mut self) -> Self {
+        if let Some(n) = self.path.first_mut() {
+            *n += 1;
+        }
+        self
+    }
+
+    /// The error seen from the statement whose child `i` raised it.
+    pub fn child(mut self, i: u32) -> Self {
+        self.path.splice(0..0, [0, i]);
+        self
+    }
+
+    /// An error raised by a statement itself.
+    pub fn here(mut self) -> Self {
+        if self.path.is_empty() {
+            self.path.push(0);
+        }
+        self
+    }
+
+    /// The error as one of the function `f`'s.
+    pub fn in_decl(mut self, f: &str) -> Self {
+        self.decl = f.to_string();
+        self
+    }
+}
+
+impl fmt::Display for CoreError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if !self.decl.is_empty() {
+            write!(f, "{}: ", self.decl)?;
+        }
+        write!(f, "{}: {}", self.rule, self.detail)
+    }
+}
+
+impl std::error::Error for CoreError {}

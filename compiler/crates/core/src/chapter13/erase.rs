@@ -1,16 +1,16 @@
 //! `core.check.erase` (RFC 0023): the signature and body of an erased
 //! function, and the absence of a cycle among a program's erased functions.
 //! A port of `ErasedSig`, `ErasedBody` and `erasedAcyclic` of
-//! `lean/Proverb/CoreSpec`, message for message.
+//! `lean/Proverb/CoreSpec`, field for field.
 
-use super::check::Chk;
+use super::check::{Chk, CoreError, Rule};
 use super::kernel::{Kernel, lookup};
 use super::{Arg, Callee, FnResult, FnSig, LArg, Mode, Operand, Place, RVal, Stmt};
 
 macro_rules! need {
-    ($cond:expr, $($msg:tt)*) => {
+    ($cond:expr, $r:expr, $($msg:tt)*) => {
         if !$cond {
-            return Err(format!($($msg)*));
+            return Err(CoreError::new($r, format!($($msg)*)));
         }
     };
 }
@@ -51,7 +51,8 @@ fn larg_ok(a: &LArg) -> bool {
 fn no_static(b: bool) -> Chk<()> {
     need!(
         b,
-        "fn.erase.body: a static or a function address in an erased body"
+        Rule::FnEraseBody,
+        "a static or a function address in an erased body"
     );
     Ok(())
 }
@@ -61,34 +62,42 @@ pub fn erased_sig(k: &Kernel<'_>, fs: &FnSig) -> Chk<()> {
     for q in &fs.params {
         need!(
             k.erasable(&q.1.1),
-            "fn.erase.signature: the parameter {} has a runtime type",
+            Rule::FnEraseSignature,
+            "the parameter {} has a runtime type",
             q.0
         );
     }
     let FnResult::Owned { ty } = &fs.ret else {
-        return Err("fn.erase.signature: an erased function yields no places".into());
+        return Err(CoreError::new(
+            Rule::FnEraseSignature,
+            "an erased function yields no places",
+        ));
     };
     need!(
         k.erasable(ty),
-        "fn.erase.signature: the result has a runtime type"
+        Rule::FnEraseSignature,
+        "the result has a runtime type"
     );
     for q in &fs.needs {
         need!(
             !(q.perm && k.root(&q.ty)) || q.mode == Mode::Shr,
-            "fn.erase.signature: the root {} is taken by value or by &mut",
+            Rule::FnEraseSignature,
+            "the root {} is taken by value or by &mut",
             q.name
         );
     }
     for g in &fs.gives {
         need!(
             !k.root(&g.1),
-            "fn.erase.signature: the root {} is given",
+            Rule::FnEraseSignature,
+            "the root {} is given",
             g.0
         );
     }
     need!(
         !fs.c_abi && !fs.scope_enter && !fs.scope_exit && !fs.drop_def,
-        "fn.erase.signature: an erased function has no C ABI and implements no scope or drop"
+        Rule::FnEraseSignature,
+        "an erased function has no C ABI and implements no scope or drop"
     );
     Ok(())
 }
@@ -103,11 +112,15 @@ fn erased_rval(k: &Kernel<'_>, r: &RVal) -> Chk<()> {
             };
             need!(
                 fs.erased,
-                "fn.erase.body: a call of a function that is not erased"
+                Rule::FnEraseBody,
+                "a call of a function that is not erased"
             );
             no_static(args.iter().all(arg_ok) && largs.iter().all(larg_ok))
         }
-        RVal::CallPtr { .. } => Err("fn.erase.body: a call through a pointer".into()),
+        RVal::CallPtr { .. } => Err(CoreError::new(
+            Rule::FnEraseBody,
+            "a call through a pointer",
+        )),
         RVal::Struct { fields, .. } => no_static(fields.iter().all(|e| operand_ok(&e.1))),
         RVal::Variant { fields: os, .. }
         | RVal::Tuple { elems: os }
@@ -123,7 +136,8 @@ pub fn erased_body(k: &Kernel<'_>, s: &Stmt) -> Chk<()> {
         Stmt::Var { x, ty, rest } => {
             need!(
                 k.erasable(ty),
-                "fn.erase.body: the local {x} has a runtime type"
+                Rule::FnEraseBody,
+                "the local {x} has a runtime type"
             );
             erased_body(k, rest)
         }
@@ -133,6 +147,10 @@ pub fn erased_body(k: &Kernel<'_>, s: &Stmt) -> Chk<()> {
             erased_body(k, rest)
         }
         Stmt::LetE { rest, .. } | Stmt::EndE { rest, .. } | Stmt::Release { rest, .. } => {
+            erased_body(k, rest)
+        }
+        Stmt::Clear { p, rest } => {
+            no_static(place_ok(p))?;
             erased_body(k, rest)
         }
         Stmt::Take { p, rest, .. }
@@ -159,15 +177,20 @@ pub fn erased_body(k: &Kernel<'_>, s: &Stmt) -> Chk<()> {
         }
         Stmt::Jump { args, .. } => no_static(args.iter().all(larg_ok)),
         Stmt::Ret { o, gives } => no_static(operand_ok(o) && gives.iter().all(larg_ok)),
-        Stmt::Loop { .. } | Stmt::Continue { .. } | Stmt::Break { .. } => {
-            Err("fn.erase.body: a loop in an erased body".into())
-        }
-        Stmt::Abort => Err("fn.erase.body: abort in an erased body".into()),
-        Stmt::RetPlaces { .. } => {
-            Err("fn.erase.signature: an erased function yields no places".into())
-        }
-        Stmt::HoldCall { .. } => Err("fn.erase.body: an accessor call in an erased body".into()),
-        Stmt::Enter { .. } => Err("fn.erase.body: enter in an erased body".into()),
+        Stmt::Loop { .. } | Stmt::Continue { .. } | Stmt::Break { .. } => Err(CoreError::new(
+            Rule::FnEraseBody,
+            "a loop in an erased body",
+        )),
+        Stmt::Abort => Err(CoreError::new(Rule::FnEraseBody, "abort in an erased body")),
+        Stmt::RetPlaces { .. } => Err(CoreError::new(
+            Rule::FnEraseSignature,
+            "an erased function yields no places",
+        )),
+        Stmt::HoldCall { .. } => Err(CoreError::new(
+            Rule::FnEraseBody,
+            "an accessor call in an erased body",
+        )),
+        Stmt::Enter { .. } => Err(CoreError::new(Rule::FnEraseBody, "enter in an erased body")),
     }
 }
 
@@ -183,6 +206,7 @@ fn callees<'s>(s: &'s Stmt, out: &mut Vec<&'s Callee>) {
         | Stmt::Pack { rest, .. }
         | Stmt::Select { rest, .. }
         | Stmt::EndE { rest, .. }
+        | Stmt::Clear { rest, .. }
         | Stmt::Hold { rest, .. }
         | Stmt::Release { rest, .. } => callees(rest, out),
         Stmt::Assign { r, rest, .. } => {
@@ -242,9 +266,12 @@ pub fn erased_acyclic<'a>(impls: &'a [super::Impl], fns: &[(&'a str, &Stmt)]) ->
             }
             None => {
                 let names: Vec<&str> = left.iter().map(|e| e.0).collect();
-                return Err(format!(
-                    "fn.erase.body: the erased functions [{}] call each other in a cycle",
-                    names.join(", ")
+                return Err(CoreError::new(
+                    Rule::FnEraseBody,
+                    format!(
+                        "the erased functions [{}] call each other in a cycle",
+                        names.join(", ")
+                    ),
                 ));
             }
         }

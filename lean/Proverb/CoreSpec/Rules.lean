@@ -190,6 +190,7 @@ inductive Passes : State Tm LT → Target Tm LT → List (Arg Tm LT) → List (L
   | intro {S S1 S2 f args largs us fs σ0 σ1 σ2 ws lws used lused pu} :
       D.sig f.callee = some fs →
       Instantiates K D S.logic fs.typeParams fs.generic f σ0 →
+      (fs.intrinsic = some .drop → ∀ T ∈ f.types, D.droppable T) →
       ArgsOk K D S args fs.params σ0 S1 σ1 ws used →
       LArgsOk K D fs.erased S1 σ1 largs fs.needs S2 σ2 lws lused pu →
       ApartAll K S.logic (used ++ lused) us → PermsApart pu →
@@ -243,6 +244,7 @@ hold and every lent permission are as at the join statement
 def Arrives (S : State Tm LT) (sig : JoinSig Tm LT) (args : List (LArg Tm LT)) : Prop :=
   ∃ σ S2, ListedWhole S sig.listed {} σ ∧ JumpArgsOk K S σ args sig.params S2 ∧ NoLinear K S2 ∧
     unlisted sig.listed sig.unavailable S = unlisted sig.listed sig.unavailable sig.base ∧
+    (∀ x ∈ sig.moved, ∃ l, S.lookup x = some l ∧ l.content = .moved) ∧
     S.holds = sig.base.holds ∧ lentPerms S2 = lentPerms sig.base
 
 /-- A local that may merge as unavailable: owned, plain and unborrowed
@@ -255,13 +257,13 @@ loop: the listed places whole at fresh variables, the unavailable locals
 moved-out, and `L` what was known at the statement with the variables and
 the parameters. -/
 def Enters (base : State Tm LT) (listed : List (String × String)) (params : List (String × LT))
-    (unavailable : List String) (entered : State Tm LT) : Prop :=
+    (unavailable moved : List String) (entered : State Tm LT) : Prop :=
   ∃ typed : List (String × LT),
     (listed.map Prod.snd ++ params.map Prod.fst).Nodup ∧
     (∀ v ∈ listed.map Prod.snd ++ params.map Prod.fst, base.fresh v) ∧
     Forall₂ (fun (xv : String × String) (vA : String × LT) =>
       vA.1 = xv.2 ∧ ∃ l, base.lookup xv.1 = some l ∧ vA.2 = K.snap l.ty) listed typed ∧
-    (∀ x ∈ unavailable, Mergeable D base x ∧ x ∉ listed.map Prod.fst) ∧
+    (∀ x ∈ unavailable, (Mergeable D base x ∨ x ∈ moved) ∧ x ∉ listed.map Prod.fst) ∧
     entered =
       { locals := base.locals.map (fun e =>
           match listed.lookup e.1 with
@@ -274,6 +276,10 @@ def Enters (base : State Tm LT) (listed : List (String × String)) (params : Lis
           (params.filter fun q => K.isPerm q.2).map
             (fun q => (q.1, { ty := q.2, snap := K.var q.1 }))
         known := base.known.filter fun e =>
+          match e.1.root with
+          | .loc x => x ∉ listed.map Prod.fst
+          | .stat _ => true
+        payloads := base.payloads.filter fun e =>
           match e.1.root with
           | .loc x => x ∉ listed.map Prod.fst
           | .stat _ => true }
@@ -339,7 +345,7 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
       Forall₂ (fun T U => K.convTy S.logic [] T U) Ts (Us.filter fun U => !U.isLogical) →
       Forall₂ (fun t U => ∃ A, U = .logical A ∧ K.isPerm A = false ∧ K.hasType S.logic t A)
         lts (Us.filter fun U => U.isLogical) →
-      RValOk S (.variant ty v os lts) ty (K.variant ty v (ts ++ lts)) S1
+      RValOk S (.variant ty v os lts) ty (K.variant ty v (mergePayload Us ts lts)) S1
   | tuple {S S1 os Ts ts} :
       OperandsOk K D S os Ts ts S1 → RValOk S (.tuple os) (.tuple Ts) (K.tuple (.tuple Ts) ts) S1
   | array {S S1 U os Ts ts} :
@@ -480,6 +486,7 @@ inductive ErasedBody : Stmt Tm LT → Prop
   | jump {j as} : (∀ a ∈ as, a.noStatic = true) → ErasedBody (.jump j as)
   | ret {o gs} : o.noStatic = true → (∀ a ∈ gs, a.noStatic = true) → ErasedBody (.ret o gs)
   | endE {x s} : ErasedBody s → ErasedBody (.endE x s)
+  | clear {p s} : p.noStatic = true → ErasedBody s → ErasedBody (.clear p s)
   | hold {x e p us s} : p.noStatic = true → ErasedBody s → ErasedBody (.hold x e p us s)
   | release {x zs s} : ErasedBody s → ErasedBody (.release x zs s)
 
@@ -496,7 +503,8 @@ def ErasedSig (fs : FnSig Tm LT) : Prop :=
 /-- The functions a body calls by name. -/
 partial def Stmt.callees : Stmt Tm LT → List (Callee Tm LT)
   | .var _ _ s | .letE _ _ _ s | .take _ _ s | .put _ _ s | .unpack _ s | .destruct _ s
-  | .pack _ _ s | .select _ _ _ s | .endE _ s | .hold _ _ _ _ s | .release _ _ s => s.callees
+  | .pack _ _ s | .select _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s | .release _ _ s =>
+    s.callees
   | .assign _ (.call f ..) s => f.callee :: s.callees
   | .assign _ _ s => s.callees
   | .holdCall _ f _ _ _ _ s => f.callee :: s.callees
@@ -659,12 +667,12 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       Checks J S (.put (.field p f) k s)
   /-- `core.check.unpack`: each field is whole at the struct's value, and its
   type has each sibling replaced by the sibling's value at the opening. The
-  enclosing obligation stays. -/
+  enclosing `!Discard` obligation, if the type is declared so, stays. -/
   | unpack {J S S1 p rp T t fs s} :
       PlaceOk K D S p rp T (.whole t) → D.fieldsOf T = some fs → S.canWrite K rp →
       Writes K D S rp
         (.opened (fs.map fun e =>
-          (e.1, K.substTy (K.siblings t fs) e.2, .whole (K.part t (.field e.1)))) true) S1 →
+          (e.1, K.substTy (K.siblings t fs) e.2, .whole (K.part t (.field e.1)))) (D.linear T)) S1 →
       Checks J S1 s →
       Checks J S (.unpack p s)
   /-- `core.check.unpack`, `core.check.construct`: an uninitialized struct
@@ -710,20 +718,20 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       (∀ a ∈ arms, ∀ Us, vs.lookup a.1 = some Us →
         Checks J (armState K S S1 T t h a.1 a.2.1 Us) a.2.2) →
       Checks J S (.case o h arms)
-  /-- `core.check.case`, on the tag of a place: the payload is `p@V` in each
-  arm. -/
+  /-- `core.check.case`, on the tag of a place: the place keeps its content,
+  and its payload `p@V` is the arm's payload names in each arm
+  (`G[p@V -> payload]`). -/
   | casePlace {J S ex p rp T t h arms vs} :
       PlaceOk K D S p rp T (.whole t) → D.variants T = some vs →
       arms.map Prod.fst = vs.map Prod.fst → S.fresh h →
       (if ex then S.canWrite K rp else S.canRead K rp) →
+      (∀ a ∈ arms, ∀ Us, vs.lookup a.1 = some Us → ∀ y ∈ payloadNames h Us.length, S.fresh y) →
       (∀ a ∈ arms, ∀ Us, vs.lookup a.1 = some Us →
-        (∀ y ∈ payloadNames h Us.length, S.fresh y) ∧
-        ∃ S2, Writes K D (S.addLogic (armFacts K T t h a.1 Us)) rp
-            (.whole (K.variant T a.1 ((payloadNames h Us.length).map K.var))) S2) →
-      (∀ a ∈ arms, ∀ Us, vs.lookup a.1 = some Us → ∀ S2,
-        Writes K D (S.addLogic (armFacts K T t h a.1 Us)) rp
-            (.whole (K.variant T a.1 ((payloadNames h Us.length).map K.var))) S2 →
-          Checks J { S2 with known := (rp, a.1) :: S2.known } a.2) →
+        let S2 := S.addLogic (armFacts K T t h a.1 Us)
+        Checks J { S2 with
+          known := (rp, a.1) :: S2.known
+          payloads := (rp, a.1, K.variant T a.1 ((payloadNames h Us.length).map K.var)) ::
+            S2.payloads } a.2) →
       Checks J S (.casePlace ex p h arms)
   /-- `core.check.select`: there is no `case` on a union. -/
   | select {J S p rp T t vs v pr s} :
@@ -732,23 +740,23 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       Checks J { S with known := (rp, v) :: S.known } s →
       Checks J S (.select p v pr s)
   /-- `core.check.join`. -/
-  | join {J S j listed params body rest U Sb} :
-      Enters K D S listed params U Sb →
+  | join {J S j listed params body rest U Mv Sb} :
+      Enters K D S listed params U Mv Sb →
       Checks J Sb body →
-      Checks ((j, { listed, params, base := S, unavailable := U }) :: J) S rest →
+      Checks ((j, { listed, params, base := S, unavailable := U, moved := Mv }) :: J) S rest →
       Checks J S (.join j listed params body rest)
   | jump {J S j js args} :
       J.lookup j = some js → Arrives K S js args →
       Checks J S (.jump j args)
   /-- `core.check.loop`: entering is arriving at the head; the body knows the
   head's parameters; the statement after knows only the exit's. -/
-  | loop {J S l listed params inits exitListed exitParams body rest U Ue Sb Sa} :
+  | loop {J S l listed params inits exitListed exitParams body rest U Ue Me Sb Sa} :
       Arrives K S { listed, params, base := S, unavailable := U } inits →
-      Enters K D S listed params U Sb →
-      Enters K D S exitListed exitParams Ue Sa →
+      Enters K D S listed params U [] Sb →
+      Enters K D S exitListed exitParams Ue Me Sa →
       Checks ((l, { listed, params, base := S, unavailable := U }) ::
           (l ++ ".exit", { listed := exitListed, params := exitParams, base := S,
-                           unavailable := Ue }) :: J) Sb body →
+                           unavailable := Ue, moved := Me }) :: J) Sb body →
       Checks J Sa rest →
       Checks J S (.loop l listed params inits exitListed exitParams body rest)
   | continue {J S l js args} :
@@ -797,6 +805,12 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       (∀ e ∈ S.held, e.1.root ≠ .loc x) →
       Checks J (S.removeLocal x) s →
       Checks J S (.endE x s)
+  /-- `core.check.clear` (RFC 0032): a clearable, writable place whose
+  content `end` would accept becomes moved-out. -/
+  | clear {J S p rp T c S1 s} :
+      PlaceOk K D S p rp T c → rp.clearable = true → Discardable D T c →
+      S.canWrite K rp → Writes K D S rp .moved S1 → Checks J S1 s →
+      Checks J S (.clear p s)
   /-- `core.check.hold`: `p` is whole, and apart from every hold in force by
   the proofs given. `x` names it, with its content. -/
   | hold {J S x ex p rp T t us s} :

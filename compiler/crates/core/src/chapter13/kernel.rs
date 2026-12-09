@@ -13,8 +13,8 @@
 
 use super::context::RProj;
 use super::{
-    Callee, Const, Len, LogicalTy, Mode, NeedsParam, PermRecord, Program, Shape, StructDecl, Tm,
-    Ty, TyParam,
+    Callee, Const, EnumDecl, Integer, Len, LogicalTy, Mode, NeedsParam, PermRecord, Program, Shape,
+    StructDecl, Tm, Ty, TyParam,
 };
 use crate::proof_kernel::{CheckedLogicEnv, Term};
 use crate::runtime_model;
@@ -179,7 +179,7 @@ fn numeral_le(value: u128, max: u128) -> Term {
 
 /// The snapshot of an integer constant. A value out of range gives a term the
 /// kernel rejects.
-pub fn int_const(value: i128, width: u32, signed: bool) -> Tm {
+pub fn int_const(value: Integer, width: u32, signed: bool) -> Tm {
     let (domain, range) = match runtime_model::integer_snapshot(width, signed) {
         Ok(parts) => parts,
         Err(e) => return Tm::Unrepresented { what: e },
@@ -191,14 +191,17 @@ pub fn int_const(value: i128, width: u32, signed: bool) -> Tm {
         (1u128 << bits) - 1
     };
     let (v, magnitude) = if signed {
-        if value >= 0 {
-            (kapps(kc("Int.ofNat", &[]), [knat(value)]), value as u128)
+        if !value.is_negative() {
+            (
+                kapps(kc("Int.ofNat", &[]), [knat(value.magnitude())]),
+                value.magnitude(),
+            )
         } else {
-            let n = (-(value + 1)) as u128;
+            let n = value.magnitude() - 1;
             (kapps(kc("Int.negSucc", &[]), [knat(n)]), n)
         }
     } else {
-        let n = value.max(0) as u128;
+        let n = value.to_u128().unwrap_or(0);
         (knat(n), n)
     };
     embed(&kapps(
@@ -408,6 +411,15 @@ impl Ty {
         matches!(self, Ty::Slice { .. } | Ty::Str)
     }
 
+    /// A value of the type is copied by a read (`core.check.copy`).
+    pub fn is_copy(&self) -> bool {
+        match self {
+            Ty::Bool | Ty::Int { .. } | Ty::Ptr { .. } => true,
+            Ty::Tuple { elems } => elems.is_empty(),
+            _ => false,
+        }
+    }
+
     pub fn is_logical(&self) -> bool {
         matches!(self, Ty::Logical { .. })
     }
@@ -421,6 +433,12 @@ pub fn dict_name(a: &str, i: &str) -> String {
     format!("{a}::{i}")
 }
 
+/// The logical variable for the snapshot type of the associated type
+/// `a::N` of the bound `a: I` (`Kernel.assocName`, `core.ty.assoc`).
+pub fn assoc_name(a: &str, i: &str, n: &str) -> String {
+    format!("{a}::{i}::{n}")
+}
+
 const FUEL: u32 = 64;
 
 /// A program with its admitted kernel environment and the type parameters
@@ -429,6 +447,69 @@ pub struct Kernel<'p> {
     pub program: &'p Program,
     env: RefCell<Result<CheckedLogicEnv, String>>,
     pub scope: Vec<TyParam>,
+}
+
+/// *Plain* (chapter 13): a primitive, a pointer, a function pointer, or a
+/// struct, enum, tuple or array of plain types declared with no cleanup and
+/// holding no permission (`Kernel.isPlain`). A type parameter is never
+/// plain. `norm` replaces associated types where it can.
+pub fn is_plain(
+    structs: &[StructDecl],
+    enums: &[EnumDecl],
+    norm: &dyn Fn(&Ty) -> Ty,
+    t: &Ty,
+) -> bool {
+    plain_fuel(structs, enums, norm, 64, t)
+}
+
+fn plain_fuel(
+    structs: &[StructDecl],
+    enums: &[EnumDecl],
+    norm: &dyn Fn(&Ty) -> Ty,
+    fuel: u32,
+    t: &Ty,
+) -> bool {
+    let Some(n) = fuel.checked_sub(1) else {
+        return false;
+    };
+    let plain = |u: &Ty| plain_fuel(structs, enums, norm, n, u);
+    match norm(t) {
+        Ty::Bool
+        | Ty::Int { .. }
+        | Ty::Char
+        | Ty::Float { .. }
+        | Ty::Ptr { .. }
+        | Ty::FnPtr { .. }
+        | Ty::ExternFn { .. }
+        | Ty::Never => true,
+        Ty::Tuple { elems } => elems.iter().all(plain),
+        Ty::Array { elem, .. } => plain(&elem),
+        Ty::Logical {
+            ty: LogicalTy::Perm { .. },
+        } => false,
+        Ty::Logical { .. } => true,
+        Ty::Named { name, args, .. } => {
+            let sigma = |ps: &[TyParam]| {
+                ps.iter()
+                    .map(|q| q.name.clone())
+                    .zip(args.iter().cloned())
+                    .collect::<Vec<_>>()
+            };
+            if let Some(d) = structs.iter().find(|d| d.name == name) {
+                let s = sigma(&d.type_params);
+                d.plain && d.fields.iter().all(|f| plain(&f.1.subst(&s, &[])))
+            } else if let Some(d) = enums.iter().find(|d| d.name == name) {
+                let s = sigma(&d.type_params);
+                d.plain
+                    && d.variants
+                        .iter()
+                        .all(|v| v.1.iter().all(|u| plain(&u.subst(&s, &[]))))
+            } else {
+                false
+            }
+        }
+        _ => false,
+    }
 }
 
 impl<'p> Kernel<'p> {
@@ -615,10 +696,22 @@ impl<'p> Kernel<'p> {
         types
             .iter()
             .flat_map(|(a, t)| {
-                std::iter::once((a.clone(), image(t))).chain(self.program.traits.iter().filter_map(
+                std::iter::once((a.clone(), image(t))).chain(self.program.traits.iter().flat_map(
                     move |tr| {
-                        self.witness_of(t, &tr.name)
-                            .map(|w| (dict_name(a, &tr.name), w))
+                        let Some(w) = self.witness_of(t, &tr.name) else {
+                            return vec![];
+                        };
+                        std::iter::once((dict_name(a, &tr.name), w))
+                            .chain(tr.assocs.iter().map(|n| {
+                                let assoc = Ty::Assoc {
+                                    r#trait: tr.name.clone(),
+                                    name: n.clone(),
+                                    args: vec![t.clone()],
+                                    indices: vec![],
+                                };
+                                (assoc_name(a, &tr.name, n), image(&assoc))
+                            }))
+                            .collect::<Vec<_>>()
                     },
                 ))
             })
@@ -749,6 +842,22 @@ impl<'p> Kernel<'p> {
                     fields: shapes,
                 })
             }
+            Ty::Assoc { .. } if fuel > 0 => match self.norm_ty(t) {
+                Ty::Assoc {
+                    r#trait,
+                    name,
+                    args,
+                    ..
+                } => match args.first() {
+                    Some(recv @ Ty::Param { name: a }) if self.implements(recv, &r#trait) => {
+                        scalar(Tm::Var {
+                            x: assoc_name(a, &r#trait, &name),
+                        })
+                    }
+                    _ => None,
+                },
+                u => self.shape_of_ty_fuel(fuel - 1, &u),
+            },
             _ => None,
         }
     }
@@ -795,6 +904,14 @@ impl<'p> Kernel<'p> {
                             r#type: app(t.interface.clone(), Tm::Var { x: a.name.clone() }),
                         },
                     ));
+                    for n in &t.assocs {
+                        out.push((
+                            assoc_name(&a.name, i, n),
+                            LogicalTy::Ty {
+                                r#type: Tm::Sort { u: 1 },
+                            },
+                        ));
+                    }
                 }
             }
         }
@@ -965,6 +1082,9 @@ impl<'p> Kernel<'p> {
                 what: "a char".into(),
             },
             Const::Unit => c("PUnit.unit", &[1]),
+            Const::Str { .. } => Tm::Unrepresented {
+                what: "a string".into(),
+            },
         }
     }
 
@@ -1231,29 +1351,32 @@ impl<'p> Kernel<'p> {
     }
 
     pub fn copy(&self, t: &Ty) -> bool {
-        match t {
-            Ty::Bool | Ty::Int { .. } | Ty::Ptr { .. } => true,
-            Ty::Tuple { elems } => elems.is_empty(),
-            _ => false,
-        }
+        t.is_copy()
     }
 
+    /// A primitive, a pointer, a function pointer, or a struct, enum, tuple
+    /// or array of plain types declared with no cleanup and holding no
+    /// permission (`Kernel.isPlain`). A type parameter is never plain.
     pub fn plain(&self, t: &Ty) -> bool {
-        match t {
-            Ty::Bool | Ty::Int { .. } | Ty::Ptr { .. } => true,
-            Ty::Tuple { elems } => elems.is_empty(),
-            Ty::Named { name, .. } => self
-                .program
-                .structs
-                .iter()
-                .find(|d| &d.name == name)
-                .is_some_and(|d| d.plain),
-            _ => false,
-        }
+        is_plain(
+            &self.program.structs,
+            &self.program.enums,
+            &|t| self.norm_ty(t),
+            t,
+        )
     }
 
-    pub fn droppable(&self, _t: &Ty) -> bool {
-        false
+    /// `core.ctx.drop`: a `drop` exists for the type. Today that is a type
+    /// parameter in scope that is not marked `?Discard` (`Kernel.isDroppable`);
+    /// a type implementing `Drop` is not yet in the core.
+    pub fn droppable(&self, t: &Ty) -> bool {
+        match t {
+            Ty::Param { name } => self
+                .scope
+                .iter()
+                .any(|q| q.name == *name && !q.maybe_linear),
+            _ => false,
+        }
     }
 
     /// The fields of a struct type, or the components of a tuple by position.
@@ -1272,6 +1395,20 @@ impl<'p> Kernel<'p> {
 
     pub fn depended_on(&self, _t: &Ty, _f: &str) -> bool {
         false
+    }
+
+    /// A struct type declared `!Discard`: an open place of it keeps an
+    /// enclosing obligation until `destruct` (`Kernel.isLinearStruct`).
+    pub fn linear(&self, t: &Ty) -> bool {
+        match t {
+            Ty::Named { name, .. } => self
+                .program
+                .structs
+                .iter()
+                .find(|d| &d.name == name)
+                .is_some_and(|d| d.linear),
+            _ => false,
+        }
     }
 
     pub fn destructible(&self, _t: &Ty) -> bool {
@@ -1293,8 +1430,13 @@ impl<'p> Kernel<'p> {
         None
     }
 
-    pub fn statics(&self, _x: &str) -> Option<(Ty, Tm)> {
-        None
+    pub fn statics(&self, x: &str) -> Option<(Ty, Tm)> {
+        let d = self
+            .program
+            .statics
+            .iter()
+            .find(|d| d.name == x && !d.mutable)?;
+        Some((d.ty.clone(), self.const_(&d.init)))
     }
 
     pub fn exit_of(&self, _f: &super::Target) -> Option<super::Target> {
@@ -1358,6 +1500,7 @@ fn erased_sig(
         c_abi: false,
         drop_def: false,
         erased: true,
+        intrinsic: None,
     }
 }
 

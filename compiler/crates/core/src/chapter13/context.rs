@@ -46,6 +46,11 @@ impl RPlace {
     pub fn prefix_of(&self, b: &RPlace) -> bool {
         self.root == b.root && b.path.starts_with(&self.path)
     }
+
+    /// `core.check.clear`: a local or a field of one.
+    pub fn clearable(&self) -> bool {
+        matches!(self.root, Root::Loc(_)) && self.path.iter().all(|j| matches!(j, RProj::Field(_)))
+    }
 }
 
 /// `core.ctx.content`. An open place records each field's type and whether
@@ -126,7 +131,11 @@ impl Hold {
 }
 
 /// `G` with its holds, and `L`. `known` lists the places whose variant a
-/// `case` arm or a `select` has fixed. The newest fact is first.
+/// `case` arm or a `select` has fixed. The newest fact is first. `payloads`
+/// holds, for a place a `case` on it has not changed, the arm's value of it
+/// `V(y..)` over the payload's names: the place keeps its content, and
+/// `p@V` reads as `y..` (`G[p@V -> payload]`). The first write through the
+/// payload sets the place to that value.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct State {
     pub locals: Vec<(String, Local)>,
@@ -134,6 +143,7 @@ pub struct State {
     pub logic: Vec<(String, LogicalTy)>,
     pub perms: Vec<(String, PermVar)>,
     pub known: Vec<(RPlace, String)>,
+    pub payloads: Vec<(RPlace, String, Tm)>,
 }
 
 impl State {
@@ -201,7 +211,25 @@ impl State {
     /// The variant facts that survive a change of the place `p`.
     pub fn forget(mut self, p: &RPlace) -> State {
         self.known.retain(|e| !p.prefix_of(&e.0));
+        self.payloads.retain(|e| !p.prefix_of(&e.0));
         self
+    }
+
+    /// The arm's value of `p` that fixes `p@v`, while a `case` on `p` has
+    /// not changed it.
+    pub fn payload_value(&self, p: &RPlace, v: &str) -> Option<&Tm> {
+        self.payloads
+            .iter()
+            .find(|e| e.0 == *p && e.1 == v)
+            .map(|e| &e.2)
+    }
+
+    /// The payload entry a write of `p` goes through, if any.
+    pub fn payload_under(&self, p: &RPlace) -> Option<(RPlace, Tm)> {
+        self.payloads
+            .iter()
+            .find(|e| e.0.push(RProj::Payload(e.1.clone())).prefix_of(p))
+            .map(|e| (e.0.clone(), e.2.clone()))
     }
 
     /// A permission pinned to a hold by `enter`.
