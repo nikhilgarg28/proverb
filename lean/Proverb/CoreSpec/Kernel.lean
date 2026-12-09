@@ -825,21 +825,21 @@ def oracle (P : Program) : Oracle KTm KTy where
   root := isRoot P
 
 /-- `FnChecks` for a function of the program, decided. -/
-def checkFn (P : Program) (sig : FnSig KTm KTy) (body : Stmt KTm KTy) : Except String Unit :=
+def checkFn (P : Program) (sig : FnSig KTm KTy) (body : Stmt KTm KTy) : Chk Unit :=
   let P := { P with scope := sig.typeParams }
   CoreSpec.checkFn (logic P) (decls P) (oracle P) sig body
 
 /-- The erased functions with bodies call each other with no cycle
 (`ErasedAcyclic`): repeatedly remove one that calls no erased function
 still left. -/
-def erasedAcyclic (P : Program) (fns : List (String × Stmt KTm KTy)) : Except String Unit :=
+def erasedAcyclic (P : Program) (fns : List (String × Stmt KTm KTy)) : Chk Unit :=
   let calls : List (String × List String) := fns.map fun e =>
     (e.1, e.2.callees.flatMap fun
       | .fn g => if fns.any (·.1 == g) then [g] else []
       /- a member call stands for every implementation's function -/
       | .member I _ m => P.impls.filterMap fun i =>
           if i.trait == I then (i.members.lookup m).filter (fun g => fns.any (·.1 == g)) else none)
-  let rec go (fuel : Nat) (left : List (String × List String)) : Except String Unit :=
+  let rec go (fuel : Nat) (left : List (String × List String)) : Chk Unit :=
     match fuel with
     | 0 => .ok ()
     | fuel + 1 =>
@@ -847,7 +847,7 @@ def erasedAcyclic (P : Program) (fns : List (String × Stmt KTm KTy)) : Except S
       | some e => go fuel (left.filter (·.1 != e.1))
       | none =>
         if left.isEmpty then .ok ()
-        else .error s!"fn.erase.body: the erased functions {left.map (·.1)} call each other in a cycle"
+        else .error (err "fn.erase.body" s!"the erased functions {left.map (·.1)} call each other in a cycle")
   go (calls.length + 1) calls
 
 /-- Each implementation is the unique one for its type and trait
@@ -855,22 +855,22 @@ arguments, gives every associated type, and names for each runtime member
 a function whose signature is the member's, with `Self` and the trait's
 parameters replaced, erased exactly when the member is
 (`core.check.trait`, `fn.erase`). -/
-def Program.implsOk (P : Program) : Except String Unit := do
+def Program.implsOk (P : Program) : Chk Unit := do
   for i in P.impls do
     let some t := P.traits.find? (·.name == i.trait)
-      | throw s!"core.check.trait: no trait {i.trait}"
+      | throw (err "core.check.trait" s!"no trait {i.trait}")
     if (P.impls.filter fun j => j.ty == i.ty && j.trait == i.trait && j.args == i.args).length != 1 then
-      throw s!"core.check.trait: two implementations of {i.trait} for one type"
+      throw (err "core.check.trait" s!"two implementations of {i.trait} for one type")
     if i.args.length != t.params.length then
-      throw s!"core.check.trait: the implementation of {i.trait} gives the wrong number of arguments"
+      throw (err "core.check.trait" s!"the implementation of {i.trait} gives the wrong number of arguments")
     for N in t.assocs do
       if (i.assocTys.lookup N).isNone then
-        throw s!"core.check.trait: the implementation of {i.trait} gives no type {N}"
+        throw (err "core.check.trait" s!"the implementation of {i.trait} gives no type {N}")
     for (m, msig) in t.members do
       let some f := i.members.lookup m
-        | throw s!"core.check.trait: the implementation of {i.trait} names no function for {m}"
+        | throw (err "core.check.trait" s!"the implementation of {i.trait} names no function for {m}")
       let some fs := P.sigs.lookup f
-        | throw s!"core.check.trait: no function {f}"
+        | throw (err "core.check.trait" s!"no function {f}")
       let exp := substSig P (("Self", i.ty) :: t.params.zip i.args) msig
       let tys (sig : FnSig KTm KTy) := sig.params.map fun q => (q.2.1, normTy P q.2.2)
       let ret (sig : FnSig KTm KTy) : List (Bool × Ty) := match sig.ret with
@@ -881,25 +881,25 @@ def Program.implsOk (P : Program) : Except String Unit := do
           fs.gives.map (·.2) == exp.gives.map (·.2) &&
           fs.typeParams.length == exp.typeParams.length &&
           fs.generic.map (·.2) == exp.generic.map (·.2) do
-        throw s!"core.check.trait: {f} does not have the signature of {i.trait}::{m}"
+        throw (err "core.check.trait" s!"{f} does not have the signature of {i.trait}::{m}")
       if fs.erased != msig.erased then
-        throw s!"fn.erase: {f} is erased exactly when {i.trait}::{m} is"
+        throw (err "fn.erase" s!"{f} is erased exactly when {i.trait}::{m} is")
 
 /-- Every erased function has a body unless it is trusted, the erased
 functions call each other with no cycle, and every body checks. -/
-def Program.check (P : Program) : Except String Unit := do
+def Program.check (P : Program) : Chk Unit := do
   let mut erasedBodies := []
   for (name, _, body) in P.erasedFns do
     let some body := body
-      | throw s!"{name}: core.syntax.functions: no body, and not a trusted declaration"
+      | throw { decl := name, rule := "core.syntax.functions", detail := "no body, and not a trusted declaration" }
     erasedBodies := erasedBodies ++ [(name, body)]
   erasedAcyclic P erasedBodies
   P.implsOk
   for (name, sig, body) in P.erasedFns do
     if let some body := body then
-      (checkFn P sig body).mapError (s!"{name}: " ++ ·)
+      (checkFn P sig body).mapError (·.inDecl name)
   for (name, body) in P.bodies do
-    let some sig := P.fns.lookup name | throw s!"{name}: a body with no signature"
-    (checkFn P sig body).mapError (s!"{name}: " ++ ·)
+    let some sig := P.fns.lookup name | throw { decl := name, rule := "core.syntax.functions", detail := "a body with no signature" }
+    (checkFn P sig body).mapError (·.inDecl name)
 
 end Proverb.CoreSpec.Kernel
