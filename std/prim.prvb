@@ -174,9 +174,9 @@ impl AddAssign<i128> for i128 {
         needs(&A::Token, bound: A::Bound<{Self::add_assign_ok(self, rhs)}>)
         gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs))
     {
-        let ok = unfold!(Self::add_assign_ok(*self, rhs));
-        let op = unfold!(<i128 as Add<i128>>::add_ok(*self, rhs));
-        *self = self.add<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::add_assign_ok(self, rhs));
+        let op = unfold!(<i128 as Add<i128>>::add_ok(self, rhs));
+        self = self.add<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -195,9 +195,9 @@ impl SubAssign<i128> for i128 {
         needs(&A::Token, bound: A::Bound<{Self::sub_assign_ok(self, rhs)}>)
         gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs))
     {
-        let ok = unfold!(Self::sub_assign_ok(*self, rhs));
-        let op = unfold!(<i128 as Sub<i128>>::sub_ok(*self, rhs));
-        *self = self.sub<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::sub_assign_ok(self, rhs));
+        let op = unfold!(<i128 as Sub<i128>>::sub_ok(self, rhs));
+        self = self.sub<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -216,9 +216,9 @@ impl MulAssign<i128> for i128 {
         needs(&A::Token, bound: A::Bound<{Self::mul_assign_ok(self, rhs)}>)
         gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs))
     {
-        let ok = unfold!(Self::mul_assign_ok(*self, rhs));
-        let op = unfold!(<i128 as Mul<i128>>::mul_ok(*self, rhs));
-        *self = self.mul<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::mul_assign_ok(self, rhs));
+        let op = unfold!(<i128 as Mul<i128>>::mul_ok(self, rhs));
+        self = self.mul<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -237,9 +237,9 @@ impl DivAssign<i128> for i128 {
         needs(&A::Token, bound: A::Bound<{Self::div_assign_ok(self, rhs)}>)
         gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs))
     {
-        let ok = unfold!(Self::div_assign_ok(*self, rhs));
-        let op = unfold!(<i128 as Div<i128>>::div_ok(*self, rhs));
-        *self = self.div<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::div_assign_ok(self, rhs));
+        let op = unfold!(<i128 as Div<i128>>::div_ok(self, rhs));
+        self = self.div<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -258,9 +258,9 @@ impl RemAssign<i128> for i128 {
         needs(&A::Token, bound: A::Bound<{Self::rem_assign_ok(self, rhs)}>)
         gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs))
     {
-        let ok = unfold!(Self::rem_assign_ok(*self, rhs));
-        let op = unfold!(<i128 as Rem<i128>>::rem_ok(*self, rhs));
-        *self = self.rem<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::rem_assign_ok(self, rhs));
+        let op = unfold!(<i128 as Rem<i128>>::rem_ok(self, rhs));
+        self = self.rem<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -279,9 +279,9 @@ impl ShlAssign<u32> for i128 {
         needs(&A::Token, bound: A::Bound<{Self::shl_assign_ok(self, rhs)}>)
         gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs))
     {
-        let ok = unfold!(Self::shl_assign_ok(*self, rhs));
-        let op = unfold!(<i128 as Shl<u32>>::shl_ok(*self, rhs));
-        *self = self.shl<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::shl_assign_ok(self, rhs));
+        let op = unfold!(<i128 as Shl<u32>>::shl_ok(self, rhs));
+        self = self.shl<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -304,7 +304,7 @@ impl ShrAssign<u32> for i128 {
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
         let ok = unfold!(Self::shr_assign_ok(self, rhs));
-        *self = self >> rhs;
+        self = self >> rhs;
     }
 }
 
@@ -327,7 +327,7 @@ impl BitAndAssign<i128> for i128 {
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
         let ok = unfold!(Self::bitand_assign_ok(self, rhs));
-        *self = self & rhs;
+        self = self & rhs;
     }
 }
 
@@ -350,7 +350,7 @@ impl BitOrAssign<i128> for i128 {
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
         let ok = unfold!(Self::bitor_assign_ok(self, rhs));
-        *self = self | rhs;
+        self = self | rhs;
     }
 }
 
@@ -373,7 +373,7 @@ impl BitXorAssign<i128> for i128 {
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
         let ok = unfold!(Self::bitxor_assign_ok(self, rhs));
-        *self = self ^ rhs;
+        self = self ^ rhs;
     }
 }
 
@@ -641,9 +641,9 @@ impl AddAssign<i16> for i16 {
         needs(&A::Token, bound: A::Bound<{Self::add_assign_ok(self, rhs)}>)
         gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs))
     {
-        let ok = unfold!(Self::add_assign_ok(*self, rhs));
-        let op = unfold!(<i16 as Add<i16>>::add_ok(*self, rhs));
-        *self = self.add<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::add_assign_ok(self, rhs));
+        let op = unfold!(<i16 as Add<i16>>::add_ok(self, rhs));
+        self = self.add<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -662,9 +662,9 @@ impl SubAssign<i16> for i16 {
         needs(&A::Token, bound: A::Bound<{Self::sub_assign_ok(self, rhs)}>)
         gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs))
     {
-        let ok = unfold!(Self::sub_assign_ok(*self, rhs));
-        let op = unfold!(<i16 as Sub<i16>>::sub_ok(*self, rhs));
-        *self = self.sub<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::sub_assign_ok(self, rhs));
+        let op = unfold!(<i16 as Sub<i16>>::sub_ok(self, rhs));
+        self = self.sub<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -683,9 +683,9 @@ impl MulAssign<i16> for i16 {
         needs(&A::Token, bound: A::Bound<{Self::mul_assign_ok(self, rhs)}>)
         gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs))
     {
-        let ok = unfold!(Self::mul_assign_ok(*self, rhs));
-        let op = unfold!(<i16 as Mul<i16>>::mul_ok(*self, rhs));
-        *self = self.mul<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::mul_assign_ok(self, rhs));
+        let op = unfold!(<i16 as Mul<i16>>::mul_ok(self, rhs));
+        self = self.mul<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -704,9 +704,9 @@ impl DivAssign<i16> for i16 {
         needs(&A::Token, bound: A::Bound<{Self::div_assign_ok(self, rhs)}>)
         gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs))
     {
-        let ok = unfold!(Self::div_assign_ok(*self, rhs));
-        let op = unfold!(<i16 as Div<i16>>::div_ok(*self, rhs));
-        *self = self.div<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::div_assign_ok(self, rhs));
+        let op = unfold!(<i16 as Div<i16>>::div_ok(self, rhs));
+        self = self.div<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -725,9 +725,9 @@ impl RemAssign<i16> for i16 {
         needs(&A::Token, bound: A::Bound<{Self::rem_assign_ok(self, rhs)}>)
         gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs))
     {
-        let ok = unfold!(Self::rem_assign_ok(*self, rhs));
-        let op = unfold!(<i16 as Rem<i16>>::rem_ok(*self, rhs));
-        *self = self.rem<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::rem_assign_ok(self, rhs));
+        let op = unfold!(<i16 as Rem<i16>>::rem_ok(self, rhs));
+        self = self.rem<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -746,9 +746,9 @@ impl ShlAssign<u32> for i16 {
         needs(&A::Token, bound: A::Bound<{Self::shl_assign_ok(self, rhs)}>)
         gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs))
     {
-        let ok = unfold!(Self::shl_assign_ok(*self, rhs));
-        let op = unfold!(<i16 as Shl<u32>>::shl_ok(*self, rhs));
-        *self = self.shl<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::shl_assign_ok(self, rhs));
+        let op = unfold!(<i16 as Shl<u32>>::shl_ok(self, rhs));
+        self = self.shl<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -771,7 +771,7 @@ impl ShrAssign<u32> for i16 {
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
         let ok = unfold!(Self::shr_assign_ok(self, rhs));
-        *self = self >> rhs;
+        self = self >> rhs;
     }
 }
 
@@ -794,7 +794,7 @@ impl BitAndAssign<i16> for i16 {
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
         let ok = unfold!(Self::bitand_assign_ok(self, rhs));
-        *self = self & rhs;
+        self = self & rhs;
     }
 }
 
@@ -817,7 +817,7 @@ impl BitOrAssign<i16> for i16 {
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
         let ok = unfold!(Self::bitor_assign_ok(self, rhs));
-        *self = self | rhs;
+        self = self | rhs;
     }
 }
 
@@ -840,7 +840,7 @@ impl BitXorAssign<i16> for i16 {
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
         let ok = unfold!(Self::bitxor_assign_ok(self, rhs));
-        *self = self ^ rhs;
+        self = self ^ rhs;
     }
 }
 
@@ -1108,9 +1108,9 @@ impl AddAssign<i32> for i32 {
         needs(&A::Token, bound: A::Bound<{Self::add_assign_ok(self, rhs)}>)
         gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs))
     {
-        let ok = unfold!(Self::add_assign_ok(*self, rhs));
-        let op = unfold!(<i32 as Add<i32>>::add_ok(*self, rhs));
-        *self = self.add<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::add_assign_ok(self, rhs));
+        let op = unfold!(<i32 as Add<i32>>::add_ok(self, rhs));
+        self = self.add<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -1129,9 +1129,9 @@ impl SubAssign<i32> for i32 {
         needs(&A::Token, bound: A::Bound<{Self::sub_assign_ok(self, rhs)}>)
         gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs))
     {
-        let ok = unfold!(Self::sub_assign_ok(*self, rhs));
-        let op = unfold!(<i32 as Sub<i32>>::sub_ok(*self, rhs));
-        *self = self.sub<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::sub_assign_ok(self, rhs));
+        let op = unfold!(<i32 as Sub<i32>>::sub_ok(self, rhs));
+        self = self.sub<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -1150,9 +1150,9 @@ impl MulAssign<i32> for i32 {
         needs(&A::Token, bound: A::Bound<{Self::mul_assign_ok(self, rhs)}>)
         gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs))
     {
-        let ok = unfold!(Self::mul_assign_ok(*self, rhs));
-        let op = unfold!(<i32 as Mul<i32>>::mul_ok(*self, rhs));
-        *self = self.mul<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::mul_assign_ok(self, rhs));
+        let op = unfold!(<i32 as Mul<i32>>::mul_ok(self, rhs));
+        self = self.mul<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -1171,9 +1171,9 @@ impl DivAssign<i32> for i32 {
         needs(&A::Token, bound: A::Bound<{Self::div_assign_ok(self, rhs)}>)
         gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs))
     {
-        let ok = unfold!(Self::div_assign_ok(*self, rhs));
-        let op = unfold!(<i32 as Div<i32>>::div_ok(*self, rhs));
-        *self = self.div<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::div_assign_ok(self, rhs));
+        let op = unfold!(<i32 as Div<i32>>::div_ok(self, rhs));
+        self = self.div<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -1192,9 +1192,9 @@ impl RemAssign<i32> for i32 {
         needs(&A::Token, bound: A::Bound<{Self::rem_assign_ok(self, rhs)}>)
         gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs))
     {
-        let ok = unfold!(Self::rem_assign_ok(*self, rhs));
-        let op = unfold!(<i32 as Rem<i32>>::rem_ok(*self, rhs));
-        *self = self.rem<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::rem_assign_ok(self, rhs));
+        let op = unfold!(<i32 as Rem<i32>>::rem_ok(self, rhs));
+        self = self.rem<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -1213,9 +1213,9 @@ impl ShlAssign<u32> for i32 {
         needs(&A::Token, bound: A::Bound<{Self::shl_assign_ok(self, rhs)}>)
         gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs))
     {
-        let ok = unfold!(Self::shl_assign_ok(*self, rhs));
-        let op = unfold!(<i32 as Shl<u32>>::shl_ok(*self, rhs));
-        *self = self.shl<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::shl_assign_ok(self, rhs));
+        let op = unfold!(<i32 as Shl<u32>>::shl_ok(self, rhs));
+        self = self.shl<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -1238,7 +1238,7 @@ impl ShrAssign<u32> for i32 {
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
         let ok = unfold!(Self::shr_assign_ok(self, rhs));
-        *self = self >> rhs;
+        self = self >> rhs;
     }
 }
 
@@ -1261,7 +1261,7 @@ impl BitAndAssign<i32> for i32 {
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
         let ok = unfold!(Self::bitand_assign_ok(self, rhs));
-        *self = self & rhs;
+        self = self & rhs;
     }
 }
 
@@ -1284,7 +1284,7 @@ impl BitOrAssign<i32> for i32 {
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
         let ok = unfold!(Self::bitor_assign_ok(self, rhs));
-        *self = self | rhs;
+        self = self | rhs;
     }
 }
 
@@ -1307,7 +1307,7 @@ impl BitXorAssign<i32> for i32 {
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
         let ok = unfold!(Self::bitxor_assign_ok(self, rhs));
-        *self = self ^ rhs;
+        self = self ^ rhs;
     }
 }
 
@@ -1575,9 +1575,9 @@ impl AddAssign<i64> for i64 {
         needs(&A::Token, bound: A::Bound<{Self::add_assign_ok(self, rhs)}>)
         gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs))
     {
-        let ok = unfold!(Self::add_assign_ok(*self, rhs));
-        let op = unfold!(<i64 as Add<i64>>::add_ok(*self, rhs));
-        *self = self.add<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::add_assign_ok(self, rhs));
+        let op = unfold!(<i64 as Add<i64>>::add_ok(self, rhs));
+        self = self.add<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -1596,9 +1596,9 @@ impl SubAssign<i64> for i64 {
         needs(&A::Token, bound: A::Bound<{Self::sub_assign_ok(self, rhs)}>)
         gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs))
     {
-        let ok = unfold!(Self::sub_assign_ok(*self, rhs));
-        let op = unfold!(<i64 as Sub<i64>>::sub_ok(*self, rhs));
-        *self = self.sub<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::sub_assign_ok(self, rhs));
+        let op = unfold!(<i64 as Sub<i64>>::sub_ok(self, rhs));
+        self = self.sub<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -1617,9 +1617,9 @@ impl MulAssign<i64> for i64 {
         needs(&A::Token, bound: A::Bound<{Self::mul_assign_ok(self, rhs)}>)
         gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs))
     {
-        let ok = unfold!(Self::mul_assign_ok(*self, rhs));
-        let op = unfold!(<i64 as Mul<i64>>::mul_ok(*self, rhs));
-        *self = self.mul<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::mul_assign_ok(self, rhs));
+        let op = unfold!(<i64 as Mul<i64>>::mul_ok(self, rhs));
+        self = self.mul<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -1638,9 +1638,9 @@ impl DivAssign<i64> for i64 {
         needs(&A::Token, bound: A::Bound<{Self::div_assign_ok(self, rhs)}>)
         gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs))
     {
-        let ok = unfold!(Self::div_assign_ok(*self, rhs));
-        let op = unfold!(<i64 as Div<i64>>::div_ok(*self, rhs));
-        *self = self.div<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::div_assign_ok(self, rhs));
+        let op = unfold!(<i64 as Div<i64>>::div_ok(self, rhs));
+        self = self.div<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -1659,9 +1659,9 @@ impl RemAssign<i64> for i64 {
         needs(&A::Token, bound: A::Bound<{Self::rem_assign_ok(self, rhs)}>)
         gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs))
     {
-        let ok = unfold!(Self::rem_assign_ok(*self, rhs));
-        let op = unfold!(<i64 as Rem<i64>>::rem_ok(*self, rhs));
-        *self = self.rem<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::rem_assign_ok(self, rhs));
+        let op = unfold!(<i64 as Rem<i64>>::rem_ok(self, rhs));
+        self = self.rem<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -1680,9 +1680,9 @@ impl ShlAssign<u32> for i64 {
         needs(&A::Token, bound: A::Bound<{Self::shl_assign_ok(self, rhs)}>)
         gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs))
     {
-        let ok = unfold!(Self::shl_assign_ok(*self, rhs));
-        let op = unfold!(<i64 as Shl<u32>>::shl_ok(*self, rhs));
-        *self = self.shl<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::shl_assign_ok(self, rhs));
+        let op = unfold!(<i64 as Shl<u32>>::shl_ok(self, rhs));
+        self = self.shl<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -1705,7 +1705,7 @@ impl ShrAssign<u32> for i64 {
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
         let ok = unfold!(Self::shr_assign_ok(self, rhs));
-        *self = self >> rhs;
+        self = self >> rhs;
     }
 }
 
@@ -1728,7 +1728,7 @@ impl BitAndAssign<i64> for i64 {
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
         let ok = unfold!(Self::bitand_assign_ok(self, rhs));
-        *self = self & rhs;
+        self = self & rhs;
     }
 }
 
@@ -1751,7 +1751,7 @@ impl BitOrAssign<i64> for i64 {
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
         let ok = unfold!(Self::bitor_assign_ok(self, rhs));
-        *self = self | rhs;
+        self = self | rhs;
     }
 }
 
@@ -1774,7 +1774,7 @@ impl BitXorAssign<i64> for i64 {
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
         let ok = unfold!(Self::bitxor_assign_ok(self, rhs));
-        *self = self ^ rhs;
+        self = self ^ rhs;
     }
 }
 
@@ -2042,9 +2042,9 @@ impl AddAssign<i8> for i8 {
         needs(&A::Token, bound: A::Bound<{Self::add_assign_ok(self, rhs)}>)
         gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs))
     {
-        let ok = unfold!(Self::add_assign_ok(*self, rhs));
-        let op = unfold!(<i8 as Add<i8>>::add_ok(*self, rhs));
-        *self = self.add<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::add_assign_ok(self, rhs));
+        let op = unfold!(<i8 as Add<i8>>::add_ok(self, rhs));
+        self = self.add<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -2063,9 +2063,9 @@ impl SubAssign<i8> for i8 {
         needs(&A::Token, bound: A::Bound<{Self::sub_assign_ok(self, rhs)}>)
         gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs))
     {
-        let ok = unfold!(Self::sub_assign_ok(*self, rhs));
-        let op = unfold!(<i8 as Sub<i8>>::sub_ok(*self, rhs));
-        *self = self.sub<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::sub_assign_ok(self, rhs));
+        let op = unfold!(<i8 as Sub<i8>>::sub_ok(self, rhs));
+        self = self.sub<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -2084,9 +2084,9 @@ impl MulAssign<i8> for i8 {
         needs(&A::Token, bound: A::Bound<{Self::mul_assign_ok(self, rhs)}>)
         gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs))
     {
-        let ok = unfold!(Self::mul_assign_ok(*self, rhs));
-        let op = unfold!(<i8 as Mul<i8>>::mul_ok(*self, rhs));
-        *self = self.mul<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::mul_assign_ok(self, rhs));
+        let op = unfold!(<i8 as Mul<i8>>::mul_ok(self, rhs));
+        self = self.mul<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -2105,9 +2105,9 @@ impl DivAssign<i8> for i8 {
         needs(&A::Token, bound: A::Bound<{Self::div_assign_ok(self, rhs)}>)
         gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs))
     {
-        let ok = unfold!(Self::div_assign_ok(*self, rhs));
-        let op = unfold!(<i8 as Div<i8>>::div_ok(*self, rhs));
-        *self = self.div<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::div_assign_ok(self, rhs));
+        let op = unfold!(<i8 as Div<i8>>::div_ok(self, rhs));
+        self = self.div<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -2126,9 +2126,9 @@ impl RemAssign<i8> for i8 {
         needs(&A::Token, bound: A::Bound<{Self::rem_assign_ok(self, rhs)}>)
         gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs))
     {
-        let ok = unfold!(Self::rem_assign_ok(*self, rhs));
-        let op = unfold!(<i8 as Rem<i8>>::rem_ok(*self, rhs));
-        *self = self.rem<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::rem_assign_ok(self, rhs));
+        let op = unfold!(<i8 as Rem<i8>>::rem_ok(self, rhs));
+        self = self.rem<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -2147,9 +2147,9 @@ impl ShlAssign<u32> for i8 {
         needs(&A::Token, bound: A::Bound<{Self::shl_assign_ok(self, rhs)}>)
         gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs))
     {
-        let ok = unfold!(Self::shl_assign_ok(*self, rhs));
-        let op = unfold!(<i8 as Shl<u32>>::shl_ok(*self, rhs));
-        *self = self.shl<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::shl_assign_ok(self, rhs));
+        let op = unfold!(<i8 as Shl<u32>>::shl_ok(self, rhs));
+        self = self.shl<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -2172,7 +2172,7 @@ impl ShrAssign<u32> for i8 {
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
         let ok = unfold!(Self::shr_assign_ok(self, rhs));
-        *self = self >> rhs;
+        self = self >> rhs;
     }
 }
 
@@ -2195,7 +2195,7 @@ impl BitAndAssign<i8> for i8 {
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
         let ok = unfold!(Self::bitand_assign_ok(self, rhs));
-        *self = self & rhs;
+        self = self & rhs;
     }
 }
 
@@ -2218,7 +2218,7 @@ impl BitOrAssign<i8> for i8 {
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
         let ok = unfold!(Self::bitor_assign_ok(self, rhs));
-        *self = self | rhs;
+        self = self | rhs;
     }
 }
 
@@ -2241,7 +2241,7 @@ impl BitXorAssign<i8> for i8 {
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
         let ok = unfold!(Self::bitxor_assign_ok(self, rhs));
-        *self = self ^ rhs;
+        self = self ^ rhs;
     }
 }
 
@@ -2509,9 +2509,9 @@ impl AddAssign<isize> for isize {
         needs(&A::Token, bound: A::Bound<{Self::add_assign_ok(self, rhs)}>)
         gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs))
     {
-        let ok = unfold!(Self::add_assign_ok(*self, rhs));
-        let op = unfold!(<isize as Add<isize>>::add_ok(*self, rhs));
-        *self = self.add<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::add_assign_ok(self, rhs));
+        let op = unfold!(<isize as Add<isize>>::add_ok(self, rhs));
+        self = self.add<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -2530,9 +2530,9 @@ impl SubAssign<isize> for isize {
         needs(&A::Token, bound: A::Bound<{Self::sub_assign_ok(self, rhs)}>)
         gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs))
     {
-        let ok = unfold!(Self::sub_assign_ok(*self, rhs));
-        let op = unfold!(<isize as Sub<isize>>::sub_ok(*self, rhs));
-        *self = self.sub<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::sub_assign_ok(self, rhs));
+        let op = unfold!(<isize as Sub<isize>>::sub_ok(self, rhs));
+        self = self.sub<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -2551,9 +2551,9 @@ impl MulAssign<isize> for isize {
         needs(&A::Token, bound: A::Bound<{Self::mul_assign_ok(self, rhs)}>)
         gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs))
     {
-        let ok = unfold!(Self::mul_assign_ok(*self, rhs));
-        let op = unfold!(<isize as Mul<isize>>::mul_ok(*self, rhs));
-        *self = self.mul<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::mul_assign_ok(self, rhs));
+        let op = unfold!(<isize as Mul<isize>>::mul_ok(self, rhs));
+        self = self.mul<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -2572,9 +2572,9 @@ impl DivAssign<isize> for isize {
         needs(&A::Token, bound: A::Bound<{Self::div_assign_ok(self, rhs)}>)
         gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs))
     {
-        let ok = unfold!(Self::div_assign_ok(*self, rhs));
-        let op = unfold!(<isize as Div<isize>>::div_ok(*self, rhs));
-        *self = self.div<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::div_assign_ok(self, rhs));
+        let op = unfold!(<isize as Div<isize>>::div_ok(self, rhs));
+        self = self.div<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -2593,9 +2593,9 @@ impl RemAssign<isize> for isize {
         needs(&A::Token, bound: A::Bound<{Self::rem_assign_ok(self, rhs)}>)
         gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs))
     {
-        let ok = unfold!(Self::rem_assign_ok(*self, rhs));
-        let op = unfold!(<isize as Rem<isize>>::rem_ok(*self, rhs));
-        *self = self.rem<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::rem_assign_ok(self, rhs));
+        let op = unfold!(<isize as Rem<isize>>::rem_ok(self, rhs));
+        self = self.rem<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -2614,9 +2614,9 @@ impl ShlAssign<u32> for isize {
         needs(&A::Token, bound: A::Bound<{Self::shl_assign_ok(self, rhs)}>)
         gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs))
     {
-        let ok = unfold!(Self::shl_assign_ok(*self, rhs));
-        let op = unfold!(<isize as Shl<u32>>::shl_ok(*self, rhs));
-        *self = self.shl<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::shl_assign_ok(self, rhs));
+        let op = unfold!(<isize as Shl<u32>>::shl_ok(self, rhs));
+        self = self.shl<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -2639,7 +2639,7 @@ impl ShrAssign<u32> for isize {
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
         let ok = unfold!(Self::shr_assign_ok(self, rhs));
-        *self = self >> rhs;
+        self = self >> rhs;
     }
 }
 
@@ -2662,7 +2662,7 @@ impl BitAndAssign<isize> for isize {
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
         let ok = unfold!(Self::bitand_assign_ok(self, rhs));
-        *self = self & rhs;
+        self = self & rhs;
     }
 }
 
@@ -2685,7 +2685,7 @@ impl BitOrAssign<isize> for isize {
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
         let ok = unfold!(Self::bitor_assign_ok(self, rhs));
-        *self = self | rhs;
+        self = self | rhs;
     }
 }
 
@@ -2708,7 +2708,7 @@ impl BitXorAssign<isize> for isize {
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
         let ok = unfold!(Self::bitxor_assign_ok(self, rhs));
-        *self = self ^ rhs;
+        self = self ^ rhs;
     }
 }
 
@@ -2958,9 +2958,9 @@ impl AddAssign<u128> for u128 {
         needs(&A::Token, bound: A::Bound<{Self::add_assign_ok(self, rhs)}>)
         gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs))
     {
-        let ok = unfold!(Self::add_assign_ok(*self, rhs));
-        let op = unfold!(<u128 as Add<u128>>::add_ok(*self, rhs));
-        *self = self.add<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::add_assign_ok(self, rhs));
+        let op = unfold!(<u128 as Add<u128>>::add_ok(self, rhs));
+        self = self.add<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -2979,9 +2979,9 @@ impl SubAssign<u128> for u128 {
         needs(&A::Token, bound: A::Bound<{Self::sub_assign_ok(self, rhs)}>)
         gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs))
     {
-        let ok = unfold!(Self::sub_assign_ok(*self, rhs));
-        let op = unfold!(<u128 as Sub<u128>>::sub_ok(*self, rhs));
-        *self = self.sub<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::sub_assign_ok(self, rhs));
+        let op = unfold!(<u128 as Sub<u128>>::sub_ok(self, rhs));
+        self = self.sub<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -3000,9 +3000,9 @@ impl MulAssign<u128> for u128 {
         needs(&A::Token, bound: A::Bound<{Self::mul_assign_ok(self, rhs)}>)
         gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs))
     {
-        let ok = unfold!(Self::mul_assign_ok(*self, rhs));
-        let op = unfold!(<u128 as Mul<u128>>::mul_ok(*self, rhs));
-        *self = self.mul<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::mul_assign_ok(self, rhs));
+        let op = unfold!(<u128 as Mul<u128>>::mul_ok(self, rhs));
+        self = self.mul<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -3021,9 +3021,9 @@ impl DivAssign<u128> for u128 {
         needs(&A::Token, bound: A::Bound<{Self::div_assign_ok(self, rhs)}>)
         gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs))
     {
-        let ok = unfold!(Self::div_assign_ok(*self, rhs));
-        let op = unfold!(<u128 as Div<u128>>::div_ok(*self, rhs));
-        *self = self.div<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::div_assign_ok(self, rhs));
+        let op = unfold!(<u128 as Div<u128>>::div_ok(self, rhs));
+        self = self.div<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -3042,9 +3042,9 @@ impl RemAssign<u128> for u128 {
         needs(&A::Token, bound: A::Bound<{Self::rem_assign_ok(self, rhs)}>)
         gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs))
     {
-        let ok = unfold!(Self::rem_assign_ok(*self, rhs));
-        let op = unfold!(<u128 as Rem<u128>>::rem_ok(*self, rhs));
-        *self = self.rem<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::rem_assign_ok(self, rhs));
+        let op = unfold!(<u128 as Rem<u128>>::rem_ok(self, rhs));
+        self = self.rem<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -3063,9 +3063,9 @@ impl ShlAssign<u32> for u128 {
         needs(&A::Token, bound: A::Bound<{Self::shl_assign_ok(self, rhs)}>)
         gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs))
     {
-        let ok = unfold!(Self::shl_assign_ok(*self, rhs));
-        let op = unfold!(<u128 as Shl<u32>>::shl_ok(*self, rhs));
-        *self = self.shl<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::shl_assign_ok(self, rhs));
+        let op = unfold!(<u128 as Shl<u32>>::shl_ok(self, rhs));
+        self = self.shl<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -3088,7 +3088,7 @@ impl ShrAssign<u32> for u128 {
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
         let ok = unfold!(Self::shr_assign_ok(self, rhs));
-        *self = self >> rhs;
+        self = self >> rhs;
     }
 }
 
@@ -3111,7 +3111,7 @@ impl BitAndAssign<u128> for u128 {
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
         let ok = unfold!(Self::bitand_assign_ok(self, rhs));
-        *self = self & rhs;
+        self = self & rhs;
     }
 }
 
@@ -3134,7 +3134,7 @@ impl BitOrAssign<u128> for u128 {
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
         let ok = unfold!(Self::bitor_assign_ok(self, rhs));
-        *self = self | rhs;
+        self = self | rhs;
     }
 }
 
@@ -3157,7 +3157,7 @@ impl BitXorAssign<u128> for u128 {
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
         let ok = unfold!(Self::bitxor_assign_ok(self, rhs));
-        *self = self ^ rhs;
+        self = self ^ rhs;
     }
 }
 
@@ -3395,9 +3395,9 @@ impl AddAssign<u16> for u16 {
         needs(&A::Token, bound: A::Bound<{Self::add_assign_ok(self, rhs)}>)
         gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs))
     {
-        let ok = unfold!(Self::add_assign_ok(*self, rhs));
-        let op = unfold!(<u16 as Add<u16>>::add_ok(*self, rhs));
-        *self = self.add<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::add_assign_ok(self, rhs));
+        let op = unfold!(<u16 as Add<u16>>::add_ok(self, rhs));
+        self = self.add<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -3416,9 +3416,9 @@ impl SubAssign<u16> for u16 {
         needs(&A::Token, bound: A::Bound<{Self::sub_assign_ok(self, rhs)}>)
         gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs))
     {
-        let ok = unfold!(Self::sub_assign_ok(*self, rhs));
-        let op = unfold!(<u16 as Sub<u16>>::sub_ok(*self, rhs));
-        *self = self.sub<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::sub_assign_ok(self, rhs));
+        let op = unfold!(<u16 as Sub<u16>>::sub_ok(self, rhs));
+        self = self.sub<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -3437,9 +3437,9 @@ impl MulAssign<u16> for u16 {
         needs(&A::Token, bound: A::Bound<{Self::mul_assign_ok(self, rhs)}>)
         gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs))
     {
-        let ok = unfold!(Self::mul_assign_ok(*self, rhs));
-        let op = unfold!(<u16 as Mul<u16>>::mul_ok(*self, rhs));
-        *self = self.mul<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::mul_assign_ok(self, rhs));
+        let op = unfold!(<u16 as Mul<u16>>::mul_ok(self, rhs));
+        self = self.mul<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -3458,9 +3458,9 @@ impl DivAssign<u16> for u16 {
         needs(&A::Token, bound: A::Bound<{Self::div_assign_ok(self, rhs)}>)
         gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs))
     {
-        let ok = unfold!(Self::div_assign_ok(*self, rhs));
-        let op = unfold!(<u16 as Div<u16>>::div_ok(*self, rhs));
-        *self = self.div<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::div_assign_ok(self, rhs));
+        let op = unfold!(<u16 as Div<u16>>::div_ok(self, rhs));
+        self = self.div<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -3479,9 +3479,9 @@ impl RemAssign<u16> for u16 {
         needs(&A::Token, bound: A::Bound<{Self::rem_assign_ok(self, rhs)}>)
         gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs))
     {
-        let ok = unfold!(Self::rem_assign_ok(*self, rhs));
-        let op = unfold!(<u16 as Rem<u16>>::rem_ok(*self, rhs));
-        *self = self.rem<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::rem_assign_ok(self, rhs));
+        let op = unfold!(<u16 as Rem<u16>>::rem_ok(self, rhs));
+        self = self.rem<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -3500,9 +3500,9 @@ impl ShlAssign<u32> for u16 {
         needs(&A::Token, bound: A::Bound<{Self::shl_assign_ok(self, rhs)}>)
         gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs))
     {
-        let ok = unfold!(Self::shl_assign_ok(*self, rhs));
-        let op = unfold!(<u16 as Shl<u32>>::shl_ok(*self, rhs));
-        *self = self.shl<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::shl_assign_ok(self, rhs));
+        let op = unfold!(<u16 as Shl<u32>>::shl_ok(self, rhs));
+        self = self.shl<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -3525,7 +3525,7 @@ impl ShrAssign<u32> for u16 {
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
         let ok = unfold!(Self::shr_assign_ok(self, rhs));
-        *self = self >> rhs;
+        self = self >> rhs;
     }
 }
 
@@ -3548,7 +3548,7 @@ impl BitAndAssign<u16> for u16 {
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
         let ok = unfold!(Self::bitand_assign_ok(self, rhs));
-        *self = self & rhs;
+        self = self & rhs;
     }
 }
 
@@ -3571,7 +3571,7 @@ impl BitOrAssign<u16> for u16 {
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
         let ok = unfold!(Self::bitor_assign_ok(self, rhs));
-        *self = self | rhs;
+        self = self | rhs;
     }
 }
 
@@ -3594,7 +3594,7 @@ impl BitXorAssign<u16> for u16 {
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
         let ok = unfold!(Self::bitxor_assign_ok(self, rhs));
-        *self = self ^ rhs;
+        self = self ^ rhs;
     }
 }
 
@@ -3832,9 +3832,9 @@ impl AddAssign<u32> for u32 {
         needs(&A::Token, bound: A::Bound<{Self::add_assign_ok(self, rhs)}>)
         gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs))
     {
-        let ok = unfold!(Self::add_assign_ok(*self, rhs));
-        let op = unfold!(<u32 as Add<u32>>::add_ok(*self, rhs));
-        *self = self.add<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::add_assign_ok(self, rhs));
+        let op = unfold!(<u32 as Add<u32>>::add_ok(self, rhs));
+        self = self.add<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -3853,9 +3853,9 @@ impl SubAssign<u32> for u32 {
         needs(&A::Token, bound: A::Bound<{Self::sub_assign_ok(self, rhs)}>)
         gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs))
     {
-        let ok = unfold!(Self::sub_assign_ok(*self, rhs));
-        let op = unfold!(<u32 as Sub<u32>>::sub_ok(*self, rhs));
-        *self = self.sub<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::sub_assign_ok(self, rhs));
+        let op = unfold!(<u32 as Sub<u32>>::sub_ok(self, rhs));
+        self = self.sub<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -3874,9 +3874,9 @@ impl MulAssign<u32> for u32 {
         needs(&A::Token, bound: A::Bound<{Self::mul_assign_ok(self, rhs)}>)
         gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs))
     {
-        let ok = unfold!(Self::mul_assign_ok(*self, rhs));
-        let op = unfold!(<u32 as Mul<u32>>::mul_ok(*self, rhs));
-        *self = self.mul<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::mul_assign_ok(self, rhs));
+        let op = unfold!(<u32 as Mul<u32>>::mul_ok(self, rhs));
+        self = self.mul<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -3895,9 +3895,9 @@ impl DivAssign<u32> for u32 {
         needs(&A::Token, bound: A::Bound<{Self::div_assign_ok(self, rhs)}>)
         gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs))
     {
-        let ok = unfold!(Self::div_assign_ok(*self, rhs));
-        let op = unfold!(<u32 as Div<u32>>::div_ok(*self, rhs));
-        *self = self.div<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::div_assign_ok(self, rhs));
+        let op = unfold!(<u32 as Div<u32>>::div_ok(self, rhs));
+        self = self.div<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -3916,9 +3916,9 @@ impl RemAssign<u32> for u32 {
         needs(&A::Token, bound: A::Bound<{Self::rem_assign_ok(self, rhs)}>)
         gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs))
     {
-        let ok = unfold!(Self::rem_assign_ok(*self, rhs));
-        let op = unfold!(<u32 as Rem<u32>>::rem_ok(*self, rhs));
-        *self = self.rem<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::rem_assign_ok(self, rhs));
+        let op = unfold!(<u32 as Rem<u32>>::rem_ok(self, rhs));
+        self = self.rem<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -3937,9 +3937,9 @@ impl ShlAssign<u32> for u32 {
         needs(&A::Token, bound: A::Bound<{Self::shl_assign_ok(self, rhs)}>)
         gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs))
     {
-        let ok = unfold!(Self::shl_assign_ok(*self, rhs));
-        let op = unfold!(<u32 as Shl<u32>>::shl_ok(*self, rhs));
-        *self = self.shl<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::shl_assign_ok(self, rhs));
+        let op = unfold!(<u32 as Shl<u32>>::shl_ok(self, rhs));
+        self = self.shl<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -3962,7 +3962,7 @@ impl ShrAssign<u32> for u32 {
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
         let ok = unfold!(Self::shr_assign_ok(self, rhs));
-        *self = self >> rhs;
+        self = self >> rhs;
     }
 }
 
@@ -3985,7 +3985,7 @@ impl BitAndAssign<u32> for u32 {
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
         let ok = unfold!(Self::bitand_assign_ok(self, rhs));
-        *self = self & rhs;
+        self = self & rhs;
     }
 }
 
@@ -4008,7 +4008,7 @@ impl BitOrAssign<u32> for u32 {
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
         let ok = unfold!(Self::bitor_assign_ok(self, rhs));
-        *self = self | rhs;
+        self = self | rhs;
     }
 }
 
@@ -4031,7 +4031,7 @@ impl BitXorAssign<u32> for u32 {
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
         let ok = unfold!(Self::bitxor_assign_ok(self, rhs));
-        *self = self ^ rhs;
+        self = self ^ rhs;
     }
 }
 
@@ -4269,9 +4269,9 @@ impl AddAssign<u64> for u64 {
         needs(&A::Token, bound: A::Bound<{Self::add_assign_ok(self, rhs)}>)
         gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs))
     {
-        let ok = unfold!(Self::add_assign_ok(*self, rhs));
-        let op = unfold!(<u64 as Add<u64>>::add_ok(*self, rhs));
-        *self = self.add<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::add_assign_ok(self, rhs));
+        let op = unfold!(<u64 as Add<u64>>::add_ok(self, rhs));
+        self = self.add<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -4290,9 +4290,9 @@ impl SubAssign<u64> for u64 {
         needs(&A::Token, bound: A::Bound<{Self::sub_assign_ok(self, rhs)}>)
         gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs))
     {
-        let ok = unfold!(Self::sub_assign_ok(*self, rhs));
-        let op = unfold!(<u64 as Sub<u64>>::sub_ok(*self, rhs));
-        *self = self.sub<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::sub_assign_ok(self, rhs));
+        let op = unfold!(<u64 as Sub<u64>>::sub_ok(self, rhs));
+        self = self.sub<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -4311,9 +4311,9 @@ impl MulAssign<u64> for u64 {
         needs(&A::Token, bound: A::Bound<{Self::mul_assign_ok(self, rhs)}>)
         gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs))
     {
-        let ok = unfold!(Self::mul_assign_ok(*self, rhs));
-        let op = unfold!(<u64 as Mul<u64>>::mul_ok(*self, rhs));
-        *self = self.mul<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::mul_assign_ok(self, rhs));
+        let op = unfold!(<u64 as Mul<u64>>::mul_ok(self, rhs));
+        self = self.mul<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -4332,9 +4332,9 @@ impl DivAssign<u64> for u64 {
         needs(&A::Token, bound: A::Bound<{Self::div_assign_ok(self, rhs)}>)
         gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs))
     {
-        let ok = unfold!(Self::div_assign_ok(*self, rhs));
-        let op = unfold!(<u64 as Div<u64>>::div_ok(*self, rhs));
-        *self = self.div<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::div_assign_ok(self, rhs));
+        let op = unfold!(<u64 as Div<u64>>::div_ok(self, rhs));
+        self = self.div<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -4353,9 +4353,9 @@ impl RemAssign<u64> for u64 {
         needs(&A::Token, bound: A::Bound<{Self::rem_assign_ok(self, rhs)}>)
         gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs))
     {
-        let ok = unfold!(Self::rem_assign_ok(*self, rhs));
-        let op = unfold!(<u64 as Rem<u64>>::rem_ok(*self, rhs));
-        *self = self.rem<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::rem_assign_ok(self, rhs));
+        let op = unfold!(<u64 as Rem<u64>>::rem_ok(self, rhs));
+        self = self.rem<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -4374,9 +4374,9 @@ impl ShlAssign<u32> for u64 {
         needs(&A::Token, bound: A::Bound<{Self::shl_assign_ok(self, rhs)}>)
         gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs))
     {
-        let ok = unfold!(Self::shl_assign_ok(*self, rhs));
-        let op = unfold!(<u64 as Shl<u32>>::shl_ok(*self, rhs));
-        *self = self.shl<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::shl_assign_ok(self, rhs));
+        let op = unfold!(<u64 as Shl<u32>>::shl_ok(self, rhs));
+        self = self.shl<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -4399,7 +4399,7 @@ impl ShrAssign<u32> for u64 {
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
         let ok = unfold!(Self::shr_assign_ok(self, rhs));
-        *self = self >> rhs;
+        self = self >> rhs;
     }
 }
 
@@ -4422,7 +4422,7 @@ impl BitAndAssign<u64> for u64 {
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
         let ok = unfold!(Self::bitand_assign_ok(self, rhs));
-        *self = self & rhs;
+        self = self & rhs;
     }
 }
 
@@ -4445,7 +4445,7 @@ impl BitOrAssign<u64> for u64 {
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
         let ok = unfold!(Self::bitor_assign_ok(self, rhs));
-        *self = self | rhs;
+        self = self | rhs;
     }
 }
 
@@ -4468,7 +4468,7 @@ impl BitXorAssign<u64> for u64 {
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
         let ok = unfold!(Self::bitxor_assign_ok(self, rhs));
-        *self = self ^ rhs;
+        self = self ^ rhs;
     }
 }
 
@@ -4706,9 +4706,9 @@ impl AddAssign<u8> for u8 {
         needs(&A::Token, bound: A::Bound<{Self::add_assign_ok(self, rhs)}>)
         gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs))
     {
-        let ok = unfold!(Self::add_assign_ok(*self, rhs));
-        let op = unfold!(<u8 as Add<u8>>::add_ok(*self, rhs));
-        *self = self.add<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::add_assign_ok(self, rhs));
+        let op = unfold!(<u8 as Add<u8>>::add_ok(self, rhs));
+        self = self.add<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -4727,9 +4727,9 @@ impl SubAssign<u8> for u8 {
         needs(&A::Token, bound: A::Bound<{Self::sub_assign_ok(self, rhs)}>)
         gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs))
     {
-        let ok = unfold!(Self::sub_assign_ok(*self, rhs));
-        let op = unfold!(<u8 as Sub<u8>>::sub_ok(*self, rhs));
-        *self = self.sub<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::sub_assign_ok(self, rhs));
+        let op = unfold!(<u8 as Sub<u8>>::sub_ok(self, rhs));
+        self = self.sub<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -4748,9 +4748,9 @@ impl MulAssign<u8> for u8 {
         needs(&A::Token, bound: A::Bound<{Self::mul_assign_ok(self, rhs)}>)
         gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs))
     {
-        let ok = unfold!(Self::mul_assign_ok(*self, rhs));
-        let op = unfold!(<u8 as Mul<u8>>::mul_ok(*self, rhs));
-        *self = self.mul<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::mul_assign_ok(self, rhs));
+        let op = unfold!(<u8 as Mul<u8>>::mul_ok(self, rhs));
+        self = self.mul<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -4769,9 +4769,9 @@ impl DivAssign<u8> for u8 {
         needs(&A::Token, bound: A::Bound<{Self::div_assign_ok(self, rhs)}>)
         gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs))
     {
-        let ok = unfold!(Self::div_assign_ok(*self, rhs));
-        let op = unfold!(<u8 as Div<u8>>::div_ok(*self, rhs));
-        *self = self.div<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::div_assign_ok(self, rhs));
+        let op = unfold!(<u8 as Div<u8>>::div_ok(self, rhs));
+        self = self.div<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -4790,9 +4790,9 @@ impl RemAssign<u8> for u8 {
         needs(&A::Token, bound: A::Bound<{Self::rem_assign_ok(self, rhs)}>)
         gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs))
     {
-        let ok = unfold!(Self::rem_assign_ok(*self, rhs));
-        let op = unfold!(<u8 as Rem<u8>>::rem_ok(*self, rhs));
-        *self = self.rem<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::rem_assign_ok(self, rhs));
+        let op = unfold!(<u8 as Rem<u8>>::rem_ok(self, rhs));
+        self = self.rem<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -4811,9 +4811,9 @@ impl ShlAssign<u32> for u8 {
         needs(&A::Token, bound: A::Bound<{Self::shl_assign_ok(self, rhs)}>)
         gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs))
     {
-        let ok = unfold!(Self::shl_assign_ok(*self, rhs));
-        let op = unfold!(<u8 as Shl<u32>>::shl_ok(*self, rhs));
-        *self = self.shl<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::shl_assign_ok(self, rhs));
+        let op = unfold!(<u8 as Shl<u32>>::shl_ok(self, rhs));
+        self = self.shl<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -4836,7 +4836,7 @@ impl ShrAssign<u32> for u8 {
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
         let ok = unfold!(Self::shr_assign_ok(self, rhs));
-        *self = self >> rhs;
+        self = self >> rhs;
     }
 }
 
@@ -4859,7 +4859,7 @@ impl BitAndAssign<u8> for u8 {
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
         let ok = unfold!(Self::bitand_assign_ok(self, rhs));
-        *self = self & rhs;
+        self = self & rhs;
     }
 }
 
@@ -4882,7 +4882,7 @@ impl BitOrAssign<u8> for u8 {
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
         let ok = unfold!(Self::bitor_assign_ok(self, rhs));
-        *self = self | rhs;
+        self = self | rhs;
     }
 }
 
@@ -4905,7 +4905,7 @@ impl BitXorAssign<u8> for u8 {
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
         let ok = unfold!(Self::bitxor_assign_ok(self, rhs));
-        *self = self ^ rhs;
+        self = self ^ rhs;
     }
 }
 
@@ -5143,9 +5143,9 @@ impl AddAssign<usize> for usize {
         needs(&A::Token, bound: A::Bound<{Self::add_assign_ok(self, rhs)}>)
         gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs))
     {
-        let ok = unfold!(Self::add_assign_ok(*self, rhs));
-        let op = unfold!(<usize as Add<usize>>::add_ok(*self, rhs));
-        *self = self.add<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::add_assign_ok(self, rhs));
+        let op = unfold!(<usize as Add<usize>>::add_ok(self, rhs));
+        self = self.add<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -5164,9 +5164,9 @@ impl SubAssign<usize> for usize {
         needs(&A::Token, bound: A::Bound<{Self::sub_assign_ok(self, rhs)}>)
         gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs))
     {
-        let ok = unfold!(Self::sub_assign_ok(*self, rhs));
-        let op = unfold!(<usize as Sub<usize>>::sub_ok(*self, rhs));
-        *self = self.sub<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::sub_assign_ok(self, rhs));
+        let op = unfold!(<usize as Sub<usize>>::sub_ok(self, rhs));
+        self = self.sub<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -5185,9 +5185,9 @@ impl MulAssign<usize> for usize {
         needs(&A::Token, bound: A::Bound<{Self::mul_assign_ok(self, rhs)}>)
         gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs))
     {
-        let ok = unfold!(Self::mul_assign_ok(*self, rhs));
-        let op = unfold!(<usize as Mul<usize>>::mul_ok(*self, rhs));
-        *self = self.mul<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::mul_assign_ok(self, rhs));
+        let op = unfold!(<usize as Mul<usize>>::mul_ok(self, rhs));
+        self = self.mul<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -5206,9 +5206,9 @@ impl DivAssign<usize> for usize {
         needs(&A::Token, bound: A::Bound<{Self::div_assign_ok(self, rhs)}>)
         gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs))
     {
-        let ok = unfold!(Self::div_assign_ok(*self, rhs));
-        let op = unfold!(<usize as Div<usize>>::div_ok(*self, rhs));
-        *self = self.div<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::div_assign_ok(self, rhs));
+        let op = unfold!(<usize as Div<usize>>::div_ok(self, rhs));
+        self = self.div<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -5227,9 +5227,9 @@ impl RemAssign<usize> for usize {
         needs(&A::Token, bound: A::Bound<{Self::rem_assign_ok(self, rhs)}>)
         gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs))
     {
-        let ok = unfold!(Self::rem_assign_ok(*self, rhs));
-        let op = unfold!(<usize as Rem<usize>>::rem_ok(*self, rhs));
-        *self = self.rem<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::rem_assign_ok(self, rhs));
+        let op = unfold!(<usize as Rem<usize>>::rem_ok(self, rhs));
+        self = self.rem<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -5248,9 +5248,9 @@ impl ShlAssign<u32> for usize {
         needs(&A::Token, bound: A::Bound<{Self::shl_assign_ok(self, rhs)}>)
         gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs))
     {
-        let ok = unfold!(Self::shl_assign_ok(*self, rhs));
-        let op = unfold!(<usize as Shl<u32>>::shl_ok(*self, rhs));
-        *self = self.shl<A>(rhs) # {bound: A::weaken(bound, _)};
+        let ok = unfold!(Self::shl_assign_ok(self, rhs));
+        let op = unfold!(<usize as Shl<u32>>::shl_ok(self, rhs));
+        self = self.shl<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -5273,7 +5273,7 @@ impl ShrAssign<u32> for usize {
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
         let ok = unfold!(Self::shr_assign_ok(self, rhs));
-        *self = self >> rhs;
+        self = self >> rhs;
     }
 }
 
@@ -5296,7 +5296,7 @@ impl BitAndAssign<usize> for usize {
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
         let ok = unfold!(Self::bitand_assign_ok(self, rhs));
-        *self = self & rhs;
+        self = self & rhs;
     }
 }
 
@@ -5319,7 +5319,7 @@ impl BitOrAssign<usize> for usize {
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
         let ok = unfold!(Self::bitor_assign_ok(self, rhs));
-        *self = self | rhs;
+        self = self | rhs;
     }
 }
 
@@ -5342,7 +5342,7 @@ impl BitXorAssign<usize> for usize {
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
         let ok = unfold!(Self::bitxor_assign_ok(self, rhs));
-        *self = self ^ rhs;
+        self = self ^ rhs;
     }
 }
 
