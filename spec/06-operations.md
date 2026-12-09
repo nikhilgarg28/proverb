@@ -54,10 +54,9 @@ mathematical remainder would fit.
 
 | Proved | Checked |
 |---|---|
-| Index `v[i]` and slice `v[a..b]` | `+`, `-`, `*`, negation |
+| Index `v[i]` and slice `v[a..b]` | `+`, `-`, `*`, `<<`, negation |
 | Division and remainder: divisor is not zero; signed remainder also excludes `MIN % -1` | Narrowing integer conversion |
 | | Signed `MIN / -1`, as an overflow |
-| | `<<` whose exact result does not fit |
 | `unwrap` and `expect` on `Option` and `Result` | |
 | `split_at`, `swap(i, j)`, `first`, `last` | |
 | A `str` slice `s[a..b]`: bounds, and both ends on character boundaries | |
@@ -90,8 +89,10 @@ The meaning of the program does not change.
 
 r[ops.result-facts]
 Built-in operators give the obvious facts about their results: for unsigned
-`r = x % y`, `r < y`; for `r = x / y` with `y > 0`, `r <= x`; and similarly
-for shifts, `min` and `max`.
+`r = x % y`, `r < y`; for `r = x / y` with `y > 0`, `r <= x`; for
+`r = x >> n`, `r * 2^n <= x < (r + 1) * 2^n`, so `r <= x` when `x >= 0`;
+and similarly for `min` and `max`. The result of `x << n` is the product
+`x * 2^n` (`logic.runtime-arith`).
 
 r[ops.index]
 `v[i]` is bound to the accessor traits `Index` and `IndexMut`, as prefix

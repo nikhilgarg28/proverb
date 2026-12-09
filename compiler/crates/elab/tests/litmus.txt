@@ -118,7 +118,8 @@ ops-int/as-narrowing-fact.reject.prvb: 1 left out
 ops-int/bool-bit-operators.accept.prvb: core accepts
 ops-int/le-load.accept.prvb: 1 left out
 ops-int/left-shift-fits.accept.prvb: core rejects
-ops-int/left-shift-loses-bits.reject.prvb: 1 left out
+ops-int/left-shift-loses-bits.reject.prvb: core rejects
+ops-int/left-shift-overflow.accept.prvb: core accepts
 ops-int/right-shift-past-width.accept.prvb: 1 left out
 ops-int/right-shift-past-width.reject.prvb: core rejects
 ops-int/shift-by-u32.accept.prvb: 1 left out

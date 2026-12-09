@@ -3,5 +3,5 @@
 //~ rfc: 0031
 
 fn wrong() -> (r: (u8, bool)) gives(@(r === (0, false))) {
-    128u8.overflowing_shl(1u32) //~ error[P0312]: overflow flag reports discarded bits
+    128u8.overflowing_shl(1u32) //~ error[P0312]: overflow flag reports a result that does not fit
 }

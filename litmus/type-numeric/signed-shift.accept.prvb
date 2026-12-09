@@ -1,4 +1,4 @@
-//~ question: Does a signed right shift sign-extend independently of truncating division?
+//~ question: Do signed shifts keep their mathematical meaning: right shift as floor division, left shift as an exact product?
 //~ spec: ops.int.bits
 //~ rfc: 0031
 

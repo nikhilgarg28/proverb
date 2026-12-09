@@ -1,0 +1,8 @@
+//~ question: Does a checked left shift whose result does not fit abort, rather than drop bits?
+//~ spec: ops.int.bits, ops.split
+//~ rfc: 0031
+//~ run: left() => abort
+//~ run: fits() => -128
+
+fn left() -> i8 { 64i8 << 1u32 }
+fn fits() -> i8 { -64i8 << 1u32 }
