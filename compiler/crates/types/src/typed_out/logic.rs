@@ -289,6 +289,7 @@ impl<'a> Emit<'a> {
             K::QuantExpr => self.quant(n)?,
             K::Lit => return self.lit_term(n),
             K::PathExpr if self.unit_variant(n).is_some() => self.unit_variant(n).unwrap(),
+            K::FieldExpr if !self.field_of_place(n) => return self.logic_field(n),
             K::PathExpr | K::FieldExpr => return self.read(n),
             K::CallExpr if self.variant_callee(n).is_some() => self.logic_variant(n)?,
             K::CallExpr | K::MethodCall => {
@@ -715,6 +716,45 @@ impl<'a> Emit<'a> {
             _ => return unsupported(at, "a value whose model is not computed yet"),
         };
         Ok(Some(self.intern(m)))
+    }
+
+    /// Whether `n`, a field, is of a place, which is read as run-time code.
+    fn field_of_place(&self, n: Node<'a>) -> bool {
+        n.children()
+            .find(|c| !c.is_token())
+            .is_some_and(|base| self.place_expr(base))
+    }
+
+    /// A field of a logical value that is not a place, as of `final!(x)`:
+    /// the field of the term, at its model type.
+    fn logic_field(&mut self, n: Node<'a>) -> R<t::Expr> {
+        let Some(base) = n.children().find(|c| !c.is_token()) else {
+            return unsupported(n, "a field with no value");
+        };
+        let Some(field) = n
+            .children()
+            .filter(|c| matches!(c.kind(), K::Ident | K::Int))
+            .last()
+        else {
+            return unsupported(n, "a field with no name");
+        };
+        let base = self.term(base)?;
+        let Some(&checked) = self.body.exprs.get(&n.index()) else {
+            return unsupported(n, "an expression this stage did not type");
+        };
+        let ty = match self.model_ty(n, checked)? {
+            Some(m) => m,
+            None => self.ty(n, checked)?,
+        };
+        Ok(t::Expr {
+            node: t::NodeId(n.index()),
+            ty,
+            role: self.role(ty),
+            kind: t::ExprKind::Field {
+                base: Box::new(base),
+                field: field.text(self.text).to_string(),
+            },
+        })
     }
 
     /// `<T as Model>::M` of std's `Model` (language item `model`).
