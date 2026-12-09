@@ -180,31 +180,84 @@ pub enum Compile {
     Shared,
 }
 
-/// The choice of [`Compile`] for each instance: the generic function's name
-/// and its type arguments. It is asked once per instance, from any thread,
-/// so it must be a pure function of its arguments.
-pub type Policy<'a> = &'a (dyn Fn(&str, &[c::Ty]) -> Compile + Sync);
-
-/// The policy that specializes every instance.
-pub fn specialize_all(_: &str, _: &[c::Ty]) -> Compile {
-    Compile::Specialized
+/// Which instances of generic functions are specialized and which go
+/// through their function's shared body (issues/witness-table-dictionaries.md,
+/// P1). The choice is made per generic function from the program alone, so
+/// it is the same on every thread and for every thread count.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Specialization {
+    /// Every instance is specialized.
+    AlwaysSpecialize,
+    /// Every instance goes through the shared body.
+    AlwaysShare,
+    /// An instance is specialized when its generic function's body has at
+    /// most this many statements ([`statement_count`]), and goes through
+    /// the shared body otherwise.
+    Threshold(usize),
 }
 
-/// The policy that compiles every instance through the shared body.
-pub fn share_all(_: &str, _: &[c::Ty]) -> Compile {
-    Compile::Shared
+impl Specialization {
+    /// How an instance of the generic function `name` is compiled.
+    pub(crate) fn compile(self, cx: &Cx<'_>, name: &str) -> Compile {
+        match self {
+            Specialization::AlwaysSpecialize => Compile::Specialized,
+            Specialization::AlwaysShare => Compile::Shared,
+            Specialization::Threshold(n) => match cx.bodies.get(name) {
+                Some(body) if statement_count(body) > n => Compile::Shared,
+                _ => Compile::Specialized,
+            },
+        }
+    }
+}
+
+/// The number of statements in a body: every statement form counts one,
+/// with the statements nested in it.
+pub fn statement_count(s: &c::Stmt) -> usize {
+    use c::Stmt as S;
+    1 + match s {
+        S::Var { rest, .. }
+        | S::Assign { rest, .. }
+        | S::LetE { rest, .. }
+        | S::Take { rest, .. }
+        | S::Put { rest, .. }
+        | S::Unpack { rest, .. }
+        | S::Destruct { rest, .. }
+        | S::Pack { rest, .. }
+        | S::Select { rest, .. }
+        | S::EndE { rest, .. }
+        | S::Clear { rest, .. }
+        | S::Hold { rest, .. }
+        | S::HoldCall { rest, .. }
+        | S::Release { rest, .. }
+        | S::Enter { rest, .. } => statement_count(rest),
+        S::Case { arms, .. } => arms.iter().map(|(_, (_, b))| statement_count(b)).sum(),
+        S::CasePlace { arms, .. } => arms.iter().map(|(_, b)| statement_count(b)).sum(),
+        S::Join { body, rest, .. } | S::Loop { body, rest, .. } => {
+            statement_count(body) + statement_count(rest)
+        }
+        S::Jump { .. }
+        | S::Continue { .. }
+        | S::Break { .. }
+        | S::Ret { .. }
+        | S::RetPlaces { .. }
+        | S::Abort => 0,
+    }
 }
 
 /// Erase a checked chapter 13 program, specializing every generic function.
 pub fn erase(checked: &Checked13<'_>, threads: usize) -> Result<Program> {
-    erase_with(checked, &specialize_all, threads)
+    erase_with(checked, Specialization::AlwaysSpecialize, threads)
 }
 
 /// Erase a checked chapter 13 program, compiling each instance of a generic
 /// function as `policy` says, and lowering functions on `threads` threads
 /// (0: as many as the machine has). The output is the same for every thread
 /// count.
-pub fn erase_with(checked: &Checked13<'_>, policy: Policy<'_>, threads: usize) -> Result<Program> {
+pub fn erase_with(
+    checked: &Checked13<'_>,
+    policy: Specialization,
+    threads: usize,
+) -> Result<Program> {
     let cx = Cx::new(checked.program)?;
     link::link(&cx, policy, threads)
 }
