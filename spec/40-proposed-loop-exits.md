@@ -11,17 +11,20 @@ The std side of `ops.for.place` (`Iterator::step`, `Range<T>`, the slice
 iterator) is a separate std design.
 
 r[ops.loop.named]
-`while h: c { body }`, with `c` a Boolean expression and no `let` link,
-binds `h` as `if h: c` does (`ops.match.named`): in `body` to a proof of
-`c` (`@C`), and after the loop to a proof of `!C`, which is what the
-`else` of a named `if` knows. When a `break` leaves the loop, the
-condition's negation is not known after it, so `h` is not bound there;
-the name then means what it meant before the loop, and if nothing, using
-it is an error that suggests a `gives` on the loop (`ops.loop.gives`).
-`while h: let p = e` (`ops.match.named.let`, RFC 0039) names the body's
-fact only: after the loop, as after the `else` of `if h: let`, the fact
-`!matches!(e, p)` of `ops.match.while-let` is unnamed. As for `if h: c`,
-a condition that states no proposition makes the name an error.
+`while h: c { body } else { b }`, with `c` a Boolean expression and no
+`let` link, binds `h` as `if h: c` does (`ops.match.named`): in `body` to
+a proof of `c` (`@C`), and in the `else` block `b` (`ops.loop.gives`) to
+a proof of `!C`, which is what the `else` of a named `if` knows. `h` is
+the loop's own name: it is never in scope after the loop, with or without
+a `break`. A fact leaves the loop through its `gives`, proved at each exit
+(the `else` block's tail at the condition-false exit, using `h` there).
+After the loop the name means what it meant before it, and if nothing,
+using it is an error that suggests a `gives` on the loop. The unnamed
+`!C` after a loop no `break` leaves (`logic.facts.loop-exit`) is
+unchanged. `while h: let p = e` (`ops.match.named.let`, RFC 0039) names
+the body's fact only; as after the `else` of `if h: let`, the fact
+`!matches!(e, p)` of `ops.match.while-let` is unnamed in `b`. As for
+`if h: c`, a condition that states no proposition makes the name an error.
 
 r[ops.loop.gives]
 A loop may state what holds when it ends: `while c gives(h: @Q) { .. }`,
@@ -103,8 +106,9 @@ after(i, n, stop)#(e);
 ### Examples
 
 A loop invariant is a kept proof binding (`logic.kept`); there is no
-other construct. The classic sum keeps `s === tri(i)`, and the named
-condition gives `!(i < n)` after the loop:
+other construct. The classic sum keeps `s === tri(i)`; the condition's name is the
+loop's own, so the `else` block, where `h` proves `!(i < n)`, gives the
+result:
 
 ```
 fn sum_to(n: u32) -> (s: Nat) gives(@(s === tri(n))) {
@@ -115,8 +119,9 @@ fn sum_to(n: u32) -> (s: Nat) gives(@(s === tri(n))) {
         i = i + 1;                        // h: i < n, so i + 1 fits
         s = s + i;
         inv = _;                          // re-proved at the new i and s
+    } else {
+        s                                 // h: !(i < n) and inv give i === n, so the gives holds
     }
-    s                                     // h: !(i < n) and inv give i === n
 }
 ```
 
@@ -212,8 +217,8 @@ loop's position is stated over `it`'s model. `ops.for.lend` applies to
 `for x # (st) in ..` names that proof, as `let r # (st) = it.next();`
 names a call's (`fn.contract.explicit`); `# {e: st}` binds by name. Like
 `h` in `while h: c`, `st` proves the `Some` step in the body and the
-`None` step in `b` and after a loop that no `break` leaves; after a loop
-that a `break` leaves it is out of scope. A `let` link takes the same
+`None` step in the `else` block `b`, and is never in scope after the
+loop: what the end step proves leaves through the loop's `gives`. A `let` link takes the same
 form, binding its call's `gives` (`while let Some(x) # (st) = it.next()`),
 and the built-in range loop names its fact the same way
 (`for i # (st) in a..b`, `st: @(a <= i && i < b)`). Without `#` these
@@ -223,11 +228,13 @@ facts are known unnamed.
 let mut r = 0..v.len();
 let mut s: Nat = 0;
 let mut inv: @(s === sum(v, r.start) && r.start <= r.end && r.end === v.len()) = _;
-for i # (st) in &mut r {      // st: Range::step(r₀, Some(i), r)
+let total = for i # (st) in &mut r {   // st: Range::step(r₀, Some(i), r)
     s = s + v[i];
     let u = unfold!(sum(v, i + 1));
     inv = _;
-}                             // st: Range::step(r₀, None, r), so r.start === v.len()
+} else {
+    s                         // st: Range::step(r₀, None, r), so r.start === v.len()
+};
 ```
 
 ## Revised rules

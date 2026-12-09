@@ -19,14 +19,14 @@ with every proof explicitly capturable.
 | # | Question | Options | Recommended |
 |---|---|---|---|
 | L1 | How is a fact after a loop with breaks stated? | (a) a loop `gives(h: @Q)`, proved at every exit, `h` after the loop; (b) `while h: c` gives `@(!C \|\| P1 \|\| ..)` from `break # (pi)`; (c) kept bindings only, as today | (a) |
-| L2 | Does `while h: c` name the condition? | (a) yes: `@C` in the body, `@!C` after a loop no `break` leaves, out of scope otherwise; (b) in the body only | (a) |
+| L2 | Does `while h: c` name the condition? | (a) yes: `@C` in the body, `@!C` after a loop no `break` leaves, out of scope otherwise; (b) in the body only; (c) `@C` in the body and `@!C` in the `else` block, never after the loop (facts leave through `gives`) | (c), the owner's revision |
 | L3 | How does a `break` pass proofs? | (a) `break # (p)` / `break e # (p)`, as `return e # (p)`; holes otherwise; (b) holes only | (a) |
 | L4 | Which loops take `gives`? | (a) `while`, `while let`, `for` and `loop`; (b) `while` only | (a) |
 | L5 | May a loop's `gives` hold permissions? | (a) proofs only; (b) what a function's `gives` holds: proofs and permissions, each exit passing them found by exact type or explicitly | (b) |
 | L6 | How does the condition-false exit pass proofs and a value? | (a) by writing the loop as `loop { if h: !c { break # (p); } .. }`, no new syntax; (b) `else # (p)`, a proof slot only; (c) an `else` block after the body of `while`/`for`, run only at that exit, giving the loop's value and its `gives` entries on its tail (`v # (p)`), as a `break` does; no `else` means `()`; `loop` takes none | (c) |
 | L7 | How are a loop's entries bound? | (a) as a call's: `let r # (e) = loop gives(..) { .. };`, `let _ # (e) = while ..;`, unbound entries unnamed facts; the block's names label entries for `break # {h: p}`; (b) the block's names bind after the loop directly | (a) |
 | L8 | How does a `for` loop state a fact about its position (the processed prefix), which most loop postconditions need? | (a) `for x in &mut it` advances a named iterator in place; kept bindings and `gives` mention its model (`r.start`, `it.pos`); `a..b` is a std `Range<T>` with `next` contracts, `&mut I: Iterator`, `ops.for.lend` only when `&mut p` is not an `Iterator`; (b) no change: such loops are written as `while` over a counter | (a) |
-| L9 | Can each step's `next` proof be named? | (a) `for x # (s) in &mut it` (and `while let p # (s) = e`, `for i # (s) in a..b`): `#` after the pattern as in `let`; `s` proves the `Some` step in the body and the `None` step in `else` and after a loop no `break` leaves, like `h` in `while h: c`; (b) no name: the step fact is known unnamed only | (a) |
+| L9 | Can each step's `next` proof be named? | (a) `for x # (st) in &mut it` (and `while let p # (st) = e`): `#` after the pattern as in `let`; `st` proves the `Some` step in the body and the `None` step in the `else` block, never after the loop; (b) no name: the step fact is known unnamed only | (a) |
 
 ## Log
 
@@ -94,3 +94,12 @@ L3 (a), L4 (a), L5 (b), L6 (c), L7 (a), L8 (a), L9 (a). He confirmed the
 full `else` block, `Iterator::step` tied to `next`, iterating a named
 iterator in place, and `for x # (st) in ..`. The std side (`step`,
 `Range<T>`, the slice iterator) goes to a std design PR.
+
+### 2026-12-09, names stay in the loop
+
+After acceptance the owner revised L2: a loop's names (`h` of
+`while h: c`, `st` of `for x # (st) in ..` and of a `let` link) are never
+in scope after the loop, even when no `break` leaves it; a fact leaves
+through the loop's `gives`, proved in the `else` block where `h: !C` is
+known. L2 is now (c) and L9 follows. The unnamed `!C` after a breakless
+loop (`logic.facts.loop-exit`, an earlier rule) is unchanged.
