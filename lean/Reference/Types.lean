@@ -638,6 +638,14 @@ private def logicalStructIndices (w : World) (declaration : RDef) : Option Nat :
     let params ← f.child node "Params"
     return ((f.nodes params).filter (fun p => f.kind p == "Param")).size
 
+/-- The associated type of std's `Model` (`M`), by the trait's key. -/
+def modelMember (w : World) (key : String) : Option String := do
+  let (fi, decl) ← w.locate key
+  let f := w.files[fi]!.src
+  let items ← f.child decl "ItemList"
+  let m ← (f.nodes items).find? fun m => f.kind m == "TypeItem"
+  return f.text (← f.child m "Ident")
+
 /-- Read a written type with exact declaration-reading cycle keys. -/
 partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := []) : Ty :=
   let tf := w.files[sc.file]!
@@ -748,6 +756,12 @@ where
       -- the root permissions (`perm.root`), by their bare names
       | .builtin "perm" name => .adt name []
       | .builtin _ _ => .unknown
+      -- `ModelOf<T>`, which std is still to declare as `<T as Model>::M`
+      | .planned "logical" "ModelOf" => match args, w.lang.get? "model" with
+        | [a], some key => match modelMember w key with
+          | some m => .assoc key m [a]
+          | none => .unknown
+        | _, _ => .unknown
       | .planned _ _ => .unknown
       | .loc _ "associated" | .member =>
         let query := s!"short:{sc.file}:{n}"
@@ -1073,11 +1087,11 @@ partial def nestedFunctions (f : SFile) (n : Nat) (inside : Bool := false) : Arr
 def langAttr (f : SFile) (n : Nat) : Option String := Id.run do
   for a in f.nodes n do
     if f.kind a != "Attr" then continue
-    let t := String.mk ((f.text a).toList.filter (fun c => !c.isWhitespace))
+    let t := String.ofList ((f.text a).toList.filter (fun c => !c.isWhitespace))
     let pre := "#[attr(Lang{item:\""
     let post := "\"})]"
     if t.startsWith pre && t.endsWith post then
-      return some ((t.drop pre.length).dropRight post.length).toString
+      return some ((t.drop pre.length).dropEnd post.length).toString
   return none
 
 def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
