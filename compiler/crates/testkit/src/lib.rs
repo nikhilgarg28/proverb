@@ -256,6 +256,14 @@ pub fn run_c_with_objects(
     }
 }
 
+/// Compile erased runtime IR to C with the test harness around its `main`,
+/// run it, and return what the harness prints (`returns <value>`).
+pub fn run_ir_c(ir: &Program, optimized: bool, sanitize: bool) -> Result<String> {
+    let mut source = proverb_backend_c::emit(ir, &test_options())?;
+    source.push_str(&proverb_backend_c::namespace_types(ir, &harness(ir)?));
+    run_c(&source, optimized, sanitize)
+}
+
 pub fn run_program(p: &proverb_core::Program, optimized: bool, sanitize: bool) -> Result<String> {
     run_program_c(p, optimized, sanitize, false)
 }

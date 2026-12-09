@@ -1,0 +1,445 @@
+import Proverb.CoreSpec.Kernel
+
+/-!
+# Chapter 13 core, run
+
+An interpreter of the run-time semantics of chapter 13
+(`core.dyn.state`, `core.dyn.erasure`, `core.dyn.steps`, `core.dyn.stuck`),
+for programs over the kernel logic. It is the reference that the compiled
+program is compared with (`cargo xtask diff-run`), and that the run of the
+erased program is compared with in Lean.
+
+The state is the one the chapter describes: a heap of blocks of cells, a
+stack of frames binding names to locations, and the statement. A cell
+holds a primitive value, a pointer, the address of a function, the tag of
+an enum, or nothing. A type's size P is its number of cells: one for a
+scalar, a pointer or a function address; the sum of its runtime components
+for a tuple or a struct, where a logical field has none; one for the tag
+and the largest payload for an enum. A place P of an unsized type, `[T]` or
+`str`, is a location with a length.
+
+What erases has no step here: logical terms and statements, the logical
+parameters of calls, joins and loops, and every call P of an erased function,
+whose result is the one value P of a type of no cells. A move reads storage
+without invalidating it.
+
+Statics and primitive operations are not here yet: chapter 13 has no
+declaration of either in this model (`issues/core-conformance-stages.md`,
+question 3). A call P of a function with no body is stuck.
+
+Fuel bounds the steps of a run, so that a program that loops is reported,
+not run forever. Nothing is proved about this interpreter.
+-/
+namespace Proverb.CoreSpec.Run
+open Proverb.CoreSpec Proverb.CoreSpec.Kernel
+
+/-- What a cell holds. -/
+inductive Cell where
+  | empty
+  | int (v : Int)
+  | bool (b : Bool)
+  | char (c : Nat)
+  /-- A location: a block and an offset in it, in cells. -/
+  | ptr (block off : Nat)
+  /-- The address of a function at its type arguments. -/
+  | fn (g : String) (types : List Kernel.Ty)
+  | tag (variant : Nat)
+  deriving Inhabited
+
+structure Loc where
+  block : Nat
+  off : Nat
+  deriving Inhabited, BEq
+
+/-- What a name is bound to: a location with its type, and the length of an
+unsized place; or, for a tuple of places, one binding per component. -/
+inductive Binding where
+  | at (l : Loc) (ty : Kernel.Ty) (len : Option Nat)
+  | parts (bs : List Binding) (ty : Kernel.Ty)
+  deriving Inhabited
+
+/-- Why a run stopped short of returning: the abort state, or no step. -/
+inductive Stop where
+  /-- The abort state (`abort`, `core.dyn.steps`). -/
+  | abort
+  /-- `core.dyn.stuck`: undefined behaviour, or a form this model does not
+  run. -/
+  | stuck (why : String)
+  | outOfFuel
+  deriving Inhabited, Repr
+
+/-- How a statement ended. -/
+inductive Flow where
+  | ret (cells : List Cell)
+  /-- An accessor's yielded places. -/
+  | retPlaces (bs : List Binding)
+  | jump (j : String)
+  | cont (l : String)
+  | brk (l : String)
+  deriving Inhabited
+
+/-- The heap: a block per allocation; a freed block is `none`. -/
+structure Heap where
+  blocks : Array (Option (Array Cell)) := #[]
+  fuel : Nat
+
+abbrev M := StateT Heap (Except Stop)
+
+def stuck {α : Type} (why : String) : M α := throw (.stuck why)
+
+/-- Spend one step of fuel. -/
+def tick : M Unit := do
+  let h ← get
+  match h.fuel with
+  | 0 => throw .outOfFuel
+  | n + 1 => set { h with fuel := n }
+
+structure Frame where
+  names : List (String × Binding) := []
+  /-- The type arguments of the function running. -/
+  types : List (String × Kernel.Ty) := []
+
+/-- A type as it is at run time: its type parameters replaced by the
+frame's arguments and its associated types normalized. -/
+def close (P : Kernel.Program) (fr : Frame) (T : Kernel.Ty) : Kernel.Ty :=
+  normTy P (T.subst fr.types id id)
+
+/-- The variants of an enum type with their payloads. -/
+def variantsOf (P : Kernel.Program) : Kernel.Ty → Option (List (String × List Kernel.Ty))
+  | .named n ts _ => do
+    let d ← P.enums.find? (·.name == n)
+    d.variantsAt P (image P) ts
+  | _ => none
+
+/-- The number of cells of a value P of a sized type. -/
+partial def size (P : Kernel.Program) : Kernel.Ty → Except Stop Nat
+  | .int .. | .bool | .char | .float _ | .ptr _ | .fnPtr .. | .externFn .. => pure 1
+  | .array T (Len.lit n) => return n * (← size P T)
+  | .tuple Ts => Ts.foldlM (fun n T => return n + (← size P T)) 0
+  | .never | .logical _ => pure 0
+  | T@(.named n _ _) => do
+    if let some vs := variantsOf P T then
+      let sizes ← vs.mapM fun v => v.2.foldlM (fun n T => return n + (← size P T)) 0
+      return 1 + sizes.foldl max 0
+    match fieldsOf P T with
+    | some fs => fs.foldlM (fun n f => return n + (← size P f.2)) 0
+    | none => throw (.stuck s!"no layout for {n}")
+  | _ => throw (.stuck "no layout for an unsized, abstract or parameter type")
+
+def sizeM (P : Kernel.Program) (T : Kernel.Ty) : M Nat := liftM (size P T)
+
+/-- The offset and type of a component P of a struct or tuple value. -/
+def component (P : Kernel.Program) (T : Kernel.Ty) (f : String) : M (Nat × Kernel.Ty) := do
+  let some fs := fieldsOf P T | stuck "a field of a value P that is not a struct"
+  let rec go : List (String × Kernel.Ty) → Nat → M (Nat × Kernel.Ty)
+    | [], _ => stuck s!"no field {f}"
+    | (g, U) :: rest, off =>
+      if g == f then pure (off, U) else do go rest (off + (← sizeM P U))
+  go fs 0
+
+def readCells (l : Loc) (n : Nat) : M (List Cell) := do
+  let h ← get
+  let some (some b) := h.blocks[l.block]? | stuck "a freed or unallocated block"
+  if l.off + n > b.size then stuck "a read P outside its block"
+  let cells := (List.range n).map fun i => b[l.off + i]!
+  if cells.any (fun | .empty => true | _ => false) then stuck "a read P of an empty cell"
+  pure cells
+
+def writeCells (l : Loc) (cs : List Cell) : M Unit := do
+  let h ← get
+  let some (some b) := h.blocks[l.block]? | stuck "a freed or unallocated block"
+  if l.off + cs.length > b.size then stuck "a write P outside its block"
+  let b := cs.zipIdx.foldl (fun b (c, i) => b.set! (l.off + i) c) b
+  set { h with blocks := h.blocks.set! l.block (some b) }
+
+def alloc (cs : List Cell) : M Loc := do
+  let h ← get
+  set { h with blocks := h.blocks.push (some cs.toArray) }
+  pure ⟨h.blocks.size, 0⟩
+
+def free (l : Loc) : M Unit := do
+  let h ← get
+  match h.blocks[l.block]? with
+  | some (some _) => set { h with blocks := h.blocks.set! l.block none }
+  | _ => stuck "a free of a freed block"
+
+def asNat : List Cell → M Nat
+  | [.int v] => if v < 0 then stuck "a negative index" else pure v.toNat
+  | _ => stuck "an index that is not an integer"
+
+def constCells : Const → List Cell
+  | .int v _ _ => [.int v]
+  | .bool b => [.bool b]
+  | .char c => [.char c]
+  | .unit => []
+
+/-- A function is run only if it is declared with a body to run; any other
+callee (a deed rule, an erased function, a step of a permission record) is
+erased. -/
+def runtimeSig (P : Kernel.Program) (g : String) : Option (FnSig KTm KTy) :=
+  match P.fns.lookup g with
+  | some s => if s.erased then none else some s
+  | none => none
+
+/-- The function and type arguments a call P target names in a frame; none
+for an erased function. -/
+def resolve (P : Kernel.Program) (fr : Frame) (f : Target KTm KTy) : M (Option (String × List Kernel.Ty)) := do
+  let types := f.types.map (close P fr)
+  match f.callee with
+  | .fn g => pure ((runtimeSig P g).map fun _ => (g, types))
+  | .member I args m =>
+    match args.map (close P fr) with
+    | recv :: rest =>
+      let some i := implOf P recv I rest | stuck "a member call P with no implementation"
+      let some g := i.members.lookup m | stuck "a member its implementation does not name"
+      pure ((runtimeSig P g).map fun _ => (g, types))
+    | [] => stuck "a member call P with no receiver"
+
+mutual
+
+/-- The location a place P denotes, with its type (`core.dyn.steps`: an
+element is the address plus the index times the element's size). -/
+partial def place (P : Kernel.Program) (fr : Frame) : Place KTm KTy → M Binding
+  | .loc x => match fr.names.lookup x with
+    | some b => pure b
+    | none => stuck s!"{x} is not bound"
+  | .stat _ => stuck "a static"
+  | .field p f => do
+    match ← place P fr p with
+    | .at l T _ => do
+      let (off, U) ← component P T f
+      pure (.at ⟨l.block, l.off + off⟩ U none)
+    | .parts bs _ =>
+      match f.toNat?.bind (bs[·]?) with
+      | some b => pure b
+      | none => stuck s!"no component P {f}"
+  | .elem p o _ => do
+    let .at l T len ← place P fr p | stuck "an element of a tuple of places"
+    let i ← asNat (← operand P fr o)
+    let (U, n) ← match T, len with
+      | .array U (.lit n), _ => pure (U, n)
+      | .slice U, some n => pure (U, n)
+      | .str, some n => pure (.int 8 false, n)
+      | _, _ => stuck "an element of a value P that is not an array"
+    if i ≥ n then stuck "an element out of bounds"
+    let s ← sizeM P U
+    pure (.at ⟨l.block, l.off + i * s⟩ U none)
+  | .range p lo hi _ => do
+    let .at l T len ← place P fr p | stuck "a range of a tuple of places"
+    let a ← asNat (← operand P fr lo)
+    let b ← asNat (← operand P fr hi)
+    let (U, n, slice) ← match T, len with
+      | .array U (.lit n), _ => pure (U, n, CTy.slice U)
+      | .slice U, some n => pure (U, n, CTy.slice U)
+      | .str, some n => pure (.int 8 false, n, CTy.str)
+      | _, _ => stuck "a range of a value P that is not an array"
+    if a > b || b > n then stuck "a range out of bounds"
+    let s ← sizeM P U
+    pure (.at ⟨l.block, l.off + a * s⟩ slice (some (b - a)))
+  | .payload p v => do
+    let .at l T _ ← place P fr p | stuck "a payload of a tuple of places"
+    let some vs := variantsOf P T | stuck "a payload of a value P that is not an enum"
+    let some us := vs.lookup v | stuck s!"no variant {v}"
+    pure (.at ⟨l.block, l.off + 1⟩ (.tuple us) none)
+
+/-- `move p`, `copy p`: read P the cells at `p`. -/
+partial def operand (P : Kernel.Program) (fr : Frame) : Operand KTm KTy → M (List Cell)
+  | .copy p | .move p => do read P (← place P fr p)
+  | .const c => pure (constCells c)
+  | .fnAddr g ts _ => pure [.fn g (ts.map (close P fr))]
+
+partial def read (P : Kernel.Program) : Binding → M (List Cell)
+  | .at l T _ => do readCells l (← sizeM P T)
+  | .parts bs _ => do return (← bs.mapM (read P)).flatten
+
+partial def write (P : Kernel.Program) : Binding → List Cell → M Unit
+  | .at l _ _, cs => writeCells l cs
+  | .parts bs _, cs => do
+    let mut rest := cs
+    for b in bs do
+      let n ← match b with
+        | .at _ T _ => sizeM P T
+        | .parts .. => stuck "a tuple of places inside one"
+      write P b (rest.take n)
+      rest := rest.drop n
+
+/-- The binding of a parameter for an argument (`core.dyn.steps`, a call):
+a `val` parameter is a fresh block holding the value; `&` and `&mut` bind
+to the argument place's location. -/
+partial def bindArg (P : Kernel.Program) (fr : Frame) (T : Kernel.Ty) : Arg KTm KTy → M Binding
+  | .val o => do
+    let cs ← operand P fr o
+    let l ← alloc cs
+    pure (.at l T none)
+  | .shr p | .mut p => place P fr p
+  | .shrs ps | .muts ps => do
+    pure (.parts (← ps.mapM (place P fr)) T)
+
+/-- Run a function at type arguments with its parameters bound. -/
+partial def callFn (P : Kernel.Program) (g : String) (types : List Kernel.Ty) (args : List Binding) : M Flow := do
+  tick
+  let some sig := runtimeSig P g | stuck s!"{g} is not a runtime function"
+  let some body := P.bodies.lookup g | stuck s!"{g} has no body to run"
+  let fr : Frame := {
+    types := (sig.typeParams.map TyParam.name).zip types
+    names := (sig.params.map Prod.fst).zip args }
+  exec P fr body
+
+/-- A call: its arguments bound in the caller's frame, then the callee run.
+`none` for a call P of an erased function. -/
+partial def call (P : Kernel.Program) (fr : Frame) (f : Target KTm KTy) (args : List (Arg KTm KTy)) :
+    M (Option Flow) := do
+  let some (g, types) ← resolve P fr f | pure none
+  let some sig := runtimeSig P g | pure none
+  let callee : Frame := { types := (sig.typeParams.map TyParam.name).zip types }
+  let params := sig.params.map fun p => close P callee p.2.2
+  if params.length != args.length then stuck "a call P with the wrong number of arguments"
+  let bs ← (params.zip args).mapM fun (T, a) => bindArg P fr T a
+  return some (← callFn P g types bs)
+
+partial def value (P : Kernel.Program) (fr : Frame) : RVal KTm KTy → M (List Cell)
+  | .use o => operand P fr o
+  | .call f args _ _ _ => do
+    match ← call P fr f args with
+    | none => pure []
+    | some (.ret cs) => pure cs
+    | some _ => stuck "a call P that does not return a value"
+  | .callPtr o args => do
+    let [.fn g ts] ← operand P fr o | stuck "a call P through a value P that is not a function"
+    let some sig := runtimeSig P g | stuck s!"{g} is not a runtime function"
+    let callee : Frame := { types := (sig.typeParams.map TyParam.name).zip ts }
+    let params := sig.params.map fun p => close P callee p.2.2
+    let bs ← (params.zip args).mapM fun (U, a) => bindArg P fr U a
+    match ← callFn P g ts bs with
+    | .ret cs => pure cs
+    | _ => stuck "a call P that does not return a value"
+  | .struct ty fields _ => do
+    let ty := close P fr ty
+    let some fs := fieldsOf P ty | stuck "a struct value P of a type that is not a struct"
+    let mut out := []
+    for (f, U) in fs do
+      if (← sizeM P U) == 0 then continue
+      let some o := fields.lookup f | stuck s!"a struct value P without its field {f}"
+      out := out ++ (← operand P fr o)
+    pure out
+  | .variant ty v fields _ => do
+    let ty := close P fr ty
+    let some vs := variantsOf P ty | stuck "a variant of a type that is not an enum"
+    let some i := vs.findIdx? (·.1 == v) | stuck s!"no variant {v}"
+    let payload := (← fields.mapM (operand P fr)).flatten
+    let n ← sizeM P ty
+    pure ((.tag i :: payload) ++ List.replicate (n - 1 - payload.length) .empty)
+  | .tuple os | .array _ os => do return (← os.mapM (operand P fr)).flatten
+  | .repeated o n => do
+    let cs ← operand P fr o
+    pure ((List.replicate n cs).flatten)
+  | .len p => do
+    match ← place P fr p with
+    | .at _ (.array _ (.lit n)) _ => pure [.int n]
+    | .at _ _ (some n) => pure [.int n]
+    | _ => stuck "the length of a value P that is not an array"
+
+/-- Run a statement and the rest of its block. -/
+partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
+  | .var x T s => do
+    let T := close P fr T
+    let n ← sizeM P T
+    let l ← alloc (List.replicate n .empty)
+    exec P { fr with names := (x, .at l T none) :: fr.names } s
+  | .assign p r s => do
+    let b ← place P fr p
+    let cs ← value P fr r
+    -- A call P of an erased function has no cells to store.
+    if !cs.isEmpty then write P b cs
+    exec P fr s
+  | .letE _ _ _ s | .take _ _ s | .put _ _ s | .unpack _ s | .destruct _ s
+  | .pack _ _ s | .select _ _ _ s => exec P fr s
+  | .release x _ s => exec P { fr with names := fr.names.filter (·.1 != x) } s
+  | .endE x s => do
+    match fr.names.lookup x with
+    | some (.at l _ _) => if l.off == 0 then free l else pure ()
+    | _ => pure ()
+    exec P fr s
+  | .hold x _ p _ s => do
+    let b ← place P fr p
+    exec P { fr with names := (x, b) :: fr.names } s
+  | .holdCall x f args _ _ _ s => do
+    match ← call P fr f args with
+    | some (.retPlaces [b]) => exec P { fr with names := (x, b) :: fr.names } s
+    | some (.retPlaces bs) =>
+      exec P { fr with names := (x, .parts bs (.tuple [])) :: fr.names } s
+    | _ => stuck "an accessor that yields no place"
+  | .enter v f x _ _ s => do
+    let b ← place P fr (.loc v)
+    let cs ← value P fr (.call f [.shr (.loc x)] [] [] [])
+    if !cs.isEmpty then write P b cs
+    exec P fr s
+  | .case o _ arms => do
+    match o, ← operand P fr o with
+    | _, [.bool b] =>
+      let some (_, _, s) := arms.find? (·.1 == toString b) | stuck "no arm for a bool"
+      exec P fr s
+    | .copy p, .tag i :: cs | .move p, .tag i :: cs => do
+      let .at _ T _ ← place P fr p | stuck "a case on a tuple of places"
+      let some vs := variantsOf P T | stuck "a case on a value P that is not an enum"
+      let some (v, us) := vs[i]? | stuck "a tag out of range"
+      let some (_, xs, s) := arms.find? (·.1 == v) | stuck s!"no arm for {v}"
+      let mut names := fr.names
+      let mut rest := cs
+      for (x, U) in xs.zip us do
+        let n ← sizeM P U
+        let l ← alloc (rest.take n)
+        rest := rest.drop n
+        names := (x, .at l U none) :: names
+      exec P { fr with names := names } s
+    | _, _ => stuck "a case on a value P that is not a tag or a bool"
+  | .casePlace _ p _ arms => do
+    let .at l T _ ← place P fr p | stuck "a case on a tuple of places"
+    let name ← match T, ← readCells l 1 with
+      | .bool, [.bool b] => pure (toString b)
+      | _, [.tag i] => do
+        let some vs := variantsOf P T | stuck "a case on a value P that is not an enum"
+        let some (v, _) := vs[i]? | stuck "a tag out of range"
+        pure v
+      | _, _ => stuck "a case on a value P that is not a tag or a bool"
+    let some (_, s) := arms.find? (·.1 == name) | stuck s!"no arm for {name}"
+    exec P fr s
+  | .join j _ _ body rest => do
+    match ← exec P fr rest with
+    | .jump k => if k == j then exec P fr body else pure (.jump k)
+    | flow => pure flow
+  | .jump j _ => pure (.jump j)
+  | .loop l _ _ _ _ _ body rest => do
+    let rec iterate : M Flow := do
+      tick
+      match ← exec P fr body with
+      | .cont k => if k == l then iterate else pure (.cont k)
+      | .brk k => if k == l then exec P fr rest else pure (.brk k)
+      | flow => pure flow
+    iterate
+  | .continue l _ => pure (.cont l)
+  | .break l _ => pure (.brk l)
+  | .ret o _ => do return .ret (← operand P fr o)
+  | .retPlaces ps _ => do return .retPlaces (← ps.mapM (place P fr))
+  | .abort => throw .abort
+
+end
+
+/-- How the run of a function with no parameters ends. -/
+inductive Outcome where
+  | returned (cells : List Cell)
+  | aborted
+  | stuck (why : String)
+  | outOfFuel
+  deriving Inhabited
+
+/-- Run `g` with no arguments, on at most `fuel` calls and iterations. -/
+def run (P : Kernel.Program) (g : String) (fuel : Nat := 100000) : Outcome :=
+  match (callFn P g [] []).run { fuel := fuel } with
+  | .ok (.ret cs, _) => .returned cs
+  | .ok _ => .stuck "the function ended without returning a value"
+  | .error .abort => .aborted
+  | .error (.stuck why) => .stuck why
+  | .error .outOfFuel => .outOfFuel
+
+end Proverb.CoreSpec.Run
