@@ -779,6 +779,9 @@ fn a_core_error_maps_back_to_its_source_node() {
         panic!("a function")
     };
     assert_eq!(f.origins.node_at(&e.path), Some(at));
+    let (_, all) = elaborate_program_with_origins(&env(&decls), &decls).unwrap();
+    let o = all.iter().find(|o| o.name == e.decl).expect("the function's origins");
+    assert_eq!(o.origins.node_at(&e.path), Some(at));
 }
 
 impl B {

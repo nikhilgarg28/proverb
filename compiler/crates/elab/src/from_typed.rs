@@ -287,16 +287,45 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
     }
 }
 
+/// Where the statements of one elaborated function come from: its file,
+/// its declaration's node, and the source node of each statement.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FnOrigins {
+    pub name: String,
+    pub file: u32,
+    pub decl: t::NodeId,
+    pub origins: Origins,
+}
+
 /// Elaborate a set of declarations into one program, in their order.
 pub fn elaborate_program(env: &Env, decls: &[t::TypedDecl]) -> R<c::Program> {
+    elaborate_program_with_origins(env, decls).map(|(p, _)| p)
+}
+
+/// `elaborate_program`, with where each function's statements come from,
+/// for locating Core's errors (`CoreError.path`) in the source.
+pub fn elaborate_program_with_origins(
+    env: &Env,
+    decls: &[t::TypedDecl],
+) -> R<(c::Program, Vec<FnOrigins>)> {
     let mut p = c::Program::default();
+    let mut origins = Vec::new();
     p.fns.push((DROP.into(), drop_sig()));
     for d in decls {
         match elaborate(env, d)? {
             Elaborated::Fn(f) => {
                 let ElabFn {
-                    name, sig, body, ..
+                    name,
+                    sig,
+                    body,
+                    origins: o,
                 } = *f;
+                origins.push(FnOrigins {
+                    name: name.clone(),
+                    file: d.file,
+                    decl: d.node,
+                    origins: o,
+                });
                 if let Some(b) = body {
                     p.bodies.push((name.clone(), b));
                 }
@@ -306,7 +335,7 @@ pub fn elaborate_program(env: &Env, decls: &[t::TypedDecl]) -> R<c::Program> {
             Elaborated::Enum(e) => p.enums.push(e),
         }
     }
-    Ok(p)
+    Ok((p, origins))
 }
 
 /// Whether a struct or enum is declared with no cleanup. The subset has
