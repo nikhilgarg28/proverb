@@ -1,0 +1,11 @@
+//~ question: May a local of a plain enum type be overwritten, payload and all?
+//~ spec: core.check.clear, elab.overwrite
+//~ rfc: 0032
+
+enum Light { Off, On(u32) }
+
+fn f() -> Light {
+    let mut l = Light::On(3u32);
+    l = Light::Off;
+    l
+}
