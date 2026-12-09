@@ -7,6 +7,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "#[derive(Copy, Clone)]\nstruct P { x: u32 }\n#[cfg(test)]\nmod tests {\n    #[test]\n    #[ignore = \"slow\"]\n    fn slow() {}\n}\n#[attr(Lang { item: \"point\" })]\nstruct Q {}\n#[cfg_attr(test, derive(Copy))]\nstruct R {}\n#[model(derive(PartialEquiv, Equiv))]\nstruct M { x: u32 }\n#[decreases(n)]\nlogic fn down(n: Nat) -> Nat { if n === 0 { 0 } else { down(n - 1) } }\n#[path = \"inner\"]\nmod inner {}\n"
+    "app/src/lib.prvb": "#[derive(Copy, Clone)]\nstruct P { x: u32 }\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn quick() {}\n    #[test(ignore = \"slow\")]\n    fn slow() {}\n}\n#[attr(Lang { item: \"point\" })]\nstruct Q {}\n#[cfg(test => derive(Copy))]\nstruct R {}\n#[derive(Model(derive(PartialEquiv, Equiv)))]\nstruct M { x: u32 }\n#[decreases(n)]\nlogic fn down(n: Nat) -> Nat { if n === 0 { 0 } else { down(n - 1) } }\n#[path = \"inner\"]\nmod inner {}\n"
   }
 }
