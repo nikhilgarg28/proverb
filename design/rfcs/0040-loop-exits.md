@@ -66,9 +66,11 @@ With this RFC:
   `while let`, `for` and `loop` alike.
 - **Explicit capture.** Every proof an exit produces can be written: the
   condition by its name, each `break`'s by `# (..)`, and the result by
-  the `gives` entry's name. The condition-false exit has its own slot, `else # (p)` after the body
-(`while h: c gives(@Q) { .. } else # (p)`), the counterpart of
-`break # (p)` and `return e # (p)` (L6). Nothing is known after a loop that cannot be named.
+  the `gives` entry's name. The condition-false exit has its own code, an `else` block after the
+body (`while h: c gives(@Q) { .. } else { b }`), which runs only at that
+exit and gives what a `break` gives: the loop's value, and the `gives`
+entries on its tail (`v # (p)`), as a function body's tail does (L6). So
+`while` and `for` yield values too. Nothing is known after a loop that cannot be named.
 - **A loop binds like a call** (L7). A loop with a `gives` is an
   expression with a contract: `let r # (e) = loop ..;` binds the value
   and the proofs, `let _ # (e) = while ..;` the proofs, and unbound
@@ -172,133 +174,131 @@ Iterator loops have the same gap, for the same reason: `for x in v.iter()`
 hides `it`, and a fact about what has been consumed is a fact about
 `it`'s position (`ops.for.facts` already sends such loops elsewhere).
 
-**The smallest fix (L8 (a)): iterate a named iterator in place.** If a
-`for` advances an iterator that is an ordinary place before the loop,
-the loop's position is that place's model, and kept bindings and
-`gives` can mention it. No loop construct is added; the pieces are one
-`for` form and library contracts.
+### A named iterator in place: the complete example
 
-*The `for` form.* `for x in &mut it { body }`, where `it` is a place
-whose type implements `Iterator`, means `ops.for.iter`'s loop without
-its `let`, over `it` itself:
+This is L8 (a) written out in full: the trait, three iterators, and four
+loops, with every proof obligation shown and how it is met. Where the
+search closes an obligation, the comment says which facts it uses; where
+a hand-written proof is needed today, it says so. `x₀` is `x` at the top
+of the current iteration (or at a call, for `next`).
+
+**The `for` form.** `for x in &mut it { body } else { b }`, where `it`
+is a place whose type implements `Iterator`, means
 
 ```
 loop {
-    match it.next() { Some(x) => { body }, None => break }
+    match it.next() {
+        Some(x) => { body },
+        None => break { b },        // the `else` block, if any (L6)
+    }
 }
 ```
 
-`it` stays in scope and owned by its binding; the loop holds it
-exclusively while it runs (the body cannot use `it`), and after the loop
-it holds what the last `next` left. `ops.for.lend` applies to
-`for x in &mut p` only when the type of `p` does not implement
-`Iterator`. This is a rule of `for`, not an impl of `Iterator` for
-`&mut I` as in Rust: an impl would make the loop's facts be about the
-model of a reference and its `final!`, while the rule keeps them about
-the place `it`, which kept bindings already read.
+`it` is the user's own place: it stays in scope, the loop holds it
+exclusively while it runs, and kept bindings and `gives` may mention it.
+This is a rule of `for`, not an impl of `Iterator` for `&mut I` (Rust's
+way): with an impl the loop's facts would be about the model of a
+reference and its `final`, not about the place `it`. `ops.for.lend`
+applies to `for x in &mut p` only when the type of `p` does not
+implement `Iterator`.
 
-*What `next` promises.* A trait member's contract is the trait's
-(impls restate it), so the trait states one generic contract and each
-iterator supplies its meaning through a logical member, as `Assurance`
-does with `bound`:
+**The trait.**
 
 ```
 pub trait Iterator {
     type Item;
     type Needs;
-    /// What one step does: the iterator before, what `next` returned,
-    /// the iterator after (models).
+
+    /// What one call of `next` does, over models: the iterator before,
+    /// what `next` returned, and the iterator after.
     logic fn step(before: Self, item: Option<Self::Item>, after: Self) -> Prop;
-    fn next(&mut self) -> (item: Option<Self::Item>) needs(&Self::Needs)
-        gives(@(Self::step(self, item, final!(self))));
+
+    fn next(&mut self) -> (item: Option<Self::Item>)
+        needs(&Self::Needs)
+        gives(@(Self::step(self, item, final(self))));
 }
 ```
 
-(`self` in the `gives` is its model at the call, `final!(self)` its
-model when the call ends.) In the loop above, the `Some(x)` arm knows
-`I::step(it₀, Some(x), it)` and the `None` exit knows
-`I::step(it₀, None, it)`, where `it₀` is `it` before that call. A
-`step` with no body would be an error, so existing iterators each write
-one; `true` is allowed and promises nothing.
+Impls restate the trait's contract, so the trait carries one generic
+promise and each iterator gives it meaning through `step`, as
+`Assurance` does through `bound`. A loop over `&mut it` therefore knows
+`I::step(it₀, Some(x), it)` in the `Some` arm and `I::step(it₀, None,
+it)` at the `None` exit.
 
-*Ranges.* `a..b` as an expression is a value of the std type
-`struct Range<T> { start: T, end: T }` (today it exists only as a `for`
-head and in slicing). For each unsigned integer type `T`:
+**Ranges.** `a..b` as an expression is a `Range<T>`; `for i in a..b`
+keeps its built-in meaning (`ops.for`).
 
 ```
-impl Iterator for Range<T> {
-    type Item = T;
+pub struct Range<T> { pub start: T, pub end: T }
+
+impl Iterator for Range<u32> {          // and each other unsigned type
+    type Item = u32;
     type Needs = ();
-    logic fn step(b: Range<T>, item: Option<T>, a: Range<T>) -> Prop {
+
+    logic fn step(b: Range<u32>, item: Option<u32>, a: Range<u32>) -> Prop {
         if b.start < b.end {
             item === Some(b.start) && a.start === b.start + 1 && a.end === b.end
         } else {
             item === None && a === b
         }
     }
-    fn next(&mut self) -> (item: Option<T>) needs(&()) gives(@(Self::step(self, item, final!(self)))) {
+
+    fn next(&mut self) -> (item: Option<u32>) needs(&()) gives(@(Self::step(self, item, final(self)))) {
         if h: self.start < self.end {
             let i = self.start;
-            self.start = (self.start + 1) by h;   // fits: start < end <= T::MAX
+            self.start = self.start + 1;
+            // proved `+`: start + 1 <= u32::MAX, from h: start < end and end <= u32::MAX
             Some(i)
-        } else { None }
+            // gives: step(self₀, Some(i), self); with h, `step`'s `if` takes its first arm:
+            //   Some(i) === Some(self₀.start)   (i === self₀.start)
+            //   self.start === self₀.start + 1  (the write)
+            //   self.end === self₀.end          (not written)
+            // the search unfolds `step` (unfold!) and decides its `if` by h
+        } else {
+            None
+            // gives: by !h the second arm: None === None, and self === self₀ (nothing written)
+        }
     }
 }
 ```
 
-`for i in a..b` keeps its built-in meaning (`ops.for`) for loops that
-need no position fact.
-
-*Sum, end to end.* `sum(v, k)` is `v[0] + .. + v[k - 1]`, a recursive
-logic function. Every step is shown; `r₀` and `s₀` are `r` and `s` at
-the top of the iteration.
+**A slice iterator.** Its model is the slice's model and how many
+elements have been taken.
 
 ```
-fn total(v: &[u32]) -> (s: Nat) gives(@(s === sum(v, v.len()))) {
-    let mut r = 0..v.len();
-    let mut s: Nat = 0;
-    let mut inv: @(s === sum(v, r.start) && r.start <= r.end && r.end === v.len()) = _;
-    // entry: sum(v, 0) === 0 by unfolding, 0 <= v.len(), r.end === v.len()
-    for i in &mut r {
-        // known: inv about r₀, s₀; step(r₀, Some(i), r), so
-        //   r₀.start < r₀.end, i === r₀.start, r.start === i + 1, r.end === r₀.end
-        s = s + v[i];                        // index: i < r₀.end === v.len()
-        let u = unfold!(sum(v, i + 1));      // sum(v, i + 1) === sum(v, i) + v[i]
-        inv = _;                             // s === s₀ + v[i] === sum(v, i) + v[i] === sum(v, r.start);
-                                             // r.start === i + 1 <= r.end; r.end === v.len()
+pub struct Iter<k: Lifetime, T> { s: Ref<k, [T]>, pos: usize }
+
+impl<k: Lifetime, T> Iterator for Iter<k, T> {
+    type Item = Ref<k, T>;
+    type Needs = Alive(k);
+
+    logic fn step(b: Iter<k, T>, item: Option<Ref<k, T>>, a: Iter<k, T>) -> Prop {
+        if b.pos < b.s.len() {
+            item === Some(b.s[b.pos]) && a.pos === b.pos + 1 && a.s === b.s
+        } else {
+            item === None && a === b
+        }
     }
-    // the None exit: step(r₀, None, r) gives !(r₀.start < r₀.end) and r === r₀,
-    // so inv is about r: s === sum(v, r.start), r.start <= r.end, not <, so r.start === v.len()
-    s                                        // the function's gives: a hole, filled from the above
+
+    fn next(&mut self) -> (item: Option<Ref<k, T>>) needs(&Alive(k)) gives(@(Self::step(self, item, final(self)))) {
+        if h: self.pos < self.s.len() {
+            let x = &self.s[self.pos];      // index: h
+            self.pos = self.pos + 1;        // proved `+`: pos < len <= usize::MAX
+            Some(x)                         // gives: as Range's, x's model is s[pos₀]
+        } else {
+            None
+        }
+    }
+}
+
+impl<T> [T] {
+    pub fn iter<k: Lifetime>(self: Ref<k, [T]>) -> (it: Iter<k, T>) needs(&Alive(k))
+        gives(@(it.s === self && it.pos === 0))
+    { Iter { s: self, pos: 0 } }
 }
 ```
 
-*Map into a buffer, end to end.* `f` is a run-time function with
-`gives(@(y === g(x)))` for a logic function `g`.
-
-```
-fn map_into(v: &[u32], out: &mut [u32]) needs(@(out.len() === v.len()))
-    gives(@(forall |j: Nat| j < v.len() ==> final!(out)[j] === g(v[j])))
-{
-    let mut r = 0..v.len();
-    let mut done: @(forall |j: Nat| j < r.start ==> out[j] === g(v[j])) = _;   // vacuous at 0
-    let mut ends: @(r.end === v.len() && r.start <= r.end) = _;
-    for i in &mut r {
-        // known: done, ends about r₀ and out₀; i === r₀.start < r₀.end, r.start === i + 1, r.end === r₀.end
-        out[i] = f(v[i]);                    // indexes: i < v.len() === out.len(); gives: out[i] === g(v[i])
-        done = _;                            // for j < i + 1: j < i reads out₀[j] (out changed only at i);
-                                             // j === i is the write. The search needs the array-update
-                                             // facts (out[j] === out₀[j] for j !== i) and a case split on
-                                             // j < i: today that is a proof written by hand, the same one
-                                             // the `while` version needs (exported Lean lemmas, as decided)
-        ends = _;
-    }
-    // None exit: r.start === r.end === v.len(), so done gives the function's gives at out's final value
-}
-```
-
-*A user-defined iterator.* The iterator's author writes `step`; the
-loop uses it as it uses `Range`'s.
+**A user-defined iterator.**
 
 ```
 struct Countdown { n: u32 }
@@ -306,43 +306,119 @@ struct Countdown { n: u32 }
 impl Iterator for Countdown {
     type Item = u32;
     type Needs = ();
+
     logic fn step(b: Countdown, item: Option<u32>, a: Countdown) -> Prop {
         if b.n === 0 { item === None && a === b }
         else { item === Some(b.n) && a.n === b.n - 1 }
     }
-    fn next(&mut self) -> (item: Option<u32>) needs(&()) gives(@(Self::step(self, item, final!(self)))) {
-        if h: self.n == 0 { None } else { let k = self.n; self.n = (self.n - 1) by h; Some(k) }
-    }
-}
 
-fn factorial(n: u32) -> (p: Nat) gives(@(p === fact(n))) {
-    let mut c = Countdown { n };
-    let mut p: Nat = 1;
-    let mut inv: @(p * fact(c.n) === fact(n)) = _;
-    for k in &mut c {
-        p = p * k;                           // step: k === c₀.n, c.n === k - 1, k !== 0
-        let u = unfold!(fact(k));            // fact(k) === k * fact(k - 1)
-        inv = _;
+    fn next(&mut self) -> (item: Option<u32>) needs(&()) gives(@(Self::step(self, item, final(self)))) {
+        if h: self.n == 0 {
+            None                            // step's first arm by h
+        } else {
+            let k = self.n;
+            self.n = self.n - 1;            // proved `-`: n !== 0 by !h
+            Some(k)                         // step's second arm: k === n₀, n === n₀ - 1
+        }
     }
-    p                                        // None exit: c.n === 0 and fact(0) === 1
 }
 ```
 
-*Over a slice.* `for x in v` and `for x in &v` hide their iterator
-(`ops.for.lend`), as now. To keep a position, name the slice's iterator:
-`let mut it = v.iter(); for x in &mut it { .. }`. Its model is
-`{ s, pos }` (the slice's model and how many elements were taken), and
-its `step` is `Range`'s with `item === Some(s[pos])`; the sum's
-invariant becomes `s === sum(v, it.pos)`. A `Vec` is the same through
-its `iter`.
+**Loop 1: sum of a slice, over a range.** `sum(v, k)` is
+`v[0] + .. + v[k - 1]`:
 
-*What changes.* `ops.for.iter` gains the place form; `ops.for.kept` and
-`ops.for.facts` say one thing: a fact about a loop's position is stated
-over a named iterator, or a `while` counter. In std, `Iterator` gains
-`step` and `next`'s `gives`; `Range<T>` and the slice iterator's models
-and `step`s are written. These are std and RFC 0037-style changes and go
-in their own design PR if L8 (a) is chosen; RFC 0040 records only the
-`for` form.
+```
+logic fn sum(v: &[u32], k: Nat) -> Nat {
+    if k === 0 { 0 } else { sum(v, k - 1) + v[k - 1] }
+}
+
+fn total(v: &[u32]) -> (s: Nat) gives(@(s === sum(v, v.len()))) {
+    let mut r = 0..v.len();
+    let mut s: Nat = 0;
+    let mut inv: @(s === sum(v, r.start) && r.start <= r.end && r.end === v.len()) = _;
+    // on entry: sum(v, 0) === 0 (unfold), 0 <= v.len(), r.end === v.len() (r was just built)
+    for i in &mut r {
+        // known: inv about r₀ and s₀; step(r₀, Some(i), r), which unfolds to
+        //   r₀.start < r₀.end, i === r₀.start, r.start === i + 1, r.end === r₀.end
+        s = s + v[i];                   // index: i < r₀.end === v.len()
+        let u = unfold!(sum(v, i + 1)); // sum(v, i + 1) === sum(v, i) + v[i]
+        inv = _;
+        // s === s₀ + v[i] === sum(v, r₀.start) + v[i] === sum(v, i + 1) === sum(v, r.start)
+        // r.start === i + 1 <= r₀.end === r.end;  r.end === v.len()
+        // closed by the search: rewriting with the equations above, then `order`
+    }
+    // the None exit: step(r₀, None, r) gives !(r₀.start < r₀.end) and r === r₀.
+    // inv, about r₀, is about r; with r.start <= r.end and not <, r.start === r.end === v.len()
+    s                                   // the function's gives: s === sum(v, v.len()), filled from that
+}
+```
+
+**Loop 2: map into an output buffer.** `f` is a run-time function with
+`gives(@(y === g(x)))`:
+
+```
+fn map_into(v: &[u32], out: &mut [u32])
+    needs(@(out.len() === v.len()))
+    gives(@(forall |j: Nat| j < v.len() ==> final(out)[j] === g(v[j])))
+{
+    let mut r = 0..v.len();
+    let mut done: @(forall |j: Nat| j < r.start ==> out[j] === g(v[j])) = _;   // vacuous: r.start === 0
+    let mut ends: @(r.end === v.len() && r.start <= r.end && out.len() === v.len()) = _;
+    for i in &mut r {
+        // known: done, ends about r₀, out₀; i === r₀.start < r₀.end, r.start === i + 1, r.end === r₀.end
+        out[i] = f(v[i]);
+        // indexes: i < v.len() === out.len(); f gives out[i] === g(v[i])
+        done = _;
+        // for j < i + 1: if j < i, out[j] === out₀[j] (only out[i] was written) === g(v[j]) by done₀;
+        // if j === i, the write. This needs the element-write facts
+        // (out[j] === out₀[j] for j !== i) and a case split on j < i under the forall:
+        // today a hand-written proof (an exported Lean lemma), the same one the `while` version needs.
+        ends = _;
+    }
+    // None exit: r.start === r.end === v.len(); done is the function's gives at out's final value
+}
+```
+
+**Loop 3: sum over the slice's iterator.** The same as loop 1, with the
+iterator's position in place of the range's:
+
+```
+fn total_iter(v: &[u32]) -> (s: Nat) gives(@(s === sum(v, v.len()))) {
+    let mut it = v.iter();               // gives it.s === v && it.pos === 0
+    let mut s: Nat = 0;
+    let mut inv: @(s === sum(v, it.pos) && it.pos <= v.len() && it.s === v) = _;
+    for x in &mut it {
+        // step(it₀, Some(x), it): it₀.pos < len, x's model === v[it₀.pos], it.pos === it₀.pos + 1, it.s === v
+        s = s + *x;
+        let u = unfold!(sum(v, it.pos)); // sum(v, it₀.pos + 1) === sum(v, it₀.pos) + v[it₀.pos]
+        inv = _;
+    }
+    s                                    // None exit: !(it.pos < len) with inv: it.pos === v.len()
+}
+```
+
+**Loop 4: a user iterator, with a value from the `else` block (L6).**
+
+```
+fn factorial(n: u32) -> (p: Nat) gives(@(p === fact(n))) {
+    let mut c = Countdown { n };
+    let mut p: Nat = 1;
+    let mut inv: @(p * fact(c.n) === fact(n)) = _;       // 1 * fact(n) === fact(n)
+    for k in &mut c {
+        // step(c₀, Some(k), c): c₀.n !== 0, k === c₀.n, c.n === k - 1
+        p = p * k;
+        let u = unfold!(fact(k));                         // fact(k) === k * fact(k - 1), k !== 0
+        inv = _;                                          // p₀ * k * fact(k - 1) === p₀ * fact(k) === fact(n)
+    } else {
+        // the None exit: c.n === 0, so fact(c.n) === 1 and inv gives p === fact(n)
+        p
+    }
+}
+```
+
+**`for x in v` over a slice** keeps its meaning (`ops.for.lend`: a lend
+scope and a hidden iterator), for loops that need no position fact. To
+state one, name the iterator as in loop 3.
 
 The alternative, L8 (b), keeps the language as is and documents that a
 loop with a position fact is a `while`; every loop above works that way
@@ -361,7 +437,7 @@ exists. This is `core.check.loop` as it stands.
 
 | Rule | Examples |
 |---|---|
-| `ops.loop.gives` | `litmus-packages/loop-exits/body-local.reject.json`, `litmus-packages/loop-exits/break-explicit.accept.json`, `litmus-packages/loop-exits/break-proofs-without-gives.reject.json`, `litmus-packages/loop-exits/break-value.accept.json`, `litmus-packages/loop-exits/continue-not-exit.accept.json`, `litmus-packages/loop-exits/else-explicit.accept.json`, `litmus-packages/loop-exits/else-on-loop.reject.json`, `litmus-packages/loop-exits/else-without-gives.reject.json`, `litmus-packages/loop-exits/for-gives.accept.json`, `litmus-packages/loop-exits/gives-disjunction.accept.json`, `litmus-packages/loop-exits/gives-name-in-body.reject.json`, `litmus-packages/loop-exits/gives-unproved-break.reject.json`, `litmus-packages/loop-exits/inner-break.reject.json`, `litmus-packages/loop-exits/kept-at-exit.accept.json`, `litmus-packages/loop-exits/loop-gives.accept.json`, `litmus-packages/loop-exits/no-exit.accept.json`, `litmus-packages/loop-exits/stale-before-loop.reject.json`, `litmus-packages/loop-exits/unnamed-entry.accept.json`, `litmus-packages/loop-exits/while-let-gives.accept.json`, `litmus-packages/loop-exits/wrong-explicit.reject.json` |
+| `ops.loop.gives` | `litmus-packages/loop-exits/body-local.reject.json`, `litmus-packages/loop-exits/break-explicit.accept.json`, `litmus-packages/loop-exits/break-proofs-without-gives.reject.json`, `litmus-packages/loop-exits/break-value.accept.json`, `litmus-packages/loop-exits/continue-not-exit.accept.json`, `litmus-packages/loop-exits/else-explicit.accept.json`, `litmus-packages/loop-exits/else-on-loop.reject.json`, `litmus-packages/loop-exits/else-value.accept.json`, `litmus-packages/loop-exits/break-value-needs-else.reject.json`, `litmus-packages/loop-exits/for-gives.accept.json`, `litmus-packages/loop-exits/gives-disjunction.accept.json`, `litmus-packages/loop-exits/gives-name-in-body.reject.json`, `litmus-packages/loop-exits/gives-unproved-break.reject.json`, `litmus-packages/loop-exits/inner-break.reject.json`, `litmus-packages/loop-exits/kept-at-exit.accept.json`, `litmus-packages/loop-exits/loop-gives.accept.json`, `litmus-packages/loop-exits/no-exit.accept.json`, `litmus-packages/loop-exits/stale-before-loop.reject.json`, `litmus-packages/loop-exits/unnamed-entry.accept.json`, `litmus-packages/loop-exits/while-let-gives.accept.json`, `litmus-packages/loop-exits/wrong-explicit.reject.json` |
 | `ops.loop.named` | `litmus-packages/loop-exits/named-condition-break.reject.json`, `litmus-packages/loop-exits/named-condition.accept.json`, `litmus-packages/loop-exits/while-let-exit.accept.json` |
 
 ## Revised rules
@@ -383,7 +459,7 @@ exists. This is `core.check.loop` as it stands.
 | Erasure and runtime behavior | Proofs are erased; no run-time effect. |
 | Modules, compilation and caching | None. |
 | C interoperability | None. |
-| Diagnostics | New: an exit that cannot prove an entry, at that exit: for the condition-false exit, "cannot prove `Q` where the loop's condition is false" at the condition, noting what is known there (`!C`, kept bindings, unwritten places) and suggesting `} else # (proof)`; for a `break`, "cannot prove `Q` at this `break`" suggesting `break # (proof)`; `h` used after a loop a `break` leaves. |
+| Diagnostics | New: an exit that cannot prove an entry, at that exit: for the condition-false exit, "cannot prove `Q` where the loop's condition is false" at the condition, noting what is known there (`!C`, kept bindings, unwritten places) and suggesting `} else { () # (proof) }`; for a `break`, "cannot prove `Q` at this `break`" suggesting `break # (proof)`; `h` used after a loop a `break` leaves. |
 | Trust model and Lean model | No trust change. Grammar, check and elaboration models gain the forms; Core is unchanged. |
 
 ## Alternatives
