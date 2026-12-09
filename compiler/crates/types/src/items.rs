@@ -181,6 +181,10 @@ pub struct FnSig {
     pub generics: Vec<Generic>,
     /// Opaque logical results of sealed, trusted std declarations.
     pub logical_results: Vec<Generic>,
+    /// The type each logical parameter in `generics` is a value of, its
+    /// first bound (`p: Prop`), in the same order; `None` for others.
+    #[serde(default)]
+    pub logical_tys: Vec<Option<Ty>>,
     /// `self`, `&self` or `&mut self`, and the deed of `self`
     pub receiver: Option<(Mode, u32)>,
     /// The argument in an explicit `self: T` receiver. The method owner stays `Self`.
@@ -3222,6 +3226,16 @@ fn function(
             })
         })
         .collect();
+    let logical_tys = generics
+        .iter()
+        .map(|g| {
+            if g.kind != GenericKind::Logical || g.opaque_index.is_some() {
+                return None;
+            }
+            let bound = reader.tree(file).node(*g.bound_nodes.first()?);
+            Some(lower.ty(bound.child(K::PathType)?))
+        })
+        .collect();
     let id = FnId(sigs.fns.len() as u32);
     sigs.fns.push(FnSig {
         name: name.map_or_else(String::new, |n| n.text(text).to_string()),
@@ -3232,6 +3246,7 @@ fn function(
         visibility_file: file,
         generics,
         logical_results,
+        logical_tys,
         receiver,
         written_receiver,
         params,

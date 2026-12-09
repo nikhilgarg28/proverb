@@ -289,7 +289,27 @@ impl<'a> Emit<'a> {
             K::QuantExpr => self.quant(n)?,
             K::Lit => return self.lit_term(n),
             K::PathExpr | K::FieldExpr => return self.read(n),
-            K::CallExpr | K::MethodCall => self.logic_call(n)?,
+            K::CallExpr | K::MethodCall => {
+                let kind = self.logic_call(n)?;
+                // a lemma's proof: its proposition is the callee's result
+                // over these arguments, which elaboration reads from the
+                // callee's signature, as for a `_` argument
+                if self
+                    .body
+                    .exprs
+                    .get(&n.index())
+                    .is_some_and(|&ty| self.view.kind(ty) == Kind::Proof)
+                {
+                    let ty = self.proof_from_callee(n);
+                    return Ok(t::Expr {
+                        node: t::NodeId(n.index()),
+                        ty,
+                        role: t::Role::Proof,
+                        kind,
+                    });
+                }
+                kind
+            }
             K::MatchExpr | K::IfExpr | K::Block => return self.expr_inner(n),
             K::ProveExpr | K::AssumeExpr => return self.prove(n),
             K::UnfoldExpr => return self.unfold(n),
@@ -305,6 +325,20 @@ impl<'a> Emit<'a> {
             role: self.role(ty),
             kind,
         })
+    }
+
+    /// A proof type whose proposition is a hole at `Prop`, to be read
+    /// from the callee's signature.
+    fn proof_from_callee(&mut self, n: Node<'a>) -> t::TyId {
+        let prop = self.intern(t::Ty::Prop);
+        let id = t::TermId(self.terms.len() as u32);
+        self.terms.push(t::Expr {
+            node: t::NodeId(n.index()),
+            ty: prop,
+            role: t::Role::Prop,
+            kind: t::ExprKind::Hole,
+        });
+        self.intern(t::Ty::Proof(id))
     }
 
     /// `_` where a proof is expected: a proof found later, of a
@@ -538,10 +572,47 @@ impl<'a> Emit<'a> {
                     indices: Vec::new(),
                 }
             }
+            // a parameter's model, `Self`'s included, is its projection
+            // `<T as Model>::M` (`types.logical.model.structural`)
+            Kind::Param(_) => match self.model_projection(at, ty)? {
+                Some(m) => m,
+                None => return unsupported(at, "a value whose model is not computed yet"),
+            },
             Kind::Var(_) => return unsupported(at, "a number whose type inference did not settle"),
             _ => return unsupported(at, "a value whose model is not computed yet"),
         };
         Ok(Some(self.intern(m)))
+    }
+
+    /// `<T as Model>::M` of std's `Model` (language item `model`).
+    fn model_projection(&mut self, at: Node<'a>, ty: crate::ty::Ty) -> R<Option<t::Ty>> {
+        let world = &self.resolved.world;
+        let Some(id) = world.lang_item("model") else {
+            return Ok(None);
+        };
+        let item = world.item(id);
+        let file = world.file(item.file);
+        let name = file
+            .parsed
+            .tree
+            .node(item.node)
+            .child(K::ItemList)
+            .into_iter()
+            .flat_map(|l| l.children())
+            .find(|m| m.kind() == K::TypeItem)
+            .and_then(|m| m.child(K::Ident))
+            .map(|m| m.text(&file.text).to_string());
+        let Some(name) = name else {
+            return Ok(None);
+        };
+        let path = self.path(super::item_path(self.resolved, id));
+        let arg = self.ty(at, ty)?;
+        Ok(Some(t::Ty::Assoc {
+            r#trait: path,
+            name,
+            args: vec![arg],
+            indices: Vec::new(),
+        }))
     }
 
     /// A call of a logic function: a logical argument is a term, a
