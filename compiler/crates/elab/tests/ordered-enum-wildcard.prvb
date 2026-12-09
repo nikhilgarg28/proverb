@@ -1,9 +1,8 @@
-enum Event { Early, Late }
+enum Event { Early, Late, Never }
 fn choose(event: Event) -> u32 {
     match event {
-        _ => 42,
-        Event::Early => 1,
-        Event::Late => 2
+        Event::Late => 42,
+        _ => 1,
     }
 }
-fn main() -> u32 { choose(Event::Late) }
+fn main() -> u32 { if choose(Event::Early) == 1 && choose(Event::Never) == 1 { choose(Event::Late) } else { 0 } }
