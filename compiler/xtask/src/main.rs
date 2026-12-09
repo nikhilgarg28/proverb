@@ -3,6 +3,7 @@
 mod backend_bench;
 mod bench;
 mod configuration_reference;
+mod lean_erase;
 mod messages;
 mod proof_control;
 mod proof_kernel;
@@ -46,6 +47,11 @@ fn main() -> ExitCode {
             )
         }
         Some("lean-compare") => match args.get(1) {
+            Some(stage) if stage == "erase" => lean_erase::compare(
+                &root,
+                flag(&args, "--only").as_deref(),
+                args.iter().any(|a| a == "--verbose"),
+            ),
             Some(stage) => reference::compare(
                 &root,
                 stage,
