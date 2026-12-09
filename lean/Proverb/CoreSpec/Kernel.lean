@@ -824,12 +824,37 @@ def isPlainF (P : Program) : Nat → Ty → Bool
 
 def isPlain (P : Program) (t : Ty) : Bool := isPlainF P 64 t
 
-/-- `core.ctx.drop`: a `drop` exists for the type. Today that is a type
-parameter of the function being checked that is not marked `?Discard`; a
-type implementing `Drop` is not yet in the model. -/
+/-- A value of the type may be discarded (`types.class.discard`): nothing
+in it is declared `!Discard`, is a linear permission, or is a type
+parameter marked `?Discard`. -/
+def isDiscardF (P : Program) : Nat → Ty → Bool
+  | 0, _ => false
+  | n + 1, t =>
+    match normTy P t with
+    | .tuple ts => ts.all (isDiscardF P n)
+    | .array e _ => isDiscardF P n e
+    | .logical (.perm k _) =>
+      !(match P.records.find? (·.name == k) with
+        | some r => r.linear
+        | none => (P.perms.lookup k).getD true)
+    | .param x => (P.scope.find? (·.name == x)).any (!·.maybeLinear)
+    | .named nm args _ =>
+      match P.structs.find? (·.name == nm), P.enums.find? (·.name == nm) with
+      | some d, _ =>
+        let σ := (d.typeParams.map (·.name)).zip args
+        !d.linear && d.fields.all fun f => isDiscardF P n (f.2.subst σ id id)
+      | none, some d =>
+        let σ := (d.typeParams.map (·.name)).zip args
+        d.variants.all fun v => v.2.all fun u => isDiscardF P n (u.subst σ id id)
+      | none, none => false
+    | _ => true
+
+/-- `core.ctx.drop`: a `drop` exists for the type: a type parameter of the
+function being checked that is not marked `?Discard`, or a type that may
+be discarded and is not plain (one that implements `Drop` or holds one). -/
 def isDroppable (P : Program) : Ty → Bool
   | .param n => (P.scope.find? (·.name == n)).any (!·.maybeLinear)
-  | _ => false
+  | t => isDiscardF P 64 t && !isPlain P t
 
 /-- A struct type declared `!Discard`. -/
 def isLinearStruct (P : Program) : Ty → Bool
