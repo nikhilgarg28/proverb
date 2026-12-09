@@ -1518,8 +1518,9 @@ fn a_local_moved_in_one_branch_of_an_if_is_dropped_in_the_other() {
     assert_eq!(text.matches(DROP).count(), 2, "{text}");
 }
 
-/// `fn area(w: u32, h: u32) -> bool { w * h < w + h }`: each operator on
-/// primitives is a call of a checked primitive operation, declared once.
+/// `fn mask(w: u32, h: u32) -> bool { w & h < w | h }`: each operator on
+/// primitives that cannot fail is a call of a primitive operation,
+/// declared once.
 #[test]
 fn an_operator_on_primitives_is_a_primitive_operation() {
     let mut b = B::default();
@@ -1529,8 +1530,8 @@ fn an_operator_on_primitives_is_a_primitive_operation() {
     let h = b.local("h", u32_);
     let prim = |b: &mut B, ty, op, args| b.e(ty, K::Prim { op, args });
     let (w1, h1, w2, h2) = (b.copy(w), b.copy(h), b.copy(w), b.copy(h));
-    let mul = prim(&mut b, u32_, t::PrimOp::Mul, vec![w1, h1]);
-    let add = prim(&mut b, u32_, t::PrimOp::Add, vec![w2, h2]);
+    let mul = prim(&mut b, u32_, t::PrimOp::BitAnd, vec![w1, h1]);
+    let add = prim(&mut b, u32_, t::PrimOp::BitOr, vec![w2, h2]);
     let lt = prim(&mut b, bool_, t::PrimOp::Lt, vec![mul, add]);
     let body = b.block(bool_, vec![], Some(lt));
     let f = b.func(
@@ -1545,19 +1546,20 @@ fn an_operator_on_primitives_is_a_primitive_operation() {
         names,
         [
             "$drop",
-            "$add.u32.u32",
+            "$and.u32.u32",
             "$lt.u32.u32",
-            "$mul.u32.u32",
+            "$or.u32.u32",
             "app::area"
         ]
     );
     let text = body_of(&p, "app::area").to_string();
-    assert!(text.contains("$mul.u32.u32(copy w, copy h)"), "{text}");
+    assert!(text.contains("$and.u32.u32(copy w, copy h)"), "{text}");
 }
 
-/// `/` needs a proof that the divisor is not zero, not built yet.
+/// `/` and a bare `+` are proved (RFC 0003): their proof is a hole that
+/// elaboration cannot fill yet.
 #[test]
-fn a_division_is_not_supported_yet() {
+fn a_proved_operator_is_not_supported_yet() {
     let mut b = B::default();
     let u32_ = b.ty(t::Ty::Int(t::IntTy::U32));
     let w = b.local("w", u32_);

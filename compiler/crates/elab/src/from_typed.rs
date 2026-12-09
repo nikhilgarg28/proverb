@@ -358,25 +358,22 @@ const NO_CLEANUP: bool = true;
 
 /// The primitive operation for `op` on operands of types `ins` with a
 /// result of type `ret` (`ops.split`, `core.check.prim`), named by the
-/// operation and the operand types: `+ - * << >>`, the bitwise operators
-/// and negation are checked, and comparisons and `!` cannot fail. `/` and
-/// `%` take a proof that the divisor is not zero, which elaboration cannot
-/// supply yet.
+/// operation and the operand types. Operations that cannot fail (`>>`,
+/// the bitwise operators, comparisons and `!`) take no proof. A bare
+/// `+ - * <<`, negation, `/` and `%` are proved (RFC 0003: `a + b` means
+/// `a.add<Proved>(b)`, lowered to a proved primitive with no run-time
+/// test), and their proof is a hole elaboration cannot fill yet.
 fn prim_sig(op: t::PrimOp, ins: &[c::Ty], ret: &c::Ty) -> Option<(String, c::FnSig)> {
     use c::{ArithOp as A, CmpOp as C, Intrinsic as I};
     use t::PrimOp as P;
     let checked = c::OpMode::Checked;
     let arith = |op| I::Arith { op, mode: checked };
     let (key, i) = match op {
-        P::Add => ("add", arith(A::Add)),
-        P::Sub => ("sub", arith(A::Sub)),
-        P::Mul => ("mul", arith(A::Mul)),
-        P::Shl => ("shl", arith(A::Shl)),
+        P::Add | P::Sub | P::Mul | P::Shl | P::Neg | P::Div | P::Rem => return None,
         P::Shr => ("shr", arith(A::Shr)),
         P::BitAnd => ("and", arith(A::And)),
         P::BitOr => ("or", arith(A::Or)),
         P::BitXor => ("xor", arith(A::Xor)),
-        P::Div | P::Rem => return None,
         P::Eq => ("eq", I::Cmp { op: C::Eq }),
         P::Ne => ("ne", I::Cmp { op: C::Ne }),
         P::Lt => ("lt", I::Cmp { op: C::Lt }),
@@ -384,7 +381,6 @@ fn prim_sig(op: t::PrimOp, ins: &[c::Ty], ret: &c::Ty) -> Option<(String, c::FnS
         P::Gt => ("gt", I::Cmp { op: C::Gt }),
         P::Ge => ("ge", I::Cmp { op: C::Ge }),
         P::Not => ("not", I::Not),
-        P::Neg => ("neg", I::Neg { mode: checked }),
     };
     let mut name = format!("${key}");
     for u in ins {
