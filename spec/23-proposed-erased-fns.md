@@ -49,7 +49,9 @@ rule is rejected.
 
 r[fn.erase.body]
 The body of an erased function returns on every path and has no effect.
-Every local and every place it names is logical. It contains no loop and no
+Every local it declares is erasable: of a logical type, of type `()`, or a
+struct whose fields all are erasable; and every place it names is one of
+these. It contains no loop and no
 `abort`, reads no static, makes no closure, takes no function's address,
 calls no import, no accessor and no function that is not erased, and drops
 no value that has drop glue. It may call pure logic fns and erased

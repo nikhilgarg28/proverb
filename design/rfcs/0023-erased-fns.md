@@ -137,7 +137,11 @@ consumes or changes a permission, or proves something by borrowing one, as
 
 `step x.. := g<..>(a..); s` goes. Its forms of argument are the logical
 arguments of a call (`a ::= t | k | &k | &mut k | &p | &mut p`), which a
-call already has. `FnSig` gains `erased`, and `core.check.erase` checks an
+call already has. An erased call is written as any call, `u := g<..>(; a..) -> (x..)`,
+into a local `u` of type `()`, which then ends: chapter 13 has no call
+without a destination, and this RFC adds none. For that reason an erased
+body may declare locals of type `()`, which `fn.erase.body` counts as
+erasable along with logical types and structs whose fields all are. `FnSig` gains `erased`, and `core.check.erase` checks an
 erased signature and body on core syntax, including the absence of a cycle
 among the program's erased functions. `core.check.call` takes over the
 text it cited from `core.check.step`: it checks the permissions passed in
