@@ -124,11 +124,13 @@ pub fn emit_fn(resolved: &Resolved, sigs: &Sigs, body: &Body, id: FnId) -> R<t::
     let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
     let mut e = Emit::new(resolved, sigs, body, &f.generics, f.file);
     let path = e.path(fn_path(resolved, sigs, id));
-    if f.logic && !f.permission_step {
-        return unsupported(decl, "a logic function");
-    }
     let kind = e.fn_decl(decl, f)?;
-    Ok(e.finish(path, f.file, f.node, t::DeclKind::Fn(kind)))
+    let kind = if f.logic && !f.permission_step {
+        t::DeclKind::LogicFn(kind)
+    } else {
+        t::DeclKind::Fn(kind)
+    };
+    Ok(e.finish(path, f.file, f.node, kind))
 }
 
 /// The typed tree of a trait declaration. Its type parameters are the
@@ -596,7 +598,14 @@ impl<'a> Emit<'a> {
         if f.ret_mode != Mode::Val {
             return unsupported(decl, "an accessor");
         }
-        let ret = self.ty(decl, f.ret)?;
+        // a written result type: a proof type takes its proposition from it
+        let written_ret = decl
+            .child(K::Ret)
+            .and_then(|r| r.children().find(|c| crate::items::is_type_node(c.kind())));
+        let ret = match written_ret {
+            Some(written) => self.written_ty(written, f.ret)?,
+            None => self.ty(decl, f.ret)?,
+        };
         let needs = self.needs(decl, f)?;
         let (result, result_parts) = self.result(decl, ret)?;
         let gives = self.gives(decl, f)?;
@@ -614,10 +623,48 @@ impl<'a> Emit<'a> {
             result,
             result_parts,
             gives,
-            attrs: t::FnAttrs::default(),
+            attrs: t::FnAttrs {
+                lang: self.lang_item(decl),
+                ..t::FnAttrs::default()
+            },
             locals: std::mem::take(&mut self.locals),
             body,
         })
+    }
+
+    /// `#[attr(Lang { item: "name" })]` on a declaration of the standard
+    /// library: the language item it is (RFC 0018).
+    fn lang_item(&self, decl: Node<'_>) -> Option<String> {
+        let world = &self.resolved.world;
+        if !world.in_std(world.file(self.file).module) {
+            return None;
+        }
+        decl.children()
+            .filter(|c| c.kind() == K::Attr)
+            .find_map(|attr| {
+                let toks: Vec<Node<'_>> = attr.children().collect();
+                let words = [
+                    (1, K::LBracket, None),
+                    (2, K::Ident, Some("attr")),
+                    (3, K::LParen, None),
+                    (4, K::Ident, Some("Lang")),
+                    (5, K::LBrace, None),
+                    (6, K::Ident, Some("item")),
+                    (7, K::Colon, None),
+                    (9, K::RBrace, None),
+                    (10, K::RParen, None),
+                    (11, K::RBracket, None),
+                ];
+                if toks.len() != 12
+                    || !words.iter().all(|&(i, k, text)| {
+                        toks[i].kind() == k && text.is_none_or(|w| toks[i].text(self.text) == w)
+                    })
+                    || toks[8].kind() != K::Str
+                {
+                    return None;
+                }
+                proverb_syntax::lex::string_value(toks[8].text(self.text))
+            })
     }
 
     /// The entries of `needs`, each a local: a proof of a proposition, or
