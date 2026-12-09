@@ -1,7 +1,8 @@
 # Shape of development dictionaries for chapter 13 erasure
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner's decision of 2026-12-09 (option A, witness tables)
 - **Blocks:** dictionary passing in `erase::chapter13` (development builds)
 - **Rules:** `gen.compile`, `elab.dictionary`, `elab.specialize`
 
@@ -37,3 +38,7 @@ so it saves little compile work over specialization.
 ### 2026-12-09, PR #132
 Raised by the erasure thread after the owner chose to port dictionaries.
 Erasure keeps specializing in both profiles until this is decided.
+
+### 2026-12-09, PR #132
+The owner chose A: witness tables, one compiled body per generic function,
+with run-time layout from value witnesses and a member table per bound.
