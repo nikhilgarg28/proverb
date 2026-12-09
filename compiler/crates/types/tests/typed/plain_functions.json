@@ -31,7 +31,8 @@
       "logical": false,
       "copy": false,
       "linear": false,
-      "drops": false
+      "drops": false,
+      "drop": null
     }
   }
 }
