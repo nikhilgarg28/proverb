@@ -1664,6 +1664,8 @@ fn a_trait_and_its_implementation_reach_core() {
                     args: vec![],
                 }],
                 default: None,
+                maybe_linear: false,
+                copy: false,
             }],
             generic: vec![],
             params: vec![t::Param {
