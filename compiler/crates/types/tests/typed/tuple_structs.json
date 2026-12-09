@@ -122,9 +122,7 @@
   "path": 0,
   "paths": [
     "tuple_structs::flip",
-    "tuple_structs::Pair",
-    "std::ops::Not",
-    "std::ops::Not::not"
+    "tuple_structs::Pair"
   ],
   "file": 0,
   "node": 33,
@@ -220,22 +218,8 @@
                     "ty": 2,
                     "role": "runtime",
                     "kind": {
-                      "call": {
-                        "callee": {
-                          "item": 3,
-                          "types": [
-                            2
-                          ],
-                          "logical": [],
-                          "impls": [
-                            {
-                              "builtin": {
-                                "trait": 2,
-                                "ty": 2
-                              }
-                            }
-                          ]
-                        },
+                      "prim": {
+                        "op": "not",
                         "args": [
                           {
                             "node": 68,
@@ -612,9 +596,7 @@
   "path": 0,
   "paths": [
     "tuple_structs::ends",
-    "tuple_structs::Triple",
-    "std::ops::Add",
-    "std::ops::Add::add"
+    "tuple_structs::Triple"
   ],
   "file": 0,
   "node": 204,
@@ -752,23 +734,8 @@
           "ty": 1,
           "role": "runtime",
           "kind": {
-            "call": {
-              "callee": {
-                "item": 3,
-                "types": [
-                  1,
-                  1
-                ],
-                "logical": [],
-                "impls": [
-                  {
-                    "builtin": {
-                      "trait": 2,
-                      "ty": 1
-                    }
-                  }
-                ]
-              },
+            "prim": {
+              "op": "add",
               "args": [
                 {
                   "node": 244,
