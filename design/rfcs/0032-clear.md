@@ -1,6 +1,6 @@
 # RFC 0032: Clearing a plain place
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/core-clear.md
 - **Supersedes:** none
 

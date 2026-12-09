@@ -1,7 +1,8 @@
 # Clearing a plain place before an overwrite
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner’s acceptance of RFC 0032 on 2026-12-09, recorded on PR #138
 - **Blocks:** overwriting plain places in elaboration (RFC 0032 build)
 - **Rules:** `core.check.clear`, `elab.overwrite`, `core.check.assign`
 
@@ -37,3 +38,8 @@ roots); elements stay written by `elab.element`; a `&mut` parameter is
 written as `r = e`; the hold premise defers to `core.check.hold`; a plain
 local unavailable after a join is covered; field overwrites `unpack`
 first; the chapter 13 edits are listed. RFC marked proposed.
+
+### 2026-12-09, accepted
+
+The owner accepted RFC 0032 (2026-12-09, 05:15 UTC) with no further
+decision.

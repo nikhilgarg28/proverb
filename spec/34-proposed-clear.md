@@ -1,8 +1,8 @@
 # 34. Proposed: clearing a plain place (RFC 0032)
 
 **Every rule in this chapter is from
-[RFC 0032](../design/rfcs/0032-clear.md), which is proposed and not
-accepted. None is implemented.** If accepted, `core.check.clear` moves to
+[RFC 0032](../design/rfcs/0032-clear.md), which the owner accepted on
+2026-12-09. None is implemented yet.** If accepted, `core.check.clear` moves to
 chapter 13 beside `core.check.assign`, and `elab.overwrite` replaces the
 `p = e;` row of the elaboration table in chapter 14. Chapter 13 also
 changes in these places: the statement grammar gains `clear p; s`;
