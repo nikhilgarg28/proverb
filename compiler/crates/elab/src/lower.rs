@@ -4603,17 +4603,6 @@ impl<'a> Lw<'a> {
                 Ok(true)
             }
             K::FnItem | K::UseItem => Ok(true),
-            K::UsingStmt if let Some(&lend) = self.body.lends.get(&s.index()) => {
-                let node = self
-                    .resolved
-                    .world
-                    .file(self.file)
-                    .parsed
-                    .tree
-                    .node(lend.place);
-                self.lending_scope(s, node, lend.mode)?;
-                Ok(true)
-            }
             K::LetStmt => self.let_stmt(s),
             K::ExprStmt => match first_expr(s) {
                 Some(e) => {

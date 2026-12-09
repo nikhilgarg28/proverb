@@ -602,7 +602,7 @@ impl Gen {
                 self.expr()
             ),
             1 => format!("let {} # {{ p: q }} = {};", self.name(), self.expr()),
-            2 => format!("using {} = {};", self.pat(), self.expr()),
+            2 => format!("using {} as {} {}", self.cond(), self.pat(), self.block()),
             3 => format!("rewrite {} => {} using h;", self.expr(), self.expr()),
             4 => ";".into(),
             5 if !self.shallow() => self.deeper(|g| g.item()),
@@ -684,7 +684,20 @@ impl Gen {
             }
             11 => format!("loop {}", g.block()),
             12 => format!("for {} in {} {}", g.pat(), g.cond(), g.block()),
-            13 => format!("using {} = {} {}", g.pat(), g.cond(), g.block()),
+            13 => format!(
+                "using{} {}{} {}",
+                g.one(&["", "<k>", "<(j, k)>"]),
+                g.one(&[
+                    "s",
+                    "x.lend()",
+                    "(a, b)",
+                    "(x as T).lend()",
+                    "<T as S>::g()",
+                    "{ s }"
+                ]),
+                g.one(&["", " as r", " as (p, _)", " as mut r", " as Unit::Thing"]),
+                g.block()
+            ),
             14 => g
                 .one(&["return", "return x", "break", "continue", "break 1"])
                 .into(),

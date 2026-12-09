@@ -6,7 +6,8 @@ use std::lifetime::{Alive, Lifetime, Ref};
 struct Stash<k: Lifetime> { r: Ref<k, Set<u32>>, a: Alive(k) }
 
 fn bad(set: &Set<u32>) {
-    using (k, r) = set.lend();
-    let s = Stash { r, a: take Alive(k) }; //~ error[P0316]: the scope's deed is never put in a place
+    using<k> set.lend() as r {
+        let s = Stash { r, a: take Alive(k) }; //~ error[P0316]: the scope's deed is never put in a place
+    }
 }
 //~ if-run: s could carry a reference and a live deed past the end of the hold on set
