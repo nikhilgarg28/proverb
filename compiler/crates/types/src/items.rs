@@ -334,6 +334,10 @@ pub struct Sigs {
     /// (`types.logical.model.replace`)
     #[serde(skip)]
     pub model_trait: Option<ItemId>,
+    /// std's `List` (lang item `list`): the model of array and slice
+    /// contents
+    #[serde(skip)]
+    pub list_adt: Option<ItemId>,
     pub adts: FastMap<ItemId, AdtSig>,
     pub fns: Vec<FnSig>,
     pub traits: FastMap<ItemId, TraitSig>,
@@ -2158,6 +2162,7 @@ pub(crate) fn collect_with_cache(
             || f.params.iter().any(|p| has_deed_record(p.ty));
     }
     sigs.model_trait = resolved.world.lang_item("model");
+    sigs.list_adt = resolved.world.lang_item("list");
     (sigs, reuse)
 }
 
