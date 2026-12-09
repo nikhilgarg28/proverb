@@ -69,7 +69,7 @@ because the type checker gives `List<A>` no type, and `proverb elab` on it
 overflows its stack. The core cannot represent it: the kernel admits
 definitions over a fixed prelude of inductive types (`Nat`, `Int`, `Bool`,
 `Eq`, ..), and logical structs and enums are encoded as sums and products
-of their fields (`Proverb.EnumModel`), which has no fixed point.
+of their fields (the kernel adapter's `lower`), which has no fixed point.
 
 A tree with any number of children is naturally nested:
 
@@ -154,7 +154,9 @@ Runtime types are unchanged by this RFC.
 
 **Declarations** (`core.decl.inductive`). Every logical struct and enum of
 a program, recursive or not (decision R1), is one inductive declaration
-of the logic, in `Type`:
+of the logic, in `Type`. Snapshots of runtime structs and enums keep
+today's sum and product encoding: a logical type has no runtime field, so
+the two never overlap.
 
 ```
 inductive T (A1 : Type) .. (An : Type) : Type
@@ -194,8 +196,10 @@ Each minor premise takes the constructor's arguments, then one induction
 hypothesis for each argument whose type is in the block, in argument
 order. Iota reduction applies a recursor to a constructor application.
 The motive's universe is a parameter: `u = 0` proves by induction, `u = 1`
-defines a value. Recursors are the only constants with a universe
-parameter; definitions keep having none.
+defines a value. Recursors and the prelude constants below may have
+universe parameters, instantiated at concrete levels at each use; source
+definitions and the definitions elaboration generates have none, so
+elaboration generates `below` and `brecOn` once per level it uses.
 
 **Request format.** `ProofKernel.Request` gains
 `inductives : List Inductive`, admitted in order before `definitions`:
@@ -209,14 +213,25 @@ structure Inductive where name : String; params : Nat; type : Term; ctors : List
 type is a closed Pi type over the parameters then the fields. A failed
 admission rejects the request, as a failed definition does. The Lean
 reference admits by `addDecl (.inductDecl ..)`; the Rust kernel implements
-admission, nested elimination, recursor generation and iota itself. Both
-are compared on every request: the verdict, and the type of every constant
-added.
+admission, nested elimination, recursor generation and iota itself, and
+its prelude inductives (`Bool`, `Nat`, `Int`, `Eq`, `PUnit`, `PSigma`,
+today hand-written) go through the same admission, so there is one
+mechanism; only `Nat` and `Int` literal arithmetic stays primitive. Both
+kernels are compared on every request: the verdict, and the types of the
+constants admission adds, which are exactly the types, their constructors
+and the recursors (`casesOn`, `below` and `brecOn` are elaboration's).
+The core program format (`core.syntax.programs`, the Lean `Program`, and
+the `litmus-chapter13` export) gains the same list of inductive
+declarations, which the checker's logical environment is built from.
 
 **Prelude.** Measures need `Acc`, `Acc.rec`, `WellFounded`,
 `WellFounded.fix`, `WellFounded.fix_eq` and the well-foundedness of `<`
 on `Nat`, and course-of-values recursion needs `PProd`, `PProd.mk` and
-`PProd.rec`. They join the fixed prelude of both kernels.
+`PProd.rec`. They join the fixed prelude of both kernels. `Acc` is an
+indexed family in `Prop` with large elimination, which admission without
+indices does not cover, so `Acc`, `Acc.rec`, `WellFounded` and its
+constants are fixed prelude constants with written types, as `Eq.rec` is
+today, not admitted declarations.
 
 **Elaboration.** A recursive logic fn is a recursor application
 (structural) or `WellFounded.fix` on its measure; never a recursive
