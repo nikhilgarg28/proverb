@@ -74,6 +74,18 @@ fn facts(l: &[(String, c::LogicalTy)]) -> Vec<(c::Tm, c::Tm)> {
             split(part("And.left"), a.clone(), depth - 1, out);
             split(part("And.right"), b.clone(), depth - 1, out);
         }
+        // `!(b < a)`, the fact `!a` of `a || b`, is also `a <= b`.
+        if let Some(d) = negation(&t)
+            && let Some(("Nat.le", _, args)) = spine(d)
+            && let &[lhs, a] = args.as_slice()
+            && let Some(("Nat.succ", _, inner)) = spine(lhs)
+            && let &[b] = inner.as_slice()
+        {
+            out.push((
+                apps(konst("Nat.le_of_not_lt"), [a.clone(), b.clone(), p.clone()]),
+                apps(konst("Nat.le"), [a.clone(), b.clone()]),
+            ));
+        }
         out.push((p, t));
     }
     let mut out = vec![];
