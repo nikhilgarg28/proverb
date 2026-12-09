@@ -3,6 +3,7 @@
 mod backend_bench;
 mod bench;
 mod configuration_reference;
+mod messages;
 mod proof_control;
 mod proof_kernel;
 mod proof_loop;
@@ -33,6 +34,7 @@ fn main() -> ExitCode {
         },
         Some("coverage") => coverage(&root, args.iter().any(|a| a == "--all")),
         Some("questions") => questions::write(&root),
+        Some("messages") => messages::check(&root, args.iter().any(|a| a == "--record")),
         Some("rfcs") => rfc::list(&root),
         Some("std") => stdgen::write(&root),
         Some("pr-check") => {
@@ -140,6 +142,7 @@ fn usage() -> bool {
          \x20 check                     every repository check\n\
          \x20 context <rule-id>         a rule with its examples and issues; a prefix lists all under it\n\
          \x20 coverage [--all]          rules without examples; what happens to error marks\n\
+         \x20 messages [--record]       diagnostics use no word of diagnostics/banned-words.txt\n\
          \x20 questions                 write QUESTIONS.md: every open question for the owner\n\
          \x20 rfcs                      list numbered RFCs and their decision status\n\
          \x20 std                       write std/prim's integer files from int.template\n\
@@ -663,7 +666,8 @@ fn check(root: &Path) -> bool {
         r.errors.len(),
         r.warnings.len()
     );
-    r.errors.is_empty()
+    let messages = messages::check(root, false);
+    r.errors.is_empty() && messages
 }
 
 fn context(root: &Path, id: &str) -> bool {

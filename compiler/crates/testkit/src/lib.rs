@@ -1,4 +1,5 @@
 //! Native execution harness for comparison with the Lean interpreter.
+pub mod litmus;
 mod native;
 pub mod package_fixture;
 pub use native::{run_cranelift, run_llvm};
