@@ -1,11 +1,10 @@
-trees: 252
+trees: 258
 28: a declaration with a logical or const parameter
 25: a type this stage does not check yet
 12: a call this stage did not resolve to a function
 9: a value whose model is not computed yet
 7: an operator on a type that is not primitive
 6: a struct with logical, proof or permission fields
-6: an associated type
 5: a proposition named by its declaration
 4: a logic function
 4: this expression (RefExpr)
@@ -20,7 +19,7 @@ trees: 252
 1: a constant in a pattern
 1: a declaration with bounds on its parameters
 1: a function whose body was not checked
-1: a permission other than a root in a contract
+1: a permission this stage did not type
 1: an assignment to something that is not a local or field
 1: an index of a value that is not a place
 1: this expression (ClosureExpr)

@@ -68,6 +68,9 @@ fn logical_atom(kind: Kind) -> &'static str {
 fn atom_name(name: &str) -> String {
     format!("source primitive {name}")
 }
+fn root_name(name: &str) -> String {
+    format!("source root {name}")
+}
 fn parameter(trait_scope: bool, n: u32) -> String {
     if trait_scope && n == 0 {
         "Self".into()
@@ -81,6 +84,8 @@ enum Dependency {
     Data(ItemId),
     Tuple(usize),
     Atom(String),
+    /// a root permission: neither `Copy` nor `Discard` (`perm.root`)
+    Root(&'static str),
     Arrow,
 }
 struct Builder<'a, 'r, S> {
@@ -272,6 +277,10 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     name,
                     vec![],
                 )
+            }
+            Kind::Std(s @ (Std::Abort | Std::Heap | Std::Globals), _) => {
+                self.require(Dependency::Root(s.name()));
+                core::Ty::Named(root_name(s.name()))
             }
             Kind::Std(Std::Ptr, l) if self.store.read_len(l) == 1 => core::Ty::Ptr(Box::new(
                 self.encode(self.store.read_at(l, 0), trait_scope)?,
@@ -566,6 +575,11 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     .structs
                     .push(structure(atom_name(&n), vec![], true, false))
             }
+            Dependency::Root(n) => {
+                self.program
+                    .structs
+                    .push(structure(root_name(n), vec![], false, true))
+            }
             Dependency::Arrow => self.program.generics.structs.push(core::GenericStructDecl {
                 parameters: (0..2)
                     .map(|i| core::TypeParameter {
@@ -671,7 +685,12 @@ pub(crate) fn nonterminating_components(reader: &Reader<'_>, sigs: &Sigs) -> Vec
     // unsupported or incoherent component cannot conceal another one's cycle.
     // Atoms/tuple layouts are terminal leaves shared by otherwise unrelated
     // components; they do not join those components together.
-    let terminal = |i: usize| matches!(keys[i], Dependency::Atom(_) | Dependency::Tuple(_));
+    let terminal = |i: usize| {
+        matches!(
+            keys[i],
+            Dependency::Atom(_) | Dependency::Root(_) | Dependency::Tuple(_)
+        )
+    };
     let mut visited = vec![false; pieces.len()];
     let mut failures = Vec::new();
     for start in 0..pieces.len() {
