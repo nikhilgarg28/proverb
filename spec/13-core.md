@@ -720,7 +720,10 @@ holds (`Nat.ble (a + 1) b` for `a < b` on unsigned operands, `Int.blt a b`
 on signed ones, `Bool.not` of the equality decider for `!=`), and `!` on a
 `bool` is `Bool.not` of its operand, so each arm of a `case` on the result
 knows the comparison's outcome; the prelude's reflection lemmas turn such a
-fact into the comparison or its negation.
+fact into the comparison or its negation. A proved `+`, `*` or `<<` on
+unsigned operands gives the snapshot of its exact result, whose fit in the
+type follows from the operation's proof parameter; the results of other
+operations are fresh variables for now.
 
 The type of a proved operation's proof parameter is the obligation the
 core states for the operation from its operand types, the proposition of

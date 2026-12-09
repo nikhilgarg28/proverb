@@ -654,7 +654,8 @@ impl<'k, 'p> Checker<'k, 'p> {
     /// computes, where the logic states one, and otherwise `r`.
     fn call_result(&self, fs: &FnSig, inst: &Inst, r: &str) -> Tm {
         let ins: Vec<(&str, &Ty)> = fs.params.iter().map(|p| (p.0.as_str(), &p.1.1)).collect();
-        match fs.intrinsic.and_then(|i| prim_value(i, &ins)) {
+        let proofs: Vec<&str> = fs.needs.iter().map(|q| q.name.as_str()).collect();
+        match fs.intrinsic.and_then(|i| prim_value(i, &ins, &proofs)) {
             Some(v) => self.k.subst_tm(inst, &v),
             None => var(r),
         }
@@ -3591,10 +3592,52 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
 
 /// A comparison's decider over its operands' models, and `Bool.not` for `!`
 /// on a `bool` (`Kernel.primValue`, `core.check.prim`): the value of the
-/// result of a primitive operation where the logic states one.
-pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)]) -> Option<Tm> {
-    use super::kernel::{app, apps, c, int_model};
-    use super::{CmpOp as C, Intrinsic as I};
+/// result of a primitive operation where the logic states one. A proved
+/// `+`, `*` or `<<` on unsigned operands gives the snapshot of its exact
+/// result `e`, whose fit `e <= 2^W - 1` comes from the proof parameter
+/// through `Nat.ble.complete` and `Nat.ble.sound`.
+pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> Option<Tm> {
+    use super::kernel::{app, apps, c, embed, int_model, nat, pow2};
+    use super::{ArithOp as A, CmpOp as C, Intrinsic as I, OpMode::Proved};
+    let exactly = |w: u32, e: Tm, pf: &str| -> Option<Tm> {
+        let (domain, range) = crate::runtime_model::integer_snapshot(w, false).ok()?;
+        let lim = pow2(w);
+        // `2^W - 1`, the largest value of the type.
+        let below = nat(u128::MAX >> (128 - w.min(128)));
+        let fits = apps(
+            c("Nat.ble.sound", &[]),
+            [
+                e.clone(),
+                below,
+                apps(
+                    c("Nat.ble.complete", &[]),
+                    [app(c("Nat.succ", &[]), e.clone()), lim, var(pf)],
+                ),
+            ],
+        );
+        Some(apps(
+            c("PSigma.mk", &[1, 0]),
+            [embed(&domain), embed(&range), e, fits],
+        ))
+    };
+    let unsigned = |t: &Ty| match t {
+        Ty::Int {
+            width,
+            signed: false,
+        } => Some(*width),
+        _ => None,
+    };
+    if let (I::Arith { op, mode: Proved }, [(a, ta), (b, tb)], [pf]) = (i, ins, proofs) {
+        let w = unsigned(ta)?;
+        let wb = unsigned(tb)?;
+        let (x, y) = (int_model(w, false, a), int_model(wb, false, b));
+        return match op {
+            A::Add if w == wb => exactly(w, apps(c("Nat.add", &[]), [x, y]), pf),
+            A::Mul if w == wb => exactly(w, apps(c("Nat.mul", &[]), [x, y]), pf),
+            A::Shl => exactly(w, apps(c("Nat.mul", &[]), [x, app(c("pow2", &[]), y)]), pf),
+            _ => None,
+        };
+    }
     match (i, ins) {
         (I::Cmp { op }, [(a, ta), (b, tb)]) => {
             let (w, s) = int_of(ta)?;
