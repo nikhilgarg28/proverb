@@ -251,6 +251,7 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
         out.push_str("#else\n");
         out.push_str(include_str!("int128_portable.c"));
         out.push_str("#endif\n");
+        out.push_str(WIDE_SHIFTS);
     }
     target_assertions(p, &mut out);
     for i in 0..p.structs.len() {
@@ -403,6 +404,31 @@ static inline uint32_t pv_mul(uint32_t a, uint32_t b) {
 }
 "#;
 
+/// Shifts of 128-bit integers by a count clamped to at most 255, on top of
+/// the raw shifts of `int128_*.c`, which need a count below 128; the same
+/// meaning as the narrow ones in `integer_helpers`.
+const WIDE_SHIFTS: &str = r#"static inline pv_u128 pv_shr_u128(pv_u128 a, uint32_t b) { return b >= 128 ? pv_from_bits_u128(0, 0) : pv_rawshr_u128(a, b); }
+static inline pv_i128 pv_shr_i128(pv_i128 a, uint32_t b) { return pv_rawshr_i128(a, b >= 128 ? 127 : b); }
+static inline pv_u128 pv_shl_w_u128(pv_u128 a, uint32_t b) { return b >= 128 ? pv_from_bits_u128(0, 0) : pv_rawshl_u128(a, b); }
+static inline pv_i128 pv_shl_w_i128(pv_i128 a, uint32_t b) { return b >= 128 ? pv_from_bits_i128(0, 0) : pv_rawshl_i128(a, b); }
+static inline pv_u128 pv_shl_p_u128(pv_u128 a, uint32_t b) { return pv_shl_w_u128(a, b); }
+static inline pv_i128 pv_shl_p_i128(pv_i128 a, uint32_t b) { return pv_shl_w_i128(a, b); }
+static inline pv_u128 pv_shl_u128(pv_u128 a, uint32_t b) {
+    if (pv_eq_u128(a, pv_from_bits_u128(0, 0))) return a;
+    if (b >= 128) pv_abort("integer shift overflow");
+    pv_u128 r = pv_rawshl_u128(a, b);
+    if (!pv_eq_u128(pv_rawshr_u128(r, b), a)) pv_abort("integer shift overflow");
+    return r;
+}
+static inline pv_i128 pv_shl_i128(pv_i128 a, uint32_t b) {
+    if (pv_eq_i128(a, pv_from_bits_i128(0, 0))) return a;
+    if (b >= 128) pv_abort("integer shift overflow");
+    pv_i128 r = pv_rawshl_i128(a, b);
+    if (!pv_eq_i128(pv_rawshr_i128(r, b), a)) pv_abort("integer shift overflow");
+    return r;
+}
+"#;
+
 /// The C helper suffix of an integer type: `u32`, `i64`, ...; `U32` is
 /// `u32`.
 pub(crate) fn integer_tag(t: &Type) -> Option<(u32, bool)> {
@@ -451,14 +477,8 @@ fn integer_helpers(p: &Program, out: &mut String) {
         };
         let zero = "if (b == 0) pv_abort(\"integer division by zero\"); ";
         let min_neg = format!("a == INT{bits}_MIN && b == -1");
-        for op in [
-            "add", "sub", "mul", "div", "mod", "shl", "shr", "band", "bor", "bxor",
-        ] {
-            let rhs = if matches!(op, "shl" | "shr") {
-                "uint32_t"
-            } else {
-                ty
-            };
+        for op in ["add", "sub", "mul", "div", "mod", "band", "bor", "bxor"] {
+            let rhs = ty;
             let body = match op {
                 "add" if signed => format!(
                     "if ((b > 0 && a > INT{bits}_MAX - b) || (b < 0 && a < INT{bits}_MIN - b)) pv_abort(\"integer addition overflow\"); return ({ty})(a + b);"
@@ -485,11 +505,6 @@ fn integer_helpers(p: &Program, out: &mut String) {
                 // `MIN % -1` is 0; C leaves it undefined.
                 "mod" if signed => format!("{zero}return b == -1 ? 0 : ({ty})(a % b);"),
                 "mod" => format!("{zero}return ({ty})(a % b);"),
-                "shl" => format!("return {};", decode(&format!("(uint64_t)({u})a << b"))),
-                "shr" if signed => format!(
-                    "return a < 0 ? ({ty})(-1 - ({ty})((uint64_t)(-(a + 1)) >> b)) : ({ty})((uint64_t)a >> b);"
-                ),
-                "shr" => format!("return ({ty})(a >> b);"),
                 _ => {
                     let op = match op {
                         "band" => "&",
@@ -505,6 +520,54 @@ fn integer_helpers(p: &Program, out: &mut String) {
             )
             .unwrap();
         }
+        // Shifts by a count `b` already clamped to at most 255
+        // (`pv_count_*`): `>>` is floor division by `2^b` and never aborts;
+        // wrapping `<<` is `a * 2^b` modulo `2^bits`; checked `<<` aborts
+        // unless `a * 2^b` fits; proved `<<` is the wrapping one, which is
+        // exact on the inputs Core allows it.
+        let shr = if signed {
+            format!(
+                "if (b >= {bits}) return a < 0 ? -1 : 0; return a < 0 ? ({ty})(-1 - ({ty})((uint64_t)(-(a + 1)) >> b)) : ({ty})((uint64_t)a >> b);"
+            )
+        } else {
+            format!("if (b >= {bits}) return 0; return ({ty})(a >> b);")
+        };
+        writeln!(
+            out,
+            "static inline {ty} pv_shr_{tag}({ty} a, uint32_t b) {{ {shr} }}"
+        )
+        .unwrap();
+        let shl_w = decode(&format!("(uint64_t)({u})a << b"));
+        for suffix in ["_w", "_p"] {
+            writeln!(
+                out,
+                "static inline {ty} pv_shl{suffix}_{tag}({ty} a, uint32_t b) {{ if (b >= {bits}) return 0; return {shl_w}; }}"
+            )
+            .unwrap();
+        }
+        writeln!(
+            out,
+            "static inline {ty} pv_shl_{tag}({ty} a, uint32_t b) {{ if (a == 0) return 0; if (b >= {bits}) pv_abort(\"integer shift overflow\"); {ty} r = pv_shl_w_{tag}(a, b); if (pv_shr_{tag}(r, b) != a) pv_abort(\"integer shift overflow\"); return r; }}"
+        )
+        .unwrap();
+        // A shift count, clamped to 255: past the widest type, every count
+        // shifts the same. A negative count aborts.
+        let count = match (signed, bits) {
+            (false, 8) => "return b;".to_string(),
+            (false, _) => "return b > 255 ? 255 : (uint32_t)b;".to_string(),
+            (true, 8) => {
+                "if (b < 0) pv_abort(\"negative shift count\"); return (uint32_t)b;".to_string()
+            }
+            (true, _) => {
+                "if (b < 0) pv_abort(\"negative shift count\"); return b > 255 ? 255 : (uint32_t)b;"
+                    .to_string()
+            }
+        };
+        writeln!(
+            out,
+            "static inline uint32_t pv_count_{tag}({ty} b) {{ {count} }}"
+        )
+        .unwrap();
         // Wrapping: the result modulo 2^bits; a division by zero aborts.
         for (op, c) in [("add", "+"), ("sub", "-"), ("mul", "*")] {
             let body = decode(&format!("(uint64_t)({u})a {c} (uint64_t)({u})b"));

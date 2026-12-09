@@ -630,9 +630,7 @@ def intrinsic (i : Intrinsic) (ret : Result KTm KTy) (as : List IArg) : LM IValu
       | .add => pure IOp.add | .sub => pure .sub | .mul => pure .mul
       | .div => pure .div | .rem => pure .mod
       | .and => pure .and | .or => pure .or | .xor => pure .xor
-      -- Their meaning at counts past the width is undecided
-      -- (issues/ir-primitive-modes.md).
-      | .shl | .shr => throwE (unsupported "a shift")
+      | .shl => pure .shl | .shr => pure .shr
     pure (.prim op mode a b)
   | .cmp op, [a, b] =>
     let op := match op with
