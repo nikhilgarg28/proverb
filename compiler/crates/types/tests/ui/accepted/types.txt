@@ -40,10 +40,11 @@ app/main.prvb:
   83:9 neg: i8
 std/lifetime/lifetime.prvb:
   26:16 self: Ref<k, T>
+  26:26 value: T
   560:10 asset: _
   560:17 deed: Deed<State>
   561:9 key: Lifetime
-  562:9 projection: _
+  562:9 projection: @(..)
   564:9 live: Deed<State>
   568:19 key: Lifetime
   568:34 live: Deed<State>
@@ -51,10 +52,15 @@ std/lifetime/lifetime.prvb:
   578:40 live: Deed<State>
   581:9 ended: Deed<State>
 std/ops/ops.prvb:
-  6:20 p: _
+  7:20 p: @(..)
+  38:22 b: @(..)
+  38:29 h: @(..)
+  48:22 b: @(..)
+  48:34 h: @(..)
 std/option/option.prvb:
   33:12 self: Option<T>, held by `&`
   33:18 other: Option<T>, held by `&`
+  33:36 r: bool
   38:18 a: T, held by `&`
   38:59 b: T, held by `&`
   47:21 self: Option<T>, held by `&`
@@ -68,6 +74,7 @@ std/option/option.prvb:
 std/result/result.prvb:
   33:12 self: Result<T, E>, held by `&`
   33:18 other: Result<T, E>, held by `&`
+  33:36 r: bool
   37:16 a: T, held by `&`
   37:40 b: T, held by `&`
   38:17 a: E, held by `&`

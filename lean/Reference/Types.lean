@@ -48,6 +48,15 @@ inductive Ty where
   | var (i : Nat)
   | unknown
   | error
+  /-- the logical naturals, integers and propositions (`types.logical`) -/
+  | nat
+  | logicInt
+  | prop
+  /-- `@P`; the proposition is outside the type's identity, so every proof
+  type agrees with every other here -/
+  | proof
+  /-- `A -> B`, a logical function -/
+  | arrow (a b : Ty)
   deriving BEq, Inhabited, Repr
 
 def unit : Ty := .tuple []
@@ -98,6 +107,11 @@ partial def Ty.text : Ty → String
   | .var _ => "_"
   | .unknown => "unknown"
   | .error => "error"
+  | .nat => "Nat"
+  | .logicInt => "Int"
+  | .prop => "Prop"
+  | .proof => "proof"
+  | .arrow a b => s!"({a.text} -> {b.text})"
 
 /-- Replace each parameter by its argument. -/
 partial def Ty.subst (args : Array Ty) : Ty → Ty
@@ -108,6 +122,7 @@ partial def Ty.subst (args : Array Ty) : Ty → Ty
   | .adt k as => .adt k (as.map (Ty.subst args))
   | .assoc k m as => .assoc k m (as.map (Ty.subst args))
   | .ptr t => .ptr (t.subst args)
+  | .arrow a b => .arrow (a.subst args) (b.subst args)
   | t => t
 
 /-! ## What resolution made of each name -/
@@ -171,6 +186,11 @@ structure Generic where
   name : String
   kind : GKind
   boundNodes : Array Nat := #[]
+  /-- the default written after `=`, a node of the declaring file
+  (`gen.param.default`) -/
+  default : Option Nat := none
+  /-- a function's parameter that a `needs` or `gives` entry mentions -/
+  inContract : Bool := false
   deriving Inhabited
 
 /-- Source visibility, read independently of the resolver. -/
@@ -202,6 +222,9 @@ structure Adt where
   fields : Array Field
   variants : Array (String × List Ty)
   copy : Bool
+  /-- declared `struct Name(T, ..);`, with fields `0`, `1`, ..
+  (`types.struct.tuple`) -/
+  tuple : Bool := false
   deriving Inhabited
 
 structure Param where
@@ -347,7 +370,7 @@ structure TyScope where
   deriving Inhabited
 
 def logicalStd : List String :=
-  ["Nat", "Int", "Prop", "Seq", "Set", "Lifetime", "AllocId", "Addr", "Asset", "Bool"]
+  ["Nat", "Int", "Prop", "Set", "Lifetime", "AllocId", "Addr", "Asset", "Bool"]
 
 /-- The names of a path written as `PathSeg` nodes, with the generic
 arguments of the last. -/
@@ -407,7 +430,8 @@ def genericsIn (f : SFile) (n : Nat) : Array Generic := Id.run do
             | none => false
         if logical then .logical else .type
     let boundNodes := ((f.child p "Bounds").map (fun b => f.nodes b)).getD #[]
-    out := out.push { decl := tok, name := f.text tok, kind, boundNodes }
+    let default := ((f.children p).toList.dropWhile (fun c => f.kind c != "Eq")).find? (fun c => !f.isToken c)
+    out := out.push { decl := tok, name := f.text tok, kind, boundNodes, default }
   return out
 
 def isType (k : String) : Bool :=
@@ -593,8 +617,27 @@ partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := [
   | "SliceType" => .slice (readTy w sc (f.nodes n)[0]! busy)
   -- a mode is not part of a type (`values.modes.syntax`)
   | "RefType" => .error
+  -- the proposition is typed where the proof is checked
+  | "ProofType" => .proof
+  | "ArrowType" =>
+    match (f.nodes n).toList.filter (fun c => isType (f.kind c)) with
+    | a :: b :: _ => .arrow (readTy w sc a busy) (readTy w sc b busy)
+    | _ => .unknown
   | _ => .unknown
 where
+  /-- The arguments of a reference, with the missing trailing ones taken
+  from the parameters' defaults, each read where it is declared with the
+  earlier arguments in place (`gen.param.default.type`). -/
+  withDefaults (w : World) (fi : Nat) (gens : Array Generic) (args : List Ty)
+      (busy : List String) : List Ty := Id.run do
+    let mut out := (args.take gens.size).toArray
+    for i in [out.size:gens.size] do
+      let g := gens[i]!
+      let t := match g.default, g.kind with
+        | some d, .type => (readTy w { file := fi, generics := gens, selfTy := none } d busy).subst out
+        | _, _ => .unknown
+      out := out.push t
+    return out.toList
   pathTy (w : World) (sc : TyScope) (n : Nat) (busy : List String) : Ty :=
     let tf := w.files[sc.file]!
     let f := tf.src
@@ -626,6 +669,9 @@ where
           | "f32" => .float 32 | "f64" => .float 64
           | _ => .unknown
       | .builtin "mem" "Ptr" => .ptr ((fit 1).head!)
+      | .builtin "logical" "Nat" => .nat
+      | .builtin "logical" "Int" => .logicInt
+      | .builtin "logical" "Prop" => .prop
       | .builtin _ _ => .unknown
       | .planned _ _ => .unknown
       | .loc _ "associated" | .member =>
@@ -642,7 +688,7 @@ where
         | none => .unknown
       | .item key =>
         match w.adts[key]? with
-        | some a => .adt key (fit a.generics.size)
+        | some a => .adt key (withDefaults w a.file a.generics args busy)
         | none => match w.kinds[key]? with
           | some "TypeItem" =>
             if busy.contains key then .error
@@ -705,7 +751,8 @@ partial def typeErrors (w : World) (fi : Nat) (n : Nat) (scope : Option TyScope 
             let given := match gargs with
               | some g => (f.nodes g).size
               | none => 0
-            if given != a.generics.size then acc := acc.push ("P0201", n)
+            let required := (a.generics.filter (·.default.isNone)).size
+            if given > a.generics.size || given < required then acc := acc.push ("P0201", n)
           if let (some arguments, some count) := (f.child n "ValueArgs", logicalStructIndices w (.item key)) then
             if (f.nodes arguments).size != count then acc := acc.push ("P0201", n)
           if standardItem w (.item key) "perm" "PermItem" "Deed" &&
@@ -735,6 +782,7 @@ partial def hasInvalidAssociated (w : World) : Ty → Bool
   | .assoc key _ args => w.invalidAssociated.contains key || args.any (hasInvalidAssociated w)
   | .adt _ args | .tuple args => args.any (hasInvalidAssociated w)
   | .ptr t | .slice t | .array t _ => hasInvalidAssociated w t
+  | .arrow a b => hasInvalidAssociated w a || hasInvalidAssociated w b
   | _ => false
 
 def logicalBound (w : World) (d : RDef) (fuel : Nat) : Bool :=
@@ -783,10 +831,22 @@ def readTraitArgument (w : World) (sc : TyScope) (parameter : Option Generic) (n
     return .param index
   else readTy w sc node
 
-private def readTraitArguments (w : World) (sc : TyScope) (key : String) (nodes : Array Nat) :
-    Array Ty :=
+/-- The arguments of a written trait reference, the missing trailing ones
+taken from the trait's defaults with `receiver` for `Self`
+(`gen.param.default.type`). -/
+private def readTraitArguments (w : World) (sc : TyScope) (key : String) (nodes : Array Nat)
+    (receiver : Ty) : Array Ty := Id.run do
   let parameters := traitGenerics w key
-  nodes.mapIdx fun i n => readTraitArgument w sc parameters[i]? n
+  let mut out := nodes.mapIdx fun i n => readTraitArgument w sc parameters[i]? n
+  let some (fi, _) := w.locate key | return out
+  let selfParam : Generic := {decl := w.files[fi]!.src.elems.size, name := "Self", kind := .type}
+  let scope : TyScope := {file := fi, generics := #[selfParam] ++ parameters, selfTy := some (.param 0)}
+  for i in [out.size:parameters.size] do
+    let t := match parameters[i]!.default, parameters[i]!.kind with
+      | some d, .type => (readTy w scope d).subst (#[receiver] ++ out)
+      | _, _ => .unknown
+    out := out.push t
+  return out
 
 /-- A parameter's mode and type. -/
 def modeTy (w : World) (sc : TyScope) (n : Nat) : Mode × Ty :=
@@ -867,6 +927,11 @@ def collectAdt (w : World) (fi : Nat) (n : Nat) : Adt := Id.run do
       let some tok := f.child fl "Ident" | continue
       let some t := (f.nodes fl).find? (fun c => isType (f.kind c)) | continue
       fields := fields.push { vis := visibility f fl, name := f.text tok, ty := readTy w sc t, logical := logicalTy w fi t }
+  if let some l := f.child n "TupleFieldList" then
+    for fl in f.nodes l do
+      if f.kind fl != "TupleField" then continue
+      let some t := (f.nodes fl).find? (fun c => isType (f.kind c)) | continue
+      fields := fields.push { vis := visibility f fl, name := toString fields.size, ty := readTy w sc t, logical := logicalTy w fi t }
   let mut variants := #[]
   if let some l := f.child n "VariantList" then
     for v in f.nodes l do
@@ -877,7 +942,8 @@ def collectAdt (w : World) (fi : Nat) (n : Nat) : Adt := Id.run do
       variants := variants.push (f.text tok, payload)
   let name := (f.child n "Ident").map f.text |>.getD ""
   return { key := keyOf tf n, name, kind := f.kind n, file := fi, node := n, generics := gens,
-           fields, variants, copy := declaresCopy w fi n }
+           fields, variants, copy := declaresCopy w fi n,
+           tuple := (f.child n "TupleFieldList").isSome }
 
 /-- Resolve ordinary trait requirements in the declaration's own scope.
 Logical index and associated constraints remain explicitly separate work. -/
@@ -893,14 +959,20 @@ def boundsOf (w : World) (sc : TyScope) : Array TraitApplication := Id.run do
       let some name := names.back? | continue
       let some (.item key) := tf.names[name]? | continue
       if w.kinds[key]? != some "TraitItem" then continue
-      let arguments := readTraitArguments w sc key ((args.map f.nodes).getD #[])
+      let arguments := readTraitArguments w sc key ((args.map f.nodes).getD #[]) (.param i)
       out := out.push { key, receiver := .param i, arguments }
   return out
 
 def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : Option Ty) (traitContext : Option TraitApplication := none) : FnSig :=
   Id.run do
   let f := w.files[fi]!.src
-  let gens := outer ++ genericsOf w fi n
+  let tf := w.files[fi]!
+  let mut gens := outer ++ genericsOf w fi n
+  -- the parameters a `needs` or `gives` entry mentions
+  for clause in (f.nodes n).filter (fun c => f.kind c == "Needs" || f.kind c == "Gives") do
+    for tok in [clause:f.elems[clause]!.next] do
+      if let some (.loc d "generic") := tf.names[tok]? then
+        gens := gens.map fun g => if g.decl == d then {g with inContract := true} else g
   let sc : TyScope := { file := fi, generics := gens, selfTy := owner, traitContext }
   let mut receiver := none
   let mut writtenReceiver := none
@@ -986,9 +1058,10 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
       if w.kinds[key]? != some "TraitItem" then continue
       let gens := genericsOf w fi n
       let sc : TyScope := {file := fi,generics := gens,selfTy := none}
+      let receiver := readTy w sc selfNode
       let application : TraitApplication := {
-        key,receiver := readTy w sc selfNode
-        arguments := readTraitArguments w sc key (((segments f traitPath).2.map f.nodes).getD #[])}
+        key,receiver
+        arguments := readTraitArguments w sc key (((segments f traitPath).2.map f.nodes).getD #[]) receiver}
       let candidate : TraitInstance := {generics := gens,application,file := fi,node := n}
       w := {w with instances := w.instances.push candidate}
       if let .adt owner _ := application.receiver then

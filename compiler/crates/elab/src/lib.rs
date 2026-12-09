@@ -16,6 +16,7 @@
 
 mod cleanup;
 pub mod codes;
+pub mod from_source;
 pub mod from_typed;
 mod logic;
 pub mod logical_access;
@@ -23,6 +24,7 @@ mod lower;
 mod permissions;
 mod replay;
 mod source_std;
+pub mod std_coverage;
 
 use proverb_core::{EnumDecl, Linkage, Program, StructDecl};
 use proverb_resolve::{FileId, ItemId, Resolved};
@@ -410,6 +412,7 @@ fn run(
                 !f.logical
                     || logic::charter::deed(checked, f.ty)
                     || matches!(sigs.interner.global_kind(f.ty), Kind::Unknown)
+                    || sigs.interner.global_kind(f.ty).logical()
                     || matches!(sigs.interner.global_kind(f.ty), Kind::Adt(item, _) if
                     sigs.adts.get(&item).is_some_and(|a| a.logical && a.copy && !a.not_discard))
             })
@@ -1387,6 +1390,8 @@ fn run(
             maybe_linear: true,
             copy: false,
             bound_nodes: vec![],
+            default: None,
+            in_contract: false,
         }];
         outer.extend(tr.generics.clone());
         let lw = lower::Types {

@@ -46,8 +46,22 @@ pub struct Location {
     pub span: Span,
     declaration: u32,
 }
+/// The Core a loaded package compiles from.
+pub enum Core {
+    /// The old Core, from the old elaboration.
+    Legacy(proverb_core::Program),
+    /// A chapter 13 program (`--chapter13`).
+    Chapter13(Chapter13),
+}
+pub struct Chapter13 {
+    pub program: proverb_core::chapter13::Program,
+    /// Where each function's statements come from in the source.
+    pub origins: Vec<proverb_elab::from_typed::FnOrigins>,
+    /// The name of the root package's `main`, when it has one.
+    pub main: Option<String>,
+}
 pub struct Loaded {
-    pub program: proverb_core::Program,
+    pub core: Core,
     pub files: Vec<SourceFile>,
     pub locations: Vec<Location>,
     pub tests: Vec<crate::testing::Test>,
@@ -56,6 +70,36 @@ pub struct Loaded {
     pub frontend_key: Option<[u8; 32]>,
 }
 impl Loaded {
+    /// Report a failure of the chapter 13 path at the source statement it
+    /// is at, when the error names a function and a statement path that the
+    /// function's origins map to a node; otherwise give it back.
+    pub fn report_chapter13(
+        &self,
+        error: &proverb_erase::Error,
+        failure: Failure,
+        json: bool,
+    ) -> Failure {
+        let Core::Chapter13(source) = &self.core else {
+            return failure;
+        };
+        let Some(f) = error
+            .function
+            .as_deref()
+            .and_then(|name| source.origins.iter().find(|o| o.name == name))
+        else {
+            return failure;
+        };
+        let file = &self.files[f.file as usize];
+        // The statement's own node where the origins map it, else the
+        // function's declaration.
+        let node = f.origins.node_at(&error.path).unwrap_or(f.decl);
+        let span = file.tree.node(node.0).span();
+        let d =
+            Diagnostic::new(Code(failure.code), failure.message, span, "here").help(failure.help);
+        diagnostic(file, &d, json);
+        Failure::reported()
+    }
+
     pub fn report_index_obligation(&self, error: &str, json: bool) -> Option<Failure> {
         let name = proverb_elab::index_obligation_function(error)?;
         self.report_obligation(name, json, proverb_elab::index_obligation)
@@ -105,6 +149,22 @@ pub(crate) fn report_source(
         eprintln!("{}", proverb_syntax::render_text(&source, d));
     }
 }
+/// The root package's `main` function, with its item.
+fn root_main<'r>(
+    resolved: &'r proverb_resolve::Resolved,
+    checked: &proverb_types::Checked,
+) -> Option<(proverb_types::FnId, &'r proverb_resolve::Item)> {
+    let root = resolved.world.packages[0].root;
+    let (id, item) = resolved.world.items.iter().enumerate().find(|(_, i)| {
+        i.module == root && i.name == "main" && i.kind == proverb_resolve::ItemKind::Fn
+    })?;
+    let id = *checked
+        .sigs
+        .fn_of_item
+        .get(&proverb_resolve::ItemId(id as u32))?;
+    Some((id, item))
+}
+
 fn source_entry(
     resolved: &proverb_resolve::Resolved,
     checked: &proverb_types::Checked,
@@ -114,18 +174,8 @@ fn source_entry(
         return Ok(());
     }
     use proverb_syntax::Kind as K;
-    let root = resolved.world.packages[0].root;
-    let main = resolved.world.items.iter().enumerate().find(|(_, i)| {
-        i.module == root && i.name == "main" && i.kind == proverb_resolve::ItemKind::Fn
-    });
-    let Some((id, item)) = main else {
-        return Ok(());
-    }; // Core entry selection diagnoses absence.
-    let Some(&id) = checked
-        .sigs
-        .fn_of_item
-        .get(&proverb_resolve::ItemId(id as u32))
-    else {
+    // Core entry selection diagnoses absence.
+    let Some((id, item)) = root_main(resolved, checked) else {
         return Ok(());
     };
     let f = &checked.sigs.fns[id.0 as usize];
@@ -207,19 +257,29 @@ fn read_manifest_sources(
             .expect("absolute manifest has a parent");
         let mut crate_input = timings
             .measure("load-modules", || {
-                proverb_resolve::organization::read_crate_with_parser(
-                    dir,
-                    &selected.root,
-                    &selected.name,
-                    &selected.configuration,
-                    |file, text| {
-                        let (parsed, hit) =
-                            crate::cache::parse(&package.resolution.cache_root, file, text);
-                        parse_reused += usize::from(hit);
-                        parse_recomputed += usize::from(!hit);
-                        parsed
-                    },
-                )
+                let parse = |file: &Path, text: &str| {
+                    let (parsed, hit) =
+                        crate::cache::parse(&package.resolution.cache_root, file, text);
+                    parse_reused += usize::from(hit);
+                    parse_recomputed += usize::from(!hit);
+                    parsed
+                };
+                if crate::manifest::is_script(&selected.manifest) {
+                    proverb_resolve::organization::read_script_with_parser(
+                        &selected.manifest,
+                        &selected.name,
+                        &selected.configuration,
+                        parse,
+                    )
+                } else {
+                    proverb_resolve::organization::read_crate_with_parser(
+                        dir,
+                        &selected.root,
+                        &selected.name,
+                        &selected.configuration,
+                        parse,
+                    )
+                }
             })
             .map_err(|e| Failure::io(&dir.join(&selected.root), e))?;
         trusted.push(crate::dependency_trust::Declaration::first(&crate_input));
@@ -258,23 +318,29 @@ fn read_manifest_sources(
     })
 }
 
+/// Add the standard library: the compiler's own, or the source directory
+/// that `--std` names.
 fn add_manifest_std(
     options: &Options,
     sources: &mut Vec<proverb_resolve::PackageSource>,
     parsed: &mut Vec<proverb_syntax::Parsed>,
     organization: &mut Vec<Option<proverb_resolve::organization::ModuleInput>>,
-) {
-    let standard = proverb_resolve::organized_standard(options.target);
+) -> Result<()> {
+    let standard = match &options.standard {
+        Some(directory) => proverb_resolve::organized_standard_at(directory, options.target)
+            .map_err(|e| Failure::io(directory, e))?,
+        None => proverb_resolve::organized_standard(options.target),
+    };
     organization.extend(standard.modules.into_iter().map(Some));
     parsed.extend(standard.parsed);
     sources.push(standard.source);
+    Ok(())
 }
 
 pub fn resolve_manifest(
     options: &Options,
     package: PackageInput<'_>,
 ) -> Result<proverb_resolve::Resolved> {
-    check_manifest_std(options)?;
     let graph = package.graph.reachable(package.root);
     let ManifestSources {
         mut sources,
@@ -288,7 +354,7 @@ pub fn resolve_manifest(
         &mut Timings::new(),
         &mut Vec::new(),
     )?;
-    add_manifest_std(options, &mut sources, &mut parsed, &mut organization);
+    add_manifest_std(options, &mut sources, &mut parsed, &mut organization)?;
     Ok(proverb_resolve::resolve_organized(
         sources,
         parsed,
@@ -296,17 +362,6 @@ pub fn resolve_manifest(
         graph.edges,
         options.threads,
     ))
-}
-
-fn check_manifest_std(options: &Options) -> Result<()> {
-    if options.standard.is_some() {
-        return Err(Failure::new(
-            903,
-            "--std is not supported in manifest builds",
-            "Use the compiler's standard library or select loose source inputs.",
-        ));
-    }
-    Ok(())
 }
 
 pub fn load(
@@ -337,7 +392,7 @@ pub fn load(
             })
         })?;
         return Ok(Loaded {
-            program,
+            core: Core::Legacy(program),
             files: vec![],
             locations: vec![],
             tests: vec![],
@@ -350,11 +405,19 @@ pub fn load(
     let mut cache = None;
     let mut frontend_key = None;
     let (resolved, inputs) = if let Some(package) = package {
-        check_manifest_std(options)?;
         let graph = package.graph.reachable(package.root);
-        cache = timings.measure("cache-context", || {
-            crate::cache::TargetCache::new(package.resolution, &graph.units, &graph.edges, options)
-        });
+        // The cache keys on the compiler, whose standard library `--std`
+        // replaces, so a build with `--std` is not cached.
+        if options.standard.is_none() {
+            cache = timings.measure("cache-context", || {
+                crate::cache::TargetCache::new(
+                    package.resolution,
+                    &graph.units,
+                    &graph.edges,
+                    options,
+                )
+            });
+        }
         let ManifestSources {
             mut sources,
             mut parsed,
@@ -363,12 +426,16 @@ pub fn load(
             report_wrappers: wrappers,
         } = read_manifest_sources(options, &package, &graph, timings, protected)?;
         report_wrappers = wrappers;
-        if cache.is_some() && !options.types && parsed.iter().all(|p| p.diags.is_empty()) {
+        if cache.is_some()
+            && !options.types
+            && !options.chapter13
+            && parsed.iter().all(|p| p.diags.is_empty())
+        {
             frontend_key = Some(timings.measure("selected-source-key", || {
                 selected_source_key(&sources, &parsed, &organization)
             }));
         }
-        add_manifest_std(options, &mut sources, &mut parsed, &mut organization);
+        add_manifest_std(options, &mut sources, &mut parsed, &mut organization)?;
         if let (Some(key), Some(target_cache)) = (frontend_key, &cache) {
             let remembered: Option<Frontend> = timings.measure("frontend-cache-read", || {
                 target_cache.read_keyed("frontend.json", key)
@@ -393,7 +460,7 @@ pub fn load(
                     .collect();
                 timings.reuse("frontend", 1, 0);
                 return Ok(Loaded {
-                    program,
+                    core: Core::Legacy(program),
                     files,
                     locations,
                     tests,
@@ -504,6 +571,41 @@ pub fn load(
         return Err(Failure::reported());
     }
     source_entry(&resolved, &checked, options)?;
+    if options.chapter13 {
+        let main = root_main(&resolved, &checked)
+            .map(|(id, _)| proverb_types::typed_out::fn_path(&resolved, &checked.sigs, id));
+        let (program, origins) = timings
+            .measure("chapter13-frontend", || {
+                proverb_elab::from_source::chapter13_program(
+                    &resolved,
+                    &checked,
+                    options.target.pointer_width.bits(),
+                )
+            })
+            .map_err(|stop| {
+                Failure::new(
+                    900,
+                    format!(
+                        "the chapter 13 path cannot compile this program yet: {}",
+                        stop.why
+                    ),
+                    "Build without --chapter13.",
+                )
+            })?;
+        return Ok(Loaded {
+            core: Core::Chapter13(Chapter13 {
+                program,
+                origins,
+                main,
+            }),
+            files: source_files(resolved),
+            locations: vec![],
+            tests: vec![],
+            inputs,
+            cache: None,
+            frontend_key: None,
+        });
+    }
     let tests = if options.test_build {
         discover_tests(
             &resolved,
@@ -584,7 +686,20 @@ pub fn load(
             );
         });
     }
-    let files = resolved
+    let files = source_files(resolved);
+    Ok(Loaded {
+        core: Core::Legacy(elaborated.program),
+        files,
+        locations,
+        tests,
+        inputs,
+        cache,
+        frontend_key,
+    })
+}
+
+fn source_files(resolved: proverb_resolve::Resolved) -> Vec<SourceFile> {
+    resolved
         .world
         .files
         .into_iter()
@@ -593,16 +708,7 @@ pub fn load(
             text: f.text,
             tree: f.parsed.tree,
         })
-        .collect();
-    Ok(Loaded {
-        program: elaborated.program,
-        files,
-        locations,
-        tests,
-        inputs,
-        cache,
-        frontend_key,
-    })
+        .collect()
 }
 
 fn discover_tests(

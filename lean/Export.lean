@@ -572,6 +572,8 @@ def main (args : List String) : IO UInt32 := do
       let prelude := base.exported
       IO.FS.writeFile s!"{dir}/prelude.json" ((Lean.toJson prelude).compress ++ "\n")
       let programs := CoreSpec.Kernel.DeedLitmus.programs base ++ CoreSpec.Kernel.KernelLitmus.programs base
+        ++ CoreSpec.Kernel.PrimRunLitmus.programs base
+        ++ CoreSpec.Kernel.GenericRunLitmus.programs base
       for (name, P) in programs do
         let f ← match CoreSpec.Kernel.fixture prelude name P with
           | .ok f => pure f

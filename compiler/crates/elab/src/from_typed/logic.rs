@@ -354,6 +354,11 @@ impl Types<'_> {
                 let p_under = s.under(None, |s| at(s, 0, Sort::Prop))?;
                 k::and_prop(pi(p, q_under), pi(q, p_under))
             }
+            // The kernel prelude has no bit operations on `Nat` and `Int`
+            // yet (`ops.trait.logic`).
+            O::BitAnd | O::BitOr | O::BitXor | O::Shl | O::Shr | O::Complement => {
+                return unsupported(node, "a bit operation in logic");
+            }
         })
     }
 }

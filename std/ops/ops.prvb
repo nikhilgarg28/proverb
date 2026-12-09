@@ -1,10 +1,72 @@
 // Operations the library provides.
 
-use std::logical::False;
+use std::logical::{False, ModelOf};
+use std::perm::{Abort, Fungible};
 
 // Eliminating the supplied proof leaves no returning path (logic.unreachable).
 pub fn unreachable(p: @False) -> ! { match p {} }
 
+// Ends the process abnormally (`perm.root`): the one way a program stops
+// other than returning from its entry.
+pub fn abort() -> ! needs(&Abort) { .. }
+
 // Aborts when `c` is false: a run-time test turned into a fact
-// (`ops.assert`).
-pub fn assert(c: bool) gives(@c) { .. }
+// (`ops.assert`). It calls `abort`, so it needs `&Abort`.
+pub fn assert(c: bool) needs(&Abort) gives(@c) { .. }
+
+// Ways to be sure of a bound (`ops.assurance`, as RFC 0037 revises it).
+// `Bound<p>` is what a call owes for the bound `p`: a proof type at every
+// implementation, so it is erased.
+pub trait Assurance {
+    // what handling a failure needs
+    type Token: ?Discard + Fungible;
+    type Bound<p: Prop>;
+    // a bound owed for `p` serves for anything `p` implies
+    logic fn weaken<p: Prop, q: Prop>(b: Self::Bound<p>, h: @(p ==> q)) -> Self::Bound<q>;
+    // what a body does where its bound is false
+    fn fail<p: Prop>(b: Self::Bound<p>, h: @(!p)) -> ! needs(&Self::Token);
+}
+
+// The bound is proved: `Bound<p>` is a proof of `p`, and `fail` cannot be
+// reached, since `b` and `h` contradict each other.
+pub struct Proved {}
+
+impl Assurance for Proved {
+    type Token = ();
+    type Bound<p: Prop> = @p;
+    logic fn weaken<p: Prop, q: Prop>(b: @p, h: @(p ==> q)) -> @q { h(b) }
+    fn fail<p: Prop>(b: @p, h: @(!p)) -> ! { unreachable(h(b)) }
+}
+
+// The bound is tested: `Bound<p>` is owed by anyone, and `fail` aborts.
+pub struct Asserted {}
+
+impl Assurance for Asserted {
+    type Token = Abort;
+    type Bound<p: Prop> = @(true);
+    logic fn weaken<p: Prop, q: Prop>(b: @(true), h: @(p ==> q)) -> @(true) { b }
+    fn fail<p: Prop>(b: @(true), h: @(!p)) -> ! needs(&Abort) { abort() }
+}
+
+// Indexing (`ops.index.trait`): unless `v` is an array or a slice, `v[i]`
+// is the place `*v.index<Proved>(i)`, or `*v.index_mut<Proved>(i)` where a
+// mutable place is needed. `Needs` is the permission an implementation
+// reads through. A reference stands for its referent's model.
+pub trait Index<I> {
+    type Output;
+    type Needs: ?Discard + Fungible;
+    logic fn in_bounds(v: ModelOf<Self>, i: ModelOf<I>) -> Prop;
+    logic fn index_value(v: ModelOf<Self>, i: ModelOf<I>) -> ModelOf<Self::Output>;
+    fn index<A: Assurance = Proved>(&self, i: I) -> (r: &Self::Output)
+        needs(&Self::Needs, &A::Token, bound: A::Bound<{Self::in_bounds(self, i)}>)
+        gives(@(Self::in_bounds(self, i)), @(r === Self::index_value(self, i)));
+}
+
+// No frame is stated: what the rest of `v` is after a write through the
+// result is the implementation's own contract.
+pub trait IndexMut<I>: Index<I> {
+    fn index_mut<A: Assurance = Proved>(&mut self, i: I) -> &mut <Self as Index<I>>::Output
+        needs(&<Self as Index<I>>::Needs, &A::Token,
+              bound: A::Bound<{Self::in_bounds(self, i)}>)
+        gives(@(Self::in_bounds(self, i)));
+}

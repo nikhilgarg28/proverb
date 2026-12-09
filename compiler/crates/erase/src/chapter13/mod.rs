@@ -1,0 +1,288 @@
+//! Erasure of chapter 13 Core to the runtime IR (`core.dyn.erasure`).
+//!
+//! What runs is the program with its logic taken out: logical terms and
+//! types, `let`, `take`, `put`, `unpack`, `destruct`, `pack`, `select` and
+//! `release`, the proofs in places, the logical parameters and arguments of
+//! calls, joins and loops, and every call of an erased function (RFC 0023)
+//! have no run-time effect. The rest maps to the IR form by form:
+//!
+//! | Core | IR |
+//! |---|---|
+//! | `var x: T` | a local of `T`'s runtime type |
+//! | `p := r` | `Assign`; a call of an erased function gives its result type's one value |
+//! | `case o of` on `bool` / an enum | `If` / `Case` binding the runtime payload |
+//! | `case M p of` | `If` on the place / `CasePlace`; arms read `p@V` |
+//! | `join J = s1 in s2` | `Block[Loop(J, s2), s1]`; `jump J` is `Break(J)` |
+//! | `loop L { s1 }; s2` | `Block[Loop(L, s1), s2]` |
+//! | `hold x = M p` | `x` names the place `p`, its indices evaluated at the hold |
+//! | `hold x = f(..)` | a call returning one pointer per yielded place |
+//! | `return places (p..)` | return their addresses |
+//! | `enter v := f(&x)` | a call |
+//! | `end x` | `End` |
+//!
+//! A parameter or hold of tuple type taken by `&` or `&mut` is one pointer
+//! per runtime component (`core.place-tuple.runtime`, RFC 0024).
+//!
+//! Generic functions are specialized: every function with no type
+//! parameters is a root, and each call, function address or trait member
+//! call at closed type arguments asks for an instance. Instances are
+//! lowered one per work item, in rounds, and linked in the order they were
+//! first asked for, so the output does not depend on the thread count.
+
+mod body;
+mod link;
+mod ty;
+
+use proverb_core::chapter13 as c;
+use proverb_core::intern::FxMap;
+
+use crate::{Error, ErrorKind, Program, Result};
+
+pub(crate) fn unsupported(what: &str) -> Error {
+    Error {
+        kind: ErrorKind::Unsupported,
+        function: None,
+        message: format!("the compiler does not support {what} yet"),
+        path: vec![],
+    }
+}
+
+/// A chapter 13 program the chapter 13 checker accepted. The constructor is
+/// the checking boundary: erasure reads only checked programs.
+pub struct Checked13<'p> {
+    program: &'p c::Program,
+}
+
+impl<'p> Checked13<'p> {
+    pub fn new(program: &'p c::Program) -> Result<Self> {
+        c::check::check_program(program).map_err(|e| Error {
+            kind: ErrorKind::Rejected,
+            function: (!e.decl.is_empty()).then(|| e.decl.clone()),
+            message: e.to_string(),
+            path: e.path.clone(),
+        })?;
+        Ok(Checked13 { program })
+    }
+
+    pub fn program(&self) -> &'p c::Program {
+        self.program
+    }
+}
+
+/// The declarations of a program, by name: the frozen input every work item
+/// reads.
+pub(crate) struct Cx<'p> {
+    pub(crate) p: &'p c::Program,
+    pub(crate) structs: FxMap<&'p str, &'p c::StructDecl>,
+    pub(crate) enums: FxMap<&'p str, &'p c::EnumDecl>,
+    /// The runtime functions: those of `fns` not marked erased.
+    pub(crate) fns: FxMap<&'p str, &'p c::FnSig>,
+    pub(crate) bodies: FxMap<&'p str, &'p c::Stmt>,
+    /// The runtime statics, in declaration order: an IR static's index is
+    /// its position here.
+    pub(crate) statics: Vec<RuntimeStatic<'p>>,
+    pub(crate) static_ids: FxMap<&'p str, usize>,
+}
+
+/// A static that has a runtime value, and the type of its storage.
+pub(crate) struct RuntimeStatic<'p> {
+    pub(crate) decl: &'p c::StaticDecl,
+    /// For a `str`, the bytes of its text: `[u8; n]`.
+    pub(crate) storage: ty::RTy,
+}
+
+impl<'p> Cx<'p> {
+    fn new(p: &'p c::Program) -> Result<Cx<'p>> {
+        let mut cx = Cx {
+            p,
+            structs: p.structs.iter().map(|d| (d.name.as_str(), d)).collect(),
+            enums: p.enums.iter().map(|d| (d.name.as_str(), d)).collect(),
+            fns: p
+                .fns
+                .iter()
+                .filter(|(_, s)| !s.erased)
+                .map(|(n, s)| (n.as_str(), s))
+                .collect(),
+            bodies: p.bodies.iter().map(|(n, b)| (n.as_str(), b)).collect(),
+            statics: vec![],
+            static_ids: FxMap::default(),
+        };
+        for decl in &p.statics {
+            let storage = match &decl.init {
+                c::Const::Str { value } => ty::RTy::Array(
+                    Box::new(ty::RTy::Int {
+                        bits: 8,
+                        signed: false,
+                    }),
+                    value.len() as u64,
+                ),
+                _ => cx.rty(&decl.ty)?,
+            };
+            if storage.is_runtime() {
+                cx.static_ids.insert(decl.name.as_str(), cx.statics.len());
+                cx.statics.push(RuntimeStatic { decl, storage });
+            }
+        }
+        Ok(cx)
+    }
+}
+
+/// A runtime function at closed type arguments.
+#[derive(Debug, Clone)]
+pub(crate) struct Instance {
+    pub(crate) name: String,
+    pub(crate) types: Vec<c::Ty>,
+    /// The identity of the instance: its name and the runtime types of its
+    /// arguments.
+    pub(crate) key: (String, Vec<ty::RTy>),
+    pub(crate) kind: Kind,
+}
+
+/// What an instance is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// A function at its type arguments: the generic body specialized, or
+    /// an adapter to the shared body, as the policy says.
+    Instance,
+    /// The shared body of a generic function (`name`, no types).
+    Shared,
+    /// The entry of the member table of `trait` at the concrete type
+    /// `types[0]` for its `member`th runtime member: the member's
+    /// implementation, called through the shared ABI.
+    Thunk { r#trait: String, member: usize },
+}
+
+pub(crate) fn trait_decl<'p>(cx: &Cx<'p>, r#trait: &str) -> Result<&'p c::TraitDecl> {
+    cx.p.traits
+        .iter()
+        .find(|d| d.name == r#trait)
+        .ok_or_else(|| unsupported("a trait the program does not declare"))
+}
+
+/// The traits whose member tables a shared body takes for the type
+/// parameter `p`: each bound and, transitively, its supertraits, first
+/// occurrence first (`Kernel.Program.boundClosure`).
+pub(crate) fn bound_tables(cx: &Cx<'_>, p: &c::TyParam) -> Vec<String> {
+    let impls = c::kernel::Impls {
+        program: cx.p,
+        scope: &[],
+    };
+    let mut out: Vec<String> = vec![];
+    for b in &p.bounds {
+        for j in impls.bound_closure(b) {
+            if !out.contains(&j) {
+                out.push(j);
+            }
+        }
+    }
+    out
+}
+
+/// The runtime members of a trait, in declaration order: the first entries
+/// of its member table. A size and an alignment per associated type follow
+/// them.
+pub(crate) fn runtime_members<'p>(
+    cx: &Cx<'p>,
+    r#trait: &str,
+) -> Result<Vec<&'p (String, c::FnSig)>> {
+    let decl = trait_decl(cx, r#trait)?;
+    Ok(decl.members.iter().filter(|(_, s)| !s.erased).collect())
+}
+
+/// How one instance of a generic function is compiled
+/// (issues/witness-table-dictionaries.md, plan step 9). Both give a function
+/// of the instance's name and concrete signature, so callers, function
+/// addresses and the backends never see which was chosen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Compile {
+    /// The generic body with the type arguments substituted.
+    Specialized,
+    /// An adapter that passes witnesses to the one shared body.
+    Shared,
+}
+
+/// Which instances of generic functions are specialized and which go
+/// through their function's shared body (issues/witness-table-dictionaries.md,
+/// P1). The choice is made per generic function from the program alone, so
+/// it is the same on every thread and for every thread count.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Specialization {
+    /// Every instance is specialized.
+    AlwaysSpecialize,
+    /// Every instance goes through the shared body.
+    AlwaysShare,
+    /// An instance is specialized when its generic function's body has at
+    /// most this many statements ([`statement_count`]), and goes through
+    /// the shared body otherwise.
+    Threshold(usize),
+}
+
+impl Specialization {
+    /// How an instance of the generic function `name` is compiled.
+    pub(crate) fn compile(self, cx: &Cx<'_>, name: &str) -> Compile {
+        match self {
+            Specialization::AlwaysSpecialize => Compile::Specialized,
+            Specialization::AlwaysShare => Compile::Shared,
+            Specialization::Threshold(n) => match cx.bodies.get(name) {
+                Some(body) if statement_count(body) > n => Compile::Shared,
+                _ => Compile::Specialized,
+            },
+        }
+    }
+}
+
+/// The number of statements in a body: every statement form counts one,
+/// with the statements nested in it.
+pub fn statement_count(s: &c::Stmt) -> usize {
+    use c::Stmt as S;
+    1 + match s {
+        S::Var { rest, .. }
+        | S::Assign { rest, .. }
+        | S::LetE { rest, .. }
+        | S::Take { rest, .. }
+        | S::Put { rest, .. }
+        | S::Unpack { rest, .. }
+        | S::Destruct { rest, .. }
+        | S::Pack { rest, .. }
+        | S::Select { rest, .. }
+        | S::EndE { rest, .. }
+        | S::Clear { rest, .. }
+        | S::Hold { rest, .. }
+        | S::HoldCall { rest, .. }
+        | S::Release { rest, .. }
+        | S::Enter { rest, .. } => statement_count(rest),
+        S::Case { arms, .. } => arms.iter().map(|(_, (_, b))| statement_count(b)).sum(),
+        S::CasePlace { arms, .. } => arms.iter().map(|(_, b)| statement_count(b)).sum(),
+        S::Join { body, rest, .. } | S::Loop { body, rest, .. } => {
+            statement_count(body) + statement_count(rest)
+        }
+        S::Jump { .. }
+        | S::Continue { .. }
+        | S::Break { .. }
+        | S::Ret { .. }
+        | S::RetPlaces { .. }
+        | S::Abort { .. }
+        | S::Absurd { .. } => 0,
+    }
+}
+
+/// Erase a checked chapter 13 program, specializing every generic function.
+pub fn erase(checked: &Checked13<'_>, threads: usize) -> Result<Program> {
+    erase_with(checked, Specialization::AlwaysSpecialize, threads)
+}
+
+/// Erase a checked chapter 13 program, compiling each instance of a generic
+/// function as `policy` says, and lowering functions on `threads` threads
+/// (0: as many as the machine has). The output is the same for every thread
+/// count.
+pub fn erase_with(
+    checked: &Checked13<'_>,
+    policy: Specialization,
+    threads: usize,
+) -> Result<Program> {
+    let cx = Cx::new(checked.program)?;
+    link::link(&cx, policy, threads)
+}
+
+#[cfg(test)]
+mod tests;

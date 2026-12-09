@@ -474,34 +474,38 @@ fn shared_lending_executes_from_source_in_every_profile_and_backend() {
         }
 
         fn scoped(n: u32, early: bool) -> u32 {
-            using r = n.lend();
-            let copy = r;
-            if early { return peek(copy); }
-            let next = using nested = n.lend() { peek(nested) };
-            if next == peek(r) { next } else { 0 }
+            using n.lend() as r {
+                let copy = r;
+                if early { return peek(copy); }
+                let next = using n.lend() as nested { peek(nested) };
+                if next == peek(r) { next } else { 0 }
+            }
         }
 
         fn generic_lend<T: Copy>(place: &T) -> T {
-            using (key, reference) = place.lend();
-            identity<Ref<key, T>>(reference).get()
+            using<key> place.lend() as reference {
+                identity<Ref<key, T>>(reference).get()
+            }
         }
 
         fn repeat_scope<T>(_marker: &T, n: &u32) -> u32 {
-            using reference = n.lend();
-            reference.get()
+            using n.lend() as reference {
+                reference.get()
+            }
         }
 
         fn through_loop(n: &u32) -> u32 {
             let mut another = true;
             let mut answer = 0u32;
             loop {
-                using reference = n.lend();
-                if another {
-                    another = false;
-                    continue;
+                using n.lend() as reference {
+                    if another {
+                        another = false;
+                        continue;
+                    }
+                    answer = reference.get();
+                    break;
                 }
-                answer = reference.get();
-                break;
             }
             answer
         }
@@ -542,19 +546,21 @@ fn mutable_scopes_restore_the_referent_and_freezing_keeps_its_key() {
         }
 
         fn write_through<T: Copy>(x: &mut T, value: T) -> T {
-            using mut r = x.lend_mut();
-            replace(&mut r, value);
-            let shared = r.freeze();
-            return shared.get();
+            using x.lend_mut() as mut r {
+                replace(&mut r, value);
+                let shared = r.freeze();
+                return shared.get();
+            }
         }
 
         fn main() -> u32 {
             let mut x = 5u32;
             loop {
-                using mut y = x.lend_mut();
-                y.deref_mut() = 1u32;
-                y.deref_mut() = 2u32;
-                break;
+                using x.lend_mut() as mut y {
+                    y.deref_mut() = 1u32;
+                    y.deref_mut() = 2u32;
+                    break;
+                }
             }
             let seen = write_through(&mut x, 40u32);
             if x == seen { x + 2u32 } else { 0u32 }
@@ -593,51 +599,59 @@ fn shared_accessors_borrow_generic_records_and_slices_in_both_profiles() {
         {
             let slice = &r.deref();
             let end = slice.len();
-            using tail = slice[end..end].lend();
-            if tail.deref().len() == 0 {
-                if slice.len() > 0 { slice[0] } else { 0 }
-            } else { 0 }
+            using slice[end..end].lend() as tail {
+                if tail.deref().len() == 0 {
+                    if slice.len() > 0 { slice[0] } else { 0 }
+                } else { 0 }
+            }
         }
 
         fn selected<T: Copy>(values: &[T], index: usize) -> T
             needs(@(index < values.len()))
         {
-            using r = values[index].lend();
-            r.get()
+            using values[index].lend() as r {
+                r.get()
+            }
         }
 
         fn selected_range<T: Copy>(values: &[T], lo: usize, hi: usize, fallback: T) -> T
             needs(@(lo <= hi && hi <= values.len()))
         {
-            using r = values[lo..hi].lend();
-            using empty = values[lo..lo].lend();
-            let view = &r.deref();
-            if empty.deref().len() > 0 { fallback }
-            else if view.len() > 0 { view[0] } else { fallback }
+            using values[lo..hi].lend() as r {
+                using values[lo..lo].lend() as empty {
+                    let view = &r.deref();
+                    if empty.deref().len() > 0 { fallback }
+                    else if view.len() > 0 { view[0] } else { fallback }
+                }
+            }
         }
 
         fn with_text<T: Copy>(yes: T, no: T) -> T {
-            using text = "hello".lend();
-            if text.deref().len() > 0 { yes } else { no }
+            using "hello".lend() as text {
+                if text.deref().len() > 0 { yes } else { no }
+            }
         }
 
         fn through_slice(values: &[u32]) -> u32 {
-            using r = values.lend();
-            head(r)
+            using values.lend() as r {
+                head(r)
+            }
         }
 
         fn main() -> u32 {
             let packet = Packet { ready: true, payload: 42u32 };
-            using r = packet.lend();
-            using wrapped = r.lend();
-            let through_two_lifetimes = wrapped.deref();
-            let values = [load(through_two_lifetimes), 7u32];
-            let chosen = selected(&values[0..2], 0);
-            let fallback = selected_range(&values[0..2], 2, 2, 9);
-            let pair = [fallback, chosen];
-            let result = selected_range(&pair[0..2], 1, 2, 0);
-            let one = [with_text(result, 0)];
-            through_slice(&one[0..1])
+            using packet.lend() as r {
+                using r.lend() as wrapped {
+                    let through_two_lifetimes = wrapped.deref();
+                    let values = [load(through_two_lifetimes), 7u32];
+                    let chosen = selected(&values[0..2], 0);
+                    let fallback = selected_range(&values[0..2], 2, 2, 9);
+                    let pair = [fallback, chosen];
+                    let result = selected_range(&pair[0..2], 1, 2, 0);
+                    let one = [with_text(result, 0)];
+                    through_slice(&one[0..1])
+                }
+            }
         }
     "#;
     let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
@@ -677,16 +691,19 @@ fn shared_reference_reads_export_the_captured_value_model() {
         fn main() -> u32 {
             let n = 42u32;
             let other = 7u32;
-            using r = n.lend();
-            using unrelated = other.lend();
-            let copy = r;
-            using wrapped = copy.lend();
-            let value = read(copy);
-            let view = &r.deref();
-            prove(value === view);
-            prove(model(wrapped) === model(n));
-            prove(model(value) === model(r));
-            value
+            using n.lend() as r {
+                using other.lend() as unrelated {
+                    let copy = r;
+                    using copy.lend() as wrapped {
+                        let value = read(copy);
+                        let view = &r.deref();
+                        prove(value === view);
+                        prove(model(wrapped) === model(n));
+                        prove(model(value) === model(r));
+                        value
+                    }
+                }
+            }
         }
     "#;
     let compile = |text| {
@@ -1611,6 +1628,7 @@ fn dictionary_bodies_are_shared_across_layouts_and_preserve_borrow_aliases() {
                     _,
                     proverb_erase::Value::Prim(
                         proverb_erase::Op::Add | proverb_erase::Op::Mul,
+                        _,
                         _,
                         _
                     )

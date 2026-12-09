@@ -200,6 +200,29 @@ pub enum Kind {
     Error,
     /// A local immutable logical binder used by an erased permission step call.
     LocalIndex(u32, ItemId),
+    /// The logical natural numbers (`types.logical`).
+    Nat,
+    /// The logical integers; written `Int`.
+    LogicInt,
+    /// The type of propositions.
+    Prop,
+    /// `@P`, a proof. The proposition is outside type identity: whether two
+    /// propositions are the same is the kernel's question, so every proof
+    /// type agrees with every other here.
+    Proof,
+    /// `A -> B`, a logical function.
+    Arrow(Ty, Ty),
+}
+
+impl Kind {
+    /// A type with no runtime values: the logical numbers, propositions,
+    /// proofs and logical functions.
+    pub fn logical(self) -> bool {
+        matches!(
+            self,
+            Kind::Nat | Kind::LogicInt | Kind::Prop | Kind::Proof | Kind::Arrow(..)
+        )
+    }
 }
 
 /// A hash for the compiler's own tables: a multiply and a rotate a word,
@@ -341,6 +364,7 @@ impl Interner {
                     list(l)
                 }
                 Kind::Array(ty, _) | Kind::Slice(ty) => in_scope(ty, i),
+                Kind::Arrow(a, b) => in_scope(a, i) && in_scope(b, i),
                 _ => true,
             }
         })
@@ -450,6 +474,10 @@ pub(crate) fn import_type(
         Kind::Tuple(l) => Kind::Tuple(list(into, from, l, memo)),
         Kind::Array(e, n) => Kind::Array(import_type(into, from, e, memo), n),
         Kind::Slice(e) => Kind::Slice(import_type(into, from, e, memo)),
+        Kind::Arrow(a, b) => Kind::Arrow(
+            import_type(into, from, a, memo),
+            import_type(into, from, b, memo),
+        ),
         Kind::Adt(id, l) => Kind::Adt(id, list(into, from, l, memo)),
         Kind::Std(s, l) => Kind::Std(s, list(into, from, l, memo)),
         Kind::Associated(id, m, l) => Kind::Associated(id, m, list(into, from, l, memo)),
@@ -504,6 +532,11 @@ pub trait Store {
             Kind::Slice(e) => {
                 let e = self.subst(e, args);
                 self.mk(Kind::Slice(e))
+            }
+            Kind::Arrow(a, b) => {
+                let a = self.subst(a, args);
+                let b = self.subst(b, args);
+                self.mk(Kind::Arrow(a, b))
             }
             Kind::Adt(id, l) => {
                 let l = each(self, l);

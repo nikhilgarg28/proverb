@@ -2,7 +2,7 @@ use crate::{
     build_options::{Backend, Emit, HELP, Mode, Options},
     manifest::Resolution,
     package_graph::PackageGraph,
-    pipeline::{self, Failure, Loaded, PackageInput, Result},
+    pipeline::{self, Chapter13, Core, Failure, Loaded, PackageInput, Result},
     timings::Timings,
     toolchain::Toolchain,
 };
@@ -64,11 +64,13 @@ fn protect(path: &Path, inputs: &[PathBuf]) -> Result<()> {
                 && target.starts_with(normalized(p))
                 && target.extension().is_some_and(|e| e == "prvb"))
     }) {
-        return Err(Failure::new(
+        let mut failure = Failure::new(
             903,
             format!("output {} would overwrite an input", path.display()),
             "Choose a different output path.",
-        ));
+        );
+        failure.file = Some(path.into());
+        return Err(failure);
     }
     if path.is_dir() {
         return Err(Failure::new(
@@ -138,11 +140,17 @@ fn build(
     timings: &mut Timings,
     toolchain: Option<&Toolchain>,
 ) -> Result<Option<PathBuf>> {
-    let specialized = if options.release && !loaded.program.generics.is_empty() {
+    let program = match &loaded.core {
+        Core::Legacy(program) => program,
+        Core::Chapter13(source) => {
+            return build_chapter13(source, loaded, options, timings, toolchain);
+        }
+    };
+    let specialized = if options.release && !program.generics.is_empty() {
         Some(
             timings
                 .measure("generic-specialize", || {
-                    proverb_core::generics::specialize::Specialized::new(&loaded.program)
+                    proverb_core::generics::specialize::Specialized::new(program)
                 })
                 .map_err(|error| {
                     loaded
@@ -154,9 +162,7 @@ fn build(
     } else {
         None
     };
-    let runtime_source = specialized
-        .as_ref()
-        .map_or(&loaded.program, |p| p.program());
+    let runtime_source = specialized.as_ref().map_or(program, |p| p.program());
     let check_result = match specialized.as_ref() {
         Some(specialized) if specialized.retains_charter_proofs() => timings
             .measure("erase-prepare-specialized", || {
@@ -174,7 +180,7 @@ fn build(
             if !options.core {
                 let path = PathBuf::from("target/proverb-bugs").join(format!("core-{}.json",std::process::id()));
                 if fs::create_dir_all(path.parent().unwrap()).is_ok()
-                    && serde_json::to_vec_pretty(&loaded.program).is_ok_and(|bytes|fs::write(&path,bytes).is_ok()) {
+                    && serde_json::to_vec_pretty(program).is_ok_and(|bytes|fs::write(&path,bytes).is_ok()) {
                     failure.help.push_str(&format!(" Saved core: {}",path.display()));
                 }
             }
@@ -182,7 +188,6 @@ fn build(
         } else { backend_error(e.to_string()) }
     })?;
     if let Some(path) = &options.trust_report {
-        let program = &loaded.program;
         let admitted = |f: &proverb_core::FnDecl| {
             f.body.is_none() && (f.trusted.is_some() || f.linkage == proverb_core::Linkage::C)
         };
@@ -246,6 +251,119 @@ fn build(
             .map_err(|e| backend_error(e.to_string()))?;
         (&ordinary, None)
     };
+    emit(ir, entry, loaded, options, timings, toolchain)
+}
+
+/// Build from a chapter 13 program: the chapter 13 checker, erasure, then
+/// the same backends as the old path.
+fn build_chapter13(
+    source: &Chapter13,
+    loaded: &Loaded,
+    options: &Options,
+    timings: &mut Timings,
+    toolchain: Option<&Toolchain>,
+) -> Result<Option<PathBuf>> {
+    use proverb_erase::chapter13::{Checked13, erase_with};
+    let mut joined = source
+        .program
+        .clone()
+        .after(proverb_core::chapter13::prelude());
+    // The proofs of the holes elaboration left, found by the checker's fill
+    // pass, are written in before the program is checked (`elab.hole`).
+    timings
+        .measure("chapter13-fill", || {
+            proverb_elab::from_typed::fill_holes(&mut joined)
+        })
+        .map_err(|e| {
+            let error = proverb_erase::Error {
+                kind: proverb_erase::ErrorKind::Rejected,
+                function: (!e.decl.is_empty()).then(|| e.decl.clone()),
+                message: e.to_string(),
+                path: e.path.clone(),
+            };
+            let failure = if e.rule == proverb_core::chapter13::error::Rule::ElabHole {
+                Failure::new(
+                    312,
+                    "no fact in scope proves what this needs",
+                    "Establish the fact before this point with `needs` or an `assert`, or pass its proof.",
+                )
+            } else {
+                Failure::new(
+                    900,
+                    format!(
+                        "the chapter 13 checker rejected this program: {}",
+                        e.detail
+                    ),
+                    "Report this compiler bug. Build without --chapter13 meanwhile.",
+                )
+            };
+            loaded.report_chapter13(&error, failure, options.json)
+        })?;
+    let checked = timings
+        .measure("chapter13-check", || Checked13::new(&joined))
+        .map_err(|e| {
+            let failure = Failure::new(
+                900,
+                format!(
+                    "the chapter 13 checker rejected this program: {}",
+                    e.message
+                ),
+                "Report this compiler bug. Build without --chapter13 meanwhile.",
+            );
+            loaded.report_chapter13(&e, failure, options.json)
+        })?;
+    let policy = options.specialization();
+    let unsupported = |e: proverb_erase::Error| {
+        let failure = Failure::new(
+            900,
+            format!(
+                "the chapter 13 path cannot compile this program yet: {}",
+                e.message
+            ),
+            "Build without --chapter13.",
+        );
+        loaded.report_chapter13(&e, failure, options.json)
+    };
+    let executable;
+    let ordinary;
+    let (ir, entry) = if options.needs_entry() {
+        let main = source.main.as_deref().ok_or_else(|| {
+            Failure::new(
+                902,
+                "an executable needs a defined main function at the package root",
+                "Define `fn main()` at the package root.",
+            )
+        })?;
+        let entry = timings
+            .measure("entry-check", || {
+                proverb_codegen::EntrySource13::new(&checked, main)
+            })
+            .map_err(|e| Failure::new(902, e, "Use a defined, ordinary main returning unit or u32, with no arguments or caller obligations."))?;
+        executable = timings
+            .measure("chapter13-erase", || entry.erase(policy, options.threads))
+            .map_err(unsupported)?;
+        (executable.program(), Some(executable.entry()))
+    } else {
+        ordinary = timings
+            .measure("chapter13-erase", || {
+                erase_with(&checked, policy, options.threads)
+            })
+            .map_err(unsupported)?;
+        (&ordinary, None)
+    };
+    emit(ir, entry, loaded, options, timings, toolchain)
+}
+
+/// The backend half of a build: an IR program, and its entry for an
+/// executable, to the requested artifact.
+fn emit(
+    ir: &proverb_erase::Program,
+    entry: Option<proverb_codegen::Entry<'_>>,
+    loaded: &Loaded,
+    options: &Options,
+    timings: &mut Timings,
+    toolchain: Option<&Toolchain>,
+) -> Result<Option<PathBuf>> {
     if options.mode == Mode::Check {
         timings
             .measure("backend-prepare", || {

@@ -9,7 +9,7 @@ use crate::ty::{IntTy, Kind, Std, Store, Ty};
 use proverb_core::{
     generics::{
         declarations,
-        environment::{Environment, Scope},
+        environment::{Environment, Evidence, Scope},
         matching, termination,
     },
     syntax as core,
@@ -51,6 +51,20 @@ fn trait_name(id: ItemId) -> String {
 fn data_name(id: ItemId) -> String {
     format!("source data {}", id.0)
 }
+/// The trait solver's name for the logical arrow `A -> B`.
+const ARROW: &str = "source arrow";
+
+/// The atom a logical type is to the trait solver: a logical value is
+/// copied and dropped freely, as a primitive is.
+fn logical_atom(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Nat => "Nat",
+        Kind::LogicInt => "Int",
+        Kind::Prop => "Prop",
+        _ => "@",
+    }
+}
+
 fn atom_name(name: &str) -> String {
     format!("source primitive {name}")
 }
@@ -67,6 +81,7 @@ enum Dependency {
     Data(ItemId),
     Tuple(usize),
     Atom(String),
+    Arrow,
 }
 struct Builder<'a, 'r, S> {
     reader: &'a Reader<'r>,
@@ -178,6 +193,19 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 core::Ty::Named(atom_name(n))
             }
             Kind::Bool => core::Ty::Bool,
+            Kind::Nat | Kind::LogicInt | Kind::Prop | Kind::Proof => {
+                let n = logical_atom(self.store.read_kind(t));
+                self.require(Dependency::Atom(n.into()));
+                core::Ty::Named(atom_name(n))
+            }
+            Kind::Arrow(a, b) => {
+                self.require(Dependency::Arrow);
+                core::Ty::Apply(
+                    ARROW.into(),
+                    vec![self.encode(a, trait_scope)?, self.encode(b, trait_scope)?],
+                    vec![],
+                )
+            }
             Kind::Param(i) => core::Ty::Param(parameter(trait_scope, i)),
             Kind::Tuple(l) => {
                 let n = self.store.read_len(l);
@@ -538,6 +566,18 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     .structs
                     .push(structure(atom_name(&n), vec![], true, false))
             }
+            Dependency::Arrow => self.program.generics.structs.push(core::GenericStructDecl {
+                parameters: (0..2)
+                    .map(|i| core::TypeParameter {
+                        name: parameter(false, i),
+                        copy: false,
+                        discard: false,
+                    })
+                    .collect(),
+                indices: vec![],
+                bounds: vec![],
+                definition: structure(ARROW.into(), vec![], true, false),
+            }),
             Dependency::Tuple(n) => self.program.generics.structs.push(core::GenericStructDecl {
                 parameters: (0..n)
                     .map(|i| core::TypeParameter {
@@ -702,6 +742,10 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &core::Ty, trait_scope: bool) 
                     "!" => Kind::Never,
                     "f32" => Kind::Float(32),
                     "f64" => Kind::Float(64),
+                    "Nat" => Kind::Nat,
+                    "Int" => Kind::LogicInt,
+                    "Prop" => Kind::Prop,
+                    "@" => Kind::Proof,
                     _ => return Err("unknown source atom".into()),
                 }
             }
@@ -732,7 +776,12 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &core::Ty, trait_scope: bool) 
                 .map(|t| decode(store, sigs, t, trait_scope))
                 .collect::<Result<Vec<_>>>()?;
             let list = store.mk_list(&ts);
-            if let Some(id) = n.strip_prefix("source data ") {
+            if n == ARROW {
+                let [a, b] = ts[..] else {
+                    return Err("wrong source arrow arity".into());
+                };
+                Kind::Arrow(a, b)
+            } else if let Some(id) = n.strip_prefix("source data ") {
                 Kind::Adt(ItemId(id.parse().map_err(|_| "unknown source data")?), list)
             } else if let Some(arity) = n.strip_prefix("source tuple ") {
                 if arity.parse::<usize>().ok() != Some(ts.len()) {
@@ -785,6 +834,7 @@ pub(crate) fn normalize(
                 (0..store.len(l)).any(|i| rejected(sigs, store, store.at(l, i)))
             }
             Kind::Array(t, _) | Kind::Slice(t) => rejected(sigs, store, t),
+            Kind::Arrow(a, b) => rejected(sigs, store, a) || rejected(sigs, store, b),
             _ => false,
         }
     }
@@ -1058,8 +1108,19 @@ pub(crate) fn inherited_bound(
 }
 
 pub(crate) enum CallEvidence {
-    Satisfied(Vec<ImplId>),
+    /// Every implementation the solution uses, and what meets each
+    /// requirement, in the order asked.
+    Satisfied(Vec<ImplId>, Vec<Picked>),
     Missing(RequirementFailure),
+}
+
+/// What meets one requirement of a call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Picked {
+    /// a bound of the caller, or one it implies
+    Bound,
+    /// this implementation, at arguments the caller finds by matching
+    Impl(ImplId),
 }
 
 /// Only validated metadata can answer a requirement query. Unsupported metadata
@@ -1106,7 +1167,7 @@ pub(crate) fn parameter_requirements(
     required: &[TraitApplication],
 ) -> Result<CallEvidence> {
     if actual.is_empty() && generics.is_empty() && required.is_empty() {
-        return Ok(CallEvidence::Satisfied(Vec::new()));
+        return Ok(CallEvidence::Satisfied(Vec::new(), Vec::new()));
     }
     // Scalars have intrinsic classes and bare parameters carry their own.
     // Neither needs nominal trait implementations to establish these facts.
@@ -1148,12 +1209,20 @@ pub(crate) fn parameter_requirements(
                 }
             }
         }
+        let mut picked = Vec::with_capacity(goals.len());
         for (i, goal) in goals.iter().enumerate() {
-            if env.evidence(&context, goal).is_err() {
-                return Ok(CallEvidence::Missing(RequirementFailure::Bound(i)));
+            match env.evidence(&context, goal) {
+                Err(_) => return Ok(CallEvidence::Missing(RequirementFailure::Bound(i))),
+                Ok(Evidence::Bound) => picked.push(Picked::Bound),
+                Ok(Evidence::Implementation(selected, _)) => {
+                    picked.push(Picked::Impl(source_implementation(&b, selected)))
+                }
             }
         }
-        Ok(CallEvidence::Satisfied(source_implementations(&b, &env)))
+        Ok(CallEvidence::Satisfied(
+            source_implementations(&b, &env),
+            picked,
+        ))
     };
     if intrinsic_classes_only || scope.bounds.is_empty() {
         return check(&[]);
@@ -1163,24 +1232,75 @@ pub(crate) fn parameter_requirements(
         // An unrelated assumed trait can have implementations outside the
         // source query fragment. An independent proof still holds in the
         // caller's stronger scope. Failure in a weaker scope proves nothing.
-        if let Ok(evidence @ CallEvidence::Satisfied(_)) = check(&[]) {
+        if let Ok(evidence @ CallEvidence::Satisfied(..)) = check(&[]) {
             return Ok(evidence);
         }
     }
     verdict
 }
 
+/// Whether `ty`, the default of a declaration's parameter `index`, meets
+/// that parameter's class and `goals`, its bounds with `ty` in its place;
+/// the other parameters are abstract under `assumed`
+/// (`gen.param.default.check`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn default_requirements(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &impl Store,
+    (file, generics, assumed): (FileId, &[Generic], &[TraitApplication]),
+    trait_scope: bool,
+    index: usize,
+    ty: Ty,
+    goals: &[TraitApplication],
+) -> Result<Option<RequirementFailure>> {
+    let p = &generics[index];
+    let mut b = Builder::new(reader, sigs, store);
+    b.generic_bounds(file, generics)?;
+    let context = Scope {
+        parameters: parameters(generics, trait_scope)?,
+        bounds: b.bounds(assumed, trait_scope)?,
+        ..Scope::default()
+    };
+    let t = b.encode(ty, trait_scope)?;
+    let goals = b.bounds(goals, trait_scope)?;
+    b.finish()?;
+    let mut env = Environment::new(&b.program);
+    if env.well_formed(&context, &t).is_err() {
+        return Ok(Some(RequirementFailure::TypeArgument(index)));
+    }
+    if p.copy || !p.maybe_linear {
+        let c = env.classes(&context, &t)?;
+        if p.copy && !c.copy {
+            return Ok(Some(RequirementFailure::Copy(index)));
+        }
+        if !p.maybe_linear && !c.discard {
+            return Ok(Some(RequirementFailure::Discard(index)));
+        }
+    }
+    for (i, goal) in goals.iter().enumerate() {
+        if env.evidence(&context, goal).is_err() {
+            return Ok(Some(RequirementFailure::Bound(i)));
+        }
+    }
+    Ok(None)
+}
+
+fn source_implementation<S>(builder: &Builder<'_, '_, S>, selected: &core::ImplDecl) -> ImplId {
+    let index = builder
+        .program
+        .generics
+        .impls
+        .iter()
+        .position(|candidate| std::ptr::eq(candidate, selected))
+        .expect("selected implementation belongs to this query");
+    builder.impl_sources[index]
+}
+
 fn source_implementations<S>(builder: &Builder<'_, '_, S>, env: &Environment<'_>) -> Vec<ImplId> {
     let mut implementations = Vec::new();
     for selected in env.selected_implementations() {
-        let index = builder
-            .program
-            .generics
-            .impls
-            .iter()
-            .position(|candidate| std::ptr::eq(candidate, selected))
-            .expect("selected implementation belongs to this query");
-        let source = builder.impl_sources[index];
+        let source = source_implementation(builder, selected);
         if !implementations.contains(&source) {
             implementations.push(source);
         }

@@ -258,10 +258,12 @@ fn logical_associated_outputs_follow_the_selected_witness() {
         "{diagnostics}"
     );
 
+    // the calls of `convert` that pass its result as an output are the
+    // type checker's to reject
     let wrong_abstract_type = source.replace("-> <T as Family>::Out", "-> Nat");
-    let (_, diagnostics) = elaborate(&wrong_abstract_type);
+    let diagnostics = rejected(&wrong_abstract_type);
     assert!(
-        diagnostics.contains("P0200") && diagnostics.contains("T::lift(a)"),
+        diagnostics.contains("P0200") && diagnostics.contains("convert<u32>(n)"),
         "{diagnostics}"
     );
 }
@@ -466,9 +468,10 @@ fn a_runtime_record_with_a_lifetime_index_has_a_structural_model() {
 
         fn main() -> u32 {
             let n = 0u32;
-            using (key, reference) = n.lend();
-            let wrapped: Indexed<key> = Indexed { data: reference.get() };
-            take(wrapped)
+            using<key> n.lend() as reference {
+                let wrapped: Indexed<key> = Indexed { data: reference.get() };
+                take(wrapped)
+            }
         }
     "#;
     let (core, diagnostics) = elaborate(source);
@@ -496,9 +499,10 @@ fn a_runtime_record_with_a_lifetime_index_has_a_structural_model() {
         .replace(
             "take(wrapped)",
             "let other = 1u32;
-         using (different, r) = other.lend();
-         let second: Indexed<different> = Indexed { data: r.get() };
-         same(wrapped, second)",
+         using<different> other.lend() as r {
+             let second: Indexed<different> = Indexed { data: r.get() };
+             same(wrapped, second)
+         }",
         );
     let resolved = resolve(PackageSource::from_example(&wrong_key));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
@@ -533,9 +537,10 @@ fn a_runtime_contract_can_project_a_field_of_an_indexed_record() {
 
         fn main() -> u32 {
             let n = 42u32;
-            using (key, reference) = n.lend();
-            let wrapped: Indexed<key, u32> = Indexed {data: n};
-            take(wrapped)
+            using<key> n.lend() as reference {
+                let wrapped: Indexed<key, u32> = Indexed {data: n};
+                take(wrapped)
+            }
         }
     "#;
     let (core, diagnostics) = elaborate(source);
@@ -814,7 +819,7 @@ fn source_deed_calls_bind_checked_logical_results() {
     for (invalid, reason) in [
         (
             source.replace("read_proof<R>(asset, value, &deed, same_proof)", "n"),
-            "type does not match",
+            "expected `@(..)`, found `Nat`",
         ),
         (
             source.replace(
@@ -828,7 +833,7 @@ fn source_deed_calls_bind_checked_logical_results() {
             "cannot satisfy its deed contract",
         ),
     ] {
-        let (_, diagnostics) = elaborate(&invalid);
+        let diagnostics = rejected(&invalid);
         assert!(diagnostics.contains(reason), "{diagnostics}");
     }
 }
@@ -4894,8 +4899,9 @@ fn borrowed_alive_lookup_fixes_the_key_and_prefers_an_unnamed_match() {
             touch<k>();
         }
         fn example(n: u32) {
-            using (key, reference) = n.lend();
-            multiple<key>();
+            using<key> n.lend() as reference {
+                multiple<key>();
+            }
         }
     "#;
     let (core, diagnostics) = elaborate(source);
@@ -4924,7 +4930,7 @@ fn borrowed_alive_lookup_fixes_the_key_and_prefers_an_unnamed_match() {
 #[test]
 fn using_block_with_semicolon_requires_a_discardable_result() {
     let source = r#"#[derive(!Discard)] struct Ticket { n: u32 }
-        fn bad(n: u32) { using (key, r) = n.lend() { Ticket { n: r.get() } }; }"#;
+        fn bad(n: u32) { using<key> n.lend() as r { Ticket { n: r.get() } }; }"#;
     let (_, diagnostics) = elaborate(source);
     assert!(diagnostics.contains("P0320"), "{diagnostics}");
 }
@@ -5502,9 +5508,10 @@ fn a_mutable_lending_scope_excludes_the_owner_and_forgets_the_old_value() {
         fn main() -> u32 {
             let mut x = 5u32;
             {
-                using mut r = x.lend_mut();
-                let view = &mut r.deref_mut();
-                view = 42u32;
+                using x.lend_mut() as mut r {
+                    let view = &mut r.deref_mut();
+                    view = 42u32;
+                }
             }
             x
         }
@@ -5574,9 +5581,10 @@ fn source_steps_borrow_the_same_alive_capability_without_a_runtime_call() {
 
         fn main() -> u32 {
             let x = 42u32;
-            using (k, r) = x.lend();
-            forward<k>();
-            r.get()
+            using<k> x.lend() as r {
+                forward<k>();
+                r.get()
+            }
         }
     "#;
     let (core, diagnostics) = elaborate(source);
@@ -5640,9 +5648,9 @@ fn runtime_lifetime_value_arguments_keep_their_binders() {
 fn shared_scope_key_does_not_escape_and_held_place_cannot_change() {
     use proverb_types::codes::USING_KEY_ESCAPE;
     for text in [
-        "fn bad(n: u32) { let out; { using r = n.lend(); out = r; } }",
-        "fn bad(n: u32) { let out = using r = n.lend() { r }; }",
-        "fn bad(n: u32) { let out = { using r = n.lend(); r }; }",
+        "fn bad(n: u32) { let out; { using n.lend() as r { out = r; } } }",
+        "fn bad(n: u32) { let out = using n.lend() as r { r }; }",
+        "fn bad(n: u32) { let out = { using n.lend() as r { r } }; }",
     ] {
         let resolved = resolve(PackageSource::from_example(text));
         assert_eq!(resolved.errors(), 0, "{}", resolved.render());
@@ -5656,7 +5664,7 @@ fn shared_scope_key_does_not_escape_and_held_place_cannot_change() {
                 .contains("this value carries a scope's lifetime outside that scope")
         );
     }
-    let (_, report) = elaborate("fn bad() { let mut n = 0u32; using r = n.lend(); n = 1; }");
+    let (_, report) = elaborate("fn bad() { let mut n = 0u32; using n.lend() as r { n = 1; } }");
     assert!(report.contains("P0307"), "{report}");
 }
 
@@ -5813,7 +5821,7 @@ fn explicit_models_use_the_resolved_place_and_current_version() {
     assert!(diagnostics.is_empty(), "{diagnostics}");
 
     let private = "// file: library/store/value.prvb\npub struct Value { n: u32 }\n// file: library/client.prvb\nuse library::store::Value; fn bad(x: &Value) -> (r: u32) gives(@(r === model(x.n))) { 0 }";
-    let (_, diagnostics) = elaborate(private);
+    let diagnostics = rejected(private);
     assert!(diagnostics.contains("P0204"), "{diagnostics}");
 }
 
@@ -6205,8 +6213,7 @@ fn generic_replacement_uses_discard_evidence_and_keeps_old_proofs() {
     assert!(diagnostics.contains("P0200"), "{diagnostics}");
     let (_, diagnostics) = elaborate(&source.replace("prove(a === a) by old", "prove(x === a)"));
     assert!(diagnostics.contains("P0312"), "{diagnostics}");
-    let (bad, diagnostics) =
-        elaborate("fn bad<T:?Discard+Copy>(a:T,b:T)->T { let mut x=a; x=b; x }");
+    let (bad, diagnostics) = elaborate("fn bad<T:?Discard>(a:T,b:T)->T { let mut x=a; x=b; x }");
     assert!(diagnostics.is_empty(), "{diagnostics}");
     let error = proverb_core::check_program(&bad.program).unwrap_err();
     assert!(
@@ -7784,6 +7791,17 @@ fn direct_logical_trait_guarantees_select_the_typed_certificate_path() {
     }
 }
 
+/// The diagnostics of a program that type checking or elaboration rejects.
+fn rejected(text: &str) -> String {
+    let resolved = resolve(PackageSource::from_example(text));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    if checked.errors() > 0 {
+        return checked.render(&resolved);
+    }
+    proverb_elab::elaborate(&resolved, &checked, 1).render(&resolved)
+}
+
 fn elaborate(text: &str) -> (proverb_elab::Elaborated, String) {
     let resolved = resolve(PackageSource::from_example(text));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
@@ -7926,8 +7944,8 @@ fn snapshots_retain_their_source_type_and_range_in_logical_signatures() {
         "logic fn bad(x: Snap<@(7)>) -> Nat { x }",
         "logic fn bad<T: Copy>(x: Snap<T>) -> T { x }",
     ] {
-        let (core, diagnostics) = elaborate(source);
-        assert!(!core.diags.is_empty(), "accepted {source}: {diagnostics}");
+        let diagnostics = rejected(source);
+        assert!(!diagnostics.is_empty(), "accepted {source}");
     }
 }
 
@@ -8167,9 +8185,11 @@ fn biconditional_checks_both_directions_and_boolean_results() {
             unproved,
         ),
     ] {
-        let (out, diagnostics) = elaborate(bad);
-        assert_eq!(out.diags.len(), 1, "{bad}: {diagnostics}");
-        assert_eq!(out.diags[0].1.code, code, "{bad}: {diagnostics}");
+        let diagnostics = rejected(bad);
+        assert!(
+            diagnostics.contains(&format!("error[{code}]")),
+            "{bad}: {diagnostics}"
+        );
     }
 }
 

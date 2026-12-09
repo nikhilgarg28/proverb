@@ -624,8 +624,15 @@ fn check<'p>(
     options: &Options,
     timings: &mut Timings,
 ) -> Result<proverb_erase::Checked<'p>> {
+    let crate::pipeline::Core::Legacy(program) = &loaded.core else {
+        return Err(Failure::new(
+            900,
+            "tests are not supported on the chapter 13 path yet",
+            "Test without --chapter13.",
+        ));
+    };
     loaded
-        .checked(&loaded.program, options.threads, timings)
+        .checked(program, options.threads, timings)
         .map_err(|e| {
             loaded
                 .report_index_obligation(&e.message, options.json)
@@ -653,7 +660,11 @@ fn run_target(
     flags: &HarnessOptions,
     timings: &mut Timings,
 ) -> Result<bool> {
-    let scratch = Scratch::new(&directory.join("target/test/harness"))?;
+    let target = match &options.manifest {
+        Some(manifest) => crate::manifest::target_root(manifest)?,
+        None => directory.join("target"),
+    };
+    let scratch = Scratch::new(&target.join("test/harness"))?;
     struct Cleanup<'a>(&'a Path);
     impl Drop for Cleanup<'_> {
         fn drop(&mut self) {

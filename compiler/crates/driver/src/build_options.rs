@@ -7,6 +7,10 @@ usage: proverb build [<path>..] [options]
 
 Aliases: b = build, c = check, r = run.
 
+A <path> to a .prvb file is a single-file package: its manifest is the
+file's `---proverb` frontmatter, and its lock and build output are kept in
+the per-user cache (PROVERB_CACHE_DIR, or the platform's cache directory).
+
   --profile dev|release       optimization profile (default: dev)
   --backend cranelift|llvm|c   Linux x86-64: dev uses Cranelift, release LLVM O3;
                               other hosts default to C
@@ -15,7 +19,7 @@ Aliases: b = build, c = check, r = run.
   -o, --output <path>          output file (default: target/<profile>/<name>[suffix])
   --core                      read core JSON instead of source (explicit file required)
   --loose                     read explicitly selected legacy source directories
-  --manifest-path <path>      select an exact Proverb.toml
+  --manifest-path <path>      select an exact Proverb.toml or .prvb file
   --locked                    require an existing, sufficient Proverb.lock
   --offline                   resolve and build from available local sources
   --frozen                    combine --locked and --offline
@@ -123,7 +127,13 @@ pub struct Options {
     pub emit: Emit,
     pub emit_given: bool,
     pub output: Option<PathBuf>,
+    /// Where default artifacts go; `target` in the working directory when unset.
+    pub output_root: Option<PathBuf>,
     pub core: bool,
+    /// Compile through the chapter 13 path (typed trees, chapter 13 Core,
+    /// its erasure) instead of the old one. A developer flag until that
+    /// path covers the corpus.
+    pub chapter13: bool,
     pub standard: Option<PathBuf>,
     pub threads: usize,
     pub executable_check: bool,
@@ -171,7 +181,9 @@ impl Options {
             emit: Emit::Exe,
             emit_given: false,
             output: None,
+            output_root: None,
             core: false,
+            chapter13: false,
             standard: None,
             threads: 0,
             executable_check: false,
@@ -279,6 +291,7 @@ impl Options {
                 "--timings-json" => result.timings_json = Some(value()?.into()),
                 "--trust-report" => result.trust_report = Some(value()?.into()),
                 "--core" => result.core = true,
+                "--chapter13" => result.chapter13 = true,
                 "--loose" => result.loose = true,
                 "--executable" => result.executable_check = true,
                 "--types" => result.types = true,
@@ -338,6 +351,11 @@ impl Options {
             result.paths.push(".".into());
             result.default_source_path = true;
         }
+        if result.chapter13 && (result.core || result.types) {
+            return Err(
+                "--chapter13 compiles source and cannot be combined with --core or --types".into(),
+            );
+        }
         if result.core && result.target_given {
             return Err("core input already carries target assumptions; select the target when compiling source".into());
         }
@@ -383,6 +401,16 @@ impl Options {
     pub fn profile(&self) -> &'static str {
         if self.release { "release" } else { "dev" }
     }
+    /// How generic functions are compiled: through shared bodies in dev
+    /// builds, specialized in release builds (owner default, 2026-12-09).
+    pub fn specialization(&self) -> proverb_erase::chapter13::Specialization {
+        use proverb_erase::chapter13::Specialization;
+        if self.release {
+            Specialization::AlwaysSpecialize
+        } else {
+            Specialization::AlwaysShare
+        }
+    }
     pub fn needs_entry(&self) -> bool {
         self.mode == Mode::Run
             || (self.mode == Mode::Build && self.emit == Emit::Exe)
@@ -399,7 +427,9 @@ impl Options {
             .and_then(|n| n.to_str())
             .filter(|s| !s.is_empty())
             .unwrap_or("app");
-            PathBuf::from("target")
+            self.output_root
+                .clone()
+                .unwrap_or_else(|| PathBuf::from("target"))
                 .join(self.profile())
                 .join(format!("{name}{}", self.emit.suffix()))
         })

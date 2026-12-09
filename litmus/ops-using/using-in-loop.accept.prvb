@@ -4,8 +4,9 @@
 fn ok(batches: &Vec<Vec<u32>>, seen: &Set<u32>) -> u32 {
     let mut n = 0;
     for i in 0..batches.len() {
-        using seen = seen.lend();       // one scope per iteration
-        if batches[i].iter().any(move |x| seen.contains(x)) { n += 1; }
+        using seen.lend() as seen {           // one scope per iteration
+            if batches[i].iter().any(move |x| seen.contains(x)) { n += 1; }
+        }
     }
     n
 }

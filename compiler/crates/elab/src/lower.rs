@@ -4603,17 +4603,6 @@ impl<'a> Lw<'a> {
                 Ok(true)
             }
             K::FnItem | K::UseItem => Ok(true),
-            K::UsingStmt if let Some(&lend) = self.body.lends.get(&s.index()) => {
-                let node = self
-                    .resolved
-                    .world
-                    .file(self.file)
-                    .parsed
-                    .tree
-                    .node(lend.place);
-                self.lending_scope(s, node, lend.mode)?;
-                Ok(true)
-            }
             K::LetStmt => self.let_stmt(s),
             K::ExprStmt => match first_expr(s) {
                 Some(e) => {
@@ -6152,7 +6141,7 @@ impl<'a> Lw<'a> {
             && scrut.kind() != K::RefExpr
             && self
                 .ty_of(subject)
-                .is_ok_and(|ty| self.tys.kind(ty) == Kind::Unknown)
+                .is_ok_and(|ty| matches!(self.tys.kind(ty), Kind::Unknown | Kind::Proof))
         {
             self.proof_event(ProofEvent::Statement(e.index()), e.span())?;
             self.emit(Stmt::EliminateFalse);

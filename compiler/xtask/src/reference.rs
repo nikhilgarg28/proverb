@@ -431,6 +431,11 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
         Kind::Var(_) => "_".to_string(),
         Kind::Unknown => "unknown".to_string(),
         Kind::Error => "error".to_string(),
+        Kind::Nat => "Nat".to_string(),
+        Kind::LogicInt => "Int".to_string(),
+        Kind::Prop => "Prop".to_string(),
+        Kind::Proof => "proof".to_string(),
+        Kind::Arrow(a, b) => format!("({} -> {})", ty_text(v, w, a), ty_text(v, w, b)),
     }
 }
 
@@ -488,7 +493,7 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
                 ty_text(v, w, f.ret)
             ),
         );
-        let Some(body) = &checked.bodies[i] else {
+        let Some(body) = checked.bodies[i].as_ref().or(checked.logical[i].as_ref()) else {
             continue;
         };
         let v = View {
@@ -631,6 +636,9 @@ fn theirs(v: &Value) -> BTreeMap<String, Answer> {
 pub fn compare(root: &Path, stage: &str, filter: Option<&str>, verbose: bool) -> bool {
     if stage == "configuration" {
         return crate::configuration_reference::compare(root);
+    }
+    if stage == "parse" {
+        return crate::parse_reference::compare(root, filter, verbose);
     }
     if stage == "types" {
         // Drop one target's resolved corpus before building the other. This

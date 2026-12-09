@@ -10,11 +10,13 @@ mod associated;
 mod check;
 pub mod codes;
 mod coherence;
+mod defaults;
 mod foreign;
 pub mod items;
 mod queries;
 pub mod replay;
 pub mod ty;
+pub mod typed_out;
 
 pub use check::{Body, BodyCall, BodyLocal, Lending};
 pub use items::{
@@ -47,6 +49,10 @@ pub struct Checked {
     /// one per function of `sigs`: the types found in its body, if they
     /// were kept and it has a body that was checked
     pub bodies: Vec<Option<Body>>,
+    /// one per function of `sigs`: for a function whose body is not checked
+    /// as runtime code, the types found in its signature's logical code,
+    /// if they were kept and it has any
+    pub logical: Vec<Option<Body>>,
     /// Present for bodies checked with source artifact reuse.
     pub revisions: Vec<Option<replay::Revision>>,
 }
@@ -123,6 +129,7 @@ fn run(
     let (cycle_errors, rejected) = associated::cycles(&reader, &sigs);
     sigs.diags.extend(cycle_errors);
     sigs.invalid_associated_traits = rejected;
+    defaults::lower(&reader, &mut sigs);
     let foreign = foreign::Values::new(&sigs);
     let reference = |name| {
         sigs.adts.iter().find_map(|(&id, declaration)| {
@@ -185,11 +192,13 @@ fn run(
         .into_iter()
         .chain(own_clashes(&cx.reader, &sigs))
         .chain(coherence::check(&cx.reader, &sigs))
+        .chain(defaults::check(&cx.reader, &sigs))
         .chain(foreign::types(&cx.reader, &foreign))
     {
         files[file.0 as usize].diags.push(d);
     }
     let mut bodies = Vec::with_capacity(results.len());
+    let mut logical = Vec::with_capacity(results.len());
     let mut body_reuse = replay::Reuse::default();
     let mut revisions = if incremental.is_some() {
         Vec::with_capacity(results.len())
@@ -208,6 +217,7 @@ fn run(
         }
         files[f.file.0 as usize].locals.extend(r.locals);
         bodies.push(r.body);
+        logical.push(r.logical);
     }
     for f in &mut files {
         f.diags.sort_by_key(|d| d.primary.span.start);
@@ -220,6 +230,7 @@ fn run(
             files,
             sigs,
             bodies,
+            logical,
             revisions,
         },
         SourceReuse {
@@ -306,6 +317,8 @@ fn linear(sigs: &Sigs, t: Ty) -> Option<bool> {
             any
         }
         Kind::Array(e, _) | Kind::Slice(e) => linear(sigs, e),
+        // logical values are copied and dropped freely
+        Kind::Nat | Kind::LogicInt | Kind::Prop | Kind::Proof | Kind::Arrow(..) => Some(false),
         // linear when declared so, or when a `?Discard` parameter is given a
         // linear type (`types.class.discard.param`)
         Kind::Adt(id, l) => {
@@ -334,8 +347,45 @@ fn linear(sigs: &Sigs, t: Ty) -> Option<bool> {
 
 /// What the class a struct or enum declares requires of its fields
 /// (`types.class.copy`, `types.class.discard.fields`).
+/// A parameter bounded both `Copy` and `?Discard`: a `Copy` value is
+/// always dropped freely (`types.class.copy`).
+fn copy_parameters(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+    let mut seen = std::collections::BTreeSet::new();
+    let lists = sigs
+        .adts
+        .values()
+        .map(|a| (a.file, &a.generics))
+        .chain(sigs.traits.values().map(|t| (t.file, &t.generics)))
+        .chain(sigs.impls.iter().map(|i| (i.file, &i.generics)))
+        .chain(sigs.fns.iter().map(|f| (f.file, &f.generics)));
+    for (file, generics) in lists {
+        for g in generics {
+            if g.copy && g.maybe_linear && g.decl != u32::MAX {
+                seen.insert((file.0, g.decl, g.name.clone()));
+            }
+        }
+    }
+    seen.into_iter()
+        .map(|(file, decl, name)| {
+            let file = FileId(file);
+            let span = reader.tree(file).node(decl).span();
+            (
+                file,
+                Diagnostic::new(
+                    codes::COPY_FIELD,
+                    format!("`{name}` is bounded both `Copy` and `?Discard`"),
+                    span,
+                    "a `Copy` parameter is always discardable",
+                )
+                .note("a `Copy` value is copied and dropped freely, so it cannot be linear")
+                .help("remove `Copy`, or remove `?Discard`"),
+            )
+        })
+        .collect()
+}
+
 fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
-    let mut out = Vec::new();
+    let mut out = copy_parameters(reader, sigs);
     let mut adts: Vec<&AdtSig> = sigs.adts.values().collect();
     adts.sort_by_key(|a| a.item.0);
     for adt in adts {
@@ -390,6 +440,34 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
             sigs.impls_of.get(&adt.item).into_iter().flatten().find(
                 |i| matches!(&sigs.impls[i.0 as usize].interface, Some((_, n)) if n == "Drop"),
             );
+        // a `Copy` value is duplicated and dropped freely, so it has no
+        // `drop` to run and is never linear (`types.class.copy`)
+        if adt.copy && (adt.not_discard || drops.is_some()) {
+            let (other, conflict) = if adt.not_discard {
+                ("`!Discard`", "declared `!Discard`")
+            } else {
+                ("`Drop`", "implements `Drop`")
+            };
+            let also = if adt.not_discard {
+                "be declared"
+            } else {
+                "implement"
+            };
+            out.push((
+                adt.file,
+                Diagnostic::new(
+                    codes::COPY_FIELD,
+                    format!("`{}` is declared `Copy` and also {conflict}", adt.name),
+                    adt.class_span,
+                    "declared `Copy` here",
+                )
+                .note(format!(
+                    "a `Copy` value is copied and dropped freely, so its type cannot also {also} {other}"
+                ))
+                .help(format!("remove `Copy`, or remove {other}")),
+            ));
+            continue;
+        }
         match (linear_parts.first(), adt.not_discard, drops) {
             (Some((name, span, ty, _)), false, None) => {
                 let what = if adt.kind == AdtKind::Enum {
@@ -558,6 +636,15 @@ fn show(reader: &Reader<'_>, sigs: &Sigs, adt: &AdtSig, t: Ty) -> String {
             }
         }
         Kind::Std(s, l) => format!("{}<{}>", s.name(), list(l).join(", ")),
+        Kind::Nat => "Nat".to_string(),
+        Kind::LogicInt => "Int".to_string(),
+        Kind::Prop => "Prop".to_string(),
+        Kind::Proof => "@(..)".to_string(),
+        Kind::Arrow(a, b) => format!(
+            "{} -> {}",
+            show(reader, sigs, adt, a),
+            show(reader, sigs, adt, b)
+        ),
         Kind::Param(p) => adt
             .generics
             .get(p as usize)

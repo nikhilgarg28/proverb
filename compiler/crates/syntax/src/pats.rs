@@ -1,5 +1,7 @@
 //! Patterns.
 
+use crate::codes;
+use crate::diag::Diagnostic;
 use crate::kind::Kind::*;
 use crate::parser::{Closed, P};
 
@@ -46,6 +48,38 @@ impl P<'_> {
         }
     }
 
+    /// `(p, .., q)` after a tuple struct or a variant
+    /// (`types.struct.tuple.pattern`): `..` stands for the parts not named,
+    /// at most once.
+    fn positional_patterns(&mut self) {
+        let mut rest = false;
+        self.list_here(
+            RParen,
+            "the patterns",
+            |p| p.at(DotDot) || p.at_pattern_element(),
+            |p| {
+                if !p.at(DotDot) {
+                    p.pattern_element();
+                    return;
+                }
+                let m = p.open();
+                if rest {
+                    p.report(|p| {
+                        Diagnostic::new(
+                            codes::EXPECTED,
+                            "`..` appears at most once in a pattern",
+                            p.tok(0).span(),
+                            "a second `..`",
+                        )
+                    });
+                }
+                rest = true;
+                p.bump();
+                p.close(m, RestPat);
+            },
+        );
+    }
+
     fn pat_inner(&mut self) -> Closed {
         let m = self.open();
         let pattern_kind = if self.anchored_pattern() {
@@ -88,7 +122,9 @@ impl P<'_> {
             }
             Ident | SelfUpper => {
                 let absolute = self.explicit_modules && self.eat(ColonColon);
-                let single = !absolute && !matches!(self.nth(1), ColonColon | LParen | LBrace);
+                // before the body of a `using`, a `{` is the body's
+                let brace = self.nth(1) == LBrace && !self.no_struct;
+                let single = !absolute && !matches!(self.nth(1), ColonColon | LParen) && !brace;
                 self.bump();
                 if single {
                     // a new name, or a constant or variant with nothing in it
@@ -102,15 +138,10 @@ impl P<'_> {
                     }
                     match self.nth(0) {
                         LParen => {
-                            self.list_here(
-                                RParen,
-                                "the patterns",
-                                P::at_pattern_element,
-                                P::pattern_element,
-                            );
+                            self.positional_patterns();
                             TupleStructPat
                         }
-                        LBrace => {
+                        LBrace if !self.no_struct => {
                             self.list_here(
                                 RBrace,
                                 "the fields of the pattern",
