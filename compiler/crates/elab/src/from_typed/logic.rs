@@ -1,0 +1,352 @@
+//! Logical terms and propositions of the typed tree as Core terms
+//! (`core.syntax.terms`): the generic logical group, `needs` and `gives`
+//! of a signature, and the logical arguments of a call.
+//!
+//! A run-time value appears in logic only as `Model(e)` (chapter 5), at its
+//! model: an unsigned integer's is a `Nat`, a signed integer's an `Int`
+//! (the value of its snapshot, as `ops.by.prop` states it), a `bool`'s the
+//! `Bool` it is. In a signature `e` is a parameter or the result, or a
+//! field of one, named by its snapshot. In a body the model of a local is
+//! the value it holds at that point, which waits for snapshots in bodies.
+//!
+//! The operators of the logic map to the prelude's: `Nat.add`, `Nat.mul`,
+//! `Nat.le`, `Int.add` .. `Int.lt`; `a < b` on `Nat` is `Nat.le (a + 1) b`;
+//! `Nat - Nat` is the `Int` `Int.subNatNat a b`; a `Nat` operand of an `Int`
+//! operation is `Int.ofNat a`. `==` and `===` on `Nat`, `Int`, `Bool` and
+//! `Prop` are both `Eq`; `!p` is `p -> False`; `p ==> q` is `p -> q`;
+//! `p <==> q` is `(p -> q) && (q -> p)`; `forall x: A. p` is `(x: A) -> p`.
+
+use super::{R, Types, unsupported};
+use proverb_core::chapter13 as c;
+use proverb_core::chapter13::kernel as k;
+use proverb_typed as t;
+
+/// The logical sorts a term of the logic has (chapter 5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sort {
+    Nat,
+    Int,
+    Bool,
+    Prop,
+}
+
+/// Where a term is lowered: which locals it may name, and the binders of
+/// the quantifiers and implications around it, innermost last (`None`
+/// for a binder no source name refers to).
+pub(super) struct Scope<'s> {
+    /// The locals of the logic: the generic group, `needs` and `gives`.
+    pub logical: &'s [t::LocalId],
+    /// The run-time locals whose model a term may take: the parameters and
+    /// the result of a signature; none in a body yet.
+    pub modeled: &'s [t::LocalId],
+    pub names: &'s [String],
+    binders: Vec<Option<t::LocalId>>,
+}
+
+impl<'s> Scope<'s> {
+    pub fn new(
+        logical: &'s [t::LocalId],
+        modeled: &'s [t::LocalId],
+        names: &'s [String],
+    ) -> Scope<'s> {
+        Scope {
+            logical,
+            modeled,
+            names,
+            binders: vec![],
+        }
+    }
+
+    fn under<T>(&mut self, b: Option<t::LocalId>, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        self.binders.push(b);
+        let r = f(self);
+        self.binders.pop();
+        r
+    }
+}
+
+fn pi(domain: c::Tm, body: c::Tm) -> c::Tm {
+    c::Tm::Pi {
+        domain: Box::new(domain),
+        body: Box::new(body),
+    }
+}
+
+impl Types<'_> {
+    fn sort(&self, node: t::NodeId, ty: t::TyId) -> R<Sort> {
+        Ok(match self.d.ty(ty) {
+            t::Ty::Nat => Sort::Nat,
+            t::Ty::IntLogic => Sort::Int,
+            t::Ty::Bool => Sort::Bool,
+            t::Ty::Prop => Sort::Prop,
+            _ => return unsupported(node, "a logical value of this type"),
+        })
+    }
+
+    /// The Core type of a logical type: `Nat`, `Int`, `Bool` or `Prop`.
+    pub(super) fn logical_type(&self, node: t::NodeId, ty: t::TyId) -> R<c::Tm> {
+        Ok(sort_type(self.sort(node, ty)?))
+    }
+
+    /// The Core type of a logical local, a `needs` or `gives` entry or a
+    /// generic parameter, and whether it is a permission: a proposition's
+    /// proof has the proposition as its type; a root permission is the
+    /// root Core declares (`perm.root`).
+    pub(super) fn entry_type(
+        &self,
+        node: t::NodeId,
+        ty: t::TyId,
+        s: &mut Scope,
+    ) -> R<(c::LogicalTy, bool)> {
+        match self.d.ty(ty) {
+            t::Ty::Proof(p) => Ok((
+                c::LogicalTy::Ty {
+                    r#type: self.term(self.d.term(*p), s)?,
+                },
+                false,
+            )),
+            t::Ty::Adt {
+                path,
+                args,
+                indices,
+            } if self.env.perms.contains(self.d.path_of(*path))
+                || root_perm(self.d.path_of(*path)).is_some() =>
+            {
+                match root_perm(self.d.path_of(*path)) {
+                    Some(r) if args.is_empty() && indices.is_empty() => {
+                        Ok((c::LogicalTy::Root { r }, true))
+                    }
+                    _ => unsupported(node, "a permission in a contract"),
+                }
+            }
+            _ => Ok((
+                c::LogicalTy::Ty {
+                    r#type: self.logical_type(node, ty)?,
+                },
+                false,
+            )),
+        }
+    }
+
+    /// The Core term of a typed term or proposition.
+    pub(super) fn term(&self, e: &t::Expr, s: &mut Scope) -> R<c::Tm> {
+        use t::ExprKind as K;
+        match &e.kind {
+            K::Lit(l) => self.lit(e, l),
+            K::Local(x) => {
+                if let Some(i) = s.binders.iter().rev().position(|b| *b == Some(*x)) {
+                    return Ok(c::Tm::Bound { i: i as u32 });
+                }
+                if s.logical.contains(x) {
+                    return Ok(c::Tm::Var {
+                        x: s.names[x.0 as usize].clone(),
+                    });
+                }
+                unsupported(e.node, "a run-time value in logic outside `Model`")
+            }
+            K::Model(inner) => self.model(inner, s),
+            K::LogicOp { op, args } => self.logic_op(e, *op, args, s),
+            K::Quant {
+                quantifier: t::Quantifier::Forall,
+                binders,
+                body,
+            } => self.forall(binders, body, s),
+            K::Quant { .. } => unsupported(e.node, "an existential proposition"),
+            _ => unsupported(e.node, "this logical form"),
+        }
+    }
+
+    fn lit(&self, e: &t::Expr, l: &t::Lit) -> R<c::Tm> {
+        Ok(match (l, self.sort(e.node, e.ty)?) {
+            (t::Lit::Int(n), Sort::Nat) => c::Tm::Nat { n: n.clone() },
+            (t::Lit::Int(n), Sort::Int) => k::int_of_nat(c::Tm::Nat { n: n.clone() }),
+            (t::Lit::Bool(b), Sort::Bool) => k::c(if *b { "Bool.true" } else { "Bool.false" }, &[]),
+            (t::Lit::Bool(b), Sort::Prop) => k::c(if *b { "True" } else { "False" }, &[]),
+            _ => return unsupported(e.node, "this literal in logic"),
+        })
+    }
+
+    /// The model of a run-time place.
+    fn model(&self, e: &t::Expr, s: &mut Scope) -> R<c::Tm> {
+        let at = self.snapshot(e, s)?;
+        Ok(match self.d.ty(e.ty) {
+            t::Ty::Int(i) => {
+                let (width, signed) = self.int(*i);
+                k::int_model_of(width, signed, at)
+            }
+            t::Ty::Bool => at,
+            _ => return unsupported(e.node, "the model of a value of this type"),
+        })
+    }
+
+    /// The snapshot of a run-time place a signature names.
+    fn snapshot(&self, e: &t::Expr, s: &mut Scope) -> R<c::Tm> {
+        use t::ExprKind as K;
+        match &e.kind {
+            K::Use { place, .. } => self.snapshot(place, s),
+            K::Local(x) if s.modeled.contains(x) => Ok(c::Tm::Var {
+                x: s.names[x.0 as usize].clone(),
+            }),
+            K::Local(_) => unsupported(e.node, "the model of a local in a body"),
+            K::Field { base, field } => Ok(c::Tm::Field {
+                t: Box::new(self.snapshot(base, s)?),
+                f: field.clone(),
+            }),
+            _ => unsupported(e.node, "the model of this expression"),
+        }
+    }
+
+    fn forall(&self, binders: &[t::LocalId], body: &t::Expr, s: &mut Scope) -> R<c::Tm> {
+        let Some((x, rest)) = binders.split_first() else {
+            return self.term(body, s);
+        };
+        let l = &self.d_fn_local(body.node, *x)?;
+        let domain = self.logical_type(l.node, l.ty)?;
+        let body = s.under(Some(*x), |s| self.forall(rest, body, s))?;
+        Ok(pi(domain, body))
+    }
+
+    fn d_fn_local(&self, node: t::NodeId, x: t::LocalId) -> R<t::LocalDecl> {
+        match &self.d.kind {
+            t::DeclKind::Fn(f) => match f.locals.get(x.0 as usize) {
+                Some(l) => Ok(l.clone()),
+                None => unsupported(node, "a binder this declaration does not declare"),
+            },
+            _ => unsupported(node, "a quantifier outside a function"),
+        }
+    }
+
+    fn logic_op(&self, e: &t::Expr, op: t::LogicOp, args: &[t::Expr], s: &mut Scope) -> R<c::Tm> {
+        use t::LogicOp as O;
+        let node = e.node;
+        let sorts = args
+            .iter()
+            .map(|a| self.sort(a.node, a.ty))
+            .collect::<R<Vec<_>>>()?;
+        // The sort the operands meet at: `Int` when one of them is.
+        let common = if sorts.contains(&Sort::Int) {
+            Sort::Int
+        } else {
+            *sorts.first().unwrap_or(&Sort::Prop)
+        };
+        let at = |s: &mut Scope, i: usize, to: Sort| -> R<c::Tm> {
+            let t = self.term(&args[i], s)?;
+            match (sorts[i], to) {
+                (a, b) if a == b => Ok(t),
+                (Sort::Nat, Sort::Int) => Ok(k::int_of_nat(t)),
+                _ => unsupported(args[i].node, "an operand of this type"),
+            }
+        };
+        let two = |s: &mut Scope, to: Sort| -> R<(c::Tm, c::Tm)> {
+            if args.len() != 2 {
+                return unsupported(node, "an operator with this many operands");
+            }
+            Ok((at(s, 0, to)?, at(s, 1, to)?))
+        };
+        let result = self.sort(node, e.ty)?;
+        Ok(match op {
+            O::Add | O::Mul => {
+                let (a, b) = two(s, result)?;
+                let name = match (op, result) {
+                    (O::Add, Sort::Nat) => "Nat.add",
+                    (O::Mul, Sort::Nat) => "Nat.mul",
+                    (O::Add, Sort::Int) => "Int.add",
+                    (O::Mul, Sort::Int) => "Int.mul",
+                    _ => return unsupported(node, "arithmetic of this type"),
+                };
+                k::nat_op(name, a, b)
+            }
+            O::Sub => {
+                if result != Sort::Int {
+                    return unsupported(node, "arithmetic of this type");
+                }
+                if sorts == [Sort::Nat, Sort::Nat] {
+                    let (a, b) = two(s, Sort::Nat)?;
+                    k::nat_op("Int.subNatNat", a, b)
+                } else {
+                    let (a, b) = two(s, Sort::Int)?;
+                    k::nat_op("Int.sub", a, b)
+                }
+            }
+            O::Neg => {
+                if result != Sort::Int || args.len() != 1 {
+                    return unsupported(node, "arithmetic of this type");
+                }
+                k::app(k::c("Int.neg", &[]), at(s, 0, Sort::Int)?)
+            }
+            O::Div | O::Rem => return unsupported(node, "division in logic"),
+            O::Lt | O::Le | O::Gt | O::Ge => {
+                let (a, b) = two(s, common)?;
+                let (a, b) = if matches!(op, O::Gt | O::Ge) {
+                    (b, a)
+                } else {
+                    (a, b)
+                };
+                let strict = matches!(op, O::Lt | O::Gt);
+                match (common, strict) {
+                    (Sort::Nat, true) => k::nat_lt(a, b),
+                    (Sort::Nat, false) => k::nat_le(a, b),
+                    (Sort::Int, true) => k::nat_op("Int.lt", a, b),
+                    (Sort::Int, false) => k::nat_op("Int.le", a, b),
+                    _ => return unsupported(node, "an order on this type"),
+                }
+            }
+            O::Eq | O::StrictEq | O::Ne | O::StrictNe => {
+                let (a, b) = two(s, common)?;
+                let p = k::eq(sort_type(common), a, b);
+                if matches!(op, O::Ne | O::StrictNe) {
+                    k::not_prop(p)
+                } else {
+                    p
+                }
+            }
+            O::And | O::Or => {
+                let (a, b) = two(s, Sort::Prop)?;
+                k::apps(k::c(if op == O::And { "And" } else { "Or" }, &[]), [a, b])
+            }
+            O::Not => {
+                if args.len() != 1 {
+                    return unsupported(node, "an operator with this many operands");
+                }
+                k::not_prop(at(s, 0, Sort::Prop)?)
+            }
+            O::Implies => {
+                if args.len() != 2 {
+                    return unsupported(node, "an operator with this many operands");
+                }
+                let p = at(s, 0, Sort::Prop)?;
+                let q = s.under(None, |s| at(s, 1, Sort::Prop))?;
+                pi(p, q)
+            }
+            O::Iff => {
+                if args.len() != 2 {
+                    return unsupported(node, "an operator with this many operands");
+                }
+                let p = at(s, 0, Sort::Prop)?;
+                let q = at(s, 1, Sort::Prop)?;
+                let q_under = s.under(None, |s| at(s, 1, Sort::Prop))?;
+                let p_under = s.under(None, |s| at(s, 0, Sort::Prop))?;
+                k::and_prop(pi(p, q_under), pi(q, p_under))
+            }
+        })
+    }
+}
+
+/// The root permission a standard library path names (`perm.root`).
+fn root_perm(path: &str) -> Option<c::RootPerm> {
+    match path {
+        "std::perm::Abort" => Some(c::RootPerm::Abort),
+        "std::perm::Heap" => Some(c::RootPerm::Heap),
+        "std::perm::Globals" => Some(c::RootPerm::Globals),
+        _ => None,
+    }
+}
+
+fn sort_type(s: Sort) -> c::Tm {
+    match s {
+        Sort::Nat => k::c("Nat", &[]),
+        Sort::Int => k::c("Int", &[]),
+        Sort::Bool => k::c("Bool", &[]),
+        Sort::Prop => c::Tm::Sort { u: 0 },
+    }
+}
