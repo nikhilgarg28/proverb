@@ -2287,11 +2287,7 @@ impl<'a> Body<'a> {
                 fields: self.operands(fields)?,
                 logical: vec![],
             },
-            K::Call {
-                callee,
-                args,
-                needs,
-            } => {
+            K::Call { callee, args, .. } => {
                 let f = self.target(e.node, callee)?;
                 let largs = self.entries(e.node, needs)?;
                 c::RVal::Call {
