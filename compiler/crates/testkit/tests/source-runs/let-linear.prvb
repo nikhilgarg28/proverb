@@ -1,5 +1,6 @@
 // A linear payload moved out by if-let and let-else, and a linear struct
-// taken apart by `match` and by `let`.
+// taken apart by `match` and by `let`. The old path does not cover if-let.
+//~ exit 42
 #[derive(!Discard)]
 enum Ticket { Seat(u32) }
 fn use_it(t: Ticket) -> u32 { match t { Ticket::Seat(n) => n } }

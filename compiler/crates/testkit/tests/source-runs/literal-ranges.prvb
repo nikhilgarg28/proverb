@@ -1,4 +1,6 @@
 // Literal and range patterns on integers and characters, tested by comparisons.
+// The old path does not cover these forms.
+//~ exit 42
 fn bucket(n: u32) -> u32 {
     match n {
         0 => 10,

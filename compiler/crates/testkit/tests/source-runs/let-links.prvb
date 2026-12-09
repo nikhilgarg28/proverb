@@ -1,4 +1,6 @@
 // if-let chains, else-if-let, let-else, while-let, a destructuring let, an or-pattern in a let link.
+// The old path does not cover these forms.
+//~ exit 42
 enum Shape { Dot, Circle(u32), Rect(u32, u32) }
 
 fn chained(o: Option<u32>, flag: bool) -> u32 {
