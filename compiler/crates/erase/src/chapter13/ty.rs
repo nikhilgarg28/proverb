@@ -174,11 +174,11 @@ impl Cx<'_> {
             } => {
                 let ts = all(args);
                 let given = ts.split_first().and_then(|(recv, rest)| {
-                    let i = self.impl_of(recv, r#trait, rest)?;
-                    c::kernel::lookup(&i.assoc_tys, name.as_str())
+                    let (i, s) = self.impl_at(recv, r#trait, rest)?;
+                    c::kernel::lookup(&i.assoc_tys, name.as_str()).map(|u| u.subst(&s, &[]))
                 });
                 match given {
-                    Some(u) => self.norm(u),
+                    Some(u) => self.norm(&u),
                     None => Ty::Assoc {
                         r#trait: r#trait.clone(),
                         name: name.clone(),
@@ -191,18 +191,20 @@ impl Cx<'_> {
         }
     }
 
-    /// The one implementation of `i` at the receiver and arguments, as the
-    /// checker found it.
-    pub(crate) fn impl_of(&self, recv: &Ty, i: &str, args: &[Ty]) -> Option<&c::Impl> {
-        let mut found = self
-            .p
-            .impls
-            .iter()
-            .filter(|m| &m.ty == recv && m.r#trait == i && m.args == args);
-        match (found.next(), found.next()) {
-            (Some(m), None) => Some(m),
-            _ => None,
+    /// The one implementation of `i` at the concrete receiver and
+    /// arguments, with the types its parameters take there, as the checker
+    /// finds it (`Kernel::impl_at`).
+    pub(crate) fn impl_at(
+        &self,
+        recv: &Ty,
+        i: &str,
+        args: &[Ty],
+    ) -> Option<(&c::Impl, Vec<(String, Ty)>)> {
+        c::kernel::Impls {
+            program: self.p,
+            scope: &[],
         }
+        .impl_at(recv, i, args)
     }
 
     /// The runtime type of a closed, normalized core type.
