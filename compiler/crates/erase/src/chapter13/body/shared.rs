@@ -16,15 +16,21 @@
 //! a dynamic value copies its bytes; a field of concrete type under a
 //! dynamic place is read through a typed pointer at its offset.
 
-use super::super::{Kind, bound_tables, runtime_members, trait_decl};
+use super::super::{Kind, RECORD_DROP_NONE, Table, bound_tables, runtime_members, trait_decl};
 use super::*;
 use std::collections::HashSet;
 use std::rc::Rc;
 
 /// The state of a shared body.
 pub(super) struct Shared {
-    /// The size and alignment of each type parameter.
+    /// The size and alignment of each type parameter, loaded from its
+    /// record on entry.
     params: FxMap<String, (Operand, Operand)>,
+    /// The record of each type parameter: a byte pointer.
+    records: FxMap<String, LocalId>,
+    /// The records made on entry for dynamic types that are not a type
+    /// parameter, as byte pointers.
+    built: Vec<(Ty, Operand)>,
     /// The member-table pointer of each bound: (type parameter, trait).
     tables: FxMap<(String, String), LocalId>,
     /// Where a dynamic result is written.
@@ -591,9 +597,8 @@ impl Fx<'_, '_> {
                 let closed = close_sig(self.cx, sig, &s);
                 let mut out = vec![];
                 for t in &types {
-                    let (size, align) = self.witness(t)?;
-                    out.push(Arg::Value(size));
-                    out.push(Arg::Value(align));
+                    let r = self.record(t)?;
+                    out.push(Arg::Value(r));
                 }
                 for (p, t) in sig.type_params.iter().zip(&types) {
                     for b in &bound_tables(self.cx, p) {
@@ -773,24 +778,15 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
     let mut fx = Fx::new(cx, vec![]);
     let u64t = u64_rty();
     let mut params = vec![];
-    let mut witnesses = FxMap::default();
     let mut tables = FxMap::default();
+    let mut records = FxMap::default();
     for p in &sig.type_params {
-        let size = fx.new_local(&format!("{}.size", p.name), u64t.clone());
-        let align = fx.new_local(&format!("{}.align", p.name), u64t.clone());
-        for l in [size, align] {
-            params.push(Param {
-                local: l,
-                mode: Mode::Value,
-            });
-        }
-        witnesses.insert(
-            p.name.clone(),
-            (
-                Operand::Read(Place::local(size)),
-                Operand::Read(Place::local(align)),
-            ),
-        );
+        let r = fx.new_local(&format!("{}.record", p.name), byte_ptr());
+        params.push(Param {
+            local: r,
+            mode: Mode::Value,
+        });
+        records.insert(p.name.clone(), r);
     }
     for p in &sig.type_params {
         for b in &bound_tables(fx.cx, p) {
@@ -835,7 +831,9 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
     };
     let mark = fx.new_local("mark", u64t);
     fx.shared = Some(Shared {
-        params: witnesses,
+        params: FxMap::default(),
+        records: records.clone(),
+        built: vec![],
         tables,
         out,
         mark,
@@ -845,6 +843,19 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         result: result.clone(),
     });
     fx.entry(Stmt::Assign(Place::local(mark), Value::SlotMark));
+    // Each parameter's size and alignment, loaded from its record.
+    for p in &sig.type_params {
+        let r = records[&p.name];
+        let rp = fx.temp(RTy::Ptr(Box::new(RTy::Record(0))));
+        let pid = fx.type_id(RTy::Ptr(Box::new(RTy::Record(0))));
+        fx.entry(Stmt::Assign(
+            Place::local(rp),
+            Value::PointerCast(Operand::Read(Place::local(r)), pid),
+        ));
+        let size = fx.entry_u64(Value::Use(Operand::Read(Place::local(rp).deref().field(0))));
+        let align = fx.entry_u64(Value::Use(Operand::Read(Place::local(rp).deref().field(1))));
+        fx.sh().params.insert(p.name.clone(), (size, align));
+    }
     for (x, l, t) in dyn_params {
         fx.names.insert(x, Bind::Dyn(l, t));
     }
@@ -869,18 +880,127 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
 impl Fx<'_, '_> {
     /// The address of the member table of `trait` at concrete type `t`.
     fn table_address(&mut self, r#trait: &str, t: &Ty) -> Operand {
-        let k = match self.tables.iter().position(|(r, u)| r == r#trait && u == t) {
+        let rt = RTy::Table(r#trait.to_string());
+        let (s, _) = self.static_table(Table::Members(r#trait.to_string()), t, rt);
+        s
+    }
+
+    /// The address of the static the linker makes for `key` at the
+    /// concrete type `t`, of type `*rt`, and the statement that takes it.
+    fn static_table(&mut self, key: Table, t: &Ty, rt: RTy) -> (Operand, StmtId) {
+        let k = match self.tables.iter().position(|(r, u)| *r == key && u == t) {
             Some(k) => k,
             None => {
-                self.tables.push((r#trait.to_string(), t.clone()));
+                self.tables.push((key, t.clone()));
                 self.tables.len() - 1
             }
         };
-        let tmp = self.temp(RTy::Ptr(Box::new(RTy::Table(r#trait.to_string()))));
-        self.emit(Stmt::Assign(
+        let tmp = self.temp(RTy::Ptr(Box::new(rt)));
+        let s = self.emit(Stmt::Assign(
             Place::local(tmp),
             Value::Address(Place::static_(self.cx.statics.len() + k)),
         ));
+        (Operand::Read(Place::local(tmp)), s)
+    }
+
+    /// The record of the concrete type `t` (a static), as a byte pointer.
+    fn static_record(&mut self, t: &Ty) -> Operand {
+        let (a, _) = self.static_table(Table::Record, t, RTy::Record(0));
+        self.byte_cast(a)
+    }
+
+    /// The drop entry of every record of a type with no cleanup.
+    pub(super) fn record_drop_none(&mut self) -> usize {
+        let key = (RECORD_DROP_NONE.to_string(), vec![]);
+        if let Some(id) = self.callee_ids.get(&key) {
+            return *id;
+        }
+        self.callees.push(Instance {
+            name: RECORD_DROP_NONE.to_string(),
+            types: vec![],
+            key: key.clone(),
+            kind: Kind::RecordDrop,
+        });
+        self.callee_ids.insert(key, self.callees.len() - 1);
+        self.callees.len() - 1
+    }
+
+    /// `v`, a pointer to a `pointee`, as a byte pointer in a temporary set
+    /// on entry.
+    fn entry_byte_cast(&mut self, v: Value, pointee: RTy) -> Operand {
+        let p = self.temp(RTy::Ptr(Box::new(pointee)));
+        self.entry(Stmt::Assign(Place::local(p), v));
+        let bp = byte_ptr();
+        let bid = self.type_id(bp.clone());
+        let b = self.temp(bp);
+        self.entry(Stmt::Assign(
+            Place::local(b),
+            Value::PointerCast(Operand::Read(Place::local(p)), bid),
+        ));
+        Operand::Read(Place::local(b))
+    }
+
+    /// The record of `t` in a shared body, as a byte pointer, made on
+    /// entry once: a type parameter's own; a concrete type's static; else
+    /// one made in the frame from the layout of `t` and the records of its
+    /// type arguments.
+    pub(super) fn record(&mut self, t: &Ty) -> Result<Operand> {
+        if let Ty::Param { name } = t {
+            let l = *self
+                .sh()
+                .records
+                .get(name)
+                .ok_or_else(|| unsupported("a type parameter of another function"))?;
+            return Ok(Operand::Read(Place::local(l)));
+        }
+        if let Some((_, o)) = self.sh().built.iter().find(|(u, _)| u == t) {
+            return Ok(o.clone());
+        }
+        let o = if !self.is_dyn(t) {
+            let k = match self.tables.iter().position(|(r, u)| *r == Table::Record && u == t) {
+                Some(k) => k,
+                None => {
+                    self.tables.push((Table::Record, t.clone()));
+                    self.tables.len() - 1
+                }
+            };
+            self.entry_byte_cast(
+                Value::Address(Place::static_(self.cx.statics.len() + k)),
+                RTy::Record(0),
+            )
+        } else {
+            let (size, align) = self.witness(t)?;
+            let args: Vec<Ty> = match t {
+                Ty::Named { args, .. } => args.clone(),
+                Ty::Tuple { elems } => elems.clone(),
+                _ => vec![],
+            };
+            let mut recs = vec![];
+            for u in &args {
+                recs.push(self.record(u)?);
+            }
+            let n = recs.len();
+            let rec = self.temp(RTy::Record(n));
+            let none = self.record_drop_none();
+            let at = |i| Place::local(rec).field(i);
+            self.entry(Stmt::Assign(at(0), Value::Use(size)));
+            self.entry(Stmt::Assign(at(1), Value::Use(align)));
+            self.entry(Stmt::Assign(at(2), Value::Use(Operand::Function(none))));
+            if n > 0 {
+                self.entry(Stmt::Assign(at(3), Value::Array(recs)));
+            }
+            self.entry_byte_cast(Value::Address(Place::local(rec)), RTy::Record(n))
+        };
+        self.sh().built.push((t.clone(), o.clone()));
+        Ok(o)
+    }
+
+    /// A pointer as a byte pointer.
+    fn byte_cast(&mut self, o: Operand) -> Operand {
+        let bp = byte_ptr();
+        let bid = self.type_id(bp.clone());
+        let tmp = self.temp(bp);
+        self.emit(Stmt::Assign(Place::local(tmp), Value::PointerCast(o, bid)));
         Operand::Read(Place::local(tmp))
     }
 
@@ -897,7 +1017,7 @@ impl Fx<'_, '_> {
     }
 
     /// The address of a concrete place as a byte pointer.
-    fn byte_address(&mut self, p: Place) -> Operand {
+    pub(super) fn byte_address(&mut self, p: Place) -> Operand {
         let bp = byte_ptr();
         let bid = self.type_id(bp.clone());
         let tmp = self.temp(bp);
@@ -909,7 +1029,7 @@ impl Fx<'_, '_> {
     }
 
     /// A pointer of type `*rt` made from the byte pointer in `l`.
-    fn typed_pointer(&mut self, l: LocalId, rt: RTy) -> LocalId {
+    pub(super) fn typed_pointer(&mut self, l: LocalId, rt: RTy) -> LocalId {
         let pt = RTy::Ptr(Box::new(rt));
         let pid = self.type_id(pt.clone());
         let tmp = self.temp(pt);
@@ -946,16 +1066,8 @@ pub(crate) fn lower_adapter(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
     }
     let mut args = vec![];
     for t in &inst.types {
-        let rt = fx.rty(t)?;
-        if rt.is_runtime() {
-            let id = fx.type_id(rt);
-            args.push(Arg::Value(Operand::SizeOf(id)));
-            args.push(Arg::Value(Operand::AlignOf(id)));
-        } else {
-            // A logical type has no bytes.
-            args.push(Arg::Value(u64_const(0)));
-            args.push(Arg::Value(u64_const(1)));
-        }
+        let r = fx.static_record(t);
+        args.push(Arg::Value(r));
     }
     for (p, t) in sig.type_params.iter().zip(&inst.types) {
         for b in &bound_tables(cx, p) {
