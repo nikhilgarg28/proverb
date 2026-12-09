@@ -11,9 +11,7 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "`!==` does not chain"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0035 comparison chains await implementation; paper source."
+    "contains": "`!==` does not chain",
+    "stage": "syntax"
   }
 }

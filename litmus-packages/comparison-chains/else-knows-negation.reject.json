@@ -12,8 +12,5 @@
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "cannot prove"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0035 comparison chains await implementation; paper source."
   }
 }

@@ -8,8 +8,5 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/lib.prvb": "fn f(i: u32, j: u32, n: u32) -> u32 {\n    if 0 <= i == j < n { prove!(j < n); prove!(i == j); 1 } else { 0 }\n}\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0035 comparison chains await implementation; paper source."
   }
 }
