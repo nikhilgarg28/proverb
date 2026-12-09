@@ -85,6 +85,12 @@ pub struct Env {
     /// Each implementation's members, by its path: member name to the
     /// path of the item that implements it.
     pub impl_members: BTreeMap<String, BTreeMap<String, String>>,
+    /// Each implementation's witness and its associated types' snapshot
+    /// types, by its path, where its trait has logical members.
+    pub witnesses: BTreeMap<String, (c::Tm, Vec<c::Tm>)>,
+    /// Each logic fn's type parameters with their bounds' traits, in
+    /// order, by its path: what a call passes before its arguments.
+    pub logic_generics: BTreeMap<String, Vec<(String, Vec<String>)>>,
 }
 
 /// A trait's logical members as Core's interface (`TraitDecl.dictTy`): a
@@ -96,6 +102,9 @@ pub struct Env {
 pub struct Interface {
     pub name: String,
     pub params: Vec<String>,
+    /// The trait's associated types, by their own names: the last
+    /// parameters.
+    pub assocs: Vec<String>,
     pub members: Vec<(String, c::Tm)>,
 }
 
@@ -185,6 +194,8 @@ impl Env {
             interfaces: BTreeMap::new(),
             logic_decls: BTreeSet::new(),
             impl_members: BTreeMap::new(),
+            witnesses: BTreeMap::new(),
+            logic_generics: BTreeMap::new(),
         };
         for d in decls {
             let path = d.path_of(d.path).to_string();
@@ -192,7 +203,16 @@ impl Env {
                 t::DeclKind::Fn(f) if !f.gives.is_empty() => {
                     env.gives.insert(path, f.gives.len());
                 }
-                t::DeclKind::LogicFn(_) => {
+                t::DeclKind::LogicFn(f) => {
+                    let generics = f
+                        .type_params
+                        .iter()
+                        .map(|q| {
+                            let bounds = q.bounds.iter().map(|b| d.path_of(b.r#trait).to_string());
+                            (q.name.clone(), bounds.collect())
+                        })
+                        .collect();
+                    env.logic_generics.insert(path.clone(), generics);
                     env.logic_decls.insert(path);
                 }
                 t::DeclKind::Impl(i) => {
@@ -269,16 +289,38 @@ impl Env {
                 )
                 .collect();
             let name = format!("{path}.interface");
+            let assocs = tr.assocs.clone();
             interfaces.insert(
                 path,
                 Interface {
                     name,
                     params,
+                    assocs,
                     members,
                 },
             );
         }
         env.interfaces = interfaces;
+        // The witness of each implementation of a trait with logical members,
+        // with its associated types' snapshot types, for its declaration and
+        // for the calls that pass it.
+        let mut witnesses = BTreeMap::new();
+        for d in decls {
+            let t::DeclKind::Impl(i) = &d.kind else {
+                continue;
+            };
+            let Some(tr) = &i.r#trait else {
+                continue;
+            };
+            let Some(iface) = env.interfaces.get(d.path_of(tr.r#trait)) else {
+                continue;
+            };
+            let tys = Types { env: &env, d };
+            if let Ok(w) = tys.witness(d.node, iface, i, tr) {
+                witnesses.insert(d.path_of(d.path).to_string(), w);
+            }
+        }
+        env.witnesses = witnesses;
         for d in decls {
             let path = d.path_of(d.path).to_string();
             match &d.kind {
@@ -579,9 +621,11 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 return Ok(Elaborated::Nothing);
             }
             let r#trait = tys.path(tr.r#trait);
-            let witness = match env.interfaces.get(&r#trait) {
-                Some(iface) => tys.witness(d.node, iface, i, tr)?,
-                None => c::kernel::c("PUnit.unit", &[1]),
+            let witness = match (env.interfaces.get(&r#trait), env.witnesses.get(&name)) {
+                (Some(_), Some((w, _))) => w.clone(),
+                // Elaborated again to report why it does not lower.
+                (Some(iface), None) => tys.witness(d.node, iface, i, tr)?.0,
+                (None, _) => c::kernel::c("PUnit.unit", &[1]),
             };
             // Its functions take its parameters first, as the typed tree
             // declares them (`core.check.trait`). Its logical members are
