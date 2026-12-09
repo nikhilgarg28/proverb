@@ -5,3 +5,5 @@ fn divide(a: u32, b: u32) -> u32 needs(@(b != 0)) { a / b }
 pub extern fn guarded(a: u32, b: u32) -> u32 {
     if b == 0 { 0 } else { divide(a, b) }
 }
+//~ run: guarded(7, 2) => 3
+//~ run: guarded(7, 0) => 0

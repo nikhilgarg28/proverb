@@ -1,7 +1,6 @@
-core-semantics/charter-empty.accept.prvb: P0105 P0105 P0105 P0105 P0105 True P0105 P0105 join P0105 P0105 P0105 P0105 empty P0105 P0105 valid
+core-semantics/charter-empty.accept.prvb: True join empty valid
 core-semantics/charter-no-valid-value.reject.prvb: P0105 P0105 P0105 P0105 P0105 False P0105 P0105 join P0105 P0105 P0105 P0105 empty P0105 P0105 valid
 fn-closure/closure-needs-kept.reject.prvb: Io
-fn-closure/for-filter-captures-ref.accept.prvb: User Id
 gen-trait/interface-keyword.reject.prvb: P0017
 mem-cell/nested-ownership.accept.prvb: halves whole
 mod-method/method-clash.reject.prvb: P0103 P0103 geo
@@ -41,11 +40,9 @@ name-binding/signature-private-predicate.reject.prvb: P0105
 name-binding/static-pattern.reject.prvb: P0108
 name-binding/whole-list-alias.reject.prvb: P0103
 name-binding/widened-helper.reject.prvb: P0101
-ops-assert/assert-is-ordinary-code.accept.prvb: abort
 ops-deref/deref-argument.reject.prvb: add_one
 ops-float/float-bits-round-trip.accept.prvb: bits_round_trip
 ops-try/try-past-linear.reject.prvb: Error step redeem
-ops-union/union-known-variant.accept.prvb: Full Empty
 ops-union/union-unknown-variant.reject.prvb: Full
 ops-using/using-deed-ended.reject.prvb: end
 perm-record/struct-with-indices.reject.prvb: P0017

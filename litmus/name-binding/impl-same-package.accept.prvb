@@ -6,4 +6,4 @@ pub(pkg) struct S {}
 // file: app/methods/m.prvb
 use app::types::{S};
 impl S { fn get(&self) -> u32 { 1 } }
-
+//~ run: S {}.get() => 1

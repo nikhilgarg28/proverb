@@ -27,6 +27,7 @@ fn-accessor/accessor-write-updates-model.accept.prvb: 1 left out
 fn-accessor/alias-of-local-returned.reject.prvb: 1 left out
 fn-closure/closure-consumes-capture.reject.prvb: 2 left out
 fn-closure/closure-consumes-once.accept.prvb: 1 left out
+fn-closure/for-filter-captures-ref.accept.prvb: 2 left out
 fn-closure/move-closure-called-twice.reject.prvb: 2 left out
 fn-closure/move-closure-captures-borrow.reject.prvb: 1 left out
 fn-closure/move-closure-stored.accept.prvb: 1 left out
@@ -110,6 +111,7 @@ name-binding/signature-public-predicate.accept.prvb: 1 left out
 name-binding/struct-function.accept.prvb: core accepts
 name-binding/struct-value-shadow.accept.prvb: core accepts
 ops-assert/assert-gives-fact.accept.prvb: core accepts
+ops-assert/assert-is-ordinary-code.accept.prvb: 2 left out
 ops-for/for-consume.accept.prvb: 1 left out
 ops-for/for-lend-holds.reject.prvb: 1 left out
 ops-for/for-lend.accept.prvb: 1 left out
@@ -124,6 +126,7 @@ ops-precedence/subtraction-groups-left.reject.prvb: core rejects
 ops-proved/index-by-test.accept.prvb: core accepts
 ops-split/divide-without-fact.reject.prvb: core rejects
 ops-split/index-without-fact.reject.prvb: core rejects
+ops-union/union-known-variant.accept.prvb: 3 left out
 ops-using/deed-hidden-in-struct.reject.prvb: 3 left out
 ops-using/deed-to-helper.reject.prvb: 1 left out
 ops-using/using-block-value.accept.prvb: 1 left out

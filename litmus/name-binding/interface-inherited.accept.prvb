@@ -8,4 +8,4 @@ pub(mod) struct S {}
 impl I for S { fn get(&self) -> u32 { 1 } }
 // file: app/c.prvb
 fn f(s: &S) -> u32 { s.get() }
-
+//~ run: S {}.get() => 1
