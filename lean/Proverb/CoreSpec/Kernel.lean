@@ -68,6 +68,13 @@ inductive KTm where
   | shapeTy (s : Shape)
   /-- A term of a type that is not represented. -/
   | unrepresented (what : String)
+  /-- A proof left for the checker to find (`elab.hole`): elaboration
+  writes the term found in its place, so a checked program has none. -/
+  | hole (id : Nat)
+  /-- The content of local `x` where the term stands (`logic.capture`):
+  elaboration writes that content in its place, so a checked program has
+  none. -/
+  | now (id : Nat) (x : String)
 inductive KTms where
   | nil
   | cons (t : KTm) (rest : KTms)
@@ -163,12 +170,78 @@ def Fields.anyVar (p : String → Bool) : Fields → Bool
   | .cons _ s rest => s.anyVar p || rest.anyVar p
 end
 
+mutual
+/-- Replace each `hole i` and `now i x` whose `i` has an entry in `σ`
+(`elab.hole`). -/
+def KTm.fill (σ : List (Nat × KTm)) : KTm → KTm
+  | .hole i => (σ.lookup i).getD (.hole i)
+  | .now i x => (σ.lookup i).getD (.now i x)
+  | .app f a => .app (f.fill σ) (a.fill σ)
+  | .lam d b => .lam (d.fill σ) (b.fill σ)
+  | .pi d b => .pi (d.fill σ) (b.fill σ)
+  | .letE A v b => .letE (A.fill σ) (v.fill σ) (b.fill σ)
+  | .field t f => .field (t.fill σ) f
+  | .setField t f v => .setField (t.fill σ) f (v.fill σ)
+  | .record s vs => .record (s.fill σ) (vs.fill σ)
+  | .variant s v vs => .variant (s.fill σ) v (vs.fill σ)
+  | .isBool t b => .isBool (t.fill σ) b
+  | .shapeTy s => .shapeTy (s.fill σ)
+  | t => t
+def KTms.fill (σ : List (Nat × KTm)) : KTms → KTms
+  | .nil => .nil
+  | .cons t rest => .cons (t.fill σ) (rest.fill σ)
+def Shape.fill (σ : List (Nat × KTm)) : Shape → Shape
+  | .scalar A => .scalar (A.fill σ)
+  | .record n fs => .record n (fs.fill σ)
+  | .enum n vs => .enum n (vs.fill σ)
+def Fields.fill (σ : List (Nat × KTm)) : Fields → Fields
+  | .nil => .nil
+  | .cons f s rest => .cons f (s.fill σ) (rest.fill σ)
+end
+
+mutual
+/-- The holes (`none`) and current values (`some x`) of the term, by id,
+in order. -/
+def KTm.holes : KTm → List (Nat × Option String)
+  | .hole i => [(i, none)]
+  | .now i x => [(i, some x)]
+  | .app f a => f.holes ++ a.holes
+  | .lam d b | .pi d b => d.holes ++ b.holes
+  | .letE A v b => A.holes ++ v.holes ++ b.holes
+  | .field t _ | .isBool t _ => t.holes
+  | .setField t _ v => t.holes ++ v.holes
+  | .record s vs | .variant s _ vs => s.holes ++ vs.holes
+  | .shapeTy s => s.holes
+  | _ => []
+def KTms.holes : KTms → List (Nat × Option String)
+  | .nil => []
+  | .cons t rest => t.holes ++ rest.holes
+def Shape.holes : Shape → List (Nat × Option String)
+  | .scalar A => A.holes
+  | .record _ fs | .enum _ fs => fs.holes
+def Fields.holes : Fields → List (Nat × Option String)
+  | .nil => []
+  | .cons _ s rest => s.holes ++ rest.holes
+end
+
 def KTy.subst (σ : List (String × KTm)) : KTy → KTy
   | .ty A => .ty (A.subst σ)
   | .snap s => .snap (s.subst σ)
   | .perm n is => .perm n (is.subst σ)
   | .root r => .root r
   | .none => .none
+
+def KTy.fill (σ : List (Nat × KTm)) : KTy → KTy
+  | .ty A => .ty (A.fill σ)
+  | .snap s => .snap (s.fill σ)
+  | .perm n is => .perm n (is.fill σ)
+  | t => t
+
+def KTy.holes : KTy → List (Nat × Option String)
+  | .ty A => A.holes
+  | .snap s => s.holes
+  | .perm _ is => is.holes
+  | _ => []
 
 def KTy.anyVar (p : String → Bool) : KTy → Bool
   | .ty A => A.anyVar p
@@ -742,6 +815,8 @@ partial def lower (L : List (String × KTy)) (names : List String) (depth : Nat)
       [kc "Bool", ← lower L names depth t, kc (if b then "Bool.true" else "Bool.false")]
   | .shapeTy s => lowerShape L names depth s
   | .unrepresented what => throw s!"{what} is not represented in the kernel logic"
+  | .hole _ => throw "a proof is left to find"
+  | .now _ x => throw s!"the value of {x} here is left to fill in"
 partial def lowerShape (L : List (String × KTy)) (names : List String) (depth : Nat) :
     Shape → Except String KTerm
   | .scalar A => lower L names depth A
@@ -1114,6 +1189,14 @@ def oracle (P : Program) : Oracle KTm KTy where
   complete _ := true
   erasable := isErasable P
   root := isRoot P
+  holes := KTm.holes
+  holesTy := KTy.holes
+  fill σ t := t.fill σ
+  fillTy σ A := A.fill σ
+  hole? | .hole i => some i | _ => none
+  solve L A := (L.reverse.find? fun e => match e.2 with
+    | .ty _ => accepted (convertible P L e.2 A)
+    | _ => false).map fun e => .var e.1
 
 /-- `FnChecks` for a function of the program, decided. -/
 def checkFn (P : Program) (sig : FnSig KTm KTy) (body : Stmt KTm KTy) : Chk Unit :=
@@ -1268,6 +1351,19 @@ def Program.implsOk (P : Program) : Chk Unit := do
         throw (err "core.check.trait" s!"{f} does not have the signature of {i.trait}::{m}")
       if fs.erased != msig.erased then
         throw (err "fn.erase" s!"{f} is erased exactly when {i.trait}::{m} is")
+
+/-- Fill in the holes and current values of a body (`elab.hole`). -/
+def fillFn (P : Program) (sig : FnSig KTm KTy) (body : Stmt KTm KTy) : Chk (List (Nat × KTm)) :=
+  let P := { P with scope := sig.typeParams }
+  CoreSpec.fillFn (logic P) (decls P) (oracle P) sig body
+
+/-- What each hole and current value of each body resolves to, by function
+and id: elaboration writes these in before the program is checked. -/
+def Program.fill (P : Program) : Chk (List (String × List (Nat × KTm))) :=
+  P.bodies.filterMapM fun (name, body) => do
+    let some sig := P.fns.lookup name | pure none
+    let fs ← (fillFn P sig body).mapError (·.inDecl name)
+    pure (if fs.isEmpty then none else some (name, fs))
 
 /-- Every erased function has a body unless it is trusted, the erased
 functions call each other with no cycle, and every body checks. -/
