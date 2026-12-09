@@ -254,6 +254,33 @@ pub enum UseMode {
     Copy,
 }
 
+/// The closed set of logical operators (chapter 5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LogicOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Neg,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    /// `===`
+    StrictEq,
+    /// `!==`
+    StrictNe,
+    And,
+    Or,
+    Not,
+    Implies,
+    Iff,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Quantifier {
@@ -438,6 +465,12 @@ pub enum ExprKind {
     Abort,
 
     // Logical forms.
+    /// An operator of the logic, used where the role is `Term` or `Prop`;
+    /// never a trait call. Operand types are as typed.
+    LogicOp {
+        op: LogicOp,
+        args: Vec<Expr>,
+    },
     Quant {
         quantifier: Quantifier,
         binders: Vec<LocalId>,
