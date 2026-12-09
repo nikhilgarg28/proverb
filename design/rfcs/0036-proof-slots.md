@@ -27,7 +27,7 @@ decided the shape of the answer: a primitive operation takes a proof with
 (`add<Proved>`, `add<Asserted>`, and the operator interfaces for
 non-primitive types) are built on top of that.
 
-Accepting this RFC authorizes the proposed chapter 37 and its 22 package
+Accepting this RFC authorizes the proposed chapter 37 and its 25 package
 examples. Nothing has run. Every example is marked `unparsed` until the
 parser reads `by` after an operation.
 
@@ -85,29 +85,36 @@ fn low(x: u32, h: @(x < pow2(8))) -> u8 { x as u8 by h }
 fn mid(lo: u32, hi: u32) -> u32 needs(@(lo <= hi)) { lo + (hi - lo) / 2 by linear }
 ```
 
-**Which operations.** An operation takes `by` when it has an obligation.
-That covers:
+**Which operations.** `by` is kept as small as bootstrapping needs. It is
+the proof slot of the built-in operations on built-in types, which are the
+primitives of the core:
 
 - the integer operations of `ops.no-test`;
 - division and remainder;
 - a narrowing `as`;
 - the compound assignments of those operations;
-- indexing and slicing, whose obligation is the proof entries of the
-  `Index` member they call (`ops.index`);
-- an operator on a type that implements the operator's interface, whose
-  obligation is the proof entries of the member it calls.
+- indexing and slicing of arrays and slices, whose core form `p[o; t]`
+  already has a proof slot.
 
-`by` after anything else is an error, P0323 ("this operation needs no
-proof"). That includes a comparison, a bitwise operator, `>>` (which
-never fails, RFC 0033), logical arithmetic on `Nat` and `Int`, a call, a
-place or a literal. An error is better than ignoring the proof, because
-an ignored proof is exactly what the owner's principle rules out.
+Every other obligation belongs to a trait or library member and is stated
+by its `needs`: indexing a `Vec` or any other type through `Index`
+(`ops.index`), slicing a `str`, and an operator on a type that is not
+built in. The operator form searches, and the explicit form is the method
+call with `#`, as for any call (`v.at(i) # (h)`). `by` on such an
+operation is an error, P0323, that gives the method form. The same error
+covers `by` on an operation that owes nothing: a comparison, a bitwise
+operator, `>>` (which never fails, RFC 0033), logical arithmetic on `Nat`
+and `Int`, a call, a place or a literal. An error is better than ignoring
+the proof, because an ignored proof is exactly what the owner's principle
+rules out.
 
 **What the proof must prove.** Each built-in operation owes one exact
 proposition (`ops.by.prop`). For unsigned `+` it is `a + b < pow2(W)`,
 which is the spelling RFC 0003 already uses in `u32::add`. For signed
 operations it is the two-sided range. For signed `/` and `%` it is the
-conjunction of a nonzero divisor and not `MIN / -1`. `p` must have that
+conjunction of a nonzero divisor and not `MIN / -1`. For an array or
+slice index it is `i < v.len()`, and for a range `a <= b && b <= v.len()`.
+`p` must have that
 type up to evaluation, as an explicit `needs` entry must. A proof of
 something that merely implies the obligation, such as `a + b < 100`, is
 rejected (P0312, "does not prove"). The message gives the exact
@@ -153,16 +160,18 @@ or `assert`, or the assured form `a.add<Asserted>(b)` (`ops.by.search`).
 **Calls keep `#`.** A call already has a slot for every `needs` entry,
 written with `#`. `a.add<Proved>(b)` is a call, so its proof is passed
 with `#`. Its entries are those of RFC 0003's `u32::add`: `&()` and a
-proof of `Proved::exempt() || a + b < pow2(32)`. `by` is for operations,
-which have no `needs` list.
+proof of `Proved::exempt() || a + b < pow2(32)`. `by` is for the
+primitives, which have no `needs` list. Everything built on them (methods,
+generic code over an assurance, the operator traits of std) states its
+obligations in `needs`, so its explicit slot is `#`.
 
 ## Rules
 
 | Rule | Examples |
 |---|---|
 | `ops.by` | `litmus-packages/proof-slots/explicit-proof.accept.json`, `litmus-packages/proof-slots/hole-without-by.accept.json`, `litmus-packages/proof-slots/by-underscore.accept.json`, `litmus-packages/proof-slots/by-procedure.accept.json`, `litmus-packages/proof-slots/proof-then-compare.accept.json`, `litmus-packages/proof-slots/wrong-proposition.reject.json` |
-| `ops.by.ops` | `litmus-packages/proof-slots/division.accept.json`, `litmus-packages/proof-slots/narrowing-as.accept.json`, `litmus-packages/proof-slots/compound-assignment.accept.json`, `litmus-packages/proof-slots/no-obligation.reject.json`, `litmus-packages/proof-slots/comparison-no-obligation.reject.json`, `litmus-packages/proof-slots/logical-arithmetic.reject.json` |
-| `ops.by.prop` | `litmus-packages/proof-slots/explicit-proof.accept.json`, `litmus-packages/proof-slots/division.accept.json`, `litmus-packages/proof-slots/narrowing-as.accept.json`, `litmus-packages/proof-slots/wrong-proposition.reject.json`, `litmus-packages/proof-slots/signed-division.reject.json` |
+| `ops.by.ops` | `litmus-packages/proof-slots/array-index.accept.json`, `litmus-packages/proof-slots/slice-range.accept.json`, `litmus-packages/proof-slots/str-slice.reject.json`, `litmus-packages/proof-slots/division.accept.json`, `litmus-packages/proof-slots/narrowing-as.accept.json`, `litmus-packages/proof-slots/compound-assignment.accept.json`, `litmus-packages/proof-slots/no-obligation.reject.json`, `litmus-packages/proof-slots/comparison-no-obligation.reject.json`, `litmus-packages/proof-slots/logical-arithmetic.reject.json` |
+| `ops.by.prop` | `litmus-packages/proof-slots/array-index.accept.json`, `litmus-packages/proof-slots/slice-range.accept.json`, `litmus-packages/proof-slots/explicit-proof.accept.json`, `litmus-packages/proof-slots/division.accept.json`, `litmus-packages/proof-slots/narrowing-as.accept.json`, `litmus-packages/proof-slots/wrong-proposition.reject.json`, `litmus-packages/proof-slots/signed-division.reject.json` |
 | `ops.by.operands` | `litmus-packages/proof-slots/outermost-only.accept.json`, `litmus-packages/proof-slots/call-operand-local.accept.json`, `litmus-packages/proof-slots/call-operand.reject.json` |
 | `ops.by.group` | `litmus-packages/proof-slots/outermost-only.accept.json`, `litmus-packages/proof-slots/inner-in-parentheses.accept.json`, `litmus-packages/proof-slots/compound-assignment.accept.json`, `litmus-packages/proof-slots/let-initializer.accept.json`, `litmus-packages/proof-slots/in-a-chain.accept.json`, `litmus-packages/proof-slots/inner-proof-misplaced.reject.json` |
 | `ops.by.result` | `litmus-packages/proof-slots/result-facts.accept.json` |
@@ -178,13 +187,13 @@ scope, or was built from facts that were. `in-a-chain` assumes RFC 0035
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | None for types. Operator interfaces (std, being designed with the std work) give their members' proof entries to `by` |
+| Types and interfaces | None. Operator interfaces and `Index` state their obligations in `needs`; their explicit slot is the method call with `#`, not `by` |
 | Contracts, logic and proofs | A new place to give a proof. Holes and `linear` are unchanged. `ops.by.prop` states the exact obligation of each built-in operation, which `ops.split` only described |
-| Ownership and permissions | None. Permission entries of an operator's member are still found by type. A permission that must be passed explicitly needs the method form with `#` |
+| Ownership and permissions | None: the operations that take `by` need no permission |
 | Erasure and runtime behavior | None. The proof fills the proof operand of the Core proved primitive and erases |
 | Modules, compilation and caching | None |
 | C interoperability | None |
-| Diagnostics | New P0323 (`by` where nothing is owed) and P0324 (an explicit proof for an operation on an operand with no name in logic). P0312 gains a "does not prove" form for a given proof of the wrong proposition, and help that names `by` |
+| Diagnostics | New P0323 (`by` where nothing is owed, or on an operation that calls a trait member, with the method form in its help) and P0324 (an explicit proof for an operation on an operand with no name in logic). P0312 gains a "does not prove" form for a given proof of the wrong proposition, and help that names `by` |
 | Trust model and Lean model | No new trust. The kernel checks the given term. The Lean elaboration model, when written, maps `by p` to the same proof operand a hole fills |
 | Grammar | `by` is a contextual keyword after an expression (agent 1's grammar chapter, RFC 0028). It joins `ops.precedence` as one row, plus the compound-assignment exception |
 
@@ -219,29 +228,22 @@ scope, or was built from facts that were. `in-a-chain` assumes RFC 0035
 
 Decided by the owner on 2026-12-09: the principle (an explicit proof slot
 on every operation that needs one), `by` as the slot on primitive
-operations, and search when it is absent.
+operations, and search when it is absent. Then, on
+[proof-slots](../../issues/proof-slots.md): B1 (`by`), B3 (grouping, with
+the compound-assignment exception) and B5 (an operand that is a call is
+bound to a local first). On B2 the owner asked for `by` to stay as small
+as bootstrapping needs, with traits and `needs` taking over above the
+primitives. The RFC now gives `by` to the core's primitives only, and B4's
+table covers only those.
 
-Open, in [proof-slots](../../issues/proof-slots.md), each with a
-recommendation:
-
-- **B1.** The spelling: `by` (recommended) or `#`.
-- **B2.** Which operations take `by`: every operation with an obligation,
-  including indexing and operators that call interface members
-  (recommended), or built-in integer operations only.
-- **B3.** Grouping: the outermost operation on the left, with the
-  compound-assignment exception (recommended), or no exception.
-- **B4.** The exact proposition up to evaluation (recommended), or any
-  proof that implies it through `linear`.
-- **B5.** Operands that are calls: reject an explicit term and suggest a
-  local (recommended), or name the operand's result in logic through its
-  `gives`.
+Open: whether B2 and B4 as narrowed are what the owner meant.
 
 Each blocks only the part of chapter 37 that it names. Implementation
 order:
 
 1. Parser and grammar chapter (agent 1).
-2. Typed tree: a `by` proof on the `Prim` node and on index and operator
-   calls (agent 2).
+2. Typed tree: a `by` proof on the `Prim` node and on array and slice
+   indexing (agent 2).
 3. Elaboration: the proof operand, or a hole (agent 3).
 4. Diagnostics P0323 and P0324.
 

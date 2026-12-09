@@ -17,9 +17,9 @@ operation with an obligation an explicit proof slot, `e by p`.
 | # | Question | Options | Recommended |
 |---|---|---|---|
 | B1 | The spelling of the slot | (a) `a + b by h`; (b) `a + b # h`, the call's entry syntax, which clashes with a returned proof attached by `#` in tail and `return` position | (a) |
-| B2 | Which operations take it | (a) every operation with an obligation: integer operations, division and remainder, narrowing `as`, compound assignments, indexing and slicing, and operators that call an interface member (their proof entries); (b) the built-in integer operations only | (a) |
+| B2 | Which operations take it | (a) the core's primitives only: integer operations, division and remainder, narrowing `as`, their compound assignments, and indexing and slicing of arrays and slices; everything else states its obligation in `needs` and takes `#` on the method form; (b) also operators that call an interface member | (a), after the owner's answer |
 | B3 | Grouping | (a) `by` binds looser than every operator but the assignments and proves the outermost operation on its left; a `by` ending a compound assignment belongs to it (`i += 1 by h`); (b) the same with no exception, so `(i += 1) by h` | (a) |
-| B4 | What the proof must prove | (a) exactly the operation's proposition (the table in `ops.by.prop`), up to evaluation, as an explicit `needs` entry; (b) anything from which `linear` reaches it | (a) |
+| B4 | What the proof must prove | (a) exactly the primitive's proposition (the tables in `ops.by.prop`), up to evaluation, as an explicit `needs` entry; (b) anything from which `linear` reaches it | (a) |
 | B5 | An operand with no name in logic, such as a call | (a) an explicit proof term is rejected (P0324) with help to bind it to a local; a named procedure is allowed; (b) name the call's result through its `gives` | (a) |
 
 ## Log
@@ -42,3 +42,14 @@ so `a + b by h > c` compares the result, and a proof block in an
 `if`/`while`/`for`/`match` head goes in parentheses. Second, `prove!(P)
 by e` needed separating from the new form. Both are fixed in RFC 0036.
 The P0323 and P0324 codes are unused on every branch.
+
+### 2026-12-09, owner
+
+B1 (`by`), B3 (grouping, with the compound-assignment exception) and B5
+(bind a call operand to a local first) decided as recommended. On B2 the
+owner asked to keep `by` as small as bootstrapping needs, with traits and
+`needs` taking over above the primitives. B2 and B4 are narrowed to the
+core's primitives: integer operations, narrowing `as`, and array and slice
+indexing. `Vec` and other indexing, `str` slicing and operator traits take
+`#` on the method form. Awaiting the owner's confirmation of the narrowed
+B2 and B4.
