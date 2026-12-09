@@ -909,6 +909,14 @@ impl<'a> Emit<'a> {
     }
 
     /// The function a call calls, a logic function included.
+    /// Whether the call at `n` is of a logic function.
+    fn calls_logic_fn(&self, n: Node<'_>) -> bool {
+        self.body
+            .calls
+            .get(&n.index())
+            .is_some_and(|c| self.sigs.fns[c.function.0 as usize].logic)
+    }
+
     fn any_callee(&mut self, n: Node<'_>) -> R<(&'a FnSig, t::Callee)> {
         let body = self.body;
         let Some(call) = body.calls.get(&n.index()) else {
@@ -1822,6 +1830,14 @@ impl<'a> Emit<'a> {
                 Some(lit) => t::ExprKind::Lit(lit?),
                 None => self.prefix(n)?,
             },
+            // a call of a logic function in run-time code, a lemma's
+            // included, is logical code: its value is a term or a proof
+            K::CallExpr | K::MethodCall if self.calls_logic_fn(n) => {
+                let was = std::mem::replace(&mut self.logic, true);
+                let e = self.term(n);
+                self.logic = was;
+                return e;
+            }
             K::CallExpr => self.call(n)?,
             K::MethodCall => self.method_call(n)?,
             K::StructExpr => self.struct_expr(n)?,
