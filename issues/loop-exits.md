@@ -25,6 +25,7 @@ with every proof explicitly capturable.
 | L6 | How does the condition-false exit pass proofs and a value? | (a) by writing the loop as `loop { if h: !c { break # (p); } .. }`, no new syntax; (b) `else # (p)`, a proof slot only; (c) an `else` block after the body of `while`/`for`, run only at that exit, giving the loop's value and its `gives` entries on its tail (`v # (p)`), as a `break` does; no `else` means `()`; `loop` takes none | (c) |
 | L7 | How are a loop's entries bound? | (a) as a call's: `let r # (e) = loop gives(..) { .. };`, `let _ # (e) = while ..;`, unbound entries unnamed facts; the block's names label entries for `break # {h: p}`; (b) the block's names bind after the loop directly | (a) |
 | L8 | How does a `for` loop state a fact about its position (the processed prefix), which most loop postconditions need? | (a) `for x in &mut it` advances a named iterator in place; kept bindings and `gives` mention its model (`r.start`, `it.pos`); `a..b` is a std `Range<T>` with `next` contracts, `&mut I: Iterator`, `ops.for.lend` only when `&mut p` is not an `Iterator`; (b) no change: such loops are written as `while` over a counter | (a) |
+| L9 | Can each step's `next` proof be named? | (a) `for x # (s) in &mut it` (and `while let p # (s) = e`, `for i # (s) in a..b`): `#` after the pattern as in `let`; `s` proves the `Some` step in the body and the `None` step in `else` and after a loop no `break` leaves, like `h` in `while h: c`; (b) no name: the step fact is known unnamed only | (a) |
 
 ## Log
 
@@ -77,3 +78,10 @@ place").
 The owner asked that the loop `else` be a full block giving what a
 `break` gives, value and `gives` entries. L6 now recommends (c). The
 RFC's iterator section is the complete example he asked for.
+
+### 2026-12-09, naming the step proof
+
+The owner asked whether the step fact entering implicitly is enough, and
+for an explicit form. It is enough for the worked loops; L9 adds the name
+form `for x # (s) in &mut it`, by his rule that every implicit proof can
+be captured.

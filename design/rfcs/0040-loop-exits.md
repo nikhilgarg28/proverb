@@ -416,6 +416,52 @@ fn factorial(n: u32) -> (p: Nat) gives(@(p === fact(n))) {
 }
 ```
 
+**Naming each step's proof (L9).** In the loops above the step fact of
+`next` is used as a known fact: the search finds it, as it finds a
+call's unbound `gives` (`fn.contract.explicit`). That is enough for
+every example, but by the rule that every implicit proof can be
+captured, it also has a name form. `for` binds `next`'s `gives` the way
+`let` binds a call's, with `#` after the pattern:
+
+```
+for x # (s) in &mut it { body } else { b }
+```
+
+`s` is the proof `next` gave for this step, as in
+`let r # (s) = it.next();`. Like `h` in `if h: c` and `while h: c`, the
+one name proves what each place knows:
+
+- in `body`: `I::step(it₀, Some(x), it)`;
+- in `b`, and after a loop that no `break` leaves: `I::step(it₀, None, it)`;
+- after a loop that a `break` leaves, nothing (out of scope), as for `h`.
+
+`for x # {e: s} in ..` binds by name. Without `#` the same facts are
+known unnamed. `while let` over a call is the same form, being a `let`
+link: `while let Some(x) # (s) = it.next() { .. }` binds the call's
+`gives` (in the body the result is `Some(x)`; after the loop it is a
+value that does not match, `!matches!(r, Some(_))` known unnamed); `if
+let` and `let .. else` take it too. The built-in range loop names its
+fact the same way: `for i # (s) in a..b` with `s: @(a <= i && i < b)`.
+
+Loop 1 with every step named:
+
+```
+for i # (s) in &mut r {
+    // s: Range::step(r₀, Some(i), r)
+    let st = unfold!(Range::step(r₀, Some(i), r));     // s's `if`, decided by r₀.start < r₀.end
+    s = s + v[i];
+    let u = unfold!(sum(v, i + 1));
+    inv = _;
+} else {
+    // s: Range::step(r₀, None, r), so r === r₀ and !(r.start < r.end)
+    ..
+}
+```
+
+(`r₀` here is notation in comments, as above; the proof's proposition
+is about `r` at the call and after it, as a kept binding's is about the
+versions it was proved at.)
+
 **`for x in v` over a slice** keeps its meaning (`ops.for.lend`: a lend
 scope and a hidden iterator), for loops that need no position fact. To
 state one, name the iterator as in loop 3.
@@ -483,7 +529,7 @@ loop; a `break` must establish what the loop's caller expects. Lean's
 
 ## Unresolved questions
 
-Decisions L1 to L8 are on [loop-exits](../../issues/loop-exits.md), each
+Decisions L1 to L9 are on [loop-exits](../../issues/loop-exits.md), each
 with a recommendation, awaiting the owner; they block the build. A
 `gives` cannot name the value a `break v` gives the loop (there is no
 result name for a loop); a later RFC may add one. Loop labels do not
