@@ -256,6 +256,25 @@ def isPatternKind (k : String) : Bool :=
 /-- The first segment's and the last segment's tokens of a path. -/
 def pathToks (f : SFile) (n : Nat) : Array Nat := (segments f n).1
 
+/-- The tuple struct a `Name(..)` pattern names, if it names one. -/
+def tupleStructNamed (f : SFile) (p : Nat) : B (Option String) := do
+  if f.kind p != "TupleStructPat" then return none
+  let head := ((f.children p).toList.takeWhile f.isToken).filter (fun t => f.kind t == "Ident")
+  let some tok := head.getLast? | return none
+  let .item key ← nameOf tok | return none
+  return if ((← read).w.adts[key]?).any (·.tuple) then some key else none
+
+/-- The parts of a variant or tuple struct pattern of `len` values, one per
+value; `..` stands for as many wildcards as it covers. `none` if the counts
+do not fit. -/
+def payloadRow (f : SFile) (p : Nat) (len : Nat) : Option (List (Option Nat)) :=
+  let subs := (f.nodes p).toList
+  let rest := subs.any (fun s => f.kind s == "RestPat")
+  let named := (subs.filter (fun s => f.kind s != "RestPat")).length
+  if named > len || (!rest && named != len) then none
+  else some (subs.flatMap fun s =>
+    if f.kind s == "RestPat" then List.replicate (len - named) none else [some s])
+
 /-- An unguarded binding, or a product made solely of such bindings,
 covers its whole input. A named constant or variant tests a value. -/
 partial def wholePattern (f : SFile) (p : Nat) : B Bool := do
@@ -271,6 +290,9 @@ partial def wholePattern (f : SFile) (p : Nat) : B Bool := do
     wholePattern f inner
   | "TuplePat" | "StructPat" | "FieldPat" =>
     (f.nodes p).allM (wholePattern f)
+  -- a tuple struct has one shape
+  | "TupleStructPat" =>
+    if (← tupleStructNamed f p).isSome then (f.nodes p).allM (wholePattern f) else return false
   | _ => return false
 
 private def variantIndex (f : SFile) (p : Nat) (owner : String) : B (Option Nat) := do
@@ -300,6 +322,8 @@ private partial def coversRows (f : SFile) (types : List Ty)
       if let some a := (← read).w.adts[key]? then
         if a.kind == "EnumItem" then
           pure (a.variants.toList.map fun (_, fields) => fields.map (·.subst args.toArray))
+        else if a.tuple then
+          pure [a.fields.toList.map fun fl => fl.ty.subst args.toArray]
         else pure []
       else pure []
     | _ => pure []
@@ -310,19 +334,21 @@ private partial def coversRows (f : SFile) (types : List Ty)
       let (some p) :: suffix := row | continue
       let tag ← match ty with
         | .bool => pure (if f.has p "True" then some 0 else if f.has p "False" then some 1 else none)
-        | .adt owner _ => variantIndex f p owner
+        | .adt owner _ =>
+          match ← tupleStructNamed f p with
+          | some key => pure (if key == owner then some 0 else none)
+          | none => variantIndex f p owner
         | _ => pure none
       if tag == some index then
-        let args := (f.nodes p).toList
-        if args.length == fields.length then
-          candidates := (args.map some ++ suffix) :: candidates
+        if let some parts := payloadRow f p fields.length then
+          candidates := (parts ++ suffix) :: candidates
     if !(← coversRows f (fields ++ tail) candidates) then return false
   return true
 
 private def payloadCovered (f : SFile) (pats : Array Nat) (fields : List Ty)
     (parameters : List Ty) : B Bool := do
-  let rows := pats.toList.map (fun p => (f.nodes p).toList.map some)
-  coversRows f (fields.map (·.subst parameters.toArray)) (rows.filter (·.length == fields.length))
+  let rows := pats.toList.filterMap (fun p => payloadRow f p fields.length)
+  coversRows f (fields.map (·.subst parameters.toArray)) rows
 
 /-- Coverage of the represented flat patterns. A guarded arm may always
 fail. Each variant must cover its entire payload on an unguarded path. -/
@@ -351,6 +377,12 @@ def checkCoverage (n : Nat) (subject : Ty) (arms : Array Nat) : B Unit := do
             if let some (_, fields) := a.variants[index]? then
               if ← payloadCovered f rows fields parameters then covered := covered.insert index
         if covered.size == a.variants.size then return
+      else if a.tuple then
+        -- one shape: its fields together must be covered
+        let shaped ← pats.filterM (fun p => return (← tupleStructNamed f p) == some key)
+        let fields := a.fields.toList.map (·.ty)
+        if ← shaped.anyM (fun p => (f.nodes p).allM (wholePattern f)) then return
+        if ← payloadCovered f shaped fields parameters then return
   | _ => pure ()
   report "P0214" n
 
@@ -615,6 +647,18 @@ partial def pathValue (n : Nat) : B Ty := do
     | some t => return t
     | none =>
       if w.fnOf.contains key then return .unknown
+      -- a tuple struct's constructor as a function (`types.struct.tuple.constructor`):
+      -- every field a runtime field, visible here; function pointer types
+      -- are not checked by this stage
+      if let some a := (w.adts[key]?).filter (·.tuple) then
+        if a.fields.any (·.logical) then
+          report "P0209" last
+          return .error
+        let here := (← read).fi
+        if let some fl := a.fields.find? (fun fl => !visibleFrom w fl.vis a.file here) then
+          checkVisibility fl.vis a.file last
+          return .error
+        return .unknown
       -- a type, where a value is needed (`P0209`)
       if w.adts.contains key || w.kinds[key]? == some "TypeItem" ||
          w.kinds[key]? == some "TraitItem" then
@@ -1147,6 +1191,21 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
       if let some i := w.localFns[keyOf w.files[(← read).fi]! d]? then return ← callSig n w.fns[i]! false exp
     | .item key =>
       if let some i := w.fnOf[key]? then return ← callSig n w.fns[i]! false exp
+      if let some a := (w.adts[key]?).filter (·.tuple) then
+        -- `Name(e, ..)`: a tuple struct built by position (`types.struct.tuple.literal`)
+        let vs ← instantiate a.generics
+        let given := ((f.child n "Args").map f.nodes).getD #[]
+        if given.size != a.fields.size then report "P0205" ((f.child n "Args").getD n)
+        for (g, i) in given.zipIdx do
+          match a.fields[i]? with
+          | none => let _ ← expr g none
+          | some fl =>
+            checkVisibility fl.vis a.file g
+            if fl.logical then let _ ← expr g none
+            else let _ ← expr g (some (fl.ty.subst vs))
+        let t := Ty.adt key vs.toList
+        expect n t exp
+        return t
       if w.adts.contains key then
         -- a struct is built with `S { .. }`, not called (`P0209`)
         report "P0209" last
@@ -1649,6 +1708,18 @@ partial def patternOf (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
     let subs := f.nodes n
     match toks.getLast? with
     | some last =>
+      -- The parts before `..` match the first values, those after it the
+      -- last ones; a part beyond the values binds nothing.
+      let named := (subs.filter (fun p => f.kind p != "RestPat")).size
+      let rest := subs.any (fun p => f.kind p == "RestPat")
+      let before := (subs.toList.takeWhile (fun p => f.kind p != "RestPat")).length
+      let positional (payload : List Ty) (vs : Array Ty) : B Unit := do
+        for (p, i) in subs.zipIdx do
+          if f.kind p == "RestPat" then continue
+          let slot := if i < before then some i
+            else if payload.length + i >= subs.size then some (payload.length + i - subs.size) else none
+          if let some u := slot.bind (payload[·]?) then pattern p (u.subst vs) mode
+      let wrong (len : Nat) : Bool := named != len && (!rest || named > len)
       match ← nameOf last with
       | .variant key v =>
         match w.adts[key]? with
@@ -1656,8 +1727,20 @@ partial def patternOf (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
           let vs ← instantiate a.generics
           if !(← unify (.adt key vs.toList) t) then report "P0200" n
           let payload := (a.variants[v]?.map (·.2)).getD []
-          if payload.length != subs.size then report "P0201" n
-          for (p, u) in subs.toList.zip payload do pattern p (u.subst vs) mode
+          if f.kind n == "TupleStructPat" &&
+              ((payload.isEmpty && !subs.isEmpty) || wrong payload.length) then report "P0201" n
+          if f.kind n == "PathPat" && !payload.isEmpty then report "P0201" n
+          positional payload vs
+        | none => for p in subs do pattern p .unknown mode
+      | .item key =>
+        match (w.adts[key]?).filter (·.tuple) with
+        | some a =>
+          -- `Name(p, ..)`: a tuple struct taken apart by position
+          let vs ← instantiate a.generics
+          if !(← unify (.adt key vs.toList) t) then report "P0200" n
+          for fl in a.fields do checkVisibility fl.vis a.file last
+          if wrong a.fields.size then report "P0205" n
+          positional (a.fields.toList.map fun fl => if fl.logical then Ty.unknown else fl.ty) vs
         | none => for p in subs do pattern p .unknown mode
       | _ => for p in subs do pattern p .unknown mode
     | none => for p in subs do pattern p .unknown mode

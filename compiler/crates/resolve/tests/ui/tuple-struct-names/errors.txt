@@ -1,0 +1,9 @@
+error[P0101]: `Meters` is declared twice in the module `app`
+ --> app/main.prvb:3:4
+  |
+1 | struct Meters(u32);
+  |        ------ the struct declared first
+...
+3 | fn Meters(n: u32) -> u32 { n }
+  |    ^^^^^^ a second function named `Meters`
+

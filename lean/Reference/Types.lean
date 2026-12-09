@@ -202,6 +202,9 @@ structure Adt where
   fields : Array Field
   variants : Array (String × List Ty)
   copy : Bool
+  /-- declared `struct Name(T, ..);`, with fields `0`, `1`, ..
+  (`types.struct.tuple`) -/
+  tuple : Bool := false
   deriving Inhabited
 
 structure Param where
@@ -867,6 +870,11 @@ def collectAdt (w : World) (fi : Nat) (n : Nat) : Adt := Id.run do
       let some tok := f.child fl "Ident" | continue
       let some t := (f.nodes fl).find? (fun c => isType (f.kind c)) | continue
       fields := fields.push { vis := visibility f fl, name := f.text tok, ty := readTy w sc t, logical := logicalTy w fi t }
+  if let some l := f.child n "TupleFieldList" then
+    for fl in f.nodes l do
+      if f.kind fl != "TupleField" then continue
+      let some t := (f.nodes fl).find? (fun c => isType (f.kind c)) | continue
+      fields := fields.push { vis := visibility f fl, name := toString fields.size, ty := readTy w sc t, logical := logicalTy w fi t }
   let mut variants := #[]
   if let some l := f.child n "VariantList" then
     for v in f.nodes l do
@@ -877,7 +885,8 @@ def collectAdt (w : World) (fi : Nat) (n : Nat) : Adt := Id.run do
       variants := variants.push (f.text tok, payload)
   let name := (f.child n "Ident").map f.text |>.getD ""
   return { key := keyOf tf n, name, kind := f.kind n, file := fi, node := n, generics := gens,
-           fields, variants, copy := declaresCopy w fi n }
+           fields, variants, copy := declaresCopy w fi n,
+           tuple := (f.child n "TupleFieldList").isSome }
 
 /-- Resolve ordinary trait requirements in the declaration's own scope.
 Logical index and associated constraints remain explicitly separate work. -/

@@ -81,6 +81,8 @@ pub struct AdtSig {
     pub foreign: bool,
     pub item: ItemId,
     pub kind: AdtKind,
+    /// declared `struct Name(T, ..);`, with fields `0`, `1`, ..
+    pub tuple: bool,
     pub name: String,
     pub file: FileId,
     pub generics: Vec<Generic>,
@@ -1783,6 +1785,27 @@ fn collect_file(
                         });
                     }
                 }
+                // `struct Name(T, ..);`: fields `0`, `1`, .. (`types.struct.tuple`)
+                K::TupleFieldList => {
+                    for (i, f) in c
+                        .children()
+                        .filter(|f| f.kind() == K::TupleField)
+                        .enumerate()
+                    {
+                        let Some(tnode) = f.children().find(|x| is_type_node(x.kind())) else {
+                            continue;
+                        };
+                        let logical = logical_type_node(lower.reader, file, tnode);
+                        fields.push(FieldSig {
+                            name: i.to_string(),
+                            ty: lower.ty(tnode),
+                            vis: reader.resolved.world.visibility_of(file, f).min(item.vis),
+                            span: f.span(),
+                            logical,
+                            proof: tnode.kind() == K::ProofType,
+                        });
+                    }
+                }
                 K::VariantList => {
                     for v in c.children().filter(|v| v.kind() == K::Variant) {
                         let Some(name) = v.child(K::Ident) else {
@@ -1813,6 +1836,7 @@ fn collect_file(
                 foreign: decl.child(K::Extern).is_some(),
                 item: id,
                 kind,
+                tuple: decl.child(K::TupleFieldList).is_some(),
                 name: item.name.clone(),
                 file,
                 generics,
