@@ -1408,16 +1408,56 @@ impl<'p> Kernel<'p> {
         }
     }
 
-    /// `core.ctx.drop`: a `drop` exists for the type. Today that is a type
-    /// parameter in scope that is not marked `?Discard` (`Kernel.isDroppable`);
-    /// a type implementing `Drop` is not yet in the core.
+    /// `core.ctx.drop`: a `drop` exists for the type: a type parameter in
+    /// scope that is not marked `?Discard`, or a type that may be discarded
+    /// and is not plain, one that implements `Drop` or holds one
+    /// (`Kernel.isDroppable`).
     pub fn droppable(&self, t: &Ty) -> bool {
         match t {
             Ty::Param { name } => self
                 .scope
                 .iter()
                 .any(|q| q.name == *name && !q.maybe_linear),
-            _ => false,
+            _ => self.discard(64, t) && !self.plain(t),
+        }
+    }
+
+    /// A value of the type may be discarded (`types.class.discard`):
+    /// nothing in it is declared `!Discard`, is a linear permission, or is
+    /// a type parameter marked `?Discard` (`Kernel.isDiscardF`).
+    fn discard(&self, fuel: u32, t: &Ty) -> bool {
+        let Some(n) = fuel.checked_sub(1) else {
+            return false;
+        };
+        let discard = |u: &Ty| self.discard(n, u);
+        match self.norm_ty(t) {
+            Ty::Tuple { elems } => elems.iter().all(discard),
+            Ty::Array { elem, .. } => discard(&elem),
+            Ty::Logical { ty } if matches!(ty, LogicalTy::Perm { .. }) => !self.is_linear(&ty),
+            Ty::Param { name } => self
+                .scope
+                .iter()
+                .any(|q| q.name == name && !q.maybe_linear),
+            Ty::Named { name, args, .. } => {
+                let sigma = |ps: &[TyParam]| {
+                    ps.iter()
+                        .map(|q| q.name.clone())
+                        .zip(args.iter().cloned())
+                        .collect::<Vec<_>>()
+                };
+                if let Some(d) = self.program.structs.iter().find(|d| d.name == name) {
+                    let s = sigma(&d.type_params);
+                    !d.linear && d.fields.iter().all(|f| discard(&f.1.subst(&s, &[])))
+                } else if let Some(d) = self.program.enums.iter().find(|d| d.name == name) {
+                    let s = sigma(&d.type_params);
+                    d.variants
+                        .iter()
+                        .all(|v| v.1.iter().all(|u| discard(&u.subst(&s, &[]))))
+                } else {
+                    false
+                }
+            }
+            _ => true,
         }
     }
 
