@@ -157,7 +157,7 @@ Holds are released in the reverse of the order in which they began, and
 interleave with the drops of [elab.drop-order](#rules-that-need-more-than-a-table-row)
 in the order of [ops.using.order](06-operations.md). A program that
 moves away or consumes the deed is an error of [ops.using.deed](06-operations.md);
-its core program would fail [core.check.enter.deed](13-core.md).
+its core program would fail [core.check.enter.pinned](13-core.md).
 
 r[elab.element]
 On a built-in array or slice, `v[i]` is the element place `v[i; t]` and
