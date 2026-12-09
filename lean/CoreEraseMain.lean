@@ -5,7 +5,9 @@ import Proverb.CoreSpec.Export
 `core-erase <dir>`: erase every accepted chapter 13 program of a corpus
 directory (`litmus-chapter13/`) by the model of erasure (`CoreSpec.Erase`)
 and print one JSON line per program: its name and the erased program in
-the canonical form, or erasure's error. `cargo xtask lean-compare erase`
+the canonical form, or erasure's error, once with every generic function
+specialized and once (`shared`, `sharedError`) with every generic instance
+an adapter to its function's shared body. `cargo xtask lean-compare erase`
 compares these with the compiler's erasure.
 -/
 open Lean Proverb.CoreSpec Proverb.CoreSpec.Kernel
@@ -29,5 +31,8 @@ def main (args : List String) : IO UInt32 := do
     let out := match Erase.link P with
       | .ok p => ("erased", p.json)
       | .error e => ("error", toJson e)
-    IO.println (Json.mkObj [("name", toJson f.name), out]).compress
+    let shared := match Erase.link P (shared := true) with
+      | .ok p => ("shared", p.json)
+      | .error e => ("sharedError", toJson e)
+    IO.println (Json.mkObj [("name", toJson f.name), out, shared]).compress
   return 0
