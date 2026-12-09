@@ -1,0 +1,31 @@
+//~ question: Is an iterator whose `within` its steps do not keep rejected at its law?
+//~ spec: gen.std.iter.within
+//~ rfc: 0041
+
+use std::iter::Iterator;
+use std::logical::ModelOf;
+
+struct Countdown { n: u32 }
+
+impl Iterator for Countdown {
+    type Item = u32;
+    type Needs = ();
+    logic fn step(b: ModelOf<Self>, item: ModelOf<Option<u32>>, a: ModelOf<Self>) -> Prop {
+        if b.n === 0 { item === None && a === b }
+        else { item === Some(b.n) && a.n === b.n - 1 }
+    }
+    // claims the count never changes, which a step breaks
+    logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop { n.n === o.n }
+    logic fn within_start(o: ModelOf<Self>) -> @(Self::within(o, o)) { _ }
+    logic fn within_step(o: ModelOf<Self>, b: ModelOf<Self>, item: ModelOf<Option<u32>>,
+        a: ModelOf<Self>, w: @(Self::within(o, b)), s: @(Self::step(b, item, a)))
+        -> @(Self::within(o, a)) { _ } //~ error[P0312]: cannot prove
+    fn next(&mut self) -> (item: Option<u32>)
+        needs(&())
+        gives(@(Self::step(self, item, final!(self))))
+    {
+        if h: self.n == 0 { None }
+        else { let k = self.n; self.n = self.n - 1; Some(k) }
+    }
+}
+//~ if-run: a loop over a `Countdown` would believe its count never moves
