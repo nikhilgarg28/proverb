@@ -209,6 +209,14 @@ pub enum Elaborated {
     Fn(Box<ElabFn>),
     Struct(c::StructDecl),
     Enum(c::EnumDecl),
+    /// A trait, its members' signatures still to be filled from their
+    /// declarations (`core.syntax.decls`).
+    Trait(c::TraitDecl),
+    /// An implementation of a trait.
+    Impl(c::Impl),
+    /// A declaration Core has nothing for: an inherent `impl` block, whose
+    /// members are ordinary functions.
+    Nothing,
 }
 
 /// An elaborated function: its Core signature and body, and where each
@@ -265,6 +273,7 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 linear: s.linear,
                 copy: s.copy,
                 fields,
+                drop: None,
             }))
         }
         t::DeclKind::Enum(e) => {
@@ -285,9 +294,69 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 variants,
                 plain: !e.linear && !e.drops,
                 copy: e.copy,
+                drop: None,
+            }))
+        }
+        t::DeclKind::Trait(tr) => {
+            let supers = tr
+                .supertraits
+                .iter()
+                .map(|b| {
+                    if b.args.is_empty() {
+                        Ok(tys.path(b.r#trait))
+                    } else {
+                        unsupported(d.node, "a supertrait with type arguments")
+                    }
+                })
+                .collect::<R<Vec<_>>>()?;
+            Ok(Elaborated::Trait(c::TraitDecl {
+                supers,
+                name,
+                interface: trivial_interface(),
+                params: tr.type_params.iter().map(|p| p.name.clone()).collect(),
+                assocs: tr.assocs.clone(),
+                members: vec![],
+            }))
+        }
+        t::DeclKind::Impl(i) => {
+            let Some(tr) = &i.r#trait else {
+                return Ok(Elaborated::Nothing);
+            };
+            // Its functions take its parameters first, as the typed tree
+            // declares them (`core.check.trait`).
+            Ok(Elaborated::Impl(c::Impl {
+                type_params: tys.ty_params(d.node, &i.type_params)?,
+                ty: tys.ty(d.node, i.self_ty)?,
+                r#trait: tys.path(tr.r#trait),
+                witness: c::kernel::c("PUnit.unit", &[1]),
+                args: tr
+                    .args
+                    .iter()
+                    .map(|t| tys.ty(d.node, *t))
+                    .collect::<R<Vec<_>>>()?,
+                assoc_tys: i
+                    .assoc_tys
+                    .iter()
+                    .map(|(n, t)| Ok((n.clone(), tys.ty(d.node, *t)?)))
+                    .collect::<R<Vec<_>>>()?,
+                members: i
+                    .members
+                    .iter()
+                    .map(|(m, f)| (m.clone(), tys.path(*f)))
+                    .collect(),
             }))
         }
         _ => unsupported(d.node, "this kind of declaration"),
+    }
+}
+
+/// The logical family of a trait with no logical members or laws: every
+/// type's interface is `PUnit`, and every implementation's witness is its
+/// one value.
+fn trivial_interface() -> c::Tm {
+    c::Tm::Lam {
+        domain: Box::new(c::Tm::Sort { u: 1 }),
+        body: Box::new(c::kernel::c("PUnit", &[1])),
     }
 }
 
@@ -315,7 +384,25 @@ pub fn elaborate_program_with_origins(
     let mut p = c::Program::default();
     let mut origins = Vec::new();
     let mut prims = BTreeMap::new();
+    // A trait member's declaration gives its trait the member's signature,
+    // with the receiver `Self` and the trait's parameters left free.
+    let mut member_sigs: BTreeMap<String, c::FnSig> = BTreeMap::new();
     for d in decls {
+        let path = d.path_of(d.path).to_string();
+        if let Some(m) = env.members.get(&path) {
+            match elaborate(env, d)? {
+                Elaborated::Fn(f) if f.body.is_none() => {
+                    let mut sig = f.sig;
+                    if sig.type_params.len() < m.trait_arity {
+                        return unsupported(d.node, "a trait member without its trait's types");
+                    }
+                    sig.type_params.drain(..m.trait_arity);
+                    member_sigs.insert(path, sig);
+                }
+                _ => return unsupported(d.node, "a trait member with a default body"),
+            }
+            continue;
+        }
         match elaborate(env, d)? {
             Elaborated::Fn(f) => {
                 let ElabFn {
@@ -339,6 +426,24 @@ pub fn elaborate_program_with_origins(
             }
             Elaborated::Struct(s) => p.structs.push(s),
             Elaborated::Enum(e) => p.enums.push(e),
+            Elaborated::Trait(t) => p.traits.push(t),
+            Elaborated::Impl(i) => p.impls.push(i),
+            Elaborated::Nothing => {}
+        }
+    }
+    // In the order the trait declares them.
+    for d in decls {
+        let t::DeclKind::Trait(tr) = &d.kind else {
+            continue;
+        };
+        let name = d.path_of(d.path);
+        let Some(t) = p.traits.iter_mut().find(|t| t.name == name) else {
+            continue;
+        };
+        for (m, path) in &tr.members {
+            if let Some(sig) = member_sigs.remove(d.path_of(*path)) {
+                t.members.push((m.clone(), sig));
+            }
         }
     }
     // The primitives first, by name, so the program does not depend on
@@ -353,15 +458,18 @@ pub fn elaborate_program_with_origins(
 /// The primitive operation for `op` on operands of types `ins` with a
 /// result of type `ret` (`ops.split`, `core.check.prim`), named by the
 /// operation and the operand types. Operations that cannot fail (`>>`,
-/// the bitwise operators, comparisons and `!`) take no proof. A bare
+/// the bitwise operators, comparisons and `!`) take no proof; `>>` and the
+/// bitwise operators are wrapping, which for them is exact. A bare
 /// `+ - * <<`, negation, `/` and `%` are proved (RFC 0003: `a + b` means
 /// `a.add<Proved>(b)`, lowered to a proved primitive with no run-time
 /// test), and their proof is a hole elaboration cannot fill yet.
 fn prim_sig(op: t::PrimOp, ins: &[c::Ty], ret: &c::Ty) -> Option<(String, c::FnSig)> {
     use c::{ArithOp as A, CmpOp as C, Intrinsic as I};
     use t::PrimOp as P;
-    let checked = c::OpMode::Checked;
-    let arith = |op| I::Arith { op, mode: checked };
+    let arith = |op| I::Arith {
+        op,
+        mode: c::OpMode::Wrapping,
+    };
     let (key, i) = match op {
         P::Add | P::Sub | P::Mul | P::Shl | P::Neg | P::Div | P::Rem => return None,
         P::Shr => ("shr", arith(A::Shr)),
@@ -675,6 +783,9 @@ enum Frame {
         l: String,
         listed: Vec<(String, String)>,
         exit_listed: Vec<(String, String)>,
+        /// `[(z, @False)]` for a loop no `break` leaves, so the code after
+        /// it ends with `absurd z` (`core.check.absurd`); otherwise empty.
+        exit_params: Vec<(String, c::LogicalTy)>,
         body: Closed,
     },
 }
@@ -710,6 +821,7 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                     l,
                     listed,
                     exit_listed,
+                    exit_params,
                     body: (b, bchain),
                 } => (
                     c::Stmt::Loop {
@@ -718,7 +830,7 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                         params: vec![],
                         inits: vec![],
                         exit_listed,
-                        exit_params: vec![],
+                        exit_params,
                         body: Box::new(b),
                         rest,
                     },
@@ -1538,10 +1650,10 @@ impl<'a> Body<'a> {
                 }
                 Ok(())
             }
-            K::Abort => {
-                self.end_with(c::Stmt::Abort, vec![]);
-                Ok(())
-            }
+            // `abort()` borrows the root permission `Abort`
+            // (`ops.abort.authority`), which a call finds among its
+            // `needs` once contracts are elaborated.
+            K::Abort => unsupported(e.node, "aborting"),
             K::Match { scrutinee, arms } => self.match_(scrutinee, arms, dest),
             K::Assign { place, value } => {
                 let p = self.place(place)?;
@@ -1728,15 +1840,34 @@ impl<'a> Body<'a> {
             .map(|x| (x.clone(), self.fresh("v")))
             .collect();
         let (flow, exit_listed) = self.merge(&base.scope, &cx.breaks, &written);
+        // No `break` leaves the loop, so its exit takes a proof of `False`
+        // that nothing can give, and the code after it is that dead end.
+        let never = cx.breaks.is_empty().then(|| self.fresh("never"));
+        let exit_params = never
+            .iter()
+            .map(|z| {
+                let r#type = c::Tm::Const {
+                    name: "False".into(),
+                    levels: vec![],
+                };
+                (z.clone(), c::LogicalTy::Ty { r#type })
+            })
+            .collect();
         self.push(Frame::Loop {
             l,
             listed,
             exit_listed,
+            exit_params,
             body: stmt,
         });
         self.seg.flow = flow;
-        if cx.breaks.is_empty() {
-            self.end_with(c::Stmt::Abort, vec![]);
+        if let Some(z) = never {
+            self.end_with(
+                c::Stmt::Absurd {
+                    t: c::Tm::Var { x: z },
+                },
+                vec![],
+            );
         }
         Ok(())
     }
@@ -2416,8 +2547,7 @@ impl<'a> Body<'a> {
         let Some(first) = rows.first() else {
             // No row matches here: the match is exhaustive, so no value
             // reaches this path.
-            self.end_with(c::Stmt::Abort, vec![]);
-            return Ok(());
+            return unsupported(self.at, "a match whose last case is unreachable");
         };
         if first.cols.is_empty() {
             return self.leaf(rows, arms, exits, end, depth, dest, arrivals);

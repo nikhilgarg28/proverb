@@ -121,10 +121,30 @@ pub enum Shape {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum LogicalTy {
-    Ty { r#type: Tm },
-    Snap { s: Shape },
-    Perm { name: String, indices: Vec<Tm> },
+    Ty {
+        r#type: Tm,
+    },
+    Snap {
+        s: Shape,
+    },
+    Perm {
+        name: String,
+        indices: Vec<Tm>,
+    },
+    /// A root permission type (`perm.root`), declared by the specification.
+    Root {
+        r: RootPerm,
+    },
     None,
+}
+
+/// The root permission types (`perm.root`, RFC 0003).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RootPerm {
+    Abort,
+    Heap,
+    Globals,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -479,7 +499,16 @@ pub enum Stmt {
         ps: Vec<Place>,
         gives: Vec<LArg>,
     },
-    Abort,
+    /// `abort &k`: the permission `k`, of the root type `Abort`, borrowed
+    /// (`ops.abort.authority`, `core.check.abort`).
+    Abort {
+        k: String,
+    },
+    /// `absurd t`: `t` proves `False`, so no run reaches this point
+    /// (`core.check.absurd`, `logic.unreachable`).
+    Absurd {
+        t: Tm,
+    },
     EndE {
         x: String,
         rest: Box<Stmt>,
@@ -609,15 +638,17 @@ pub enum CmpOp {
     Ge,
 }
 
-/// How a primitive operation meets a result it cannot represent: a checked
-/// operation aborts, a proved one takes a proof that it does not happen,
-/// and a wrapping one gives the result modulo `2^width` (`core.check.prim`).
+/// How a primitive operation meets a result it cannot represent
+/// (`core.check.prim`): a proved one takes a proof that it does not happen,
+/// a wrapping one gives the result modulo `2^width`, and an overflowing one
+/// gives that result and whether it differs from the exact one. No
+/// primitive tests at run time and none aborts (`ops.no-test`, RFC 0003).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum OpMode {
-    Checked,
     Proved,
     Wrapping,
+    Overflowing,
 }
 
 /// The primitive operation a bodyless function is (`core.check.prim`).
@@ -646,6 +677,23 @@ pub enum Intrinsic {
     Drop,
 }
 
+impl Intrinsic {
+    /// The operation takes a proof that its result is exact.
+    pub fn proved(self) -> bool {
+        matches!(
+            self,
+            Intrinsic::Arith {
+                mode: OpMode::Proved,
+                ..
+            } | Intrinsic::Neg {
+                mode: OpMode::Proved
+            } | Intrinsic::Convert {
+                mode: OpMode::Proved
+            }
+        )
+    }
+}
+
 /// An enum: each variant with its payload types, which may mention the
 /// type parameters.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -662,6 +710,10 @@ pub struct EnumDecl {
     /// holds and every payload is Copy.
     #[serde(default)]
     pub copy: bool,
+    /// The `drop` method of its `Drop` implementation
+    /// (`core.check.drop-def`).
+    #[serde(default)]
+    pub drop: Option<String>,
 }
 
 /// A struct; a field's type may mention the type parameters and indices.
@@ -683,6 +735,10 @@ pub struct StructDecl {
     /// holds and every field is Copy.
     #[serde(default)]
     pub copy: bool,
+    /// The `drop` method of its `Drop` implementation
+    /// (`core.check.drop-def`).
+    #[serde(default)]
+    pub drop: Option<String>,
 }
 
 /// A trait as the logic sees it: the family of the types of its logical
@@ -698,6 +754,10 @@ pub struct TraitDecl {
     /// Its associated types (`core.ty.assoc`).
     #[serde(default)]
     pub assocs: Vec<String>,
+    /// `trait I: I' + ..`: its supertraits, which every implementer also
+    /// implements and every bound `a: I` brings (`core.check.trait`).
+    #[serde(default)]
+    pub supers: Vec<String>,
     /// Its runtime members, the receiver written as the type parameter
     /// `Self` (`core.syntax.decls`).
     #[serde(default)]
@@ -708,6 +768,11 @@ pub struct TraitDecl {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Impl {
+    /// `impl<a..>`: the parameters its receiver and arguments are written
+    /// in. Each occurs in the receiver or an argument, and each of its
+    /// functions takes them first, by these names (`core.syntax.decls`).
+    #[serde(default)]
+    pub type_params: Vec<TyParam>,
     pub ty: Ty,
     pub r#trait: String,
     pub witness: Tm,
@@ -751,8 +816,6 @@ pub struct Program {
     /// Erased functions that must have a body; they call each other with
     /// no cycle (`fn.erase.body`).
     pub erased_fns: Vec<(String, (FnSig, Option<Stmt>))>,
-    /// Root permission types (`perm.root`).
-    pub roots: Vec<String>,
     pub bodies: Vec<(String, Stmt)>,
     #[serde(default)]
     pub statics: Vec<StaticDecl>,
@@ -788,7 +851,6 @@ impl Program {
             fns: join(&prelude.fns, self.fns),
             trusted: join(&prelude.trusted, self.trusted),
             erased_fns: join(&prelude.erased_fns, self.erased_fns),
-            roots: join(&prelude.roots, self.roots),
             bodies: join(&prelude.bodies, self.bodies),
             statics: join(&prelude.statics, self.statics),
         }

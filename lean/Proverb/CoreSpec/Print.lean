@@ -113,6 +113,9 @@ def kty : KTy → String
   | .snap s => "Snap(" ++ shape s ++ ")"
   | .perm n .nil => n
   | .perm n is => n ++ "(" ++ commas (is.toList.map term) ++ ")"
+  | .root .abort => "Abort"
+  | .root .heap => "Heap"
+  | .root .globals => "Globals"
   | .none => "none"
 
 /-- A kernel term, as a term of the logic. -/
@@ -260,7 +263,8 @@ partial def stmt (d : Nat) : Stmt KTm KTy → String
   | .break l as => indent d ++ "break " ++ l ++ "(" ++ commas (as.map larg) ++ ")\n"
   | .ret o gs => indent d ++ "return " ++ groups [operand o] (gs.map larg) ++ "\n"
   | .retPlaces ps gs => indent d ++ "return places " ++ groups (ps.map place) (gs.map larg) ++ "\n"
-  | .abort => indent d ++ "abort\n"
+  | .abort k => indent d ++ "abort &" ++ k ++ "\n"
+  | .absurd t => indent d ++ "absurd " ++ term t ++ "\n"
   | .endE x s => line ("end " ++ x ++ ";") s
   | .clear p s => line ("clear " ++ place p ++ ";") s
   | .hold x m p ap s =>
@@ -294,9 +298,9 @@ def result : CoreSpec.Result KTm KTy → String
   | .places cs => "(" ++ commas (cs.map fun (x, t) => (if x then "&mut " else "&") ++ ty t) ++ ")"
 
 def opMode : CoreSpec.OpMode → String
-  | .checked => "checked"
   | .proved => "proved"
   | .wrapping => "wrapping"
+  | .overflowing => "overflowing"
 
 def intrinsic : CoreSpec.Intrinsic → String
   | .arith op m => (match op with
@@ -335,15 +339,20 @@ def definition (x : ProofKernel.Definition) : String :=
   (if x.opaqueBody then "opaque def " else "def ") ++ x.name ++ ": " ++ kterm x.type ++ " := "
     ++ kterm x.value ++ "\n"
 
+/-- `#[drop(f)]`: the type's `Drop` implementation's `drop` is `f`. -/
+def dropAttr : Option String → String
+  | some f => "#[drop(" ++ f ++ ")]\n"
+  | none => ""
+
 def structDecl (s : Kernel.StructDecl) : String :=
   (if s.plain then "#[plain]\n" else "") ++ (if s.linear then "#[linear]\n" else "")
-    ++ (if s.copy then "#[copy]\n" else "")
+    ++ (if s.copy then "#[copy]\n" else "") ++ dropAttr s.drop
     ++ "struct " ++ s.name ++ generics (s.typeParams.map tyParam) s.indices ++ " { "
     ++ commas (s.fields.map fun (f, t) => f ++ ": " ++ ty t) ++ " }\n"
 
 def enumDecl (e : Kernel.EnumDecl) : String :=
   (if e.plain then "#[plain]\n" else "") ++ (if e.copy then "#[copy]\n" else "")
-    ++ "enum " ++ e.name ++ generics (e.typeParams.map tyParam) [] ++ " { "
+    ++ dropAttr e.drop ++ "enum " ++ e.name ++ generics (e.typeParams.map tyParam) [] ++ " { "
     ++ commas (e.variants.map fun (v, ts) => match ts with
       | [] => v
       | _ => v ++ "(" ++ commas (ts.map ty) ++ ")") ++ " }\n"
@@ -414,7 +423,6 @@ def program (P : Kernel.Exported) : String :=
     P.definitions.map definition
     ++ P.perms.map (fun (n, l) => (if l then "linear " else "") ++ "perm " ++ n ++ ";\n")
     ++ P.records.map record
-    ++ P.roots.map (fun n => "root " ++ n ++ ";\n")
     ++ P.structs.map structDecl
     ++ P.enums.map enumDecl
     ++ P.traits.map traitDecl

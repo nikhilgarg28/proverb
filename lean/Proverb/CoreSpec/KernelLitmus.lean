@@ -272,7 +272,7 @@ def erasedCallsRuntime : S :=
     (.endE "r" erasedRound))
 
 /-- Planted: an erased body that aborts. -/
-def erasedAborts : S := .abort
+def erasedAborts : S := .abort "k"
 
 /-- A runtime function that takes the address of an erased one. -/
 def addressSig : Sig := { params := [], ret := .owned .bool }
@@ -302,14 +302,17 @@ def peekBody (planted : Bool) : S :=
   .casePlace false (loc "o") "h"
     [("None", if planted then readPayload else retBool false), ("Some", readPayload)]
 
+/-- `ab: &Abort`, the root permission an `abort` borrows (`core.check.abort`). -/
+def abortNeeds : NeedsParam KTy := { name := "ab", mode := .shr, ty := .root .abort, perm := true }
+
 /-- `fn look(o: &Opt) -> (bool; pf: @(o = Some(result)))`: the payload read
 through `o@Some.0` is the arm's name `h.0`, so `h` is the proof. -/
 def lookSig : Sig :=
-  { params := [("o", .shr, optTy)], ret := .owned .bool
+  { params := [("o", .shr, optTy)], needs := [abortNeeds], ret := .owned .bool
     gives := [("pf", .ty (eq (.shapeTy optShape) (v "o") (some_ (v "result"))))] }
 def lookBody : S :=
   .casePlace false (loc "o") "h"
-    [("None", .abort),
+    [("None", .abort "ab"),
      ("Some", .var "r" .bool (.assign (.loc "r") (.use (.copy (.field (.payload (loc "o") "Some") "0")))
         (.ret (.copy (loc "r")) [.term (v "h")])))]
 
@@ -325,11 +328,11 @@ def peekJoinBody : S :=
 /-- `fn unwrap(o: Opt) -> (bool; pf: @(o = <expected result>))`: the arm's
 fact `h : @(o === Some(h.0))` is the proof. `None` aborts. -/
 def unwrapOptSig (expected : KTm) : Sig :=
-  { params := [("o", .val, optTy)], ret := .owned .bool
+  { params := [("o", .val, optTy)], needs := [abortNeeds], ret := .owned .bool
     gives := [("pf", .ty (eq (.shapeTy optShape) (v "o") expected))] }
 def unwrapOptBody : S :=
   .case (.move (loc "o")) "h"
-    [("None", none, .abort), ("Some", some ["x"], .ret (.copy (loc "x")) [.term (v "h")])]
+    [("None", none, .abort "ab"), ("Some", some ["x"], .ret (.copy (loc "x")) [.term (v "h")])]
 
 /-- `fn wrap(b: bool) -> (Opt; pf: @(result = Some(b)))` -/
 def wrapOptSig : Sig :=
@@ -416,12 +419,74 @@ structure TraitCase where
   fns : List (String × Sig) := [("pair_get", pairGetSig)]
   bodies : List (String × S) := [("pair_get", pairGetBody)]
   statics : List StaticDecl := []
+  /-- Traits after `Flag`. -/
+  traits : List TraitDecl := []
   /-- Declarations that replace the base program's of the same name. -/
   enums : List EnumDecl := []
   structs : List StructDecl := []
   sig : Sig
   body : S
   expect : String
+
+/-- `struct Wrap<T> { v: T }`. -/
+def wrapDecl : StructDecl :=
+  { name := "Wrap", typeParams := [{ name := "T" }], fields := [("v", .param "T")], plain := true }
+def wrapOf (T : Ty) : Ty := .named "Wrap" [T] []
+
+/-- `impl<T: Flag> Flag for Wrap<T> { type Out = bool; get = wrap_get; }`. -/
+def wrapImpl (ps : List TyParam := [{ name := "T", bounds := ["Flag"] }]) (ty : Ty := wrapOf (.param "T")) : Impl :=
+  { typeParams := ps, ty, trait := "Flag", witness := star, assocTys := [("Out", .bool)],
+    members := [("get", "wrap_get")] }
+
+/-- `fn wrap_get<T: Flag>(x: &Wrap<T>) -> bool { true }`. -/
+def wrapGetSig (ps : List TyParam := [{ name := "T", bounds := ["Flag"] }]) : Sig :=
+  { typeParams := ps, params := [("x", .shr, wrapOf (.param "T"))], ret := .owned .bool }
+
+/-- Generic implementations (`core.syntax.decls`, `core.check.trait`): an
+implementation's parameters are matched against the receiver, its bounds
+hold there, and its functions take its parameters first. -/
+def genericImplCases : List TraitCase :=
+  let case_ (name : String) (recv : Ty) (expect : String) (impls := [flagImpl, wrapImpl])
+      (getSig := wrapGetSig) : TraitCase :=
+    { name, impls, structs := [wrapDecl],
+      fns := [("pair_get", pairGetSig), ("wrap_get", getSig)],
+      bodies := [("pair_get", pairGetBody), ("wrap_get", retBool true)],
+      sig := { params := [("p", .val, recv)], ret := .owned .bool }, body := getOf recv "p", expect }
+  [ case_ "a member called at an instance of a generic implementation" (wrapOf pair) "ok",
+    case_ "a member called at a nested instance of a generic implementation" (wrapOf (wrapOf pair)) "ok",
+    case_ "a generic implementation whose bound does not hold" (wrapOf .bool) "core.check.trait",
+    case_ "a generic implementation overlapping a concrete one" (wrapOf pair) "core.check.trait"
+      (impls := [flagImpl, wrapImpl, { wrapImpl [] (wrapOf pair) with members := [("get", "pair_get")] }]),
+    case_ "a generic implementation whose function does not take its parameters first" (wrapOf pair)
+      "core.check.trait" (getSig := { wrapGetSig with typeParams := [{ name := "T" }] }),
+    case_ "a generic implementation with a parameter not in its type" pair "core.check.trait"
+      (impls := [{ flagImpl with typeParams := [{ name := "U" }] }]) ]
+
+/-- `trait Strict: Flag {}`: no members of its own. -/
+def strictTrait (supers : List String := ["Flag"]) : TraitDecl :=
+  { name := "Strict", interface := .lam (.sort 1) boolTy, supers }
+
+def strictImpl (ps : List TyParam := []) (ty : Ty := pair) : Impl :=
+  { typeParams := ps, ty, trait := "Strict", witness := star }
+
+/-- Supertraits (`core.check.trait`): a bound brings its supertraits, and an
+implementation needs one of each supertrait for its type. -/
+def superCases : List TraitCase :=
+  let strictT : List TyParam := [{ name := "T", bounds := ["Strict"] }]
+  let base : TraitCase :=
+    { name := "", traits := [strictTrait], impls := [flagImpl, strictImpl], sig := boundSig ["Strict"],
+      body := getOf (.param "T") "x", expect := "ok" }
+  [ { base with name := "a member of a supertrait called through a bound" },
+    { base with name := "a member of a trait called through a bound on another trait"
+                traits := [strictTrait []], expect := "core.check.trait" },
+    { base with name := "an implementation whose type does not implement its supertrait"
+                impls := [strictImpl], sig := concreteSig, body := getOf pair "p", expect := "core.check.trait" },
+    { base with name := "a generic implementation whose supertrait holds through its bound"
+                structs := [wrapDecl], impls := [flagImpl, wrapImpl, strictImpl, strictImpl strictT (wrapOf (.param "T"))]
+                fns := [("pair_get", pairGetSig), ("wrap_get", wrapGetSig)]
+                bodies := [("pair_get", pairGetBody), ("wrap_get", retBool true)] },
+    { base with name := "a trait that is its own supertrait"
+                traits := [strictTrait ["Flag", "Strict"]], expect := "core.check.trait" } ]
 
 def traitCases : List TraitCase := [
   { name := "a member called at a concrete receiver", sig := concreteSig, body := getOf pair "p", expect := "ok" },
@@ -461,13 +526,13 @@ def traitCases : List TraitCase := [
     sig := callerSig, body := retBool true, expect := "core.check.join" },
   { name := "an erased function implementing a runtime member",
     fns := [("pair_get", { pairGetSig with erased := true })], sig := concreteSig, body := getOf pair "p",
-    expect := "fn.erase" }]
+    expect := "fn.erase" }] ++ genericImplCases ++ superCases
 
 /-- A trait case as a program: `withDecls`, the trait `Flag`, the case's
 implementations and functions, and its `main`. -/
 def traitProgram (P : Program) (t : TraitCase) : Program :=
   { P with
-    traits := P.traits ++ [flagTrait], impls := P.impls ++ t.impls
+    traits := P.traits ++ [flagTrait] ++ t.traits, impls := P.impls ++ t.impls
     fns := P.fns ++ t.fns ++ [("main", t.sig)], bodies := t.bodies ++ [("main", t.body)]
     statics := P.statics ++ t.statics
     enums := P.enums.filter (fun e => !t.enums.any (·.name == e.name)) ++ t.enums
@@ -558,8 +623,16 @@ def primSig (i : Intrinsic) (ins : List Ty) (r : Ty) (proofs : List (String × K
   { params := ins.zipIdx.map (fun (T, n) => (s!"a{n}", .val, T)), generic := proofs
     ret := .owned r, intrinsic := some i }
 
+/-- One proof parameter of the proposition `p`. -/
+def proofOf (p : KTm) : List (String × KTy) := [("pf", .ty p)]
+
 def nonZero : List (String × KTy) :=
-  [("pf", .ty (.app (c "Not") (eq (intTy 8 false) (v "a1") (intConst 0 8 false))))]
+  proofOf (notProp (eq (c "Nat") (intModel 8 false "a1") (.nat 0)))
+
+/-- `a0 + a1 < 256` on `u8`. -/
+def sumFits : KTm := natLt (apps (c "Nat.add") [intModel 8 false "a0", intModel 8 false "a1"]) (.nat 256)
+
+def i8Min : KTm := intLit (-128)
 
 /-- Primitive operations (`core.check.prim`): a bodyless function marked
 with the operation, whose signature has the operation's shape. -/
@@ -567,19 +640,66 @@ def primCases : List TraitCase :=
   let prim (name : String) (sig : Sig) (bodies : List (String × S) := []) (expect : String) : TraitCase :=
     { name, fns := [("pair_get", pairGetSig), ("op", sig)], bodies := bodies ++ [("pair_get", pairGetBody)],
       sig := callerSig, body := retBool true, expect }
-  [ prim "a checked addition" (primSig (.arith .add .checked) [u8, u8] u8) (expect := "ok"),
+  [ prim "a wrapping addition" (primSig (.arith .add .wrapping) [u8, u8] u8) (expect := "ok"),
+    prim "an overflowing addition" (primSig (.arith .add .overflowing) [u8, u8] (.tuple [u8, .bool]))
+      (expect := "ok"),
+    prim "an overflowing addition that returns only the value"
+      (primSig (.arith .add .overflowing) [u8, u8] u8) (expect := "core.check.prim"),
     prim "a proved division with its proof parameter"
       (primSig (.arith .div .proved) [u8, u8] u8 nonZero) (expect := "ok"),
+    prim "a wrapping division" (primSig (.arith .div .wrapping) [u8, u8] u8)
+      (expect := "core.check.prim"),
+    prim "a wrapping bitwise and" (primSig (.arith .and .wrapping) [u8, u8] u8) (expect := "ok"),
+    prim "an overflowing bitwise and" (primSig (.arith .and .overflowing) [u8, u8] (.tuple [u8, .bool]))
+      (expect := "core.check.prim"),
     prim "a comparison" (primSig (.cmp .lt) [u8, u8] .bool) (expect := "ok"),
-    prim "a shift by another integer type" (primSig (.arith .shl .checked) [u8, .int 32 false] u8)
+    prim "a shift by another integer type" (primSig (.arith .shl .wrapping) [u8, .int 32 false] u8)
       (expect := "ok"),
-    prim "an addition of two types" (primSig (.arith .add .checked) [u8, .bool] u8)
+    prim "a shift by a signed amount" (primSig (.arith .shl .wrapping) [u8, .int 32 true] u8)
+      (expect := "core.check.prim"),
+    prim "an addition of two types" (primSig (.arith .add .wrapping) [u8, .bool] u8)
       (expect := "core.check.prim"),
     prim "a proved division without a proof parameter" (primSig (.arith .div .proved) [u8, u8] u8)
       (expect := "core.check.prim"),
-    prim "a negation of an unsigned integer" (primSig (.neg .checked) [u8] u8)
+    prim "a negation of an unsigned integer" (primSig (.neg .wrapping) [u8] u8)
       (expect := "core.check.prim"),
-    prim "a primitive operation with a body" (primSig (.arith .add .checked) [u8, u8] u8)
+    prim "an overflowing conversion" (primSig (.convert .overflowing) [.int 32 false] (.tuple [u8, .bool]))
+      (expect := "ok"),
+    prim "a proved addition owing a + b < 2^8" (primSig (.arith .add .proved) [u8, u8] u8 (proofOf sumFits))
+      (expect := "ok"),
+    prim "a proved addition owing a + b <= 255, which is not the obligation's form"
+      (primSig (.arith .add .proved) [u8, u8] u8
+        (proofOf (apps (c "Nat.le") [apps (c "Nat.add") [intModel 8 false "a0", intModel 8 false "a1"], .nat 255])))
+      (expect := "core.check.prim"),
+    prim "a proved addition whose proof parameter is True"
+      (primSig (.arith .add .proved) [u8, u8] u8 (proofOf (c "True"))) (expect := "core.check.prim"),
+    prim "a proved subtraction owing b <= a"
+      (primSig (.arith .sub .proved) [u8, u8] u8
+        (proofOf (apps (c "Nat.le") [intModel 8 false "a1", intModel 8 false "a0"]))) (expect := "ok"),
+    prim "a proved division whose proof parameter owes another divisor"
+      (primSig (.arith .div .proved) [u8, u8] u8
+        (proofOf (notProp (eq (c "Nat") (intModel 8 false "a0") (.nat 0))))) (expect := "core.check.prim"),
+    prim "a proved signed addition, whose obligation needs Int order"
+      (primSig (.arith .add .proved) [.int 8 true, .int 8 true] (.int 8 true) (proofOf (c "True")))
+      (expect := "core.check.prim"),
+    prim "a proved signed division owing b != 0 and not MIN / -1"
+      (primSig (.arith .div .proved) [.int 8 true, .int 8 true] (.int 8 true)
+        (proofOf (andProp (notProp (eq (c "Int") (intModel 8 true "a1") (intLit 0)))
+          (notProp (andProp (eq (c "Int") (intModel 8 true "a0") i8Min)
+            (eq (c "Int") (intModel 8 true "a1") (intLit (-1))))))))
+      (expect := "ok"),
+    prim "a proved negation owing a != MIN"
+      (primSig (.neg .proved) [.int 8 true] (.int 8 true)
+        (proofOf (notProp (eq (c "Int") (intModel 8 true "a0") i8Min)))) (expect := "ok"),
+    prim "a proved narrowing conversion owing x < 2^8"
+      (primSig (.convert .proved) [.int 32 false] u8 (proofOf (natLt (intModel 32 false "a0") (.nat 256))))
+      (expect := "ok"),
+    prim "a proved conversion to a signed type owing x < 2^7"
+      (primSig (.convert .proved) [.int 8 false] (.int 8 true)
+        (proofOf (natLt (intModel 8 false "a0") (.nat 128)))) (expect := "ok"),
+    prim "a proved widening conversion, which owes nothing"
+      (primSig (.convert .proved) [u8] (.int 32 false) (proofOf (c "True"))) (expect := "core.check.prim"),
+    prim "a primitive operation with a body" (primSig (.arith .add .wrapping) [u8, u8] u8)
       [("op", .ret (.copy (loc "a0")) [])] (expect := "core.check.prim") ]
 
 /-- `drop<T>(move p)` (`core.ctx.drop`), a primitive with one type parameter. -/
@@ -817,7 +937,19 @@ def cases : List Case := [
   ⟨"the arm's equation proves the payload", unwrapOptSig (some_ (v "result")), unwrapOptBody, "ok"⟩,
   ⟨"the arm's equation is not of another variant", unwrapOptSig none_, unwrapOptBody, "core.check.join"⟩,
   ⟨"a variant built, with its value", wrapOptSig, wrapOptBody (refl (.shapeTy optShape) (some_ (v "b"))), "ok"⟩,
-  ⟨"a variant built, with another value", wrapOptSig, wrapOptBody (refl (.shapeTy optShape) none_), "core.check.join"⟩] ++ tupleCases
+  ⟨"a variant built, with another value", wrapOptSig, wrapOptBody (refl (.shapeTy optShape) none_), "core.check.join"⟩,
+  ⟨"an abort that borrows Abort", { callerSig with needs := [abortNeeds] }, .abort "ab", "ok"⟩,
+  ⟨"an abort with no permission", callerSig, .abort "ab", "core.check.abort"⟩,
+  ⟨"an abort that borrows another permission",
+    { callerSig with needs := [{ name := "ab", mode := .shr, ty := .perm "Token" .nil, perm := true }] },
+    .abort "ab", "core.check.abort"⟩,
+  ⟨"an abort that borrows Heap",
+    { callerSig with needs := [{ name := "ab", mode := .shr, ty := .root .heap, perm := true }] },
+    .abort "ab", "core.check.abort"⟩,
+  ⟨"a path ended by a proof of False", { callerSig with generic := [("no", .ty (c "False"))] },
+    .absurd (v "no"), "ok"⟩,
+  ⟨"a path ended by a proof of something else", { callerSig with generic := [("yes", .ty (c "True"))] },
+    .absurd (v "yes"), "core.check.absurd"⟩] ++ tupleCases
 
 /-- The base program with this file's declarations after its own: `Pair`,
 `check`, the record `Box` and a linear permission type `Token`. -/

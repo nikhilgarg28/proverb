@@ -510,7 +510,7 @@ fn a_loop_without_break_does_not_exit() {
     let c::Stmt::Loop { rest, .. } = body_of(&p, "app::ever") else {
         panic!("a loop")
     };
-    assert_eq!(**rest, c::Stmt::Abort);
+    assert!(matches!(**rest, c::Stmt::Absurd { .. }), "{rest:?}");
 }
 
 /// `let x = 1; let x = x; x`: the shadowing local gets a name of its own.
@@ -1615,4 +1615,128 @@ fn a_proved_operator_is_not_supported_yet() {
     let f = b.func("app::half", vec![(w, t::Mode::Val)], u32_, body);
     let err = elaborate_program(&env(std::slice::from_ref(&f)), &[f]).expect_err("unsupported");
     assert_eq!(err.construct, "this operator on these operands");
+}
+
+/// `trait Size { fn size(&self) -> i32; }`, `impl Size for Point { fn
+/// size(&self) -> i32 { 0 } }` and `fn use_it(p: Point) -> i32 { p.size() }`:
+/// the trait and the implementation reach Core, and the call is a member
+/// call that Core resolves to the implementation.
+#[test]
+fn a_trait_and_its_implementation_reach_core() {
+    let mut decls = vec![point_and_shape().remove(0)];
+    // The trait.
+    let mut b = B::default();
+    let me = b.path("app::Size");
+    let member = b.path("app::Size::size");
+    decls.push(t::TypedDecl {
+        path: me,
+        paths: b.paths,
+        file: 0,
+        node: NodeId(0),
+        tys: b.tys,
+        terms: vec![],
+        kind: t::DeclKind::Trait(t::TraitDecl {
+            type_params: vec![],
+            supertraits: vec![],
+            assocs: vec![],
+            members: vec![("size".into(), member)],
+        }),
+    });
+    // Its member's declaration, with no body.
+    let mut b = B::default();
+    let size_trait = b.path("app::Size");
+    let me = b.path("app::Size::size");
+    let self_ty = b.ty(t::Ty::Param("Self".into()));
+    let i32 = b.i32();
+    let s = b.local("self", self_ty);
+    decls.push(t::TypedDecl {
+        path: me,
+        paths: b.paths,
+        file: 0,
+        node: NodeId(0),
+        tys: b.tys,
+        terms: vec![],
+        kind: t::DeclKind::Fn(t::FnDecl {
+            type_params: vec![t::TyParam {
+                name: "Self".into(),
+                bounds: vec![t::TraitRef {
+                    r#trait: size_trait,
+                    args: vec![],
+                }],
+                default: None,
+            }],
+            generic: vec![],
+            params: vec![t::Param {
+                local: s,
+                mode: t::Mode::Shr,
+                ty: self_ty,
+            }],
+            needs: vec![],
+            ret: i32,
+            result: None,
+            gives: vec![],
+            attrs: t::FnAttrs::default(),
+            locals: b.locals,
+            body: None,
+        }),
+    });
+    // The implementation and its member's function.
+    let mut b = B::default();
+    let me = b.path("app::impl#1");
+    let size_trait = b.path("app::Size");
+    let point = b.adt("app::Point");
+    let f = b.path("app::impl#1::size");
+    decls.push(t::TypedDecl {
+        path: me,
+        paths: b.paths,
+        file: 0,
+        node: NodeId(0),
+        tys: b.tys,
+        terms: vec![],
+        kind: t::DeclKind::Impl(t::ImplDecl {
+            type_params: vec![],
+            r#trait: Some(t::TraitRef {
+                r#trait: size_trait,
+                args: vec![],
+            }),
+            self_ty: point,
+            assoc_tys: vec![],
+            members: vec![("size".into(), f)],
+        }),
+    });
+    let mut b = B::default();
+    let i32 = b.i32();
+    let point = b.adt("app::Point");
+    let s = b.local("self", point);
+    let zero = b.int(0);
+    let body = b.block(i32, vec![], Some(zero));
+    decls.push(b.func("app::impl#1::size", vec![(s, t::Mode::Shr)], i32, body));
+    // The caller.
+    let mut b = B::default();
+    let i32 = b.i32();
+    let point = b.adt("app::Point");
+    let p = b.local("p", point);
+    let place = b.place(p);
+    let arg = b.e(
+        point,
+        K::Borrow {
+            mode: t::Mode::Shr,
+            place: Box::new(place),
+        },
+    );
+    let mut call = b.call("app::Size::size", i32, vec![arg]);
+    if let K::Call { callee, .. } = &mut call.kind {
+        callee.types = vec![point];
+    }
+    let body = b.block(i32, vec![], Some(call));
+    decls.push(b.func("app::use_it", vec![(p, t::Mode::Val)], i32, body));
+    let prog = checks(&decls);
+    assert_eq!(prog.traits.len(), 1);
+    assert_eq!(prog.traits[0].members[0].0, "size");
+    assert!(prog.traits[0].members[0].1.type_params.is_empty());
+    assert_eq!(
+        prog.impls[0].members,
+        vec![("size".to_string(), "app::impl#1::size".to_string())]
+    );
+    assert!(!prog.fns.iter().any(|f| f.0 == "app::Size::size"));
 }

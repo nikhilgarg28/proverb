@@ -13,10 +13,18 @@ trait Flag {
     fn get(x: &Self) -> (result: val bool);
 }
 
+trait Strict {
+    interface := fun _: Sort 1 => Bool;
+}
+
 impl Flag for Pair {
     witness := Bool.true;
     type Out = bool;
     get = pair_get;
+}
+
+impl Strict for Pair {
+    witness := Bool.true;
 }
 
 fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
@@ -29,11 +37,10 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-#[intrinsic(add checked)]
-fn op(a0: u8, a1: u8) -> (result: val u8);
-
-fn main() -> (result: val bool) {
-    return (true)
+fn main<T: Strict>(x: &T) -> (result: val bool) {
+    var r: bool;
+    r := Flag<T>::get(&x);
+    return (copy r)
 }
 
 @ce3899f3 := (_: Bool) -> Eq.{1} Bool (#6 (#6 #2 #1) #0) (#6 #2 (#6 #1 #0))
