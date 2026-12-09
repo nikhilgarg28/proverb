@@ -1182,7 +1182,7 @@ impl P<'_> {
         let open = self.tok(0);
         self.bump();
         // inside brackets, `{` after a path is a struct literal again
-        let no_struct = std::mem::replace(&mut self.no_struct, false);
+        let no_struct = self.enter_brackets();
         loop {
             if self.eat(close) {
                 break;
@@ -1215,7 +1215,7 @@ impl P<'_> {
             self.expected(&format!("`,` or {closer} in {what}"));
             self.skip();
         }
-        self.no_struct = no_struct;
+        self.leave_brackets(no_struct);
     }
 
     /// Whether the current token cannot be inside a list closed by `close`,

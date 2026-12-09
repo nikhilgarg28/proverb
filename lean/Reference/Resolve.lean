@@ -1081,9 +1081,14 @@ partial def bindAfterHead (n : Nat) (inBlock : Bool) : M Unit := do
   let f := (← read).f
   let parts := f.nodes n
   let pat := parts.find? (fun c => isPattern (f.kind c))
-  let expressions := parts.filter (fun c => some c != pat)
+  -- a `using` block's key: `using<k> ..`, bound with the pattern
+  let key := parts.find? (fun c => f.kind c == "UsingKey")
+  let expressions := parts.filter (fun c => some c != pat && some c != key)
   if let some head := expressions[0]? then visit head
   if inBlock then push
+  if let some k := key then
+    for p in (f.nodes k).filter (fun c => isPattern (f.kind c)) do
+      declareAll (← pattern p "let")
   if let some p := pat then declareAll (← pattern p "let")
   for body in expressions.extract 1 expressions.size do visit body
   if inBlock then pop
@@ -1147,7 +1152,6 @@ partial def visit (n : Nat) : M Unit := do
     for c in f.nodes n do visit c
     pop
   | "LetStmt" => letStmt n
-  | "UsingStmt" => bindAfterHead n false
   | "UsingExpr" | "ForExpr" => bindAfterHead n true
   | "AssumeExpr" =>
     let owner := (← get).trustedBody

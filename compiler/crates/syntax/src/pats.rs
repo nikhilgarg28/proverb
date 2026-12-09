@@ -122,7 +122,9 @@ impl P<'_> {
             }
             Ident | SelfUpper => {
                 let absolute = self.explicit_modules && self.eat(ColonColon);
-                let single = !absolute && !matches!(self.nth(1), ColonColon | LParen | LBrace);
+                // before the body of a `using`, a `{` is the body's
+                let brace = self.nth(1) == LBrace && !self.no_struct;
+                let single = !absolute && !matches!(self.nth(1), ColonColon | LParen) && !brace;
                 self.bump();
                 if single {
                     // a new name, or a constant or variant with nothing in it
@@ -139,7 +141,7 @@ impl P<'_> {
                             self.positional_patterns();
                             TupleStructPat
                         }
-                        LBrace => {
+                        LBrace if !self.no_struct => {
                             self.list_here(
                                 RBrace,
                                 "the fields of the pattern",

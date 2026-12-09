@@ -358,6 +358,7 @@ fn is_expr(k: K) -> bool {
             k,
             K::Error
                 | K::Args
+                | K::UsingKey
                 | K::MatchArm
                 | K::FieldInit
                 | K::PathSeg
@@ -1749,19 +1750,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn statement(&mut self, s: Node<'r>, last: bool) -> Ty {
         match s.kind() {
             K::LetStmt => self.let_stmt(s),
-            K::UsingStmt => {
-                if self.lending(s).is_some() {
-                    return self.unit();
-                }
-                for e in exprs(s) {
-                    self.check(e, None);
-                }
-                for p in s.children().filter(|c| is_pattern(c.kind())) {
-                    let u = self.unknown();
-                    self.pattern(p, u, Mode::Val);
-                }
-                self.unit()
-            }
             K::ExprStmt => {
                 let Some(e) = s.children().find(|c| is_expr(c.kind())) else {
                     return self.unit();
@@ -1800,24 +1788,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if !Self::args_of(call).is_empty() || call.child(K::GenericArgs).is_some() {
             return None;
         }
-        let pat = statement.children().find(|c| is_pattern(c.kind()))?;
-        let (key_pattern, value_pattern) = if pat.kind() == K::TuplePat {
-            let parts = pat
-                .children()
-                .filter(|c| is_pattern(c.kind()))
-                .collect::<Vec<_>>();
-            let [key, value] = parts.as_slice() else {
-                return None;
-            };
-            if key.kind() != K::IdentPat || value.kind() != K::IdentPat {
-                return None;
-            }
-            (Some(*key), *value)
-        } else if pat.kind() == K::IdentPat {
-            (None, pat)
-        } else {
-            return None;
+        // `using<k> p.lend() as r`: the key's name, if written, and the value's
+        let value_pattern = statement.children().find(|c| is_pattern(c.kind()))?;
+        let key_pattern = match statement.child(K::UsingKey) {
+            Some(key) => Some(key.children().find(|c| c.kind() == K::IdentPat)?),
+            None => None,
         };
+        if value_pattern.kind() != K::IdentPat {
+            return None;
+        }
         let (reference, lifetime) = binding?;
         let place = first_expr(call)?;
         let pointee = self.check(place, None);

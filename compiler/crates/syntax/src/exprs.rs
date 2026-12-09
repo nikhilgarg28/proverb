@@ -134,9 +134,9 @@ impl P<'_> {
     /// An expression inside brackets of its own, where `{` after a path is
     /// a struct literal again.
     pub(crate) fn expr_in_brackets(&mut self) {
-        let before = std::mem::replace(&mut self.no_struct, false);
+        let before = self.enter_brackets();
         self.expr();
-        self.no_struct = before;
+        self.leave_brackets(before);
     }
 
     fn expr_bp(&mut self, min: u8) -> Option<Closed> {
@@ -149,7 +149,7 @@ impl P<'_> {
         let mut lhs = self.prefix_expr()?;
         let mut compared: Option<Span> = None;
         while let Some(op) = self.infix() {
-            if op.left < min {
+            if op.left < min || (op.class == Class::Cast && self.no_cast) {
                 break;
             }
             let op_span = Span::new(self.tok(0).start, self.tok(op.tokens - 1).end);
@@ -444,7 +444,7 @@ impl P<'_> {
                 // `()`, `(e)` or `(a, b)`
                 let open = self.tok(0);
                 self.bump();
-                let no_struct = std::mem::replace(&mut self.no_struct, false);
+                let no_struct = self.enter_brackets();
                 let mut kind = TupleExpr;
                 if !self.at(RParen) {
                     self.expr();
@@ -462,14 +462,14 @@ impl P<'_> {
                     }
                     self.unclosed(open, "the parentheses");
                 }
-                self.no_struct = no_struct;
+                self.leave_brackets(no_struct);
                 kind
             }
             LBracket => {
                 // `[a, b]` or `[a; n]`
                 let open = self.tok(0);
                 self.bump();
-                let no_struct = std::mem::replace(&mut self.no_struct, false);
+                let no_struct = self.enter_brackets();
                 let mut kind = ArrayExpr;
                 if !self.at(RBracket) {
                     self.expr();
@@ -488,7 +488,7 @@ impl P<'_> {
                 if !self.eat(RBracket) {
                     self.unclosed(open, "the array");
                 }
-                self.no_struct = no_struct;
+                self.leave_brackets(no_struct);
                 kind
             }
             LBrace => {
@@ -530,7 +530,19 @@ impl P<'_> {
             }
             Using => {
                 self.using_head();
-                self.body("the body of the scope");
+                if self.at(Semi) {
+                    self.report(|p| {
+                        Diagnostic::new(
+                            codes::EXPECTED,
+                            "a `using` has a body: the scope lasts for its block",
+                            p.tok(0).span(),
+                            "expected `{` and the body",
+                        )
+                        .help("write `using scope as pattern { .. }` around the statements that need it")
+                    });
+                } else {
+                    self.body("the body of the scope");
+                }
                 UsingExpr
             }
             Continue => {
@@ -610,13 +622,42 @@ impl P<'_> {
         }
     }
 
-    /// `using pattern = scope`, up to but not including `;` or the body.
+    /// `using [<K>] HEAD [as PAT]`, up to the body (`ops.using`).
     fn using_head(&mut self) {
         self.bump();
-        self.pat();
-        if self.expect(Eq, "`=` and the scope to enter") {
-            self.head_expr();
+        // `<K>`: the key's names. A `<` that does not close after a
+        // pattern starts a qualified path in the head.
+        if self.at(Lt) {
+            let saved = self.save();
+            let key = self.open();
+            self.bump();
+            self.pat();
+            if self.errors_since(&saved) || !self.eat(Gt) {
+                self.restore(saved);
+            } else {
+                self.close(key, UsingKey);
+            }
         }
+        // `=` and a top-level `as` end the head (`ops.using.as`)
+        let before = (self.no_struct, self.no_cast);
+        (self.no_struct, self.no_cast) = (true, true);
+        self.expr_bp(3);
+        if self.at(Eq) {
+            self.report(|p| {
+                Diagnostic::new(
+                    codes::EXPECTED,
+                    "a `using` names what it enters with `as`, after the scope",
+                    p.tok(0).span(),
+                    "not `=`",
+                )
+                .help("write `using scope as pattern { .. }`")
+            });
+            self.bump();
+            self.expr();
+        } else if self.eat(As) {
+            self.pat();
+        }
+        (self.no_struct, self.no_cast) = before;
     }
 
     fn body(&mut self, what: &str) {
@@ -653,7 +694,7 @@ impl P<'_> {
     fn match_arms(&mut self) {
         let open = self.tok(0);
         self.bump();
-        let no_struct = std::mem::replace(&mut self.no_struct, false);
+        let no_struct = self.enter_brackets();
         loop {
             if self.eat(RBrace) {
                 break;
@@ -718,7 +759,7 @@ impl P<'_> {
                 self.expect_after(Comma, "after the arm");
             }
         }
-        self.no_struct = no_struct;
+        self.leave_brackets(no_struct);
     }
 
     /// `move |x, y: T| -> R body`
@@ -850,7 +891,7 @@ impl P<'_> {
         let m = self.open();
         let open = self.tok(0);
         self.bump();
-        let no_struct = std::mem::replace(&mut self.no_struct, false);
+        let no_struct = self.enter_brackets();
         loop {
             if self.eat(RBrace) {
                 break;
@@ -892,7 +933,7 @@ impl P<'_> {
                 self.close(e, Error);
             }
         }
-        self.no_struct = no_struct;
+        self.leave_brackets(no_struct);
         self.close(m, Block)
     }
 
@@ -909,6 +950,7 @@ impl P<'_> {
             return;
         }
         let m = self.open();
+        let attributed = self.at_attribute();
         self.attributes();
         match self.nth(0) {
             Let => {
@@ -940,20 +982,6 @@ impl P<'_> {
                 self.end_of_stmt("after a `let`");
                 self.close(m, LetStmt);
             }
-            Using => {
-                self.using_head();
-                if self.at(LBrace) {
-                    // the block form: the scope lasts for the block
-                    self.block();
-                    let scope = self.close(m, UsingExpr);
-                    let stmt = self.open_before(scope);
-                    self.eat(Semi);
-                    self.close(stmt, ExprStmt);
-                } else {
-                    self.end_of_stmt("after a `using`");
-                    self.close(m, UsingStmt);
-                }
-            }
             Rewrite => {
                 self.bump();
                 self.expr();
@@ -976,6 +1004,11 @@ impl P<'_> {
                     self.end_of_stmt("after a statement");
                 }
                 self.close(m, ExprStmt);
+            }
+            _ if attributed => {
+                // attributes with no statement after them
+                self.expected("a statement after the attributes");
+                self.close(m, Error);
             }
             _ => self.abandon(m),
         }

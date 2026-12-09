@@ -466,9 +466,10 @@ fn a_runtime_record_with_a_lifetime_index_has_a_structural_model() {
 
         fn main() -> u32 {
             let n = 0u32;
-            using (key, reference) = n.lend();
-            let wrapped: Indexed<key> = Indexed { data: reference.get() };
-            take(wrapped)
+            using<key> n.lend() as reference {
+                let wrapped: Indexed<key> = Indexed { data: reference.get() };
+                take(wrapped)
+            }
         }
     "#;
     let (core, diagnostics) = elaborate(source);
@@ -496,9 +497,10 @@ fn a_runtime_record_with_a_lifetime_index_has_a_structural_model() {
         .replace(
             "take(wrapped)",
             "let other = 1u32;
-         using (different, r) = other.lend();
-         let second: Indexed<different> = Indexed { data: r.get() };
-         same(wrapped, second)",
+         using<different> other.lend() as r {
+             let second: Indexed<different> = Indexed { data: r.get() };
+             same(wrapped, second)
+         }",
         );
     let resolved = resolve(PackageSource::from_example(&wrong_key));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
@@ -533,9 +535,10 @@ fn a_runtime_contract_can_project_a_field_of_an_indexed_record() {
 
         fn main() -> u32 {
             let n = 42u32;
-            using (key, reference) = n.lend();
-            let wrapped: Indexed<key, u32> = Indexed {data: n};
-            take(wrapped)
+            using<key> n.lend() as reference {
+                let wrapped: Indexed<key, u32> = Indexed {data: n};
+                take(wrapped)
+            }
         }
     "#;
     let (core, diagnostics) = elaborate(source);
@@ -4894,8 +4897,9 @@ fn borrowed_alive_lookup_fixes_the_key_and_prefers_an_unnamed_match() {
             touch<k>();
         }
         fn example(n: u32) {
-            using (key, reference) = n.lend();
-            multiple<key>();
+            using<key> n.lend() as reference {
+                multiple<key>();
+            }
         }
     "#;
     let (core, diagnostics) = elaborate(source);
@@ -4924,7 +4928,7 @@ fn borrowed_alive_lookup_fixes_the_key_and_prefers_an_unnamed_match() {
 #[test]
 fn using_block_with_semicolon_requires_a_discardable_result() {
     let source = r#"#[derive(!Discard)] struct Ticket { n: u32 }
-        fn bad(n: u32) { using (key, r) = n.lend() { Ticket { n: r.get() } }; }"#;
+        fn bad(n: u32) { using<key> n.lend() as r { Ticket { n: r.get() } }; }"#;
     let (_, diagnostics) = elaborate(source);
     assert!(diagnostics.contains("P0320"), "{diagnostics}");
 }
@@ -5502,9 +5506,10 @@ fn a_mutable_lending_scope_excludes_the_owner_and_forgets_the_old_value() {
         fn main() -> u32 {
             let mut x = 5u32;
             {
-                using mut r = x.lend_mut();
-                let view = &mut r.deref_mut();
-                view = 42u32;
+                using x.lend_mut() as mut r {
+                    let view = &mut r.deref_mut();
+                    view = 42u32;
+                }
             }
             x
         }
@@ -5574,9 +5579,10 @@ fn source_steps_borrow_the_same_alive_capability_without_a_runtime_call() {
 
         fn main() -> u32 {
             let x = 42u32;
-            using (k, r) = x.lend();
-            forward<k>();
-            r.get()
+            using<k> x.lend() as r {
+                forward<k>();
+                r.get()
+            }
         }
     "#;
     let (core, diagnostics) = elaborate(source);
@@ -5640,9 +5646,9 @@ fn runtime_lifetime_value_arguments_keep_their_binders() {
 fn shared_scope_key_does_not_escape_and_held_place_cannot_change() {
     use proverb_types::codes::USING_KEY_ESCAPE;
     for text in [
-        "fn bad(n: u32) { let out; { using r = n.lend(); out = r; } }",
-        "fn bad(n: u32) { let out = using r = n.lend() { r }; }",
-        "fn bad(n: u32) { let out = { using r = n.lend(); r }; }",
+        "fn bad(n: u32) { let out; { using n.lend() as r { out = r; } } }",
+        "fn bad(n: u32) { let out = using n.lend() as r { r }; }",
+        "fn bad(n: u32) { let out = { using n.lend() as r { r } }; }",
     ] {
         let resolved = resolve(PackageSource::from_example(text));
         assert_eq!(resolved.errors(), 0, "{}", resolved.render());
@@ -5656,7 +5662,7 @@ fn shared_scope_key_does_not_escape_and_held_place_cannot_change() {
                 .contains("this value carries a scope's lifetime outside that scope")
         );
     }
-    let (_, report) = elaborate("fn bad() { let mut n = 0u32; using r = n.lend(); n = 1; }");
+    let (_, report) = elaborate("fn bad() { let mut n = 0u32; using n.lend() as r { n = 1; } }");
     assert!(report.contains("P0307"), "{report}");
 }
 
