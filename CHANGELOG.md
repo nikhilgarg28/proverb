@@ -3,6 +3,18 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-09
+
+### Erased functions in place of permission steps (RFC 0023)
+
+- A function that takes, gives or borrows permissions and has no runtime
+  effect is an ordinary `fn` marked `#[attr(Erase)]`. The compiler checks
+  that it is erasable and removes its calls. A `logic fn` is always pure.
+- The core loses `step` and `core.check.step`; a call of an erased function
+  is checked by `core.check.call`, and `core.check.erase` checks the flag.
+- The owner accepted the RFC on PR #127 (2026-12-09) for implementation on
+  PR #126.
+
 ## 2026-12-08
 
 ### Charter, asset, deed and stake; `perm` records (proposed RFC 0017)

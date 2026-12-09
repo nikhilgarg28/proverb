@@ -1,10 +1,10 @@
 # 23. Proposed: erased functions (RFC 0023)
 
-**Every rule in this chapter is proposed by
-[RFC 0023](../design/rfcs/0023-erased-fns.md). None is accepted and none is
-implemented.** If the RFC is accepted, the `fn.erase` rules move to chapter
-4, `core.check.erase` moves to chapter 13, and the existing rules listed at
-the end of this chapter are revised or withdrawn as it says. The rules
+**Every rule in this chapter is from
+[RFC 0023](../design/rfcs/0023-erased-fns.md), which the owner accepted on
+2026-12-09. None is implemented yet.** The `fn.erase` rules are to move to
+chapter 4 and `core.check.erase` to chapter 13, and the existing rules
+listed at the end of this chapter are revised or withdrawn as it says. The rules
 name roots ([perm.root](18-proposed-fungible-contracts.md)), which RFC 0003
 introduces.
 
@@ -102,8 +102,9 @@ it.
 
 ## Existing rules this chapter would revise
 
-These revisions are not in force. The rules named keep their accepted text
-until the owner decides the RFC.
+The owner accepted RFC 0023 on 2026-12-09, so these revisions are in force.
+Where a rule named below still shows its earlier text in its own chapter,
+the revision here governs until that chapter is rewritten to match.
 
 | Rule | Revision |
 |---|---|

@@ -1,7 +1,8 @@
 # Erased functions in place of permission steps
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner’s acceptance of RFC 0023 on 2026-12-09, recorded on PR #127
 - **Blocks:** RFC 0023; stage C of [core-conformance-stages](core-conformance-stages.md), which lowers the deed rules
 - **Rules:** `fn.erase`, `fn.erase.signature`, `fn.erase.body`, `fn.erase.call`, `fn.erase.generated`, `core.check.erase`, `logic.fn.kinds`, `logic.fn.step.results`, `logic.fn.step.calls`, `core.syntax.steps`, `core.check.step`, `core.syntax.functions`, `core.check.call`, `core.check.enter.pinned`, `perm.fungible`, `perm.fungible.same.kind`, `mem.trusted`, `mem.containers.release`, `logic.unfold.checked`
 
@@ -48,3 +49,8 @@ steps take `p.addr`, `Allocator::free` left to the memory RFC; E5 a root
 may be borrowed by `&` only; E6 a permission passed by `&mut` comes back
 at the type the signature names. The RFC stays `proposed` until the owner
 records its acceptance.
+
+### 2026-12-09, accepted
+
+The owner accepted RFC 0023 (2026-12-09, 01:45 UTC). Its rules bind; the
+build lowers the deed rules to erased calls on PR #126.

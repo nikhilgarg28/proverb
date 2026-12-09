@@ -1,6 +1,6 @@
 # RFC 0023: Erased functions in place of permission steps
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/erased-fns.md
 - **Supersedes:** none
 
