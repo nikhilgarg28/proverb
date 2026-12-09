@@ -1,7 +1,5 @@
 // `perm.root`: the root permissions are declared by rule in `std::perm`,
-// beside `Deed`, and are not in the prelude.
-use std::perm::{Abort, Heap, Globals};
-
+// beside `Deed`, and are in the prelude.
 fn stop() needs(&Abort) {}
 fn grow() needs(&Heap, &Globals) {}
 fn missing() needs(&Clock) {}
