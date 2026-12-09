@@ -639,8 +639,45 @@ pub(super) fn abstract_var(t: &c::Tm, x: &str, depth: u32) -> Option<c::Tm> {
             t: Box::new(abstract_var(t, x, depth)?),
             r: Box::new(abstract_var(r, x, depth)?),
         },
+        c::Tm::LetE { ty, value, body } => c::Tm::LetE {
+            ty: Box::new(abstract_var(ty, x, depth)?),
+            value: Box::new(abstract_var(value, x, depth)?),
+            body: Box::new(abstract_var(body, x, depth + 1)?),
+        },
+        c::Tm::Field { t, f } => c::Tm::Field {
+            t: Box::new(abstract_var(t, x, depth)?),
+            f: f.clone(),
+        },
+        c::Tm::SetField { t, f, v } => c::Tm::SetField {
+            t: Box::new(abstract_var(t, x, depth)?),
+            f: f.clone(),
+            v: Box::new(abstract_var(v, x, depth)?),
+        },
+        c::Tm::Record { s, values } => c::Tm::Record {
+            s: s.clone(),
+            values: abstract_all(values, x, depth)?,
+        },
+        c::Tm::Variant { s, v, values } => c::Tm::Variant {
+            s: s.clone(),
+            v: v.clone(),
+            values: abstract_all(values, x, depth)?,
+        },
+        c::Tm::IsBool { t, value } => c::Tm::IsBool {
+            t: Box::new(abstract_var(t, x, depth)?),
+            value: *value,
+        },
+        c::Tm::Cases { s, t, r, arms } => c::Tm::Cases {
+            s: s.clone(),
+            t: Box::new(abstract_var(t, x, depth)?),
+            r: Box::new(abstract_var(r, x, depth)?),
+            arms: abstract_all(arms, x, depth)?,
+        },
         _ => return None,
     })
+}
+
+fn abstract_all(ts: &[c::Tm], x: &str, depth: u32) -> Option<Vec<c::Tm>> {
+    ts.iter().map(|t| abstract_var(t, x, depth)).collect()
 }
 
 /// `P` of `P -> False`.

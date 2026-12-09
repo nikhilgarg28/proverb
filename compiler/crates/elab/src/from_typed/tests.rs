@@ -2915,6 +2915,7 @@ fn logical_adt(generic: bool) -> t::TypedDecl {
                 locals: vec![],
                 type_params: vec![],
                 indices: vec![],
+                locals: vec![],
                 fields: vec![t::FieldDecl {
                     name: "n".into(),
                     ty: nat,
@@ -3276,6 +3277,7 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
             locals: vec![],
             type_params: vec![],
             indices: vec![],
+            locals: vec![],
             fields: vec![
                 t::FieldDecl {
                     name: "bal".into(),

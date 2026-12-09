@@ -395,6 +395,11 @@ def tyHere (S : State Tm LT) (A : LT) : M Tm LT := do
   let vs ← nowsHere S (O.holesTy A)
   pure (O.fillTy vs A)
 
+/-- A join point's or loop's parameters, their current values read where
+it is declared. -/
+def paramsHere (S : State Tm LT) (ps : List (String × LT)) : M Tm (List (String × LT)) :=
+  ps.mapM fun (x, A) => do pure (x, ← tyHere O S A)
+
 /-- A term written where a term of type `A` is wanted, with its current
 values filled in and, when it is a hole, the proof found for it
 (`elab.hole`). Whether it checks is left to the caller. -/
@@ -1238,6 +1243,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     inRest <| checkStmt sig J { S with known := (rp, v) :: S.known } s
   | .join j listed params body rest => do
     let outer ← takeJumps j
+    let params ← paramsHere O S params
     inChild 1 <| checkStmt sig ((j, { listed, params, base := S }) :: J) S rest
     let (U, moved) ← takeDiffs j
     putJumps j outer
@@ -1247,6 +1253,8 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let some js := J.lookup j | throw (err "core.check.join" s!"no join point {j}")
     arrives K O S j js as
   | .loop l listed params inits exitListed exitParams body rest => do
+    let params ← paramsHere O S params
+    let exitParams ← paramsHere O S exitParams
     let head : JoinSig Tm LT := { listed, params, base := S }
     let exit : JoinSig Tm LT := { listed := exitListed, params := exitParams, base := S }
     let outerHead ← takeJumps l

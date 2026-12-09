@@ -116,6 +116,7 @@ fn std::lifetime::certify_death	typed trees: a type of the standard library's pe
 fn std::lifetime::end_with_proof	typed trees: a type of the standard library's permissions
 fn std::logical::Model::model	typed trees: a type this stage does not check yet
 fn std::logical::pow2	elaboration: a logic fn without a body is not supported yet
+fn std::logical::to_nat	elaboration: a logic fn with `needs` or `gives` is not supported yet
 fn std::logical::bit_and	elaboration: a logic fn without a body is not supported yet
 fn std::logical::bit_or	elaboration: a logic fn without a body is not supported yet
 fn std::logical::bit_xor	elaboration: a logic fn without a body is not supported yet
@@ -206,11 +207,11 @@ fn std::prim::impl#0::checked_shr	elaboration: a run-time value in this position
 fn std::prim::impl#0::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#0::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#0::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#0::leading_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::leading_zeros	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#0::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::rotate_left	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::rotate_left	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#0::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::swap_bytes	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#0::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#0::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#0::from_be_bytes	typed trees: this logical expression (IndexExpr)
@@ -241,11 +242,11 @@ fn std::prim::impl#1::checked_shr	elaboration: a run-time value in this position
 fn std::prim::impl#1::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#1::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#1::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#1::leading_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#1::leading_zeros	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#1::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::rotate_left	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#1::rotate_left	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#1::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#1::swap_bytes	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#1::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#1::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#1::from_be_bytes	typed trees: this logical expression (IndexExpr)
@@ -276,11 +277,11 @@ fn std::prim::impl#2::checked_shr	elaboration: a run-time value in this position
 fn std::prim::impl#2::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#2::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#2::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#2::leading_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#2::leading_zeros	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#2::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::rotate_left	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#2::rotate_left	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#2::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#2::swap_bytes	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#2::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#2::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#2::from_be_bytes	typed trees: this logical expression (IndexExpr)
@@ -311,11 +312,11 @@ fn std::prim::impl#3::checked_shr	elaboration: a run-time value in this position
 fn std::prim::impl#3::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#3::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#3::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#3::leading_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#3::leading_zeros	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#3::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::rotate_left	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#3::rotate_left	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#3::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#3::swap_bytes	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#3::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#3::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#3::from_be_bytes	typed trees: this logical expression (IndexExpr)
@@ -346,11 +347,11 @@ fn std::prim::impl#4::checked_shr	elaboration: a run-time value in this position
 fn std::prim::impl#4::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#4::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#4::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#4::leading_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#4::leading_zeros	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#4::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::rotate_left	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#4::rotate_left	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#4::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#4::swap_bytes	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#4::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#4::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#4::from_be_bytes	typed trees: this logical expression (IndexExpr)
@@ -381,11 +382,11 @@ fn std::prim::impl#5::checked_shr	elaboration: a run-time value in this position
 fn std::prim::impl#5::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#5::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#5::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#5::leading_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#5::leading_zeros	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#5::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::rotate_left	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#5::rotate_left	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#5::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#5::swap_bytes	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#5::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#5::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#5::from_be_bytes	typed trees: this logical expression (IndexExpr)
@@ -415,11 +416,11 @@ fn std::prim::impl#6::checked_shr	elaboration: a run-time value in this position
 fn std::prim::impl#6::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
 fn std::prim::impl#6::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#6::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#6::leading_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#6::leading_zeros	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#6::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#6::rotate_left	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#6::rotate_left	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#6::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#6::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#6::swap_bytes	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#6::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#6::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#6::from_be_bytes	typed trees: this logical expression (IndexExpr)
@@ -449,11 +450,11 @@ fn std::prim::impl#7::checked_shr	elaboration: a run-time value in this position
 fn std::prim::impl#7::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
 fn std::prim::impl#7::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#7::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#7::leading_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#7::leading_zeros	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#7::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#7::rotate_left	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#7::rotate_left	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#7::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#7::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#7::swap_bytes	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#7::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#7::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#7::from_be_bytes	typed trees: this logical expression (IndexExpr)
@@ -483,11 +484,11 @@ fn std::prim::impl#8::checked_shr	elaboration: a run-time value in this position
 fn std::prim::impl#8::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
 fn std::prim::impl#8::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#8::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#8::leading_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8::leading_zeros	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#8::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#8::rotate_left	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8::rotate_left	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#8::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#8::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8::swap_bytes	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#8::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#8::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#8::from_be_bytes	typed trees: this logical expression (IndexExpr)
@@ -517,11 +518,11 @@ fn std::prim::impl#9::checked_shr	elaboration: a run-time value in this position
 fn std::prim::impl#9::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
 fn std::prim::impl#9::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#9::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#9::leading_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#9::leading_zeros	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#9::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#9::rotate_left	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#9::rotate_left	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#9::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#9::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#9::swap_bytes	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#9::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#9::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#9::from_be_bytes	typed trees: this logical expression (IndexExpr)
@@ -551,11 +552,11 @@ fn std::prim::impl#10::checked_shr	elaboration: a run-time value in this positio
 fn std::prim::impl#10::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
 fn std::prim::impl#10::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#10::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#10::leading_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#10::leading_zeros	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#10::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#10::rotate_left	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#10::rotate_left	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#10::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#10::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#10::swap_bytes	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#10::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#10::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#10::from_be_bytes	typed trees: this logical expression (IndexExpr)
@@ -585,11 +586,11 @@ fn std::prim::impl#11::checked_shr	elaboration: a run-time value in this positio
 fn std::prim::impl#11::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
 fn std::prim::impl#11::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#11::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#11::leading_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#11::leading_zeros	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#11::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#11::rotate_left	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#11::rotate_left	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#11::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#11::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#11::swap_bytes	elaboration: a call of a logic fn with `needs` is not supported yet
 fn std::prim::impl#11::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#11::from_le_bytes	typed trees: this logical expression (IndexExpr)
 fn std::prim::impl#11::from_be_bytes	typed trees: this logical expression (IndexExpr)

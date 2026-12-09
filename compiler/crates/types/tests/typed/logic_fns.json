@@ -214,7 +214,8 @@
 {
   "path": 0,
   "paths": [
-    "logic_fns::count"
+    "logic_fns::count",
+    "std::logical::to_nat"
   ],
   "file": 0,
   "node": 31,
@@ -426,30 +427,50 @@
                               },
                               {
                                 "node": 113,
-                                "ty": 0,
+                                "ty": 1,
                                 "role": "term",
                                 "kind": {
-                                  "logicOp": {
-                                    "op": "sub",
+                                  "call": {
+                                    "callee": {
+                                      "item": 1,
+                                      "types": [],
+                                      "logical": [],
+                                      "impls": []
+                                    },
                                     "args": [
                                       {
-                                        "node": 114,
-                                        "ty": 1,
+                                        "node": 113,
+                                        "ty": 0,
                                         "role": "term",
                                         "kind": {
-                                          "local": 1
-                                        }
-                                      },
-                                      {
-                                        "node": 118,
-                                        "ty": 1,
-                                        "role": "term",
-                                        "kind": {
-                                          "lit": {
-                                            "int": "1"
+                                          "logicOp": {
+                                            "op": "sub",
+                                            "args": [
+                                              {
+                                                "node": 114,
+                                                "ty": 1,
+                                                "role": "term",
+                                                "kind": {
+                                                  "local": 1
+                                                }
+                                              },
+                                              {
+                                                "node": 118,
+                                                "ty": 1,
+                                                "role": "term",
+                                                "kind": {
+                                                  "lit": {
+                                                    "int": "1"
+                                                  }
+                                                }
+                                              }
+                                            ]
                                           }
                                         }
                                       }
+                                    ],
+                                    "needs": [
+                                      "hole"
                                     ]
                                   }
                                 }
@@ -553,30 +574,50 @@
                                           },
                                           {
                                             "node": 151,
-                                            "ty": 0,
+                                            "ty": 1,
                                             "role": "term",
                                             "kind": {
-                                              "logicOp": {
-                                                "op": "sub",
+                                              "call": {
+                                                "callee": {
+                                                  "item": 1,
+                                                  "types": [],
+                                                  "logical": [],
+                                                  "impls": []
+                                                },
                                                 "args": [
                                                   {
-                                                    "node": 152,
-                                                    "ty": 1,
+                                                    "node": 151,
+                                                    "ty": 0,
                                                     "role": "term",
                                                     "kind": {
-                                                      "local": 1
-                                                    }
-                                                  },
-                                                  {
-                                                    "node": 156,
-                                                    "ty": 1,
-                                                    "role": "term",
-                                                    "kind": {
-                                                      "lit": {
-                                                        "int": "1"
+                                                      "logicOp": {
+                                                        "op": "sub",
+                                                        "args": [
+                                                          {
+                                                            "node": 152,
+                                                            "ty": 1,
+                                                            "role": "term",
+                                                            "kind": {
+                                                              "local": 1
+                                                            }
+                                                          },
+                                                          {
+                                                            "node": 156,
+                                                            "ty": 1,
+                                                            "role": "term",
+                                                            "kind": {
+                                                              "lit": {
+                                                                "int": "1"
+                                                              }
+                                                            }
+                                                          }
+                                                        ]
                                                       }
                                                     }
                                                   }
+                                                ],
+                                                "needs": [
+                                                  "hole"
                                                 ]
                                               }
                                             }
