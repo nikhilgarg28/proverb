@@ -1,0 +1,19 @@
+{
+  "question": "Is a binding of `if let` out of scope in its `else` branch?",
+  "spec": [
+    "match.if-let"
+  ],
+  "rfc": "0029",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(m: Option<u32>) -> u32 {\n    if let Some(x) = m { x } else { x }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot find `x`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0029 pattern and matching grammar awaits implementation; paper source."
+  }
+}

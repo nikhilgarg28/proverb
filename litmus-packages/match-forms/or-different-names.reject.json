@@ -1,0 +1,19 @@
+{
+  "question": "Is an or-pattern rejected when its alternatives bind different names?",
+  "spec": [
+    "pat.or"
+  ],
+  "rfc": "0029",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(p: (u32, u32)) -> u32 {\n    match p {\n        (0, y) | (x, 0) => 1,\n        _ => 2,\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`y` is not bound in every alternative"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0029 pattern and matching grammar awaits implementation; paper source."
+  }
+}
