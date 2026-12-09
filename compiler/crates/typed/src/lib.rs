@@ -609,12 +609,25 @@ pub enum ExprKind {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         else_entries: Vec<Entry>,
     },
+    /// `for pat in head { body } else { els }` (`ops.for.iter`,
+    /// `ops.for.place`): `iter` is the iterator, a local of the loop's own
+    /// that `head` initializes, or the place `head` names for
+    /// `for x in &mut it`; each step is the link `let Some(pat) = next`,
+    /// `next` a call of `Iterator::next` on `&mut iter`.
     For {
         label: Option<String>,
-        pat: Pat,
-        iter: Box<Expr>,
-        next: Callee,
+        head: Box<Expr>,
+        /// The loop's own iterator; none when it steps `head` in place.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        iter: Option<LocalId>,
+        step: Box<Link>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        gives: Vec<LoopGive>,
         body: Block,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        els: Option<Block>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        else_entries: Vec<Entry>,
     },
     /// `using<K> (h, ..) as P { body }` (RFC 0030): one head or several.
     Using {

@@ -1871,6 +1871,7 @@ impl<'a> Emit<'a> {
                     }
                 }
             }
+            K::ForExpr => self.for_expr(n)?,
             K::LoopExpr => {
                 let gives = self.loop_gives(n)?;
                 let body = n.child(K::Block).unwrap();
@@ -1921,6 +1922,19 @@ impl<'a> Emit<'a> {
             },
             K::CallExpr => self.call(n)?,
             K::MethodCall => self.method_call(n)?,
+            // `a..b`: std's `Range { start: a, end: b }` (`ops.range`)
+            K::RangeExpr => {
+                let (Some(a), Some(b)) = crate::check::range_ends(n) else {
+                    return unsupported(n, "a range form that is not a value");
+                };
+                t::ExprKind::Struct {
+                    fields: vec![
+                        ("start".to_string(), self.value(a)?),
+                        ("end".to_string(), self.value(b)?),
+                    ],
+                    base: None,
+                }
+            }
             K::StructExpr => self.struct_expr(n)?,
             K::CastExpr => {
                 let value = n.children().find(|c| !c.is_token()).unwrap();
@@ -2113,6 +2127,90 @@ impl<'a> Emit<'a> {
                 None => None,
             },
             name,
+        })
+    }
+
+    /// `for pat in head { .. }` (`ops.for.iter`, `ops.for.place`): the
+    /// iterator, the loop's own local or the place of `&mut it`, stepped by
+    /// `let Some(pat) = Iterator::next(&mut it)` before each pass.
+    fn for_expr(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        if n.child(K::PermBinds).is_some() {
+            return unsupported(n, "names for a `for` loop's step");
+        }
+        let Some(pat_node) = n.children().find(|c| is_pattern(c.kind())) else {
+            return unsupported(n, "a `for` loop with no pattern");
+        };
+        let parts: Vec<Node<'a>> = n.children().filter(|c| is_expr(c.kind())).collect();
+        let (Some(&head_node), Some(&body)) = (parts.first(), parts.get(1)) else {
+            return unsupported(n, "a `for` loop with no head or body");
+        };
+        let els = parts.get(2).copied();
+        let (Some(for_tok), Some(in_tok)) = (n.child(K::For), n.child(K::In)) else {
+            return unsupported(n, "a `for` loop with no `for` or `in`");
+        };
+        let in_place = head_node.kind() == K::RefExpr && head_node.child(K::Mut).is_some();
+        let (head, iter) = if in_place {
+            let Some(inner) = head_node.children().find(|c| !c.is_token()) else {
+                return unsupported(head_node, "a borrow of nothing");
+            };
+            (self.expr(inner)?, None)
+        } else if head_node.kind() == K::RefExpr {
+            return unsupported(head_node, "a `for` loop over a lent collection");
+        } else {
+            let head = self.value(head_node)?;
+            let it = self.declare(for_tok, "it", head.ty, true);
+            (head, Some(it))
+        };
+        let iter_ty = head.ty;
+        let place = match iter {
+            Some(it) => self.node_expr(for_tok, iter_ty, t::ExprKind::Local(it)),
+            None => head.clone(),
+        };
+        // the step: `Iterator::next(&mut it)`, which the typer kept by the loop
+        let (sig, callee) = self.callee(n)?;
+        let needs = self.call_needs(n, sig, &callee.types)?;
+        let borrow = self.node_expr(
+            for_tok,
+            iter_ty,
+            t::ExprKind::Borrow {
+                mode: mode(Mode::Mut),
+                place: Box::new(place),
+            },
+        );
+        let item_ty = self.expr_ty(in_tok)?;
+        let next = self.node_expr(
+            in_tok,
+            item_ty,
+            t::ExprKind::Call {
+                callee,
+                args: vec![borrow],
+                needs,
+            },
+        );
+        let gives = self.loop_gives(n)?;
+        let pat = self.pattern(pat_node)?;
+        let step = t::Link::Let {
+            pat: t::Pat {
+                node: t::NodeId(pat_node.index()),
+                ty: item_ty,
+                kind: t::PatKind::Variant {
+                    variant: "Some".into(),
+                    fields: vec![pat],
+                },
+            },
+            value: next,
+        };
+        let body = self.loop_block(n, body)?;
+        let (els, else_entries) = self.loop_else(n, els)?;
+        Ok(t::ExprKind::For {
+            label: None,
+            head: Box::new(head),
+            iter,
+            step: Box::new(step),
+            gives,
+            body,
+            els,
+            else_entries,
         })
     }
 
