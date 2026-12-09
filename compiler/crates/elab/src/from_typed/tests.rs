@@ -2461,3 +2461,123 @@ fn a_gives_proof_at_return_is_found_in_scope() {
         }]
     );
 }
+
+/// `logic fn double(n: Nat) -> Nat { n + n }`, or with `lang` and no body,
+/// the logic fn of a language item.
+fn logic_fn(path: &str, lang: Option<&str>) -> t::TypedDecl {
+    let mut b = B::default();
+    let nat = b.nat();
+    let n = b.local("n", nat);
+    let (l, r) = (b.lvar(n), b.lvar(n));
+    let sum = b.op(nat, t::LogicOp::Add, vec![l, r]);
+    let body = b.block(nat, vec![], Some(sum));
+    let mut d = b.func(path, vec![(n, t::Mode::Val)], nat, body);
+    let t::DeclKind::Fn(mut f) = d.kind else {
+        unreachable!()
+    };
+    if let Some(item) = lang {
+        f.body = None;
+        f.attrs.lang = Some(item.into());
+    }
+    d.kind = t::DeclKind::LogicFn(f);
+    d
+}
+
+/// `fn g(a: u32) -> u32 needs h: @(f(4) === 8) { a }`, calling the logic
+/// fn `f` in its contract.
+fn calls_in_contract(f: &str) -> t::TypedDecl {
+    let mut b = B::default();
+    let u32 = b.u32();
+    let nat = b.nat();
+    let prop = b.prop();
+    let a = b.local("a", u32);
+    let four = b.nat_lit(4);
+    let item = b.path(f);
+    let call = b.logic(
+        nat,
+        Role::Term,
+        K::Call {
+            callee: t::Callee {
+                item,
+                types: vec![],
+                logical: vec![],
+                impls: vec![],
+            },
+            args: vec![four],
+            needs: vec![],
+        },
+    );
+    let eight = b.nat_lit(8);
+    let is = b.op(prop, t::LogicOp::StrictEq, vec![call, eight]);
+    let h_ty = b.proof_of(is);
+    let h = b.local("h", h_ty);
+    let tail = b.copy(a);
+    let body = b.block(u32, vec![], Some(tail));
+    let mut d = b.func("app::g", vec![(a, t::Mode::Val)], u32, body);
+    fn_decl(&mut d).needs = vec![t::Need {
+        local: h,
+        mode: t::Mode::Val,
+        ty: h_ty,
+        after: None,
+    }];
+    d
+}
+
+/// A logic fn is a definition of the kernel, and a call of it in a
+/// contract is its application (`logic.fn`).
+#[test]
+fn a_logic_fn_is_a_definition_and_a_call_its_application() {
+    use c::kernel as k;
+    let decls = [
+        calls_in_contract("app::double"),
+        logic_fn("app::double", None),
+    ];
+    let p = checks(&decls);
+    let d = &p
+        .definitions
+        .iter()
+        .find(|d| d.name == "app::double")
+        .expect("defined");
+    assert_eq!(
+        d.value,
+        k::lower_closed(&c::Tm::Lam {
+            domain: Box::new(k::c("Nat", &[])),
+            body: Box::new(k::nat_op(
+                "Nat.add",
+                c::Tm::Bound { i: 0 },
+                c::Tm::Bound { i: 0 }
+            )),
+        })
+        .unwrap()
+    );
+    let sig = &p.fns.iter().find(|f| f.0 == "app::g").unwrap().1;
+    let want = k::eq(
+        k::c("Nat", &[]),
+        k::app(k::c("app::double", &[]), k::nat(4)),
+        k::nat(8),
+    );
+    assert_eq!(sig.needs[0].ty, c::LogicalTy::Ty { r#type: want });
+}
+
+/// A logic fn with its body elided is the prelude's definition of the
+/// language item it declares.
+#[test]
+fn an_elided_logic_fn_is_its_language_items_definition() {
+    let decls = [
+        calls_in_contract("std::logical::pow2"),
+        logic_fn("std::logical::pow2", Some("pow2")),
+    ];
+    let p = checks(&decls);
+    let d = &p
+        .definitions
+        .iter()
+        .find(|d| d.name == "std::logical::pow2")
+        .expect("defined");
+    assert_eq!(
+        d.value,
+        c::kernel::lower_closed(&c::kernel::c("pow2", &[])).unwrap()
+    );
+    let unknown = [logic_fn("app::mystery", Some("mystery"))];
+    let e = elaborate_program(&env(&unknown), &unknown).unwrap_err();
+    assert!(e.to_string().contains("language item"), "{e}");
+}
