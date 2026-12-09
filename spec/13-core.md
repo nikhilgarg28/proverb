@@ -810,6 +810,8 @@ which is checked to have the interface at its receiver, arguments and
 associated types. The kernel checks logical calls
 against their declarations and checks their definitions under the ordinary
 totality rules; an implementation is not evidence for its own unproved law.
+The interface and its witnesses exist only in the core: a program never
+names them, and no diagnostic mentions them.
 
 r[core.check.static]
 `static X` is a place of the static's type whose content is the term of its
