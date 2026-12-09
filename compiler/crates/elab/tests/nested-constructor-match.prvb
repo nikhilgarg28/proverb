@@ -21,8 +21,7 @@ fn prelude(x: Envelope) -> u32 {
 
 fn full(x: Message, flag: bool) -> u32 {
     match x {
-        early: Message::Packet(n, Reading::Missing) if {
-            prove(x === Message::Packet(n, Reading::Missing)) by early;
+        Message::Packet(n, Reading::Missing) if {
             flag
         } => 7,
         hit: Message::Packet(n, Reading::Missing) => {

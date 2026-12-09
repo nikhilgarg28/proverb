@@ -555,7 +555,7 @@
       "role": "prop",
       "kind": {
         "logicOp": {
-          "op": "eq",
+          "op": "strictEq",
           "args": [
             {
               "node": 224,
@@ -760,7 +760,7 @@
       "role": "prop",
       "kind": {
         "logicOp": {
-          "op": "eq",
+          "op": "strictEq",
           "args": [
             {
               "node": 283,
@@ -1025,7 +1025,7 @@
       "role": "prop",
       "kind": {
         "logicOp": {
-          "op": "eq",
+          "op": "strictEq",
           "args": [
             {
               "node": 354,

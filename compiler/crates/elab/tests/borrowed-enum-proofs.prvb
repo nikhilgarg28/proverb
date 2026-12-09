@@ -9,8 +9,7 @@ fn inspect(r: &Reading) -> u32 {
 
 fn replace(r: &mut Reading) -> u32 {
     match &mut r {
-        before: Reading::Empty if {
-            prove(r === Reading::Empty) by before;
+        Reading::Empty if {
             false
         } => 1,
         Reading::Pair(_, _) => 2,
