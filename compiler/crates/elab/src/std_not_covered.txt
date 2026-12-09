@@ -187,7 +187,7 @@ fn std::prim::impl#0::leading_zeros	elaboration: no fact in scope proves what th
 fn std::prim::impl#0::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#0::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#0::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::swap_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#0::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#0::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#0::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#0::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
@@ -222,7 +222,7 @@ fn std::prim::impl#1::leading_zeros	elaboration: no fact in scope proves what th
 fn std::prim::impl#1::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#1::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#1::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::swap_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#1::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#1::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#1::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#1::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
@@ -257,7 +257,7 @@ fn std::prim::impl#2::leading_zeros	elaboration: no fact in scope proves what th
 fn std::prim::impl#2::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#2::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#2::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::swap_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#2::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#2::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#2::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#2::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
@@ -292,7 +292,7 @@ fn std::prim::impl#3::leading_zeros	elaboration: no fact in scope proves what th
 fn std::prim::impl#3::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#3::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#3::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::swap_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#3::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#3::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#3::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#3::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
@@ -327,7 +327,7 @@ fn std::prim::impl#4::leading_zeros	elaboration: no fact in scope proves what th
 fn std::prim::impl#4::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#4::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#4::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::swap_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#4::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#4::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#4::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#4::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
@@ -362,7 +362,7 @@ fn std::prim::impl#5::leading_zeros	elaboration: no fact in scope proves what th
 fn std::prim::impl#5::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#5::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#5::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::swap_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#5::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#5::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#5::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#5::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
@@ -396,7 +396,7 @@ fn std::prim::impl#6::leading_zeros	elaboration: no fact in scope proves what th
 fn std::prim::impl#6::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#6::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#6::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#6::swap_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#6::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#6::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#6::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#6::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
@@ -430,7 +430,7 @@ fn std::prim::impl#7::leading_zeros	elaboration: no fact in scope proves what th
 fn std::prim::impl#7::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#7::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#7::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#7::swap_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#7::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#7::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#7::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#7::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
@@ -464,7 +464,7 @@ fn std::prim::impl#8::leading_zeros	elaboration: no fact in scope proves what th
 fn std::prim::impl#8::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#8::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#8::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#8::swap_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#8::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#8::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#8::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#8::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
@@ -498,7 +498,7 @@ fn std::prim::impl#9::leading_zeros	elaboration: no fact in scope proves what th
 fn std::prim::impl#9::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#9::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#9::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#9::swap_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#9::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#9::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#9::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#9::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
@@ -532,7 +532,7 @@ fn std::prim::impl#10::leading_zeros	elaboration: no fact in scope proves what t
 fn std::prim::impl#10::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#10::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#10::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#10::swap_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#10::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#10::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#10::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#10::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
@@ -566,7 +566,7 @@ fn std::prim::impl#11::leading_zeros	elaboration: no fact in scope proves what t
 fn std::prim::impl#11::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#11::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#11::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#11::swap_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#11::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#11::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#11::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#11::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet

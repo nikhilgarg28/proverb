@@ -1246,6 +1246,40 @@ impl Types<'_> {
         Ok(k::apps(f, args.into_iter().chain(proofs)))
     }
 
+    /// `e` lowers to the normal form `Int.subNatNat p n` of an `Int` sum
+    /// or difference of `Nat` operands (see `logic_op`).
+    fn nat_form(&self, e: &t::Expr) -> bool {
+        let t::ExprKind::LogicOp { op, args } = &e.kind else {
+            return false;
+        };
+        let sort = |a: &t::Expr| self.sort(a.node, a.ty).ok();
+        match (op, &args[..]) {
+            (t::LogicOp::Sub, [l, r]) if sort(l) == Some(Sort::Nat) => sort(r) == Some(Sort::Nat),
+            (t::LogicOp::Sub, [l, r]) => {
+                sort(l) == Some(Sort::Int) && self.nat_operand(r) && self.nat_form(l)
+            }
+            (t::LogicOp::Add, [l, r]) => {
+                (sort(l) == Some(Sort::Int) && self.nat_operand(r) && self.nat_form(l))
+                    || (self.nat_operand(l) && sort(r) == Some(Sort::Int) && self.nat_form(r))
+            }
+            _ => false,
+        }
+    }
+
+    /// `e` is a `Nat`, or an integer literal that is not negative.
+    fn nat_operand(&self, e: &t::Expr) -> bool {
+        self.sort(e.node, e.ty).ok() == Some(Sort::Nat)
+            || matches!(&e.kind, t::ExprKind::Lit(t::Lit::Int(n)) if !n.starts_with('-'))
+    }
+
+    /// A [`nat_operand`](Self::nat_operand) as a `Nat`.
+    fn as_nat(&self, e: &t::Expr, s: &mut Scope) -> R<c::Tm> {
+        match &e.kind {
+            t::ExprKind::Lit(t::Lit::Int(n)) => Ok(c::Tm::Nat { n: n.clone() }),
+            _ => self.term(e, s),
+        }
+    }
+
     /// The type of a call's argument `a`, lowered to `t`, in the caller's
     /// terms: a proof's proposition (a lemma's, from its signature), or a
     /// value's logical type.
@@ -1842,6 +1876,40 @@ impl Types<'_> {
             Ok((at(s, 0, to)?, at(s, 1, to)?))
         };
         let result = self.sort(node, e.ty)?;
+        // `Int` sums and differences of `Nat` operands keep the normal form
+        // `Int.subNatNat p n`, `p` the `Nat` added and `n` the `Nat`
+        // subtracted: `a - b - c` is `Int.subNatNat a (b + c)`, equal as an
+        // `Int` to `(a - b) - c`, so that its sign is the order `n <= p` on
+        // `Nat` (`logic.int`).
+        let nat_parts = |t: c::Tm| -> (c::Tm, c::Tm) {
+            match t {
+                c::Tm::App { f, a: n } => match *f {
+                    c::Tm::App { a: p, .. } => (*p, *n),
+                    _ => unreachable!("a normal form is `Int.subNatNat p n`"),
+                },
+                _ => unreachable!("a normal form is `Int.subNatNat p n`"),
+            }
+        };
+        if result == Sort::Int && matches!(op, O::Add | O::Sub) && args.len() == 2 {
+            let (left, right) = (sorts[0], sorts[1]);
+            if left == Sort::Int && self.nat_operand(&args[1]) && self.nat_form(&args[0]) {
+                let (p, n) = nat_parts(at(s, 0, Sort::Int)?);
+                let b = self.as_nat(&args[1], s)?;
+                return Ok(match op {
+                    O::Add => k::nat_op("Int.subNatNat", k::nat_op("Nat.add", p, b), n),
+                    _ => k::nat_op("Int.subNatNat", p, k::nat_op("Nat.add", n, b)),
+                });
+            }
+            if op == O::Add
+                && self.nat_operand(&args[0])
+                && right == Sort::Int
+                && self.nat_form(&args[1])
+            {
+                let a = self.as_nat(&args[0], s)?;
+                let (p, n) = nat_parts(at(s, 1, Sort::Int)?);
+                return Ok(k::nat_op("Int.subNatNat", k::nat_op("Nat.add", a, p), n));
+            }
+        }
         Ok(match op {
             O::Add | O::Mul => {
                 let (a, b) = two(s, result)?;
