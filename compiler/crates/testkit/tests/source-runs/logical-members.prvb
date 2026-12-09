@@ -1,0 +1,27 @@
+// Logical trait members: at a known implementation and through a bound,
+// and `!b` on a bool in a contract.
+//~ exit 42
+trait Size { logic fn size(a: Self) -> Nat; }
+impl Size for Nat { logic fn size(a: Nat) -> Nat { a + 1 } }
+
+trait Plus<Rhs> {
+    type Output;
+    logic fn plus(a: Self, b: Rhs) -> Output;
+}
+impl Plus<Nat> for Nat { type Output = Nat; logic fn plus(a: Nat, b: Nat) -> Nat { a + b } }
+
+fn need(x: u32) -> u32 needs(@(<Nat as Size>::size(3) === 4)) { x }
+
+fn plus_ok(x: u32) -> u32 needs(@(<Nat as Plus<Nat>>::plus(2, 3) === 5)) { x }
+
+fn sized<T: Size>(t: T) -> T needs(@(T::size(t) === 1)) { t }
+
+fn again<T: Size>(t: T) -> T needs(@(T::size(t) === 1)) { sized(t) }
+
+fn not_b(b: bool) -> u32 needs(@(!b)) { 1u32 }
+
+fn from_false(b: bool) -> u32 needs(@(b === false)) { not_b(b) }
+
+fn main() -> u32 {
+    if from_false(false) == 1u32 { plus_ok(need(42u32)) } else { 0u32 }
+}

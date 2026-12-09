@@ -59,6 +59,7 @@ fn derive(
         .or_else(|| reflect(k, l, goal))
         .or_else(|| bool_branch(k, l, goal))
         .or_else(|| double_negation(k, l, goal))
+        .or_else(|| rewrite(k, l, goal))
     {
         return Some(t);
     }
@@ -178,6 +179,101 @@ fn double_negation(
     Some(c::Tm::Lam {
         domain: Box::new(goal_domain(goal)?.clone()),
         body: Box::new(c::kernel::app(c::Tm::Bound { i: 0 }, proof)),
+    })
+}
+
+/// A goal about a variable whose value a fact gives (`x === c`, `c` with no
+/// variable): the goal at `c`, proved by the other procedures, moved back
+/// along the fact (`Eq.rec`), as a branch on a `bool` place needs for
+/// `!b`.
+fn rewrite(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm) -> Option<c::Tm> {
+    for (h, b) in l.iter().rev() {
+        let c::LogicalTy::Ty { r#type } = b else {
+            continue;
+        };
+        let Some(("Eq", levels, args)) = spine(r#type) else {
+            continue;
+        };
+        let [ty, c::Tm::Var { x }, v] = args.as_slice() else {
+            continue;
+        };
+        if levels != [1] || !closed(v) || !goal.any_var(&|y| y == x) {
+            continue;
+        }
+        let at = goal.subst(&[(x.clone(), (*v).clone())]);
+        if !closed(&at) {
+            continue;
+        }
+        let Some(p) = derive(k, l, &c::LogicalTy::Ty { r#type: at }) else {
+            continue;
+        };
+        let Some(body) = abstract_var(goal, x, 1) else {
+            continue;
+        };
+        let (ty, v) = ((*ty).clone(), (*v).clone());
+        let var = c::Tm::Var { x: x.clone() };
+        let eq = |a: c::Tm, b: c::Tm| c::kernel::eq(ty.clone(), a, b);
+        let rec = |motive_eq: c::Tm,
+                   motive_body: c::Tm,
+                   minor: c::Tm,
+                   from: c::Tm,
+                   to: c::Tm,
+                   h: c::Tm| {
+            let motive = c::Tm::Lam {
+                domain: Box::new(ty.clone()),
+                body: Box::new(c::Tm::Lam {
+                    domain: Box::new(motive_eq),
+                    body: Box::new(motive_body),
+                }),
+            };
+            apps(
+                c::kernel::c("Eq.rec", &[0, 1]),
+                [ty.clone(), from, motive, minor, to, h],
+            )
+        };
+        // `c = x`, from the fact `x = c`.
+        let back = rec(
+            eq(var.clone(), c::Tm::Bound { i: 0 }),
+            eq(c::Tm::Bound { i: 1 }, var.clone()),
+            apps(c::kernel::c("Eq.refl", &[1]), [ty.clone(), var.clone()]),
+            var.clone(),
+            v.clone(),
+            c::Tm::Var { x: h.clone() },
+        );
+        return Some(rec(
+            eq(v.clone(), c::Tm::Bound { i: 0 }),
+            body,
+            p,
+            v,
+            var,
+            back,
+        ));
+    }
+    None
+}
+
+/// `t` with the variable `x` replaced by the binder index `depth` (counted
+/// from where `t` stands), shifting under `t`'s own binders; `None` where
+/// `t` has a form this walk does not look into.
+fn abstract_var(t: &c::Tm, x: &str, depth: u32) -> Option<c::Tm> {
+    Some(match t {
+        c::Tm::Var { x: y } if y == x => c::Tm::Bound { i: depth },
+        c::Tm::Var { .. } | c::Tm::Const { .. } | c::Tm::Nat { .. } | c::Tm::Sort { .. } => {
+            t.clone()
+        }
+        c::Tm::Bound { .. } => t.clone(),
+        c::Tm::App { f, a } => {
+            c::kernel::app(abstract_var(f, x, depth)?, abstract_var(a, x, depth)?)
+        }
+        c::Tm::Lam { domain, body } => c::Tm::Lam {
+            domain: Box::new(abstract_var(domain, x, depth)?),
+            body: Box::new(abstract_var(body, x, depth + 1)?),
+        },
+        c::Tm::Pi { domain, body } => c::Tm::Pi {
+            domain: Box::new(abstract_var(domain, x, depth)?),
+            body: Box::new(abstract_var(body, x, depth + 1)?),
+        },
+        _ => return None,
     })
 }
 
