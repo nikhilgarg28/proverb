@@ -44,7 +44,7 @@ impl P<'_> {
         }
     }
 
-    fn anchored_type(&self) -> bool {
+    pub(crate) fn anchored_type(&self) -> bool {
         self.explicit_modules
             && ((self.at(ColonColon) && self.nth(1) == Ident)
                 || (self.at(SelfLower) && self.nth(1) == ColonColon))
@@ -161,11 +161,11 @@ impl P<'_> {
                 QualifiedType
             }
             ColonColon | SelfLower if self.anchored_type() => {
-                self.path_type_here();
+                self.path_type_here(true);
                 PathType
             }
             Ident | SelfUpper => {
-                self.path_type_here();
+                self.path_type_here(true);
                 PathType
             }
             _ => {
@@ -178,13 +178,13 @@ impl P<'_> {
 
     fn path_type(&mut self) {
         let m = self.open();
-        self.path_type_here();
+        self.path_type_here(true);
         self.close(m, PathType);
     }
 
     /// `a::B<T>::C(t, u)`: a path, each part with its type arguments, then
-    /// the logical indices of a permission or dependent type.
-    fn path_type_here(&mut self) {
+    /// the logical indices of a permission or dependent type, if `values`.
+    pub(crate) fn path_type_here(&mut self, values: bool) {
         if self.explicit_modules {
             self.eat(ColonColon);
         }
@@ -205,7 +205,7 @@ impl P<'_> {
                 break;
             }
         }
-        if self.at(LParen) {
+        if values && self.at(LParen) {
             self.args(ValueArgs);
         }
     }

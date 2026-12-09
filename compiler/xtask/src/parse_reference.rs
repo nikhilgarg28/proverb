@@ -877,7 +877,14 @@ impl Gen {
                 self.ty()
             ),
             7 => format!(
-                "#[derive(Clone, !Copy)] enum {}{} {{ {} }}",
+                "#[derive({})] enum {}{} {{ {} }}",
+                self.one(&[
+                    "Clone, !Copy",
+                    "Model(derive(PartialEquiv, Equiv)), Clone",
+                    "M(derive(), k)",
+                    "Clone(derive(Copy",
+                    "M(x(A))",
+                ]),
                 self.upper(),
                 self.generics(),
                 self.comma(3, |g| {
