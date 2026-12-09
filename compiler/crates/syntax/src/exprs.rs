@@ -410,8 +410,11 @@ impl P<'_> {
 
     pub(crate) fn literal(&mut self) {
         let m = self.open();
-        self.eat(Minus);
-        self.bump();
+        if self.eat(Minus) && !self.at_any(&[Int, Float]) {
+            self.expected("a number after `-`");
+        } else {
+            self.bump();
+        }
         self.close(m, Lit);
     }
 
@@ -877,13 +880,115 @@ impl P<'_> {
     /// it reads as type arguments and one of `after` follows the `>`, as in
     /// `size_of<T>()`. Otherwise it is a comparison, and nothing is taken.
     fn try_generic_args(&mut self, after: &[Kind]) -> bool {
+        let close = match self.generic_scan.get(&self.pos) {
+            Some(&close) => close,
+            None => self.scan_generic_args(),
+        };
+        // the scan finds where the arguments could close; they are tried
+        // only if one of `after` follows there
+        let follows = close.is_some_and(|c| {
+            self.toks
+                .get(c + 1)
+                .is_some_and(|t| after.contains(&t.kind))
+        });
+        let key = (self.pos, after.contains(&ColonColon));
+        if !follows || self.generic_failed.contains(&key) {
+            return false;
+        }
         let saved = self.save();
         self.generic_args();
         if self.errors_since(&saved) || !self.at_any(after) {
             self.restore(saved);
+            // inside the brackets the outer state is set aside, so the
+            // outcome depends on the position alone
+            self.generic_failed.insert(key);
             return false;
         }
         true
+    }
+
+    /// Where the `>` is that could close type arguments opened by this
+    /// `<`, or `None` if the tokens cannot be type arguments. The scan
+    /// steps over each bracketed group at once and stops at the first token
+    /// that no type argument holds outside brackets there, such as a name
+    /// right after a name, `&` after a name, `+`, `==` or `;`. Every list
+    /// `generic_args` takes without error passes, so the scan only spares
+    /// tries that would fail.
+    ///
+    /// The scan from a `<` inside the one scanned decides that `<` too,
+    /// since it sees the same tokens from the same state; each is recorded,
+    /// so no token outside a group is scanned twice and the parse stays
+    /// linear however the `<` are arranged.
+    fn scan_generic_args(&mut self) -> Option<usize> {
+        let mut open: Vec<usize> = Vec::new();
+        // whether the tokens so far end a type, so that only what may
+        // follow a type can come next; after `|`, which opens or closes the
+        // parameters of a closure type, either may come
+        let mut ended = Some(false);
+        let mut i = self.pos;
+        while let Some(t) = self.toks.get(i) {
+            let ok = match t.kind {
+                Lt => {
+                    open.push(i);
+                    ended = Some(false);
+                    true
+                }
+                Gt => match open.pop() {
+                    Some(at) => {
+                        self.generic_scan.insert(at, Some(i));
+                        ended = Some(true);
+                        if open.is_empty() {
+                            break;
+                        }
+                        true
+                    }
+                    None => false,
+                },
+                LParen | LBracket | LBrace => {
+                    let pair = self.pairs[i];
+                    let after_hash = i > 0 && self.toks[i - 1].kind == Hash;
+                    // a type may take value arguments, `P(a, b)`, but no
+                    // `[` or `{` after it
+                    if pair == crate::parser::NO_PAIR || (ended == Some(true) && t.kind != LParen) {
+                        false
+                    } else {
+                        i = pair as usize;
+                        // an attribute comes before the type it marks
+                        ended = Some(!after_hash);
+                        true
+                    }
+                }
+                Comma | ColonColon | Arrow | As | Colon => {
+                    let ok = ended != Some(false) || t.kind == ColonColon;
+                    ended = Some(false);
+                    ok
+                }
+                Pipe => {
+                    ended = None;
+                    true
+                }
+                Ident | SelfUpper | SelfLower | Int | Float | Str | Char | True | False | Bang => {
+                    let ok = ended != Some(true);
+                    ended = Some(true);
+                    ok
+                }
+                Amp | Mut | At | Fn | Extern | Hash | Prove | Minus => {
+                    let ok = ended != Some(true);
+                    ended = Some(false);
+                    ok
+                }
+                _ => false,
+            };
+            if !ok {
+                break;
+            }
+            i += 1;
+        }
+        // what is still open cannot close before the scan stopped
+        for at in open {
+            self.generic_scan.insert(at, None);
+        }
+        self.generic_scan.get(&self.pos).copied().flatten()
     }
 
     /// `{ statements }`, with the current token the `{`.
