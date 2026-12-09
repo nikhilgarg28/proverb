@@ -714,7 +714,7 @@ impl Fx<'_, '_> {
         self.flush(start, out);
         let saved = self.names.clone();
         let mut lowered = vec![];
-        for (v, (binds, body)) in arms {
+        for (i, (v, (binds, body))) in arms.iter().enumerate() {
             let vi = variants
                 .iter()
                 .position(|(n, _)| n == v)
@@ -733,7 +733,7 @@ impl Fx<'_, '_> {
             }
             let mut pre = vec![];
             self.flush(arm_start, &mut pre);
-            let body = self.block(body)?;
+            let body = self.nested(i, body)?;
             pre.push(body);
             let arm = self.emit(Stmt::Block(pre));
             self.names = saved.clone();

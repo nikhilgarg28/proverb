@@ -9,7 +9,8 @@ the canonical form, or erasure's error, once with every generic function
 specialized, once (`shared`, `sharedError`) with every generic instance
 an adapter to its function's shared body, and once (`threshold`,
 `thresholdError`) specializing the generic functions whose bodies have at
-most `n` statements, `n` being the second argument. `cargo xtask lean-compare erase`
+most `n` statements, `n` being the second argument. An error comes with
+`<key>Path`, the statement it is at (`Erase.EraseError`). `cargo xtask lean-compare erase`
 compares these with the compiler's erasure.
 -/
 open Lean Proverb.CoreSpec Proverb.CoreSpec.Kernel
@@ -31,14 +32,13 @@ def main (args : List String) : IO UInt32 := do
   for path in paths do
     let f : Fixture ← readJson path
     let P := (f.program.after prelude).program env
-    let out := match Erase.link P with
-      | .ok p => ("erased", p.json)
-      | .error e => ("error", toJson e)
-    let shared := match Erase.link P .alwaysShare with
-      | .ok p => ("shared", p.json)
-      | .error e => ("sharedError", toJson e)
-    let threshold := match Erase.link P (.threshold n) with
-      | .ok p => ("threshold", p.json)
-      | .error e => ("thresholdError", toJson e)
-    IO.println (Json.mkObj [("name", toJson f.name), out, shared, threshold]).compress
+    -- The program, or the error with the statement path it is at.
+    let erase := fun (policy : Erase.Specialization) (ok err : String) =>
+      match Erase.link P policy with
+      | .ok p => [(ok, p.json)]
+      | .error e => [(err, toJson e.message), (err ++ "Path", toJson e.path)]
+    IO.println (Json.mkObj ([("name", toJson f.name)]
+      ++ erase .alwaysSpecialize "erased" "error"
+      ++ erase .alwaysShare "shared" "sharedError"
+      ++ erase (.threshold n) "threshold" "thresholdError")).compress
   return 0

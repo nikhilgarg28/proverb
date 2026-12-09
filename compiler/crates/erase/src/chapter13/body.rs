@@ -780,9 +780,36 @@ impl Fx<'_, '_> {
 
     /// The statements of a block, the rest of each statement in turn, up to
     /// the statement that ends it.
+    ///
+    /// An error is located as the chapter 13 checker locates its own
+    /// (`CoreError.path`): `[n]` is the `n`th statement of the chain, and a
+    /// statement's nested chains are its children (see [`Error::child`]).
     fn block(&mut self, mut s: &c::Stmt) -> Result<StmtId> {
         let mut out: Vec<StmtId> = vec![];
+        let mut n = 0;
         loop {
+            match self.step(s, &mut out) {
+                Ok(Some(rest)) => (s, n) = (rest, n + 1),
+                Ok(None) => break,
+                Err(e) => {
+                    let mut e = e.here();
+                    e.path[0] += n;
+                    return Err(e);
+                }
+            }
+        }
+        Ok(self.emit(Stmt::Block(out)))
+    }
+
+    /// The `i`th nested chain of a statement.
+    fn nested(&mut self, i: usize, s: &c::Stmt) -> Result<StmtId> {
+        self.block(s).map_err(|e| e.child(i as u32))
+    }
+
+    /// One statement of a chain, its IR appended to `out`: the rest of the
+    /// chain, or `None` when the statement ends it.
+    fn step<'s>(&mut self, s: &'s c::Stmt, out: &mut Vec<StmtId>) -> Result<Option<&'s c::Stmt>> {
+        {
             let start = self.stmts.len();
             let rest: &c::Stmt = match s {
                 c::Stmt::Var { x, ty, rest } => {
@@ -791,7 +818,7 @@ impl Fx<'_, '_> {
                     rest
                 }
                 c::Stmt::Assign { p, r, rest } => {
-                    self.assign(p, r, &mut out)?;
+                    self.assign(p, r, out)?;
                     rest
                 }
                 c::Stmt::LetE { rest, .. }
@@ -818,13 +845,13 @@ impl Fx<'_, '_> {
                 }
                 c::Stmt::Hold { x, p, rest, .. } => {
                     self.hold(x, p)?;
-                    self.flush(start, &mut out);
+                    self.flush(start, out);
                     rest
                 }
                 c::Stmt::HoldCall {
                     x, f, args, rest, ..
                 } => {
-                    self.hold_call(x, f, args, &mut out)?;
+                    self.hold_call(x, f, args, out)?;
                     rest
                 }
                 c::Stmt::Enter { v, f, x, rest, .. } => {
@@ -838,77 +865,76 @@ impl Fx<'_, '_> {
                         binds: vec![],
                         apart: vec![],
                     };
-                    self.assign(&c::Place::Loc { x: v.clone() }, &r, &mut out)?;
+                    self.assign(&c::Place::Loc { x: v.clone() }, &r, out)?;
                     rest
                 }
                 c::Stmt::Case { o, arms, .. } => {
-                    let id = self.case(o, arms, start, &mut out)?;
+                    let id = self.case(o, arms, start, out)?;
                     out.push(id);
-                    break;
+                    return Ok(None);
                 }
                 c::Stmt::CasePlace { p, arms, .. } => {
-                    let id = self.case_place(p, arms, start, &mut out)?;
+                    let id = self.case_place(p, arms, start, out)?;
                     out.push(id);
-                    break;
+                    return Ok(None);
                 }
                 c::Stmt::Join { j, body, rest, .. } => {
                     let label = self.label(j);
                     let saved = self.names.clone();
-                    let after = self.block(body)?;
+                    let after = self.nested(0, body)?;
                     self.names = saved;
-                    let first = self.block(rest)?;
+                    let first = self.nested(1, rest)?;
                     let looped = self.emit(Stmt::Loop(label, first));
                     out.push(looped);
                     out.push(after);
-                    break;
+                    return Ok(None);
                 }
                 c::Stmt::Loop { l, body, rest, .. } => {
                     let label = self.label(l);
                     let saved = self.names.clone();
-                    let inner = self.block(body)?;
+                    let inner = self.nested(0, body)?;
                     self.names = saved;
                     let looped = self.emit(Stmt::Loop(label, inner));
                     out.push(looped);
-                    let after = self.block(rest)?;
+                    let after = self.nested(1, rest)?;
                     out.push(after);
-                    break;
+                    return Ok(None);
                 }
                 c::Stmt::Jump { j: l, .. } | c::Stmt::Break { l, .. } => {
                     let label = self.find_label(l)?;
                     let id = self.emit(Stmt::Break(label));
                     out.push(id);
-                    break;
+                    return Ok(None);
                 }
                 c::Stmt::Continue { l, .. } => {
                     let label = self.find_label(l)?;
                     let id = self.emit(Stmt::Continue(label));
                     out.push(id);
-                    break;
+                    return Ok(None);
                 }
                 c::Stmt::Ret { o, .. } if self.shared.is_some() => {
-                    self.ret_shared(o, start, &mut out)?;
-                    break;
+                    self.ret_shared(o, start, out)?;
+                    return Ok(None);
                 }
                 c::Stmt::Ret { o, .. } => {
                     let o = self.operand(o)?.unwrap_or(Operand::Unit);
-                    self.flush(start, &mut out);
+                    self.flush(start, out);
                     let id = self.emit(Stmt::Return(o));
                     out.push(id);
-                    break;
+                    return Ok(None);
                 }
                 c::Stmt::RetPlaces { ps, .. } => {
-                    self.return_places(ps, &mut out)?;
-                    break;
+                    self.return_places(ps, out)?;
+                    return Ok(None);
                 }
                 c::Stmt::Abort => {
                     let id = self.emit(Stmt::Abort);
                     out.push(id);
-                    break;
+                    return Ok(None);
                 }
             };
-            s = rest;
+            Ok(Some(rest))
         }
-        Ok(self.emit(Stmt::Block(out)))
     }
 
     fn label(&mut self, name: &str) -> usize {
@@ -1091,21 +1117,23 @@ impl Fx<'_, '_> {
         if t == Ty::Bool {
             let arm = |name: &str| {
                 arms.iter()
-                    .find(|a| a.0 == name)
-                    .map(|a| &a.1.1)
+                    .position(|a| a.0 == name)
+                    .map(|i| (i, &arms[i].1.1))
                     .ok_or_else(|| unsupported("a case on bool without both arms"))
             };
             let saved = self.names.clone();
-            let yes = self.block(arm("true")?)?;
+            let (i, yes) = arm("true")?;
+            let yes = self.nested(i, yes)?;
             self.names = saved.clone();
-            let no = self.block(arm("false")?)?;
+            let (i, no) = arm("false")?;
+            let no = self.nested(i, no)?;
             self.names = saved;
             return Ok(self.emit(Stmt::If(scrutinee, yes, no)));
         }
         let variants = self.cx.enum_variants(&t)?;
         let mut out_arms = vec![];
         let saved = self.names.clone();
-        for (v, (binds, body)) in arms {
+        for (i, (v, (binds, body))) in arms.iter().enumerate() {
             let vi = variants
                 .iter()
                 .position(|(n, _)| n == v)
@@ -1114,7 +1142,7 @@ impl Fx<'_, '_> {
             for (x, ft) in binds.iter().flatten().zip(&variants[vi].1) {
                 locals.extend(self.bind_local(x, ft.clone())?);
             }
-            let body = self.block(body)?;
+            let body = self.nested(i, body)?;
             self.names = saved.clone();
             out_arms.push(Arm {
                 variant: vi,
@@ -1141,24 +1169,26 @@ impl Fx<'_, '_> {
         if t == Ty::Bool {
             let arm = |name: &str| {
                 arms.iter()
-                    .find(|a| a.0 == name)
-                    .map(|a| &a.1)
+                    .position(|a| a.0 == name)
+                    .map(|i| (i, &arms[i].1))
                     .ok_or_else(|| unsupported("a case on bool without both arms"))
             };
-            let yes = self.block(arm("true")?)?;
+            let (i, yes) = arm("true")?;
+            let yes = self.nested(i, yes)?;
             self.names = saved.clone();
-            let no = self.block(arm("false")?)?;
+            let (i, no) = arm("false")?;
+            let no = self.nested(i, no)?;
             self.names = saved;
             return Ok(self.emit(Stmt::If(Operand::Read(place), yes, no)));
         }
         let variants = self.cx.enum_variants(&t)?;
         let mut out_arms = vec![];
-        for (v, body) in arms {
+        for (i, (v, body)) in arms.iter().enumerate() {
             let vi = variants
                 .iter()
                 .position(|(n, _)| n == v)
                 .ok_or_else(|| unsupported("a variant its enum does not declare"))?;
-            let body = self.block(body)?;
+            let body = self.nested(i, body)?;
             self.names = saved.clone();
             out_arms.push(Arm {
                 variant: vi,

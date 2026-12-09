@@ -50,7 +50,9 @@ fn elaborate_source(text: &str) -> Result<c::Program, (&'static str, String)> {
     if checked.errors() > 0 {
         return Err(("type checking", "rejected".into()));
     }
-    chapter13_program(&resolved, &checked, 64).map_err(|s| (s.stage, s.why))
+    chapter13_program(&resolved, &checked, 64)
+        .map(|(p, _)| p)
+        .map_err(|s| (s.stage, s.why))
 }
 
 /// The stage name of erasure under a policy.
