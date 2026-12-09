@@ -1,6 +1,6 @@
 # RFC 0028: The surface grammar
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/surface-grammar.md
 - **Supersedes:** none
 
@@ -13,13 +13,15 @@ specification, chapter 30, with rules a parser can be wrong against. It
 records the owner's eleven choices of 2026-12-09
 ([surface-grammar](../../issues/surface-grammar.md)).
 
-Most rules state what the parser already does. Three are changes:
+Most rules state what the parser already does. Two are changes:
 
 - the attributes are a closed set, and an unknown one is an error rather
   than ignored (`syntax.attr`);
-- `@true` and `@false` are proof types (`syntax.type.proof`);
-- an `else` branch knows the negation of its condition, and an `else if`
-  branch knows both (the revision of `logic.facts.flow`).
+- `@true` and `@false` are proof types (`syntax.type.proof`).
+
+It also revises `logic.facts.flow` to say what an `else` branch knows:
+the negation of its condition, and for `else if d`, `!c && d`. The
+checker already does this; the rule did not say so.
 
 It also corrects `text.search`'s example, which wrote a quantifier as
 `forall j: Nat.`, the only place the specification does.
@@ -32,11 +34,11 @@ The grammar is the one parser that remains after RFC 0026 removes loose
 mode, so visibility, `use` and `mod` follow chapter 16, not the legacy
 mode's `pub(mod)` and `pub(pkg)`.
 
-Accepting this RFC authorizes chapter 30, the two revisions, and the 60
+Accepting this RFC authorizes chapter 30, the two revisions, and the 61
 package examples under `litmus-packages/surface-grammar/`. Nothing here
 has run beyond the checker's parse: 31 rejections are parser errors, and
 `cargo xtask check` confirms that each one's first parser message is the
-expected one. The 26 acceptances parse, except `proof-of-true`, which is
+expected one. The 27 acceptances parse, except `proof-of-true`, which is
 marked `unparsed` until the change is built. Three rejections belong to
 later stages (an unknown attribute, a body to come, an unknown fact) and
 are not run.
@@ -53,7 +55,7 @@ from.
 ```
 #[inline]                       // today: kept and ignored, silently
 fn f(p: @true) -> u32 {         // today: "expected a proposition after `@`"
-    if d == 0 { 0 } else { n / d }   // today: `d != 0` not known in else
+    if d == 0 { 0 } else { n / d }   // today: checks, but no rule says why
 }
 ```
 
@@ -112,7 +114,7 @@ of the tree is written against them in the build.
 | `syntax.lex.contextual` | `litmus-packages/surface-grammar/contextual-position.reject.json`, `litmus-packages/surface-grammar/contextual-words.accept.json` |
 | `syntax.data` | `litmus-packages/surface-grammar/data-declarations.accept.json`, `litmus-packages/surface-grammar/variant-value.reject.json` |
 | `syntax.item` | `litmus-packages/surface-grammar/declaration-without-name.reject.json`, `litmus-packages/surface-grammar/declarations.accept.json`, `litmus-packages/surface-grammar/trailing-visibility.reject.json` |
-| `logic.facts.flow` | `litmus-packages/surface-grammar/else-if-knows-both.accept.json`, `litmus-packages/surface-grammar/else-knows-negation.accept.json`, `litmus-packages/surface-grammar/fact-after-if.reject.json` |
+| `logic.facts.flow` | `litmus-packages/surface-grammar/early-return-fact.accept.json`, `litmus-packages/surface-grammar/else-if-knows-both.accept.json`, `litmus-packages/surface-grammar/else-knows-negation.accept.json`, `litmus-packages/surface-grammar/fact-after-if.reject.json` |
 | `syntax.expr.if` | `litmus-packages/surface-grammar/else-without-braces.reject.json`, `litmus-packages/surface-grammar/if-forms.accept.json`, `litmus-packages/surface-grammar/if-without-braces.reject.json` |
 | `syntax.generics` | `litmus-packages/surface-grammar/empty-bound.reject.json`, `litmus-packages/surface-grammar/generic-parameters.accept.json` |
 | `syntax.pattern` | `litmus-packages/surface-grammar/expression-pattern.reject.json`, `litmus-packages/surface-grammar/patterns.accept.json` |
@@ -145,7 +147,7 @@ of the tree is written against them in the build.
 | Area | Effect |
 |---|---|
 | Types and interfaces | `@true` and `@false` are proof types, as `@(true)` and `@(false)`. |
-| Contracts, logic and proofs | An `else` branch gains a fact. A proof that tested a condition again in its `else` branch still checks. |
+| Contracts, logic and proofs | `logic.facts.flow` now states the `else` facts and the facts after a branch that does not finish, which the checker already gives. |
 | Ownership and permissions | None. |
 | Erasure and runtime behavior | None. |
 | Modules, compilation and caching | An unknown attribute is reported where it is written, by name resolution. A crate that used one compiles no longer; none in the repository does. |
@@ -175,7 +177,21 @@ of the tree is written against them in the build.
 
 ## Unresolved questions
 
-None for the owner: the eleven choices are recorded on the issue.
+The eleven choices are recorded on the issue. The review found one more
+form, recorded as G1 on [surface-grammar](../../issues/surface-grammar.md):
+
+- **G1.** A match arm may be written `h: pattern => ..`. The parser
+  reads it and elaboration gives `h` a proof that the scrutinee equals the
+  pattern; the elaboration tests use it to `prove` and `rewrite` with that
+  equation. No rule of the specification defines it. Recommendation: (a)
+  keep it, and state its meaning in `ops.match.facts` when RFC 0029 is
+  built; (b) remove it, and let a proof come from the arm's facts alone.
+  (a) is recommended: it names the fact that an arm otherwise holds
+  anonymously, as `let .. #h` names a contract's proof.
+
+The examples' acceptance of RFC 0018's `#[attr(..)]` and RFC 0027's
+defaults depends on those RFCs; chapter 28 and 31 references depend on
+RFCs 0026 and 0029.
 
 Implementation sequence, in one build PR after acceptance:
 

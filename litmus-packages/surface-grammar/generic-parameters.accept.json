@@ -1,5 +1,5 @@
 {
-  "question": "Do type, const and logical generic parameters read with bounds, defaults and `where`?",
+  "question": "Do type and const generic parameters read with bounds, defaults and `where`?",
   "spec": [
     "syntax.generics"
   ],

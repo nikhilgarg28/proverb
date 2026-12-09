@@ -53,3 +53,11 @@ only in `std`; `@true` and `@false` as proof types; `forall |j: Nat|` as
 the one quantifier spelling; Rust spellings keep their errors; `if` with
 braces, the `else` branch knowing the negation. RFC 0028 writes them as
 chapter 30. This issue closes when the RFC is accepted.
+
+### 2026-12-09, G1 from the review of RFC 0028
+
+The parser reads a match arm `h: pattern => ..`, and elaboration gives
+`h` a proof that the scrutinee equals the pattern
+(`compiler/crates/elab/tests/named-enum-arm.prvb`). No rule defines it.
+Options: (a) keep it and state its meaning in `ops.match.facts` when RFC
+0029 is built; (b) remove it. Recommended: (a).
