@@ -3,27 +3,17 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
-## 2026-12-10
+## 2026-12-09
 
-### Static data (RFC 0052)
+### Shifts by their mathematical meaning (RFC 0033)
 
-- Add the class `Literal`, the trait `Structural` and the type
-  `Static<T>`, one vocabulary for data in the compiled program. `Literal`
-  is the class of types whose values can be written out in full by the
-  compiler; `static` items need it, and `static mut` items keep `Discard`.
-  `Structural` is a trait over `Eq` with one law: equal models give
-  identical snapshots. `Static<T>` is a copyable handle to a `T` in the
-  program, formed from a constant expression where the type is expected,
-  read with `get`; a handle to text or a slice gives its address with `as_ptr`.
-- Rename the proposition `Static` to `StaticAt`, now typed, and the
-  string-literal trait `Literal` to `FromStatic`, whose method takes a
-  `Static<str>`. Before, `Static(a, v)` spoke only of bytes and
-  `from_static` took an address and a length with the facts.
-- `&` is a mode and never part of a stored type. A stored reference is a
-  `Static<T>` or a `Ref`.
-- One trusted fact widens: `trusted.static-fact` is now about a value of
-  any `Literal` type at its address. Before, it was about literal bytes.
-- The owner accepted the RFC on PR #165. Nothing is implemented yet.
+- `x << n` means `x * 2^n` and `x >> n` means `floor(x / 2^n)` for every
+  amount. `<<` is checked, or proved where facts show it fits, like `+`
+  and `*`; `>>` never fails. Wrapping stays explicit (`wrapping_shl`).
+- `<<` and `>>` take an amount of any unsigned integer type; the shift
+  methods keep `u32`. `checked_shr` and `overflowing_shr` stay.
+- The owner accepted the RFC on PR #137 (2026-12-09) for implementation on
+  PR #132.
 
 ## 2026-12-05
 
