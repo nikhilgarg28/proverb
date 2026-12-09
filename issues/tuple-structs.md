@@ -30,3 +30,7 @@ field visibility governs the literal, pattern and constructor; and that
 several parse forms, the model, derive shapes and C layout were unstated.
 The rules now state each. T2's recommendation changed to (b), and the
 constructor examples are open on T1.
+
+The owner took T1 (a): the name of a tuple struct whose fields are all
+runtime fields is its constructor where a function pointer is expected,
+as in Rust (2026-12-09).
