@@ -204,3 +204,17 @@ requires the model's verdict and exact message on every program of
 `litmus-chapter13/`, and with `L |- t : A` made to accept everything, 20
 of them disagree. The 31 programs of `lean/CoreSpecKernelTests.lean` moved
 to `CoreSpec.KernelLitmus` and are exported too.
+
+### 2026-12-09, questions 1 to 5 decided
+
+The owner took every recommendation. Question 1: stages A to F in that
+order, with stage C lowering the deed primitives to calls of erased
+functions (RFC 0023) in place of `step`. Question 2: (a), a certificate
+expanded to a kernel term, after a design record and a spike that
+measures term size and checking time. Question 3: primitive operations
+become calls of trusted declarations whose `needs` states the
+precondition. Question 4: an explicit `drop` lowers to a call of the
+`Drop` member. Question 5: a `perm` record declares erased functions that
+open it by `&` and by `&mut`, giving its fields at that mode until the
+borrow ends; their exact signatures are drafted with stage C and added to
+RFC 0023's `fn.erase.generated` for the owner's review.
