@@ -532,6 +532,9 @@ pub enum ExprKind {
     Snap(Box<Expr>),
     Final(LocalId),
     Take(Box<Expr>),
+    /// `_` where a proof is expected: the proof is found later (the
+    /// kernel fills it). Its type is the proof type expected.
+    Hole,
     /// The chapter 20 forms (`assert!`, `debug!`, `held!`, format
     /// strings), lowered by elaboration.
     Builtin {

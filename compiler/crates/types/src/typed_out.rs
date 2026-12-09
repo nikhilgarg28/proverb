@@ -24,6 +24,8 @@ use proverb_syntax::{Kind as K, Node};
 use proverb_typed as t;
 use std::collections::HashMap;
 
+mod logic;
+
 /// A form this stage does not put in a tree yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unsupported {
@@ -110,7 +112,7 @@ pub fn emit_fn(resolved: &Resolved, sigs: &Sigs, body: &Body, id: FnId) -> R<t::
     let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
     let mut e = Emit::new(resolved, sigs, body, &f.generics, f.file);
     let path = e.path(fn_path(resolved, sigs, id));
-    if f.logic {
+    if f.logic && !f.permission_step {
         return unsupported(decl, "a logic function");
     }
     let kind = e.fn_decl(decl, f)?;
@@ -443,7 +445,9 @@ impl<'a> Emit<'a> {
                     });
             }
             Kind::Param(i) => {
-                let g = &self.generics[i as usize];
+                let Some(g) = self.generics.get(i as usize) else {
+                    return unsupported(at, "a type parameter out of place");
+                };
                 if g.kind != GenericKind::Type {
                     return unsupported(at, "a type that depends on a logical parameter");
                 }
@@ -506,11 +510,11 @@ impl<'a> Emit<'a> {
     }
 
     fn fn_decl(&mut self, decl: Node<'a>, f: &'a FnSig) -> R<t::FnDecl> {
-        if !f.record_needs.is_empty() || !f.record_gives.is_empty() || !f.unit_needs.is_empty() {
-            return unsupported(decl, "a function with `needs` or `gives`");
+        if !f.record_needs.is_empty() || !f.record_gives.is_empty() {
+            return unsupported(decl, "a deed record in `needs` or `gives`");
         }
-        if decl.child(K::Needs).is_some() || decl.child(K::Gives).is_some() {
-            return unsupported(decl, "a function with `needs` or `gives`");
+        if !f.unit_needs.is_empty() {
+            return unsupported(decl, "a `()` entry in `needs`");
         }
         let type_params = self.type_params(decl, &f.generics, &f.bounds)?;
         let tree = &self.resolved.world.file(self.file).parsed.tree;
@@ -528,9 +532,24 @@ impl<'a> Emit<'a> {
                 ty,
             });
         }
-        for p in &f.params {
+        let written: Vec<Node<'a>> = decl
+            .child(K::Params)
+            .into_iter()
+            .flat_map(|ps| ps.children())
+            .filter(|c| c.kind() == K::Param)
+            .collect();
+        if written.len() != f.params.len() {
+            return unsupported(decl, "a parameter list this stage did not read");
+        }
+        for (p, syntax) in f.params.iter().zip(written) {
             let token = tree.node(p.decl);
-            let ty = self.ty(token, p.ty)?;
+            let ty = match syntax
+                .children()
+                .find(|c| crate::items::is_type_node(c.kind()))
+            {
+                Some(written) => self.written_ty(written, p.ty)?,
+                None => self.ty(token, p.ty)?,
+            };
             let local = self.declare(token, &p.name, ty, p.mutable);
             params.push(t::Param {
                 local,
@@ -542,22 +561,135 @@ impl<'a> Emit<'a> {
             return unsupported(decl, "an accessor");
         }
         let ret = self.ty(decl, f.ret)?;
-        let body = match decl.child(K::Block) {
-            Some(block) => Some(self.block(block)?),
+        let needs = self.needs(decl)?;
+        let result = self.result(decl, ret)?;
+        let gives = self.gives(decl)?;
+        let body = match decl.child(K::Block).filter(|b| !crate::check::elided(*b)) {
+            Some(block) if !f.logic || f.permission_step => Some(self.block(block)?),
+            Some(block) => return unsupported(block, "the body of a logic function"),
             None => None,
         };
         Ok(t::FnDecl {
             type_params,
             generic: Vec::new(),
             params,
-            needs: Vec::new(),
+            needs,
             ret,
-            result: None,
-            gives: Vec::new(),
+            result,
+            gives,
             attrs: t::FnAttrs::default(),
             locals: std::mem::take(&mut self.locals),
             body,
         })
+    }
+
+    /// The entries of `needs`, each a local: a proof of a proposition, or
+    /// a root permission.
+    fn needs(&mut self, decl: Node<'a>) -> R<Vec<t::Need>> {
+        let mut out = Vec::new();
+        for entry in crate::items::contract_entries(decl, K::Needs) {
+            let (local, mode, ty) = self.contract_entry(entry)?;
+            out.push(t::Need {
+                local,
+                mode,
+                ty,
+                after: None,
+            });
+        }
+        Ok(out)
+    }
+
+    fn gives(&mut self, decl: Node<'a>) -> R<Vec<t::Give>> {
+        let mut out = Vec::new();
+        for entry in crate::items::contract_entries(decl, K::Gives) {
+            let (local, mode, ty) = self.contract_entry(entry)?;
+            if mode != t::Mode::Val {
+                return unsupported(entry, "a borrowed entry in `gives`");
+            }
+            out.push(t::Give { local, ty });
+        }
+        Ok(out)
+    }
+
+    /// The named result, `-> (r: T)`, a local the `gives` entries may use.
+    fn result(&mut self, decl: Node<'a>, ret: t::TyId) -> R<Option<t::LocalId>> {
+        let Some(named) = decl.child(K::Ret).and_then(|r| r.child(K::NamedRet)) else {
+            return Ok(None);
+        };
+        let names: Vec<Node<'a>> = named
+            .children()
+            .filter(|c| c.kind() == K::Param)
+            .filter_map(|p| p.child(K::Ident))
+            .collect();
+        match names[..] {
+            [name] => Ok(Some(self.declare(name, name.text(self.text), ret, false))),
+            _ => unsupported(named, "a result with more than one name"),
+        }
+    }
+
+    /// One entry of `needs` or `gives`: its local, mode and type.
+    fn contract_entry(&mut self, entry: Node<'a>) -> R<(t::LocalId, t::Mode, t::TyId)> {
+        if entry.child(K::If).is_some() {
+            return unsupported(entry, "a conditional entry");
+        }
+        let Some(written) = entry
+            .children()
+            .find(|c| crate::items::is_type_node(c.kind()))
+        else {
+            return unsupported(entry, "an entry with no type");
+        };
+        let (mode, ty) = match written.kind() {
+            K::ProofType => (t::Mode::Val, self.proof_ty(written)?),
+            K::RefType => {
+                let mode = if written.child(K::Mut).is_some() {
+                    t::Mode::Mut
+                } else {
+                    t::Mode::Shr
+                };
+                let Some(inner) = written
+                    .children()
+                    .find(|c| crate::items::is_type_node(c.kind()))
+                else {
+                    return unsupported(written, "a borrow of nothing");
+                };
+                (mode, self.permission_ty(inner)?)
+            }
+            _ => (t::Mode::Val, self.permission_ty(written)?),
+        };
+        let (token, name) = match entry.child(K::Ident) {
+            Some(name) => (name, name.text(self.text)),
+            None => (entry, "_"),
+        };
+        Ok((self.declare(token, name, ty, false), mode, ty))
+    }
+
+    /// A permission written in a contract: for now, the root permissions
+    /// (`perm.root`), as the declarations `std::perm` holds them by.
+    fn permission_ty(&mut self, written: Node<'a>) -> R<t::TyId> {
+        if written.kind() == K::PathType
+            && let Some(Def::Builtin(i)) = self.def_of_type_path(written)
+        {
+            let name = proverb_resolve::names::BUILTIN[i as usize].0;
+            if ["Abort", "Heap", "Globals"].contains(&name) {
+                let path = self.path(format!("std::perm::{name}"));
+                return Ok(self.intern(t::Ty::Adt {
+                    path,
+                    args: Vec::new(),
+                    indices: Vec::new(),
+                }));
+            }
+        }
+        unsupported(written, "a permission other than a root in a contract")
+    }
+
+    /// What the last name of a path type refers to.
+    fn def_of_type_path(&self, n: Node<'_>) -> Option<Def> {
+        let seg = n.children().filter(|c| c.kind() == K::PathSeg).last()?;
+        let tok = seg.children().find(|c| c.kind() == K::Ident)?;
+        let uses = &self.resolved.files[self.file.0 as usize].uses;
+        uses.binary_search_by_key(&tok.index(), |u| u.at)
+            .ok()
+            .map(|i| uses[i].def)
     }
 
     /// The type parameters in scope, each with the bounds whose receiver
@@ -1184,7 +1316,10 @@ impl<'a> Emit<'a> {
             }
             K::AssignExpr => self.assign(n)?,
             K::BinExpr => self.binary(n)?,
-            K::PrefixExpr => self.prefix(n)?,
+            K::PrefixExpr => match self.negative_lit(n) {
+                Some(lit) => t::ExprKind::Lit(lit?),
+                None => self.prefix(n)?,
+            },
             K::CallExpr => self.call(n)?,
             K::MethodCall => self.method_call(n)?,
             K::StructExpr => self.struct_expr(n)?,
@@ -1244,6 +1379,19 @@ impl<'a> Emit<'a> {
         Ok(lit)
     }
 
+    /// `-N`, a negative literal: checking types it as one value.
+    fn negative_lit(&mut self, n: Node<'a>) -> Option<R<t::Lit>> {
+        if self.operator_token(n) != Some("-") {
+            return None;
+        }
+        let operand = n.children().find(|c| !c.is_token())?;
+        let tok = operand.children().next().filter(|t| t.kind() == K::Int)?;
+        if operand.kind() != K::Lit || self.body.exprs.contains_key(&operand.index()) {
+            return None;
+        }
+        Some(self.lit_token(operand, tok, true))
+    }
+
     fn if_expr(&mut self, n: Node<'a>) -> R<t::ExprKind> {
         if n.child(K::Let).is_some() {
             return unsupported(n, "`if let`");
@@ -1262,11 +1410,15 @@ impl<'a> Emit<'a> {
         })
     }
 
+    /// The operator of a binary or prefix expression, all its tokens
+    /// (`==>` is more than one).
     fn operator_token(&self, n: Node<'a>) -> Option<&'a str> {
-        let text = self.text;
-        n.children()
-            .find(|c| c.is_token() && !matches!(c.kind(), K::LParen | K::RParen))
-            .map(|tok| tok.text(text))
+        let mut toks = n
+            .children()
+            .filter(|c| c.is_token() && !matches!(c.kind(), K::LParen | K::RParen));
+        let first = toks.next()?;
+        let last = toks.last().unwrap_or(first);
+        Some(&self.text[first.span().start as usize..last.span().end as usize])
     }
 
     /// An operator on primitive operands: the operation the compiler
@@ -1821,7 +1973,12 @@ fn emit_where(
             .node(f.node)
             .child(K::Block)
             .is_some_and(|b| !crate::check::elided(b));
-        let tree = match checked.bodies.get(i).and_then(|b| b.as_ref()) {
+        let checked_body = checked
+            .bodies
+            .get(i)
+            .and_then(|b| b.as_ref())
+            .or_else(|| checked.logical.get(i).and_then(|b| b.as_ref()));
+        let tree = match checked_body {
             Some(body) => emit_fn(resolved, sigs, body, id),
             None if !has_body => emit_fn(resolved, sigs, &empty, id),
             None => Err(Unsupported {
