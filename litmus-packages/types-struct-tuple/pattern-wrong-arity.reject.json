@@ -13,6 +13,6 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "Pair has 2 fields; the pattern names 1 and has no `..`"
+    "contains": "`Pair` has 2 fields; the pattern names 1 and has no `..`"
   }
 }
