@@ -19,7 +19,8 @@ extended to `==>`, and asked that the fact be nameable.
 | F2 | Where may a name go, and where is it in scope in its chain? | (a) any operand of a chain of one operator but the last; in scope in the later operands; (b) the first operand only, in scope in the immediate right operand | (a) |
 | F3 | Does `==>` give and name its left operand? | (a) yes: `logic.facts.flow` revised to cover `==>`, and `(h: c) ==> d` binds `h: @c`; (b) `==>` gives the fact but takes no name | (a) |
 | F4 | What does `(h: c) \|\| d` mean when `d` uses `h`? | (a) `c \|\| (!c ==> d)`, any `c`, equivalent to `c \|\| d` when `c` is decided; (b) allowed only for a decided `c` | (a) |
-| F5 | Does a name on a link of an `if`/`while` condition or a match guard reach the branch, body or arm? | (a) yes, from the top-level `&&` chain only, as a `let` link's bindings do; never the `else`, never from inside `\|\|` or parentheses; (b) no, only later operands | (a) |
+| F5 | Does a name on a link of an `if`/`while` condition or a match guard reach the branch, body or arm? | (a) yes, from the top-level `&&` chain only, as a `let` link's bindings do; (b) no: only later operands of its chain; the branch gets the whole condition's proof (`if g:`) | (b), the owner's choice |
+| F6 | How is a part of a named whole condition projected in the branch? | (a) `prove!(a)`, found from the facts in scope (every link is one in the then branch), and std lemmas `and_left(g)` / `and_right(g)` in the lemma library for an explicit `by`; (b) built-in syntax such as `g.0` | (a) |
 
 ## Log
 
@@ -52,3 +53,18 @@ in the RFC:
 - Precedence with mixed operators.
 - Comparison chains, `by` slots, quantifiers and match guards.
 - Elaboration's reading of a dependent `&&` and `||` changes F4: `c || (!c ==> d)` is sound for any `c`.
+
+### 2026-12-09, simpler scope
+
+The owner agreed with the rules but preferred a simpler scope: an
+operand's name is visible only within the rest of its expression, never
+in the branch. The branch gets the whole condition's proof. F5 is now
+(b) and the RFC says so. The RFC now shows how to name a part of `g` in
+the branch: `prove!(a)` from the facts in scope, or an explicit std
+lemma (new F6). `let` bindings still reach the branch. They are values,
+not proofs, so the split is deliberate, and the RFC explains why. F4
+stays (a). The dependent reading `c || (!c ==> d)` is sound for any `c`
+and is how elaboration lowers it, so limiting it to a decided `c` would
+add a rule without making anything sounder. Fixtures: the three
+names-reach-branch accepts are now rejects, a later-guard-link accept
+was added, and the projection accept was added (31 in all).
