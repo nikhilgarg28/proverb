@@ -1,0 +1,7 @@
+//~ question: Is a generic enum whose payload may be linear rejected when it goes out of scope unmoved?
+//~ spec: elab.table, types.param.discard
+//~ rfc: 0034
+
+enum Maybe<T> { Nothing, Just(T) }
+
+fn keep<T: ?Discard>(m: Maybe<T>) {} //~ error[P0311]: m may be linear and is never consumed
