@@ -347,7 +347,7 @@ structure TyScope where
   deriving Inhabited
 
 def logicalStd : List String :=
-  ["Nat", "Int", "Prop", "Seq", "Set", "Lifetime", "AllocId", "Addr", "Asset", "Bool"]
+  ["Nat", "Int", "Prop", "Set", "Lifetime", "AllocId", "Addr", "Asset", "Bool"]
 
 /-- The names of a path written as `PathSeg` nodes, with the generic
 arguments of the last. -/

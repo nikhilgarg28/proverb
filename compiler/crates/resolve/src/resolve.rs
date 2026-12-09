@@ -581,7 +581,7 @@ impl<'w> R<'w> {
             self.type_namespace = save.3;
             let logical = match self.canonical(def) {
                 Def::Builtin(i) => {
-                    ["Nat", "Int", "Prop", "Seq", "Set"].contains(&BUILTIN[i as usize].0)
+                    ["Nat", "Int", "Prop", "Set"].contains(&BUILTIN[i as usize].0)
                 }
                 Def::Planned(i) => ["Lifetime", "AllocId", "Addr", "Asset", "Bool"]
                     .contains(&PLANNED[i as usize].0),
