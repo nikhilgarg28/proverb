@@ -603,6 +603,21 @@ enum, that of the fields of the variant it holds. -/
 def glueBody (p : IPlace) (t : Kernel.Ty) : FxM IStmt := do
   if let some (f, args) := dropFn P t then
     return ← glueCall (← callee P f args) p
+  if let .array elem len := t then
+    -- Each element's glue, first to last, in a loop over the index.
+    let .lit n := len | throw (EraseError.of (unsupported "an array whose length is a parameter"))
+    let g ← glue P elem
+    let i ← temp (.int 64 false)
+    let done ← temp .bool
+    let fx ← get
+    let label := fx.nextLabel
+    set { fx with nextLabel := label + 1 }
+    let drop ← glueCall g { p with path := p.path ++ [.element (.local i)] }
+    -- `i < n`, so `i + 1` fits.
+    let body := IStmt.block [.assign ⟨done, []⟩ (.prim .eq .checked (.read ⟨i, []⟩) (.integer 64 false n)),
+      .ite (.read ⟨done, []⟩) (.brk label) (.block []), drop,
+      .assign ⟨i, []⟩ (.prim .add .proved (.read ⟨i, []⟩) (.integer 64 false 1))]
+    return .block [.assign ⟨i, []⟩ (.use (.integer 64 false 0)), .loop label body]
   let calls ← match t with
     | .tuple ts => glueParts P p ts .field
     | .named n _ _ =>

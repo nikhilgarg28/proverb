@@ -253,6 +253,19 @@ def addCalls (a b : String × List Ty × List (Arg KTm KTy)) : S :=
       (.var "r" u32 (.assign (loc "r") (call "add" [] [.val (.copy (loc "a")), .val (.copy (loc "b"))])
         (.ret (.copy (loc "r")) []))))))
 
+/-- `let a = [g0, g1]; let b = [g2, g3]; drop(a); consume::<[Guard; 2]>(b)`:
+an array whose elements have cleanup, ended here and in a generic body. -/
+def guardArrays : S :=
+  let A : Ty := .array guard (.lit 2)
+  let arr (a : String) (x y : String) (rest : S) : S :=
+    .var a A (.assign (loc a) (.array guard [.move (loc x), .move (loc y)]) rest)
+  let rest : S :=
+    .var "u" (.tuple []) (.assign (loc "u") (call "drop" [A] [.val (.move (loc "a"))])
+      (.var "r" u32 (.assign (loc "r") (call "consume" [A] [.val (.move (loc "b"))])
+        (.ret (.copy (loc "r")) []))))
+  withGuard "g0" 1 (withGuard "g1" 2 (withGuard "g2" 3 (withGuard "g3" 4
+    (arr "a" "g0" "g1" (arr "b" "g2" "g3" rest)))))
+
 def cases : List (String × Ty × S) := [
   ("a value of a type parameter dropped in a generic body", u32,
     withGuard "g" 1 (addCalls ("consume", [guard], [.val (.move (loc "g"))])
@@ -270,6 +283,7 @@ def cases : List (String × Ty × S) := [
   ("a generic struct whose Drop implementation is bounded, dropped in a generic body", u32,
     addCalls ("vhold_dropper", [.int 8 false], [.val (int 1 8 false)])
       ("vhold_dropper", [u64], [.val (int 2 64 false)])),
+  ("an array of a type that implements Drop, dropped here and in a generic body", u32, guardArrays),
   ("an identity at two instances", i32,
     .var "a" i32 (.assign (loc "a") (call "id" [i32] [.val (int 5 32 true)])
       (.var "b" (.int 8 false) (.assign (loc "b") (call "id" [.int 8 false] [.val (int 7 8 false)])

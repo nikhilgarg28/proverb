@@ -626,6 +626,55 @@ impl Fx<'_, '_> {
             let id = self.callee(&f, args)?;
             return Ok(call(self, id, p));
         }
+        if let Ty::Array { elem, len } = t {
+            // Each element's glue, first to last, in a loop over the index.
+            let c::Len::Lit { n } = len else {
+                return Err(unsupported("an array whose length is a parameter"));
+            };
+            let g = self.glue(elem)?;
+            let u64t = RTy::Int {
+                bits: 64,
+                signed: false,
+            };
+            let u64c = |v: u64| Operand::Integer {
+                bits: 64,
+                signed: false,
+                value: IntegerValue::Unsigned(u128::from(v)),
+            };
+            let i = self.temp(u64t);
+            let init = self.emit(Stmt::Assign(Place::local(i), Value::Use(u64c(0))));
+            let done = self.temp(RTy::Bool);
+            let test = self.emit(Stmt::Assign(
+                Place::local(done),
+                Value::Prim(
+                    Op::Eq,
+                    Overflow::Checked,
+                    Operand::Read(Place::local(i)),
+                    u64c(*n),
+                ),
+            ));
+            let label = self.next_label;
+            self.next_label += 1;
+            let brk = self.emit(Stmt::Break(label));
+            let stay = self.emit(Stmt::Block(vec![]));
+            let exit = self.emit(Stmt::If(Operand::Read(Place::local(done)), brk, stay));
+            let mut q = p.clone();
+            q.path.push(Proj::Element(Index::Local(i)));
+            let drop = call(self, g, q);
+            // `i < n`, so `i + 1` fits.
+            let step = self.emit(Stmt::Assign(
+                Place::local(i),
+                Value::Prim(
+                    Op::Add,
+                    Overflow::Proved,
+                    Operand::Read(Place::local(i)),
+                    u64c(1),
+                ),
+            ));
+            let body = self.emit(Stmt::Block(vec![test, exit, drop, step]));
+            let looped = self.emit(Stmt::Loop(label, body));
+            return Ok(self.emit(Stmt::Block(vec![init, looped])));
+        }
         let calls = match t {
             Ty::Tuple { elems } => parts(self, &p, elems, &Proj::Field)?,
             Ty::Named { .. } if self.cx.structs.contains_key(named(t)) => {
