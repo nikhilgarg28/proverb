@@ -10,11 +10,13 @@ struct Countdown { n: u32 }
 impl Iterator for Countdown {
     type Item = u32;
     type Needs = ();
+    #[open]
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<u32>>, a: ModelOf<Self>) -> Prop {
         if b.n === 0 { item === None && a === b }
-        else { item === Some(b.n) && a.n === b.n - 1 }
+        else { item === Some(b.n) && a.n + 1 === b.n }
     }
     // claims the count never changes, which a step breaks
+    #[open]
     logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop { n.n === o.n }
     logic fn within_start(o: ModelOf<Self>) -> @(Self::within(o, o)) { _ }
     logic fn within_step(o: ModelOf<Self>, b: ModelOf<Self>, item: ModelOf<Option<u32>>,

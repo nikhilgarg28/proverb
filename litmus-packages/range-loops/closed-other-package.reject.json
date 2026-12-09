@@ -1,0 +1,20 @@
+{
+  "question": "Does another package see nothing of a body not marked `#[open]`?",
+  "spec": [
+    "logic.unfold.open",
+    "logic.unfold.dependencies"
+  ],
+  "rfc": "0041",
+  "issue": "issues/range-loops.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ntemps = { path = \"../temps\" }\n",
+    "app/src/lib.prvb": "use temps::Celsius;\nfn f(t: Celsius) needs(@(t.deg === -5)) {\n    prove!(Celsius::freezing(t));\n}\n",
+    "temps/Proverb.toml": "manifest-version = 1\n[package]\nname = \"temps\"\nversion = \"0.1.0\"\n",
+    "temps/src/lib.prvb": "pub struct Celsius { pub deg: Int }\nimpl Celsius {\n    pub logic fn freezing(c: Celsius) -> Prop { c.deg <= 0 }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove"
+  }
+}
