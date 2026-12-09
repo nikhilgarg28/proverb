@@ -13,6 +13,7 @@ This is tooling. It is not part of what is proved, and its functions need
 not be total.
 -/
 import Reference.Resolve
+import Reference.Parse.Lex
 import Reference.Check
 import Reference.ContractLookup
 import Reference.DependentRewrite
@@ -142,9 +143,18 @@ def main (args : List String) : IO UInt32 := do
           | .ok b => Json.mkObj [("selected", toJson b)]
           | .error e => Json.mkObj [("error", toJson e)])) inp out
   | ["organization", inp, out] => run Organization.compareCases inp out
+  | ["lex", inp, out] => run (fun input => do
+      let texts ← input.getArr?
+      return Json.arr (← texts.mapM fun t => do
+        let text ← t.getStr?
+        let (toks, errs, covered) := Parse.lex text.toUTF8
+        return Json.mkObj [
+          ("covered", toJson covered),
+          ("tokens", Json.arr (toks.map fun k => Json.arr #[jstr k.kind, toJson k.start, toJson k.stop])),
+          ("errors", Json.arr (errs.map fun e => Json.arr #[toJson e.code, toJson e.at_]))])) inp out
   | ["unfolding", inp, out] => run (fun input => do
       let requests ← fromJson? input (α := Array Unfolding.Request)
       return toJson (requests.map Unfolding.permits)) inp out
   | _ =>
-    IO.eprintln "usage: reference resolve|types|unfolding|configuration|organization <in> <out>"
+    IO.eprintln "usage: reference resolve|types|unfolding|configuration|organization|lex <in> <out>"
     return 2

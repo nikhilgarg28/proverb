@@ -1,0 +1,4 @@
+struct Empty();
+struct Both(u16, bool) { x: u32 }
+struct Open(u16, bool)
+fn f(p: P) { let P(a, .., b, ..) = p; }
