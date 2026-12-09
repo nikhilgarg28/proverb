@@ -206,6 +206,30 @@ fn g(n: u32, d: u32) -> u32 {
 }
 ```
 
+r[ops.match.named]
+A branch may be named, so that a proof of its test is a local of that
+name. `if h: c { a } else { b }`, with `c` a Boolean expression and no
+`let` link, binds `h` to a proof of `c` (`@c`) in `a`, and to a proof of
+`!c` in `b` and in every later branch of its `else if` chain. In
+`else if g: d`, `g` is `@d` in its branch and `@(!d)` in the branches
+after it. A plain `else` takes no name. In a `match` whose scrutinee is a
+place `s`, the arm `h: p => e` binds `h` in `e`, and in its guard, to a
+proof of `s == p`, with `p`'s bindings standing for the parts of `s` they
+name; the guard is not part of it, and the arm gives no name to later
+arms. A name is an ordinary local: it may be reused, by a later branch
+too, and the later binding hides the earlier from there on; a name is
+never in scope in a branch before its own. A name on an arm whose pattern
+cannot fail (`_`, a binding), on an arm with alternatives or a range, or
+on an arm of a `match` whose scrutinee is not a place, is an error.
+Unnamed branches know what they know today, as facts with no name.
+
+```
+fn f(n: u32) -> u32 {
+    if h: n > 0 { pos(n)#(h) } else { zero(n)#(h) }    // accept: h is @(n > 0), then @(!(n > 0))
+}
+match m { Some(x) => x, h: _ => 0 }                     // reject: ops.match.named (this arm's pattern cannot fail)
+```
+
 ## Conditional and looping matches
 
 r[ops.match.if-let]
