@@ -1,7 +1,7 @@
 {
   "question": "Is a `let` whose pattern can fail rejected?",
   "spec": [
-    "pat.refutable"
+    "ops.pat.refutable"
   ],
   "rfc": "0029",
   "entry": "app",

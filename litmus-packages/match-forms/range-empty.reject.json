@@ -1,7 +1,7 @@
 {
   "question": "Is a range pattern that matches nothing rejected?",
   "spec": [
-    "pat.range"
+    "ops.pat.range"
   ],
   "rfc": "0029",
   "entry": "app",
