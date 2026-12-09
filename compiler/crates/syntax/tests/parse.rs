@@ -1,6 +1,7 @@
 //! The parser against the litmus programs, against damaged copies of them,
 //! and against the recorded text of its error messages.
 
+use proverb_syntax::configuration::{Atom, Configuration, select};
 use proverb_syntax::kind::Kind;
 use proverb_syntax::{Parsed, Source, codes, lex, parse, render_json, render_text};
 use std::fs;
@@ -256,6 +257,12 @@ fn the_messages_are_as_recorded() {
         let name = case.file_name().unwrap().to_string_lossy().to_string();
         let parsed = parse(&text);
         check(&text, &parsed);
+        // selection reads the attributes (`syntax.attr`)
+        let configuration = Configuration {
+            declared: [Atom::Flag("test".into())].into(),
+            enabled: Default::default(),
+        };
+        let parsed = select(parsed, &text, &configuration);
         assert!(!parsed.diags.is_empty(), "{name} is accepted");
         let source = Source::new(&name, &text);
         let mut out = String::new();

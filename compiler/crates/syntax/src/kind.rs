@@ -208,6 +208,8 @@ kinds! {
         ConstParam,
         Bounds,
         Bound,
+        DeriveArgs,
+        DeriveArg,
         WhereClause,
         WherePred,
         Params,
