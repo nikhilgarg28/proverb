@@ -1,0 +1,17 @@
+{
+  "question": "May a script's frontmatter declare a path dependency, relative to the script's directory?",
+  "spec": [
+    "pkg.script.frontmatter",
+    "pkg.script.lock"
+  ],
+  "rfc": "0026",
+  "entry": "tools",
+  "files": {
+    "helper/Proverb.toml": "[package]\nname = \"helper\"\n",
+    "helper/src/lib.prvb": "pub fn value() -> u32 { 2u32 }\n",
+    "tools/run.prvb": "#!/usr/bin/env -S proverb run\n---proverb\n[dependencies]\nhelper = { path = \"../helper\" }\n---\n\nfn main() {\n    let x = helper::value();\n}\n"
+  },
+  "unparsed": {
+    "tools/run.prvb": "RFC 0026 frontmatter is not parsed yet; this is paper source."
+  }
+}
