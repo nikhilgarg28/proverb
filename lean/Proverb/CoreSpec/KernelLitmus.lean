@@ -426,6 +426,40 @@ structure TraitCase where
   body : S
   expect : String
 
+/-- `struct Wrap<T> { v: T }`. -/
+def wrapDecl : StructDecl :=
+  { name := "Wrap", typeParams := [{ name := "T" }], fields := [("v", .param "T")], plain := true }
+def wrapOf (T : Ty) : Ty := .named "Wrap" [T] []
+
+/-- `impl<T: Flag> Flag for Wrap<T> { type Out = bool; get = wrap_get; }`. -/
+def wrapImpl (ps : List TyParam := [{ name := "T", bounds := ["Flag"] }]) (ty : Ty := wrapOf (.param "T")) : Impl :=
+  { typeParams := ps, ty, trait := "Flag", witness := star, assocTys := [("Out", .bool)],
+    members := [("get", "wrap_get")] }
+
+/-- `fn wrap_get<T: Flag>(x: &Wrap<T>) -> bool { true }`. -/
+def wrapGetSig (ps : List TyParam := [{ name := "T", bounds := ["Flag"] }]) : Sig :=
+  { typeParams := ps, params := [("x", .shr, wrapOf (.param "T"))], ret := .owned .bool }
+
+/-- Generic implementations (`core.syntax.decls`, `core.check.trait`): an
+implementation's parameters are matched against the receiver, its bounds
+hold there, and its functions take its parameters first. -/
+def genericImplCases : List TraitCase :=
+  let case_ (name : String) (recv : Ty) (expect : String) (impls := [flagImpl, wrapImpl])
+      (getSig := wrapGetSig) : TraitCase :=
+    { name, impls, structs := [wrapDecl],
+      fns := [("pair_get", pairGetSig), ("wrap_get", getSig)],
+      bodies := [("pair_get", pairGetBody), ("wrap_get", retBool true)],
+      sig := { params := [("p", .val, recv)], ret := .owned .bool }, body := getOf recv "p", expect }
+  [ case_ "a member called at an instance of a generic implementation" (wrapOf pair) "ok",
+    case_ "a member called at a nested instance of a generic implementation" (wrapOf (wrapOf pair)) "ok",
+    case_ "a generic implementation whose bound does not hold" (wrapOf .bool) "core.check.trait",
+    case_ "a generic implementation overlapping a concrete one" (wrapOf pair) "core.check.trait"
+      (impls := [flagImpl, wrapImpl, { wrapImpl [] (wrapOf pair) with members := [("get", "pair_get")] }]),
+    case_ "a generic implementation whose function does not take its parameters first" (wrapOf pair)
+      "core.check.trait" (getSig := { wrapGetSig with typeParams := [{ name := "T" }] }),
+    case_ "a generic implementation with a parameter not in its type" pair "core.check.trait"
+      (impls := [{ flagImpl with typeParams := [{ name := "U" }] }]) ]
+
 def traitCases : List TraitCase := [
   { name := "a member called at a concrete receiver", sig := concreteSig, body := getOf pair "p", expect := "ok" },
   { name := "a member called at a receiver with no implementation", impls := [], sig := concreteSig,
@@ -464,7 +498,7 @@ def traitCases : List TraitCase := [
     sig := callerSig, body := retBool true, expect := "core.check.join" },
   { name := "an erased function implementing a runtime member",
     fns := [("pair_get", { pairGetSig with erased := true })], sig := concreteSig, body := getOf pair "p",
-    expect := "fn.erase" }]
+    expect := "fn.erase" }] ++ genericImplCases
 
 /-- A trait case as a program: `withDecls`, the trait `Flag`, the case's
 implementations and functions, and its `main`. -/

@@ -3107,10 +3107,29 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
         let Some(t) = p.traits.iter().find(|t| t.name == i.r#trait) else {
             fail!(Rule::CheckTrait, "no trait {}", i.r#trait)
         };
+        let vars: Vec<String> = i.type_params.iter().map(|q| q.name.clone()).collect();
+        let mut head = vec![];
+        for t in std::iter::once(&i.ty).chain(&i.args) {
+            super::kernel::ty_params_of(t, &mut head);
+        }
+        if !vars.iter().all(|a| head.contains(a)) {
+            fail!(
+                Rule::CheckTrait,
+                "a parameter of an implementation of {} is not in its type or arguments",
+                i.r#trait
+            )
+        }
+        if !vars.is_empty() && i.witness.any_var(&|_| true) {
+            fail!(
+                Rule::CheckTrait,
+                "a generic implementation of {} gives a witness that mentions a variable",
+                i.r#trait
+            )
+        }
         let same = p
             .impls
             .iter()
-            .filter(|j| j.ty == i.ty && j.r#trait == i.r#trait && j.args == i.args)
+            .filter(|j| super::kernel::impls_overlap(j, i))
             .count();
         if same != 1 {
             fail!(
@@ -3143,9 +3162,20 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
                     i.r#trait
                 )
             };
-            let Some(fs) = k.sig(&super::Callee::Fn { g: f.clone() }) else {
+            let Some(mut fs) = k.sig(&super::Callee::Fn { g: f.clone() }) else {
                 fail!(Rule::CheckTrait, "no function {f}")
             };
+            // The function takes the implementation's parameters first, as
+            // it declares them.
+            if fs.type_params.len() < vars.len()
+                || fs.type_params[..vars.len()] != i.type_params[..]
+            {
+                fail!(
+                    Rule::CheckTrait,
+                    "{f} does not take the parameters of its implementation first"
+                )
+            }
+            fs.type_params.drain(..vars.len());
             let mut types = vec![("Self".to_string(), i.ty.clone())];
             types.extend(t.params.iter().cloned().zip(i.args.iter().cloned()));
             let exp = k.subst_sig(&types, msig);

@@ -762,7 +762,13 @@ An abstract receiver uses its declared bound (including supertraits);
 a concrete receiver uses the independently checked unique implementation
 and must satisfy its bounds and logical-index constraints. The member's
 own generic arguments are checked too. Runtime members, logical members,
-laws and defaults share this selection. The kernel checks logical calls
+laws and defaults share this selection. An implementation `impl<a..>`
+applies to a receiver and arguments its head matches, with each of `a..`
+taking the type it matches and each of their bounds holding there; every
+`a` occurs in the head. Two implementations of one trait whose heads unify,
+with their parameters renamed apart, are rejected, so at most one applies.
+Each function an implementation names takes `a..` first, as declared, and
+then the member's own parameters. The kernel checks logical calls
 against their declarations and checks their definitions under the ordinary
 totality rules; an implementation is not evidence for its own unproved law.
 
