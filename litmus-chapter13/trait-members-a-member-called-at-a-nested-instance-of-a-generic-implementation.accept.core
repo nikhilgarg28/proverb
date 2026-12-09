@@ -22,7 +22,7 @@ impl Flag for Pair {
     get = pair_get;
 }
 
-impl Flag for Wrap<T> {
+impl<T: Flag> Flag for Wrap<T> {
     witness := Bool.true;
     type Out = bool;
     get = wrap_get;
