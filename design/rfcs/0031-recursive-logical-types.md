@@ -1,4 +1,4 @@
-# RFC 0030: Recursive and nested logical types
+# RFC 0031: Recursive and nested logical types
 
 - **Status:** proposed
 - **Issue:** issues/recursive-logical-types.md
@@ -42,7 +42,7 @@ This RFC proposes:
    measures over nested types are provable with arithmetic alone.
 
 Accepting this RFC authorizes the rules of
-[chapter 32](../../spec/32-proposed-recursive-logical-types.md) and the
+[chapter 33](../../spec/33-proposed-recursive-logical-types.md) and the
 revisions it lists. It changes no accepted program: today the compiler
 neither types nor elaborates a recursive logical type.
 

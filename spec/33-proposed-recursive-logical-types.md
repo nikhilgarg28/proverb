@@ -1,7 +1,7 @@
-# 32. Proposed: recursive and nested logical types (RFC 0030)
+# 33. Proposed: recursive and nested logical types (RFC 0031)
 
 **Every rule in this chapter is proposed by
-[RFC 0030](../design/rfcs/0030-recursive-logical-types.md). None is
+[RFC 0031](../design/rfcs/0031-recursive-logical-types.md). None is
 accepted and none is implemented.** If the RFC is accepted, the `types.*`
 rules move to chapter 2 beside `types.class.logical`,
 `logic.fn.total.nested` to chapter 5, and `core.decl.inductive` to
@@ -12,7 +12,7 @@ r[types.logical.recursive]
 A struct or enum declared `Logical` may mention itself in the declared
 types of its fields. Each such *self-reference* is the whole declared
 type of a field (a *direct* self-reference) or a nested self-reference
-([types.logical.recursive.nested](32-proposed-recursive-logical-types.md)).
+([types.logical.recursive.nested](33-proposed-recursive-logical-types.md)).
 It is never inside a logical function type, a proof type, a permission, a
 type parameter's argument, an associated type, `Snap`, `ModelOf`, an
 opaque logical type or a trait, and never in a logical index. The type
@@ -32,7 +32,7 @@ r[types.logical.recursive.nested]
 A self-reference may be an argument of another logical struct or enum
 `C`, or a component of a tuple, at a parameter of `C` that `C` declares
 with no bound other than `Logical` and that `C`'s own fields use only as
-[types.logical.recursive](32-proposed-recursive-logical-types.md) allows
+[types.logical.recursive](33-proposed-recursive-logical-types.md) allows
 a self-reference. This reads `C`'s declaration, private fields included.
 A tuple counts as a logical struct with one parameter per component.
 
@@ -112,7 +112,7 @@ until the owner decides the RFC.
 
 | Rule | Revision |
 |---|---|
-| `types.class.logical` | Adds: "It may mention itself as [types.logical.recursive](32-proposed-recursive-logical-types.md) allows; its type parameters are logical types." |
+| `types.class.logical` | Adds: "It may mention itself as [types.logical.recursive](33-proposed-recursive-logical-types.md) allows; its type parameters are logical types." |
 | `logic.fn.total` | Adds a reference to `logic.fn.total.nested` for what counts as structural. |
-| `core.syntax.decls` | "logic functions and logical types" becomes "logic functions, and logical types as inductive declarations ([core.decl.inductive](32-proposed-recursive-logical-types.md))". |
+| `core.syntax.decls` | "logic functions and logical types" becomes "logic functions, and logical types as inductive declarations ([core.decl.inductive](33-proposed-recursive-logical-types.md))". |
 | `core.syntax.terms` | Adds: the kernel's prelude includes `Acc`, `WellFounded`, `WellFounded.fix`, `WellFounded.fix_eq`, the well-foundedness of `<` on `Nat`, and `PProd`. |
