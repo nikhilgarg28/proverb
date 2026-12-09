@@ -15,6 +15,7 @@ pub mod items;
 mod queries;
 pub mod replay;
 pub mod ty;
+pub mod typed_out;
 
 pub use check::{Body, BodyCall, BodyLocal, Lending};
 pub use items::{

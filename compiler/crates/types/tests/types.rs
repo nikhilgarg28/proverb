@@ -128,6 +128,9 @@ fn everything_at(sources: &[PackageSource], threads: usize) -> Vec<u8> {
             body.implementations
         );
     }
+    for (file, tree) in proverb_types::typed_out::emit_all(&resolved, &checked) {
+        out += &format!("typed {file}: {tree:?}\n");
+    }
     let mut bytes = out.into_bytes();
     bytes.extend(postcard::to_allocvec(&checked.sigs).unwrap());
     for body in checked.bodies.iter().flatten() {
