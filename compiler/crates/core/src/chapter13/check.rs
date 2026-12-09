@@ -2727,6 +2727,26 @@ impl<'k, 'p> Checker<'k, 'p> {
                 );
                 Ok(Some((s.remove_local(x), rest)))
             }
+            Stmt::Clear { p, rest } => {
+                let (rp, t, c) = self.place(&s, p)?;
+                need!(
+                    rp.clearable(),
+                    Rule::CheckClear,
+                    "the place is not a local or a field of one"
+                );
+                need!(
+                    self.discardable(&t, &c),
+                    Rule::CheckClear,
+                    "the place is neither moved-out nor plain"
+                );
+                need!(
+                    self.can_write(&s, &rp),
+                    Rule::CheckHold,
+                    "the place is held, or is not exclusive"
+                );
+                let s1 = self.writes(s, &rp, Content::Moved)?;
+                Ok(Some((s1, rest)))
+            }
             Stmt::Hold {
                 x,
                 exclusive,

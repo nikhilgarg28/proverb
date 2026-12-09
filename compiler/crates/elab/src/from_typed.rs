@@ -559,6 +559,10 @@ enum Frame {
     End {
         x: String,
     },
+    /// End the plain value in a place (`clear`, RFC 0032).
+    Clear {
+        p: c::Place,
+    },
     /// Open a struct or tuple place, so its fields move one by one.
     Unpack {
         p: c::Place,
@@ -588,6 +592,7 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                 Frame::Var { x, ty } => (c::Stmt::Var { x, ty, rest }, vec![], chain),
                 Frame::Assign { p, r } => (c::Stmt::Assign { p, r, rest }, vec![], chain),
                 Frame::End { x } => (c::Stmt::EndE { x, rest }, vec![], chain),
+                Frame::Clear { p } => (c::Stmt::Clear { p, rest }, vec![], chain),
                 Frame::Unpack { p } => (c::Stmt::Unpack { p, rest }, vec![], chain),
                 Frame::Join {
                     j,
@@ -1133,7 +1138,41 @@ impl<'a> Body<'a> {
             K::Match { scrutinee, arms } => self.match_(scrutinee, arms, dest),
             K::Assign { place, value } => {
                 let p = self.place(place)?;
-                self.expr_into(value, Dest::Place(p, e.node))?;
+                let initialized = match &p {
+                    c::Place::Loc { x } => self.seg.flow.whole.contains(x),
+                    _ => return unsupported(e.node, "an assignment to a part of a place"),
+                };
+                if !initialized {
+                    self.expr_into(value, Dest::Place(p, e.node))?;
+                } else {
+                    // `elab.overwrite`: the new value first, then the old
+                    // one ends, then the place is initialized.
+                    let mut o = self.operand(value)?;
+                    if self.ended() {
+                        return Ok(());
+                    }
+                    if let c::Operand::Copy { p: q } | c::Operand::Move { p: q } = &o
+                        && root(q) == root(&p)
+                    {
+                        let ty = self.ty(value)?;
+                        let t = self.temp(ty.clone());
+                        self.write(c::Place::Loc { x: t.clone() }, c::RVal::Use { o });
+                        let tp = c::Place::Loc { x: t.clone() };
+                        o = if ty.is_copy() {
+                            c::Operand::Copy { p: tp }
+                        } else {
+                            self.seg.flow.whole.remove(&t);
+                            c::Operand::Move { p: tp }
+                        };
+                    }
+                    let ty = self.ty(place)?;
+                    if self.tys.env.plain(&ty) {
+                        self.push(Frame::Clear { p: p.clone() });
+                    } else {
+                        self.drop_value(p.clone(), &ty)?;
+                    }
+                    self.write_at(e.node, p, c::RVal::Use { o });
+                }
                 self.unit_into(dest);
                 Ok(())
             }

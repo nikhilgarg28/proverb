@@ -486,6 +486,7 @@ inductive ErasedBody : Stmt Tm LT → Prop
   | jump {j as} : (∀ a ∈ as, a.noStatic = true) → ErasedBody (.jump j as)
   | ret {o gs} : o.noStatic = true → (∀ a ∈ gs, a.noStatic = true) → ErasedBody (.ret o gs)
   | endE {x s} : ErasedBody s → ErasedBody (.endE x s)
+  | clear {p s} : p.noStatic = true → ErasedBody s → ErasedBody (.clear p s)
   | hold {x e p us s} : p.noStatic = true → ErasedBody s → ErasedBody (.hold x e p us s)
   | release {x zs s} : ErasedBody s → ErasedBody (.release x zs s)
 
@@ -502,7 +503,8 @@ def ErasedSig (fs : FnSig Tm LT) : Prop :=
 /-- The functions a body calls by name. -/
 partial def Stmt.callees : Stmt Tm LT → List (Callee Tm LT)
   | .var _ _ s | .letE _ _ _ s | .take _ _ s | .put _ _ s | .unpack _ s | .destruct _ s
-  | .pack _ _ s | .select _ _ _ s | .endE _ s | .hold _ _ _ _ s | .release _ _ s => s.callees
+  | .pack _ _ s | .select _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s | .release _ _ s =>
+    s.callees
   | .assign _ (.call f ..) s => f.callee :: s.callees
   | .assign _ _ s => s.callees
   | .holdCall _ f _ _ _ _ s => f.callee :: s.callees
@@ -803,6 +805,12 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       (∀ e ∈ S.held, e.1.root ≠ .loc x) →
       Checks J (S.removeLocal x) s →
       Checks J S (.endE x s)
+  /-- `core.check.clear` (RFC 0032): a clearable, writable place whose
+  content `end` would accept becomes moved-out. -/
+  | clear {J S p rp T c S1 s} :
+      PlaceOk K D S p rp T c → rp.clearable = true → Discardable D T c →
+      S.canWrite K rp → Writes K D S rp .moved S1 → Checks J S1 s →
+      Checks J S (.clear p s)
   /-- `core.check.hold`: `p` is whole, and apart from every hold in force by
   the proofs given. `x` names it, with its content. -/
   | hold {J S x ex p rp T t us s} :
