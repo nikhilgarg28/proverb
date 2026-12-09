@@ -2623,6 +2623,9 @@ fn merge(
                 }
                 f.self_ty = f.self_ty.map(&mut mv);
                 f.written_receiver = f.written_receiver.map(&mut mv);
+                for t in f.logical_tys.iter_mut().flatten() {
+                    *t = mv(*t);
+                }
                 for b in &mut f.bounds {
                     b.receiver = mv(b.receiver);
                     for t in &mut b.arguments {
