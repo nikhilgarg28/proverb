@@ -461,7 +461,7 @@
   ],
   "terms": [
     {
-      "node": 110,
+      "node": 112,
       "ty": 1,
       "role": "prop",
       "kind": {
@@ -484,7 +484,7 @@
               }
             },
             {
-              "node": 110,
+              "node": 112,
               "ty": 0,
               "role": "term",
               "kind": {
@@ -556,7 +556,7 @@
                 "role": "proof",
                 "kind": {
                   "prove": {
-                    "node": 110,
+                    "node": 112,
                     "ty": 1,
                     "role": "prop",
                     "kind": {
@@ -579,7 +579,7 @@
                             }
                           },
                           {
-                            "node": 110,
+                            "node": 112,
                             "ty": 0,
                             "role": "term",
                             "kind": {
