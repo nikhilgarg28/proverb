@@ -1,0 +1,2 @@
+logic fn discarded_result(n: Nat) -> Nat { n; }
+logic fn wrong_generic<A: Logical + Copy>(value: A) -> A { 42 }
