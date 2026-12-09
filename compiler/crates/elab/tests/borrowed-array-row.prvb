@@ -9,7 +9,8 @@ fn at<k: Lifetime, T: Copy>(r: Ref<k, Grid<T>>, i: usize, otherwise: &T) -> T
 }
 fn main() -> u32 {
     let g = Grid { rows: [Row { value: 7u32 }, Row { value: 42u32 }] };
-    using r = g.lend();
-    let fallback = 0u32;
-    at(r, 1usize, &fallback)
+    using g.lend() as r {
+        let fallback = 0u32;
+        at(r, 1usize, &fallback)
+    }
 }

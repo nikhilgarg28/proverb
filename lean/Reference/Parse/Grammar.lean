@@ -54,6 +54,9 @@ structure PS where
   /-- in the head of `if`, `while`, `for`, `match` and `using`, a `{` after
   a path opens the body, not a struct literal -/
   noStruct : Bool := false
+  /-- in the head of a `using` block, an `as` ends the expression and begins
+  the pattern (`ops.using.as`) -/
+  noCast : Bool := false
   /-- elements read in the innermost list that counts them -/
   count : Nat := 0
   /-- whether the innermost list of positional patterns has had its `..` -/
@@ -114,6 +117,16 @@ def prevEnd : P Nat := do
 
 def setNoStruct (b : Bool) : P Unit := modify fun s => { s with noStruct := b }
 def noStruct : P Bool := return (← get).noStruct
+
+/-- Inside brackets of their own, `{` after a path is a struct literal and
+`as` a cast again. What was in force before. -/
+def enterBrackets : P (Bool × Bool) := do
+  let s ← get
+  set { s with noStruct := false, noCast := false }
+  return (s.noStruct, s.noCast)
+
+def leaveBrackets (b : Bool × Bool) : P Unit :=
+  modify fun s => { s with noStruct := b.1, noCast := b.2 }
 
 -- Building.
 
@@ -871,8 +884,7 @@ partial def listHere (c : String) (atElem : P Bool) (elem : P Unit) : P Unit := 
   let o ← tok 0
   bump
   -- inside brackets, `{` after a path is a struct literal again
-  let ns ← noStruct
-  setNoStruct false
+  let ns ← enterBrackets
   repeat
     if ← eat c then break
     if ← atElem then
@@ -884,7 +896,7 @@ partial def listHere (c : String) (atElem : P Bool) (elem : P Unit) : P Unit := 
       if ← atElem then fail EXPECTED (← prevEnd)
     if (← givesUpList c) || (← at_ "LBrace") then unclosed o
     expected
-  setNoStruct ns
+  leaveBrackets ns
 
 -- Types.
 
@@ -1045,7 +1057,9 @@ partial def patInner : P Nat := do
       pure "TuplePat"
     | "Ident" | "SelfUpper" =>
       let absolute ← eat "ColonColon"
-      let single := !absolute && !["ColonColon", "LParen", "LBrace"].contains (← nth 1)
+      -- before the body of a `using`, a `{` is the body's
+      let brace := (← nth 1) == "LBrace" && !(← noStruct)
+      let single := !absolute && !["ColonColon", "LParen"].contains (← nth 1) && !brace
       bump
       if single then pure "IdentPat"
       else
@@ -1055,6 +1069,7 @@ partial def patInner : P Nat := do
         match ← nth 0 with
         | "LParen" => positionalPatterns; pure "TupleStructPat"
         | "LBrace" =>
+          if ← noStruct then return ← close m "PathPat"
           listHere "RBrace" (return (← atAny ["Ident", "DotDot"]) || (← atAttribute)) do
             let f ← openN
             attributes
@@ -1081,10 +1096,9 @@ partial def headExpr : P Unit := do
   setNoStruct before
 
 partial def exprInBrackets : P Unit := do
-  let before ← noStruct
-  setNoStruct false
+  let before ← enterBrackets
   expr
-  setNoStruct before
+  leaveBrackets before
 
 partial def exprBp (min : Nat) : P Nat := do
   if ← atAttribute then
@@ -1096,7 +1110,7 @@ partial def exprBp (min : Nat) : P Nat := do
   let mut compared := false
   repeat
     let some op ← infixOp | break
-    if op.left < min then break
+    if op.left < min || (op.cls == "Cast" && (← get).noCast) then break
     let opStart := (← tok 0).start
     let m ← openBefore lhs
     if op.cls == "Cast" then
@@ -1262,8 +1276,7 @@ partial def atom : P Nat := do
     -- `()`, `(e)` or `(a, b)`
     let o ← tok 0
     bump
-    let ns ← noStruct
-    setNoStruct false
+    let ns ← enterBrackets
     let mut kind := "TupleExpr"
     if !(← at_ "RParen") then
       expr
@@ -1274,14 +1287,13 @@ partial def atom : P Nat := do
     if !(← eat "RParen") then
       if ← atExprStart then fail EXPECTED (← prevEnd)
       unclosed o
-    setNoStruct ns
+    leaveBrackets ns
     close m kind
   | "LBracket" =>
     -- `[a, b]` or `[a; n]`
     let o ← tok 0
     bump
-    let ns ← noStruct
-    setNoStruct false
+    let ns ← enterBrackets
     let mut kind := "ArrayExpr"
     if !(← at_ "RBracket") then
       expr
@@ -1293,7 +1305,7 @@ partial def atom : P Nat := do
           if !(← atExprStart) then break
           expr
     if !(← eat "RBracket") then unclosed o
-    setNoStruct ns
+    leaveBrackets ns
     close m kind
   | "LBrace" => abandon; block
   | "If" => ifExpr; close m "IfExpr"
@@ -1317,6 +1329,8 @@ partial def atom : P Nat := do
     close m "ForExpr"
   | "Using" =>
     usingHead
+    -- a `using` has a body; there is no statement form
+    if ← at_ "Semi" then expected
     body
     close m "UsingExpr"
   | "Continue" => bump; close m "ContinueExpr"
@@ -1413,12 +1427,30 @@ partial def formatLiteral : P Nat := do
     | _ => break
   close m "FormatLit"
 
-/-- `using pattern = scope`, up to the body or `;`. -/
+/-- `using [<K>] HEAD [as PAT]`, up to the body (`ops.using`). -/
 partial def usingHead : P Unit := do
   bump
-  pat
-  expect "Eq"
-  headExpr
+  -- `<K>`, the key's names; a `<` that does not close after a pattern
+  -- starts a qualified path in the head
+  if ← at_ "Lt" then
+    let saved ← get
+    let key ← tryCatch (do
+        let k ← openN
+        bump
+        pat
+        if ← eat "Gt" then
+          discard <| close k "UsingKey"
+          return true
+        return false)
+      (fun _ => return false)
+    if !key then set saved
+  let before ← get
+  modify fun s => { s with noStruct := true, noCast := true }
+  discard <| exprBp 3
+  -- `using x = e` is the old spelling
+  if ← at_ "Eq" then expected
+  if ← eat "As" then pat
+  modify fun s => { s with noStruct := before.noStruct, noCast := before.noCast }
 
 partial def body : P Unit := do
   if ← at_ "LBrace" then discard block else expected
@@ -1437,8 +1469,7 @@ partial def ifExpr : P Unit := do
 partial def matchArms : P Unit := do
   let o ← tok 0
   bump
-  let ns ← noStruct
-  setNoStruct false
+  let ns ← enterBrackets
   repeat
     if ← eat "RBrace" then break
     if !(← atPatStart) && !(← atAttribute) then
@@ -1458,7 +1489,7 @@ partial def matchArms : P Unit := do
     discard <| close m "MatchArm"
     if !(← eat "Comma") then
       if !(← at_ "RBrace") && !blockLike && (← atPatStart) then fail EXPECTED (← prevEnd)
-  setNoStruct ns
+  leaveBrackets ns
 
 /-- `move |x, y: T| -> R body` -/
 partial def closure : P Unit := do
@@ -1522,8 +1553,7 @@ partial def block : P Nat := do
   let m ← openN
   let o ← tok 0
   bump
-  let ns ← noStruct
-  setNoStruct false
+  let ns ← enterBrackets
   repeat
     if ← eat "RBrace" then break
     if ← at_ "Eof" then unclosed o
@@ -1532,7 +1562,7 @@ partial def block : P Nat := do
     if (← get).pos == before then
       if ← atAny ["RParen", "RBracket"] then fail STRAY (← tok 0).start
       expected
-  setNoStruct ns
+  leaveBrackets ns
   close m "Block"
 
 partial def stmt : P Unit := do
@@ -1558,18 +1588,6 @@ partial def stmt : P Unit := do
     if ← eat "Eq" then expr
     endOfStmt
     discard <| close m "LetStmt"
-  | "Using" =>
-    usingHead
-    if ← at_ "LBrace" then
-      -- the block form: the scope lasts for the block
-      discard block
-      let scope ← close m "UsingExpr"
-      let s ← openBefore scope
-      discard <| eat "Semi"
-      discard <| close s "ExprStmt"
-    else
-      endOfStmt
-      discard <| close m "UsingStmt"
   | "Rewrite" =>
     bump
     expr
