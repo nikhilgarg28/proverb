@@ -674,7 +674,8 @@ hold must be restored before its owner can resume access.
 
 r[core.check.drop-def]
 The `drop` method of a `Drop` implementation is written with `&mut self`
-and checked as a function that takes `self` by value. At each return the
+for the type at its own type parameters, each with the bounds the type
+declares and no others, and checked as a function that takes `self` by value. At each return the
 place `self` is open or whole; elaboration then drops every field that is
 still whole, in declaration order, and a field of a linear type must
 already be moved-out. The return rule for `&mut` parameters does not apply

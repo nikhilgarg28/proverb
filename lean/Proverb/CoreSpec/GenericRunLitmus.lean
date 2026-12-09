@@ -172,6 +172,20 @@ def holderDropSig : Sg :=
   { typeParams := [{ name := "T" }], params := [("self", .mut, holder T)], ret := .owned (.tuple [])
     dropDef := true }
 
+/-- `struct VHold<T: Val> { v: T }` with `impl<T: Val> Drop for
+VHold<T>`, whose `drop` calls a member of the bound:
+`fn drop(&mut self) { let n = Val::val(&self.v); }`. -/
+def vhold (t : Ty) : Ty := .named "VHold" [t] []
+def valT : TyParam := { name := "T", bounds := ["Val"] }
+def vholdDecl : StructDecl :=
+  { name := "VHold", typeParams := [valT], fields := [("v", T)], drop := some "vhold_drop" }
+def vholdDropSig : Sg :=
+  { typeParams := [valT], params := [("self", .mut, vhold T)], ret := .owned (.tuple []), dropDef := true }
+def vholdDropBody : S :=
+  .var "n" u32 (.assign (loc "n")
+    (.call { callee := .member "Val" [T] "val" } [.shr (.field (loc "self") "v")] [] [] [])
+    (.ret (.const .unit) []))
+
 /-- `drop(x); n` -/
 def dropThen (t : Ty) (x : String) (n : Int) : S :=
   .var "u" (.tuple []) (.assign (loc "u") (call "drop" [t] [.val (.move (loc x))])
@@ -197,7 +211,10 @@ def droppers : List (String × Sg × S) :=
    ("opt_drop", dropperSig, dropper (gopt T) (.variant (gopt T) "Some" [.move (loc "x")] []) 3),
    ("tup_drop", dropperSig, dropper (.tuple [T, u32]) (.tuple [.move (loc "x"), int 5 32 false]) 4),
    ("hold_drop", dropperSig, dropper (holder T) (.struct (holder T) [("v", .move (loc "x"))] []) 5),
-   ("holder_drop", holderDropSig, .ret (.const .unit) [])]
+   ("holder_drop", holderDropSig, .ret (.const .unit) []),
+   ("vhold_drop", vholdDropSig, vholdDropBody),
+   ("vhold_dropper", { dropperSig with typeParams := [valT] },
+     dropper (vhold T) (.struct (vhold T) [("v", .move (loc "x"))] []) 6)]
 
 /-- The generic functions every program declares. -/
 def generics : List (String × Sg × S) :=
@@ -209,7 +226,7 @@ def withGenerics (P : Program) : Program :=
   let (u8Sig, u8Body) := valFn (.int 8 false) 10
   let (u64Sig, u64Body) := valFn u64 20
   { P with
-    structs := P.structs ++ [gpairDecl, guardDecl, outerDecl, holderDecl]
+    structs := P.structs ++ [gpairDecl, guardDecl, outerDecl, holderDecl, vholdDecl]
     enums := P.enums ++ [goptDecl]
     traits := P.traits ++ [valTrait, bigTrait]
     impls := P.impls ++ [valImpl (.int 8 false) "u8_val", valImpl u64 "u64_val", pairValImpl] ++ bigImpls
@@ -250,6 +267,9 @@ def cases : List (String × Ty × S) := [
   ("a generic struct that implements Drop, dropped in a generic body", u32,
     withGuard "g" 1 (addCalls ("hold_drop", [guard], [.val (.move (loc "g"))])
       ("hold_drop", [u32], [.val (int 7 32 false)]))),
+  ("a generic struct whose Drop implementation is bounded, dropped in a generic body", u32,
+    addCalls ("vhold_dropper", [.int 8 false], [.val (int 1 8 false)])
+      ("vhold_dropper", [u64], [.val (int 2 64 false)])),
   ("an identity at two instances", i32,
     .var "a" i32 (.assign (loc "a") (call "id" [i32] [.val (int 5 32 true)])
       (.var "b" (.int 8 false) (.assign (loc "b") (call "id" [.int 8 false] [.val (int 7 8 false)])
