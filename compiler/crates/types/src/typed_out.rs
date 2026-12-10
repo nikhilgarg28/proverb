@@ -782,6 +782,12 @@ impl<'a> Emit<'a> {
                 lang: self.lang_item(decl),
                 ..t::FnAttrs::default()
             },
+            unwritten: self
+                .body
+                .unwritten
+                .iter()
+                .filter_map(|n| self.local_index.get(n).copied())
+                .collect(),
             locals: std::mem::take(&mut self.locals),
             body,
         })

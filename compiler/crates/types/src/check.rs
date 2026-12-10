@@ -11,6 +11,7 @@ use crate::codes;
 mod by;
 pub(crate) mod chain;
 mod patterns;
+mod unused;
 pub(crate) mod usefulness;
 use crate::items::{
     AdtKind, AdtSig, Filled, FnId, FnSig, Generic, GenericKind, ImplId, Lower, Mode, Reader, Sigs,
@@ -144,6 +145,10 @@ struct Local {
 enum Origin {
     Param,
     Receiver,
+    /// a `needs` entry
+    Need,
+    /// a named result
+    Result,
     /// `let x = e;` or a pattern of one
     Let,
     /// `let x = &p;`
@@ -264,6 +269,10 @@ pub struct Body {
     /// left to search (`types.logical`; issues/narrowing-conversions.md),
     /// sorted.
     pub to_nat: Vec<u32>,
+    /// The `needs` entries and the names of proofs that nothing in the
+    /// source names, by declaring token, sorted: whether a proof found by
+    /// search uses each is elaboration's to say (RFC 0050 U2).
+    pub unwritten: Vec<u32>,
 }
 
 impl CallImpl {
@@ -430,6 +439,8 @@ struct Fcx<'c, 'r> {
     /// the type of each expression checked, when they are kept
     exprs: Vec<(u32, Ty)>,
     pats: Vec<(u32, Ty)>,
+    /// `Body::unwritten`
+    unwritten: Vec<u32>,
     calls: Vec<(u32, FnId, Vec<Ty>)>,
     /// checking the call of `f(..) # (..)`, which records its target
     contract_call: bool,
@@ -620,11 +631,13 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     });
     if logic {
         fcx.logical(|s| s.body(body, f.ret, why));
+        fcx.unused_locals(decl);
         let mut result = fcx.finish();
         result.logical = result.body.take();
         return result;
     }
     fcx.body(body, f.ret, why);
+    fcx.unused_locals(decl);
     fcx.finish()
 }
 
@@ -651,6 +664,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             result: false,
             exprs: Vec::new(),
             pats: Vec::new(),
+            unwritten: Vec::new(),
             calls: Vec::new(),
             contract_call: false,
             exit_tails: Vec::new(),
@@ -1716,7 +1730,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     mode,
                     span: name.span(),
                     deferred: false,
-                    origin: Origin::Param,
+                    origin: Origin::Need,
                 },
             );
         }
@@ -1755,7 +1769,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         mode: Mode::Val,
                         span: name.span(),
                         deferred: false,
-                        origin: Origin::Param,
+                        origin: Origin::Result,
                     },
                 );
             }
@@ -2924,6 +2938,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     to_nat.dedup();
                     to_nat
                 },
+                unwritten: {
+                    let mut unwritten = self.unwritten;
+                    unwritten.sort_unstable();
+                    unwritten
+                },
             }),
             logical: None,
         }
@@ -3923,7 +3942,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             format!("{doing} here"),
         );
         d = match (mode, origin) {
-            (Mode::Shr, Origin::Param) => d
+            (Mode::Shr, Origin::Param | Origin::Need) => d
                 .also(span, "taken by `&`")
                 .help(format!("take `{name}` by `&mut` to change it")),
             (Mode::Shr, Origin::Receiver) => d

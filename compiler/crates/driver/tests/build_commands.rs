@@ -428,8 +428,14 @@ fn source_entry_rejects_obligations_and_unsupported_results() {
         w.write("main.prvb", source);
         let out = w.run(&["check", "--executable", "--json", "main.prvb"]);
         assert!(!out.status.success(), "{source}");
-        let d: Value = serde_json::from_slice(&out.stdout).unwrap();
-        assert_eq!(d["code"], "P0902", "{source}: {d}");
+        // the errors, after any warning (an unused `x`)
+        let codes: Vec<Value> = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .filter(|d| d["severity"] != "warning")
+            .map(|d| d["code"].clone())
+            .collect();
+        assert_eq!(codes, ["P0902"], "{source}");
     }
     w.write("main.prvb", "fn main() gives(@(true)) {}");
     success(w.run(&["check", "--executable", "main.prvb"]));
@@ -776,7 +782,7 @@ fn configurations_share_the_items_they_select_alike() {
 fn cli_diagnostic_pages_are_executable_examples() {
     let w = Workspace::new();
     for page in [
-        "P0023", "P0113", "W0001", "P0902", "P0903", "P0904", "P0905",
+        "P0023", "P0113", "W0001", "W0002", "W0003", "W0005", "P0902", "P0903", "P0904", "P0905",
     ] {
         success(w.run(&["explain", page]));
         let text = fs::read_to_string(root().join(format!("diagnostics/{page}.md"))).unwrap();
