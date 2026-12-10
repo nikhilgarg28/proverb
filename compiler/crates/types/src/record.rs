@@ -33,8 +33,11 @@ pub enum Dep {
     File(FileId),
     /// the standard library in use, and its language items
     Std,
-    /// a set the checker derives from the whole program (traits that
-    /// require themselves, traits with invalid associated types)
+    /// a set the checker derives from the whole program: 0 the traits that
+    /// require themselves, 1 the traits with invalid associated types, 2
+    /// the extern types and their layouts, 3 the implementations whose
+    /// receiver is not known, 4 whether any implementation has equality
+    /// bounds
     Derived(u8),
 }
 

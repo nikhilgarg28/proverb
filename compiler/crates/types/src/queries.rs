@@ -711,6 +711,14 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         key.sort_by(|a, b| a.rank().cmp(&b.rank()));
         let checked = &self.sigs.checked_programs.0;
         if checked.lock().is_ok_and(|c| c.contains(&key)) {
+            // the checks below read these sets; a hit consults them too
+            for d in &key {
+                if let Dependency::Trait(_) = d {
+                    crate::record::record(crate::record::Dep::Derived(0));
+                    crate::record::record(crate::record::Dep::Derived(1));
+                    break;
+                }
+            }
             return Ok(());
         }
         // no query runs over a trait that requires itself, or one whose
