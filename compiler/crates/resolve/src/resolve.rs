@@ -2662,10 +2662,22 @@ impl<'w> R<'w> {
             }
         }
         let mut results: Vec<Node<'w>> = Vec::new();
+        // `#[decreases(e)]`'s measure is over the parameters
+        // (`logic.fn.total`): resolved once they are bound
+        let measures: Vec<Node<'w>> = n
+            .children()
+            .filter_map(proverb_syntax::decreases_measure)
+            .collect();
         for c in n.children() {
             match c.kind() {
                 Kind::Generics => self.generics(c),
-                Kind::Params => self.params(c, LocalKind::Param),
+                Kind::Params => {
+                    self.params(c, LocalKind::Param);
+                    for &m in &measures {
+                        self.walk(m);
+                    }
+                }
+                Kind::Attr if proverb_syntax::decreases_measure(c).is_some() => {}
                 Kind::Ret => {
                     if let Some(named) = c.child(Kind::NamedRet) {
                         let scope = self.locals.len();

@@ -716,6 +716,17 @@ impl<'a> Emit<'a> {
         let needs = self.needs(decl, f)?;
         let (result, result_parts) = self.result(decl, ret)?;
         let gives = self.gives(decl, f)?;
+        // `#[decreases(e)]`: the measure, logical code over the parameters
+        // (`logic.fn.total`)
+        let decreases = match decl.children().find_map(proverb_syntax::decreases_measure) {
+            Some(m) => {
+                let was = std::mem::replace(&mut self.logic, true);
+                let e = self.term(m);
+                self.logic = was;
+                Some(e?)
+            }
+            None => None,
+        };
         let body = match decl.child(K::Block).filter(|b| !crate::check::elided(*b)) {
             Some(block) if !f.logic || f.permission_step => Some(self.block(block)?),
             // a logic fn's body is logical code: a term, or a proof
@@ -737,6 +748,7 @@ impl<'a> Emit<'a> {
             result,
             result_parts,
             gives,
+            decreases,
             attrs: t::FnAttrs {
                 lang: self.lang_item(decl),
                 ..t::FnAttrs::default()

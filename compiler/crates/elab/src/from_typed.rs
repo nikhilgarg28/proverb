@@ -25,6 +25,7 @@ use std::mem;
 use proverb_core::chapter13 as c;
 use proverb_typed as t;
 
+mod fuel;
 mod holes;
 mod linear;
 mod logic;
@@ -535,6 +536,9 @@ pub struct LogicDef {
     pub ty: c::Tm,
     pub value: c::Tm,
     pub holes: Vec<holes::Hole>,
+    /// A fn with a measure: `value` is its functional, `f.body`
+    /// (`elab.logic.fuel`).
+    pub fuel: Option<fuel::Fuel>,
 }
 
 /// A form of the source this stage does not elaborate yet.
@@ -699,7 +703,7 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 Some(v) => v.clone(),
                 None => tys.logic_fn(f, &local_names(f))?,
             };
-            if !def.holes.is_empty() {
+            if !def.holes.is_empty() || def.fuel.is_some() {
                 return Ok(Elaborated::Pending(Box::new(Pending {
                     name,
                     file: d.file,
@@ -1186,6 +1190,53 @@ pub(crate) fn fill_definitions(
             c::kernel::lower_closed(t)
                 .or_else(|_| unsupported(node, "a logic fn the kernel does not represent"))
         };
+        if let Some(shape) = &def.fuel {
+            // `f.body`, `f.fuel`, `f`, then the equation `f.unfold`
+            // (`elab.logic.fuel`).
+            let functional = lower(&value)?;
+            let mut defs = vec![proverb_core::proof_kernel::Definition {
+                name: fuel::body_name(&name),
+                r#type: lower(&fuel::body_type(shape))?,
+                value: functional.clone(),
+                opaque_body: false,
+            }];
+            for f in fuel::definitions(&name, shape) {
+                defs.push(proverb_core::proof_kernel::Definition {
+                    name: f.name,
+                    r#type: lower(&f.ty)?,
+                    value: lower(&f.value)?,
+                    opaque_body: false,
+                });
+            }
+            let mut admitted = true;
+            for d in defs {
+                if admitted && k.admit_definition(d.clone()).is_err() {
+                    failed.push((name.clone(), not_admitted()));
+                    admitted = false;
+                }
+                p.definitions.push(d);
+            }
+            if admitted && shape.level == 1 {
+                let functional = c::kernel::embed(&functional);
+                // A body congruence does not pass leaves the fn without its
+                // equation: `unfold!` of it then finds no proof.
+                if let Ok(theorems) = fuel::equation(&k, &p.inductives, &name, shape, &functional) {
+                    for t in theorems {
+                        let d = proverb_core::proof_kernel::Definition {
+                            name: t.name,
+                            r#type: lower(&t.ty)?,
+                            value: lower(&t.value)?,
+                            opaque_body: false,
+                        };
+                        if k.admit_definition(d.clone()).is_err() {
+                            break;
+                        }
+                        p.definitions.push(d);
+                    }
+                }
+            }
+            continue;
+        }
         let d = proverb_core::proof_kernel::Definition {
             r#type: lower(&def.ty)?,
             value: lower(&value)?,

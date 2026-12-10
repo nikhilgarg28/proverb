@@ -259,6 +259,31 @@ fn reflexivity(
         .then(|| apps(c::kernel::c("Eq.refl", &[1]), [(*ty).clone(), (*x).clone()]))
 }
 
+/// The equation of an opening, `f(xs) = unfold!(f(xs))` for a fn with a
+/// measure: its theorem `f.unfold` at the call's arguments
+/// (`elab.logic.fuel`). The right side names the fn's functional.
+fn opening(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm) -> Option<c::Tm> {
+    let ("Eq", _, args) = spine(goal)? else {
+        return None;
+    };
+    let [_, call, opened] = args.as_slice() else {
+        return None;
+    };
+    let (f, _, xs) = spine(call)?;
+    let (body, _, _) = spine(opened)?;
+    if body != super::fuel::body_name(f) {
+        return None;
+    }
+    let proof = apps(
+        c::kernel::c(&super::fuel::unfold_name(f), &[]),
+        xs.into_iter().cloned(),
+    );
+    let a = c::LogicalTy::Ty {
+        r#type: goal.clone(),
+    };
+    k.has_type(l, &proof, &a).then_some(proof)
+}
+
 pub(super) fn derive(
     k: &c::kernel::Kernel<'_>,
     l: &[(String, c::LogicalTy)],
@@ -290,8 +315,11 @@ pub(super) fn derive(
     {
         return Some(t);
     }
+    // A computed proof of a closed goal is checked here: `compute`
+    // proposes the decider's proof whatever the decider returns.
     if closed(goal)
         && let Some(t) = compute(goal)
+        && k.has_type(l, &t, a)
     {
         return Some(t);
     }
@@ -303,7 +331,9 @@ pub(super) fn derive(
     }
     let (head, _, args) = spine(goal)?;
     match (head, args.as_slice()) {
-        ("Eq", _) => reflexivity(k, l, goal).or_else(|| super::linear::prove(k, l, goal).ok()),
+        ("Eq", _) => reflexivity(k, l, goal)
+            .or_else(|| opening(k, l, goal))
+            .or_else(|| super::linear::prove(k, l, goal).ok()),
         ("False", []) => super::linear::prove(k, l, goal).ok(),
         ("Int.le", [zero, e]) if is_int_zero(zero) => int_nonneg(k, l, e),
         ("Nat.le", [x, y]) => {

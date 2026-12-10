@@ -109,7 +109,6 @@ fn std::logical::bit_not	elaboration: a logic fn without a body is not supported
 fn std::logical::shl	elaboration: a logic fn without a body is not supported yet
 fn std::logical::shr	elaboration: a logic fn without a body is not supported yet
 fn std::logical::bit	elaboration: a logic fn without a body is not supported yet
-fn std::logical::count_finite	elaboration: a recursive call that is not structural is not supported yet
 fn std::logical::impl#3::sum	elaboration: a logic fn without a body is not supported yet
 fn std::logical::impl#4::difference	elaboration: a logic fn without a body is not supported yet
 fn std::logical::impl#5::product	elaboration: a logic fn without a body is not supported yet
@@ -174,8 +173,8 @@ fn std::prim::impl#0::overflowing_shl	uses: it uses `std::logical::pow2`, which 
 fn std::prim::impl#0::wrapping_shr	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#0::checked_shr	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#0::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#0::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#0::count_ones	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::count_zeros	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#0::leading_zeros	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#0::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#0::rotate_left	elaboration: no fact in scope proves what this needs
@@ -208,8 +207,8 @@ fn std::prim::impl#1::overflowing_shl	uses: it uses `std::logical::pow2`, which 
 fn std::prim::impl#1::wrapping_shr	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#1::checked_shr	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#1::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#1::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#1::count_ones	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#1::count_zeros	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#1::leading_zeros	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#1::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#1::rotate_left	elaboration: no fact in scope proves what this needs
@@ -242,8 +241,8 @@ fn std::prim::impl#2::overflowing_shl	uses: it uses `std::logical::pow2`, which 
 fn std::prim::impl#2::wrapping_shr	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#2::checked_shr	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#2::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#2::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#2::count_ones	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#2::count_zeros	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#2::leading_zeros	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#2::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#2::rotate_left	elaboration: no fact in scope proves what this needs
@@ -276,8 +275,8 @@ fn std::prim::impl#3::overflowing_shl	uses: it uses `std::logical::pow2`, which 
 fn std::prim::impl#3::wrapping_shr	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#3::checked_shr	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#3::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#3::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#3::count_ones	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#3::count_zeros	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#3::leading_zeros	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#3::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#3::rotate_left	elaboration: no fact in scope proves what this needs
@@ -310,8 +309,8 @@ fn std::prim::impl#4::overflowing_shl	uses: it uses `std::logical::pow2`, which 
 fn std::prim::impl#4::wrapping_shr	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#4::checked_shr	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#4::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#4::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#4::count_ones	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#4::count_zeros	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#4::leading_zeros	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#4::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#4::rotate_left	elaboration: no fact in scope proves what this needs
@@ -344,8 +343,8 @@ fn std::prim::impl#5::overflowing_shl	uses: it uses `std::logical::pow2`, which 
 fn std::prim::impl#5::wrapping_shr	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#5::checked_shr	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#5::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#5::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
+fn std::prim::impl#5::count_ones	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#5::count_zeros	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#5::leading_zeros	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#5::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#5::rotate_left	elaboration: no fact in scope proves what this needs
@@ -376,8 +375,6 @@ fn std::prim::impl#6::overflowing_shl	uses: it uses `std::logical::shl`, which i
 fn std::prim::impl#6::wrapping_shr	uses: it uses `std::logical::shr`, which is not covered
 fn std::prim::impl#6::checked_shr	uses: it uses `std::logical::shr`, which is not covered
 fn std::prim::impl#6::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#6::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#6::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#6::leading_zeros	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#6::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#6::rotate_left	elaboration: no fact in scope proves what this needs
@@ -408,8 +405,6 @@ fn std::prim::impl#7::overflowing_shl	uses: it uses `std::logical::shl`, which i
 fn std::prim::impl#7::wrapping_shr	uses: it uses `std::logical::shr`, which is not covered
 fn std::prim::impl#7::checked_shr	uses: it uses `std::logical::shr`, which is not covered
 fn std::prim::impl#7::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#7::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#7::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#7::leading_zeros	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#7::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#7::rotate_left	elaboration: no fact in scope proves what this needs
@@ -440,8 +435,6 @@ fn std::prim::impl#8::overflowing_shl	uses: it uses `std::logical::shl`, which i
 fn std::prim::impl#8::wrapping_shr	uses: it uses `std::logical::shr`, which is not covered
 fn std::prim::impl#8::checked_shr	uses: it uses `std::logical::shr`, which is not covered
 fn std::prim::impl#8::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#8::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#8::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#8::leading_zeros	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#8::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#8::rotate_left	elaboration: no fact in scope proves what this needs
@@ -472,8 +465,6 @@ fn std::prim::impl#9::overflowing_shl	uses: it uses `std::logical::shl`, which i
 fn std::prim::impl#9::wrapping_shr	uses: it uses `std::logical::shr`, which is not covered
 fn std::prim::impl#9::checked_shr	uses: it uses `std::logical::shr`, which is not covered
 fn std::prim::impl#9::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#9::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#9::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#9::leading_zeros	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#9::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#9::rotate_left	elaboration: no fact in scope proves what this needs
@@ -504,8 +495,6 @@ fn std::prim::impl#10::overflowing_shl	uses: it uses `std::logical::shl`, which 
 fn std::prim::impl#10::wrapping_shr	uses: it uses `std::logical::shr`, which is not covered
 fn std::prim::impl#10::checked_shr	uses: it uses `std::logical::shr`, which is not covered
 fn std::prim::impl#10::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#10::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#10::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#10::leading_zeros	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#10::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#10::rotate_left	elaboration: no fact in scope proves what this needs
@@ -536,8 +525,6 @@ fn std::prim::impl#11::overflowing_shl	uses: it uses `std::logical::shl`, which 
 fn std::prim::impl#11::wrapping_shr	uses: it uses `std::logical::shr`, which is not covered
 fn std::prim::impl#11::checked_shr	uses: it uses `std::logical::shr`, which is not covered
 fn std::prim::impl#11::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#11::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#11::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#11::leading_zeros	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#11::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#11::rotate_left	elaboration: no fact in scope proves what this needs

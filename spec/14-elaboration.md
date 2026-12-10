@@ -89,6 +89,27 @@ A hole is resolved where it stands by the three steps of
 [logic.hole](05-logic.md). The term found is written into the core program.
 If no step succeeds, elaboration fails with the goal and the known facts.
 
+r[elab.logic.fuel]
+A logic fn with a measure, `#[decreases(m)]` (logic.fn.total), elaborates
+to three definitions. Its functional `f.body` is the fn's body with each
+recursive call `f(ys)` written as a call of one more parameter `r`, the
+recursion, at the call's arguments and a proof that `m(ys) < m(xs)`, found
+like any other hole. `f.fuel` is recursion on a `Nat` fuel `k` with
+`m(xs) < k`: at `k + 1` it is `f.body xs` with `f.fuel k` as `r`, and at `0`
+the bound is absurd. `f` itself is `f.fuel (m(xs) + 1)`. So a call at closed
+arguments computes by kernel reduction, and the trusted kernel is unchanged.
+A call at open arguments is not unfolded by conversion: `unfold!(f(xs))` is
+`f.body xs (fun ys _ => f(ys))`, and the equation `f(xs) === unfold!(f(xs))`
+is the theorem `f.unfold`. Elaboration proves it for each such fn whose
+result is not a proof, from two lemmas: any two fuels above the measure
+give the same value (by induction on the fuel), and the functional gives
+equal values for two recursions that agree at every call (by congruence
+through the body). A body that makes a recursive call where congruence does
+not pass leaves `f` without its equation, and `unfold!` of it then has no
+proof: in a type, inside a function value, or under structural recursion.
+A measure is a `Nat`; an `Int` measure and a generic fn with a measure are
+not supported yet.
+
 r[elab.perm-search]
 A permission entry not given explicitly is resolved by comparing its
 required type, with parameters replaced by arguments, against the type of
