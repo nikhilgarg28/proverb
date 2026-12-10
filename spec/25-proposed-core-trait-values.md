@@ -147,8 +147,17 @@ At every `jump`, `continue`, `break` and `return` (of either form) in the
 body of an `open` whose target is outside that body:
 
 - `p` is closed by `pack`, or, with owned access, `p@any` is moved-out, and
-  then `p` is moved-out;
-- no hold is in force on `p@any` or a part of it;
+  then `p` is moved-out, or `p` is left open under the next bullet;
+- no hold is in force on `p@any` or a part of it, except at a `return` of a
+  held place that [core.check.accessor.pass](13-core.md) passes to the
+  caller: a hold on `p@any` or a part of it whose type mentions no name the
+  `open` bound may be returned so, and `p` is then left open. Its
+  restoration obligation then includes closing `p`: when the caller
+  releases the hold ([core.check.release](13-core.md)), `p@any` is whole
+  (as every exclusive yielded component is), `p` is closed as `pack` would
+  close it, and its content is the held content for a hold of mode `&` and
+  the final content for one of mode `&mut`, which is the fresh content that
+  `pack` gives after `&mut` access;
 - the names the `open` bound leave scope. The type of every place of `G`
   that is initialized or lent at the target, of every hold in force, of
   every permission or linear variable of `L` not yet used, and of every
@@ -161,9 +170,10 @@ body of an `open` whose target is outside that body:
 The logical variables the `open` added, and those bound in `s`, are not in
 `L` at the target: `L` there is what the target's parameters and the `L` at
 the `open` give, as at any join ([core.check.join](13-core.md)). `abort` and
-`absurd` leave no state and are not exits. A `return` is not written while
-a hold is in force ([core.check.hold.exit](13-core.md)), so when `p` is
-reached through a hold, the body jumps out and the hold is released first.
+`absurd` leave no state and are not exits. Other than the
+returned hold above, a `return` is not written while a hold is in force
+([core.check.hold.exit](13-core.md)), so when `p` is reached through a hold,
+the body jumps out and the hold is released first.
 
 The propositions of the proof terms passed out do not mention one; the
 proof terms themselves may use facts that do. A function address whose type

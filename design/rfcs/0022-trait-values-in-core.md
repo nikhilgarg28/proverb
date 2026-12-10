@@ -249,7 +249,7 @@ tables agree with the witnesses is proved in erasure, not in the core.
 | `core.any.witness` | `litmus-packages/core-any/rehide-destructured.accept.json`, `litmus-packages/core-any/compound-witness.reject.json`, `litmus-packages/core-any/key-via-lifetime-parameter.reject.json` |
 | `core.any.open` | `litmus-packages/core-any/construct-and-open.accept.json`, `litmus-packages/core-any/logical-binder-open.accept.json`, `litmus-packages/core-any/open-enum-payload.accept.json`, `litmus-packages/core-any/write-through-shared-open.reject.json`, `litmus-packages/core-any/move-from-borrowed-field.reject.json` |
 | `core.any.close` | `litmus-packages/core-any/shared-open-keeps-content.accept.json`, `litmus-packages/core-any/exclusive-open-forgets-content.reject.json` |
-| `core.any.exit` | `litmus-packages/core-any/consume-before-exit.accept.json`, `litmus-packages/core-any/linear-payload-leaks.reject.json`, `litmus-packages/core-any/hidden-type-leaves-open.reject.json`, `litmus-packages/core-any/held-linear-hidden.reject.json` |
+| `core.any.exit` | `litmus-packages/core-any/borrow-into-payload.accept.json`, `litmus-packages/core-any/consume-before-exit.accept.json`, `litmus-packages/core-any/linear-payload-leaks.reject.json`, `litmus-packages/core-any/hidden-type-leaves-open.reject.json`, `litmus-packages/core-any/held-linear-hidden.reject.json` |
 | `core.any.held` | `litmus-packages/core-any/held-open.accept.json` |
 | `core.any.dyn` | `litmus-packages/core-any/construct-and-open.accept.json` |
 | `core.syntax.types` | `litmus-packages/core-any/construct-and-open.accept.json` |
@@ -360,13 +360,14 @@ This narrows `gen.any.type`; a bundling trait with both bounds as
 supertraits is the workaround. The owner also decided (2026-12-10) that the core's run time
 carries the witnesses in the value and `open` binds them as type arguments
 are bound; tables belong to erasure, which proves them faithful as it does
-for shared generic code. Still open from the review, each a question
-for the owner:
+for shared generic code. And (2026-12-10) that an accessor may return a borrow into the
+payload whose type mentions no opened name, as `gen.any.scope` allows: the
+`open` is then closed when the caller releases the borrow, as part of the
+hold's restoration (`core.any.exit`). Still open from the review, each a
+question for the owner:
 
 - what the kernel sees: the snapshot and model type of a trait value type,
   and a logical trait value whose body holds no permission;
-- an accessor that returns a borrow into the payload, which
-  `gen.any.scope` seems to allow and `core.any.exit` forbids.
 
 Examples the review asked for and this draft does not yet have: re-hiding
 under a trait outside the original bound and under a supertrait; `Closed`
