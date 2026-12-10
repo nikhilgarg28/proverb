@@ -494,6 +494,150 @@ theorem div_mod_eq (n m : Nat) : n = Nat.add (Nat.mul (natDiv n m) m) (natMod n 
     show n = Nat.add (Nat.mul (divGo (Nat.succ n) n (Nat.succ j)) (Nat.succ j)) (modGo (Nat.succ n) n (Nat.succ j))
     exact divmod_eq _ _ _ (succ_le_succ' 0 j (zero_le' j)) (le_add _ _)
 
+theorem le_mul_succ' (q j : Nat) : Nat.le q (Nat.mul q (Nat.succ j)) := by
+  show Nat.le q (Nat.add (Nat.mul q j) q)
+  rw [add_comm']
+  exact le_add _ _
+
+/-- A quotient is at most its dividend; with `n / 0 = 0`, for every divisor. -/
+theorem div_le (n m : Nat) : Nat.le (natDiv n m) n := by
+  cases m with
+  | zero => exact zero_le' n
+  | succ j =>
+    have e := div_mod_eq n (Nat.succ j)
+    exact le_trans _ _ _ (le_mul_succ' _ _) (le_trans _ _ _ (le_add _ (natMod n (Nat.succ j))) (le_of_eq' _ _ e.symm))
+
+/-! ## Bit operations
+
+The prelude's `Nat.bitwiseGo` and the three operations over it, and the
+bound every snapshot of a `&`, `|` or `^` result needs: below `2^W` when
+both operands are. -/
+
+/-- The prelude's `pow2`. -/
+noncomputable def pow2' (n : Nat) : Nat :=
+  Nat.rec (motive := fun _ => Nat) 1 (fun _ acc => Nat.mul 2 acc) n
+
+/-- The prelude's `Nat.bitwiseGo`. -/
+noncomputable def bitwiseGo (f : Nat → Nat → Nat) (fuel : Nat) : Nat → Nat → Nat :=
+  Nat.rec (motive := fun _ => Nat → Nat → Nat) (fun _ _ => 0)
+    (fun _ ih a b => Bool.rec (motive := fun _ => Nat)
+      (Nat.add (f (natMod a 2) (natMod b 2)) (Nat.mul 2 (ih (natDiv a 2) (natDiv b 2))))
+      0 (Nat.beq (Nat.add a b) 0)) fuel
+
+noncomputable def natLand (a b : Nat) : Nat :=
+  bitwiseGo (fun p q => Nat.mul p q) (Nat.succ (Nat.add a b)) a b
+noncomputable def natLor (a b : Nat) : Nat :=
+  bitwiseGo (fun p q => Nat.sub (Nat.add p q) (Nat.mul p q)) (Nat.succ (Nat.add a b)) a b
+noncomputable def natXor (a b : Nat) : Nat :=
+  bitwiseGo (fun p q => Nat.sub (Nat.add p q) (Nat.mul 2 (Nat.mul p q))) (Nat.succ (Nat.add a b)) a b
+
+theorem pow2_pos (w : Nat) : Nat.le 1 (pow2' w) := by
+  induction w with
+  | zero => exact Nat.le.refl
+  | succ k ih => exact double_pos _ ih
+
+theorem eq_zero_of_lt_one (a : Nat) (h : Nat.le (Nat.succ a) 1) : a = 0 :=
+  le_antisymm' a 0 (le_of_succ_le_succ' a 0 h) (zero_le' a)
+
+/-- A bit, `0` or `1`, by cases. -/
+theorem bit_cases (p : Nat) (h : Nat.le (Nat.succ p) 2) (P : Nat → Prop) (z : P 0) (o : P 1) : P p := by
+  cases p with
+  | zero => exact z
+  | succ k =>
+    have e : k = 0 := eq_zero_of_lt_one k (le_of_succ_le_succ' _ _ h)
+    rw [e]
+    exact o
+
+theorem mul_two' (q : Nat) : Nat.mul q 2 = Nat.add q q := by
+  show Nat.add (Nat.add (Nat.mul q 0) q) q = Nat.add q q
+  show Nat.add (Nat.add 0 q) q = Nat.add q q
+  rw [zero_add']
+
+/-- Halving keeps below `2^w` what was below `2^(w+1)`. -/
+theorem half_lt (a P : Nat) (h : Nat.le (Nat.succ a) (Nat.mul 2 P)) :
+    Nat.le (Nat.succ (natDiv a 2)) P := by
+  cases hb : Nat.ble (Nat.succ (natDiv a 2)) P with
+  | true => exact ble_true_le _ _ hb
+  | false =>
+    have k : Nat.le P (natDiv a 2) := le_of_succ_le_succ' _ _ (ble_false_lt _ _ hb)
+    have e := div_mod_eq a 2
+    rw [mul_two'] at e
+    have k2 : Nat.le (Nat.add P P) a :=
+      le_trans _ _ _ (add_le_add_right' _ _ P k)
+        (le_trans _ _ _ (add_le_add_left' (natDiv a 2) _ _ k)
+          (le_trans _ _ _ (le_add _ (natMod a 2)) (le_of_eq' _ _ e.symm)))
+    rw [two_mul'] at h
+    exact False.elim (not_succ_le_self' a (le_trans _ _ _ h k2))
+
+/-- `bit + 2g` stays below `2P` when the bit is below `2` and `g` below `P`. -/
+theorem bit_add_lt (bit g P : Nat) (hb : Nat.le (Nat.succ bit) 2) (hg : Nat.le (Nat.succ g) P) :
+    Nat.le (Nat.succ (Nat.add bit (Nat.mul 2 g))) (Nat.mul 2 P) := by
+  rw [two_mul', two_mul', add_comm']
+  have k : Nat.le (Nat.add (Nat.add g g) bit) (Nat.add (Nat.add g g) 1) :=
+    add_le_add_left' _ _ _ (le_of_succ_le_succ' _ _ hb)
+  have e : Nat.add (Nat.succ g) (Nat.succ g) = Nat.succ (Nat.succ (Nat.add g g)) := by
+    show Nat.succ (Nat.add (Nat.succ g) g) = Nat.succ (Nat.succ (Nat.add g g))
+    rw [succ_add']
+  exact le_trans _ _ _ (succ_le_succ' _ _ k)
+    (le_trans _ _ _ (ge_of_eq' _ _ e) (le_trans _ _ _ (add_le_add_right' _ _ _ hg) (add_le_add_left' _ _ _ hg)))
+
+/-- A bitwise operation whose bit function keeps bits bits is below `2^w`
+when both operands are, for every fuel. -/
+theorem bitwise_lt (f : Nat → Nat → Nat)
+    (hf : ∀ p q, Nat.le (Nat.succ p) 2 → Nat.le (Nat.succ q) 2 → Nat.le (Nat.succ (f p q)) 2)
+    (fuel : Nat) : ∀ (w a b : Nat), Nat.le (Nat.succ a) (pow2' w) → Nat.le (Nat.succ b) (pow2' w) →
+      Nat.le (Nat.succ (bitwiseGo f fuel a b)) (pow2' w) := by
+  induction fuel with
+  | zero => intro w a b _ _; exact pow2_pos w
+  | succ k ih =>
+    intro w a b ha hb
+    show Nat.le (Nat.succ (Bool.rec (motive := fun _ => Nat)
+      (Nat.add (f (natMod a 2) (natMod b 2)) (Nat.mul 2 (bitwiseGo f k (natDiv a 2) (natDiv b 2))))
+      0 (Nat.beq (Nat.add a b) 0))) (pow2' w)
+    cases hz : Nat.beq (Nat.add a b) 0 with
+    | true => exact pow2_pos w
+    | false =>
+      cases w with
+      | zero =>
+        have ea : a = 0 := eq_zero_of_lt_one a ha
+        have eb : b = 0 := eq_zero_of_lt_one b hb
+        rw [ea, eb] at hz
+        exact Bool.noConfusion hz
+      | succ j =>
+        have two : Nat.le 1 2 := succ_le_succ' 0 1 (zero_le' 1)
+        exact bit_add_lt _ _ _ (hf _ _ (mod_lt a 2 two) (mod_lt b 2 two))
+          (ih j _ _ (half_lt a _ ha) (half_lt b _ hb))
+
+theorem land_bit (p q : Nat) (hp : Nat.le (Nat.succ p) 2) (hq : Nat.le (Nat.succ q) 2) :
+    Nat.le (Nat.succ (Nat.mul p q)) 2 :=
+  bit_cases p hp (fun p => Nat.le (Nat.succ (Nat.mul p q)) 2)
+    (bit_cases q hq (fun q => Nat.le (Nat.succ (Nat.mul 0 q)) 2) (ble_true_le _ _ rfl) (ble_true_le _ _ rfl))
+    (bit_cases q hq (fun q => Nat.le (Nat.succ (Nat.mul 1 q)) 2) (ble_true_le _ _ rfl) (ble_true_le _ _ rfl))
+
+theorem lor_bit (p q : Nat) (hp : Nat.le (Nat.succ p) 2) (hq : Nat.le (Nat.succ q) 2) :
+    Nat.le (Nat.succ (Nat.sub (Nat.add p q) (Nat.mul p q))) 2 :=
+  bit_cases p hp (fun p => Nat.le (Nat.succ (Nat.sub (Nat.add p q) (Nat.mul p q))) 2)
+    (bit_cases q hq (fun q => Nat.le (Nat.succ (Nat.sub (Nat.add 0 q) (Nat.mul 0 q))) 2) (ble_true_le _ _ rfl) (ble_true_le _ _ rfl))
+    (bit_cases q hq (fun q => Nat.le (Nat.succ (Nat.sub (Nat.add 1 q) (Nat.mul 1 q))) 2) (ble_true_le _ _ rfl) (ble_true_le _ _ rfl))
+
+theorem xor_bit (p q : Nat) (hp : Nat.le (Nat.succ p) 2) (hq : Nat.le (Nat.succ q) 2) :
+    Nat.le (Nat.succ (Nat.sub (Nat.add p q) (Nat.mul 2 (Nat.mul p q)))) 2 :=
+  bit_cases p hp (fun p => Nat.le (Nat.succ (Nat.sub (Nat.add p q) (Nat.mul 2 (Nat.mul p q)))) 2)
+    (bit_cases q hq (fun q => Nat.le (Nat.succ (Nat.sub (Nat.add 0 q) (Nat.mul 2 (Nat.mul 0 q)))) 2) (ble_true_le _ _ rfl) (ble_true_le _ _ rfl))
+    (bit_cases q hq (fun q => Nat.le (Nat.succ (Nat.sub (Nat.add 1 q) (Nat.mul 2 (Nat.mul 1 q)))) 2) (ble_true_le _ _ rfl) (ble_true_le _ _ rfl))
+
+theorem land_lt (w a b : Nat) (ha : Nat.le (Nat.succ a) (pow2' w)) (hb : Nat.le (Nat.succ b) (pow2' w)) :
+    Nat.le (Nat.succ (natLand a b)) (pow2' w) :=
+  bitwise_lt _ land_bit _ w a b ha hb
+
+theorem lor_lt (w a b : Nat) (ha : Nat.le (Nat.succ a) (pow2' w)) (hb : Nat.le (Nat.succ b) (pow2' w)) :
+    Nat.le (Nat.succ (natLor a b)) (pow2' w) :=
+  bitwise_lt _ lor_bit _ w a b ha hb
+
+theorem xor_lt (w a b : Nat) (ha : Nat.le (Nat.succ a) (pow2' w)) (hb : Nat.le (Nat.succ b) (pow2' w)) :
+    Nat.le (Nat.succ (natXor a b)) (pow2' w) :=
+  bitwise_lt _ xor_bit _ w a b ha hb
+
 /-! ## Two's complement
 
 `ofBits h r` is the signed value whose bits are `r`, at a width whose sign
@@ -531,7 +675,8 @@ theorem ofBits_fits (h r : Nat) :
     exact le_trans _ _ _ (sub_le_sub_left' _ _ _ k) (le_of_eq' _ _ e)
 
 #export_definitions exported [
-  "Nat.mod_lt", mod_lt; "Nat.div_mod_eq", div_mod_eq; "Int.ofBits_fits", ofBits_fits;
+  "Nat.mod_lt", mod_lt; "Nat.div_mod_eq", div_mod_eq; "Int.ofBits_fits", ofBits_fits; "Nat.div_le", div_le;
+  "Nat.land_lt", land_lt; "Nat.lor_lt", lor_lt; "Nat.xor_lt", xor_lt;
 
   "Int.subNatNat_nonneg", subNatNat_nonneg; "Int.mul_ofNat_nonneg", mul_ofNat_nonneg;
   "Int.tmod_nonneg", tmod_nonneg;
