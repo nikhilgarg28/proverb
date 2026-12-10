@@ -7,7 +7,9 @@ use proverb_core::chapter13 as c;
 use proverb_resolve::Resolved;
 use proverb_types::typed_out;
 
-use crate::from_typed::{Env, FnOrigins, elaborate, elaborate_program_with_origins};
+use crate::from_typed::{
+    Env, FnOrigins, elaborate, elaborate_program_after, elaborate_program_with_origins,
+};
 
 /// Where a program stops before it is one chapter 13 program, and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,6 +76,78 @@ pub fn chapter13_program(
         why: e.to_string(),
         unproved: e.unproved.as_ref().map(|u| (u.file, e.node, u.help())),
     })
+}
+
+/// The typed trees of a program's own declarations, and of the standard
+/// library's covered ones (`std_not_covered.txt` lists those left out).
+fn trees(
+    resolved: &Resolved,
+    checked: &proverb_types::Checked,
+) -> Result<(Vec<proverb_typed::TypedDecl>, Vec<proverb_typed::TypedDecl>), Stop> {
+    let mut own = vec![];
+    for (_, tree) in typed_out::emit_all(resolved, checked) {
+        own.push(tree.map_err(|why| Stop {
+            stage: "typed trees",
+            why: why.what,
+            unproved: None,
+        })?);
+    }
+    let mut std = vec![];
+    for (_, path, tree) in typed_out::emit_std_named(resolved, checked) {
+        if crate::std_coverage::listed(&path).is_some() {
+            continue;
+        }
+        std.push(tree.map_err(|why| Stop {
+            stage: "typed trees",
+            why: format!("the standard library's `{path}`: {}", why.what),
+            unproved: None,
+        })?);
+    }
+    Ok((own, std))
+}
+
+fn elaboration_stop(e: crate::from_typed::Unsupported) -> Stop {
+    Stop {
+        stage: "elaboration",
+        why: e.to_string(),
+        unproved: e.unproved.as_ref().map(|u| (u.file, e.node, u.help())),
+    }
+}
+
+/// The standard library's covered declarations as one checked program,
+/// after the prelude, every proof the checker found written in: what the
+/// compiler is built with, so that no build checks it again
+/// (`core.syntax.decls`). An error is a rejection that no one declaration
+/// owns, as for [`std_declarations`].
+pub fn std_library(
+    resolved: &Resolved,
+    checked: &proverb_types::Checked,
+    pointer_width: u32,
+) -> Result<c::Program, String> {
+    let (_, std) = trees(resolved, checked).map_err(|s| s.why)?;
+    let env = Env::of(pointer_width, &std);
+    let (program, _) = elaborate_program_with_origins(&env, &std)
+        .map_err(|e| format!("the standard library does not elaborate: {e}"))?;
+    let program = program.after(c::prelude());
+    let fills = c::check::check_program_with(&program, Some(&crate::from_typed::FactSearch))
+        .map_err(|e| format!("the standard library does not check: {e}"))?;
+    Ok(program.filled(&fills))
+}
+
+/// [`chapter13_program`] against `library`, the standard library as
+/// [`std_library`] made it: only the program's own declarations are
+/// elaborated, and they follow the library. Check the result with
+/// [`c::check::check_program_after`], naming the library's functions.
+pub fn chapter13_program_after(
+    resolved: &Resolved,
+    checked: &proverb_types::Checked,
+    pointer_width: u32,
+    library: &c::Program,
+) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
+    let (own, std) = trees(resolved, checked)?;
+    let all: Vec<_> = own.iter().chain(&std).cloned().collect();
+    let env = Env::of(pointer_width, &all);
+    elaborate_program_after(&env, &own, library).map_err(elaboration_stop)
 }
 
 /// Each declaration of the standard library by its kind and canonical
