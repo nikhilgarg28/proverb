@@ -226,10 +226,12 @@ structure NeedsParam (LT : Type) where
   after : Option LT := none
 
 /-- A bound `I<U..>`: a trait and its arguments after the receiver, which
-may name the bounded parameter and the others in scope (`core.check.trait`). -/
+may name the bounded parameter and the others in scope (`core.check.trait`),
+and the associated types it fixes, `I<U.., N = V>` (`core.ty.assoc`). -/
 structure Bound (Tm LT : Type) where
   trait : String
   args : List (CTy Tm LT) := []
+  bindings : List (String × CTy Tm LT) := []
   deriving Inhabited
 
 instance {Tm LT : Type} : Coe String (Bound Tm LT) := ⟨fun trait => { trait }⟩

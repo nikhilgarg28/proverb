@@ -459,6 +459,9 @@ structure Fx where
   nextLabel : Nat := 0
   /-- Set when lowering a shared body. -/
   shared : Option Shared := none
+  /-- The type parameters a shared body keeps, whose bounds may fix their
+  associated types; none in a body at closed types. -/
+  scope : List Kernel.TyParam := []
   /-- The statics the function refers to: member tables and type records,
   each at a concrete type. -/
   tables : Array (Table × Kernel.Ty) := #[]
@@ -504,7 +507,7 @@ section
 variable (P : Kernel.Program)
 
 def closeTy (t : Kernel.Ty) : FxM Kernel.Ty := do
-  return normTy P (t.subst (← get).types id id)
+  return normTy { P with scope := (← get).scope } (t.subst (← get).types id id)
 
 def rtyM (t : Kernel.Ty) : FxM RTy := liftM (rty P t)
 
@@ -1344,10 +1347,12 @@ partial def operands (os : List (Operand KTm KTy)) : LM (List IOperand) := do
 
 end
 
-/-- A signature's parameters and result at closed type arguments. -/
-def closeSig (sig : FnSig KTm KTy) (types : List (String × Kernel.Ty)) :
+/-- A signature's parameters and result at closed type arguments, under
+the type parameters `scope` of a shared body. -/
+def closeSig (sig : FnSig KTm KTy) (types : List (String × Kernel.Ty))
+    (scope : List Kernel.TyParam := []) :
     List (String × Mode × Kernel.Ty) × Result KTm KTy :=
-  let c := fun (t : Kernel.Ty) => normTy P (t.subst types id id)
+  let c := fun (t : Kernel.Ty) => normTy { P with scope } (t.subst types id id)
   (sig.params.map fun (x, m, t) => (x, m, c t),
    match sig.ret with
    | .owned t => .owned (c t)
@@ -1387,7 +1392,7 @@ def target (f : Target KTm KTy) :
       liftE (memberFn P I args m types)
   let some sig := runtimeSig P g | pure none
   let s ← liftE (bindTypes sig.typeParams types)
-  let (params, ret) := closeSig P sig s
+  let (params, ret) := closeSig P sig s (← getThe Fx).scope
   pure (some (g, types, params, ret, sig.intrinsic))
 
 /-- The instance a call target names, its parameters and result; none for
@@ -1777,7 +1782,7 @@ def callShared (f : Target KTm KTy) (as : List (Arg KTm KTy)) (dest : Option IOp
       | throwE (unsupported "a member its trait does not declare")
     let some (_, msig) := members[k]? | throwE (unsupported "a member its trait does not declare")
     let own ← liftE (bindTypes msig.typeParams types)
-    let (params, ret) := closeSig P msig ([("Self", targs[0]!)] ++ own)
+    let (params, ret) := closeSig P msig ([("Self", targs[0]!)] ++ own) (← getThe Fx).scope
     -- The member's own type arguments: records, then tables.
     let mut out := []
     for u in types do
@@ -1803,7 +1808,7 @@ def callShared (f : Target KTm KTy) (as : List (Arg KTm KTy)) (dest : Option IOp
       return some (← dropDyn P l t)
     if sig.intrinsic.isSome then throwE (unsupported "a primitive operation at a type parameter")
     let s ← liftE (bindTypes sig.typeParams types)
-    let (params, ret) := closeSig P sig s
+    let (params, ret) := closeSig P sig s (← getThe Fx).scope
     let mut out := []
     for t in types do
       out := out ++ [.value (← liftM (record P t))]
@@ -2393,7 +2398,7 @@ def lowerShared (inst : Instance) : Except EraseError Lowered := do
     let some b := P.bodies.lookup inst.name | throw (EraseError.of (unsupported "a bodiless generic function, shared"))
     let body ← block P b
     pure (params, result, .block ((← sh).prologue.toList ++ [body]))
-  let ((ps, result, body), fx) ← go.run { types := [] }
+  let ((ps, result, body), fx) ← go.run { types := [], scope := sig.typeParams }
   pure (finish fx s!"{inst.name}<shared>" false ps result (some body))
 
 /-- The shared glue of a constructor, `fn(record: *u8, value: *u8)`: the

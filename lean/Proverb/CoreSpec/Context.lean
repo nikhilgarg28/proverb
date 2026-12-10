@@ -88,7 +88,8 @@ end
 
 /-- A bound with the type parameters in its arguments replaced. -/
 def Bound.subst (b : Bound Tm LT) (types : List (String × CTy Tm LT)) : Bound Tm LT :=
-  { b with args := b.args.map (CTy.subst types id id) }
+  { b with args := b.args.map (CTy.subst types id id),
+           bindings := b.bindings.map fun (n, t) => (n, t.subst types id id) }
 
 /-- `core.ctx.unsized`. -/
 def CTy.unsized : CTy Tm LT → Bool

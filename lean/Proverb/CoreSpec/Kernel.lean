@@ -691,24 +691,37 @@ partial def implMatch (P : Program) (i : Impl) (ts : List Ty) :
   let σ ← matchTys vars [] (i.ty :: i.args) ts
   guard (i.typeParams.all fun q => q.bounds.all fun J =>
     match σ.lookup q.name with
-    | some U => implementsTy P U J.trait (J.args.map (·.subst σ id id))
+    | some U => meets P U (J.subst σ)
     | none => false)
   pure σ
-end
+
+/-- `T` meets the bound `b`: it implements the trait, and each associated
+type the bound fixes is that type (`core.check.trait`, `core.ty.assoc`). -/
+partial def meets (P : Program) (T : Ty) (b : Bound) : Bool :=
+  implementsTy P T b.trait b.args &&
+    b.bindings.all fun (n, u) => normTy P (.assoc b.trait n (T :: b.args) []) == normTy P u
 
 /-- The implementation of `I<args>` for a concrete receiver: the unique one
 (`core.check.trait`), with the types its parameters take. -/
-def implAt (P : Program) (recv : Ty) (I : String) (args : List Ty) : Option (Impl × List (String × Ty)) :=
+partial def implAt (P : Program) (recv : Ty) (I : String) (args : List Ty) : Option (Impl × List (String × Ty)) :=
   match P.impls.filterMap fun i =>
       if i.trait == I then (implMatch P i (recv :: args)).map (i, ·) else none with
   | [m] => some m
   | _ => none
 
-def implOf (P : Program) (recv : Ty) (I : String) (args : List Ty) : Option Impl :=
-  (implAt P recv I args).map (·.1)
+/-- The type a bound in scope on the type parameter `recv` fixes its
+associated type `I<args>::N` to, through the supertraits the bound brings. -/
+partial def fixedBy (P : Program) (recv : Ty) (I N : String) (args : List Ty) : Option Ty :=
+  match recv with
+  | .param a =>
+    ((P.scope.filter (·.name == a)).flatMap fun q => q.bounds.flatMap (P.closureAt recv)).findSome? fun c =>
+      if c.trait == I && c.args.length == args.length && c.args.map (normTy P) == args
+      then c.bindings.lookup N else none
+  | _ => none
 
 /-- A type with each associated type of a concrete receiver replaced by
-the type its implementation gives (`core.ty.assoc`, `core.check.trait`). An
+the type its implementation gives, and of a type parameter by the type a
+bound in scope fixes it to (`core.ty.assoc`, `core.check.trait`). Any other
 associated type of a type parameter stays as written. -/
 partial def normTy (P : Program) : Ty → Ty
   | .ptr T => .ptr (normTy P T)
@@ -723,7 +736,10 @@ partial def normTy (P : Program) : Ty → Ty
     match ts with
     | recv :: args =>
       match recv with
-      | .param _ => .assoc I N ts is
+      | .param _ =>
+        match fixedBy P recv I N args with
+        | some T => normTy P T
+        | none => .assoc I N ts is
       | _ =>
         match (implAt P recv I args).bind (fun (i, σ) =>
             (i.assocTys.lookup N).map (·.subst σ id id)) with
@@ -731,6 +747,10 @@ partial def normTy (P : Program) : Ty → Ty
         | none => .assoc I N ts is
     | [] => .assoc I N ts is
   | T => T
+end
+
+def implOf (P : Program) (recv : Ty) (I : String) (args : List Ty) : Option Impl :=
+  (implAt P recv I args).map (·.1)
 
 /-- The dictionary of `T` for `I<args..>`. -/
 def witnessOf (P : Program) (T : Ty) (I : String) (args : List Ty) : Option KTm :=
@@ -777,8 +797,7 @@ def StructDecl.fieldsAt (P : Program) (image : Ty → KTm) (d : StructDecl)
     (types : List Ty) (indices : List KTm) : Option (List (String × Ty)) :=
   if types.length == d.typeParams.length &&
       (d.typeParams.zip types).all (fun e => e.1.bounds.all fun b =>
-        let b := b.subst ((d.typeParams.map TyParam.name).zip types)
-        implementsTy P e.2 b.trait b.args) then
+        meets P e.2 (b.subst ((d.typeParams.map TyParam.name).zip types))) then
     let types := (d.typeParams.map TyParam.name).zip types
     let σ := typeTerms P image types d.typeParams ++ d.indices.zip indices
     some (d.fields.map fun f => (f.1, f.2.subst types (KTm.subst σ) (KTy.subst σ)))
@@ -790,8 +809,7 @@ def EnumDecl.variantsAt (P : Program) (image : Ty → KTm) (d : EnumDecl)
     (types : List Ty) : Option (List (String × List Ty)) :=
   if types.length == d.typeParams.length &&
       (d.typeParams.zip types).all (fun e => e.1.bounds.all fun b =>
-        let b := b.subst ((d.typeParams.map TyParam.name).zip types)
-        implementsTy P e.2 b.trait b.args) then
+        meets P e.2 (b.subst ((d.typeParams.map TyParam.name).zip types))) then
     let types := (d.typeParams.map TyParam.name).zip types
     let σ := typeTerms P image types d.typeParams
     some (d.variants.map fun v => (v.1, v.2.map (·.subst types (KTm.subst σ) (KTy.subst σ))))
@@ -1397,7 +1415,7 @@ def decls (P : Program) : Decls KTm KTy where
   sig
     | .fn f => P.sigs.lookup f
     | .member I ts m => memberSig P I ts m
-  implements T b := implementsTy P T b.trait b.args = true
+  implements T b := meets P T b = true
   copy T := isCopy P T = true
   plain T := isPlain P T = true
   droppable T := isDroppable P T = true
@@ -1424,7 +1442,7 @@ def oracle (P : Program) : Oracle KTm KTy where
   hasType L t A := accepted (check P L t A)
   conv L _ A B := accepted (convertible P L A B)
   convTy _ _ T U := normTy P T == normTy P U
-  implements T b := implementsTy P T b.trait b.args
+  implements T b := meets P T b
   copy := isCopy P
   plain := isPlain P
   droppable := isDroppable P
@@ -1621,6 +1639,13 @@ def Program.foundedOk (P : Program) : Chk Unit := do
           bad "core.check.impl.founded" s!"the bound {q.name}: {b.trait} names a parameter not in its type or arguments"
         unless goalBelow goal head do
           bad "core.check.impl.founded" s!"the bound {q.name}: {b.trait} is not below the implemented type"
+        -- a binding `N = U` names no associated type, and only parameters
+        -- of the head
+        for (n, u) in b.bindings do
+          if namesAssoc u then
+            bad "core.check.impl.founded" s!"the binding {n} of {q.name}: {b.trait} names an associated type"
+          unless (tyParamsOf u).all inHead.contains do
+            bad "core.check.impl.founded" s!"the binding {n} of {q.name}: {b.trait} names a parameter not in its type or arguments"
     for (N, T) in i.assocTys do
       for g in assocGoals T do
         if g.any namesAssoc then
@@ -1742,7 +1767,7 @@ def Program.implsOk (P : Program) : Chk Unit := do
       -- implementation's own parameters and bounds.
       for S in t.supers do
         let S := S.subst (("Self", i.ty) :: t.params.zip i.args)
-        unless implementsTy { P with scope := i.typeParams } i.ty S.trait S.args do
+        unless meets { P with scope := i.typeParams } i.ty S do
           throw (err "core.check.trait" s!"the implementation of {i.trait} has no implementation of its supertrait {S.trait}")
       if i.args.length != t.params.length then
         throw (err "core.check.trait" s!"the implementation of {i.trait} gives the wrong number of arguments")

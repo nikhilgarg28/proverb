@@ -44,10 +44,11 @@ instance : FromJson Const where
 
 deriving instance ToJson, FromJson for RootPerm, ArithOp, CmpOp, OpMode, BitsOp, BytesOp, Intrinsic, Mode, Len, CTy
 
-/-- A bound with no arguments is written as its trait's name. -/
+/-- A bound with no arguments or bindings is written as its trait's name. -/
 instance {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (Bound Tm L) where
-  toJson b := if b.args.isEmpty then Lean.toJson b.trait
-    else Lean.Json.mkObj [("trait", Lean.toJson b.trait), ("args", Lean.toJson b.args)]
+  toJson b := if b.args.isEmpty && b.bindings.isEmpty then Lean.toJson b.trait
+    else Lean.Json.mkObj ([("trait", Lean.toJson b.trait), ("args", Lean.toJson b.args)]
+      ++ if b.bindings.isEmpty then [] else [("bindings", Lean.toJson b.bindings)])
 
 instance {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (Bound Tm L) where
   fromJson? j := match j.getStr? with
@@ -55,7 +56,8 @@ instance {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (Bound Tm L) where
     | .error _ => do
       let trait ← j.getObjValAs? String "trait"
       let args ← j.getObjValAs? (List (CTy Tm L)) "args"
-      pure { trait, args }
+      let bindings := (j.getObjValAs? (List (String × CTy Tm L)) "bindings").toOption.getD []
+      pure { trait, args, bindings }
 
 deriving instance ToJson, FromJson for Place, Operand, Arg, LArg, Callee,
   Target, RVal, Stmt, NeedsParam, TyParam, Result, FnSig

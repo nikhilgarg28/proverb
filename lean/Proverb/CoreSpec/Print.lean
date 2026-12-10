@@ -285,7 +285,8 @@ where
 
 /-- `I`, or `I<T, ..>` with its arguments. -/
 def bound (b : Kernel.Bound) : String :=
-  if b.args.isEmpty then b.trait else b.trait ++ "<" ++ commas (b.args.map ty) ++ ">"
+  if b.args.isEmpty && b.bindings.isEmpty then b.trait
+  else b.trait ++ "<" ++ commas (b.args.map ty ++ b.bindings.map fun (n, t) => n ++ " = " ++ ty t) ++ ">"
 
 def tyParam (p : Kernel.TyParam) : String :=
   let bounds := (if p.maybeLinear then ["?Discard"] else []) ++ (if p.copy then ["Copy"] else [])

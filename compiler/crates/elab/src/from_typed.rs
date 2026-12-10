@@ -870,16 +870,7 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 .supertraits
                 .iter()
                 .filter(|b| tys.path(b.r#trait) != MODEL)
-                .map(|b| {
-                    Ok(c::Bound {
-                        r#trait: tys.path(b.r#trait),
-                        args: b
-                            .args
-                            .iter()
-                            .map(|a| tys.ty(d.node, *a))
-                            .collect::<R<_>>()?,
-                    })
-                })
+                .map(|b| tys.bound(d.node, b))
                 .collect::<R<Vec<_>>>()?;
             let iface = env.interfaces.get(&name);
             let inductive = match iface {
@@ -1906,6 +1897,19 @@ impl Types<'_> {
         }
     }
 
+    /// A bound with the associated types it fixes (`core.ty.assoc`).
+    fn bound(&self, node: t::NodeId, b: &t::TraitRef) -> R<c::Bound> {
+        Ok(c::Bound {
+            r#trait: self.path(b.r#trait),
+            args: b.args.iter().map(|a| self.ty(node, *a)).collect::<R<_>>()?,
+            bindings: b
+                .bindings
+                .iter()
+                .map(|(n, u)| Ok((n.clone(), self.ty(node, *u)?)))
+                .collect::<R<_>>()?,
+        })
+    }
+
     fn ty_params(&self, node: t::NodeId, ps: &[t::TyParam]) -> R<Vec<c::TyParam>> {
         ps.iter()
             .map(|p| {
@@ -1913,12 +1917,7 @@ impl Types<'_> {
                     .bounds
                     .iter()
                     .filter(|b| self.path(b.r#trait) != MODEL)
-                    .map(|b| {
-                        Ok(c::Bound {
-                            r#trait: self.path(b.r#trait),
-                            args: b.args.iter().map(|a| self.ty(node, *a)).collect::<R<_>>()?,
-                        })
-                    })
+                    .map(|b| self.bound(node, b))
                     .collect::<R<Vec<_>>>()?;
                 Ok(c::TyParam {
                     name: p.name.clone(),

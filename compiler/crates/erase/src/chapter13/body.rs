@@ -67,6 +67,9 @@ struct Fx<'a, 'p> {
     next_label: usize,
     /// Set when lowering a shared body.
     shared: Option<shared::Shared>,
+    /// The type parameters a shared body keeps, whose bounds may fix their
+    /// associated types; none in a body at closed types.
+    scope: Vec<c::TyParam>,
     /// The member tables the function refers to: a static past the
     /// program's own, `Root::Static(statics + k)`, is the `k`th.
     tables: Vec<(super::Table, Ty)>,
@@ -102,7 +105,7 @@ impl Fx<'_, '_> {
     }
 
     fn close(&self, t: &Ty) -> Ty {
-        self.cx.close(t, &self.s)
+        self.cx.close_in(t, &self.s, &self.scope)
     }
 
     fn new_local(&mut self, name: &str, t: RTy) -> LocalId {
@@ -429,7 +432,7 @@ impl Fx<'_, '_> {
             return Ok(None);
         };
         let s = bind(&sig.type_params, &types)?;
-        let sig = close_sig(self.cx, sig, &s);
+        let sig = close_sig_in(self.cx, sig, &s, &self.scope);
         Ok(Some((g, types, sig)))
     }
 
@@ -1677,18 +1680,28 @@ pub(crate) fn member_fn(
 }
 
 pub(crate) fn close_sig(cx: &Cx<'_>, sig: &c::FnSig, s: &Subst) -> c::FnSig {
+    close_sig_in(cx, sig, s, &[])
+}
+
+/// [`close_sig`] under the type parameters `scope` ([`Cx::close_in`]).
+pub(crate) fn close_sig_in(
+    cx: &Cx<'_>,
+    sig: &c::FnSig,
+    s: &Subst,
+    scope: &[c::TyParam],
+) -> c::FnSig {
     let mut out = sig.clone();
     for p in &mut out.params {
-        p.1.1 = cx.close(&p.1.1, s);
+        p.1.1 = cx.close_in(&p.1.1, s, scope);
     }
     out.ret = match &sig.ret {
         FnResult::Owned { ty } => FnResult::Owned {
-            ty: cx.close(ty, s),
+            ty: cx.close_in(ty, s, scope),
         },
         FnResult::Places { components } => FnResult::Places {
             components: components
                 .iter()
-                .map(|(m, t)| (*m, cx.close(t, s)))
+                .map(|(m, t)| (*m, cx.close_in(t, s, scope)))
                 .collect(),
         },
     };
@@ -1734,6 +1747,7 @@ impl<'a, 'p> Fx<'a, 'p> {
             labels: FxMap::default(),
             next_label: 0,
             shared: None,
+            scope: vec![],
             tables: vec![],
         }
     }
