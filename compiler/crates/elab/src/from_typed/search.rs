@@ -33,6 +33,99 @@ impl c::check::Search for FactSearch {
     ) -> Option<c::Tm> {
         solve(k, l, a)
     }
+
+    fn complete(
+        &self,
+        k: &c::kernel::Kernel<'_>,
+        l: &[(String, c::LogicalTy)],
+        t: &c::Tm,
+        a: &c::LogicalTy,
+    ) -> Option<Vec<(u32, c::Tm)>> {
+        complete_holes(k, l, t, a)
+    }
+}
+
+/// A term for each hole of `t`, written where a term of type `a` is
+/// wanted. A call written at its type (`let x: T = f(..); x`) whose
+/// logical arguments are holes finds them by matching `T` with the type
+/// wanted (first-order, no unfolding); each proof hole, written at its
+/// goal outside any binder, is then the search's at that goal.
+pub(super) fn complete_holes(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    t: &c::Tm,
+    a: &c::LogicalTy,
+) -> Option<Vec<(u32, c::Tm)>> {
+    let mut fills: Vec<(u32, c::Tm)> = vec![];
+    if let (c::Tm::LetE { ty, value, body }, c::LogicalTy::Ty { r#type: want }) = (t, a)
+        && **body == (c::Tm::Bound { i: 0 })
+        && !matches!(**value, c::Tm::Hole { .. })
+    {
+        let name = |id: u32| format!("?hole{id}");
+        let metas: Vec<u32> = ty.holes().into_iter().map(|(i, _)| i).collect();
+        let as_vars: Vec<(u32, c::Tm)> = metas
+            .iter()
+            .map(|i| (*i, c::Tm::Var { x: name(*i) }))
+            .collect();
+        let pattern = ty.fill(&as_vars);
+        let mut solved: Vec<(String, Option<c::Tm>)> =
+            metas.iter().map(|i| (name(*i), None)).collect();
+        super::logic::first_order_match(&pattern, want, &mut solved);
+        for (i, (_, v)) in metas.iter().zip(solved) {
+            fills.push((*i, v?));
+        }
+    }
+    proofs(k, l, t, 0, &mut fills)?;
+    t.holes()
+        .iter()
+        .all(|(i, _)| fills.iter().any(|(j, _)| j == i))
+        .then_some(fills)
+}
+
+/// The proof holes of `t` under `depth` binders, each solved at its goal
+/// with the holes `fills` already has filled in.
+fn proofs(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    t: &c::Tm,
+    depth: u32,
+    fills: &mut Vec<(u32, c::Tm)>,
+) -> Option<()> {
+    match t {
+        c::Tm::LetE { ty, value, body }
+            if matches!(**value, c::Tm::Hole { .. }) && **body == (c::Tm::Bound { i: 0 }) =>
+        {
+            let c::Tm::Hole { id } = **value else {
+                return None;
+            };
+            if depth > 0 || fills.iter().any(|(j, _)| *j == id) {
+                return (depth == 0).then_some(());
+            }
+            let goal = ty.fill(fills);
+            proofs(k, l, &goal, depth, fills)?;
+            let goal = goal.fill(fills);
+            if !goal.holes().is_empty() {
+                return None;
+            }
+            let p = solve(k, l, &c::LogicalTy::Ty { r#type: goal })?;
+            fills.push((id, p));
+            Some(())
+        }
+        c::Tm::App { f, a } => {
+            proofs(k, l, f, depth, fills)?;
+            proofs(k, l, a, depth, fills)
+        }
+        c::Tm::LetE { ty, value, body } => {
+            proofs(k, l, ty, depth, fills)?;
+            proofs(k, l, value, depth, fills)?;
+            proofs(k, l, body, depth + 1, fills)
+        }
+        c::Tm::Lam { domain, body } | c::Tm::Pi { domain, body } => {
+            proofs(k, l, domain, depth, fills)?;
+            proofs(k, l, body, depth + 1, fills)
+        }
+        _ => Some(()),
+    }
 }
 
 /// The newest fact in `l` whose type converts to `a`.
@@ -1280,7 +1373,8 @@ pub(super) fn abstract_term(t: &c::Tm, target: &c::Tm, depth: u32) -> Option<c::
             r: Box::new(abstract_term(r, target, depth)?),
             arms: abstract_all(arms, target, depth)?,
         },
-        c::Tm::ShapeTy { .. } | c::Tm::Unrepresented { .. } => t.clone(),
+        // A hole names no variable: its goal, beside it, is abstracted.
+        c::Tm::ShapeTy { .. } | c::Tm::Unrepresented { .. } | c::Tm::Hole { .. } => t.clone(),
         _ => return None,
     })
 }

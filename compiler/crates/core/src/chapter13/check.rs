@@ -227,6 +227,18 @@ pub struct Checker<'k, 'p> {
 /// wrongly.
 pub trait Search {
     fn solve(&self, k: &Kernel<'_>, l: &[(String, LogicalTy)], a: &LogicalTy) -> Option<Tm>;
+
+    /// A term for each hole of `t`, a term with holes in it written where
+    /// a term of type `a` is wanted (`elab.hole`).
+    fn complete(
+        &self,
+        _k: &Kernel<'_>,
+        _l: &[(String, LogicalTy)],
+        _t: &Tm,
+        _a: &LogicalTy,
+    ) -> Option<Vec<(u32, Tm)>> {
+        None
+    }
 }
 
 impl<'k, 'p> Checker<'k, 'p> {
@@ -311,7 +323,31 @@ impl<'k, 'p> Checker<'k, 'p> {
         let vs = self.nows_here(s, t.holes())?;
         let t = t.fill(&vs);
         let Tm::Hole { id } = t else {
-            return Ok(t);
+            let open: Vec<u32> = t.holes().into_iter().map(|(i, _)| i).collect();
+            if open.is_empty() {
+                return Ok(t);
+            }
+            // A term read more than once keeps its holes' proofs.
+            let known: Vec<(u32, Tm)> = self
+                .fills
+                .iter()
+                .filter(|(i, _)| open.contains(i))
+                .cloned()
+                .collect();
+            if known.len() == open.len() {
+                return Ok(t.fill(&known));
+            }
+            let found = self
+                .search
+                .and_then(|f| f.complete(self.k, &s.logic, &t, a));
+            let Some(fs) = found else {
+                fail!(
+                    Rule::ElabHole,
+                    "no fact in scope proves what the hole needs"
+                );
+            };
+            self.fills.extend(fs.iter().cloned());
+            return Ok(t.fill(&fs));
         };
         // A place is read more than once (its uses, then its value): a hole
         // already filled keeps its proof.
