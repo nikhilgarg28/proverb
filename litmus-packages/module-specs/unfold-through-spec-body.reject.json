@@ -1,0 +1,16 @@
+{
+  "question": "Is a logic body in a spec rejected when it opens a function whose body is in the implementation?",
+  "spec": [
+    "mod.spec.final"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    pub logic fn a(n: Nat) -> Prop;\n    pub logic fn b(n: Nat) -> Prop { unfold!(a(n)) }\n}\nimpl mod m {\n    logic fn a(n: Nat) -> Prop { n < 100 }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "the body of `a` is not written in the spec"
+  }
+}

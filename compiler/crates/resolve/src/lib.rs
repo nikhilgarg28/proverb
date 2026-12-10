@@ -17,6 +17,7 @@ pub mod names;
 pub mod organization;
 pub mod package;
 mod resolve;
+mod specs;
 
 pub use package::{
     File, FileId, Item, ItemId, ItemKind, Module, ModuleId, PackageId, PackageSource, Vis, World,
@@ -61,6 +62,9 @@ pub struct FileNames {
     glob_names: Vec<(usize, String)>,
     /// the module-level import entries the file used, by leaf (U1)
     used_imports: Vec<usize>,
+    /// each name found through a module-level import: its token and the
+    /// import's leaf (`mod.spec.closed`)
+    import_uses: Vec<(u32, usize)>,
     /// the file's block-level trait imports nothing named
     trait_imports: Vec<TraitImport>,
 }
@@ -228,6 +232,7 @@ fn resolve_world(mut world: World, threads: usize) -> Resolved {
         files[glob.file.0 as usize].diags.push(d);
     }
     exposure::report(&world, &mut files);
+    specs::report(&world, &mut files);
     // U1: each module-level entry that nothing used, read or named
     let mut used = std::mem::take(&mut world.imports.read);
     for f in &files {

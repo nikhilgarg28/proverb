@@ -1,0 +1,16 @@
+{
+  "question": "Is a spec signature rejected when it names a type only the implementation imports?",
+  "spec": [
+    "mod.spec.closed"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub mod a { pub struct Foo { pub n: u32 } }\npub spec mod m {\n    pub fn take(x: Foo) -> u32;\n}\nimpl mod m {\n    use crate::a::Foo;\n    fn take(x: Foo) -> u32 { x.n }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`Foo` is imported in the implementation"
+  }
+}

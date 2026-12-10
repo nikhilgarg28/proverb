@@ -1,0 +1,16 @@
+{
+  "question": "Is a client rejected when it calls an inherent method only the implementation declares?",
+  "spec": [
+    "mod.spec.private"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod ring {\n    pub struct Ring { .. }\n    pub fn fresh() -> Ring;\n    impl Ring {\n        pub fn count(&self) -> u32;\n    }\n}\nimpl mod ring {\n    struct Ring { n: u32 }\n    fn fresh() -> Ring { Ring { n: 0 } }\n    impl Ring {\n        fn count(&self) -> u32 { self.n }\n        fn reset(&mut self) { self.n = 0; }\n    }\n}\npub fn clear() { let mut r = ring::fresh(); r.reset(); }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "the method `reset` of `Ring` is visible only in its module and descendants"
+  }
+}

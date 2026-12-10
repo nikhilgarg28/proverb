@@ -1,0 +1,16 @@
+{
+  "question": "Is a spec contract rejected when the method it calls is found only through a trait the implementation imports?",
+  "spec": [
+    "mod.spec.closed"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub mod t {\n    pub trait Rank { logic fn rank(self) -> Nat; }\n    impl Rank for u32 { logic fn rank(self) -> Nat { 1 } }\n}\npub spec mod m {\n    pub fn f(x: u32) -> (r: u32) needs(@(x.rank() < 3));\n}\nimpl mod m {\n    use crate::t::Rank as _;\n    fn f(x: u32) -> (r: u32) needs(@(x.rank() < 3)) { x }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`Rank` is imported in the implementation"
+  }
+}
