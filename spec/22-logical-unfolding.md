@@ -139,8 +139,11 @@ in its body, or in its own signature while its body is checked. Each such
 `unfold!` passes the access rules where it is written. An expanded signature
 of another declaration carries no `unfold!` (`logic.unfold.signature`), so
 passing a proof to or from a callee opens nothing for the caller.
-Elaboration inserts the rewrite along the definition's equation; the proof
-term is explicit and checked by the kernel. Neither the search nor any
+The kernel checks the result: in the chapter 13 core the two types are
+definitionally equal, so it accepts the proof by conversion; where bodies
+are sealed, elaboration inserts a rewrite along the definition's
+equation. The access rule is enforced before the kernel, by type checking
+and elaboration. Neither the search nor any
 other conversion opens or folds an application that no written `unfold!`
 names.
 
