@@ -502,7 +502,8 @@ pub fn quotient_definitions() -> Vec<super::Definition> {
         )
     };
     // `Nat.bitwiseGo`'s step: `0` when `a + b = 0`, else
-    // `f (a % 2) (b % 2) + 2 * ih (a / 2) (b / 2)`.
+    // `2 * ih (a / 2) (b / 2) + f (a % 2) (b % 2)`, the bit last, so that
+    // a stuck bit leaves the sum stuck without reducing the rest.
     let bitwise_step = || {
         let half = |x: &'static str| apps(c("Nat.div"), [v(x), T::Nat(2)]);
         let low = |x: &'static str| apps(c("Nat.mod"), [v(x), T::Nat(2)]);
@@ -510,8 +511,8 @@ pub fn quotient_definitions() -> Vec<super::Definition> {
             apps(
                 c("Nat.add"),
                 [
-                    apps(v("f"), [low("a"), low("b")]),
                     twice(apps(v("ih"), [half("a"), half("b")])),
+                    apps(v("f"), [low("a"), low("b")]),
                 ],
             ),
             T::Nat(0),
