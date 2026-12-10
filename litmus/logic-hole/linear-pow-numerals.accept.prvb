@@ -1,0 +1,9 @@
+//~ question: Does `linear` know the value of a power of numerals?
+//~ spec: logic.hole.linear.facts
+//~ rfc: 0047
+
+use std::logical::pow;
+
+logic fn bounded(x: Nat, h: @(x < pow(2, 8))) -> @(x <= 255) { _ }
+
+fn main() {}

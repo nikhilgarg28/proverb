@@ -2075,6 +2075,12 @@ impl<'p> Kernel<'p> {
         (w != lowered).then(|| embed_named(&w, &names, 0))
     }
 
+    /// The standard library's `pow` (language item `logic.pow`), where
+    /// the program names one.
+    pub fn lang_pow(&self) -> Option<&str> {
+        self.program.lang.pow_name()
+    }
+
     pub fn snap(&self, t: &Ty) -> LogicalTy {
         match self.shape_of_ty(t) {
             Some(s) => LogicalTy::Snap { s },
