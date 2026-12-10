@@ -148,6 +148,9 @@ pub enum Std {
     Abort,
     Heap,
     Globals,
+    /// `Snap<T>`: a snapshot of a `T` value (`logic.capture`), logical,
+    /// distinct from its model `ModelOf<T>`.
+    Snap,
 }
 
 impl Std {
@@ -159,12 +162,13 @@ impl Std {
             Std::Abort => "Abort",
             Std::Heap => "Heap",
             Std::Globals => "Globals",
+            Std::Snap => "Snap",
         }
     }
 
     pub fn params(self) -> usize {
         match self {
-            Std::Ptr | Std::Alive | Std::Deed => 1,
+            Std::Ptr | Std::Alive | Std::Deed | Std::Snap => 1,
             Std::Abort | Std::Heap | Std::Globals => 0,
         }
     }
@@ -225,11 +229,16 @@ pub enum Kind {
 
 impl Kind {
     /// A type with no runtime values: the logical numbers, propositions,
-    /// proofs and logical functions.
+    /// proofs, logical functions and snapshots.
     pub fn logical(self) -> bool {
         matches!(
             self,
-            Kind::Nat | Kind::LogicInt | Kind::Prop | Kind::Proof | Kind::Arrow(..)
+            Kind::Nat
+                | Kind::LogicInt
+                | Kind::Prop
+                | Kind::Proof
+                | Kind::Arrow(..)
+                | Kind::Std(Std::Snap, _)
         )
     }
 }

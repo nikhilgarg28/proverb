@@ -161,6 +161,14 @@ enum Method {
     Missing,
 }
 
+/// How a struct or enum is read in logical code: as its structural model
+/// or as its snapshot.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum View {
+    Model,
+    Snap,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LoopKind {
     Loop,
@@ -550,6 +558,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     let mut fcx = Fcx::new(cx, f);
     fcx.params(decl);
     fcx.signature(decl);
+    fcx.measure(decl);
     let Some(body) = written else {
         let mut result = fcx.finish();
         result.logical = result.body.take();
@@ -1018,6 +1027,45 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     fn resolved_type(&mut self, t: Ty) -> Ty {
+        let t = self.projections_resolved(t);
+        match self.tys.kind(t) {
+            Kind::Std(Std::Snap, l) => {
+                let arg = self.tys.at(l, 0);
+                let arg = self.resolved_type(arg);
+                self.snap(arg)
+            }
+            _ => t,
+        }
+    }
+
+    /// `Snap<t>`, reduced where it is not a type of its own
+    /// (`types.logical.snapshot`).
+    fn snap(&mut self, t: Ty) -> Ty {
+        let mut t = self.shallow(t);
+        // a pointer-sized integer's snapshot is the bounded integer of the
+        // target's width
+        if let Kind::Int(i @ (IntTy::Usize | IntTy::Isize)) = self.tys.kind(t) {
+            let bits = i.bits(self.cx.sigs.target);
+            let fixed = IntTy::ALL
+                .into_iter()
+                .find(|f| {
+                    !matches!(f, IntTy::Usize | IntTy::Isize)
+                        && f.signed() == i.signed()
+                        && f.bits(self.cx.sigs.target) == bits
+                })
+                .unwrap_or(i);
+            t = self.mk(Kind::Int(fixed));
+        }
+        let adts = &self.cx.sigs.adts;
+        crate::snap_of(
+            &mut self.tys,
+            |id| adts.get(&id).is_some_and(|a| a.logical),
+            &self.f.generics,
+            t,
+        )
+    }
+
+    fn projections_resolved(&mut self, t: Ty) -> Ty {
         let t = self.shallow(t);
         fn contains(cx: &Fcx<'_, '_>, t: Ty) -> bool {
             let store = &cx.tys;
@@ -1626,6 +1674,40 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    /// The measure of `#[decreases(e)]` (`logic.fn.total`): logical code
+    /// over the parameters, a `Nat` or an `Int`; only a logic function
+    /// recurses on a measure.
+    fn measure(&mut self, decl: Node<'r>) {
+        let Some(m) = decl.children().find_map(proverb_syntax::decreases_measure) else {
+            return;
+        };
+        if !self.f.logic {
+            self.report(
+                Diagnostic::new(
+                    codes::LOGICAL_IN_RUNTIME,
+                    "`#[decreases]` measures a logic function's recursion",
+                    m.span(),
+                    "on a run-time function",
+                )
+                .note("a measure is logical code, and only a logic function's recursion is checked to end by one")
+                .help("remove the attribute, or make the function a `logic fn`"),
+            );
+            return;
+        }
+        let t = self.logical(|s| s.check(m, None));
+        if matches!(self.kind(t), Kind::Error | Kind::Unknown) {
+            return;
+        }
+        if self.number(t).is_none() {
+            let nat = self.mk(Kind::Nat);
+            let exp = Exp {
+                ty: nat,
+                why: self.why(m.span(), Reason::Said("a measure is a `Nat` or an `Int`")),
+            };
+            self.expect(m, t, Some(&exp));
+        }
+    }
+
     /// `@( P )`: `P` is a proposition (`logic.prop`). A proposition named
     /// by a path, `@Name(..)`, is a declared `prop`, checked with proofs.
     /// An associated type written with index terms, `A::Bound<{e}>`: each
@@ -2067,9 +2149,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// is structural: the logical type of `S`'s parts at their models,
     /// indexed by `S`'s own parameters (`types.logical.model.structural`,
     /// RFC 0044 T6). Its declaration and arguments.
-    fn model_view(&mut self, t: Ty) -> Option<(ItemId, List)> {
+    ///
+    /// Likewise `Snap<S<A..>>`, the type of `S`'s parts at their snapshots
+    /// (`types.logical.snapshot`), with [`View::Snap`].
+    fn model_view(&mut self, t: Ty) -> Option<(ItemId, List, View)> {
         let t = self.resolved_type(t);
         let t = self.shallow(t);
+        if let Kind::Std(Std::Snap, l) = self.tys.kind(t) {
+            let of = self.shallow(self.tys.at(l, 0));
+            return match self.tys.kind(of) {
+                Kind::Adt(id, args) if self.cx.sigs.adts.get(&id).is_some_and(|a| !a.logical) => {
+                    Some((id, args, View::Snap))
+                }
+                _ => None,
+            };
+        }
         let Kind::Associated(tr, _, l) = self.tys.kind(t) else {
             return None;
         };
@@ -2079,30 +2173,33 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let receiver = self.shallow(self.tys.at(l, 0));
         match self.tys.kind(receiver) {
             Kind::Adt(id, args) if self.cx.sigs.adts.get(&id).is_some_and(|a| !a.logical) => {
-                Some((id, args))
+                Some((id, args, View::Model))
             }
             _ => None,
         }
     }
 
     /// The arguments of a struct or enum `id` built or matched where `ty`
-    /// is expected: those of its structural model if `ty` is one, with
-    /// `true`; fresh ones otherwise.
-    fn adt_arguments(&mut self, id: ItemId, ty: Option<Ty>) -> (Vec<Ty>, bool) {
+    /// is expected: those of its structural model or snapshot if `ty` is
+    /// one, with the view; fresh ones otherwise.
+    fn adt_arguments(&mut self, id: ItemId, ty: Option<Ty>) -> (Vec<Ty>, Option<View>) {
         if let Some(ty) = ty
-            && let Some((view, l)) = self.model_view(ty)
-            && view == id
+            && let Some((of, l, view)) = self.model_view(ty)
+            && of == id
         {
-            return (self.tys.list(l).to_vec(), true);
+            return (self.tys.list(l).to_vec(), Some(view));
         }
         let n = self.cx.sigs.adts[&id].generics.len();
-        (self.fresh_args(n), false)
+        (self.fresh_args(n), None)
     }
 
-    /// A part of a struct or enum as read in its structural model: the
-    /// part's model.
-    fn part_model(&mut self, t: Ty) -> Ty {
-        self.model_projection(t).unwrap_or(t)
+    /// A part of a struct or enum as read in its structural model or its
+    /// snapshot: the part's model or snapshot.
+    fn part_model(&mut self, view: View, t: Ty) -> Ty {
+        match view {
+            View::Model => self.model_projection(t).unwrap_or(t),
+            View::Snap => self.snap(t),
+        }
     }
 
     /// `<t as Model>::M`, as far as it is known here.
@@ -3898,6 +3995,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Some(e) => self.check(e, None),
                 None => self.unknown(),
             },
+            // `snap!(x)` in logical code: the snapshot of the place's value,
+            // a `Snap<T>` (`logic.capture`)
+            K::SnapExpr if self.logic => match first_expr(n) {
+                Some(e) => {
+                    let t = self.check(e, None);
+                    self.snap(t)
+                }
+                None => self.unknown(),
+            },
             K::ParenExpr | K::TupleExpr => {
                 let parts: Vec<Ty> = exprs(n).into_iter().map(|e| self.check(e, None)).collect();
                 if n.kind() == K::ParenExpr && parts.len() == 1 {
@@ -4290,7 +4396,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         return self.error_ty();
                     }
                     if let Some(t) = expected
-                        && self.adt_arguments(id, Some(t)).1
+                        && self.adt_arguments(id, Some(t)).1.is_some()
                     {
                         return t;
                     }
@@ -4300,6 +4406,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 None => self.unknown(),
             },
+            // the propositions `False` and `True`
+            Some(Def::Planned(i))
+                if matches!(
+                    proverb_resolve::names::PLANNED[i as usize].0,
+                    "False" | "True"
+                ) =>
+            {
+                self.mk(Kind::Prop)
+            }
             Some(Def::Builtin(_)) | Some(Def::Planned(_))
                 if !matches!(
                     std_name(self.cx.reader.def(self.file, last.index())),
@@ -4547,8 +4662,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     .iter()
                     .map(|t| self.tys.subst(*t, &targs))
                     .collect();
-                if model {
-                    payload = payload.into_iter().map(|t| self.part_model(t)).collect();
+                if let Some(view) = model {
+                    payload = payload
+                        .into_iter()
+                        .map(|t| self.part_model(view, t))
+                        .collect();
                 }
                 let what = format!(
                     "the variant `{}::{}`",
@@ -4556,7 +4674,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 );
                 let decl = Some((adt.file, adt.variants[i as usize].span));
                 self.payload_args(n, &args, &payload, &what, decl);
-                if model && let Some(t) = expected {
+                if model.is_some()
+                    && let Some(t) = expected
+                {
                     return t;
                 }
                 let l = self.tys.mk_list(&targs);
@@ -6206,8 +6326,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let shown = self.show(bty);
         // a field of a structural model is the field's model
         let (bkind, model) = match self.model_view(bty) {
-            Some((id, l)) => (Kind::Adt(id, l), true),
-            None => (self.kind(bty), false),
+            Some((id, l, view)) => (Kind::Adt(id, l), Some(view)),
+            None => (self.kind(bty), None),
         };
         match bkind {
             Kind::Adt(id, l) => {
@@ -6238,8 +6358,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         }
                         let args = self.tys.list(l).to_vec();
                         let ty = self.tys.subst(adt.fields[i].ty, &args);
-                        if model {
-                            return self.part_model(ty);
+                        if let Some(view) = model {
+                            return self.part_model(view, ty);
                         }
                         if let Kind::Param(j) = self.tys.kind(adt.fields[i].ty) {
                             self.note_default_field(n, bty, j as usize, ty);
@@ -7181,8 +7301,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         continue;
                     }
                     let mut ty = self.tys.subst(adt.fields[i].ty, &args);
-                    if model {
-                        ty = self.part_model(ty);
+                    if let Some(view) = model {
+                        ty = self.part_model(view, ty);
                     }
                     let exp = Exp {
                         ty,
@@ -7242,7 +7362,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 ),
             ));
         }
-        if model && let Some(t) = expected {
+        if model.is_some()
+            && let Some(t) = expected
+        {
             return t;
         }
         let l = self.tys.mk_list(&args);
@@ -7290,8 +7412,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 continue;
             }
             let mut ty = self.tys.subst(field.ty, &targs);
-            if model {
-                ty = self.part_model(ty);
+            if let Some(view) = model {
+                ty = self.part_model(view, ty);
             }
             let exp = Exp {
                 ty,
@@ -7303,7 +7425,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             };
             self.check(a, Some(&exp));
         }
-        if model && let Some(t) = expected {
+        if model.is_some()
+            && let Some(t) = expected
+        {
             return t;
         }
         let l = self.tys.mk_list(&targs);
@@ -7924,8 +8048,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     .map(|t| self.tys.subst(*t, &args))
                     .collect();
                 let what = format!("`{}::{}`", adt.name, adt.variants[i as usize].name);
-                let made = if model {
-                    payload = payload.into_iter().map(|t| self.part_model(t)).collect();
+                let made = if let Some(view) = model {
+                    payload = payload
+                        .into_iter()
+                        .map(|t| self.part_model(view, t))
+                        .collect();
                     ty
                 } else {
                     let l = self.tys.mk_list(&args);
@@ -7947,15 +8074,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         }
                     })
                     .collect();
-                if model {
-                    fields = fields.into_iter().map(|t| self.part_model(t)).collect();
+                if let Some(view) = model {
+                    fields = fields
+                        .into_iter()
+                        .map(|t| self.part_model(view, t))
+                        .collect();
                 }
                 for (i, f) in adt.fields.iter().enumerate() {
                     if p.kind() == K::TupleStructPat && !self.visible(f.vis, adt.file) {
                         self.field_not_visible(last, adt, i);
                     }
                 }
-                let made = if model {
+                let made = if model.is_some() {
                     ty
                 } else {
                     let l = self.tys.mk_list(&args);
@@ -8094,7 +8224,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return;
         };
         let (args, model) = self.adt_arguments(adt.item, Some(ty));
-        let made = if model {
+        let made = if model.is_some() {
             ty
         } else {
             let l = self.tys.mk_list(&args);
@@ -8118,9 +8248,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         && !matches!(self.tys.kind(adt.fields[i].ty), Kind::Std(Std::Alive, _))
                     {
                         self.unknown()
-                    } else if model {
+                    } else if let Some(view) = model {
                         let t = self.tys.subst(adt.fields[i].ty, &args);
-                        self.part_model(t)
+                        self.part_model(view, t)
                     } else {
                         self.tys.subst(adt.fields[i].ty, &args)
                     };

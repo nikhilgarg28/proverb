@@ -437,9 +437,10 @@ fn acyclic(reader: &Reader<'_>, sigs: &Sigs) -> (Vec<(FileId, Diagnostic)>, Hash
         .collect();
     let mut out = Vec::new();
     let mut cyclic = HashSet::new();
+    let looping = on_cycle(&edges);
     for (i, id) in ids.iter().enumerate() {
         // a path from the trait back to it, by breadth
-        let Some(path) = path_back(&edges, i) else {
+        let Some(path) = looping[i].then(|| path_back(&edges, i)).flatten() else {
             continue;
         };
         cyclic.insert(*id);
@@ -465,6 +466,70 @@ fn acyclic(reader: &Reader<'_>, sigs: &Sigs) -> (Vec<(FileId, Diagnostic)>, Hash
         ));
     }
     (out, cyclic)
+}
+
+/// Which nodes lie on a cycle: in a strongly connected component of more
+/// than one node, or with an edge to themselves (Tarjan, one pass, no
+/// recursion). Only those need `path_back`.
+pub(crate) fn on_cycle(edges: &[Vec<usize>]) -> Vec<bool> {
+    const NONE: usize = usize::MAX;
+    let n = edges.len();
+    let (mut index, mut low) = (vec![NONE; n], vec![0; n]);
+    let (mut on_stack, mut stack) = (vec![false; n], Vec::new());
+    let mut out = vec![false; n];
+    let mut next = 0;
+    for root in 0..n {
+        if index[root] != NONE {
+            continue;
+        }
+        // each frame: a node and how many of its edges are walked
+        let mut frames = vec![(root, 0)];
+        index[root] = next;
+        low[root] = next;
+        next += 1;
+        stack.push(root);
+        on_stack[root] = true;
+        while let Some(&mut (v, ref mut k)) = frames.last_mut() {
+            if let Some(&w) = edges[v].get(*k) {
+                *k += 1;
+                if w == v {
+                    out[v] = true;
+                }
+                if index[w] == NONE {
+                    index[w] = next;
+                    low[w] = next;
+                    next += 1;
+                    stack.push(w);
+                    on_stack[w] = true;
+                    frames.push((w, 0));
+                } else if on_stack[w] {
+                    low[v] = low[v].min(index[w]);
+                }
+                continue;
+            }
+            frames.pop();
+            if let Some(&(u, _)) = frames.last() {
+                low[u] = low[u].min(low[v]);
+            }
+            if low[v] == index[v] {
+                let mut component = Vec::new();
+                loop {
+                    let w = stack.pop().expect("v is on the stack");
+                    on_stack[w] = false;
+                    component.push(w);
+                    if w == v {
+                        break;
+                    }
+                }
+                if component.len() > 1 {
+                    for w in component {
+                        out[w] = true;
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 /// The shortest path from `start` back to it, both ends included.
@@ -623,21 +688,31 @@ impl Solver<'_> {
         goal: &TraitApplication,
         depth: usize,
     ) -> bool {
+        self.evidence(store, goal, depth).is_some()
+    }
+
+    /// What meets `goal`: an assumed bound (or the model every type has),
+    /// or the implementation whose head matches, at the arguments the
+    /// match finds, with what meets its own bounds in turn.
+    fn evidence(
+        &mut self,
+        store: &mut crate::ty::Types<'_>,
+        goal: &TraitApplication,
+        depth: usize,
+    ) -> Option<crate::check::CallImpl> {
+        use crate::check::CallImpl;
         if depth > ASSUMED_LIMIT {
-            return false;
-        }
-        // every type has a model (`types.logical.model.structural`)
-        if Some(goal.interface) == self.sigs.model_trait {
-            return true;
+            return None;
         }
         let goal = self.normal(store, goal);
-        if self.assumed.contains(&goal) {
-            return true;
+        // every type has a model (`types.logical.model.structural`)
+        if Some(goal.interface) == self.sigs.model_trait || self.assumed.contains(&goal) {
+            return Some(CallImpl::Bound(goal));
         }
         let actual: Vec<Ty> = std::iter::once(goal.receiver)
             .chain(goal.arguments.iter().copied())
             .collect();
-        for imp in &self.sigs.impls {
+        for (k, imp) in self.sigs.impls.iter().enumerate() {
             let Some(app) = imp.application() else {
                 continue;
             };
@@ -676,12 +751,66 @@ impl Solver<'_> {
                         .collect(),
                 })
                 .collect();
-            if bounds.iter().all(|b| self.holds(store, b, depth + 1)) {
-                return true;
+            let nested: Option<Vec<CallImpl>> = bounds
+                .iter()
+                .map(|b| self.evidence(store, b, depth + 1))
+                .collect();
+            if let Some(nested) = nested {
+                return Some(CallImpl::Impl {
+                    id: crate::items::ImplId(k as u32),
+                    args: subst,
+                    nested,
+                });
             }
         }
-        false
+        None
     }
+}
+
+/// What meets each `where` bound of the trait an implementation
+/// implements (a bound whose receiver is not one of the trait's
+/// parameters), at the implementation's type and arguments, in the trait's
+/// order: an implementation found by its head, or a bound of the
+/// implementation (or the model every type has). `None` for one not met;
+/// that is reported once per package (`requirements`). The types are in
+/// `store`.
+pub(crate) fn where_evidence(
+    sigs: &Sigs,
+    store: &mut crate::ty::Types<'_>,
+    id: crate::items::ImplId,
+) -> Vec<Option<crate::check::CallImpl>> {
+    let imp = &sigs.impls[id.0 as usize];
+    let Some(app) = imp.application() else {
+        return Vec::new();
+    };
+    let Some(tr) = sigs.traits.get(&app.interface) else {
+        return Vec::new();
+    };
+    let head: Vec<Ty> = std::iter::once(app.receiver)
+        .chain(app.arguments.iter().copied())
+        .collect();
+    let mut solver = Solver {
+        sigs,
+        own: id,
+        assumed: Vec::new(),
+    };
+    solver.assume(store, &imp.bounds);
+    let wheres: Vec<&TraitApplication> = tr
+        .bounds
+        .iter()
+        .filter(|r| !matches!(store.kind(r.receiver), Kind::Param(_)))
+        .collect();
+    wheres
+        .into_iter()
+        .map(|r| {
+            let goal = TraitApplication {
+                interface: r.interface,
+                receiver: store.subst(r.receiver, &head),
+                arguments: r.arguments.iter().map(|t| store.subst(*t, &head)).collect(),
+            };
+            solver.evidence(store, &goal, 0)
+        })
+        .collect()
 }
 
 /// Whether `actual` is `pattern` with its parameters replaced, the
