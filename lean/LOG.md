@@ -1553,3 +1553,33 @@ opaque kernel type; the owner chose the unit type on a decision card
 Not yet: these forms in an erased function's body, a logical trait value
 put in a field of an open struct at the field's declared type, and jumps
 out of an `open` that leave by moving the payload out.
+
+## 2026-12-10: borrows returned into a payload (`core.any.exit`)
+
+An accessor may return a place in the payload of a trait value it opened
+and leave that trait value open. `Unwinds` gains the step `close`: a trait
+value place whose payload is whole, with no hold on the payload, is closed
+as `pack` closes it (its content at the `open` after read access, a fresh
+content otherwise). `retPlaces` no longer asks that nothing is open at the
+return; it asks that nothing is open once the holds are released, which is
+the rule's "`p@any` is whole except for the places the returned holds
+cover". `Yields` asks that the type of each returned place mentions no
+opened name, and that a place returned by `&mut` is not in a payload opened
+with read access. The executable checker closes every closable place
+before the first release and after each one. The caller's side is
+unchanged: its hold does not see the open, and the close is checked once,
+in the accessor.
+
+Choices here, for review:
+
+- an owned local's trait value is never left open at `return places`
+  (the rule says owned access does not occur; the model rejects it with
+  `core.any.exit` instead of closing it);
+- the new content of a trait value closed after `&mut` access is a fresh
+  variable that nothing relates to the returned place's final content, so
+  an accessor's `gives` cannot yet state how the trait value changed.
+
+Five more programs (33 in all): `&` and `&mut` borrows into the payload,
+run through a call, hold and release; a returned type that mentions the
+opened type; an owned trait value left open; a plain `return` with a
+parameter's trait value open.
