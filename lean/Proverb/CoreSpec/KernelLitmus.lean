@@ -809,7 +809,7 @@ def primCases : List TraitCase :=
   -- s := sum(copy x, copy y, copy r; Eq.refl (x + y)); return copy s }`: a
   -- proved addition's result is the exact sum (`core.check.prim`).
   let exact (name : String) (opSig : Sig) (expect : String)
-      (result : KTm → KTm → KTm := fun a b => apps (c "Nat.add") [a, b]) : TraitCase :=
+      (result : KTm → KTm → KTm := fun a b => apps (c "Nat.add") [a, b]) (fact : KTm := sumXY) : TraitCase :=
     let sumSig : Sig :=
       { params := [("a0", .val, u8), ("a1", .val, u8), ("a2", .val, u8)], ret := .owned u8,
         needs := [{ name := "pf", ty := .ty (eq (c "Nat") (intModel 8 false "a2")
@@ -817,7 +817,7 @@ def primCases : List TraitCase :=
     { name, fns := [("pair_get", pairGetSig), ("op", opSig), ("sum", sumSig)],
       bodies := [("pair_get", pairGetBody)],
       sig := { params := [("x", .val, u8), ("y", .val, u8)], ret := .owned u8,
-               needs := if opSig.needs.isEmpty then [] else [{ name := "h", ty := .ty sumXY }] },
+               needs := if opSig.needs.isEmpty then [] else [{ name := "h", ty := .ty fact }] },
       body := .var "r" u8 (.assign (loc "r")
         (.call { callee := .fn "op" } [.val (.copy (loc "x")), .val (.copy (loc "y"))]
           (if opSig.needs.isEmpty then [] else [.term (v "h")]) [] [])
@@ -915,6 +915,33 @@ def primCases : List TraitCase :=
             [.term (apps (c "Eq.refl" [1]) [c "Int", apps (c "Int.add") [m "x", m "y"]])] [] [])
           (.ret (.copy (loc "s")) [])))),
       expect := "core.check.call" }
+  -- `fn main(x: i8, y: i8; h: <fits>) -> i8 { r := op(copy x, copy y; h); s := is(copy x,
+  -- copy y, copy r; Eq.refl (claim x y)); return copy s }`: a proved signed
+  -- operation's result is its exact `Int` result (`core.check.prim`).
+  let signedProved (name : String) (op : ArithOp) (claim : KTm → KTm → KTm) (expect : String) :
+      TraitCase :=
+    let m (x : String) := intModel 8 true x
+    let exactOf (a b : KTm) : KTm := match op with
+      | .sub => apps (c "Int.sub") [a, b]
+      | .mul => apps (c "Int.mul") [a, b]
+      | _ => apps (c "Int.add") [a, b]
+    let isSig : Sig :=
+      { params := [("a0", .val, i8), ("a1", .val, i8), ("a2", .val, i8)], ret := .owned i8,
+        needs := [{ name := "pf", ty := .ty (eq (c "Int") (m "a2") (claim (m "a0") (m "a1"))) }] }
+    { name,
+      fns := [("pair_get", pairGetSig),
+        ("op", primSig (.arith op .proved) [i8, i8] i8 (proofOf (signedFits 8 (exactOf (m "a0") (m "a1"))))),
+        ("is", isSig)],
+      bodies := [("pair_get", pairGetBody)],
+      sig := { params := [("x", .val, i8), ("y", .val, i8)], ret := .owned i8,
+               needs := [{ name := "h", ty := .ty (signedFits 8 (exactOf (m "x") (m "y"))) }] },
+      body := .var "r" i8 (.assign (loc "r")
+        (.call { callee := .fn "op" } [.val (.copy (loc "x")), .val (.copy (loc "y"))] [.term (v "h")] [] [])
+        (.var "s" i8 (.assign (loc "s")
+          (.call { callee := .fn "is" } [.val (.copy (loc "x")), .val (.copy (loc "y")), .val (.copy (loc "r"))]
+            [.term (apps (c "Eq.refl" [1]) [c "Int", claim (m "x") (m "y")])] [] [])
+          (.ret (.copy (loc "s")) [])))),
+      expect }
   [ signed "a signed wrapping addition past the maximum wraps to the minimum" .add 127 1 i8 (-128) "ok",
     signed "a signed wrapping addition past the maximum is not the exact sum" .add 127 1 i8 128 "core.check.call",
     signed "a signed wrapping addition of negative values" .add (-3) (-5) i8 (-8) "ok",
@@ -953,6 +980,25 @@ def primCases : List TraitCase :=
     exact "a wrapping shift's result is the product by a power of 2 modulo 2^8"
       (primSig (.arith .shl .wrapping) [u8, u8] u8) "ok"
       (fun a b => apps (c "Nat.mod") [apps (c "Nat.mul") [a, .app (c "pow2") b], .nat 256]),
+    exact "a proved subtraction's result is the exact difference"
+      (primSig (.arith .sub .proved) [u8, u8] u8 (proofOf (apps (c "Nat.le") [intModel 8 false "a1", intModel 8 false "a0"])))
+      "ok" (fun a b => apps (c "Nat.sub") [a, b]) (apps (c "Nat.le") [(intModel 8 false "y"), (intModel 8 false "x")]),
+    exact "a proved division's result is the exact quotient"
+      (primSig (.arith .div .proved) [u8, u8] u8 nonZero)
+      "ok" (fun a b => apps (c "Nat.div") [a, b]) (notProp (eq (c "Nat") (intModel 8 false "y") (.nat 0))),
+    exact "a proved remainder's result is the exact remainder"
+      (primSig (.arith .rem .proved) [u8, u8] u8 nonZero)
+      "ok" (fun a b => apps (c "Nat.mod") [a, b]) (notProp (eq (c "Nat") (intModel 8 false "y") (.nat 0))),
+    exact "a proved division's result is not the remainder"
+      (primSig (.arith .div .proved) [u8, u8] u8 nonZero)
+      "core.check.call" (fun a b => apps (c "Nat.mod") [a, b]) (notProp (eq (c "Nat") (intModel 8 false "y") (.nat 0))),
+    signedProved "a proved signed addition's result is the exact sum" .add (fun a b => apps (c "Int.add") [a, b]) "ok",
+    signedProved "a proved signed subtraction's result is the exact difference" .sub
+      (fun a b => apps (c "Int.sub") [a, b]) "ok",
+    signedProved "a proved signed multiplication's result is the exact product" .mul
+      (fun a b => apps (c "Int.mul") [a, b]) "ok",
+    signedProved "a proved signed addition's result is not the difference" .add
+      (fun a b => apps (c "Int.sub") [a, b]) "core.check.call",
     exact "a bitwise and's result is the operands' Nat.land"
       (primSig (.arith .and .wrapping) [u8, u8] u8) "ok"
       (fun a b => apps (c "Nat.land") [a, b]),

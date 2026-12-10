@@ -214,6 +214,9 @@
           "node": 38
         }
       ],
+      "unwritten": [
+        1
+      ],
       "body": {
         "node": 18,
         "ty": 0,
@@ -532,6 +535,9 @@
           "mutable": false,
           "node": 105
         }
+      ],
+      "unwritten": [
+        1
       ],
       "body": {
         "node": 100,
