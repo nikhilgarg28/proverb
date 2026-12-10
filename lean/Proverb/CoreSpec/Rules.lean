@@ -190,6 +190,8 @@ inductive Passes : State Tm LT → Target Tm LT → List (Arg Tm LT) → List (L
   | intro {S S1 S2 f args largs us fs σ0 σ1 σ2 ws lws used lused pu} :
       D.sig f.callee = some fs →
       Instantiates K D S.logic fs.typeParams fs.generic f σ0 →
+      ClosedArgs K S fs f →
+      (∀ e ∈ fs.needs.zip largs, e.1.name ∈ fs.closed → ∀ t, e.2 = .term t → TmClosed K S t) →
       (fs.intrinsic = some .drop → ∀ T ∈ f.types, D.droppable T) →
       ArgsOk K D S args fs.params σ0 S1 σ1 ws used →
       LArgsOk K D fs.erased S1 σ1 largs fs.needs S2 σ2 lws lused pu →
@@ -289,11 +291,6 @@ def Enters (base : State Tm LT) (listed : List (String × String)) (params : Lis
 
 /-! ## Trait values (chapter 25) -/
 
-/-- A type or a logical type mentions the name `x`, as a type parameter or
-opened type, or as a logical variable (`core.any.witness`). -/
-def tyMentions (T : CTy Tm LT) (x : String) : Prop :=
-  T.mentions x (K.occursTm x) (K.occurs x) = true
-
 /-- A trait value type's body at the witnesses given
 (`core.any.construct`): type binder `i` replaced by `Cs[i]`, logical binder
 `j` by `ts[j]`, at every level of nesting. -/
@@ -361,7 +358,8 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
       WritesAll K D S2 ws S3 → S3.fresh r →
       GivesOk K (S3.addLogic [(r, K.snap (K.substTy σ R))]) (σ.bind fs.result (K.callResult fs σ r))
         binds fs.gives S4 σ' →
-      RValOk S (.call f args largs binds us) (K.substTy σ R) (K.callResult fs σ r) S4
+      RValOk S (.call f args largs binds us) (K.substTy σ R) (K.callResult fs σ r)
+        (S4.close (closedBinds fs.closed binds fs.gives))
   /-- `core.check.enter.pinned`: `exit` takes the pinned permission by value, with
   `&x` for the hold it is pinned to, and only the function the same
   implementation names for `exit`. -/
@@ -916,6 +914,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       (∀ e ∈ S1.locals, e.2.content.hasAnyOpen = false) →
       DropSelf D sig S1 → S1.holds = [] →
       JumpArgsOk K S1 (σ.bind sig.result t) gives sig.gives S2 →
+      ClosedGives K S1 sig.closed gives sig.gives →
       NoLinear K S2 →
       Checks J S (.ret o gives)
   /-- `core.check.return` for an accessor, `core.check.accessor-def`,
@@ -938,6 +937,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
         ((σ.bind sig.result (resultTerm K (.tuple (cs.map (·.2))) ts)).bind (finalName sig.result)
           (resultTerm K (.tuple (cs.map (·.2))) ((rps.zip (ts.zip fvs)).map fun e => if e.1.2 then K.var e.2.2 else e.2.1)))
         gives sig.gives S3 →
+      ClosedGives K S2 sig.closed gives sig.gives →
       NoLinear K S3 →
       Checks J S (.retPlaces ps gives)
   /-- `core.check.abort`: `abort &k` borrows a permission of type `Abort`. -/
@@ -999,6 +999,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   | enter {J S S1 v f fs x key pin h l t self P R σ0 σ' s} :
       D.sig f.callee = some fs → fs.scopeEnter = true →
       Instantiates K D S.logic fs.typeParams fs.generic f σ0 →
+      ClosedArgs K S fs f →
       h ∈ S.holds → h.name = x → h.entered = false →
       S.lookup x = some l → l.access = .lent false → l.content = .whole t →
       fs.params = [(self, .shr, P)] → K.convTy S.logic [] l.ty (K.substTy σ0 P) →

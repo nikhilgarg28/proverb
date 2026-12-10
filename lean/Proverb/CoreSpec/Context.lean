@@ -573,6 +573,14 @@ def openName (S : State Tm LT) (x : String) : Prop :=
   x ∈ S.openParams ∨ x ∈ S.opened.map Prod.fst ∨
     (x ∈ S.logic.map Prod.fst ∧ x ∉ S.closedVars)
 
+/-- The logical variables `xs` are closed from here on: bound as `Closed`
+results of a call (`core.any.witness`). -/
+def close (S : State Tm LT) (xs : List String) : State Tm LT :=
+  { S with closedVars := S.closedVars ++ xs }
+
+@[simp] theorem close_nil (S : State Tm LT) : S.close [] = S := by
+  simp [close]
+
 /-- The variant facts that survive a change of the place `p`: those about
 places `p` is no part of. -/
 def forget [DecidableEq Tm] (S : State Tm LT) (p : RPlace Tm) : State Tm LT :=
@@ -731,6 +739,43 @@ inductive ConstOk : Const → CTy Tm LT → Prop
   | char {c} : (c < 0xD800 ∨ (0xDFFF < c ∧ c < 0x110000)) → ConstOk (.char c) .char
   | unit : ConstOk .unit (.tuple [])
 
+/-- The names a call binds to the results its callee declares `Closed`
+(`core.any.witness`). -/
+def closedBinds (closed : List String) (binds : List String) (gives : List (String × LT)) : List String :=
+  ((binds.zip gives).filter fun e => closed.contains e.2.1).map (·.1)
+
+@[simp] theorem closedBinds_no_binds (closed : List String) (gives : List (String × LT)) :
+    closedBinds closed [] gives = [] := by
+  simp [closedBinds]
+
+@[simp] theorem closedBinds_nil (binds : List String) (gives : List (String × LT)) :
+    closedBinds [] binds gives = [] := by
+  simp [closedBinds]
+
+/-- A type mentions the name `x`, as a type parameter or opened type, or as
+a logical variable (`core.any.witness`). -/
+def tyMentions (T : CTy Tm LT) (x : String) : Prop :=
+  T.mentions x (K.occursTm x) (K.occurs x) = true
+
+/-- A type is closed (`core.any.witness`): it mentions no open name. -/
+def TyClosed (S : State Tm LT) (T : CTy Tm LT) : Prop := ∀ x, S.openName x → ¬ tyMentions K T x
+
+/-- A term is closed (`core.any.witness`): it mentions no open name. -/
+def TmClosed (S : State Tm LT) (t : Tm) : Prop := ∀ x, S.openName x → K.occursTm x t = false
+
+/-- At a `return`, the term given for a result declared `Closed` is closed
+(`core.any.witness`). -/
+def ClosedGives (S : State Tm LT) (closed : List String) (args : List (LArg Tm LT))
+    (gives : List (String × LT)) : Prop :=
+  ∀ e ∈ args.zip gives, e.2.1 ∈ closed → ∀ t, e.1 = .term t → TmClosed K S t
+
+/-- `Closed` is a bound, checked where a bound is (`core.any.witness`): the
+type argument and the logical index given for a parameter the signature
+bounds `Closed` are closed. -/
+def ClosedArgs (S : State Tm LT) (fs : FnSig Tm LT) (f : Target Tm LT) : Prop :=
+  (∀ e ∈ fs.typeParams.zip f.types, e.1.name ∈ fs.closed → TyClosed K S e.2) ∧
+  (∀ e ∈ fs.generic.zip f.indices, e.1.1 ∈ fs.closed → TmClosed K S e.2)
+
 /-- The generic arguments of a target against a signature's parameters
 (`core.check.call`, `core.check.trait`): each type argument meets its
 bounds, and each logical index is checked by the kernel against its
@@ -807,6 +852,7 @@ inductive OperandOk : State Tm LT → Operand Tm LT → CTy Tm LT → Tm → Sta
       D.sig (.fn g) = some sig → sig.erased = false → sig.needs = [] → sig.gives = [] →
       sig.ret = .owned R →
       Instantiates K D S.logic sig.typeParams sig.generic ⟨.fn g, types, indices⟩ σ →
+      ClosedArgs K S sig ⟨.fn g, types, indices⟩ →
       OperandOk S (.fnAddr g types indices)
         (if sig.cAbi then
           .externFn (sig.params.map fun q => K.substTy σ q.2.2) (K.substTy σ R)

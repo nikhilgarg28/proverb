@@ -368,6 +368,34 @@ def indices (L : List (String × LT)) : Inst Tm LT → List Tm → List (String 
     indices L (σ.bind y t) ts ps
   | _, _, _ => throw (err "core.check.call" "the number of logical indices differs")
 
+/-- The open names (`State.openName`). -/
+def openNames (S : State Tm LT) : List String :=
+  S.openParams ++ S.opened.map Prod.fst ++
+    (S.logic.map Prod.fst).filter (!S.closedVars.contains ·)
+
+def mentionsName (T : CTy Tm LT) (x : String) : Bool :=
+  T.mentions x (K.occursTm x) (K.occurs x)
+
+/-- `TyClosed`. -/
+def tyClosed (S : State Tm LT) (T : CTy Tm LT) : Bool := (openNames S).all fun x => !mentionsName K T x
+
+/-- `TmClosed`. -/
+def tmClosed (S : State Tm LT) (t : Tm) : Bool := (openNames S).all fun x => !K.occursTm x t
+
+/-- `ClosedArgs`. -/
+def closedArgs (S : State Tm LT) (fs : FnSig Tm LT) (f : Target Tm LT) : Chk Unit := do
+  need ((fs.typeParams.zip f.types).all fun e => !fs.closed.contains e.1.name || tyClosed K S e.2)
+    (err "core.any.witness" "the type argument for a Closed parameter is not closed")
+  need ((fs.generic.zip f.indices).all fun e => !fs.closed.contains e.1.1 || tmClosed K S e.2)
+    (err "core.any.witness" "the index for a Closed parameter is not closed")
+
+/-- `ClosedGives`. -/
+def closedGives (S : State Tm LT) (closed : List String) (args : List (LArg Tm LT))
+    (gives : List (String × LT)) : Bool :=
+  (args.zip gives).all fun e => !closed.contains e.2.1 || match e.1 with
+    | .term t => tmClosed K S t
+    | _ => true
+
 /-- `Instantiates`. -/
 def instantiate (L : List (String × LT)) (typeParams : List (TyParam Tm LT))
     (generic : List (String × LT)) (f : Target Tm LT) : Chk (Inst Tm LT) := do
@@ -559,6 +587,7 @@ def operand (S : State Tm LT) : Operand Tm LT → M Tm (CTy Tm LT × Tm × State
       (err "core.check.fn-address" "the function has a needs or gives block")
     let .owned R := sig.ret | throw (err "core.check.fn-address" "the function yields places")
     let σ ← instantiate K O S.logic sig.typeParams sig.generic ⟨.fn g, types, idx⟩
+    closedArgs K S sig ⟨.fn g, types, idx⟩
     let T : CTy Tm LT :=
       if sig.cAbi then
         .externFn (sig.params.map fun q => K.substTy σ q.2.2) (K.substTy σ R)
@@ -758,6 +787,11 @@ def passes (S : State Tm LT) (f : Target Tm LT) (as : List (Arg Tm LT)) (ls : Li
   let idx ← indicesHere K O S { types := (fs.typeParams.map TyParam.name).zip f.types, params := fs.typeParams } f.indices fs.generic
   let f := { f with indices := idx }
   let σ0 ← instantiate K O S.logic fs.typeParams fs.generic f
+  closedArgs K S fs f
+  need ((fs.needs.zip ls).all fun e => !fs.closed.contains e.1.name || match e.2 with
+      | .term t => tmClosed K S t
+      | _ => true)
+    (err "core.any.witness" "the term for a Closed parameter is not closed")
   need (fs.intrinsic != some .drop || f.types.all O.droppable)
     (err "core.ctx.drop" "no drop exists for the type")
   let (S1, σ1, ws, used) ← args K D O S as fs.params σ0
@@ -887,14 +921,6 @@ def enters (base : State Tm LT) (listed : List (String × String)) (params : Lis
 
 /-! ## Trait values (chapter 25) -/
 
-/-- The open names (`State.openName`). -/
-def openNames (S : State Tm LT) : List String :=
-  S.openParams ++ S.opened.map Prod.fst ++
-    (S.logic.map Prod.fst).filter (!S.closedVars.contains ·)
-
-def mentionsName (T : CTy Tm LT) (x : String) : Bool :=
-  T.mentions x (K.occursTm x) (K.occurs x)
-
 /-- `TypeWitnessOk`. -/
 def typeWitnessOk (S : State Tm LT) (T C : CTy Tm LT) : Bool :=
   let opened := S.opened.map Prod.fst
@@ -945,7 +971,7 @@ def rval (S : State Tm LT) : RVal Tm LT → M Tm (CTy Tm LT × Tm × State Tm LT
       let v := K.callResult fs σ r
       let (S4, _) ← gives K (S3.addLogic [(r, K.snap (K.substTy σ R))]) (σ.bind fs.result v)
         binds fs.gives
-      pure (K.substTy σ R, v, S4)
+      pure (K.substTy σ R, v, S4.close (closedBinds fs.closed binds fs.gives))
   | .callPtr o as => do
     let (T, _, S1) ← operand K D O S o
     let .fnPtr ms Ts R := T | throw (err "core.check.call-pointer" "the operand is not a function pointer")
@@ -1417,6 +1443,8 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
       (err "core.check.return" "a local is neither moved-out nor plain")
     need (dropSelf O sig S1) (err "core.check.drop-def" "self is neither whole nor open with droppable fields")
     need S1.holds.isEmpty (err "core.check.hold.exit" "a hold is in force at a return")
+    need (closedGives K S1 sig.closed gs sig.gives)
+      (err "core.any.witness" "the term returned for a Closed result is not closed")
     leaves K O sig S1 { terms := [(sig.result, t)] } gs
   | .retPlaces ps gs => do
     let .places cs := sig.ret | throw (err "core.check.return" "return places is only for an accessor")
@@ -1432,6 +1460,8 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let S1 ← writesAll K D O S0
       ((rps.zip fvs).filterMap fun e => if e.1.2 then some (e.1.1, K.var e.2) else none)
     let S2 ← unwinds K D O S1
+    need (closedGives K S2 sig.closed gs sig.gives)
+      (err "core.any.witness" "the term returned for a Closed result is not closed")
     leaves K O sig S2
       { terms := [(finalName sig.result,
           resultTerm K (.tuple (cs.map (·.2))) ((rps.zip (ts.zip fvs)).map fun e => if e.1.2 then K.var e.2.2 else e.2.1)),
@@ -1495,6 +1525,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let some fs := D.sig f.callee | throw (err "core.check.enter" "no such function")
     need fs.scopeEnter (err "core.check.enter" "the function does not implement Scope::enter")
     let σ0 ← instantiate K O S.logic fs.typeParams fs.generic f
+    closedArgs K S fs f
     let some h := S.holds.find? (·.name == x) | throw (err "core.check.enter" s!"{x} is not bound by a hold")
     need (!h.entered) (err "core.check.enter" "the hold was entered before")
     let some l := S.lookup x | throw (err "core.ctx" s!"no local {x}")
