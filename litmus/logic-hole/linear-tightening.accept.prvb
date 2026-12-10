@@ -1,6 +1,6 @@
 //~ question: Does `linear` round a divided inequality over the integers?
 //~ spec: logic.hole.linear.method
-//~ rfc: 0045
+//~ rfc: 0047
 
 logic fn odd(x: Nat, y: Nat, h: @(2 * x === 2 * y + 1)) -> @false { _ }
 
