@@ -91,13 +91,18 @@ r[mod.spec.closed]
 Names in a spec are resolved as in the merged module. Outside function
 bodies, it is an error for anything written in a spec to resolve to a
 declaration or an import written *inside an implementation*: textually
-inside the `impl mod` of that module or of any module whose spec encloses
-this spec, at any depth, so in a plain child module, a nested `impl mod`
-or a body there. This holds for an unqualified name, for a path through
-`self`, `super` or `crate`, and for a method or other member selected by a
-call or projection. A trait is a candidate for member lookup in a spec,
-outside function bodies, only if it is in scope without any import written
-inside an implementation. The rule covers signatures and contracts, field
+inside an `impl mod`, at any depth, so in a plain child module, a nested
+`impl mod` or a body there. The implementations that matter to a spec are
+that of its module and those of the modules whose specs enclose it. A
+function or struct that a spec declares is declared by the spec: its
+restated copy is not a declaration written inside an implementation,
+though its body and its unlisted fields are. This holds for an
+unqualified name, for a path through `self`, `super` or `crate`, and for a
+method or other member selected by a call or projection. It is also an
+error when the member selected belongs to a trait that is in scope only
+through an import written inside an implementation, or when a trait
+implementation the spec relies on, as in `<u32 as Rep>::R`, is written
+inside an implementation and not declared in a spec. The rule covers signatures and contracts, field
 types, proposition arms, the initializers of constants and statics, the
 targets of aliases and re-exports, the heads, where-clauses and associated
 types of declared `impl`s, and attributes other than those written with a
@@ -118,12 +123,14 @@ write it again, with the same text or another. A function body in a spec
 is checked as any body of the module is.
 
 No `unfold!` written in a spec may open a function whose body is written
-inside an implementation (`mod.spec.closed`), unless the `unfold!` is in
-the body of a function that is not a logic function. The limit so covers
-signatures, logic function bodies, proposition arms, alias targets, field
-types and every other place a spec can write one. The error is at the
+inside an implementation (`mod.spec.closed`), or whose body, written in a
+spec, resolves a name to a declaration written inside an implementation.
+The one exception is an `unfold!` in the body of a function that is not a
+logic function. The limit so covers signatures, logic function bodies and
+every other place a spec can write an `unfold!`. The error is at the
 `unfold!`. So the expansion of an `unfold!` that a client can see contains
-no body from an implementation, directly or through a body it opens.
+no body and no name from an implementation, directly or through a body it
+opens.
 
 ## What an implementation holds
 
@@ -180,29 +187,29 @@ from its shape.
 r[mod.spec.private]
 An item of the implementation that completes nothing in the spec is
 private to the module and its descendants ([mod.vis.default](16-modules.md)).
-It may be a function, a type, a constant, a static, an import, a member of
+It may be a function, a type, a trait, a constant, a static, an import, a member of
 an inherent `impl` the spec does not list, or a plain child module, such
 as a test module. A plain child module written in an implementation
 follows the ordinary rules inside, except as this chapter says. No
 `spec mod` is written inside an implementation.
 
-Nothing written inside an implementation (`mod.spec.closed`) may be used
-or observed outside the module unless the spec declares it. A type or
-trait *can be named outside the module* when it is declared outside the
-module, or in the module's spec or a spec nested in it with a visibility
-wider than the module. Nothing declared inside an implementation can be
-named outside it. The following, written anywhere inside an
-implementation, are errors:
+Visibility keeps what is declared inside an implementation from being
+named by other modules. The cases below are what visibility does not
+cover. They are the rule; the aim they serve, that nothing written inside
+an implementation is used outside the module unless a spec declares it,
+is not a rule by itself. Each of the following, written anywhere inside
+an implementation and not declared in a spec, is an error:
 
-- an implementation of a trait that the spec does not declare, unless the
-  trait cannot be named outside the module, or the outermost type
-  constructor of the implementing type is declared inside the
-  implementation. Such an impl overlaps no impl another module can write
-  ([gen.impl.no-blanket](07-generics.md));
-- a member of an inherent `impl` that the spec does not declare, for a
-  type that can be named outside the module, when the member's written
-  visibility is wider than the module. The type may be one another module
-  declares;
+- an implementation of a trait, unless the trait is declared inside an
+  implementation, or the implementing type, after transparent aliases and
+  associated types are replaced by their values, has as its outermost
+  constructor a struct, enum or union declared inside an implementation.
+  A private trait declared in a spec has its implementations declared
+  there;
+- a member of an inherent `impl` for a type that is not declared inside
+  an implementation, when the member's written visibility is wider than
+  the outermost module with a spec that encloses it. The type may be one
+  another module declares;
 - a function marked `trusted` that the spec does not declare, a local
   function included;
 - a C import block;

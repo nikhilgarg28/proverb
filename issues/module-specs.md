@@ -40,6 +40,8 @@ S10, S12 and S14; he agreed to them in the project chat the same day.
 | S17: `extern` | Revises S14. `extern` is compared when restating, but a private `extern fn` may be written in an implementation undeclared, since it exports nothing (`trust.abi.export`). An unrestricted `pub extern` function or type is never written inside an implementation | Every `extern` function declared in the spec, as S14 said on a mistaken reading of chapter 11 |
 | S18: C import blocks | Written in the spec, never in an implementation, because every imported function is an assumed contract | Allowed in an implementation, which adds trusted contracts the spec does not show; or allowed there with each function also declared in the spec |
 | S19: a spec inside an implementation | Not allowed, for now | Allowed, with "the spec" in S12, S14 and S16 meaning the outermost one |
+| S20: how far the guarantee goes (open) | A spec is checked without its implementation, and an implementation adds nothing other modules can name or select. Clashes that the private items of any module can cause inside one package (a duplicate private inherent method name) are left as they are for a regular module | No undeclared inherent member at all for a type other modules can name, so helpers on spec types are declared in the spec as private members |
+| S21: the blanket impl of a derived trait (open) | Revise `gen.impl.no-blanket` for every module: the one blanket implementation is written in the module that declares the trait | Leave it; a hidden impl in one module can then decide whether another module's blanket impl is accepted |
 
 ## What it blocks
 
@@ -251,3 +253,39 @@ The RFC stays `draft`.
 S16 to S19 were put to the owner with an example each. He agreed to them
 as proposed. The RFC stays `draft`; whether to run another review pass
 over the restated `mod.spec.private` or to accept is his next decision.
+
+### 2026-12-10, fourth adversarial review
+
+The owner asked for one more pass over the restated rule. A fresh
+reviewer read commit `b5a85d16` and reported four blockers and nine
+further findings. Answers:
+
+1. Blocker: an undeclared impl of a private trait declared in the spec
+   fixed a public constant or a complete struct of the spec. Answered:
+   the exception is for traits declared inside an implementation, and
+   `mod.spec.closed` rejects reliance on an undeclared impl.
+2. Blocker: `unfold!` in a signature of a spec logic body that names a
+   `pub` item of the implementation's child module. Answered in
+   `mod.spec.final`.
+3. A private inherent method added by an implementation duplicates one
+   another module of the package writes. Not answered: S20.
+4. The blanket impl gap is real inside one package and closed across
+   packages by the orphan rule. Not answered: S21.
+5. A restated copy read as a declaration inside the implementation.
+   Answered in `mod.spec.closed`.
+6. The outermost constructor is taken after aliases and associated types
+   are replaced. Answered.
+7. The one-sentence principle was normative and not checkable. Answered:
+   it is now stated as the aim, and the cases are the rule. Recorded: the
+   `assume!` sites of a declared trusted function change the trusted base
+   with no spec edit, as S14 chose.
+8. Member lookup was written as scoping. Answered: a rejection.
+9. "The module" inside a nested `impl mod`. Answered: the outermost
+   module with a spec.
+10. to 12. Examples: `hidden-field-in-spec-contract` made private,
+    `private-type-inside-head` given a message that can be followed,
+    `unfold-in-alias` removed (RFC 0046 does not list an alias target).
+13. Text mismatches. Answered, except `derive impl`, which is neither
+    allowed nor forbidden in a spec.
+
+Three examples added. These answers have not been reviewed.

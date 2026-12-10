@@ -7,7 +7,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "[package]\nname = \"app\"\n",
-    "app/src/lib.prvb": "pub spec mod ring {\n    pub struct Ring { .. }\n    pub fn len(r: &Ring) -> (n: u32) gives(@(n === r.n));\n}\nimpl mod ring {\n    struct Ring { n: u32 }\n    fn len(r: &Ring) -> (n: u32) gives(@(n === r.n)) { r.n }\n}\n"
+    "app/src/lib.prvb": "pub spec mod ring {\n    pub struct Ring { .. }\n    fn len(r: &Ring) -> (n: u32) gives(@(n === r.n));\n}\nimpl mod ring {\n    struct Ring { n: u32 }\n    fn len(r: &Ring) -> (n: u32) gives(@(n === r.n)) { r.n }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

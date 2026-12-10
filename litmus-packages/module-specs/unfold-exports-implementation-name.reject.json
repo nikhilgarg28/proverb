@@ -1,0 +1,19 @@
+{
+  "question": "Is a spec signature rejected when it opens a spec body that names a constant of the implementation?",
+  "spec": [
+    "mod.spec.final"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    pub logic fn limit() -> Nat { h::K }\n    pub fn next(x: u32) -> (r: u32)\n        needs(@(x < unfold!(limit())))\n        gives(@(r === x + 1));\n}\nimpl mod m {\n    mod h { pub const K: usize = 100; }\n    fn next(x: u32) -> (r: u32)\n        needs(@(x < unfold!(limit())))\n        gives(@(r === x + 1))\n    { x + 1 }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "the body of `limit` names `K`, which is declared in the implementation"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0051 spec mod / impl mod syntax awaits implementation; paper source."
+  }
+}
