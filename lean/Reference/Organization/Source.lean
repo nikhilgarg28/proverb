@@ -52,7 +52,7 @@ inductive Ignore where
 
 inductive Attribute where
   | cfg (condition : Predicate)
-  | when (condition : Predicate) (attrs : List Attribute)
+  | cfgAttr (condition : Predicate) (attrs : List Attribute)
   | test (ignore : Ignore)
   | path (file : String)
   deriving BEq, Repr, Inhabited
@@ -82,13 +82,13 @@ structure FunctionShape where
   terminates : Bool := false
   deriving Repr
 
-/-- Expand attributes in source order. Walk a nested `when` even when it
+/-- Expand attributes in source order. Walk a nested `cfg_attr` even when it
 contributes no attributes, so disabled forms cannot hide invalid predicates. -/
 def expand (c : Configuration) : Attribute → Except SelectionError (List Attribute)
   | .cfg p => do
     let _ ← evaluate c p
     return [.cfg p]
-  | .when p attrs => do
+  | .cfgAttr p attrs => do
     let enabled ← evaluate c p
     let attrs ← attrs.mapM (expand c)
     return if enabled then attrs.flatten else []
