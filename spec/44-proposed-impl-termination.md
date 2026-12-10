@@ -1,8 +1,8 @@
 # 44. Proposed: termination of implementations by their form (RFC 0044)
 
 **Every rule in this chapter is from
-[RFC 0044](../design/rfcs/0044-impl-termination.md), which is proposed.
-None is accepted or implemented.** If it is accepted,
+[RFC 0044](../design/rfcs/0044-impl-termination.md), which the owner accepted
+on 2026-12-09. None is implemented yet.** When it is built,
 `core.check.impl.founded` in chapter 17 is replaced by the revision
 below, `core.check.impl.founded.assoc` and `core.check.trait.acyclic`
 follow it there, and `gen.derive.impl` in chapter 7 is replaced by its
