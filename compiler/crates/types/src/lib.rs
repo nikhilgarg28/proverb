@@ -16,7 +16,7 @@ mod foreign;
 mod founded;
 pub mod identity;
 pub mod items;
-mod keys;
+pub mod keys;
 mod members;
 mod projection;
 mod queries;
@@ -74,6 +74,42 @@ pub struct Checked {
     /// The identities stored results are filed under, when checked with
     /// source artifact reuse.
     pub identities: Option<std::sync::Arc<identity::Identities>>,
+    /// What the stages after type checking key their results by, when
+    /// checked with source artifact reuse (RFC 0056).
+    pub incremental: Option<Incremental>,
+}
+
+/// The revisions of this build and, for each function, the keys its typed
+/// body's stored entry recorded.
+pub struct Incremental {
+    revisions: replay::Revisions,
+    layouts: replay::Revision,
+    impl_equalities: bool,
+    body_keys: Vec<Option<Vec<keys::Key>>>,
+}
+
+impl Checked {
+    /// The current revisions of recorded dependencies, for a later stage
+    /// (RFC 0056); none without source artifact reuse.
+    pub fn current<'a>(&'a self, resolved: &'a Resolved) -> Option<keys::Current<'a>> {
+        let incremental = self.incremental.as_ref()?;
+        Some(keys::Current::new(
+            resolved,
+            &incremental.revisions,
+            &self.sigs,
+            incremental.layouts,
+            incremental.impl_equalities,
+        ))
+    }
+
+    /// The keys function `id`'s typed body was stored under, if it was.
+    pub fn body_keys(&self, id: FnId) -> Option<&[keys::Key]> {
+        self.incremental
+            .as_ref()?
+            .body_keys
+            .get(id.0 as usize)?
+            .as_deref()
+    }
 }
 
 /// Check the bodies of every function of the packages on `threads` threads
@@ -154,7 +190,7 @@ fn run(
         (items::collect(resolved, threads), replay::Reuse::default())
     };
     sigs.target = target;
-    sigs.identities = identities;
+    sigs.identities = identities.clone();
     let reader = Reader::new(resolved);
     // termination by form (RFC 0044): no other analysis runs
     let founded = founded::check(&reader, &sigs);
@@ -189,119 +225,129 @@ fn run(
         impl_equalities: sigs.impls.iter().any(|i| !i.equalities.is_empty()),
     };
     let lookup = incremental.map(|_| replay::Lookup::new(&sigs));
+    let layouts = keys::layouts(&identities, &resolved.world, &foreign);
     let current = incremental.map(|(_, revisions)| {
-        keys::Current::new(resolved, revisions, &sigs, &foreign, cx.impl_equalities)
+        keys::Current::new(resolved, revisions, &sigs, layouts, cx.impl_equalities)
     });
     let results = in_parallel(sigs.fns.len(), threads, |i| {
-        let id = FnId(i as u32);
-        let Some((cache, revisions)) = incremental else {
-            return (check::check_fn(&cx, id), None);
-        };
-        let signature = &sigs.fns[i];
-        let file = resolved.world.file(signature.file);
-        let decl = file.parsed.tree.node(signature.node);
-        if decl.child(proverb_syntax::Kind::Block).is_none() {
-            return (check::check_fn(&cx, id), None);
-        }
-        let content = revisions.content(resolved, signature.file, decl);
-        // the key of the stages still keyed by numbering
-        let key = revisions.body(resolved, signature, id, content);
-        if signature.logic {
-            return (check::check_fn(&cx, id), Some((key, Outcome::Logical)));
-        }
-        let archive = revisions.identities.file(signature.file);
-        let (Some(slot), Some(current)) = (
-            revisions.identities.of(signature.file, signature.node),
-            current.as_ref(),
-        ) else {
-            return (check::check_fn(&cx, id), None);
-        };
-        // RFC 0056: the dependency lists stored for this text, then the
-        // entry of the list whose revisions are those of this build
-        let mut lists: Vec<Vec<keys::Key>> = cache
-            .read("typed-body", archive, slot, replay::lists_at(content))
-            .and_then(|wire| postcard::from_bytes(&wire).ok())
-            .unwrap_or_default();
-        for list in &lists {
-            let Some(revision) = current.list(list) else {
-                continue;
+        // the keys of the stored entry this body was reused from or added
+        // as, for the stages after it (RFC 0056)
+        let mut used: Option<Vec<keys::Key>> = None;
+        let mut body = || {
+            let id = FnId(i as u32);
+            let Some((cache, revisions)) = incremental else {
+                return (check::check_fn(&cx, id), None);
             };
-            if let Some(wire) = cache.read(
-                "typed-body",
-                archive,
-                slot,
-                replay::entry_at(content, revision),
-            ) && let Some(lookup) = &lookup
-                && let Some(body) = replay::decode_body(
-                    &sigs,
-                    &resolved.world,
-                    &revisions.identities,
-                    lookup,
-                    signature.file,
-                    decl,
-                    &wire,
-                )
-            {
-                if verify {
-                    // the same bytes as a fresh check, or a reported difference
-                    let fresh = check::check_fn(&cx, id);
-                    let same = replay::encode_body(
+            let signature = &sigs.fns[i];
+            let file = resolved.world.file(signature.file);
+            let decl = file.parsed.tree.node(signature.node);
+            if decl.child(proverb_syntax::Kind::Block).is_none() {
+                return (check::check_fn(&cx, id), None);
+            }
+            let content = revisions.content(resolved, signature.file, decl);
+            // the key of the stages still keyed by numbering
+            let key = revisions.body(resolved, signature, id, content);
+            if signature.logic {
+                return (check::check_fn(&cx, id), Some((key, Outcome::Logical)));
+            }
+            let archive = revisions.identities.file(signature.file);
+            let (Some(slot), Some(current)) = (
+                revisions.identities.of(signature.file, signature.node),
+                current.as_ref(),
+            ) else {
+                return (check::check_fn(&cx, id), None);
+            };
+            // RFC 0056: the dependency lists stored for this text, then the
+            // entry of the list whose revisions are those of this build
+            let mut lists: Vec<Vec<keys::Key>> = cache
+                .read("typed-body", archive, slot, replay::lists_at(content))
+                .and_then(|wire| postcard::from_bytes(&wire).ok())
+                .unwrap_or_default();
+            for list in &lists {
+                let Some(revision) = current.list(list) else {
+                    continue;
+                };
+                if let Some(wire) = cache.read(
+                    "typed-body",
+                    archive,
+                    slot,
+                    replay::entry_at(content, revision),
+                ) && let Some(lookup) = &lookup
+                    && let Some(body) = replay::decode_body(
                         &sigs,
                         &resolved.world,
                         &revisions.identities,
+                        lookup,
+                        signature.file,
                         decl,
-                        &fresh,
+                        &wire,
                     )
-                    .is_some_and(|fresh| {
-                        replay::encode_body(
+                {
+                    if verify {
+                        // the same bytes as a fresh check, or a reported difference
+                        let fresh = check::check_fn(&cx, id);
+                        let same = replay::encode_body(
                             &sigs,
                             &resolved.world,
                             &revisions.identities,
                             decl,
-                            &body,
+                            &fresh,
                         )
-                        .is_some_and(|reused| reused == fresh)
-                    });
-                    if !same {
-                        return (fresh, Some((key, Outcome::Differs)));
+                        .is_some_and(|fresh| {
+                            replay::encode_body(
+                                &sigs,
+                                &resolved.world,
+                                &revisions.identities,
+                                decl,
+                                &body,
+                            )
+                            .is_some_and(|reused| reused == fresh)
+                        });
+                        if !same {
+                            return (fresh, Some((key, Outcome::Differs)));
+                        }
+                    }
+                    // a signature's logical code alone is not counted
+                    used = Some(list.clone());
+                    let status = body.body.is_some().then_some((key, Outcome::Reused));
+                    return (body, status);
+                }
+            }
+            // what the check consults, by identity, is stored with the result
+            let (body, deps) = record::scoped(|| {
+                // every body reads the standard library
+                record::record(record::Dep::Std);
+                check::check_fn(&cx, id)
+            });
+            if deps.contains(&record::Dep::Whole) {
+                WHOLE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            let counted = body.body.is_some() || !body.diags.is_empty();
+            if let Some(keys) = current.keys(&deps, signature.file, decl)
+                && let Some(wire) =
+                    replay::encode_body(&sigs, &resolved.world, &revisions.identities, decl, &body)
+                && let Some(revision) = current.list(&keys)
+            {
+                if !lists.contains(&keys) {
+                    lists.push(keys);
+                    if let Ok(bytes) = postcard::to_allocvec(&lists) {
+                        cache.write(
+                            "typed-body",
+                            archive,
+                            slot,
+                            replay::lists_at(content),
+                            bytes,
+                        );
                     }
                 }
-                // a signature's logical code alone is not counted
-                let status = body.body.is_some().then_some((key, Outcome::Reused));
-                return (body, status);
+                let at = replay::entry_at(content, revision);
+                cache.write("typed-body", archive, slot, at, wire);
+                used = lists.last().cloned();
             }
-        }
-        // what the check consults, by identity, is stored with the result
-        let (body, deps) = record::scoped(|| {
-            // every body reads the standard library
-            record::record(record::Dep::Std);
-            check::check_fn(&cx, id)
-        });
-        if deps.contains(&record::Dep::Whole) {
-            WHOLE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        }
-        let counted = body.body.is_some() || !body.diags.is_empty();
-        if let Some(keys) = current.keys(&deps, signature.file, decl)
-            && let Some(wire) =
-                replay::encode_body(&sigs, &resolved.world, &revisions.identities, decl, &body)
-            && let Some(revision) = current.list(&keys)
-        {
-            if !lists.contains(&keys) {
-                lists.push(keys);
-                if let Ok(bytes) = postcard::to_allocvec(&lists) {
-                    cache.write(
-                        "typed-body",
-                        archive,
-                        slot,
-                        replay::lists_at(content),
-                        bytes,
-                    );
-                }
-            }
-            let at = replay::entry_at(content, revision);
-            cache.write("typed-body", archive, slot, at, wire);
-        }
-        (body, counted.then_some((key, Outcome::Computed)))
+            (body, counted.then_some((key, Outcome::Computed)))
+        };
+        let (result, status) = body();
+        (result, status, used)
     });
     let associated_results = in_parallel(sigs.impls.len(), threads, |i| {
         (0..sigs.impls[i].associated.len())
@@ -343,7 +389,9 @@ fn run(
         vec![]
     };
     let mut differs = Vec::new();
-    for (i, (f, (r, status))) in sigs.fns.iter().zip(results).enumerate() {
+    let mut body_keys = Vec::with_capacity(results.len());
+    for (i, (f, (r, status, used))) in sigs.fns.iter().zip(results).enumerate() {
+        body_keys.push(used);
         match status {
             Some((_, Outcome::Reused)) => body_reuse.record(true),
             Some((_, Outcome::Computed)) => body_reuse.record(false),
@@ -393,6 +441,10 @@ fn run(
         f.diags.dedup();
         f.locals.sort_by_key(|(s, _, _)| s.start);
     }
+    let impl_equalities = cx.impl_equalities;
+    drop(current);
+    drop(lookup);
+    drop(foreign);
     (
         Checked {
             files,
@@ -402,7 +454,13 @@ fn run(
             associated,
             structs,
             revisions,
-            identities: table.map(|table| table.identities),
+            identities: table.as_ref().map(|table| table.identities.clone()),
+            incremental: table.map(|revisions| Incremental {
+                revisions,
+                layouts,
+                impl_equalities,
+                body_keys,
+            }),
         },
         SourceReuse {
             signatures,

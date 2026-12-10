@@ -710,8 +710,26 @@ pub fn load(
     };
     let elaborated = if let Some(cache) = cache.as_ref().filter(|_| frontend_key.is_some()) {
         let (elaborated, reuse) = timings.measure("elaborate", || {
-            proverb_elab::elaborate_with_cache(&resolved, &checked, options.threads, cache)
+            proverb_elab::elaborate_with_cache(
+                &resolved,
+                &checked,
+                options.threads,
+                cache,
+                options.verify_incremental,
+            )
         });
+        if let Some(&id) = reuse.differs.first() {
+            let f = &checked.sigs.fns[id.0 as usize];
+            return Err(Failure::new(
+                906,
+                format!(
+                    "the stored lowering of `{}` in {} differs from a fresh one",
+                    f.name,
+                    resolved.world.file(f.file).path
+                ),
+                "This is a compiler bug: please report it. Removing target/proverb-cache works around it.",
+            ));
+        }
         timings.reuse("lowered-body", reuse.bodies.reused, reuse.bodies.recomputed);
         timings.reuse(
             "source-proofs",
