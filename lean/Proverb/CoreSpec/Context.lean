@@ -121,7 +121,9 @@ def CTy.instAny (d : Nat) (tys : List (CTy Tm LT)) (tm : Nat → Tm → Tm) (lt 
     | some i => tys.getD i (.param a)
     | none => .param a
   | .logical A => .logical (lt d A)
-  | .any bs ls b => .any (instBinders d tys tm lt bs) (ls.map (lt (d + 1)))
+  -- a nested trait value type's bounds stand inside its own binders, as
+  -- its logical binders' types and its body do
+  | .any bs ls b => .any (instBinders (d + 1) tys tm lt bs) (ls.map (lt (d + 1)))
       (instAny (d + 1) tys tm lt b)
   | t => t
 termination_by structural t => t
