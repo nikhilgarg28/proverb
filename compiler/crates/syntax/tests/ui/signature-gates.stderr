@@ -1,0 +1,36 @@
+error[P0023]: configuration cannot change a signature
+ --> signature-gates.prvb:2:18
+  |
+2 | fn trace(x: u32, #[cfg(test)] verbose: bool) -> u32 { x }
+  |                  ^^^^^^^^^^^^ gates a parameter
+  |
+  = configuration selects whole declarations: one that is selected is the one written
+help: gate the whole declaration instead, and write it once for each configuration
+
+error[P0023]: configuration cannot change a signature
+ --> signature-gates.prvb:6:5
+  |
+6 |     #[cfg_attr(test, cfg(not(test)))]
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ gates a field
+  |
+  = configuration selects whole declarations: one that is selected is the one written
+help: gate the whole declaration instead, and write it once for each configuration
+
+error[P0023]: configuration cannot change a signature
+  --> signature-gates.prvb:10:21
+   |
+10 | enum Event { Start, #[cfg(test)] Trace }
+   |                     ^^^^^^^^^^^^ gates a variant
+   |
+   = configuration selects whole declarations: one that is selected is the one written
+help: gate the whole declaration instead, and write it once for each configuration
+
+error[P0023]: configuration cannot change a signature
+  --> signature-gates.prvb:12:15
+   |
+12 | trait Meter { #[cfg(test)] fn count(&self) -> u32; }
+   |               ^^^^^^^^^^^^ gates a member of a trait
+   |
+   = configuration selects whole declarations: one that is selected is the one written
+help: gate the whole declaration instead, and write it once for each configuration
+

@@ -23,6 +23,7 @@ pub const CHAINED_RANGE: Code = Code(19);
 pub const UNKNOWN_ATTRIBUTE: Code = Code(20);
 pub const PROOF_ENDS: Code = Code(21);
 pub const BINDING_PLACE: Code = Code(22);
+pub const SIGNATURE_GATE: Code = Code(23);
 
 /// Every code this crate reports.
 pub const ALL: &[Code] = &[
@@ -47,4 +48,5 @@ pub const ALL: &[Code] = &[
     UNKNOWN_ATTRIBUTE,
     PROOF_ENDS,
     BINDING_PLACE,
+    SIGNATURE_GATE,
 ];
