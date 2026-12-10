@@ -236,6 +236,7 @@ impl Fx<'_, '_> {
                     Ty::Str => Ty::Int {
                         width: 8,
                         signed: false,
+                        size: false,
                     },
                     _ => return Err(unsupported("an element of a value that is not an array")),
                 };
@@ -735,7 +736,10 @@ impl Fx<'_, '_> {
             (_, [a, ..], _) => a,
             _ => return Err(unsupported("a primitive operation with the wrong operands")),
         };
-        let Ty::Int { width: w, signed } = *int else {
+        let Ty::Int {
+            width: w, signed, ..
+        } = *int
+        else {
             return Err(unsupported("a primitive operation with the wrong operands"));
         };
         let unsigned = RTy::Int {
@@ -1926,6 +1930,7 @@ pub(crate) fn constant(c: &Const) -> Result<Operand> {
             value,
             width,
             signed,
+            ..
         } => {
             if !value.fits(*width, *signed) {
                 return Err(unsupported("a constant out of its type's range"));

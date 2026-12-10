@@ -43,9 +43,9 @@ private def own (name : String) : LArg KTm KTy := .perm name .val
 private def borrow (name : String) : LArg KTm KTy := .perm name .shr
 
 /-- `fn main() -> u32` -/
-def mainSig : FnSig KTm KTy := { params := [], ret := .owned (.int 32 false) }
+def mainSig : FnSig KTm KTy := { params := [], ret := .owned (.int 32 false false) }
 
-private def finish : S := .ret (.const (.int 42 32 false)) []
+private def finish : S := .ret (.const (.int 42 32 false false)) []
 private def seq (steps : List (S → S)) : S := steps.foldr (· ·) finish
 
 /-- The rules at one charter. -/
@@ -209,7 +209,7 @@ of chapter 13 concerns. -/
 def runtimeProgram (base : Program) (test : RuntimeDeedCase) : Program :=
   let c : At := { C := Kernel.c "PUnit" [1], W := unitCharter }
   let star := Kernel.c "PUnit.unit" [1]
-  let u32 : Ty := .int 32 false
+  let u32 : Ty := .int 32 false false
   let deedTy : KTy := deed c.C c.W (v "x") star
   let forward : FnSig KTm KTy :=
     { generic := [("x", .ty (asset c.C))]
@@ -223,7 +223,7 @@ def runtimeProgram (base : Program) (test : RuntimeDeedCase) : Program :=
     if test == .wrongAsset then [create "other asset" "other deed"] else []
   let asset := if test == .wrongAsset then "other asset" else "asset"
   let input : Arg KTm KTy :=
-    .val (.const (if test == .wrongRuntimeArgument then .bool true else .int 42 32 false))
+    .val (.const (if test == .wrongRuntimeArgument then .bool true else .int 42 32 false false))
   let target : Target KTm KTy := { callee := .fn "forward", indices := [v asset] }
   let call : S → S := match test with
     | .address => .assign (.loc "answer") (.use (.fnAddr "forward" [] []))
@@ -463,7 +463,7 @@ def runtimeResultProgram (base : Program) (which : RuntimeDeedResultCase) : Prog
   let c : At := { C := boolTy, W := boolCharter }
   let yes := Kernel.c "Bool.true"
   let no := Kernel.c "Bool.false"
-  let u32 : Ty := .int 32 false
+  let u32 : Ty := .int 32 false false
   let make : FnSig KTm KTy :=
     { generic := [("s", .ty boolTy), ("h", .ty (eq boolTy (v "s") (v "s")))]
       erased := true
@@ -490,7 +490,7 @@ def runtimeResultProgram (base : Program) (which : RuntimeDeedResultCase) : Prog
      .var "answer" u32,
      .assign (.loc "answer")
        (.call { callee := .fn "forward", indices := [v "loc", yes] }
-         [.val (.const (.int 42 32 false))] [own "first"] ["value", "valid", "returned"] []),
+         [.val (.const (.int 42 32 false false))] [own "first"] ["value", "valid", "returned"] []),
      c.create (v "value") (v "valid") "next loc" "next",
      c.validate "loc" (v "value") "returned" "still valid"]
   { base with
@@ -516,7 +516,7 @@ def recordCallProgram (base : Program) (which : RecordCallCase) (genericPayload 
   let c : At := { C := boolTy, W := boolCharter }
   let yes := Kernel.c "Bool.true"
   let no := Kernel.c "Bool.false"
-  let u32 : Ty := .int 32 false
+  let u32 : Ty := .int 32 false false
   let wrappedAt (payload : Ty) : Ty := .named "Wrapped" (if genericPayload then [payload] else []) []
   let wrapped : Ty := wrappedAt u32
   let formal : Ty := wrappedAt (.param "T")
@@ -543,12 +543,12 @@ def recordCallProgram (base : Program) (which : RecordCallCase) (genericPayload 
   let run : List (S → S) :=
     [.erasedCall ["asset", "first"] (c.declared "make" [yes, refl boolTy yes]) [],
      .var "initial" wrapped, .unpack (.loc "initial"),
-     .assign (.field (.loc "initial") "number") (.use (.const (.int 42 32 false))),
+     .assign (.field (.loc "initial") "number") (.use (.const (.int 42 32 false false))),
      .pack (.loc "initial") [],
      declare "initial fields" (v "asset") yes,
      .put (permission "initial fields") "first", .pack (.loc "initial fields") [],
      .unpack (.loc "initial fields"), .take "passed" (permission "initial fields"),
-     .var "result" (if which == .wrongPayload then wrappedAt (.int 32 true) else wrapped),
+     .var "result" (if which == .wrongPayload then wrappedAt (.int 32 true false) else wrapped),
      .assign (.loc "result")
        (.call { callee := .fn "forward", types := if genericPayload then [u32] else []
                 indices := [v "asset", yes] }
@@ -566,7 +566,7 @@ def recordCallProgram (base : Program) (which : RecordCallCase) (genericPayload 
                   fields := [("permission", .logical (deed c.C c.W (v "x") (v "s")))] }]
     fns := [("main", mainSig), ("forward", forward)]
     bodies := [("main", run.foldr (· ·)
-                 (.ret (if which == .wrongPayload then .const (.int 42 32 false)
+                 (.ret (if which == .wrongPayload then .const (.int 42 32 false false)
                         else .copy (.field (.loc "result") "number")) [])),
                ("forward", forwardBody)]
     erasedFns := [("make", make, some makeBody)] }
@@ -594,7 +594,7 @@ arguments, and in `erased` a `step` names the runtime function. -/
 def instanceProgram (base : Program) (test : RuntimeDeedInstanceCase) : Program :=
   let c : At := { C := Kernel.c "PUnit" [1], W := unitCharter }
   let star := Kernel.c "PUnit.unit" [1]
-  let u32 : Ty := .int 32 false
+  let u32 : Ty := .int 32 false false
   let owned := deed atR.C atR.W (v "x") (v "s")
   let forward : FnSig KTm KTy :=
     { typeParams := charterParam
@@ -610,7 +610,7 @@ def instanceProgram (base : Program) (test : RuntimeDeedInstanceCase) : Program 
   let target : Target KTm KTy :=
     { callee := .fn "forward", types := [if test == .missingWitness then .bool else unitCarrier]
       indices := [v latest, star] }
-  let input : List (Arg KTm KTy) := [.val (.const (.int 42 32 false))]
+  let input : List (Arg KTm KTy) := [.val (.const (.int 42 32 false false))]
   let call : S → S := match test with
     | .untyped => .assign (.loc "answer") (.call { target with indices := [] } input [] [] [])
     | .erased => .erasedCall ["forwarded"] target [own "deed"]
@@ -638,7 +638,7 @@ with a proof of `True`. In `missingWitness` the record's type is written at
 def carrierProgram (base : Program) (test : RecordCarrierCase) : Program :=
   let c : At := { C := Kernel.c "PUnit" [1], W := unitCharter }
   let star := Kernel.c "PUnit.unit" [1]
-  let u32 : Ty := .int 32 false
+  let u32 : Ty := .int 32 false false
   let withProof := test == .withProof || test == .wrongProof
   let wrapped (charter : Ty) : Ty := .named "WrappedCarrier" [charter] []
   let formal := wrapped (.param "R")
@@ -661,7 +661,7 @@ def carrierProgram (base : Program) (test : RecordCarrierCase) : Program :=
     .var record (holder x) (.unpack (.loc record) rest)
   let input (charter : Ty) : List (S → S) :=
     [.var "input" (wrapped charter), .unpack (.loc "input"),
-     .assign (.field (.loc "input") "value") (.use (.const (.int 42 32 false))),
+     .assign (.field (.loc "input") "value") (.use (.const (.int 42 32 false false))),
      .pack (.loc "input") []]
   let setup : List (S → S) :=
     [c.create star (refl c.C star) "asset" "deed"] ++ input unitCarrier ++
@@ -716,8 +716,8 @@ join lists a whole place. -/
 def sharedProgram (base : Program) (test : RecordBorrowCase) : Program :=
   let c : At := { C := Kernel.c "PUnit" [1], W := unitCharter }
   let star := Kernel.c "PUnit.unit" [1]
-  let u32 : Ty := .int 32 false
-  let number : Operand KTm KTy := .const (.int 42 32 false)
+  let u32 : Ty := .int 32 false false
+  let number : Operand KTm KTy := .const (.int 42 32 false false)
   let wrapped (charter : Ty) : Ty := .named "WrappedCarrier" [charter] []
   let inspect : FnSig KTm KTy :=
     { typeParams := charterParam

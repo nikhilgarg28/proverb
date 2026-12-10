@@ -41,7 +41,7 @@ def toy : Logic String LTy where
   conv _ _ A B := A = B
   convTy _ _ T U := T = U
   const
-    | .int n _ _ => toString n
+    | .int n _ _ _ => toString n
     | .bool b => toString b
     | .char c => toString c
     | .unit => "()"
@@ -80,7 +80,7 @@ def tok : Ty := .logical (.perm "Tok")
 def cell : Ty := .named "Cell" [] []
 /-- `struct Pair { a: Cell, c: Cell }`. -/
 def pair : Ty := .named "Pair" [] []
-def usize : Ty := .int 64 false
+def usize : Ty := .int 64 false false
 def flags : Ty := .array .bool (.lit 2)
 
 /-- `consume(; k: Tok) -> bool` takes a permission by value. -/
@@ -110,10 +110,10 @@ def decls : Decls String LTy where
   root _ := False
   implements _ _ := False
   copy
-    | .bool | .int _ _ => True
+    | .bool | .int _ _ _ => True
     | _ => False
   plain
-    | .bool | .int _ _ => True
+    | .bool | .int _ _ _ => True
     | _ => False
   droppable _ := False
   fields
@@ -576,8 +576,8 @@ example : ¬ FnChecks toy decls pickSig (callBoth []) := by
   cases ha with | «mut» hp2 _ _ _ ha =>
   cases ha
   cases hl
-  obtain ⟨_, _, _, _, _, _, hq1, _, ho1, _, rfl, _⟩ := hp1.elem_inv
-  obtain ⟨_, _, _, _, _, _, hq2, _, ho2, _, rfl, _⟩ := hp2.elem_inv
+  obtain ⟨_, _, _, _, _, _, _, hq1, _, ho1, _, rfl, _⟩ := hp1.elem_inv
+  obtain ⟨_, _, _, _, _, _, _, hq2, _, ho2, _, rfl, _⟩ := hp2.elem_inv
   obtain ⟨rfl, _, _⟩ := hq1.loc_inv
   obtain ⟨rfl, _, _⟩ := hq2.loc_inv
   obtain ⟨_, _, hi, _, _⟩ := ho1.copy_inv

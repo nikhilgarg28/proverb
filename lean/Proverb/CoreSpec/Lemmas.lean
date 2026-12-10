@@ -37,11 +37,11 @@ bounds (`core.check.element`). -/
 theorem PlaceOk.elem_inv {S : State Tm LT} {p : Place Tm LT} {o : Operand Tm LT} {pr : Tm}
     {rp : RPlace Tm} {T : CTy Tm LT} {c : Content Tm LT}
     (h : PlaceOk K D S (.elem p o pr) rp T c) :
-    ∃ rp0 T0 t n w i, PlaceOk K D S p rp0 T0 (.whole t) ∧ K.elems T0 t = some (T, n) ∧
-      OperandOk K D S o (.int w false) i S ∧ K.hasType S.logic pr (K.inBounds (K.indexModel w i) n) ∧
+    ∃ rp0 T0 t n w z i, PlaceOk K D S p rp0 T0 (.whole t) ∧ K.elems T0 t = some (T, n) ∧
+      OperandOk K D S o (.int w false z) i S ∧ K.hasType S.logic pr (K.inBounds (K.indexModel w i) n) ∧
       rp = rp0.push (.elem (K.indexModel w i)) ∧ c = .whole (K.part t (.elem (K.indexModel w i))) := by
   cases h with
-  | elem hp he ho hpr => exact ⟨_, _, _, _, _, _, hp, he, ho, hpr, rfl, rfl⟩
+  | elem hp he ho hpr => exact ⟨_, _, _, _, _, _, _, hp, he, ho, hpr, rfl, rfl⟩
 
 /-- `copy p` reads a whole place and leaves the state (`core.check.copy`). -/
 theorem OperandOk.copy_inv {S S' : State Tm LT} {p : Place Tm LT} {T : CTy Tm LT} {t : Tm}

@@ -22,7 +22,7 @@ open Proverb.CoreSpec Proverb.CoreSpec.Kernel Proverb.CoreSpec.Kernel.KernelLitm
 
 /-- An integer constant operand. -/
 def int (value : Int) (width : Nat) (signed : Bool) : Operand KTm KTy :=
-  .const (.int value width signed)
+  .const (.int value width signed false)
 
 /-- One program: `fn op(..) -> R` is the operation, and `main` returns
 `op(args..)`, or `op(args..) == want` when the result is 128 bits wide,
@@ -74,13 +74,13 @@ def RunCase.program (P : Program) (t : RunCase) : Program :=
       ++ [("main", { params := [], ret := .owned mainRet })]
     bodies := P.bodies ++ [("main", body)] }
 
-def i8 : Ty := .int 8 true
-def i32 : Ty := .int 32 true
-def u32 : Ty := .int 32 false
-def u64 : Ty := .int 64 false
-def i64 : Ty := .int 64 true
-def i128 : Ty := .int 128 true
-def u128 : Ty := .int 128 false
+def i8 : Ty := .int 8 true false
+def i32 : Ty := .int 32 true false
+def u32 : Ty := .int 32 false false
+def u64 : Ty := .int 64 false false
+def i64 : Ty := .int 64 true false
+def i128 : Ty := .int 128 true false
+def u128 : Ty := .int 128 false false
 
 def arith (name : String) (op : ArithOp) (mode : OpMode) (T : Ty) (w : Nat) (s : Bool)
     (a b : Int) : RunCase :=
@@ -100,15 +100,15 @@ def overflowing (t : RunCase) (want : Option (Operand KTm KTy) := none) : List R
    { t with name := s!"{t.name}, its flag", half := some "1" }]
 
 def wide (name : String) (op : ArithOp) (mode : OpMode) (s : Bool) (a b want : Int) : RunCase :=
-  let T : Ty := .int 128 s
+  let T : Ty := .int 128 s false
   { name, op := .arith op mode, ins := [T, T], ret := T, args := [int a 128 s, int b 128 s],
     want := some (int want 128 s) }
 
 /-- `a << n` or `a >> n`, the count of its own type. -/
 def shift (name : String) (op : ArithOp) (mode : OpMode) (w : Nat) (s : Bool) (a : Int)
     (cw : Nat) (cs : Bool) (n : Int) : RunCase :=
-  let T : Ty := .int w s
-  { name, op := .arith op mode, ins := [T, .int cw cs], ret := T, args := [int a w s, int n cw cs]
+  let T : Ty := .int w s false
+  { name, op := .arith op mode, ins := [T, .int cw cs false], ret := T, args := [int a w s, int n cw cs]
     want := if w == 128 then some (int 0 128 s) else none }
 
 /-- A 128-bit shift, its result compared with `want`. -/
@@ -153,8 +153,8 @@ def unary (name : String) (op : Intrinsic) (T R : Ty) (a : Operand KTm KTy) : Ru
 def wideOverflowing (name : String) (op : ArithOp) (s : Bool) (a b want : Int) : List RunCase :=
   overflowing { wide name op .wrapping s a b want with want := none } (some (int want 128 s))
 
-def u16 : Ty := .int 16 false
-def i16 : Ty := .int 16 true
+def u16 : Ty := .int 16 false false
+def i16 : Ty := .int 16 true false
 
 /-- `op(a)` of a bits operation at `T`, a count giving `u32`. -/
 def count (name : String) (op : BitsOp) (T : Ty) (w : Nat) (s : Bool) (a : Int) : RunCase :=
@@ -316,6 +316,6 @@ def dropProgram (P : Program) (types : List (Ty × Operand KTm KTy)) : Program :
 def programs (base : Program) : List (String × Program) :=
   cases.map (fun t => (s!"primitive runs, {t.name}", t.program base)) ++
   [("primitive runs, a drop at two instances",
-    dropProgram base [(i32, int 5 32 true), (.int 8 false, int 7 8 false)])]
+    dropProgram base [(i32, int 5 32 true), (.int 8 false false, int 7 8 false)])]
 
 end Proverb.CoreSpec.Kernel.PrimRunLitmus

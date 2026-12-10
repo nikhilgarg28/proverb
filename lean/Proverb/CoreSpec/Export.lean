@@ -22,9 +22,11 @@ open Lean (ToJson FromJson Json toJson)
 value beyond 64 bits survives a reader that holds JSON numbers as floats. -/
 instance : ToJson Const where
   toJson
-    | .int value width signed =>
-      Json.mkObj [("int", Json.mkObj [("signed", toJson signed), ("value", toJson (toString value)),
-        ("width", toJson width)])]
+    | .int value width signed size =>
+      let fields : List (String × Json) := [("signed", toJson signed),
+        ("value", toJson (toString value)), ("width", toJson width)]
+      let fields := if size then fields ++ [("size", toJson true)] else fields
+      Json.mkObj [("int", Json.mkObj fields)]
     | .bool value => Json.mkObj [("bool", Json.mkObj [("value", toJson value)])]
     | .char scalar => Json.mkObj [("char", Json.mkObj [("scalar", toJson scalar)])]
     | .unit => "unit"
@@ -36,7 +38,8 @@ instance : FromJson Const where
     if let .ok o := j.getObjVal? "int" then
       let text ← o.getObjValAs? String "value"
       let some value := text.toInt? | throw s!"not an integer: {text}"
-      return .int value (← o.getObjValAs? Nat "width") (← o.getObjValAs? Bool "signed")
+      let size := (o.getObjValAs? Bool "size").toOption.getD false
+      return .int value (← o.getObjValAs? Nat "width") (← o.getObjValAs? Bool "signed") size
     if let .ok o := j.getObjVal? "bool" then return .bool (← o.getObjValAs? Bool "value")
     if let .ok o := j.getObjVal? "char" then return .char (← o.getObjValAs? Nat "scalar")
     if let .ok o := j.getObjVal? "str" then return .str (← o.getObjValAs? String "value")
