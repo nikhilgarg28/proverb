@@ -15,7 +15,7 @@ fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
 
 fn takes_true<; p: True>() -> (result: val bool);
 
-fn main(a: [u32; 4], i: u64; h: Nat.le (Nat.succ (PSigma.fst.{1, 0} Nat (fun _: Nat => Nat.le #0 18446744073709551615) i)) 4) -> (result: val u32) {
+fn main(a: [u32; 4], i: u64; h: Nat.le (Nat.succ (PSigma.fst.{1, 0} Nat u64.fits i)) 4) -> (result: val u32) {
     var r: u32;
     r := copy a[copy i; h];
     return (copy r)
