@@ -1,7 +1,8 @@
 # How trait values appear in the core
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner, 2026-12-10, accepting RFC 0022 (PR #169)
 - **Blocks:** rebasing build PR #107's core onto the conformed core ([core-conformance](core-conformance.md)); does not block core conformance itself
 - **Rules:** `gen.any.keys`, `core.any.type`, `core.any.construct`, `core.any.witness`, `core.any.open`, `core.any.close`, `core.any.exit`, `core.any.held`, `core.any.dyn`, `core.syntax.none`
 
@@ -119,3 +120,9 @@ On a decision card the owner chose "Always held, opaque to the kernel": a
 logical trait value is always a linear variable of `L` going through
 put/open/take, even when it holds no permission, and the kernel sees only an
 opaque type ("sure").
+
+### 2026-12-10, owner, project thread (acceptance)
+
+The owner accepted RFC 0022 ("yep to both macro and dyn question", answering
+whether to accept it). Its rules are chapter 25; its revisions to chapters
+13 and 23 are applied. This issue is closed.
