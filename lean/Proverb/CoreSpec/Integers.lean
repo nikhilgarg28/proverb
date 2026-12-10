@@ -559,7 +559,8 @@ def natDiv : ProofKernel.Definition :=
 `Nat.land`, `Nat.lor` and `Nat.xor` are definitions too, so that their
 results' bounds are proved, not assumed (`NatLemmas.bitwise_lt`). Each is
 `Nat.bitwiseGo f` with its bit function `f` on `0` and `1`: the low bit is
-`f (a % 2) (b % 2)` and the rest is the operation on `a / 2` and `b / 2`,
+`f (a % 2) (b % 2)`, added last so that a sum with an unknown bit stays stuck
+without reducing the rest, and the rest is the operation on `a / 2` and `b / 2`,
 stopping when both are `0`, on a fuel `a + b + 1` that the halving never
 outruns. The Rust kernel computes them natively on two numerals, as it does
 `Nat.div` and `Nat.mod`, and its tests compare that with the unfolding. -/
@@ -569,8 +570,8 @@ def bitwiseGo : ProofKernel.Definition :=
     .lam "f" natFn2 <| .lam "fuel" nat <|
       ap (.c "Nat.rec" [1]) [.lam "_" nat natFn2, .lam "a" nat (.lam "b" nat (.nat 0)),
         .lam "_" nat <| .lam "ih" natFn2 <| .lam "a" nat <| .lam "b" nat <|
-          bnat (ap (.c "Nat.add") [ap (.v "f") [ap (.c "Nat.mod") [.v "a", .nat 2], ap (.c "Nat.mod") [.v "b", .nat 2]],
-                  twice (ap (.v "ih") [ap (.c "Nat.div") [.v "a", .nat 2], ap (.c "Nat.div") [.v "b", .nat 2]])])
+          bnat (ap (.c "Nat.add") [twice (ap (.v "ih") [ap (.c "Nat.div") [.v "a", .nat 2], ap (.c "Nat.div") [.v "b", .nat 2]]),
+                  ap (.v "f") [ap (.c "Nat.mod") [.v "a", .nat 2], ap (.c "Nat.mod") [.v "b", .nat 2]]])
             (.nat 0) (ap (.c "Nat.beq") [ap (.c "Nat.add") [.v "a", .v "b"], .nat 0]),
         .v "fuel"]
 

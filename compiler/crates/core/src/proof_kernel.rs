@@ -706,7 +706,14 @@ impl Kernel {
                     args[0]
                 }));
             }
-            let a = self.whnf(context, args[0])?;
+            // Both rules recurse on the second operand, so the first is
+            // reduced only to compute two numerals: when the second is
+            // stuck, nothing applies, whatever the first is.
+            let a = if matches!(self.node(b), Node::Nat(_)) {
+                self.whnf(context, args[0])?
+            } else {
+                args[0]
+            };
             if let (Node::Nat(a), Node::Nat(b)) = (self.node(a), self.node(b)) {
                 let v = match name.as_str() {
                     "Nat.add" => a + b,
@@ -1609,6 +1616,51 @@ mod quotient_tests {
             .input(&add(add(x, big("18446744073709551615")), big("1")))
             .unwrap();
         assert!(k.equal(&mut context, one, other).unwrap());
+    }
+
+    /// A bit operation of an open value and a wide mask, compared with a
+    /// different term, stays within an ordinary thread's stack.
+    #[test]
+    fn a_wide_mask_of_an_open_value_compares_shallowly() {
+        let mut k = Kernel::default();
+        for d in prelude::quotient_definitions() {
+            k.admit(&d).unwrap();
+        }
+        let nat = k
+            .input(&Term::Constant {
+                name: "Nat".into(),
+                levels: vec![],
+            })
+            .unwrap();
+        let mut context = Context::default();
+        k.bind(&mut context, nat);
+        let op = |name: &str, a: Term, b: Term| Term::App {
+            r#fn: Box::new(Term::App {
+                r#fn: Box::new(Term::Constant {
+                    name: name.into(),
+                    levels: vec![],
+                }),
+                arg: Box::new(a),
+            }),
+            arg: Box::new(b),
+        };
+        let x = Term::Bound { index: 0 };
+        for (name, mask) in ["Nat.land", "Nat.lor", "Nat.xor"]
+            .into_iter()
+            .flat_map(|name| {
+                [
+                    "340282366920938463463374607431768211455",
+                    "170141183460469231731687303715884105728",
+                ]
+                .map(|m| (name, Term::Nat { value: m.into() }))
+            })
+        {
+            let one = k.input(&op(name, x.clone(), mask.clone())).unwrap();
+            let other = k.input(&op(name, mask.clone(), x.clone())).unwrap();
+            let _ = k.equal(&mut context, one, other).unwrap();
+            let zero = k.input(&Term::Nat { value: "0".into() }).unwrap();
+            let _ = k.equal(&mut context, one, zero).unwrap();
+        }
     }
 
     /// A definition that is not the prelude's gets no fast path.

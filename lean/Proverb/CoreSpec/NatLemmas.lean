@@ -521,7 +521,7 @@ noncomputable def pow2' (n : Nat) : Nat :=
 noncomputable def bitwiseGo (f : Nat → Nat → Nat) (fuel : Nat) : Nat → Nat → Nat :=
   Nat.rec (motive := fun _ => Nat → Nat → Nat) (fun _ _ => 0)
     (fun _ ih a b => Bool.rec (motive := fun _ => Nat)
-      (Nat.add (f (natMod a 2) (natMod b 2)) (Nat.mul 2 (ih (natDiv a 2) (natDiv b 2))))
+      (Nat.add (Nat.mul 2 (ih (natDiv a 2) (natDiv b 2))) (f (natMod a 2) (natMod b 2)))
       0 (Nat.beq (Nat.add a b) 0)) fuel
 
 noncomputable def natLand (a b : Nat) : Nat :=
@@ -592,7 +592,7 @@ theorem bitwise_lt (f : Nat → Nat → Nat)
   | succ k ih =>
     intro w a b ha hb
     show Nat.le (Nat.succ (Bool.rec (motive := fun _ => Nat)
-      (Nat.add (f (natMod a 2) (natMod b 2)) (Nat.mul 2 (bitwiseGo f k (natDiv a 2) (natDiv b 2))))
+      (Nat.add (Nat.mul 2 (bitwiseGo f k (natDiv a 2) (natDiv b 2))) (f (natMod a 2) (natMod b 2)))
       0 (Nat.beq (Nat.add a b) 0))) (pow2' w)
     cases hz : Nat.beq (Nat.add a b) 0 with
     | true => exact pow2_pos w
@@ -605,6 +605,7 @@ theorem bitwise_lt (f : Nat → Nat → Nat)
         exact Bool.noConfusion hz
       | succ j =>
         have two : Nat.le 1 2 := succ_le_succ' 0 1 (zero_le' 1)
+        rw [add_comm']
         exact bit_add_lt _ _ _ (hf _ _ (mod_lt a 2 two) (mod_lt b 2 two))
           (ih j _ _ (half_lt a _ ha) (half_lt b _ hb))
 
