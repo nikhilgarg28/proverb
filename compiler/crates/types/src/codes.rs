@@ -58,6 +58,8 @@ pub const MACRO_USE_FORM: Code = Code(270);
 pub const MACRO_CODE_OUTSIDE: Code = Code(271);
 /// a form of macro the compiler does not build yet
 pub const MACRO_NOT_BUILT: Code = Code(272);
+/// `return` or `?` in a template (`macro.template`)
+pub const MACRO_TEMPLATE_LEAVES: Code = Code(273);
 /// RFC 0050 U2: a parameter nothing uses
 pub const UNUSED_PARAMETER: Code = Code::warning(2);
 /// RFC 0050 U2: a local name nothing uses
@@ -112,6 +114,7 @@ pub const ALL: &[Code] = &[
     MACRO_USE_FORM,
     MACRO_CODE_OUTSIDE,
     MACRO_NOT_BUILT,
+    MACRO_TEMPLATE_LEAVES,
     UNUSED_PARAMETER,
     UNUSED_LOCAL,
     BINDING_NAMED_AS_VARIANT,

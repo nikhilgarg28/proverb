@@ -64,6 +64,30 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    /// `return` or `?` in a macro: a template is checked once, where the
+    /// macro is declared, and so cannot leave the function of a use, which
+    /// it does not know. An argument is the user's code and may.
+    pub(super) fn template_leaves(&mut self, n: Node<'r>, word: &str) {
+        if !self.f.is_macro {
+            return;
+        }
+        self.report(
+            Diagnostic::new(
+                codes::MACRO_TEMPLATE_LEAVES,
+                format!("a template cannot hold `{word}`"),
+                n.span(),
+                "would leave the function that uses the macro",
+            )
+            .note(
+                "a template is checked once, where the macro is declared, \
+                 and does not know the function it is used in",
+            )
+            .help(format!(
+                "write the `{word}` in an argument of the macro, which is the user's code"
+            )),
+        );
+    }
+
     /// `$e` or `$( e )` in a template: the code `e` stands for.
     pub(super) fn splice(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
         let Some(code) = exprs(n).first().copied() else {

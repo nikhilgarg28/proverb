@@ -4413,6 +4413,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             K::AbortExpr => self.never(),
             K::ReturnExpr => {
+                self.template_leaves(n, "return");
                 let f = self.f;
                 let exp = Exp {
                     ty: f.ret,
@@ -4465,6 +4466,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 t
             }
             K::WithPerms | K::WitnessExpr | K::TryExpr => {
+                if n.kind() == K::TryExpr {
+                    self.template_leaves(n, "?");
+                }
                 // the runtime part is the first expression; the rest is logic
                 if let Some(e) = first_expr(n) {
                     let was = std::mem::replace(&mut self.contract_call, n.kind() == K::WithPerms);

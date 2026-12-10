@@ -88,3 +88,12 @@ error[P0270]: `plain` is a function, not a macro
    |                    ^^^^^ used with `!`
 help: call it without the `!`: `plain(..)`
 
+error[P0273]: a template cannot hold `return`
+  --> app/main.prvb:40:25
+   |
+40 |     `{ if $a > 100u32 { return 0u32; } $a }`
+   |                         ^^^^^^^^^^^ would leave the function that uses the macro
+   |
+   = a template is checked once, where the macro is declared, and does not know the function it is used in
+help: write the `return` in an argument of the macro, which is the user's code
+

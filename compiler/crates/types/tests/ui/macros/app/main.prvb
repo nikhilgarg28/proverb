@@ -34,3 +34,8 @@ fn user(a: u32) -> u32 {
     // a macro is used with `!`, a function without (`macro.use.call`)
     larger(a, a) + plain!(a)
 }
+
+// A template does not leave the function of a use (`macro.template`).
+macro fn capped(a: Expr<u32>) -> Expr<u32> {
+    `{ if $a > 100u32 { return 0u32; } $a }`
+}
