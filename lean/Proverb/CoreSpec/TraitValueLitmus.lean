@@ -117,7 +117,54 @@ def sameSig (rhs : KTm) : Sg :=
     gives := [("pf", .ty (eq namedK (.var "result") rhs))] }
 def sameBody (proof : KTm) : S := .ret (.copy (loc "v")) [.term proof]
 
+/-- `Any<|S: Named| Token>`, a logical trait value type whose body is the
+linear permission `Token`, and its type as a variable of `L`
+(`core.any.held`). -/
+def token : KTy := .perm "Token" .nil
+def heldTok : Ty := any1 ["Named"] (.logical token)
+def heldTokL : KTy := (anyLT (fun _ => unitTy) heldTok).getD .none
+
+/-- `fn hide(; k: Token) -> ((); w: Any<|S: Named| Token>)` -/
+def hideSig : Sg :=
+  { needs := [{ name := "k", ty := token, perm := true }], gives := [("w", heldTokL)] }
+/-- `fn reveal(; w: Any<|S: Named| Token>) -> ((); k: Token)` -/
+def revealSig : Sg :=
+  { needs := [{ name := "w", ty := heldTokL, perm := true }], gives := [("k", token)] }
+def unit : S := .ret (.const .unit) []
+
 def cases : List Case := [
+  { name := "a permission hidden in a logical trait value by a step"
+    fns := [("hide", hideSig, .anyHold "x" heldTok [u8] [] "k" (.ret (.const .unit) [.perm "x" .val]))]
+    body := .ret (int 0 32 false) []
+    expect := "ok", result := some 0 },
+  { name := "a logical trait value put in a place, opened, and its payload taken"
+    fns := [("reveal", revealSig,
+      .var "p" heldTok <| .put (loc "p") "w" <|
+      .openAny (loc "p") heldTok ["S"] [] <|
+        .take "k2" (.anyPayload (loc "p")) <| .ret (.const .unit) [.perm "k2" .val])]
+    body := .ret (int 0 32 false) []
+    expect := "ok", result := some 0 },
+  { name := "a logical trait value left in L at a return"
+    fns := [("hide", { hideSig with gives := [] }, .anyHold "x" heldTok [u8] [] "k" unit)]
+    body := .ret (int 0 32 false) []
+    expect := "core.check.return" },
+  { name := "a logical trait value's place left open with its payload at a return"
+    fns := [("reveal", { revealSig with gives := [] },
+      .var "p" heldTok <| .put (loc "p") "w" <| .openAny (loc "p") heldTok ["S"] [] <| unit)]
+    body := .ret (int 0 32 false) []
+    expect := "core.any.exit" },
+  { name := "a logical trait value moved as a value"
+    fns := [("reveal", { revealSig with gives := [("k", heldTokL)] },
+      .var "p" heldTok <| .put (loc "p") "w" <|
+      .var "q" heldTok <| .assign (loc "q") (.use (.move (loc "p"))) <|
+      .take "k2" (loc "q") <| .ret (.const .unit) [.perm "k2" .val])]
+    body := .ret (int 0 32 false) []
+    expect := "core.check.put" },
+  { name := "a permission of another type hidden where the body is Token"
+    fns := [("hide", { hideSig with needs := [{ name := "k", ty := .perm "Other" .nil, perm := true }] },
+      .anyHold "x" heldTok [u8] [] "k" (.ret (.const .unit) [.perm "x" .val]))]
+    body := .ret (int 0 32 false) []
+    expect := "core.any.construct" },
   { name := "a trait value's snapshot is a value of the kernel's opaque type, equal to itself"
     fns := [("same", sameSig (.var "v"), sameBody (refl namedK (.var "v")))]
     body := .ret (int 0 32 false) []
