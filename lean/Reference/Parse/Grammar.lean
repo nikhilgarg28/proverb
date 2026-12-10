@@ -76,6 +76,11 @@ structure PS where
   /-- whether the expression read last is a `let` link, or links joined by
   `&&` one of which is -/
   hadLet : Bool := false
+  /-- inside a `macro fn`, whether its written result says that a template
+  in result position holds an expression (`macro.template`) -/
+  macroResult : Bool := false
+  /-- whether the function about to be read is a `macro fn` -/
+  macroSignature : Bool := false
 
 abbrev P := ExceptT PErr (StateM PS)
 
@@ -229,6 +234,7 @@ def atItemStart : P Bool := do
     || (← atAttribute)
     || ((← atWord 0 "derive") && (← nth 1) == "Impl")
     || ((← atWord 0 "perm") && (← nth 1) == "Ident")
+    || ((← atWord 0 "macro") && (← nth 1) == "Fn")
     || (← wordFromRust).isSome
 
 def atItemInBlock : P Bool := do
@@ -291,6 +297,7 @@ def atExprStart : P Bool := do
       "False", "If", "Match", "While", "Loop", "For", "Return", "Break", "Continue", "Move",
       "Forall", "Exists", "Prove", "Unfold", "Using", "SelfLower", "SelfUpper", "Lt"])
     || (← atAttribute) || ((← at_ "ColonColon") && (← nth 1) == "Ident")
+    || (← atAny ["TemplateOpen", "Dollar"])
 
 def atGenericArg : P Bool := do
   return (← atTypeStart) || (← atAny ["Int", "Str", "Char", "True", "False", "Minus", "LBrace"])
@@ -528,6 +535,14 @@ partial def item : P Unit := do
     | "Ident" =>
       if (← atWord 0 "derive") && (← nth 1) == "Impl" then bump; implementation
       else if (← atWord 0 "perm") && (← nth 1) == "Ident" then proposition
+      else if (← atWord 0 "macro") && (← nth 1) == "Fn" then
+        -- `macro fn`: the word, then a function (`macro.fn`)
+        let w ← openN
+        bump
+        discard <| close w "MacroWord"
+        modify fun s => { s with macroSignature := true }
+        discard function
+        pure "MacroItem"
       else if ← atWord 0 "mod" then
         bump
         expect "Ident"
@@ -657,6 +672,16 @@ partial def itemList : P String := do
   return "ItemList"
 
 partial def function : P String := do
+  -- a template in result position is read by the result this function
+  -- writes, if it is a macro; a function inside it starts over
+  let isMacro := (← get).macroSignature
+  let outer := (← get).macroResult
+  modify fun s => { s with macroSignature := false, macroResult := false }
+  let kind ← functionParts isMacro
+  modify fun s => { s with macroResult := outer }
+  return kind
+
+partial def functionParts (isMacro : Bool) : P String := do
   if ← at_ "Trusted" then
     let m ← openN
     bump
@@ -667,7 +692,11 @@ partial def function : P String := do
   expect "Ident"
   if ← at_ "Lt" then generics
   if ← at_ "LParen" then params "RParen" else expected
-  if ← eat "Arrow" then ret
+  if ← eat "Arrow" then
+    if isMacro then
+      let isExpr := (← at_ "Ident") && (← textOf 0) == "Expr"
+      modify fun s => { s with macroResult := isExpr }
+    ret
   repeat
     if ← at_ "Where" then whereClause
     else if (← atAttribute) && ((← atWord 2 "cfg") || (← atWord 2 "cfg_attr")) then
@@ -1535,6 +1564,8 @@ partial def atom : P Nat := do
   | "Int" | "Float" | "Str" | "Char" | "True" | "False" => bump; close m "Lit"
   | "Underscore" => bump; close m "Hole"
   | "FormatStart" => abandon; formatLiteral
+  | "TemplateOpen" => abandon; template
+  | "Dollar" => abandon; splice
   | "Ident" =>
     if (← nth 1) == "Bang" then
       let kind ← bangForm
@@ -1648,11 +1679,60 @@ partial def atom : P Nat := do
     close m "ProveExpr"
   | _ => abandon; expected
 
+/-- At the backquote that opens a template (`macro.template`). The lexer
+pairs the backquotes, so one left open is its error. -/
+partial def template : P Nat := do
+  let m ← openN
+  bump
+  let b ← enterBrackets
+  if (← get).macroResult then
+    if !(← at_ "TemplateClose") then expr
+  else
+    -- what it holds is not known here: its tokens stand as they are
+    repeat
+      if (← at_ "TemplateClose") || (← at_ "Eof") then break
+      if ← at_ "Dollar" then discard splice
+      else if ← at_ "TemplateOpen" then discard template
+      else bump
+  leaveBrackets b
+  if !(← eat "TemplateClose") then expected
+  close m "TemplateExpr"
+
+/-- At `$` in a template: `$name` or `$(e)`, with nothing between `$` and
+`(` (`macro.template.splice`). -/
+partial def splice : P Nat := do
+  let m ← openN
+  bump
+  if ← at_ "Ident" then
+    let path ← openN
+    let seg ← openN
+    bump
+    discard <| close seg "PathSeg"
+    discard <| close path "PathExpr"
+  else if (← at_ "LParen") && (← tokBefore).stop == (← tok 0).start then
+    let o ← tok 0
+    bump
+    let b ← enterBrackets
+    expr
+    leaveBrackets b
+    if !(← eat "RParen") then unclosed o
+  else expected
+  close m "Splice"
+
 /-- `name!(..)` with a bare name: its kind. The caller opened the node. -/
 partial def bangForm : P String := do
   let name ← textOf 0
-  bumpN 2
-  let (kind, arguments) := match forms.find? (·.1 == name) with
+  let form := forms.find? (·.1 == name)
+  if form.isNone then
+    -- not a form of chapter 20: the name of a macro (`macro.use.call`), a path
+    let path ← openN
+    let seg ← openN
+    bump
+    discard <| close seg "PathSeg"
+    discard <| close path "PathExpr"
+    bump
+  else bumpN 2
+  let (kind, arguments) := match form with
     | some (_, k, a) => (k, a)
     | none => ("BangExpr", Args.exprs 0 1000000000)
   if !(← at_ "LParen") then expected
