@@ -219,14 +219,14 @@ pub(crate) fn types(reader: &Reader<'_>, values: &Values<'_>) -> Vec<(FileId, Di
     adts.sort_by_key(|a| a.item.0);
     for a in adts {
         if let Err(why) = values.cached_adt(a.item) {
-            let item = reader.resolved.world.item(a.item);
+            let item = reader.resolved().world.item(a.item);
             out.push((
                 a.file,
                 fail(codes::FOREIGN_TYPE, &a.name, item.name_span, why),
             ));
         }
     }
-    for item in &reader.resolved.world.items {
+    for item in &reader.resolved().world.items {
         if matches!(
             item.kind,
             proverb_resolve::ItemKind::Perm | proverb_resolve::ItemKind::Prop
@@ -256,7 +256,7 @@ pub(crate) fn types(reader: &Reader<'_>, values: &Values<'_>) -> Vec<(FileId, Di
         if decl.child(K::Extern).is_none() {
             continue;
         }
-        let item = reader.resolved.world.item(*id);
+        let item = reader.resolved().world.item(*id);
         let why = if decl.child(K::Generics).is_some() {
             Some("extern aliases cannot be generic".to_string())
         } else if let Some(ty) = sigs.foreign_aliases.get(id) {
