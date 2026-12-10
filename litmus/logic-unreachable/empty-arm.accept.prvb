@@ -1,4 +1,4 @@
-//~ question: Is `unreachable!()` accepted in a logic fn arm the facts rule out?
+//~ question: Is `unreachable(_)` accepted in a logic fn arm the facts rule out?
 //~ spec: logic.unreachable.logic
 
 #[derive(Logical)]
@@ -19,7 +19,7 @@ pub logic fn top<T>(s: Stack<T>) -> T
     needs(@(0 < size(s)))
 {
     match s {
-        Stack::Empty => unreachable!(),
+        Stack::Empty => unreachable(_),
         Stack::Push(x, _) => x,
     }
 }

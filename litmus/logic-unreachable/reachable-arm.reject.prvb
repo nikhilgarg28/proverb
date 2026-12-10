@@ -1,4 +1,4 @@
-//~ question: Is `unreachable!()` rejected in a logic fn arm the facts do not rule out?
+//~ question: Is `unreachable(_)` rejected in a logic fn arm the facts do not rule out?
 //~ spec: logic.unreachable.logic
 
 #[derive(Logical)]
@@ -9,7 +9,7 @@ pub enum Stack<T> {
 
 pub logic fn top<T>(s: Stack<T>) -> T {
     match s {
-        Stack::Empty => unreachable!(), //~ error[P0312]: cannot prove False
+        Stack::Empty => unreachable(_), //~ error[P0312]: cannot prove False
         Stack::Push(x, _) => x,
     }
 }

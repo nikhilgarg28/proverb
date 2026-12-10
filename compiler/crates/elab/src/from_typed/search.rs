@@ -499,7 +499,80 @@ pub(super) fn solve(
     l: &[(String, c::LogicalTy)],
     a: &c::LogicalTy,
 ) -> Option<c::Tm> {
+    // A field of a record value written out is that value (iota, no
+    // unfolding): a tuple result's parts read where the result is known.
+    let a = match a {
+        c::LogicalTy::Ty { r#type } if has_record_field(r#type) => &c::LogicalTy::Ty {
+            r#type: record_fields(r#type),
+        },
+        _ => a,
+    };
     derive(k, l, a).or_else(|| forward_step(k, l, a))
+}
+
+fn has_record_field(t: &c::Tm) -> bool {
+    match t {
+        c::Tm::Field { t, .. } => matches!(**t, c::Tm::Record { .. }) || has_record_field(t),
+        c::Tm::App { f, a } => has_record_field(f) || has_record_field(a),
+        c::Tm::Lam { domain, body } | c::Tm::Pi { domain, body } => {
+            has_record_field(domain) || has_record_field(body)
+        }
+        c::Tm::LetE { ty, value, body } => {
+            has_record_field(ty) || has_record_field(value) || has_record_field(body)
+        }
+        c::Tm::Record { values, .. } | c::Tm::Variant { values, .. } => {
+            values.iter().any(has_record_field)
+        }
+        _ => false,
+    }
+}
+
+/// `t` with each field of a record value written out replaced by that
+/// field's value.
+fn record_fields(t: &c::Tm) -> c::Tm {
+    let go = |t: &c::Tm| Box::new(record_fields(t));
+    match t {
+        c::Tm::Field { t: r, f } => match record_fields(r) {
+            c::Tm::Record {
+                s: c::Shape::Record { fields, .. },
+                values,
+            } if fields.len() == values.len() => match fields.iter().position(|(g, _)| g == f) {
+                Some(i) => values[i].clone(),
+                None => c::Tm::Field {
+                    t: go(r),
+                    f: f.clone(),
+                },
+            },
+            r => c::Tm::Field {
+                t: Box::new(r),
+                f: f.clone(),
+            },
+        },
+        c::Tm::App { f, a } => apps(record_fields(f), [record_fields(a)]),
+        c::Tm::Lam { domain, body } => c::Tm::Lam {
+            domain: go(domain),
+            body: go(body),
+        },
+        c::Tm::Pi { domain, body } => c::Tm::Pi {
+            domain: go(domain),
+            body: go(body),
+        },
+        c::Tm::LetE { ty, value, body } => c::Tm::LetE {
+            ty: go(ty),
+            value: go(value),
+            body: go(body),
+        },
+        c::Tm::Record { s, values } => c::Tm::Record {
+            s: s.clone(),
+            values: values.iter().map(record_fields).collect(),
+        },
+        c::Tm::Variant { s, v, values } => c::Tm::Variant {
+            s: s.clone(),
+            v: v.clone(),
+            values: values.iter().map(record_fields).collect(),
+        },
+        _ => t.clone(),
+    }
 }
 
 /// The name of a fact [`forward_step`] adds.
