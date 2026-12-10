@@ -24,11 +24,12 @@ pub const MISPLACED_DEFAULT: Code = Code(116);
 pub const PATTERN_BINDINGS: Code = Code(119);
 
 /// Module specs (RFC 0051), one code per rule of chapter 51.
-pub const SPEC_PAIRING: Code = Code(120);
 pub const SPEC_ITEMS: Code = Code(121);
 pub const SPEC_CLOSED: Code = Code(122);
 pub const SPEC_FINAL: Code = Code(123);
 pub const SPEC_RESTATE: Code = Code(124);
+/// P0120 is RFC 0042's misplaced condition name.
+pub const SPEC_PAIRING: Code = Code(125);
 pub const SPEC_PRIVATE: Code = Code(126);
 pub const SPEC_COMPLETE: Code = Code(127);
 /// A crate with a module that has no implementation is built, tested, run
