@@ -1,0 +1,8 @@
+//~ question: Does the search leave a body closed when no `unfold!` names it?
+//~ spec: logic.unfold.scope
+//~ rfc: 0046
+
+logic fn next(n: Nat) -> Nat { n + 1 }
+
+logic fn law(n: Nat) -> @(next(n) === n + 1) { _ }  //~ error[P0312]: cannot prove
+//~ if-run: every proof could depend on every body it can see, and RFC 0008's opacity would be gone
