@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 type Digest = [u8; 32];
+use proverb_types::identity::Identity;
 
 pub struct TargetCache {
     directory: PathBuf,
@@ -24,7 +25,7 @@ pub struct TargetCache {
     /// (`issues/configuration-in-every-key.md`).
     shared: PathBuf,
     shared_context: Digest,
-    source: Mutex<BTreeMap<(&'static str, usize), SourceArchive>>,
+    source: Mutex<BTreeMap<(&'static str, Identity), SourceArchive>>,
 }
 
 fn compiler() -> Option<Digest> {
@@ -221,13 +222,17 @@ impl TargetCache {
     /// target. Machine code stays with its configuration.
     const SHARED_STAGES: [&str; 3] = ["module-signatures", "typed-body", "lowered-body"];
 
-    fn source_archive(&self, stage: &str, module: usize) -> PathBuf {
+    /// Archives are addressed by their file's identity (RFC 0056), so a
+    /// module added elsewhere never moves another module's archive.
+    fn source_archive(&self, stage: &str, archive: &Identity) -> PathBuf {
         let directory = if Self::SHARED_STAGES.contains(&stage) {
             &self.shared
         } else {
             &self.directory
         };
-        directory.join(stage).join(module.to_string())
+        directory
+            .join(stage)
+            .join(blake3::Hash::from(*archive).to_hex().as_str())
     }
 
     pub fn publish_source_artifacts(&self) {
@@ -240,7 +245,7 @@ impl TargetCache {
             return;
         };
         let temporary = scratch.path.join("archive");
-        for (&(stage, module), archive) in groups.iter_mut() {
+        for (&(stage, ref module), archive) in groups.iter_mut() {
             if archive.pending.is_empty() {
                 continue;
             }
@@ -256,10 +261,10 @@ impl TargetCache {
                     .iter()
                     .map(|(slot, (key, bytes))| (*slot, *key, bytes.as_slice())),
             );
-            let size = entries.iter().map(|(_, _, bytes)| 48 + bytes.len()).sum();
+            let size = entries.iter().map(|(_, _, bytes)| 72 + bytes.len()).sum();
             let mut wire = Vec::with_capacity(size);
             for (slot, key, bytes) in entries {
-                wire.extend_from_slice(&(slot as u64).to_le_bytes());
+                wire.extend_from_slice(&slot);
                 wire.extend_from_slice(&key);
                 wire.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
                 wire.extend_from_slice(bytes);
@@ -283,13 +288,22 @@ pub struct NativeStencils<'a> {
     pub module: usize,
 }
 
+/// Machine code stays with its configuration's directory and is filed by
+/// number there; only its key decides reuse.
+fn numbered(what: &str, n: usize) -> Identity {
+    let mut hash = blake3::Hasher::new();
+    hash.update(what.as_bytes());
+    hash.update(&(n as u64).to_le_bytes());
+    *hash.finalize().as_bytes()
+}
+
 impl proverb_backend_cranelift::FunctionCache for NativeStencils<'_> {
     fn read(&self, slot: usize, key: &[u8]) -> Option<Vec<u8>> {
         proverb_types::replay::SourceCache::read(
             self.cache,
             "native-functions",
-            self.module,
-            slot,
+            numbered("module", self.module),
+            numbered("slot", slot),
             *blake3::hash(key).as_bytes(),
         )
     }
@@ -298,8 +312,8 @@ impl proverb_backend_cranelift::FunctionCache for NativeStencils<'_> {
         proverb_types::replay::SourceCache::write(
             self.cache,
             "native-functions",
-            self.module,
-            slot,
+            numbered("module", self.module),
+            numbered("slot", slot),
             *blake3::hash(key).as_bytes(),
             bytes.to_vec(),
         );
@@ -310,13 +324,13 @@ impl proverb_types::replay::SourceCache for TargetCache {
     fn read(
         &self,
         stage: &'static str,
-        module: usize,
-        slot: usize,
+        archive: Identity,
+        slot: Identity,
         revision: Digest,
     ) -> Option<Vec<u8>> {
         let mut groups = self.source.lock().unwrap();
-        let archive = groups.entry((stage, module)).or_insert_with(|| {
-            read(&self.source_archive(stage, module))
+        let archive = groups.entry((stage, archive)).or_insert_with(|| {
+            read(&self.source_archive(stage, &archive))
                 .and_then(SourceArchive::decode)
                 .unwrap_or_default()
         });
@@ -327,15 +341,15 @@ impl proverb_types::replay::SourceCache for TargetCache {
     fn write(
         &self,
         stage: &'static str,
-        module: usize,
-        slot: usize,
+        archive: Identity,
+        slot: Identity,
         revision: Digest,
         bytes: Vec<u8>,
     ) {
         self.source
             .lock()
             .unwrap()
-            .entry((stage, module))
+            .entry((stage, archive))
             .or_default()
             .pending
             .insert(slot, (revision, bytes));
@@ -347,8 +361,8 @@ impl proverb_types::replay::SourceCache for TargetCache {
 #[derive(Default)]
 struct SourceArchive {
     bytes: Vec<u8>,
-    entries: BTreeMap<usize, (Digest, Range<usize>)>,
-    pending: BTreeMap<usize, (Digest, Vec<u8>)>,
+    entries: BTreeMap<Identity, (Digest, Range<usize>)>,
+    pending: BTreeMap<Identity, (Digest, Vec<u8>)>,
 }
 
 impl SourceArchive {
@@ -356,11 +370,11 @@ impl SourceArchive {
         let mut entries = BTreeMap::new();
         let mut offset = 0;
         while offset < bytes.len() {
-            let header = bytes.get(offset..offset + 48)?;
-            let slot = usize::try_from(u64::from_le_bytes(header[..8].try_into().ok()?)).ok()?;
-            let revision = header[8..40].try_into().ok()?;
-            let length = usize::try_from(u64::from_le_bytes(header[40..].try_into().ok()?)).ok()?;
-            let start = offset + 48;
+            let header = bytes.get(offset..offset + 72)?;
+            let slot: Identity = header[..32].try_into().ok()?;
+            let revision = header[32..64].try_into().ok()?;
+            let length = usize::try_from(u64::from_le_bytes(header[64..].try_into().ok()?)).ok()?;
+            let start = offset + 72;
             let end = start
                 .checked_add(length)
                 .filter(|end| *end <= bytes.len())?;

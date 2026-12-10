@@ -180,6 +180,7 @@ impl Loader<'_> {
                 vec![]
             },
             comments: vec![],
+            ordinals: parsed.ordinals.clone(),
         });
         self.out.modules.push(ModuleInput {
             logical_path: logical.clone(),

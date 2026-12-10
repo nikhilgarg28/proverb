@@ -2254,9 +2254,16 @@ pub(crate) fn collect_with_cache(
             short_heads: heads.clone(),
             ..Default::default()
         };
-        let cached = cache.map(|(cache, revisions)| (cache, revisions.signature_shard(start, end)));
-        if let Some((cache, key)) = cached
-            && let Some(bytes) = cache.read("module-signatures", r, 0, key)
+        // with a cache, each run is one file (`per` is 1)
+        let cached = cache.map(|(cache, revisions)| {
+            (
+                cache,
+                revisions.signature_shard(start, end),
+                revisions.identities.file(FileId(start as u32)),
+            )
+        });
+        if let Some((cache, key, archive)) = cached
+            && let Some(bytes) = cache.read("module-signatures", archive, [0; 32], key)
             && let Ok(mut previous) = postcard::from_bytes::<Sigs>(&bytes)
             && previous.interner.standalone()
         {
@@ -2268,11 +2275,11 @@ pub(crate) fn collect_with_cache(
         for (i, items) in items_of.iter().enumerate().skip(start).take(per) {
             collect_file(&mut sigs, resolved, &aliases, items, FileId(i as u32));
         }
-        if let Some((cache, key)) = cached
+        if let Some((cache, key, archive)) = cached
             && sigs.diags.is_empty()
             && let Ok(bytes) = postcard::to_allocvec(&sigs)
         {
-            cache.write("module-signatures", r, 0, key, bytes);
+            cache.write("module-signatures", archive, [0; 32], key, bytes);
         }
         for index in start..end {
             check_class_arguments(&mut sigs, &Reader { resolved }, FileId(index as u32));

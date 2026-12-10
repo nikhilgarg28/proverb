@@ -3,6 +3,7 @@
 //! observable even when the function's text is identical.
 
 use crate::check::{Body, BodyCall, BodyLocal, FnResult, Lending};
+use crate::identity::{Identities, Identity};
 use crate::ty::{FastMap, Interner, Ty, Types, View, import_type};
 use crate::{FnId, FnSig, Mode, Sigs};
 use blake3::Hasher;
@@ -13,19 +14,21 @@ use serde::{Deserialize, Serialize};
 pub type Revision = [u8; 32];
 
 /// Storage belongs to the build driver. A missing or invalid entry is a miss.
+/// Entries are filed by identities (RFC 0056): the archive by its file's
+/// identity, the slot by its item's, never by a number.
 pub trait SourceCache: Sync {
     fn read(
         &self,
         stage: &'static str,
-        module: usize,
-        slot: usize,
+        archive: Identity,
+        slot: Identity,
         revision: Revision,
     ) -> Option<Vec<u8>>;
     fn write(
         &self,
         stage: &'static str,
-        module: usize,
-        slot: usize,
+        archive: Identity,
+        slot: Identity,
         revision: Revision,
         bytes: Vec<u8>,
     );
@@ -50,6 +53,7 @@ pub(crate) struct Revisions {
     standard: Vec<bool>,
     modules: Vec<(Revision, Vec<ItemId>)>,
     function_headers: Vec<Option<Revision>>,
+    pub(crate) identities: Identities,
 }
 
 fn write(hash: &mut Hasher, value: &impl Serialize) {
@@ -275,6 +279,7 @@ impl Revisions {
             standard,
             modules,
             function_headers,
+            identities: Identities::new(world),
         }
     }
 
