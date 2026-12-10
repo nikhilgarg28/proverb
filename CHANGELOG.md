@@ -3,6 +3,16 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-10
+
+### Recorded dependencies for item caches (RFC 0056)
+
+- No rule changes. Per-item caches (module signatures, typed bodies,
+  lowered bodies, proof results, Core memos) are filed by path identity
+  and reused only when the item's text and the declarations it consulted
+  are unchanged, gated by `--verify-incremental` and a randomized edit
+  test.
+
 ## 2026-12-05
 
 ### Local proof assumptions (proposed RFC 0011)
