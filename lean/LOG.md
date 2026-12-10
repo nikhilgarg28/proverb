@@ -1422,3 +1422,53 @@ What stating it forced: an erased call needs a place for its `()` result,
 since chapter 13 has no call statement without one; and the body rule
 allows locals of type `()` for that reason. Both are noted for RFC 0023's
 core section.
+
+## 2026-12-10: trait values in the core, slice 1 (RFC 0022, chapter 25)
+
+`CoreSpec` gains the trait value forms of chapter 25: the type
+`CTy.any binders logicals body`, construction `RVal.anyMk`, the payload
+place `Place.anyPayload` (`p@any`) and `Stmt.openAny`, closed by the
+existing `pack p using ()`. `Rules.lean` states `core.any.type`,
+`construct`, `witness`, `open`, `close` and the return half of `exit`;
+`Exec.lean` follows them check for check; `Run.lean` runs them by
+`core.any.dyn` (a witness cell before the body's cells, `open` binding
+the opened names in the frame as a call binds type arguments, a drop of
+the body at the witnesses). `TraitValueTests.lean` checks 15 programs of
+`CoreSpec.TraitValueLitmus` against their rules and runs the accepted
+ones against their results. They are not exported to
+`litmus-chapter13/`: the compiler's checker does not read trait values
+yet.
+
+Representation choices, none of them a change to the chapter:
+- Binders have no names. A body writes type binder `i` of the trait value
+  type `d` levels out as `.param (anyBinder d i)` and logical binder `j`
+  as `anyLogical d j` (`%any{d}.{i}`, `%anyl{d}.{j}`, which no source
+  name can spell). Equality of types is then plain equality, as chapter
+  25 asks.
+- `Stmt.openAny` carries the opened place's type. The chapter writes
+  `open p as <S..> { s }`; with the type written out, the concrete
+  adapter builds the function's scope (`Stmt.openedScope`) before
+  checking, so `Decls` answers for the opened names by their binders'
+  bounds, as the relational rule assumes. The checker requires the
+  written type to be the place's type.
+- `Decls.anyType` / `Oracle.anyType` decide `core.any.type`: each binder
+  names a declared trait at most once, in declaration order (here, the
+  order of `Program.traits`), and a run-time body holds no type binder
+  inline by the relation of `types.decl.finite` (`holdsInline`, which now
+  looks through a nested trait value's body). It is checked at
+  construction: every value of a trait value type comes from one.
+- Classes follow `gen.any.class`: `Program.inAny` puts the binders in
+  scope as type parameters so bounded, and `Copy`, plain and `Discard`
+  are those of the body there. A binder's `Copy` bound is not yet
+  recognized (no binder is `Copy`).
+- At run time a trait value's size is one cell plus its body's, computed
+  with the binders left abstract; a body that held one inline would have
+  no layout, which `core.any.type` rules out.
+
+Not in this slice: `Closed` at calls and impl selection (`Instantiates`
+has no state), `Closed` results of calls, logical trait values held as
+permissions (`core.any.held`), a returned borrow into the payload
+(`core.any.exit`'s accessor half; `retPlaces` rejects an open trait value
+for now), the opaque kernel type of `core.any.kernel` (a trait value has
+no snapshot shape yet), erasure with member tables, and the Rust
+checker.

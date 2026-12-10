@@ -144,7 +144,10 @@ jobs:
       # Compiled, built in parallel and cached by lake; listed in lakefile.toml.
       - name: The model's tests
         working-directory: ${{ steps.validation.outputs.root }}/lean
-        run: python3 run-tests.py
+        run: lake env lean --run CoreSpecKernelTests.lean
+      - name: Trait values in the core, checked and run by the model
+        working-directory: ${{ steps.validation.outputs.root }}/lean
+        run: lake env lean --run TraitValueTests.lean
       - name: Exported programs are up to date
         working-directory: ${{ steps.validation.outputs.root }}/lean
         run: |
