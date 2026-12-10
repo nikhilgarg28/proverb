@@ -537,7 +537,7 @@ pub struct LogicDef {
     pub value: c::Tm,
     pub holes: Vec<holes::Hole>,
     /// A fn with a measure: `value` is its functional, `f.body`
-    /// (`elab.logic.fuel`).
+    /// (`logic.fn.total`).
     pub fuel: Option<fuel::Fuel>,
 }
 
@@ -1192,7 +1192,7 @@ pub(crate) fn fill_definitions(
         };
         if let Some(shape) = &def.fuel {
             // `f.body`, `f.fuel`, `f`, then the equation `f.unfold`
-            // (`elab.logic.fuel`).
+            // (`logic.fn.total`).
             let functional = lower(&value)?;
             let mut defs = vec![proverb_core::proof_kernel::Definition {
                 name: fuel::body_name(&name),

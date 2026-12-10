@@ -90,7 +90,7 @@ struct This {
     logical: usize,
     /// For a fn with a measure, `#[decreases(m)]`, the measure over
     /// `locals`: a recursive call is a call of the recursion, the binder
-    /// after `locals` (`elab.logic.fuel`).
+    /// after `locals` (`logic.fn.total`).
     fuel: Option<c::Tm>,
 }
 
@@ -1596,7 +1596,7 @@ impl Types<'_> {
             );
         };
         // A fn with a measure opens to its functional at the call's
-        // arguments, its recursion the fn itself (`elab.logic.fuel`).
+        // arguments, its recursion the fn itself (`logic.fn.total`).
         if let Some(shape) = fuel {
             let lhs = self.term(call, s)?;
             let mut spine = vec![];
@@ -2137,7 +2137,7 @@ impl Types<'_> {
 
     /// A recursive call of a fn with a measure: the recursion applied to
     /// the fn's binders at the call and a proof, left to the search, that
-    /// the measure there is below the fn's own (`elab.logic.fuel`).
+    /// the measure there is below the fn's own (`logic.fn.total`).
     fn fuel_call(
         &self,
         e: &t::Expr,
@@ -2478,7 +2478,7 @@ impl Types<'_> {
                 let mut scope = Scope::new(&[], &[], names);
                 let params: Vec<_> = f.params.iter().map(|q| q.local).collect();
                 // A measure: the body is the functional, under one more
-                // binder, the recursion (`elab.logic.fuel`).
+                // binder, the recursion (`logic.fn.total`).
                 let measure = match &f.decreases {
                     Some(m) if member.is_none() => {
                         if !binders.is_empty() {

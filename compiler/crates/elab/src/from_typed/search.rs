@@ -261,7 +261,7 @@ fn reflexivity(
 
 /// The equation of an opening, `f(xs) = unfold!(f(xs))` for a fn with a
 /// measure: its theorem `f.unfold` at the call's arguments
-/// (`elab.logic.fuel`). The right side names the fn's functional.
+/// (`logic.fn.total`). The right side names the fn's functional.
 fn opening(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm) -> Option<c::Tm> {
     let ("Eq", _, args) = spine(goal)? else {
         return None;
