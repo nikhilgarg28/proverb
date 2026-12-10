@@ -31,6 +31,8 @@ inductive SelectionError where
   | unknown (option : Atom)
   | badPlacement
   | invalidTest
+  /-- `cfg.placement` (RFC 0050 C1′): a gate inside a signature -/
+  | signatureGate
   deriving BEq, Repr, Lean.FromJson, Lean.ToJson
 
 /-- Traverse every operand before evaluating the Boolean operation. In
@@ -52,7 +54,7 @@ inductive Ignore where
 
 inductive Attribute where
   | cfg (condition : Predicate)
-  | when (condition : Predicate) (attrs : List Attribute)
+  | cfgAttr (condition : Predicate) (attrs : List Attribute)
   | test (ignore : Ignore)
   | path (file : String)
   deriving BEq, Repr, Inhabited
@@ -65,15 +67,34 @@ inductive Position where
   | logicalFunction
   | foreignFunction
   | item
+  /-- a field of a declaration -/
   | field
   | variant
   | parameter
+  | genericParameter
+  | traitMember
+  /-- an element of a tuple or function type outside a body -/
+  | typeElement
+  /-- a field of a struct literal, in a body -/
+  | literalField
   | statement
   | expression
   | patternField
   | matchArm
   | contract
   deriving BEq, Repr
+
+/-- The positions inside a signature, where configuration cannot gate:
+a declaration that is selected is the one written. -/
+def Position.inSignature : Position → Bool
+  | .field | .variant | .parameter | .genericParameter | .traitMember | .typeElement => true
+  | _ => false
+
+/-- Whether an attribute is or supplies a `cfg`, whatever its condition. -/
+def Attribute.gates : Attribute → Bool
+  | .cfg _ => true
+  | .cfgAttr _ attrs => attrs.attach.any fun ⟨a, _⟩ => a.gates
+  | _ => false
 
 structure FunctionShape where
   genericParameters : Nat := 0
@@ -82,13 +103,13 @@ structure FunctionShape where
   terminates : Bool := false
   deriving Repr
 
-/-- Expand attributes in source order. Walk a nested `when` even when it
+/-- Expand attributes in source order. Walk a nested `cfg_attr` even when it
 contributes no attributes, so disabled forms cannot hide invalid predicates. -/
 def expand (c : Configuration) : Attribute → Except SelectionError (List Attribute)
   | .cfg p => do
     let _ ← evaluate c p
     return [.cfg p]
-  | .when p attrs => do
+  | .cfgAttr p attrs => do
     let enabled ← evaluate c p
     let attrs ← attrs.mapM (expand c)
     return if enabled then attrs.flatten else []
@@ -101,7 +122,10 @@ structure Selection where
 
 def selectAttributes (c : Configuration) (pos : Position) (attrs : List Attribute) :
     Except SelectionError Selection := do
+  let written := attrs
   let attrs := (← attrs.mapM (expand c)).flatten
+  if pos.inSignature && written.any (·.gates) then
+    throw .signatureGate
   if pos == .contract && attrs.any (fun a => match a with | .cfg _ => true | _ => false) then
     throw .badPlacement
   let flags ← attrs.mapM fun a => match a with

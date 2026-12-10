@@ -546,7 +546,7 @@ pub(crate) fn decode_body(sigs: &Sigs, decl: Node<'_>, wire: &[u8]) -> Option<Fn
             ))
         })
         .collect::<Option<_>>()?;
-    let calls = calls
+    let calls: FastMap<u32, BodyCall> = calls
         .into_iter()
         .map(|(index, function, arguments, impls, contract)| {
             sigs.fns.get(function.0 as usize)?;
@@ -601,7 +601,9 @@ pub(crate) fn decode_body(sigs: &Sigs, decl: Node<'_>, wire: &[u8]) -> Option<Fn
             (span.end <= decl.span().end).then_some((span, name, ty))
         })
         .collect::<Option<_>>()?;
+    let callees = calls.iter().map(|(&node, c)| (node, c.function)).collect();
     Some(FnResult {
+        callees,
         body: Some(Body {
             local: into.into_local(),
             exprs,

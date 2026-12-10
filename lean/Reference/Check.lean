@@ -1507,6 +1507,11 @@ partial def expr (n : Nat) (exp : Option Ty) : B Ty := do
   modify fun s => { s with result := false }
   let t ← exprInner n exp res
   let t ← resolvedType t
+  -- in logical code, `unreachable(p)` is a value of the type expected
+  -- where it stands (`logic.unreachable.logic`)
+  let t ← match exp with
+    | some e => if (← get).logic && t == .never && (← callsUnreachable n) then pure e else pure t
+    | none => pure t
   if res && (← read).sig.retMode != .val && t != .never && t != .error then
     if ["PathExpr", "CallExpr", "MethodCall", "FieldExpr", "IndexExpr", "WithPerms", "Lit",
         "StructExpr", "ArrayExpr", "RepeatExpr", "BinExpr", "ChainExpr", "PrefixExpr", "CastExpr"].contains ((← file).kind n) then
@@ -2732,6 +2737,18 @@ partial def boundMembers (actual : Ty) (name : String) : B (Array (Nat × TraitA
       if w.fns[i]!.name == name && !candidates.contains (i,bound) then
         candidates := candidates.push (i,bound)
   return candidates
+
+/-- Whether `n` calls std's `unreachable` (lang item `unreachable`). -/
+partial def callsUnreachable (n : Nat) : B Bool := do
+  let f ← file
+  if f.kind n != "CallExpr" then return false
+  let some callee := (f.nodes n)[0]? | return false
+  if f.kind callee != "PathExpr" then return false
+  let some last := (pathToks f callee).back? | return false
+  let some lang := (← read).w.lang.get? "unreachable" | return false
+  match ← nameOf last with
+  | .item key => return key == lang
+  | _ => return false
 
 partial def call (n : Nat) (exp : Option Ty) : B Ty := do
   let f ← file
