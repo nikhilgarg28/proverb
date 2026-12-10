@@ -131,9 +131,10 @@ The derive list is long: `Model, PartialEq, Eq, Structural` and the
 (owner, 2026-12-10): each is written out, and a missing one is an error
 that names what to add.
 
-For a generic type both classes are decided per instantiation, as
-`Discard` is: `Maybe<u16>` is `Literal` and `Maybe<Ptr<u8>>` is not, and
-no bound is written on the parameter.
+For a generic type `Literal` is decided per instantiation, as `Discard`
+is: `Maybe<u16>` is `Literal` and `Maybe<Ptr<u8>>` is not, and no bound
+is written on the parameter. A derived `Structural` is an ordinary
+implementation bounded by `Structural` on the parameters its fields use.
 
 The two are independent. `f64` is `Literal` and not `Structural`. A
 struct of two `u32` fields that derives only `Structural` is not
