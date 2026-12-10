@@ -1,0 +1,10 @@
+//~ question: Does a fact about an application stay closed when the expected type does not write `unfold!`?
+//~ spec: logic.unfold.open
+//~ rfc: 0046
+
+logic fn small(n: Nat) -> Prop { n < 10 }
+
+fn get(v: &[u32; 10], i: usize, h: @(small(i))) -> u32 {
+    v[i]                                 //~ error[P0312]: cannot prove this index is in bounds
+}
+//~ if-run: an index would be proved through a body no `unfold!` names

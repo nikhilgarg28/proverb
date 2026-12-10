@@ -1,0 +1,7 @@
+//~ question: Is a proof of a body accepted where the application's proposition is expected, when the proof's type writes `unfold!`?
+//~ spec: logic.unfold.open
+//~ rfc: 0046
+
+logic fn p(n: Nat) -> Prop { n === n }
+
+logic fn law(n: Nat) -> @(p(n)) { prove!(unfold!(p(n))) }

@@ -1,0 +1,15 @@
+{
+ "question": "Does a caller in another package see the body a signature's `unfold!` expanded, without access to open it?",
+ "spec": [
+  "logic.unfold.signature"
+ ],
+ "rfc": "0046",
+ "issue": "issues/unfold-term.md",
+ "entry": "app",
+ "files": {
+  "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nshapes = { path = \"../shapes\" }\n",
+  "app/src/lib.prvb": "use shapes::Pair;\n\nfn gap(p: Pair, h: @(Pair::ordered(p))) -> u32 {\n    let e = Pair::ordered_eq(p);   // e: ordered(p) === (p.a <= p.b)\n    rewrite Pair::ordered(p) => p.a <= p.b using e;\n    p.b - p.a\n}\n",
+  "shapes/Proverb.toml": "manifest-version = 1\n[package]\nname = \"shapes\"\nversion = \"0.1.0\"\n",
+  "shapes/src/lib.prvb": "use std::logical::ModelOf;\n\npub struct Pair { pub a: u32, pub b: u32 }\n\nimpl Pair {\n    pub logic fn ordered(p: ModelOf<Pair>) -> Prop { p.a <= p.b }\n    pub logic fn ordered_eq(p: ModelOf<Pair>) -> @(Self::ordered(p) === unfold!(Self::ordered(p))) { _ }\n}\n"
+ }
+}

@@ -8,6 +8,6 @@
   "entry": "app",
   "files": {
     "app/proverb.toml": "[package]\nname = \"app\"\n",
-    "app/main.prvb": "struct Wrap<T> { value: T }\nimpl<T> Wrap<T> { logic fn p(n: Nat) -> Prop { n === n } logic fn law(n: Nat) -> @(Self::p(n)) { rewrite Self::p(n) => (n === n) using unfold!(Self::p(n)); _ } }\n"
+    "app/main.prvb": "struct Wrap<T> { value: T }\nimpl<T> Wrap<T> { logic fn p(n: Nat) -> Prop { n === n } logic fn law(n: Nat) -> @(Self::p(n)) { rewrite Self::p(n) => (n === n) using prove!(Self::p(n) === unfold!(Self::p(n))); _ } }\n"
   }
 }
