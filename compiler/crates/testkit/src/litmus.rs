@@ -129,15 +129,26 @@ pub fn report(text: &str) -> Report {
             rendered: render_text(&source, d),
         }
     };
+    // a warning rejects nothing, so it marks nothing (RFC 0050)
     let mut out = Report::default();
     for (i, names) in resolved.files.iter().enumerate() {
-        out.front_end
-            .extend(names.diags.iter().map(|d| error(i, d)));
+        out.front_end.extend(
+            names
+                .diags
+                .iter()
+                .filter(|d| !d.is_warning())
+                .map(|d| error(i, d)),
+        );
     }
     let checked = check_with_locals(&resolved, 1);
     for (i, types) in checked.files.iter().enumerate() {
-        out.front_end
-            .extend(types.diags.iter().map(|d| error(i, d)));
+        out.front_end.extend(
+            types
+                .diags
+                .iter()
+                .filter(|d| !d.is_warning())
+                .map(|d| error(i, d)),
+        );
     }
     if resolved.errors() + checked.errors() > 0 {
         return out;
