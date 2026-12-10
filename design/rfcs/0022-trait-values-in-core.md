@@ -1,6 +1,6 @@
 # RFC 0022: Trait values in the core calculus
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/trait-values-core-shape.md
 - **Supersedes:** none
 
@@ -245,11 +245,11 @@ tables agree with the witnesses is proved in erasure, not in the core.
 |---|---|
 | `core.any.type` | `litmus-packages/core-any/equal-up-to-renaming.accept.json`, `litmus-packages/core-any/bound-mismatch.reject.json`, `litmus-packages/core-any/repeated-trait-bound.reject.json`, `litmus-packages/core-any/bundled-trait-bound.accept.json` |
 | `gen.any.type` | `litmus-packages/core-any/repeated-trait-bound.reject.json`, `litmus-packages/core-any/bundled-trait-bound.accept.json` |
-| `core.any.construct` | `litmus-packages/core-any/construct-and-open.accept.json`, `litmus-packages/core-any/witness-without-impl.reject.json` |
+| `core.any.construct` | `litmus-packages/core-any/construct-and-open.accept.json`, `litmus-packages/core-any/rehide-supertrait.accept.json`, `litmus-packages/core-any/witness-without-impl.reject.json`, `litmus-packages/core-any/rehide-outside-bound.reject.json` |
 | `core.any.witness` | `litmus-packages/core-any/rehide-destructured.accept.json`, `litmus-packages/core-any/compound-witness.reject.json`, `litmus-packages/core-any/key-via-lifetime-parameter.reject.json` |
 | `core.any.open` | `litmus-packages/core-any/construct-and-open.accept.json`, `litmus-packages/core-any/logical-binder-open.accept.json`, `litmus-packages/core-any/open-enum-payload.accept.json`, `litmus-packages/core-any/write-through-shared-open.reject.json`, `litmus-packages/core-any/move-from-borrowed-field.reject.json` |
 | `core.any.close` | `litmus-packages/core-any/shared-open-keeps-content.accept.json`, `litmus-packages/core-any/exclusive-open-forgets-content.reject.json` |
-| `core.any.exit` | `litmus-packages/core-any/borrow-into-payload.accept.json`, `litmus-packages/core-any/consume-before-exit.accept.json`, `litmus-packages/core-any/linear-payload-leaks.reject.json`, `litmus-packages/core-any/hidden-type-leaves-open.reject.json`, `litmus-packages/core-any/held-linear-hidden.reject.json` |
+| `core.any.exit` | `litmus-packages/core-any/borrow-into-payload.accept.json`, `litmus-packages/core-any/consume-before-exit.accept.json`, `litmus-packages/core-any/linear-payload-leaks.reject.json`, `litmus-packages/core-any/hidden-type-leaves-open.reject.json`, `litmus-packages/core-any/held-linear-hidden.reject.json`, `litmus-packages/core-any/fn-address-at-opened.reject.json` |
 | `core.any.held` | `litmus-packages/core-any/held-open.accept.json`, `litmus-packages/core-any/held-discard-dropped.accept.json`, `litmus-packages/core-any/held-without-permission-dropped.reject.json` |
 | `core.any.kernel` | `litmus-packages/core-any/equal-snapshots-equal-models.accept.json`, `litmus-packages/core-any/models-unknown.reject.json` |
 | `core.any.dyn` | `litmus-packages/core-any/construct-and-open.accept.json` |
@@ -381,13 +381,17 @@ erased; `take`, `put` and the step list are revised for logical trait
 values; the kernel's opaque type is indexed so that substitution gives the
 same type as writing the closed type.
 
-Examples the review asked for and this draft does not yet have: re-hiding
-under a trait outside the original bound and under a supertrait; `Closed`
-on an argument, a result and a trait member parameter in core form; `pack`
-with the payload moved out; an exit with a hold on the payload; a nested
-and a repeated `open`; a function address at an opened name. Two existing
-cases (`linear-payload-leaks.reject`, `move-from-borrowed-field.reject`) are
-also rejected by ordinary move rules and need sharper variants. The review did not check how a `logic fn` body that
+Examples added after the first review: re-hiding under a trait outside the
+original bound (rejected) and under a supertrait (accepted), a function
+address at an opened name, a borrow into the payload, the bound order, and
+logical trait values with and without a linear class. The remaining cases
+it asked for (`pack` with the payload moved out, an exit with a hold on the
+payload, nested and repeated `open`, `Closed` at core calls) have no source
+form distinct from existing cases and become core-level tests of the Lean
+model in the build. Two existing cases (`linear-payload-leaks.reject`,
+`move-from-borrowed-field.reject`) are also rejected by ordinary move rules;
+the Lean tests will check that `core.any.exit` alone rejects their core form.
+The review did not check how a `logic fn` body that
 mentions a permission is checked in the core, nor the spike's `Exist`,
 `Held` and `Layout` models.
 
