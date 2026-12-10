@@ -338,12 +338,43 @@ theorem farkas (env : Nat → Nat) (n : Nat) (c : Nat → Nat) (a : Nat) (d : Na
   not_succ_le_self' _ (le_trans _ _ _ (add_le_add' _ _ _ _ (ge_eval env c d n hg) (ble_sound' _ _ hk)) h)
 
 
+/-! ## Splits and negated facts (`logic.hole.linear.split`) -/
+
+/-- `!(a <= b) -> b < a`. -/
+theorem not_le (a b : Nat) (h : Nat.le a b → False) : Nat.le (Nat.succ b) a :=
+  le_of_not_lt (Nat.succ b) a (fun x => h (le_of_succ_le_succ' a b x))
+
+/-- A refutation of both `a < b` and `b < a` refutes `!(a = b)`. -/
+theorem split_ne (a b : Nat) (h : a = b → False) (k1 : Nat.le (Nat.succ a) b → False)
+    (k2 : Nat.le (Nat.succ b) a → False) : False := by
+  cases e1 : Nat.ble (Nat.succ a) b with
+  | true => exact k1 (ble_sound' _ _ e1)
+  | false =>
+    cases e2 : Nat.ble (Nat.succ b) a with
+    | true => exact k2 (ble_sound' _ _ e2)
+    | false =>
+      exact h (le_antisymm' a b (le_of_succ_le_succ' _ _ (ble_false' _ _ e2))
+        (le_of_succ_le_succ' _ _ (ble_false' _ _ e1)))
+
+/-- `a - b` on `Nat` is either `a - b + b = a` with `b <= a`, or `0` with
+`a < b`. -/
+theorem split_sub (a b : Nat) (k1 : Nat.le b a → Nat.add (Nat.sub a b) b = a → False)
+    (k2 : Nat.le (Nat.succ a) b → Nat.sub a b = 0 → False) : False := by
+  cases e : Nat.ble b a with
+  | true =>
+    have h := ble_sound' _ _ e
+    exact k1 h (sub_add_cancel' a b h)
+  | false =>
+    have h := ble_false' _ _ e
+    exact k2 h (sub_eq_zero_of_le' a b (lt_le _ _ h))
+
 #export_definitions exported [
   "Lin.eval", linEval; "Lin.zero", linZero; "Lin.unit", linUnit; "Lin.add", linAdd; "Lin.scale", linScale;
   "Lin.ge", linGe; "Lin.same", linSame; "Lin.scaled", linScaled;
   "Lin.nf_atom", nf_atom; "Lin.nf_lit", nf_lit; "Lin.nf_add", nf_add; "Lin.nf_mul", nf_mul;
   "Lin.nf_mul_r", nf_mul_r; "Lin.nf_succ", nf_succ; "Lin.le_nf", le_nf; "Lin.sum", row_sum;
-  "Lin.scale_le", row_scale; "Lin.restate", row_restate; "Lin.tighten", row_tighten; "Lin.farkas", farkas]
+  "Lin.scale_le", row_scale; "Lin.restate", row_restate; "Lin.tighten", row_tighten; "Lin.farkas", farkas;
+  "Lin.not_le", not_le; "Lin.split_ne", split_ne; "Lin.split_sub", split_sub]
 
 /-- The exported definitions and lemmas, each after the constants it uses. -/
 def definitions : List ProofKernel.Definition := Exported.parse exported
