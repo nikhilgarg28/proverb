@@ -187,13 +187,18 @@ fn params(store: &impl Store, generics: &[Generic], ts: &[Ty]) -> Vec<usize> {
     (0..m.occurs.len()).filter(|&i| m.occurs(i) > 0).collect()
 }
 
-/// The form checks of RFC 0044, once per package. Also the traits whose
-/// implementations define an associated type against the rule: their
-/// projections are not normalized.
-pub(crate) fn check(
-    reader: &Reader<'_>,
-    sigs: &Sigs,
-) -> (Vec<(FileId, Diagnostic)>, HashSet<ItemId>) {
+/// What the form checks of RFC 0044 found, once per package.
+pub(crate) struct Founded {
+    pub(crate) diags: Vec<(FileId, Diagnostic)>,
+    /// the traits whose implementations define an associated type against
+    /// the rule: their projections are not worked out
+    pub(crate) rejected: HashSet<ItemId>,
+    /// the traits that require themselves
+    pub(crate) self_requiring: HashSet<ItemId>,
+}
+
+/// The form checks of RFC 0044, once per package.
+pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
     let mut out = Vec::new();
     let mut rejected = HashSet::new();
     let store = &sigs.interner;
@@ -274,8 +279,13 @@ pub(crate) fn check(
             out.push((imp.file, d));
         }
     }
-    out.extend(acyclic(reader, sigs));
-    (out, rejected)
+    let (cycles, self_requiring) = acyclic(reader, sigs);
+    out.extend(cycles);
+    Founded {
+        diags: out,
+        rejected,
+        self_requiring,
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -411,7 +421,7 @@ fn definition(
 
 /// `core.check.trait.acyclic`: the traits a trait requires, through its
 /// supertraits and `where` clause, never lead back to it.
-fn acyclic(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+fn acyclic(reader: &Reader<'_>, sigs: &Sigs) -> (Vec<(FileId, Diagnostic)>, HashSet<ItemId>) {
     let mut ids: Vec<ItemId> = sigs.traits.keys().copied().collect();
     ids.sort_by_key(|id| id.0);
     let index: std::collections::HashMap<ItemId, usize> =
@@ -430,11 +440,13 @@ fn acyclic(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
         })
         .collect();
     let mut out = Vec::new();
+    let mut cyclic = HashSet::new();
     for (i, id) in ids.iter().enumerate() {
         // a path from the trait back to it, by breadth
         let Some(path) = path_back(&edges, i) else {
             continue;
         };
+        cyclic.insert(*id);
         let tr = &sigs.traits[id];
         let name = |k: usize| reader.resolved.world.item(ids[k]).name.clone();
         let decl = reader.tree(tr.file).node(tr.node);
@@ -456,7 +468,7 @@ fn acyclic(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
             .help("remove one of these supertraits or `where` bounds"),
         ));
     }
-    out
+    (out, cyclic)
 }
 
 /// The shortest path from `start` back to it, both ends included.
