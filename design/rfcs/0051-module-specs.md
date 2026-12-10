@@ -500,8 +500,8 @@ The owner's decisions are queued in
 [module-specs](../../issues/module-specs.md). The owner agreed to S1 to
 S15 in the review thread and project chat on 2026-12-10. That agreement
 shaped the proposal; acceptance of the RFC is still his separate
-decision. S16 to S19 come from the third review and are not yet confirmed
-by him.
+decision. S16 to S19 come from the third review; he agreed to them the
+same day.
 
 One gap is known and open. A trait with other implementations cannot
 become a derived trait ([gen.impl.no-blanket](../../spec/07-generics.md)).

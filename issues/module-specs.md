@@ -16,8 +16,8 @@ S1 to S15 record what the owner agreed to in the review thread on
 it. S9 to S11 were put to him before the adversarial review, and S12 to
 S15 come from it. The second review tightened S10, S12 and S14 after he
 agreed to them; he confirmed the tightened S10 and S12 and a smaller S14
-in the project chat. S16 to S19 come from the third review, revise S9,
-S10, S12 and S14, and are not yet confirmed by him.
+in the project chat. S16 to S19 come from the third review and revise S9,
+S10, S12 and S14; he agreed to them in the project chat the same day.
 
 | Decision | Proposal | Alternative |
 |---|---|---|
@@ -245,3 +245,9 @@ nine further findings. Answers:
 
 The restated `mod.spec.private` and these fixes have not been reviewed.
 The RFC stays `draft`.
+
+### 2026-12-10, project chat, after the third review
+
+S16 to S19 were put to the owner with an example each. He agreed to them
+as proposed. The RFC stays `draft`; whether to run another review pass
+over the restated `mod.spec.private` or to accept is his next decision.
