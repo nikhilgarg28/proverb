@@ -22,9 +22,9 @@ pub struct Range<T> {
 // A range of `u8`s counts up by one (`ops.range`): a step takes `start`
 // and moves it on, until `start` reaches `end`; from where a loop starts
 // it, `start` only moves up and `end` stays. `next` and the laws restate
-// their signatures with `step` and `within` written out
-// (`gen.trait.contract.restate`), so a loop over a range knows
-// `a <= i && i < b`.
+// their signatures with `step` and `within` unfolded one layer
+// (`gen.trait.contract.restate`, `logic.unfold.signature`), so a loop
+// over a range knows `a <= i && i < b`.
 impl Iterator for Range<u8> {
     type Item = u8;
     type Needs = ();
@@ -38,23 +38,13 @@ impl Iterator for Range<u8> {
     logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop {
         o.start <= n.start && n.end === o.end
     }
-    logic fn within_start(o: ModelOf<Self>) -> @(o.start <= o.start && o.end === o.end) { _ }
+    logic fn within_start(o: ModelOf<Self>) -> @(unfold!(Self::within(o, o))) { _ }
     logic fn within_step(o: ModelOf<Self>, b: ModelOf<Self>, item: ModelOf<Option<u8>>,
-        a: ModelOf<Self>, w: @(o.start <= b.start && b.end === o.end),
-        s: @(if b.start < b.end {
-            item === Some(b.start) && a.start === b.start + 1 && a.end === b.end
-        } else {
-            item === None && a === b
-        }))
-        -> @(o.start <= a.start && a.end === o.end) { _ }
+        a: ModelOf<Self>, w: @(unfold!(Self::within(o, b))), s: @(unfold!(Self::step(b, item, a))))
+        -> @(unfold!(Self::within(o, a))) { _ }
     fn next(&mut self) -> (item: Option<u8>)
         needs(&())
-        gives(@(if self.start < self.end {
-            item === Some(self.start) && final!(self).start === self.start + 1
-                && final!(self).end === self.end
-        } else {
-            item === None && final!(self) === self
-        }))
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         if h: self.start < self.end {
             let i = self.start;
@@ -70,9 +60,9 @@ impl Iterator for Range<u8> {
 // A range of `u16`s counts up by one (`ops.range`): a step takes `start`
 // and moves it on, until `start` reaches `end`; from where a loop starts
 // it, `start` only moves up and `end` stays. `next` and the laws restate
-// their signatures with `step` and `within` written out
-// (`gen.trait.contract.restate`), so a loop over a range knows
-// `a <= i && i < b`.
+// their signatures with `step` and `within` unfolded one layer
+// (`gen.trait.contract.restate`, `logic.unfold.signature`), so a loop
+// over a range knows `a <= i && i < b`.
 impl Iterator for Range<u16> {
     type Item = u16;
     type Needs = ();
@@ -86,23 +76,13 @@ impl Iterator for Range<u16> {
     logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop {
         o.start <= n.start && n.end === o.end
     }
-    logic fn within_start(o: ModelOf<Self>) -> @(o.start <= o.start && o.end === o.end) { _ }
+    logic fn within_start(o: ModelOf<Self>) -> @(unfold!(Self::within(o, o))) { _ }
     logic fn within_step(o: ModelOf<Self>, b: ModelOf<Self>, item: ModelOf<Option<u16>>,
-        a: ModelOf<Self>, w: @(o.start <= b.start && b.end === o.end),
-        s: @(if b.start < b.end {
-            item === Some(b.start) && a.start === b.start + 1 && a.end === b.end
-        } else {
-            item === None && a === b
-        }))
-        -> @(o.start <= a.start && a.end === o.end) { _ }
+        a: ModelOf<Self>, w: @(unfold!(Self::within(o, b))), s: @(unfold!(Self::step(b, item, a))))
+        -> @(unfold!(Self::within(o, a))) { _ }
     fn next(&mut self) -> (item: Option<u16>)
         needs(&())
-        gives(@(if self.start < self.end {
-            item === Some(self.start) && final!(self).start === self.start + 1
-                && final!(self).end === self.end
-        } else {
-            item === None && final!(self) === self
-        }))
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         if h: self.start < self.end {
             let i = self.start;
@@ -118,9 +98,9 @@ impl Iterator for Range<u16> {
 // A range of `u32`s counts up by one (`ops.range`): a step takes `start`
 // and moves it on, until `start` reaches `end`; from where a loop starts
 // it, `start` only moves up and `end` stays. `next` and the laws restate
-// their signatures with `step` and `within` written out
-// (`gen.trait.contract.restate`), so a loop over a range knows
-// `a <= i && i < b`.
+// their signatures with `step` and `within` unfolded one layer
+// (`gen.trait.contract.restate`, `logic.unfold.signature`), so a loop
+// over a range knows `a <= i && i < b`.
 impl Iterator for Range<u32> {
     type Item = u32;
     type Needs = ();
@@ -134,23 +114,13 @@ impl Iterator for Range<u32> {
     logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop {
         o.start <= n.start && n.end === o.end
     }
-    logic fn within_start(o: ModelOf<Self>) -> @(o.start <= o.start && o.end === o.end) { _ }
+    logic fn within_start(o: ModelOf<Self>) -> @(unfold!(Self::within(o, o))) { _ }
     logic fn within_step(o: ModelOf<Self>, b: ModelOf<Self>, item: ModelOf<Option<u32>>,
-        a: ModelOf<Self>, w: @(o.start <= b.start && b.end === o.end),
-        s: @(if b.start < b.end {
-            item === Some(b.start) && a.start === b.start + 1 && a.end === b.end
-        } else {
-            item === None && a === b
-        }))
-        -> @(o.start <= a.start && a.end === o.end) { _ }
+        a: ModelOf<Self>, w: @(unfold!(Self::within(o, b))), s: @(unfold!(Self::step(b, item, a))))
+        -> @(unfold!(Self::within(o, a))) { _ }
     fn next(&mut self) -> (item: Option<u32>)
         needs(&())
-        gives(@(if self.start < self.end {
-            item === Some(self.start) && final!(self).start === self.start + 1
-                && final!(self).end === self.end
-        } else {
-            item === None && final!(self) === self
-        }))
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         if h: self.start < self.end {
             let i = self.start;
@@ -166,9 +136,9 @@ impl Iterator for Range<u32> {
 // A range of `u64`s counts up by one (`ops.range`): a step takes `start`
 // and moves it on, until `start` reaches `end`; from where a loop starts
 // it, `start` only moves up and `end` stays. `next` and the laws restate
-// their signatures with `step` and `within` written out
-// (`gen.trait.contract.restate`), so a loop over a range knows
-// `a <= i && i < b`.
+// their signatures with `step` and `within` unfolded one layer
+// (`gen.trait.contract.restate`, `logic.unfold.signature`), so a loop
+// over a range knows `a <= i && i < b`.
 impl Iterator for Range<u64> {
     type Item = u64;
     type Needs = ();
@@ -182,23 +152,13 @@ impl Iterator for Range<u64> {
     logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop {
         o.start <= n.start && n.end === o.end
     }
-    logic fn within_start(o: ModelOf<Self>) -> @(o.start <= o.start && o.end === o.end) { _ }
+    logic fn within_start(o: ModelOf<Self>) -> @(unfold!(Self::within(o, o))) { _ }
     logic fn within_step(o: ModelOf<Self>, b: ModelOf<Self>, item: ModelOf<Option<u64>>,
-        a: ModelOf<Self>, w: @(o.start <= b.start && b.end === o.end),
-        s: @(if b.start < b.end {
-            item === Some(b.start) && a.start === b.start + 1 && a.end === b.end
-        } else {
-            item === None && a === b
-        }))
-        -> @(o.start <= a.start && a.end === o.end) { _ }
+        a: ModelOf<Self>, w: @(unfold!(Self::within(o, b))), s: @(unfold!(Self::step(b, item, a))))
+        -> @(unfold!(Self::within(o, a))) { _ }
     fn next(&mut self) -> (item: Option<u64>)
         needs(&())
-        gives(@(if self.start < self.end {
-            item === Some(self.start) && final!(self).start === self.start + 1
-                && final!(self).end === self.end
-        } else {
-            item === None && final!(self) === self
-        }))
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         if h: self.start < self.end {
             let i = self.start;
@@ -214,9 +174,9 @@ impl Iterator for Range<u64> {
 // A range of `u128`s counts up by one (`ops.range`): a step takes `start`
 // and moves it on, until `start` reaches `end`; from where a loop starts
 // it, `start` only moves up and `end` stays. `next` and the laws restate
-// their signatures with `step` and `within` written out
-// (`gen.trait.contract.restate`), so a loop over a range knows
-// `a <= i && i < b`.
+// their signatures with `step` and `within` unfolded one layer
+// (`gen.trait.contract.restate`, `logic.unfold.signature`), so a loop
+// over a range knows `a <= i && i < b`.
 impl Iterator for Range<u128> {
     type Item = u128;
     type Needs = ();
@@ -230,23 +190,13 @@ impl Iterator for Range<u128> {
     logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop {
         o.start <= n.start && n.end === o.end
     }
-    logic fn within_start(o: ModelOf<Self>) -> @(o.start <= o.start && o.end === o.end) { _ }
+    logic fn within_start(o: ModelOf<Self>) -> @(unfold!(Self::within(o, o))) { _ }
     logic fn within_step(o: ModelOf<Self>, b: ModelOf<Self>, item: ModelOf<Option<u128>>,
-        a: ModelOf<Self>, w: @(o.start <= b.start && b.end === o.end),
-        s: @(if b.start < b.end {
-            item === Some(b.start) && a.start === b.start + 1 && a.end === b.end
-        } else {
-            item === None && a === b
-        }))
-        -> @(o.start <= a.start && a.end === o.end) { _ }
+        a: ModelOf<Self>, w: @(unfold!(Self::within(o, b))), s: @(unfold!(Self::step(b, item, a))))
+        -> @(unfold!(Self::within(o, a))) { _ }
     fn next(&mut self) -> (item: Option<u128>)
         needs(&())
-        gives(@(if self.start < self.end {
-            item === Some(self.start) && final!(self).start === self.start + 1
-                && final!(self).end === self.end
-        } else {
-            item === None && final!(self) === self
-        }))
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         if h: self.start < self.end {
             let i = self.start;
@@ -262,9 +212,9 @@ impl Iterator for Range<u128> {
 // A range of `usize`s counts up by one (`ops.range`): a step takes `start`
 // and moves it on, until `start` reaches `end`; from where a loop starts
 // it, `start` only moves up and `end` stays. `next` and the laws restate
-// their signatures with `step` and `within` written out
-// (`gen.trait.contract.restate`), so a loop over a range knows
-// `a <= i && i < b`.
+// their signatures with `step` and `within` unfolded one layer
+// (`gen.trait.contract.restate`, `logic.unfold.signature`), so a loop
+// over a range knows `a <= i && i < b`.
 impl Iterator for Range<usize> {
     type Item = usize;
     type Needs = ();
@@ -278,23 +228,13 @@ impl Iterator for Range<usize> {
     logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop {
         o.start <= n.start && n.end === o.end
     }
-    logic fn within_start(o: ModelOf<Self>) -> @(o.start <= o.start && o.end === o.end) { _ }
+    logic fn within_start(o: ModelOf<Self>) -> @(unfold!(Self::within(o, o))) { _ }
     logic fn within_step(o: ModelOf<Self>, b: ModelOf<Self>, item: ModelOf<Option<usize>>,
-        a: ModelOf<Self>, w: @(o.start <= b.start && b.end === o.end),
-        s: @(if b.start < b.end {
-            item === Some(b.start) && a.start === b.start + 1 && a.end === b.end
-        } else {
-            item === None && a === b
-        }))
-        -> @(o.start <= a.start && a.end === o.end) { _ }
+        a: ModelOf<Self>, w: @(unfold!(Self::within(o, b))), s: @(unfold!(Self::step(b, item, a))))
+        -> @(unfold!(Self::within(o, a))) { _ }
     fn next(&mut self) -> (item: Option<usize>)
         needs(&())
-        gives(@(if self.start < self.end {
-            item === Some(self.start) && final!(self).start === self.start + 1
-                && final!(self).end === self.end
-        } else {
-            item === None && final!(self) === self
-        }))
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         if h: self.start < self.end {
             let i = self.start;
@@ -310,9 +250,9 @@ impl Iterator for Range<usize> {
 // A range of `i8`s counts up by one (`ops.range`): a step takes `start`
 // and moves it on, until `start` reaches `end`; from where a loop starts
 // it, `start` only moves up and `end` stays. `next` and the laws restate
-// their signatures with `step` and `within` written out
-// (`gen.trait.contract.restate`), so a loop over a range knows
-// `a <= i && i < b`.
+// their signatures with `step` and `within` unfolded one layer
+// (`gen.trait.contract.restate`, `logic.unfold.signature`), so a loop
+// over a range knows `a <= i && i < b`.
 impl Iterator for Range<i8> {
     type Item = i8;
     type Needs = ();
@@ -326,23 +266,13 @@ impl Iterator for Range<i8> {
     logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop {
         o.start <= n.start && n.end === o.end
     }
-    logic fn within_start(o: ModelOf<Self>) -> @(o.start <= o.start && o.end === o.end) { _ }
+    logic fn within_start(o: ModelOf<Self>) -> @(unfold!(Self::within(o, o))) { _ }
     logic fn within_step(o: ModelOf<Self>, b: ModelOf<Self>, item: ModelOf<Option<i8>>,
-        a: ModelOf<Self>, w: @(o.start <= b.start && b.end === o.end),
-        s: @(if b.start < b.end {
-            item === Some(b.start) && a.start === b.start + 1 && a.end === b.end
-        } else {
-            item === None && a === b
-        }))
-        -> @(o.start <= a.start && a.end === o.end) { _ }
+        a: ModelOf<Self>, w: @(unfold!(Self::within(o, b))), s: @(unfold!(Self::step(b, item, a))))
+        -> @(unfold!(Self::within(o, a))) { _ }
     fn next(&mut self) -> (item: Option<i8>)
         needs(&())
-        gives(@(if self.start < self.end {
-            item === Some(self.start) && final!(self).start === self.start + 1
-                && final!(self).end === self.end
-        } else {
-            item === None && final!(self) === self
-        }))
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         if h: self.start < self.end {
             let i = self.start;
@@ -358,9 +288,9 @@ impl Iterator for Range<i8> {
 // A range of `i16`s counts up by one (`ops.range`): a step takes `start`
 // and moves it on, until `start` reaches `end`; from where a loop starts
 // it, `start` only moves up and `end` stays. `next` and the laws restate
-// their signatures with `step` and `within` written out
-// (`gen.trait.contract.restate`), so a loop over a range knows
-// `a <= i && i < b`.
+// their signatures with `step` and `within` unfolded one layer
+// (`gen.trait.contract.restate`, `logic.unfold.signature`), so a loop
+// over a range knows `a <= i && i < b`.
 impl Iterator for Range<i16> {
     type Item = i16;
     type Needs = ();
@@ -374,23 +304,13 @@ impl Iterator for Range<i16> {
     logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop {
         o.start <= n.start && n.end === o.end
     }
-    logic fn within_start(o: ModelOf<Self>) -> @(o.start <= o.start && o.end === o.end) { _ }
+    logic fn within_start(o: ModelOf<Self>) -> @(unfold!(Self::within(o, o))) { _ }
     logic fn within_step(o: ModelOf<Self>, b: ModelOf<Self>, item: ModelOf<Option<i16>>,
-        a: ModelOf<Self>, w: @(o.start <= b.start && b.end === o.end),
-        s: @(if b.start < b.end {
-            item === Some(b.start) && a.start === b.start + 1 && a.end === b.end
-        } else {
-            item === None && a === b
-        }))
-        -> @(o.start <= a.start && a.end === o.end) { _ }
+        a: ModelOf<Self>, w: @(unfold!(Self::within(o, b))), s: @(unfold!(Self::step(b, item, a))))
+        -> @(unfold!(Self::within(o, a))) { _ }
     fn next(&mut self) -> (item: Option<i16>)
         needs(&())
-        gives(@(if self.start < self.end {
-            item === Some(self.start) && final!(self).start === self.start + 1
-                && final!(self).end === self.end
-        } else {
-            item === None && final!(self) === self
-        }))
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         if h: self.start < self.end {
             let i = self.start;
@@ -406,9 +326,9 @@ impl Iterator for Range<i16> {
 // A range of `i32`s counts up by one (`ops.range`): a step takes `start`
 // and moves it on, until `start` reaches `end`; from where a loop starts
 // it, `start` only moves up and `end` stays. `next` and the laws restate
-// their signatures with `step` and `within` written out
-// (`gen.trait.contract.restate`), so a loop over a range knows
-// `a <= i && i < b`.
+// their signatures with `step` and `within` unfolded one layer
+// (`gen.trait.contract.restate`, `logic.unfold.signature`), so a loop
+// over a range knows `a <= i && i < b`.
 impl Iterator for Range<i32> {
     type Item = i32;
     type Needs = ();
@@ -422,23 +342,13 @@ impl Iterator for Range<i32> {
     logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop {
         o.start <= n.start && n.end === o.end
     }
-    logic fn within_start(o: ModelOf<Self>) -> @(o.start <= o.start && o.end === o.end) { _ }
+    logic fn within_start(o: ModelOf<Self>) -> @(unfold!(Self::within(o, o))) { _ }
     logic fn within_step(o: ModelOf<Self>, b: ModelOf<Self>, item: ModelOf<Option<i32>>,
-        a: ModelOf<Self>, w: @(o.start <= b.start && b.end === o.end),
-        s: @(if b.start < b.end {
-            item === Some(b.start) && a.start === b.start + 1 && a.end === b.end
-        } else {
-            item === None && a === b
-        }))
-        -> @(o.start <= a.start && a.end === o.end) { _ }
+        a: ModelOf<Self>, w: @(unfold!(Self::within(o, b))), s: @(unfold!(Self::step(b, item, a))))
+        -> @(unfold!(Self::within(o, a))) { _ }
     fn next(&mut self) -> (item: Option<i32>)
         needs(&())
-        gives(@(if self.start < self.end {
-            item === Some(self.start) && final!(self).start === self.start + 1
-                && final!(self).end === self.end
-        } else {
-            item === None && final!(self) === self
-        }))
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         if h: self.start < self.end {
             let i = self.start;
@@ -454,9 +364,9 @@ impl Iterator for Range<i32> {
 // A range of `i64`s counts up by one (`ops.range`): a step takes `start`
 // and moves it on, until `start` reaches `end`; from where a loop starts
 // it, `start` only moves up and `end` stays. `next` and the laws restate
-// their signatures with `step` and `within` written out
-// (`gen.trait.contract.restate`), so a loop over a range knows
-// `a <= i && i < b`.
+// their signatures with `step` and `within` unfolded one layer
+// (`gen.trait.contract.restate`, `logic.unfold.signature`), so a loop
+// over a range knows `a <= i && i < b`.
 impl Iterator for Range<i64> {
     type Item = i64;
     type Needs = ();
@@ -470,23 +380,13 @@ impl Iterator for Range<i64> {
     logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop {
         o.start <= n.start && n.end === o.end
     }
-    logic fn within_start(o: ModelOf<Self>) -> @(o.start <= o.start && o.end === o.end) { _ }
+    logic fn within_start(o: ModelOf<Self>) -> @(unfold!(Self::within(o, o))) { _ }
     logic fn within_step(o: ModelOf<Self>, b: ModelOf<Self>, item: ModelOf<Option<i64>>,
-        a: ModelOf<Self>, w: @(o.start <= b.start && b.end === o.end),
-        s: @(if b.start < b.end {
-            item === Some(b.start) && a.start === b.start + 1 && a.end === b.end
-        } else {
-            item === None && a === b
-        }))
-        -> @(o.start <= a.start && a.end === o.end) { _ }
+        a: ModelOf<Self>, w: @(unfold!(Self::within(o, b))), s: @(unfold!(Self::step(b, item, a))))
+        -> @(unfold!(Self::within(o, a))) { _ }
     fn next(&mut self) -> (item: Option<i64>)
         needs(&())
-        gives(@(if self.start < self.end {
-            item === Some(self.start) && final!(self).start === self.start + 1
-                && final!(self).end === self.end
-        } else {
-            item === None && final!(self) === self
-        }))
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         if h: self.start < self.end {
             let i = self.start;
@@ -502,9 +402,9 @@ impl Iterator for Range<i64> {
 // A range of `i128`s counts up by one (`ops.range`): a step takes `start`
 // and moves it on, until `start` reaches `end`; from where a loop starts
 // it, `start` only moves up and `end` stays. `next` and the laws restate
-// their signatures with `step` and `within` written out
-// (`gen.trait.contract.restate`), so a loop over a range knows
-// `a <= i && i < b`.
+// their signatures with `step` and `within` unfolded one layer
+// (`gen.trait.contract.restate`, `logic.unfold.signature`), so a loop
+// over a range knows `a <= i && i < b`.
 impl Iterator for Range<i128> {
     type Item = i128;
     type Needs = ();
@@ -518,23 +418,13 @@ impl Iterator for Range<i128> {
     logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop {
         o.start <= n.start && n.end === o.end
     }
-    logic fn within_start(o: ModelOf<Self>) -> @(o.start <= o.start && o.end === o.end) { _ }
+    logic fn within_start(o: ModelOf<Self>) -> @(unfold!(Self::within(o, o))) { _ }
     logic fn within_step(o: ModelOf<Self>, b: ModelOf<Self>, item: ModelOf<Option<i128>>,
-        a: ModelOf<Self>, w: @(o.start <= b.start && b.end === o.end),
-        s: @(if b.start < b.end {
-            item === Some(b.start) && a.start === b.start + 1 && a.end === b.end
-        } else {
-            item === None && a === b
-        }))
-        -> @(o.start <= a.start && a.end === o.end) { _ }
+        a: ModelOf<Self>, w: @(unfold!(Self::within(o, b))), s: @(unfold!(Self::step(b, item, a))))
+        -> @(unfold!(Self::within(o, a))) { _ }
     fn next(&mut self) -> (item: Option<i128>)
         needs(&())
-        gives(@(if self.start < self.end {
-            item === Some(self.start) && final!(self).start === self.start + 1
-                && final!(self).end === self.end
-        } else {
-            item === None && final!(self) === self
-        }))
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         if h: self.start < self.end {
             let i = self.start;
@@ -550,9 +440,9 @@ impl Iterator for Range<i128> {
 // A range of `isize`s counts up by one (`ops.range`): a step takes `start`
 // and moves it on, until `start` reaches `end`; from where a loop starts
 // it, `start` only moves up and `end` stays. `next` and the laws restate
-// their signatures with `step` and `within` written out
-// (`gen.trait.contract.restate`), so a loop over a range knows
-// `a <= i && i < b`.
+// their signatures with `step` and `within` unfolded one layer
+// (`gen.trait.contract.restate`, `logic.unfold.signature`), so a loop
+// over a range knows `a <= i && i < b`.
 impl Iterator for Range<isize> {
     type Item = isize;
     type Needs = ();
@@ -566,23 +456,13 @@ impl Iterator for Range<isize> {
     logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop {
         o.start <= n.start && n.end === o.end
     }
-    logic fn within_start(o: ModelOf<Self>) -> @(o.start <= o.start && o.end === o.end) { _ }
+    logic fn within_start(o: ModelOf<Self>) -> @(unfold!(Self::within(o, o))) { _ }
     logic fn within_step(o: ModelOf<Self>, b: ModelOf<Self>, item: ModelOf<Option<isize>>,
-        a: ModelOf<Self>, w: @(o.start <= b.start && b.end === o.end),
-        s: @(if b.start < b.end {
-            item === Some(b.start) && a.start === b.start + 1 && a.end === b.end
-        } else {
-            item === None && a === b
-        }))
-        -> @(o.start <= a.start && a.end === o.end) { _ }
+        a: ModelOf<Self>, w: @(unfold!(Self::within(o, b))), s: @(unfold!(Self::step(b, item, a))))
+        -> @(unfold!(Self::within(o, a))) { _ }
     fn next(&mut self) -> (item: Option<isize>)
         needs(&())
-        gives(@(if self.start < self.end {
-            item === Some(self.start) && final!(self).start === self.start + 1
-                && final!(self).end === self.end
-        } else {
-            item === None && final!(self) === self
-        }))
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         if h: self.start < self.end {
             let i = self.start;
