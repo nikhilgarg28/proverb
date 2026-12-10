@@ -13,7 +13,7 @@ impl Compare for Badge {
         gives(@((r === true ==> Self::equivalent(self, other))
              && (r === false ==> (Self::equivalent(self, other) ==> False)))) {
         rewrite Self::equivalent(self, other) => self.code === other.code using
-            unfold!(Self::equivalent(self, other));
+            prove!(Self::equivalent(self, other) === unfold!(Self::equivalent(self, other)));
         self.code == other.code
     }
 }
@@ -54,7 +54,7 @@ impl<T: Compare + ?Discard> Compare for Packet<T> {
         gives(@((r === true ==> Self::equivalent(self, other))
              && (r === false ==> (Self::equivalent(self, other) ==> False)))) {
         rewrite Self::equivalent(self, other) => T::equivalent(self.payload, other.payload) using
-            unfold!(Self::equivalent(self, other));
+            prove!(Self::equivalent(self, other) === unfold!(Self::equivalent(self, other)));
         self.payload == other.payload
     }
 }
@@ -110,7 +110,7 @@ impl PartialEq for bool {
         gives(@((r === true ==> Self::equivalent(self, other))
              && (r === false ==> (Self::equivalent(self, other) ==> False)))) {
         rewrite Self::equivalent(self, other) => self === other using
-            unfold!(Self::equivalent(self, other));
+            prove!(Self::equivalent(self, other) === unfold!(Self::equivalent(self, other)));
         self == other
     }
 }

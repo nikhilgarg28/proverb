@@ -6993,7 +6993,7 @@ fn aggregate_model_certificates_reject_changed_fields_and_stale_current_values()
 
 #[test]
 fn aggregate_model_field_access_respects_source_visibility() {
-    let source = "// file: library/definitions.prvb\npub struct Pair { n:u32 }\n// file: library/client.prvb\nlogic fn same(a:Nat,b:Nat)->Prop { a === b }\nfn read(p:Pair)->(r:u32) gives(@(same(p.n,r))) { let h = unfold!(same(0,0)); 0 }";
+    let source = "// file: library/definitions.prvb\npub struct Pair { n:u32 }\n// file: library/client.prvb\nlogic fn same(a:Nat,b:Nat)->Prop { a === b }\nfn read(p:Pair)->(r:u32) gives(@(same(p.n,r))) { let h = prove!(same(0,0) === unfold!(same(0,0))); 0 }";
     let resolved = resolve(PackageSource::from_example(source));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
     let checked = proverb_types::check_with_locals(&resolved, 1);
@@ -7377,11 +7377,11 @@ fn proofs_after_calls_do_not_assume_unpromised_results() {
 #[test]
 fn captured_equations_survive_moves_but_fresh_reads_do_not() {
     let prelude = "use std::logical::ModelOf; logic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b } ";
-    let accepted = "fn f<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) { let h = unfold!(same<ModelOf<T>>(x,x)); let y = x; rewrite same<ModelOf<T>>(y,y) => (y === y) using h; y }";
+    let accepted = "fn f<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) { let h = prove!(same<ModelOf<T>>(x,x) === unfold!(same<ModelOf<T>>(x,x))); let y = x; rewrite same<ModelOf<T>>(y,y) => (y === y) using h; y }";
     let (core, diagnostics) = elaborate(&format!("{prelude}{accepted}"));
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
-    let rejected = "fn f<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) { let y = x; let h = unfold!(same<ModelOf<T>>(x,x)); y }";
+    let rejected = "fn f<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) { let y = x; let h = prove!(same<ModelOf<T>>(x,x) === unfold!(same<ModelOf<T>>(x,x))); y }";
     let (core, diagnostics) = elaborate(&format!("{prelude}{rejected}"));
     assert_eq!(core.diags.len(), 1, "{diagnostics}");
     assert_eq!(core.diags[0].1.code, proverb_elab::codes::USED_MOVED);
@@ -7395,7 +7395,7 @@ fn captured_equations_survive_moves_but_fresh_reads_do_not() {
 #[test]
 fn late_captures_follow_assignment_and_shadowing_without_rebinding_old_equations() {
     let prelude = "logic fn same(a: Nat,b: Nat) -> Prop { a === b } ";
-    let accepted = "fn f(x: u32) -> (r: u32) gives(@(same(r,1))) { let mut y = x; let old = unfold!(same(y,x)); y = 1; rewrite same(x,x) => (x === x) using old; prove(same(x,x)); let y = y; rewrite same(y,1) => (y === 1) using unfold!(same(y,1)); y }";
+    let accepted = "fn f(x: u32) -> (r: u32) gives(@(same(r,1))) { let mut y = x; let old = prove!(same(y,x) === unfold!(same(y,x))); y = 1; rewrite same(x,x) => (x === x) using old; prove(same(x,x)); let y = y; rewrite same(y,1) => (y === 1) using unfold!(same(y,1)); y }";
     let (core, diagnostics) = elaborate(&format!("{prelude}{accepted}"));
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
@@ -7413,8 +7413,8 @@ fn unit_and_empty_contracts_check_every_erased_expression() {
     let prelude =
         "logic fn same(a: Nat,b: Nat) -> Prop { a === b } fn arbitrary(x: u32) -> u32 { x } ";
     for body in [
-        "fn f(x: u32) { let y = arbitrary(x); let h = unfold!(same(y,y)); rewrite same(y,y) => (y === y) using h; prove(same(y,y)); }",
-        "fn f(x: u32) -> u32 { let y = arbitrary(x); let h = unfold!(same(y,y)); prove(y === y); y }",
+        "fn f(x: u32) { let y = arbitrary(x); let h = prove!(same(y,y) === unfold!(same(y,y))); rewrite same(y,y) => (y === y) using h; prove(same(y,y)); }",
+        "fn f(x: u32) -> u32 { let y = arbitrary(x); let h = prove!(same(y,y) === unfold!(same(y,y))); prove(y === y); y }",
         "fn f() { let h: @(0 === 0) = _; }",
     ] {
         let (core, diagnostics) = elaborate(&format!("{prelude}{body}"));
@@ -7425,10 +7425,10 @@ fn unit_and_empty_contracts_check_every_erased_expression() {
         "let h: @(0 === 1) = _;",
         "prove(0 === 1);",
         "rewrite 0 => (1);",
-        "unfold!(same(0,0)); prove(0 === 1);",
+        "prove!(same(0,0) === unfold!(same(0,0))); prove(0 === 1);",
     ] {
         let source = format!(
-            "{prelude}fn f(x: u32) {{ let y = arbitrary(x); let ok = unfold!(same(y,y)); {statement} }}"
+            "{prelude}fn f(x: u32) {{ let y = arbitrary(x); let ok = prove!(same(y,y) === unfold!(same(y,y))); {statement} }}"
         );
         let (core, diagnostics) = elaborate(&source);
         assert_eq!(core.diags.len(), 1, "{diagnostics}");
@@ -7449,7 +7449,7 @@ fn explicit_prove_selects_typed_checking_without_an_unrelated_marker() {
         "let h = refl(y);",
         "(refl(y));",
         "let h = (prove(y === y) by refl(y));",
-        "let h = (unfold!(same(y,y)));",
+        "let h = (prove!(same(y,y) === unfold!(same(y,y))));",
     ] {
         let source = format!(
             "logic fn same(a: Nat,b: Nat) -> Prop {{ a === b }} logic fn refl(n: Nat) -> @(n === n) {{ _ }} fn f(x: u32) {{ let y = x; {statement} }}"
@@ -7555,7 +7555,7 @@ fn an_ignored_expression_consumes_its_move_before_a_fresh_proof_capture() {
         ("Copy", None),
     ] {
         let source = format!(
-            "{prelude}fn f<T: {bound}>(x: T) {{ x; let h = unfold!(same<ModelOf<T>>(x,x)); }}"
+            "{prelude}fn f<T: {bound}>(x: T) {{ x; let h = prove!(same<ModelOf<T>>(x,x) === unfold!(same<ModelOf<T>>(x,x))); }}"
         );
         let (core, diagnostics) = elaborate(&source);
         if let Some(code) = expected {
@@ -9199,7 +9199,7 @@ logic fn unused_proof(n: Nat) -> @(n === n) { _ }
 use example::opened as aliased;
 
 logic fn alias_proof(n: Nat) -> @(n === n) {
-    let evidence = unfold!(aliased(n));
+    let evidence = prove!(aliased(n) === unfold!(aliased(n)));
     aliased(n)
 }
 
@@ -9212,7 +9212,7 @@ impl Claims for State {
 }
 impl State {
     logic fn member_proof(n: Nat) -> @(n === n) {
-        let evidence = unfold!(<State as Claims>::member(n));
+        let evidence = prove!(<State as Claims>::member(n) === unfold!(<State as Claims>::member(n)));
         <State as Claims>::member(n)
     }
 }
@@ -9241,9 +9241,9 @@ fn main() -> u32 { 42 }
 #[test]
 fn equation_values_do_not_assert_their_propositions_or_open_calls_implicitly() {
     for body in [
-        "let h = unfold!(relation(n)); _",
-        "unfold!(relation(n)); _",
-        "unfold!(relation(n))",
+        "let h = prove!(relation(n) === unfold!(relation(n))); _",
+        "prove!(relation(n) === unfold!(relation(n))); _",
+        "prove!(relation(n) === unfold!(relation(n)))",
     ] {
         let source = format!(
             "logic fn relation(n: Nat) -> Prop {{ n === n }} logic fn bad(n: Nat) -> @(relation(n)) {{ {body} }}"
@@ -9265,8 +9265,8 @@ fn an_equation_cannot_be_reused_for_a_different_rewrite_or_wrong_substitution() 
     for body in [
         "rewrite next(n) => n + 2 using unfold!(next(n)); _",
         "rewrite next(n) => n + 1 using unfold!(next(0)); _",
-        "subst(unfold!(next(n)), |value: Nat| value === 0, prove(n === n))",
-        "trans(unfold!(next(n)), unfold!(next(n)))",
+        "subst(prove!(next(n) === unfold!(next(n))), |value: Nat| value === 0, prove(n === n))",
+        "trans(prove!(next(n) === unfold!(next(n))), prove!(next(n) === unfold!(next(n))))",
         "rewrite n => n + 1 using unfold!(next(n)); _",
     ] {
         let source = format!(
@@ -9279,7 +9279,7 @@ fn an_equation_cannot_be_reused_for_a_different_rewrite_or_wrong_substitution() 
 
 #[test]
 fn runtime_entry_proofs_can_bind_and_pass_unfolding_equations() {
-    let source = "logic fn model(n: Nat) -> Nat { n } fn keep(n: u32) -> (r: u32) gives(@(r === model(n))) { let h = unfold!(model(n)); rewrite model(n) => n using h; n }";
+    let source = "logic fn model(n: Nat) -> Nat { n } fn keep(n: u32) -> (r: u32) gives(@(r === model(n))) { let h = prove!(model(n) === unfold!(model(n))); rewrite model(n) => n using h; n }";
     let (core, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
@@ -9287,7 +9287,7 @@ fn runtime_entry_proofs_can_bind_and_pass_unfolding_equations() {
 
 #[test]
 fn unfolding_uses_source_arity_when_the_result_is_a_function() {
-    let source = "logic fn constant(n: Nat) -> Nat -> Nat { |x: Nat| n } logic fn law(n: Nat) -> @(constant(n) === (|x: Nat| n)) { unfold!(constant(n)) }";
+    let source = "logic fn constant(n: Nat) -> Nat -> Nat { |x: Nat| n } logic fn law(n: Nat) -> @(constant(n) === (|x: Nat| n)) { prove!(constant(n) === unfold!(constant(n))) }";
     let (core, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
@@ -9303,7 +9303,7 @@ fn explicit_rewrites_compare_after_ordinary_evaluation() {
 
 #[test]
 fn prove_statements_retain_their_checked_fact_without_unfolding_anything_else() {
-    let source = "use std::logical::{sym,subst}; logic fn relation(n: Nat) -> Prop { n === n } logic fn law(n: Nat) -> @(relation(n)) { prove(relation(n)) by subst(sym(unfold!(relation(n))), |p: Prop| p, prove(n === n)); _ }";
+    let source = "use std::logical::{sym,subst}; logic fn relation(n: Nat) -> Prop { n === n } logic fn law(n: Nat) -> @(relation(n)) { prove(relation(n)) by subst(sym(prove!(relation(n) === unfold!(relation(n)))), |p: Prop| p, prove(n === n)); _ }";
     let (core, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
@@ -10229,7 +10229,7 @@ fn compound_loop_conditions_export_only_the_checked_failure_alternatives() {
         ("a && n < 7", "a=false;", "a === false || 7 <= n"),
     ] {
         let source = format!(
-            "logic fn same(a:bool,b:bool)->Prop {{ a === b }} fn f(a:bool,b:bool,c:bool,n:u32)->bool {{ let mut a=a; let mut b=b; let mut c=c; let h=unfold!(same(a,a)); while {condition} {{ {updates} }} prove({proposition}); a }}"
+            "logic fn same(a:bool,b:bool)->Prop {{ a === b }} fn f(a:bool,b:bool,c:bool,n:u32)->bool {{ let mut a=a; let mut b=b; let mut c=c; let h=prove!(same(a,a) === unfold!(same(a,a))); while {condition} {{ {updates} }} prove({proposition}); a }}"
         );
         let (core, diagnostics) = elaborate(&source);
         assert!(diagnostics.is_empty(), "{condition}\n{diagnostics}");
@@ -10252,7 +10252,7 @@ fn compound_loop_conditions_export_only_the_checked_failure_alternatives() {
     }
     for conclusion in ["a === false", "b === false", "a === false && b === false"] {
         let source = format!(
-            "logic fn same(a:bool,b:bool)->Prop {{ a === b }} fn f(a:bool,b:bool)->bool {{ let mut a=a; let h=unfold!(same(a,a)); while a && b {{ a=false; }} prove({conclusion}); a }}"
+            "logic fn same(a:bool,b:bool)->Prop {{ a === b }} fn f(a:bool,b:bool)->bool {{ let mut a=a; let h=prove!(same(a,a) === unfold!(same(a,a))); while a && b {{ a=false; }} prove({conclusion}); a }}"
         );
         let (_, diagnostics) = elaborate(&source);
         assert!(
@@ -10261,7 +10261,7 @@ fn compound_loop_conditions_export_only_the_checked_failure_alternatives() {
         );
     }
     let (_, diagnostics) = elaborate(
-        "logic fn same(a:bool,b:bool)->Prop { a === b } fn f(a:bool,b:bool)->bool { let mut a=a; let mut b=b; let h=unfold!(same(a,a)); while a && b { a=false; } a=true; b=true; prove(a === false || b === false); a }",
+        "logic fn same(a:bool,b:bool)->Prop { a === b } fn f(a:bool,b:bool)->bool { let mut a=a; let mut b=b; let h=prove!(same(a,a) === unfold!(same(a,a))); while a && b { a=false; } a=true; b=true; prove(a === false || b === false); a }",
     );
     assert!(
         !diagnostics.is_empty(),

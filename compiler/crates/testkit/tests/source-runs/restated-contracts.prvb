@@ -2,16 +2,21 @@
 // An implementation may restate a member's contract with its own logic fns
 // unfolded (`gen.trait.contract.restate`): Core matches the two up to
 // conversion. A run-time type parameter's model is a variable of its own,
-// which `u32` instantiates to `Nat`.
+// which `u32` instantiates to `Nat`. Only the implementation opens `ok`;
+// its lemma member restates the opening for concrete callers.
 use std::logical::ModelOf;
 
 pub trait Bounded {
     logic fn ok(a: ModelOf<Self>) -> Prop;
+    logic fn ok_eq(a: ModelOf<Self>) -> @(Self::ok(a) === Self::ok(a));
     fn get(self) -> u32 needs(@(Self::ok(self)));
 }
 
 impl Bounded for u32 {
     logic fn ok(a: Nat) -> Prop { a < 100 }
+    logic fn ok_eq(a: Nat) -> @(Self::ok(a) === unfold!(Self::ok(a))) {
+        prove!(Self::ok(a) === unfold!(Self::ok(a)))
+    }
     fn get(self) -> u32 needs(@(self < 100)) { self }
 }
 
@@ -19,6 +24,6 @@ fn via<T: Bounded>(x: T) -> u32 needs(@(T::ok(x))) { x.get() }
 
 fn main() -> u32 {
     let x: u32 = 42;
-    let h = unfold!(<u32 as Bounded>::ok(42));
+    let h = <u32 as Bounded>::ok_eq(42);
     via(x)
 }

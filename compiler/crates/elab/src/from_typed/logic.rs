@@ -1050,7 +1050,7 @@ impl Types<'_> {
             } => self.logic_call(e, callee, args, needs, s),
             K::If { cond, then, els } => self.logic_if(e, cond, then, els.as_deref(), s),
             K::Block(b) => self.logic_block(b, s),
-            K::Unfold { call } => Ok(self.unfold(call, s)?.1),
+            K::Unfold { call } => self.unfold(call, s),
             K::Final(x) => self.final_value(e, *x, s),
             K::Struct { fields, base: None } => {
                 let (_, adt, _) = self.adt_at(e.node, e.ty)?;
@@ -1155,7 +1155,9 @@ impl Types<'_> {
         let t::Ty::Proof(p) = self.d.ty(e.ty) else {
             return unsupported(e.node, "a proof of this type");
         };
-        if !matches!(self.d.term(*p).kind, t::ExprKind::Hole) {
+        let at_impl = matches!(&e.kind, t::ExprKind::Call { callee, .. }
+            if self.member_at_impl(self.d.path_of(callee.item), value));
+        if !at_impl && !matches!(self.d.term(*p).kind, t::ExprKind::Hole) {
             return self.term(self.d.term(*p), s);
         }
         match &e.kind {
@@ -1175,15 +1177,31 @@ impl Types<'_> {
 
     /// The type of `value`, a call of the logic fn `path`: the fn's type
     /// instantiated at the call's arguments, generic ones and proofs
-    /// included.
+    /// included. A call of a trait's member at a known implementation
+    /// names the implementation's fn, whose type (its own restated
+    /// contract) is the one instantiated.
+    pub(super) fn member_at_impl(&self, path: &str, value: &c::Tm) -> bool {
+        let mut head = value;
+        while let c::Tm::App { f, .. } = head {
+            head = f;
+        }
+        self.env.members.contains_key(path)
+            && matches!(head, c::Tm::Const { name, .. }
+                if name != path && self.env.logic_types.contains_key(name))
+    }
+
     pub(super) fn call_result(&self, path: &str, value: &c::Tm) -> Option<c::Tm> {
-        let mut ty = self.env.logic_types.get(path)?.clone();
         let mut spine = vec![];
         let mut head = value;
         while let c::Tm::App { f, a } = head {
             spine.push((**a).clone());
             head = f;
         }
+        let path = match head {
+            c::Tm::Const { name, .. } if self.env.logic_types.contains_key(name) => name,
+            _ => path,
+        };
+        let mut ty = self.env.logic_types.get(path)?.clone();
         for a in spine.iter().rev() {
             let c::Tm::Pi { body, .. } = ty else {
                 return None;
@@ -1300,11 +1318,13 @@ impl Types<'_> {
         })
     }
 
-    /// `unfold!(f(args))` (`logic.unfold`): the proposition that the call
-    /// is the callee's body at the arguments, and its proof, `Eq.refl` of
-    /// the call, which the kernel checks by unfolding `f` once. The body is
-    /// `f`'s definition applied to the arguments.
-    pub(super) fn unfold(&self, call: &t::Expr, s: &mut Scope) -> R<(c::Tm, c::Tm)> {
+    /// `unfold!(f(args))` (`logic.unfold.application`, RFC 0046): the
+    /// callee's body at the arguments, one layer (`opening::one_layer`).
+    /// It is the call's value by the kernel's conversion, which unfolds
+    /// `f` once, so a proof at the opened form is accepted at the call's
+    /// and back (`logic.unfold.open`); the type checker has already
+    /// checked that this declaration may open `f`.
+    pub(super) fn unfold(&self, call: &t::Expr, s: &mut Scope) -> R<c::Tm> {
         let t::ExprKind::Call { callee, args, .. } = &call.kind else {
             return unsupported(call.node, "`unfold!` of something other than a call");
         };
@@ -1345,10 +1365,7 @@ impl Types<'_> {
             head = f;
         }
         spine.reverse();
-        let ty = self.logical_type(call.node, call.ty)?;
-        let rhs = super::opening::one_layer(self.env, head, value, spine);
-        let prop = k::eq(ty.clone(), lhs.clone(), rhs);
-        Ok((prop, k::apps(k::c("Eq.refl", &[1]), [ty, lhs])))
+        Ok(super::opening::one_layer(self.env, head, value, spine))
     }
 
     /// `final!(x)` in a signature (`fn.final`): the model of what the
@@ -2008,19 +2025,13 @@ impl Types<'_> {
         else {
             return unsupported(tail.node, "this statement in logic");
         };
-        let (ty, value) = match &e.kind {
-            t::ExprKind::Unfold { call } => self.unfold(call, s)?,
-            _ => {
-                let value = self.term(e, s)?;
-                let ty = match self.d.ty(e.ty) {
-                    t::Ty::Proof(_) => self.proof_type(e, &value, s)?,
-                    _ => match self.entry_type(e.node, e.ty, s)? {
-                        (c::LogicalTy::Ty { r#type }, false) => r#type,
-                        _ => return unsupported(e.node, "a permission in logic"),
-                    },
-                };
-                (ty, value)
-            }
+        let value = self.term(e, s)?;
+        let ty = match self.d.ty(e.ty) {
+            t::Ty::Proof(_) => self.proof_type(e, &value, s)?,
+            _ => match self.entry_type(e.node, e.ty, s)? {
+                (c::LogicalTy::Ty { r#type }, false) => r#type,
+                _ => return unsupported(e.node, "a permission in logic"),
+            },
         };
         let expect = expect.map(|g| super::holes::shift(g, 1));
         let body = s.under(Some(*local), |s| {
