@@ -39,3 +39,9 @@ rejected: the lifetimes library has no such lifetime. The owner does not
 want `&` to be part of a type's name, which the language already rules out
 (`values.modes.syntax`). The owner asked for this as its own RFC, ahead of
 the macros revision.
+
+### 2026-12-10, owner on S2 to S9
+
+Shown the draft and the table above, the owner answered yes to every
+recommendation. S7 (logical types) and the question of function pointers
+under S4 stay open for a later RFC, as recommended.
