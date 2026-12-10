@@ -150,7 +150,7 @@ pub(crate) fn report(world: &World, files: &mut [FileNames]) {
     written_again(world, &mut out);
     marks(world, &mut out);
     for &file in &inside {
-        private(world, &inside, file, &mut out);
+        private(world, file, &mut out);
     }
     completeness(world, &specs, &mut out);
 }
@@ -461,12 +461,25 @@ fn no_visibility(world: &World, file: FileId, out: &mut Report) {
 fn marks(world: &World, out: &mut Report) {
     let mut completions: Vec<_> = world.completions.iter().collect();
     completions.sort_by_key(|((f, n), _)| (f.0, *n));
-    for (&(file, node), &(spec_file, spec_node)) in completions {
+    for (&own, &spec) in completions {
+        same_marks(world, own, spec, out);
+    }
+}
+
+/// `trusted "reason"` and `extern` on an open function's copy, as the spec
+/// writes them (`mod.spec.restate`).
+fn same_marks(
+    world: &World,
+    (file, node): (FileId, u32),
+    (spec_file, spec_node): (FileId, u32),
+    out: &mut Report,
+) {
+    {
         let f = world.file(file);
         let s = world.file(spec_file);
         let (own, spec) = (f.parsed.tree.node(node), s.parsed.tree.node(spec_node));
         if own.kind() != Kind::FnItem {
-            continue;
+            return;
         }
         let mark = |n: Node<'_>, text: &str| {
             let trusted = n.child(Kind::TrustedNote).map(|t| {
@@ -492,10 +505,10 @@ fn marks(world: &World, out: &mut Report) {
                 "the implementation marks it `extern`, and the spec does not"
             }
         } else {
-            continue;
+            return;
         };
         let Some(name) = own.child(Kind::Ident) else {
-            continue;
+            return;
         };
         let d = Diagnostic::new(
             codes::SPEC_RESTATE,
@@ -647,28 +660,37 @@ pub(crate) fn declared_impl(world: &World, file: FileId, n: Node<'_>) -> Option<
     })
 }
 
+/// The member of the `impl` a spec declares that a member of a block
+/// written directly in the implementation restates: the one of the same
+/// name.
+fn declared_member(
+    world: &World,
+    file: FileId,
+    block: Node<'_>,
+    member: Node<'_>,
+) -> Option<(FileId, u32)> {
+    let f = world.file(file);
+    let name = member.child(Kind::Ident)?.text(&f.text);
+    let (spec, declared) = declared_impl(world, file, block)?;
+    let s = world.file(spec);
+    s.parsed
+        .tree
+        .node(declared)
+        .child(Kind::ItemList)?
+        .children()
+        .filter(|m| m.kind() == Kind::FnItem)
+        .find(|m| {
+            m.child(Kind::Ident)
+                .is_some_and(|i| i.text(&s.text) == name)
+        })
+        .map(|m| (spec, m.index()))
+}
+
 /// `mod.spec.private`: what, written anywhere inside an implementation and
 /// not declared in a spec, other modules could use.
-fn private(world: &World, inside: &HashSet<FileId>, file: FileId, out: &mut Report) {
+fn private(world: &World, file: FileId, out: &mut Report) {
     let f = world.file(file);
     let root = f.parsed.tree.root();
-    let uses: HashMap<u32, Def> = out.files[file.0 as usize]
-        .uses
-        .iter()
-        .map(|u| (u.at, u.def))
-        .collect();
-    let declared_inside_item = |id: ItemId| {
-        !world.spec_declarations.contains_key(&id) && inside.contains(&world.item(id).file)
-    };
-    let restating_block = |n: Node<'_>| {
-        world
-            .spec_blocks
-            .get(&file)
-            .is_some_and(|b| b.kind == BlockKind::Implementation)
-            && root.children().any(|c| c.index() == n.index())
-            && declared_impl(world, file, n).is_some()
-    };
-    let owner = outermost_spec_module(world, file).unwrap_or(f.module);
     let module_path = &world.module(f.module).path[1..];
     let mut found: Vec<(Span, String, &str)> = Vec::new();
     for n in f.parsed.tree.all() {
@@ -680,15 +702,15 @@ fn private(world: &World, inside: &HashSet<FileId>, file: FileId, out: &mut Repo
             )),
             Kind::FnItem if n.child(Kind::TrustedNote).is_some() => {
                 let completes = world.completions.contains_key(&(file, n.index()));
-                // a member of a restating block written directly in the
-                // implementation is checked against the spec's member by
-                // type checking
+                // a member of a restating block that the declared `impl`
+                // lists has its marks compared with the spec's member
                 let restating_member = world.spec_blocks.contains_key(&file)
                     && root.children().any(|top| {
                         top.kind() == Kind::ImplItem
                             && top
                                 .child(Kind::ItemList)
                                 .is_some_and(|l| l.children().any(|m| m.index() == n.index()))
+                            && declared_member(world, file, top, n).is_some()
                     });
                 let in_import = f.parsed.tree.all().any(|b| {
                     b.kind() == Kind::ForeignBlock
@@ -718,88 +740,6 @@ fn private(world: &World, inside: &HashSet<FileId>, file: FileId, out: &mut Repo
                 "publishes a C symbol or header declaration",
             ));
         }
-        if n.kind() != Kind::ImplItem || restating_block(n) {
-            continue;
-        }
-        let types = head_types(n);
-        let trait_impl = n.child(Kind::For).is_some();
-        if trait_impl {
-            let (Some(tr), Some(head)) = (types.first(), types.get(1)) else {
-                continue;
-            };
-            let trait_inside = path_item(&uses, *tr).is_some_and(declared_inside_item);
-            let head_inside = path_item(&uses, *head).is_some_and(declared_inside_item);
-            // a type of the implementation inside a head other modules can
-            // name: the impl cannot be declared, since the spec cannot name it
-            let hidden_argument = uses.iter().any(|(&at, &def)| {
-                let span = f.parsed.tree.node(at).span();
-                within(&[head.span()], span) && declared_inside(world, inside, def)
-            });
-            if !trait_inside && !head_inside && hidden_argument {
-                let t = head.text(&f.text);
-                let cut = t
-                    .split('<')
-                    .next()
-                    .unwrap_or(t)
-                    .rfind("::")
-                    .map_or(0, |i| i + 2);
-                let trait_text = tr.text(&f.text);
-                let trait_cut = trait_text.rfind("::").map_or(0, |i| i + 2);
-                found.push((
-                    n.child(Kind::Impl).map_or(n.span(), |c| c.span()),
-                    format!(
-                        "`impl {} for {}` is for a type other modules can name",
-                        &trait_text[trait_cut..],
-                        &t[cut..]
-                    ),
-                    "an implementation for a type other modules can name",
-                ));
-            } else if !trait_inside && !head_inside {
-                // the type as written, without the path that leads to it
-                let text = |x: Node<'_>| {
-                    let t = x.text(&f.text);
-                    let base = t.split('<').next().unwrap_or(t);
-                    let cut = base.rfind("::").map_or(0, |i| i + 2);
-                    t[cut..].to_string()
-                };
-                found.push((
-                    n.child(Kind::Impl).map_or(n.span(), |c| c.span()),
-                    format!(
-                        "declare `impl {} for {}` in the spec",
-                        text(*tr),
-                        text(*head)
-                    ),
-                    "an implementation of a trait the spec does not declare",
-                ));
-            }
-        } else {
-            let Some(head) = types.first() else { continue };
-            if path_item(&uses, *head).is_some_and(declared_inside_item) {
-                continue;
-            }
-            for member in n
-                .child(Kind::ItemList)
-                .into_iter()
-                .flat_map(|l| l.children())
-            {
-                let Some(v) = member.child(Kind::Vis) else {
-                    continue;
-                };
-                let Some(vis) = Vis::in_module(v, &f.text, module_path) else {
-                    continue;
-                };
-                if wider_than(world, vis, f.module, owner) {
-                    let name = member.child(Kind::Ident).map_or("", |i| i.text(&f.text));
-                    found.push((
-                        member
-                            .child(Kind::Ident)
-                            .map_or(member.span(), |i| i.span()),
-                        format!("declare `{name}` in the spec"),
-                        "a member visible outside the module",
-                    ));
-                }
-            }
-        }
     }
     for (at, message, label) in found {
         out.push(
@@ -809,6 +749,142 @@ fn private(world: &World, inside: &HashSet<FileId>, file: FileId, out: &mut Repo
             ),
         );
     }
+}
+
+/// `mod.spec.private` for an `impl` block written inside an implementation
+/// that declares none of the spec: an implementation of a trait, or an
+/// inherent member visible outside the module. Type checking says whether
+/// the implementing type, after transparent aliases and associated types
+/// are replaced by their values, has as its outermost constructor a type
+/// declared inside an implementation (`head_inside`).
+pub(crate) fn private_impls(
+    world: &World,
+    files: &[FileNames],
+    blocks: &[(FileId, u32, bool)],
+) -> Vec<(FileId, Diagnostic)> {
+    if blocks.is_empty() {
+        return Vec::new();
+    }
+    let inside: HashSet<FileId> = (0..world.files.len() as u32)
+        .map(FileId)
+        .filter(|&f| inside_implementation(world, f))
+        .collect();
+    blocks
+        .iter()
+        .flat_map(|&(file, node, head_inside)| {
+            private_impl(world, files, &inside, file, node, head_inside)
+                .into_iter()
+                .map(move |d| (file, d))
+        })
+        .collect()
+}
+
+fn private_impl(
+    world: &World,
+    files: &[FileNames],
+    inside: &HashSet<FileId>,
+    file: FileId,
+    node: u32,
+    head_inside: bool,
+) -> Vec<Diagnostic> {
+    let f = world.file(file);
+    let n = f.parsed.tree.node(node);
+    let uses: HashMap<u32, Def> = files[file.0 as usize]
+        .uses
+        .iter()
+        .map(|u| (u.at, u.def))
+        .collect();
+    let declared_inside_item = |id: ItemId| {
+        !world.spec_declarations.contains_key(&id) && inside.contains(&world.item(id).file)
+    };
+    let owner = outermost_spec_module(world, file).unwrap_or(f.module);
+    let module_path = &world.module(f.module).path[1..];
+    let mut found: Vec<(Span, String, &str)> = Vec::new();
+    let types = head_types(n);
+    let trait_impl = n.child(Kind::For).is_some();
+    if trait_impl {
+        let (Some(tr), Some(head)) = (types.first(), types.get(1)) else {
+            return Vec::new();
+        };
+        let trait_inside = path_item(&uses, *tr).is_some_and(declared_inside_item);
+        // a type of the implementation inside a head other modules can
+        // name: the impl cannot be declared, since the spec cannot name it
+        let hidden_argument = uses.iter().any(|(&at, &def)| {
+            let span = f.parsed.tree.node(at).span();
+            within(&[head.span()], span) && declared_inside(world, inside, def)
+        });
+        if !trait_inside && !head_inside && hidden_argument {
+            let t = head.text(&f.text);
+            let cut = t
+                .split('<')
+                .next()
+                .unwrap_or(t)
+                .rfind("::")
+                .map_or(0, |i| i + 2);
+            let trait_text = tr.text(&f.text);
+            let trait_cut = trait_text.rfind("::").map_or(0, |i| i + 2);
+            found.push((
+                n.child(Kind::Impl).map_or(n.span(), |c| c.span()),
+                format!(
+                    "`impl {} for {}` is for a type other modules can name",
+                    &trait_text[trait_cut..],
+                    &t[cut..]
+                ),
+                "an implementation for a type other modules can name",
+            ));
+        } else if !trait_inside && !head_inside {
+            // the type as written, without the path that leads to it
+            let text = |x: Node<'_>| {
+                let t = x.text(&f.text);
+                let base = t.split('<').next().unwrap_or(t);
+                let cut = base.rfind("::").map_or(0, |i| i + 2);
+                t[cut..].to_string()
+            };
+            found.push((
+                n.child(Kind::Impl).map_or(n.span(), |c| c.span()),
+                format!(
+                    "declare `impl {} for {}` in the spec",
+                    text(*tr),
+                    text(*head)
+                ),
+                "an implementation of a trait the spec does not declare",
+            ));
+        }
+    } else {
+        if head_inside {
+            return Vec::new();
+        }
+        for member in n
+            .child(Kind::ItemList)
+            .into_iter()
+            .flat_map(|l| l.children())
+        {
+            let Some(v) = member.child(Kind::Vis) else {
+                continue;
+            };
+            let Some(vis) = Vis::in_module(v, &f.text, module_path) else {
+                continue;
+            };
+            if wider_than(world, vis, f.module, owner) {
+                let name = member.child(Kind::Ident).map_or("", |i| i.text(&f.text));
+                found.push((
+                    member
+                        .child(Kind::Ident)
+                        .map_or(member.span(), |i| i.span()),
+                    format!("declare `{name}` in the spec"),
+                    "a member visible outside the module",
+                ));
+            }
+        }
+    }
+    found
+        .into_iter()
+        .map(|(at, message, label)| {
+            Diagnostic::new(codes::SPEC_PRIVATE, message, at, label).note(
+                "what an implementation adds is private to the module; what other modules can use or observe is declared in the spec",
+            )
+        })
+        .collect()
 }
 
 /// `mod.spec.complete`: an implementation completes every open item of its
@@ -830,7 +906,7 @@ fn open_members(world: &World, spec: FileId, out: &mut Report) -> Vec<(Span, Str
     }
     // what the implementation's restating blocks write, by the declared
     // `impl`'s node: (file, member name, where)
-    let mut written: HashMap<u32, Vec<(FileId, String, Span)>> = HashMap::new();
+    let mut written: HashMap<u32, Vec<(FileId, String, Span, u32)>> = HashMap::new();
     for &file in &world.module(f.module).files {
         if world
             .spec_blocks
@@ -856,6 +932,7 @@ fn open_members(world: &World, spec: FileId, out: &mut Report) -> Vec<(Span, Str
                         file,
                         name.text(&g.text).to_string(),
                         name.span(),
+                        m.index(),
                     ));
                 }
             }
@@ -875,10 +952,10 @@ fn open_members(world: &World, spec: FileId, out: &mut Report) -> Vec<(Span, Str
             let again: Vec<_> = restated
                 .into_iter()
                 .flatten()
-                .filter(|(_, w, _)| w == text)
+                .filter(|(_, w, _, _)| w == text)
                 .collect();
             if m.child(Kind::Block).is_some() {
-                for &&(file, _, at) in &again {
+                for &&(file, _, at, _) in &again {
                     out.push(
                         file,
                         Diagnostic::new(
@@ -892,6 +969,10 @@ fn open_members(world: &World, spec: FileId, out: &mut Report) -> Vec<(Span, Str
                 }
             } else if again.is_empty() {
                 open.push((name.span(), text.to_string()));
+            } else {
+                for &&(file, _, _, node) in &again {
+                    same_marks(world, (file, node), (spec, m.index()), out);
+                }
             }
         }
     }
@@ -953,7 +1034,20 @@ fn completeness(world: &World, specs: &[FileId], out: &mut Report) {
             .get(&declared.0)
             .is_some_and(|b| b.kind == BlockKind::Spec);
         let parent_implemented = implemented(world.file(declared.0).module);
-        if parent_spec && parent_implemented {
+        // a crate other than the one checked is used as a dependency
+        let dependency = world.module(module).package.0 != 0;
+        if !parent_spec && dependency {
+            out.push(
+                declared.0,
+                Diagnostic::new(
+                    codes::INCOMPLETE_CRATE,
+                    format!("the module `{name}` has no implementation"),
+                    at,
+                    "a spec with open items, in a crate used as a dependency",
+                )
+                .note("a crate with a module that has no implementation is checked, and is not built, tested, run or used as a dependency"),
+            );
+        } else if parent_spec && parent_implemented {
             out.push(
                 declared.0,
                 Diagnostic::new(
@@ -981,6 +1075,50 @@ fn completeness(world: &World, specs: &[FileId], out: &mut Report) {
     }
 }
 
+/// The outermost modules with a spec that has an open item and no
+/// implementation: where each is declared, and its name.
+pub(crate) fn incomplete_modules(world: &World) -> Vec<(FileId, Span, String)> {
+    let mut out = Vec::new();
+    for (&spec, block) in &world.spec_blocks {
+        if block.kind != BlockKind::Spec {
+            continue;
+        }
+        let module = world.file(spec).module;
+        let implemented = world.module(module).files.iter().any(|f| {
+            world
+                .spec_blocks
+                .get(f)
+                .is_some_and(|b| b.kind == BlockKind::Implementation && b.unloaded.is_none())
+        });
+        let declared = block.declared;
+        let parent_spec = world
+            .spec_blocks
+            .get(&declared.0)
+            .is_some_and(|b| b.kind == BlockKind::Spec);
+        if implemented || parent_spec {
+            continue;
+        }
+        let root = world.file(spec).parsed.tree.root();
+        if root.children().any(has_open) || nested_open(world, module) {
+            let (name, at) = declared_name(world, declared);
+            out.push((declared.0, at, name.to_string()));
+        }
+    }
+    out.sort_by_key(|(f, at, _)| (f.0, at.start));
+    out
+}
+
+/// Whether a declaration of a spec is open, or is an `impl` with an open
+/// member.
+fn has_open(n: Node<'_>) -> bool {
+    crate::package::open_declaration(n)
+        || n.kind() == Kind::ImplItem
+            && n.child(Kind::ItemList).is_some_and(|l| {
+                l.children()
+                    .any(|m| m.kind() == Kind::FnItem && crate::package::open_declaration(m))
+            })
+}
+
 /// Whether a module has a nested spec with an open item.
 fn nested_open(world: &World, module: ModuleId) -> bool {
     world.module(module).children.values().any(|&child| {
@@ -989,13 +1127,7 @@ fn nested_open(world: &World, module: ModuleId) -> bool {
                 .spec_blocks
                 .get(f)
                 .is_some_and(|b| b.kind == BlockKind::Spec)
-                && world
-                    .file(*f)
-                    .parsed
-                    .tree
-                    .root()
-                    .children()
-                    .any(crate::package::open_declaration)
+                && world.file(*f).parsed.tree.root().children().any(has_open)
         }) || nested_open(world, child)
     })
 }

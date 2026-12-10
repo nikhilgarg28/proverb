@@ -31,6 +31,9 @@ pub const SPEC_FINAL: Code = Code(123);
 pub const SPEC_RESTATE: Code = Code(124);
 pub const SPEC_PRIVATE: Code = Code(126);
 pub const SPEC_COMPLETE: Code = Code(127);
+/// A crate with a module that has no implementation is built, tested, run
+/// or used as a dependency (`mod.spec.complete`).
+pub const INCOMPLETE_CRATE: Code = Code(128);
 
 /// The warnings of this crate (`Wnnnn`), which reject nothing.
 pub const UNUSED_IMPORT: Code = Code::warning(1);
@@ -65,6 +68,7 @@ pub const ALL: &[Code] = &[
     SPEC_RESTATE,
     SPEC_PRIVATE,
     SPEC_COMPLETE,
+    INCOMPLETE_CRATE,
     UNUSED_IMPORT,
     INCOMPLETE_MODULE,
 ];

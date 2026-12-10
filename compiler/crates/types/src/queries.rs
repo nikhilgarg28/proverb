@@ -606,17 +606,22 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         if node.child(K::WhereClause).is_some() || node.child(K::Params).is_some() {
             return Err("unrepresented data requirements".into());
         }
-        for b in node
+        // an open struct's classes are written in its spec
+        let (class_file, class_node) = self.reader.unrecorded().world.attributed(id);
+        for b in self
+            .reader
+            .tree(class_file)
+            .node(class_node)
             .child(K::Bounds)
             .into_iter()
             .flat_map(|b| b.children())
             .filter(|b| b.kind() == K::Bound)
         {
-            self.written_bound(a.file, b.index())?;
+            self.written_bound(class_file, b.index())?;
             let class = b
                 .child(K::PathType)
                 .and_then(last_segment)
-                .and_then(|n| std_name(self.reader.def(a.file, n.index())));
+                .and_then(|n| std_name(self.reader.def(class_file, n.index())));
             if !matches!(class, Some(("Copy" | "Discard", _, _))) {
                 return Err("unrepresented data class requirement".into());
             }

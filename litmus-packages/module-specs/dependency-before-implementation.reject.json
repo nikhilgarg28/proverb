@@ -1,0 +1,18 @@
+{
+  "question": "Is a crate rejected when a crate it depends on has a module with no implementation?",
+  "spec": [
+    "mod.spec.complete"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\n[dependencies]\nring = { path = \"../ring\" }\n",
+    "app/src/lib.prvb": "pub fn count() -> u32 { 0 }\n",
+    "ring/Proverb.toml": "manifest-version = 1\n[package]\nname = \"ring\"\n",
+    "ring/src/lib.prvb": "pub spec mod buffer {\n    pub struct Ring { .. }\n    pub fn fresh() -> Ring;\n}\n"
+  },
+  "error": {
+    "path": "ring/src/lib.prvb",
+    "contains": "`buffer` has no implementation"
+  }
+}

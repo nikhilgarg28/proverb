@@ -53,6 +53,9 @@ pub const UNFOLD_ACCESS: Code = Code(250);
 pub const SPEC_RESTATE: Code = Code(251);
 /// RFC 0051 `mod.spec.fields`: an open struct's listed fields differ
 pub const SPEC_FIELDS: Code = Code(252);
+/// RFC 0051 `mod.spec.complete`: a use needs a fact that depends on the
+/// hidden fields of an open struct whose module has no implementation
+pub const SPEC_INCOMPLETE: Code = Code(253);
 /// RFC 0050 U2: a parameter nothing uses
 pub const UNUSED_PARAMETER: Code = Code::warning(2);
 /// RFC 0050 U2: a local name nothing uses
@@ -105,6 +108,7 @@ pub const ALL: &[Code] = &[
     UNFOLD_ACCESS,
     SPEC_RESTATE,
     SPEC_FIELDS,
+    SPEC_INCOMPLETE,
     UNUSED_PARAMETER,
     UNUSED_LOCAL,
     BINDING_NAMED_AS_VARIANT,

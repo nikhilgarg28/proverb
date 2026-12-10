@@ -4629,6 +4629,40 @@ impl<'c, 'r> Fcx<'c, 'r> {
             {
                 self.mk(Kind::Prop)
             }
+            // the layout of an open struct whose module has no
+            // implementation is not known (`mod.spec.complete`)
+            Some(Def::Builtin(_))
+                if matches!(
+                    std_name(self.cx.reader.def(self.file, last.index())),
+                    Some(("size_of" | "align_of", Standing::Function, _))
+                ) =>
+            {
+                let args: Vec<Node<'r>> = n
+                    .children()
+                    .filter(|c| c.kind() == K::PathSeg)
+                    .last()
+                    .and_then(|seg| seg.child(K::GenericArgs))
+                    .into_iter()
+                    .flat_map(|g| g.children())
+                    .filter(|c| is_type_node(c.kind()))
+                    .collect();
+                for arg in args {
+                    let ty = self.lower(arg);
+                    let world = &self.cx.reader.unrecorded().world;
+                    if let Some(id) =
+                        crate::specs::hidden_inline(world, self.cx.sigs, &self.tys, ty)
+                    {
+                        let d = crate::specs::incomplete_use(
+                            world,
+                            id,
+                            &format!("the layout of `{}`", arg.text(self.text)),
+                            arg.span(),
+                        );
+                        self.report(d);
+                    }
+                }
+                self.unknown()
+            }
             Some(Def::Builtin(_)) | Some(Def::Planned(_))
                 if !matches!(
                     std_name(self.cx.reader.def(self.file, last.index())),

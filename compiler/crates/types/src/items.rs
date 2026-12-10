@@ -2167,11 +2167,10 @@ pub(crate) fn declared_class(reader: &Reader<'_>, id: ItemId) -> (bool, bool, bo
     let item = reader.resolved().world.item(id);
     // An open struct of a spec has its classes where the spec writes them
     // (`mod.spec.fields`, RFC 0051).
-    let specs = &reader.unrecorded().world.spec_declarations;
-    let (file, node) = if specs.is_empty() {
+    let (file, node) = if reader.unrecorded().world.spec_declarations.is_empty() {
         (item.file, item.node)
     } else {
-        specs.get(&id).copied().unwrap_or((item.file, item.node))
+        reader.unrecorded().world.attributed(id)
     };
     let decl = reader.tree(file).node(node);
     // A permission record is logical without saying so.
@@ -2537,13 +2536,13 @@ fn check_class_arguments(sigs: &mut Sigs, reader: &Reader<'_>, file_id: FileId) 
 /// The fields an open struct of a spec lists, with their types in the
 /// struct's scope (`mod.spec.fields`, RFC 0051): the struct's item is the
 /// implementation's copy, so the spec's declaration is read here.
-pub(crate) fn listed_fields(
+pub(crate) fn spec_struct(
     reader: &Reader<'_>,
     sigs: &mut Sigs,
     id: ItemId,
     file: FileId,
     node: u32,
-) -> Vec<(String, Ty, Span)> {
+) -> SpecStruct {
     let decl = reader.tree(file).node(node);
     let text = reader.text(file);
     let generics = read_generics(reader, file, decl, &[]);
@@ -2570,7 +2569,7 @@ pub(crate) fn listed_fields(
         filled: None,
         equalities: Vec::new(),
     };
-    let mut out = Vec::new();
+    let mut fields = Vec::new();
     for f in decl
         .child(K::FieldList)
         .into_iter()
@@ -2583,11 +2582,57 @@ pub(crate) fn listed_fields(
         ) else {
             continue;
         };
-        out.push((name.text(text).to_string(), lower.ty(tnode), name.span()));
+        fields.push((name.text(text).to_string(), lower.ty(tnode), name.span()));
     }
+    let bounds = lower.bounds(decl);
+    let defaults = generics
+        .iter()
+        .map(|g| match (g.kind, g.default) {
+            (GenericKind::Type, Some(n)) => Some(lower.ty(reader.tree(file).node(n))),
+            _ => None,
+        })
+        .collect();
     // the spec's declaration is lowered only here
     sigs.diags.extend(diags);
-    out
+    SpecStruct {
+        generics,
+        bounds,
+        defaults,
+        fields,
+    }
+}
+
+/// A type written at the top of a file, outside every generic scope, as
+/// signatures lower it.
+pub(crate) fn lower_in_file(reader: &Reader<'_>, sigs: &mut Sigs, file: FileId, t: Node<'_>) -> Ty {
+    let heads = sigs.short_heads.clone();
+    let mut diags = Vec::new();
+    Lower {
+        heads: &heads,
+        reader,
+        interner: &mut sigs.interner,
+        file,
+        generics: &[],
+        scoped_indices: None,
+        self_ty: None,
+        diags: &mut diags,
+        aliases: &sigs.aliases,
+        expanding: Vec::new(),
+        trait_context: None,
+        short_queries: vec![],
+        filled: None,
+        equalities: Vec::new(),
+    }
+    .ty(t)
+}
+
+/// An open struct as its spec declares it (`mod.spec.fields`): its generic
+/// parameters, their bounds and type defaults, and the fields it lists.
+pub(crate) struct SpecStruct {
+    pub generics: Vec<Generic>,
+    pub bounds: Vec<TraitApplication>,
+    pub defaults: Vec<Option<Ty>>,
+    pub fields: Vec<(String, Ty, Span)>,
 }
 
 /// Add the signatures of one file to `sigs`.
@@ -2616,7 +2661,13 @@ fn collect_file(
         let decl = tree.node(item.node);
         let generics = read_generics(&reader, file, decl, &[]);
         let (copy, not_discard, logical, class_span) = declared_class(&reader, id);
-        derive_arguments(&reader, file, decl, &mut sigs.diags);
+        let (class_file, class_node) = world.attributed(id);
+        derive_arguments(
+            &reader,
+            class_file,
+            reader.tree(class_file).node(class_node),
+            &mut sigs.diags,
+        );
         let args: Vec<Ty> = (0..generics.len() as u32)
             .map(|i| sigs.interner.mk(Kind::Param(i)))
             .collect();
