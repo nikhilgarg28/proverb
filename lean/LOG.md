@@ -1521,3 +1521,35 @@ array length, has no kernel type here (its snapshot is unrepresented, as
 all were in slice 1); abstracting terms needs their types. The exported
 program does not carry the added definitions yet (nothing with a trait
 value is exported).
+
+## 2026-12-10: logical trait values (`core.any.held`)
+
+A logical trait value is a variable of `L` handled as a permission is.
+`Logic.anyLT` gives a logical trait value type its type in `L`; in the
+kernel adapter it is the permission type `Any#|<binders>; <logical
+binders>| <body>` named by the type's skeleton and indexed by what the
+skeleton abstracts (the snapshot types of abstracted types, then the
+abstracted terms; `KTm.abstr` replaces every largest part of a term that
+mentions no binder and is closed under its own binders). The name does not
+change under substitution, so the `L` type of an instance is the instance
+of the `L` type, as for every permission type with type arguments.
+`Program.withAnyTypes` declares each such permission type, linear exactly
+when its body is a linear permission.
+
+`Stmt.anyHold` is the step `x := Any<..>[C..; t..](k)`; `takeAny` and
+`putAny` move a logical trait value between `L` and a local of its type;
+`open` and `take k := p@any` then take it apart. With owned access an open
+trait value whose payload is moved out counts as moved-out
+(`core.any.exit`), at a return and for `end`. `CTy.isLogical` holds of a
+logical trait value type, so `move` and `:=` reject it. Six more programs
+(28 in all).
+
+To raise with the owner: chapter 25 gives a logical trait value's
+snapshot the opaque kernel type of `core.any.kernel`; here it is the unit
+type, as the snapshot of every permission without a record is in this
+model. The difference is observable only in that two such snapshots are
+provably equal.
+
+Not yet: these forms in an erased function's body, a logical trait value
+put in a field of an open struct at the field's declared type, and jumps
+out of an `open` that leave by moving the payload out.
