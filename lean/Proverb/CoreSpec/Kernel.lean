@@ -1552,83 +1552,95 @@ def entriesConvert (P : Program) (sig other : FnSig KTm KTy) : Bool := Id.run do
 arguments, gives every associated type, and names for each runtime member
 a function whose signature is the member's, with `Self` and the trait's
 parameters replaced, erased exactly when the member is
-(`core.check.trait`, `fn.erase`). -/
+(`core.check.trait`, `fn.erase`). Each error names the declaration it is
+about: a default body's function, a trait, an implementation's member
+function, or for an implementation as a whole its first member function
+(the trait's name when it has none). -/
 def Program.implsOk (P : Program) : Chk Unit := do
   -- A default body is a function over `Self: I` and the trait's
   -- parameters, then the member's own, with the member's signature.
   for t in P.traits do
     for (m, f) in t.defaults do
-      let some msig := t.members.lookup m
-        | throw (err "core.check.trait" s!"{t.name} has a default for {m}, which is not a member")
-      let some fs := P.sigs.lookup f
-        | throw (err "core.check.trait" s!"no function {f}")
-      let lead := t.lead
-      let key (q : TyParam) := (q.name, q.bounds, q.maybeLinear, q.copy)
-      unless (fs.typeParams.take lead.length).map key == lead.map key
-          && fs.typeParams.length == lead.length + msig.typeParams.length
-          && fs.params.map (fun q => (q.2.1, normTy P q.2.2)) == msig.params.map (fun q => (q.2.1, normTy P q.2.2))
-          && (match fs.ret, msig.ret with
-              | .owned a, .owned b => normTy P a == normTy P b
-              | _, _ => false)
-          && fs.erased == msig.erased do
-        throw (err "core.check.trait" s!"{f} does not have the signature of {t.name}::{m} over Self")
+      (do
+        let some msig := t.members.lookup m
+          | throw (err "core.check.trait" s!"{t.name} has a default for {m}, which is not a member")
+        let some fs := P.sigs.lookup f
+          | throw (err "core.check.trait" s!"no function {f}")
+        let lead := t.lead
+        let key (q : TyParam) := (q.name, q.bounds, q.maybeLinear, q.copy)
+        unless (fs.typeParams.take lead.length).map key == lead.map key
+            && fs.typeParams.length == lead.length + msig.typeParams.length
+            && fs.params.map (fun q => (q.2.1, normTy P q.2.2)) == msig.params.map (fun q => (q.2.1, normTy P q.2.2))
+            && (match fs.ret, msig.ret with
+                | .owned a, .owned b => normTy P a == normTy P b
+                | _, _ => false)
+            && fs.erased == msig.erased do
+          throw (err "core.check.trait" s!"{f} does not have the signature of {t.name}::{m} over Self")
+        : Chk Unit).mapError (·.orDecl f)
   for t in P.traits do
-    for S in t.supers do
-      unless P.traits.any (·.name == S.trait) do
-        throw (err "core.check.trait" s!"no trait {S.trait}, a supertrait of {t.name}")
-      if (P.boundClosure S.trait).contains t.name then
-        throw (err "core.check.trait" s!"{t.name} is its own supertrait")
+    (do
+      for S in t.supers do
+        unless P.traits.any (·.name == S.trait) do
+          throw (err "core.check.trait" s!"no trait {S.trait}, a supertrait of {t.name}")
+        if (P.boundClosure S.trait).contains t.name then
+          throw (err "core.check.trait" s!"{t.name} is its own supertrait")
+      : Chk Unit).mapError (·.orDecl t.name)
   for i in P.impls do
-    let some t := P.traits.find? (·.name == i.trait)
-      | throw (err "core.check.trait" s!"no trait {i.trait}")
-    let vars := i.typeParams.map (·.name)
-    let head := (i.ty :: i.args).flatMap tyParamsOf
-    unless vars.all head.contains do
-      throw (err "core.check.trait" s!"a parameter of an implementation of {i.trait} is not in its type or arguments")
-    if !vars.isEmpty && i.witness.anyVar (fun _ => true) then
-      throw (err "core.check.trait" s!"a generic implementation of {i.trait} gives a witness that mentions a variable")
-    if (P.impls.filter fun j => j.overlaps i).length != 1 then
-      throw (err "core.check.trait" s!"two implementations of {i.trait} for one type")
-    -- Every supertrait is implemented for the type, under the
-    -- implementation's own parameters and bounds.
-    for S in t.supers do
-      let S := S.subst (("Self", i.ty) :: t.params.zip i.args)
-      unless implementsTy { P with scope := i.typeParams } i.ty S.trait S.args do
-        throw (err "core.check.trait" s!"the implementation of {i.trait} has no implementation of its supertrait {S.trait}")
-    if i.args.length != t.params.length then
-      throw (err "core.check.trait" s!"the implementation of {i.trait} gives the wrong number of arguments")
-    for N in t.assocs do
-      if (i.assocTys.lookup N).isNone then
-        throw (err "core.check.trait" s!"the implementation of {i.trait} gives no type {N}")
-    -- The witness has the trait's interface type at the implementation's
-    -- receiver, arguments and associated types, under its parameters.
-    let A := t.dictTy (modelImage P i.ty) (i.args.map (modelImage P))
-      (t.assocs.map fun N => modelImage P ((i.assocTys.lookup N).getD .never))
-    unless accepted (check P (scopeContext { P with scope := i.typeParams }) i.witness (.ty A)) do
-      throw (err "core.check.trait" s!"the witness of the implementation of {i.trait} does not have the trait's interface type")
-    for (m, msig) in t.members do
-      let some f := i.members.lookup m
-        | if (t.defaults.lookup m).isSome then continue
-          else throw (err "core.check.trait" s!"the implementation of {i.trait} names no function for {m}")
-      let some fs := P.sigs.lookup f
-        | throw (err "core.check.trait" s!"no function {f}")
-      -- The function takes the implementation's parameters first, as it
-      -- declares them.
-      let key (q : TyParam) := (q.name, q.bounds, q.maybeLinear, q.copy)
-      unless (fs.typeParams.take vars.length).map key == i.typeParams.map key do
-        throw (err "core.check.trait" s!"{f} does not take the parameters of its implementation first")
-      let fs := { fs with typeParams := fs.typeParams.drop vars.length }
-      let exp := substSig P (("Self", i.ty) :: t.params.zip i.args) t.lead msig
-      let tys (sig : FnSig KTm KTy) := sig.params.map fun q => (q.2.1, normTy P q.2.2)
-      let ret (sig : FnSig KTm KTy) : List (Bool × Ty) := match sig.ret with
-        | .owned T => [(false, normTy P T)]
-        | .places cs => (true, .never) :: cs.map fun c => (c.1, normTy P c.2)
-      unless tys fs == tys exp && ret fs == ret exp &&
-          fs.typeParams.length == exp.typeParams.length &&
-          entriesConvert { P with scope := i.typeParams ++ fs.typeParams } fs exp do
-        throw (err "core.check.trait" s!"{f} does not have the signature of {i.trait}::{m}")
-      if fs.erased != msig.erased then
-        throw (err "fn.erase" s!"{f} is erased exactly when {i.trait}::{m} is")
+    let owner := (i.members.head?.map (·.2)).getD i.trait
+    (do
+      let some t := P.traits.find? (·.name == i.trait)
+        | throw (err "core.check.trait" s!"no trait {i.trait}")
+      let vars := i.typeParams.map (·.name)
+      let head := (i.ty :: i.args).flatMap tyParamsOf
+      unless vars.all head.contains do
+        throw (err "core.check.trait" s!"a parameter of an implementation of {i.trait} is not in its type or arguments")
+      if !vars.isEmpty && i.witness.anyVar (fun _ => true) then
+        throw (err "core.check.trait" s!"a generic implementation of {i.trait} gives a witness that mentions a variable")
+      if (P.impls.filter fun j => j.overlaps i).length != 1 then
+        throw (err "core.check.trait" s!"two implementations of {i.trait} for one type")
+      -- Every supertrait is implemented for the type, under the
+      -- implementation's own parameters and bounds.
+      for S in t.supers do
+        let S := S.subst (("Self", i.ty) :: t.params.zip i.args)
+        unless implementsTy { P with scope := i.typeParams } i.ty S.trait S.args do
+          throw (err "core.check.trait" s!"the implementation of {i.trait} has no implementation of its supertrait {S.trait}")
+      if i.args.length != t.params.length then
+        throw (err "core.check.trait" s!"the implementation of {i.trait} gives the wrong number of arguments")
+      for N in t.assocs do
+        if (i.assocTys.lookup N).isNone then
+          throw (err "core.check.trait" s!"the implementation of {i.trait} gives no type {N}")
+      -- The witness has the trait's interface type at the implementation's
+      -- receiver, arguments and associated types, under its parameters.
+      let A := t.dictTy (modelImage P i.ty) (i.args.map (modelImage P))
+        (t.assocs.map fun N => modelImage P ((i.assocTys.lookup N).getD .never))
+      unless accepted (check P (scopeContext { P with scope := i.typeParams }) i.witness (.ty A)) do
+        throw (err "core.check.trait" s!"the witness of the implementation of {i.trait} does not have the trait's interface type")
+      for (m, msig) in t.members do
+        let some f := i.members.lookup m
+          | if (t.defaults.lookup m).isSome then continue
+            else throw (err "core.check.trait" s!"the implementation of {i.trait} names no function for {m}")
+        (do
+          let some fs := P.sigs.lookup f
+            | throw (err "core.check.trait" s!"no function {f}")
+          -- The function takes the implementation's parameters first, as it
+          -- declares them.
+          let key (q : TyParam) := (q.name, q.bounds, q.maybeLinear, q.copy)
+          unless (fs.typeParams.take vars.length).map key == i.typeParams.map key do
+            throw (err "core.check.trait" s!"{f} does not take the parameters of its implementation first")
+          let fs := { fs with typeParams := fs.typeParams.drop vars.length }
+          let exp := substSig P (("Self", i.ty) :: t.params.zip i.args) t.lead msig
+          let tys (sig : FnSig KTm KTy) := sig.params.map fun q => (q.2.1, normTy P q.2.2)
+          let ret (sig : FnSig KTm KTy) : List (Bool × Ty) := match sig.ret with
+            | .owned T => [(false, normTy P T)]
+            | .places cs => (true, .never) :: cs.map fun c => (c.1, normTy P c.2)
+          unless tys fs == tys exp && ret fs == ret exp &&
+              fs.typeParams.length == exp.typeParams.length &&
+              entriesConvert { P with scope := i.typeParams ++ fs.typeParams } fs exp do
+            throw (err "core.check.trait" s!"{f} does not have the signature of {i.trait}::{m}")
+          if fs.erased != msig.erased then
+            throw (err "fn.erase" s!"{f} is erased exactly when {i.trait}::{m} is")
+          : Chk Unit).mapError (·.orDecl f)
+      : Chk Unit).mapError (·.orDecl owner)
 
 /-- Fill in the holes and current values of a body (`elab.hole`). -/
 def fillFn (P : Program) (sig : FnSig KTm KTy) (body : Stmt KTm KTy) : Chk (List (Nat × KTm)) :=
