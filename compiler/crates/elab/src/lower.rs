@@ -565,17 +565,34 @@ impl Types<'_> {
 
     /// Whether a value of the type needs nothing done at the end of its life.
     pub fn plain(&self, t: Ty) -> bool {
+        self.plain_in(t, &mut Vec::new())
+    }
+
+    /// `plain`, with the declarations being walked: a declaration that
+    /// reaches itself again adds nothing to its own answer. Only a type
+    /// that holds itself inline does, and type checking rejects that
+    /// (`types.decl.finite`); this keeps the walk finite regardless.
+    fn plain_in(&self, t: Ty, walking: &mut Vec<ItemId>) -> bool {
         match self.kind(t) {
             Kind::Int(_) | Kind::Bool | Kind::Char | Kind::Never | Kind::Float(_) => true,
             Kind::Tuple(l) => self.list_empty(l),
-            Kind::Array(elem, _) => self.plain(elem),
-            Kind::Adt(id, _) => self.sigs.adts.get(&id).is_some_and(|a| {
-                !a.not_discard
-                    && a.fields.iter().all(|f| f.logical || self.plain(f.ty))
+            Kind::Array(elem, _) => self.plain_in(elem, walking),
+            Kind::Adt(id, _) if walking.contains(&id) => true,
+            Kind::Adt(id, _) => {
+                let Some(a) = self.sigs.adts.get(&id) else {
+                    return false;
+                };
+                walking.push(id);
+                let plain = !a.not_discard
+                    && a.fields
+                        .iter()
+                        .all(|f| f.logical || self.plain_in(f.ty, walking))
                     && a.variants
                         .iter()
-                        .all(|v| v.payload.iter().all(|p| self.plain(*p)))
-            }),
+                        .all(|v| v.payload.iter().all(|p| self.plain_in(*p, walking)));
+                walking.pop();
+                plain
+            }
             _ => false,
         }
     }
