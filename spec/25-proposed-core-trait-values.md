@@ -46,7 +46,7 @@ opened from, or is a supertrait of one
 ([gen.any.construct](23-trait-values.md)). Each `tj` is checked by the
 kernel, `L |- tj : Aj`. The result is whole, with a fresh content variable.
 A logical trait value is constructed by the permission step
-`Any<|..| T>[C..; t..](k)`, whose argument `k` is a permission variable of
+`Any<|..| T>[C..; t..](k)`, whose argument `k` is a variable of `L` of
 the substituted body type, removed from `L`; it has the same checks.
 
 r[core.any.witness]
@@ -181,12 +181,29 @@ or generic arguments mention one is rejected
 ([gen.any.fn-address](23-trait-values.md)).
 
 r[core.any.held]
-A logical trait value is opened through a place. A permission `k` of a
-logical trait value type is put in a place of that type by `put`; `open`
-opens the place; `take` moves the payload out of `p@any` into `L`.
-[core.any.exit](#statements) applies to the permissions so obtained. `open`
-of a logical trait value place reads no table: it has no run-time
-effect.
+A value of a logical trait value type is always a linear logical variable
+of `L`, as a permission is, whether or not its body holds a permission; it
+is discarded only when every type binder's bound is `Discard`. The kernel
+never sees one as a term: its type is opaque there, as
+[core.any.kernel](#statements) says, and it has no eliminator. It is opened
+through a place: a variable `k` of a logical trait value type is put in a
+place of that type by `put`; `open` opens the place; `take` moves the
+payload out of `p@any` into `L`. `put` and `take` apply to it as to a
+permission, even when the payload holds none.
+[core.any.exit](#statements) applies to what is so obtained. `open` of a
+logical trait value place has no run-time effect.
+
+r[core.any.kernel]
+For each trait value type, run-time or logical, the kernel has an opaque
+type, applied to the free type, const and logical variables of the trait
+value type, in `Sort 1`. It is the type of the snapshot and of the model of
+a run-time trait value ([gen.any.model](23-trait-values.md)) and the type of
+a logical trait value. It has no constructor and no eliminator that a
+program or proof can use, and nothing is known about its values except
+equality: equal snapshots have equal models. Construction and `open` give a
+fresh content variable of it. A type binder adds `S`, `S::model` and
+`S::model_of` to `L` at `open` as a type parameter of the function does
+([core.check.trait](13-core.md)).
 
 ## Run time
 
