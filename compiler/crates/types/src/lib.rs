@@ -19,6 +19,7 @@ pub mod items;
 mod members;
 mod projection;
 mod queries;
+pub mod record;
 pub mod replay;
 pub mod ty;
 pub mod typed_out;
@@ -231,7 +232,12 @@ fn run(
             }
             return (body, Some((key, Outcome::Reused)));
         }
-        let body = check::check_fn(&cx, id);
+        // what the check consults: kept to measure how far reads are
+        // narrowed (RFC 0056 step 2); keys still cover the whole program
+        let (body, deps) = record::scoped(|| check::check_fn(&cx, id));
+        if deps.contains(&record::Dep::Whole) {
+            WHOLE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         let counted = body.body.is_some() || !body.diags.is_empty();
         if let Some(wire) =
             replay::encode_body(&sigs, &resolved.world, &revisions.identities, decl, &body)
@@ -347,6 +353,15 @@ fn run(
             differs,
         },
     )
+}
+
+/// Bodies computed afresh whose check read a whole table (RFC 0056 step 2:
+/// these are the reads still to narrow).
+static WHOLE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// How many bodies computed so far read a whole table.
+pub fn whole_reads() -> usize {
+    WHOLE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// What became of a body under source artifact reuse.
