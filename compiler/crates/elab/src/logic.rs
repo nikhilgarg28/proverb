@@ -2494,12 +2494,14 @@ pub(crate) fn elaborate(
                 )
             });
             let key = cache.key(revision, &(&task.name, runtime, source_predicates.get(&id)));
-            Some((stage, key))
+            let identities = checked.identities.as_ref()?;
+            let signature = &checked.sigs.fns[function.0 as usize];
+            let archive = identities.file(signature.file);
+            let slot = identities.of(signature.file, signature.node)?;
+            Some((stage, key, archive, slot))
         });
-        let previous = cached.and_then(|(stage, key)| {
-            cache
-                .as_deref_mut()?
-                .read(stage, task.file.0 as usize, id as usize, key)
+        let previous = cached.and_then(|(stage, key, archive, slot)| {
+            cache.as_deref_mut()?.read(stage, archive, slot, key)
         });
         let hit = previous.is_some();
         let mut prepared_body = None;
@@ -2654,10 +2656,12 @@ pub(crate) fn elaborate(
         });
         match lowered {
             Ok(d) => {
-                let snapshot = cached.filter(|_| !hit).map(|(stage, key)| {
+                let snapshot = cached.filter(|_| !hit).map(|(stage, key, archive, slot)| {
                     (
                         stage,
                         key,
+                        archive,
+                        slot,
                         crate::replay::ProofSnapshot {
                             definition: d.0.clone(),
                             level: d.1,
@@ -2693,10 +2697,10 @@ pub(crate) fn elaborate(
                     Ok(next)
                 });
                 if environment.is_ok()
-                    && let Some((stage, key, snapshot)) = snapshot
+                    && let Some((stage, key, archive, slot, snapshot)) = snapshot
                     && let Some(cache) = cache.as_deref()
                 {
-                    cache.write(stage, task.file.0 as usize, id as usize, key, &snapshot);
+                    cache.write(stage, archive, slot, key, &snapshot);
                 }
             }
             Err(d) => {
