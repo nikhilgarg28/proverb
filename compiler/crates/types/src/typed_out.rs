@@ -218,7 +218,14 @@ pub fn emit_impl(
 ) -> R<t::TypedDecl> {
     let imp = &sigs.impls[id.0 as usize];
     let decl = resolved.world.file(imp.file).parsed.tree.node(imp.node);
-    let empty = Body::default();
+    // what meets each `where` bound of the implemented trait, its types
+    // read through the view
+    let mut store = crate::ty::Types::new(&sigs.interner);
+    let evidence = crate::founded::where_evidence(sigs, &mut store, id);
+    let empty = Body {
+        local: store.into_local(),
+        ..Body::default()
+    };
     let mut e = Emit::new(resolved, sigs, &empty, &imp.generics, imp.file);
     let path = e.path(impl_path(resolved, sigs, id));
     let (type_params, wheres) = e.type_params(decl, &imp.generics, &imp.bounds, false)?;
@@ -300,9 +307,20 @@ pub fn emit_impl(
         let name = sigs.fns[m.0 as usize].name.clone();
         members.push((name, e.path(fn_path(resolved, sigs, m))));
     }
+    let mut where_impls = Vec::new();
+    for found in &evidence {
+        let Some(found) = found else {
+            return unsupported(
+                decl,
+                "an implementation whose trait's `where` bounds are not met",
+            );
+        };
+        where_impls.push(e.impl_ref(decl, found)?);
+    }
     let kind = t::DeclKind::Impl(t::ImplDecl {
         type_params,
         wheres,
+        where_impls,
         r#trait,
         self_ty,
         assoc_tys,

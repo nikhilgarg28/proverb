@@ -688,21 +688,31 @@ impl Solver<'_> {
         goal: &TraitApplication,
         depth: usize,
     ) -> bool {
+        self.evidence(store, goal, depth).is_some()
+    }
+
+    /// What meets `goal`: an assumed bound (or the model every type has),
+    /// or the implementation whose head matches, at the arguments the
+    /// match finds, with what meets its own bounds in turn.
+    fn evidence(
+        &mut self,
+        store: &mut crate::ty::Types<'_>,
+        goal: &TraitApplication,
+        depth: usize,
+    ) -> Option<crate::check::CallImpl> {
+        use crate::check::CallImpl;
         if depth > ASSUMED_LIMIT {
-            return false;
-        }
-        // every type has a model (`types.logical.model.structural`)
-        if Some(goal.interface) == self.sigs.model_trait {
-            return true;
+            return None;
         }
         let goal = self.normal(store, goal);
-        if self.assumed.contains(&goal) {
-            return true;
+        // every type has a model (`types.logical.model.structural`)
+        if Some(goal.interface) == self.sigs.model_trait || self.assumed.contains(&goal) {
+            return Some(CallImpl::Bound(goal));
         }
         let actual: Vec<Ty> = std::iter::once(goal.receiver)
             .chain(goal.arguments.iter().copied())
             .collect();
-        for imp in &self.sigs.impls {
+        for (k, imp) in self.sigs.impls.iter().enumerate() {
             let Some(app) = imp.application() else {
                 continue;
             };
@@ -741,12 +751,66 @@ impl Solver<'_> {
                         .collect(),
                 })
                 .collect();
-            if bounds.iter().all(|b| self.holds(store, b, depth + 1)) {
-                return true;
+            let nested: Option<Vec<CallImpl>> = bounds
+                .iter()
+                .map(|b| self.evidence(store, b, depth + 1))
+                .collect();
+            if let Some(nested) = nested {
+                return Some(CallImpl::Impl {
+                    id: crate::items::ImplId(k as u32),
+                    args: subst,
+                    nested,
+                });
             }
         }
-        false
+        None
     }
+}
+
+/// What meets each `where` bound of the trait an implementation
+/// implements (a bound whose receiver is not one of the trait's
+/// parameters), at the implementation's type and arguments, in the trait's
+/// order: an implementation found by its head, or a bound of the
+/// implementation (or the model every type has). `None` for one not met;
+/// that is reported once per package (`requirements`). The types are in
+/// `store`.
+pub(crate) fn where_evidence(
+    sigs: &Sigs,
+    store: &mut crate::ty::Types<'_>,
+    id: crate::items::ImplId,
+) -> Vec<Option<crate::check::CallImpl>> {
+    let imp = &sigs.impls[id.0 as usize];
+    let Some(app) = imp.application() else {
+        return Vec::new();
+    };
+    let Some(tr) = sigs.traits.get(&app.interface) else {
+        return Vec::new();
+    };
+    let head: Vec<Ty> = std::iter::once(app.receiver)
+        .chain(app.arguments.iter().copied())
+        .collect();
+    let mut solver = Solver {
+        sigs,
+        own: id,
+        assumed: Vec::new(),
+    };
+    solver.assume(store, &imp.bounds);
+    let wheres: Vec<&TraitApplication> = tr
+        .bounds
+        .iter()
+        .filter(|r| !matches!(store.kind(r.receiver), Kind::Param(_)))
+        .collect();
+    wheres
+        .into_iter()
+        .map(|r| {
+            let goal = TraitApplication {
+                interface: r.interface,
+                receiver: store.subst(r.receiver, &head),
+                arguments: r.arguments.iter().map(|t| store.subst(*t, &head)).collect(),
+            };
+            solver.evidence(store, &goal, 0)
+        })
+        .collect()
 }
 
 /// Whether `actual` is `pattern` with its parameters replaced, the
