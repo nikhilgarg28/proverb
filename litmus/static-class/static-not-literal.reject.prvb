@@ -1,0 +1,7 @@
+//~ question: Is a static of a struct that does not declare `Literal` rejected?
+//~ spec: static.class
+//~ rfc: 0052
+
+struct Limits { low: i32, high: i32 }
+
+static RANGE: Limits = Limits { low: -4, high: 4 }; //~ error[P0262]: `Limits` is not `Literal`

@@ -1,0 +1,12 @@
+//~ question: May an enum with derived equality declare `Structural`?
+//~ spec: types.class.structural
+//~ rfc: 0052
+
+#[derive(PartialEq, Eq, Literal, Structural)]
+enum Level { Off, On(u8) }
+
+fn same<T: Literal + Structural>(a: &T, b: &T) -> bool { a == b }
+
+fn check() -> bool { same(&Level::On(2u8), &Level::On(2u8)) }
+
+//~ run: check() => true

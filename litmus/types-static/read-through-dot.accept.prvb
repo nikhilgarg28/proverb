@@ -1,0 +1,10 @@
+//~ question: Are the members of the value reached through the handle with a dot?
+//~ spec: types.static.read
+//~ rfc: 0052
+
+fn length() -> usize {
+    let s: Static<str> = "birch";
+    s.len()
+}
+
+//~ run: length() => 5
