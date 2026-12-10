@@ -3504,7 +3504,7 @@ def checkStruct (w : World) (a : Adt) : Option (Except String BSt) := do
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0235", "P0236", "P0247", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245"]
+   "P0219", "P0220", "P0221", "P0222", "P0235", "P0236", "P0247", "P0248", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool
@@ -3814,6 +3814,97 @@ def requirements (w : World) (tb : Tables) : Array (Nat × String × Nat) := Id.
 
 end Founded
 
+/-! ## Finite types (`types.decl.finite`, RFC 0045)
+
+A struct, enum or union never holds a value of its own type inline. The
+graph of what holds what inline is followed once over the declarations:
+a struct or enum holds the arguments for the parameters it holds inline,
+and an associated type holds every part of its receiver and arguments and
+what each definition of it holds inline. -/
+namespace Finite
+
+/-- What a type holds inline: nodes (declarations by key, associated types
+as `trait|member`) and parameters. -/
+partial def reach (inline : Std.HashMap String (Array Bool)) : Ty → List String × List Nat
+  | .param i => ([], [i])
+  | .tuple ts => all inline ts
+  | .array e _ | .slice e => reach inline e
+  | .adt k ts =>
+    match inline[k]? with
+    | none => ([], [])
+    | some held =>
+      let (ns, ps) := all inline ((ts.zip held.toList).filterMap fun (t, h) => if h then some t else none)
+      (("adt " ++ k) :: ns, ps)
+  | .assoc key m ts =>
+    let (ns, ps) := all inline ts
+    (("assoc " ++ key ++ "|" ++ m) :: ns, ps)
+  | _ => ([], [])
+where
+  all (inline : Std.HashMap String (Array Bool)) (ts : List Ty) : List String × List Nat :=
+    ts.foldl (fun (ns, ps) t => let (n, p) := reach inline t; (ns ++ n, ps ++ p)) ([], [])
+
+/-- `P0248`, as (file, code, node), for each struct, enum or union on a
+cycle of what holds what inline. -/
+def check (w : World) : Array (Nat × String × Nat) := Id.run do
+  let adts := (w.adts.toList.filter fun (_, a) => !hasClass w a.file a.node "Logical").map (·.2)
+  let parts (a : Adt) : List Ty :=
+    (a.fields.toList.filter (!·.logical)).map (·.ty) ++ a.variants.toList.flatMap (·.2)
+  -- which parameters each holds inline, to a fixed point
+  let mut inline : Std.HashMap String (Array Bool) :=
+    adts.foldl (fun m a => m.insert a.key (Array.replicate a.generics.size false)) {}
+  let mut changed := true
+  while changed do
+    changed := false
+    for a in adts do
+      let held := (parts a).flatMap fun t => (reach inline t).2
+      let own := inline.getD a.key #[]
+      let own' := own.mapIdx fun i h => h || held.contains i
+      if own' != own then
+        inline := inline.insert a.key own'
+        changed := true
+  -- what each node holds inline
+  let mut edges : Std.HashMap String (List String) := {}
+  for a in adts do
+    edges := edges.insert ("adt " ++ a.key) ((parts a).flatMap fun t => (reach inline t).1)
+  let mut todo := edges.toList.flatMap (·.2) |>.filter (·.startsWith "assoc ")
+  while !todo.isEmpty do
+    let n := todo.head!
+    todo := todo.tail!
+    if edges.contains n then continue
+    let some (key, sep) := (match ((n.drop 6).toString.splitOn "|") with
+      | [k, m] => some (k, m)
+      | _ => none) | continue
+    let mut out : List String := []
+    let default : Option (TyScope × Nat × Nat) := do
+      let (tfi, tdecl, tsc) ← Founded.traitScope w key
+      let tf := w.files[tfi]!.src
+      let d ← (((tf.child tdecl "ItemList").map tf.nodes).getD #[]).find? fun d =>
+        tf.kind d == "TypeItem" && (tf.child d "Ident").map tf.text == some sep
+      let v ← (tf.nodes d).find? (fun c => isType (tf.kind c))
+      return (tsc, tfi, v)
+    for i in w.instances do
+      if i.application.key != key then continue
+      let value := (implAssociatedValue w i sep).orElse fun _ =>
+        default.map fun (tsc, _, v) =>
+          (readTy w tsc v).subst (i.application.receiver :: i.application.arguments.toList).toArray
+      if let some v := value then out := out ++ (reach inline v).1
+    edges := edges.insert n out
+    todo := todo ++ out.filter (fun m => m.startsWith "assoc " && !edges.contains m)
+  let mut found := #[]
+  for a in adts do
+    let start := "adt " ++ a.key
+    let mut seen : Std.HashSet String := {}
+    let mut next := edges.getD start []
+    while !next.isEmpty && !seen.contains start do
+      let fresh := next.filter (!seen.contains ·)
+      seen := fresh.foldl (·.insert ·) seen
+      next := fresh.flatMap (edges.getD · [])
+    if seen.contains start then
+      found := found.push (a.file, "P0248", (w.files[a.file]!.src.child a.node "Ident").getD a.node)
+  return found
+
+end Finite
+
 /-- Whether a type holds something not understood here. -/
 partial def unclearTy : Ty → Bool
   | .unknown | .error | .var _ => true
@@ -3963,7 +4054,7 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
   let tb := Founded.tables w
   let (founded, rejected) := Founded.check w tb
   w := {w with invalidAssociated := rejected}
-  for (fi, code, pos) in founded ++ Founded.acyclic w tb ++ Founded.requirements w tb do
+  for (fi, code, pos) in founded ++ Founded.acyclic w tb ++ Founded.requirements w tb ++ Finite.check w do
     out := out.modify fi fun r => {r with errors := r.errors.push (code, w.files[fi]!.src.line pos)}
   -- the defaults of generic parameters (`gen.param.default.check`)
   for (_, a) in w.adts.toList do
