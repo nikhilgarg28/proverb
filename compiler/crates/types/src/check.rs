@@ -550,6 +550,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     let mut fcx = Fcx::new(cx, f);
     fcx.params(decl);
     fcx.signature(decl);
+    fcx.measure(decl);
     let Some(body) = written else {
         let mut result = fcx.finish();
         result.logical = result.body.take();
@@ -1623,6 +1624,40 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         for p in propositions {
             self.proposition(p);
+        }
+    }
+
+    /// The measure of `#[decreases(e)]` (`logic.fn.total`): logical code
+    /// over the parameters, a `Nat` or an `Int`; only a logic function
+    /// recurses on a measure.
+    fn measure(&mut self, decl: Node<'r>) {
+        let Some(m) = decl.children().find_map(proverb_syntax::decreases_measure) else {
+            return;
+        };
+        if !self.f.logic {
+            self.report(
+                Diagnostic::new(
+                    codes::LOGICAL_IN_RUNTIME,
+                    "`#[decreases]` measures a logic function's recursion",
+                    m.span(),
+                    "on a run-time function",
+                )
+                .note("a measure is logical code, and only a logic function's recursion is checked to end by one")
+                .help("remove the attribute, or make the function a `logic fn`"),
+            );
+            return;
+        }
+        let t = self.logical(|s| s.check(m, None));
+        if matches!(self.kind(t), Kind::Error | Kind::Unknown) {
+            return;
+        }
+        if self.number(t).is_none() {
+            let nat = self.mk(Kind::Nat);
+            let exp = Exp {
+                ty: nat,
+                why: self.why(m.span(), Reason::Said("a measure is a `Nat` or an `Int`")),
+            };
+            self.expect(m, t, Some(&exp));
         }
     }
 

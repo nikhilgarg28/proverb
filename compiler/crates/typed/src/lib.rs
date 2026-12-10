@@ -182,6 +182,10 @@ pub struct FnDecl {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub result_parts: Vec<LocalId>,
     pub gives: Vec<Give>,
+    /// The measure of `#[decreases(e)]` (`logic.fn.total`): logical code
+    /// over the parameters, a `Nat` or an `Int`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decreases: Option<Expr>,
     pub attrs: FnAttrs,
     /// Every binding of the body, parameters first, in source order.
     pub locals: Vec<LocalDecl>,
@@ -881,6 +885,7 @@ mod tests {
                 result: None,
                 result_parts: Vec::new(),
                 gives: vec![],
+                decreases: None,
                 attrs: FnAttrs::default(),
                 locals: vec![],
                 body: Some(Block {
