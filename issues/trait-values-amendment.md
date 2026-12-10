@@ -2,6 +2,7 @@
 
 - **Kind:** decision
 - **Status:** closed
+- **Closed by:** the owner, 2026-12-10, accepting RFC 0053 (PR #166)
 - **Blocks:** acceptance of RFC 0053; revising the draft RFC 0022; the build of trait values on the chapter 13 pipeline
 - **Rules:** `gen.any.layout`, `gen.any.closed`, `gen.any.keys`, `gen.any.construct`, `gen.any.held`, `gen.any.compile`
 
