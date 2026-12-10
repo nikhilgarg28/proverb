@@ -1,0 +1,19 @@
+{
+  "question": "Is a derived Drop rejected when what a field's drop gives is linear?",
+  "spec": [
+    "values.drop.derive"
+  ],
+  "rfc": "0049",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::perm::Fungible;\n#[derive(Logical, !Discard)]\nstruct Seal;\nimpl Fungible for Seal { logic fn same(a: &Self, b: &Self) -> @(snap(a) === snap(b)) { _ } }\nstruct Guard { slot: u32 }\nimpl Drop for Guard {\n    needs Needs = ();\n    type Gives = Seal;\n    fn drop(&mut self) gives(Seal) { .. }\n}\n#[derive(Drop)]\nstruct Vault { g: Guard }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0049 needs-list and Drop contract grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "gives `Seal`, which is linear"
+  }
+}

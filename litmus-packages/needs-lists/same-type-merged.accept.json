@@ -1,0 +1,16 @@
+{
+  "question": "Are entries of one permission type merged, so that one permission discharges them?",
+  "spec": [
+    "fn.needs.list.find",
+    "fn.needs.list.same"
+  ],
+  "rfc": "0049",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::perm::Fungible;\n#[derive(Logical)]\nstruct Journal;\nimpl Fungible for Journal { logic fn same(a: &Self, b: &Self) -> @(snap(a) === snap(b)) { _ } }\nneeds Read = (&Journal);\nneeds Write = (&mut Journal);\nneeds Both = (Read, Write, Write);\nfn f() needs(Both) {}\npub fn client(j: Journal) { let mut j = j; f(); }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0049 needs-list and Drop contract grammar is not implemented; this is paper source."
+  }
+}

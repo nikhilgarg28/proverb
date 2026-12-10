@@ -1,6 +1,6 @@
 # RFC 0049: Needs lists, and `drop` with a contract
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/drop-needs-and-gives.md
 - **Supersedes:** none
 
@@ -27,7 +27,7 @@ through an associated type (`gen.trait.perm`, `gen.std.iter`,
 that no container implements `Drop`.
 
 This is a specification proposal. Nothing here has been run: every example
-is a paper example whose source does not parse yet. It depends on RFC 0003
+is a paper example, and almost none of their sources parse yet. It depends on RFC 0003
 (accepted) for `Fungible`, lookup by type and roots. Its notes on the core
 depend on RFC 0024 (tuples of places), which is proposed.
 
@@ -111,11 +111,26 @@ fn main() needs(Fs, Abort) {
   depend on the implementation. This follows the owner's 2026-12-06
   decision that a tuple requirement counts as one argument and a `()`
   entry keeps its position (`fn.contract.unit`).
-- **Found entry by entry.** Where the list is known, each entry is found
-  by its type in its mode, as `perm.tuple` does today for a shared tuple.
-  Two `&mut` entries of one type need two permissions.
-- **Forwarded whole.** Where the list is abstract, only the same list in
-  the caller's own `needs` block discharges it.
+- **A list is a set.** Lists named inside a list are replaced by their
+  entries, and entries of one permission type merge into one, `&mut` if
+  any of them is. So `(I::Needs, F::Needs)` with `&Fs` in both asks for
+  `&Fs` once, and with `&mut Journal` in both asks for one `&mut Journal`,
+  which the adapter's body passes to each call in turn. Without the merge,
+  an adapter over two parts that share a `&mut` permission could never be
+  called. Two lists are the same when their sets are. A function that
+  needs two permissions of one type at once writes them in its own
+  `needs` block. This came out of the adversarial review and is decision
+  N7.
+- **Found entry by entry.** Where the list is known, each entry of the
+  set is found by its type in its mode, as `perm.tuple` does today for a
+  shared tuple.
+- **Forwarded whole.** Where the list is abstract, only the same list
+  held by the caller discharges it: named in the caller's own `needs`
+  block, or an entry of a known list named there. The caller may pass it
+  on any number of times and cannot look inside it. Two abstract lists
+  may stand for the same permissions, and nothing depends on their being
+  distinct, because all entries are borrowed and a call has given them
+  back before the next begins.
 - **As an item.** `pub needs HostIo = (&Fs, &Net, &Clock);` names a set of
   permissions, and `needs(HostIo)` asks for all of them. RFC 0019 leaves a
   function that touches the whole host with eleven roots to list; this is
@@ -138,7 +153,7 @@ trait Drop {
 impl Drop for File {
     needs Needs = (&Fs, &Abort);
     type Gives = ();
-    fn drop(&mut self) needs(&Fs, &Abort) { close_fd(self.fd) }
+    fn drop(&mut self) needs(Needs) { close_fd(self.fd) }
 }
 
 fn save(path: &str, bytes: &[u8]) -> Result<(), IoError> needs(&Fs, &Abort) {
@@ -157,7 +172,14 @@ fn sneaky(f: File) {}             // rejected: f is dropped here and its drop ne
 - **What `drop` gives enters scope at the drop.** It is unnamed there. To
   name it, call `std::mem::drop(x)` and bind the result. A linear
   permission given by an implicit drop must then be consumed, by the
-  ordinary rule.
+  ordinary rule. In generic code `T::Gives` is not known, so it is treated
+  as linear; a bound `T: Drop<Gives = ()>` says there is nothing to
+  consume. A function's parameters and locals are dropped before its
+  `gives` block is checked, so what a guard's drop gives can be what the
+  function gives.
+- **`drop` is not called by name.** `x.drop()` would leave `x` to be
+  dropped again. `std::mem::drop(x)` takes the value and lets it go, with
+  `needs(T::Needs) gives(T::Gives)`.
 - **Three cases where there were two.**
 
   | A value of the type | When | In generic code |
@@ -166,8 +188,12 @@ fn sneaky(f: File) {}             // rejected: f is dropped here and its drop ne
   | may be dropped where its needs are met | `Drop` with a nonempty `Needs` or a `Gives` other than `()` | `T: ?Discard + Drop`, with `needs(T::Needs)` |
   | must be consumed (linear) | declared `!Discard`, or not `Discard` and no `Drop` | `T: ?Discard` |
 
-  Every `Discard` type satisfies the bound `Drop` with an empty list, so
-  the middle row's code accepts all of the first row's types too.
+  Every `Discard` type satisfies the bound `Drop<Gives = ()>` with an
+  empty list, through its own implementation or one the compiler
+  supplies, so the middle row's code accepts all of the first row's types
+  too. A tuple, an array or a closure has no declaration to say what it
+  is: it is `Discard` when every component is, and otherwise linear. A
+  `(File, File)` is taken apart before its parts are dropped.
 - **Nothing is inferred from fields.** This keeps
   `types.class.discard.fields`: a type with a field that is not `Discard`
   says what it is. It declares `!Discard`, writes `impl Drop`, or derives
@@ -176,11 +202,13 @@ fn sneaky(f: File) {}             // rejected: f is dropped here and its drop ne
   ```
   #[derive(Drop)]
   enum Option<T: ?Discard> { Some(T), None }
-  // impl<T: ?Discard + Drop> Drop for Option<T> { needs Needs = (T::Needs); type Gives = (); .. }
+  // impl<T: ?Discard + Drop<Gives = ()>> Drop for Option<T> { needs Needs = (T::Needs); type Gives = (); .. }
   ```
 
   So adding a private `File` field to a type cannot silently change what
-  dropping it needs.
+  dropping it needs. A derived `drop` gives nothing, so a field whose
+  drop gives a linear permission rejects the derive; such a type writes
+  its `drop`.
 - **A written `drop` covers its fields.** Fields left at the end of the
   body are dropped there, each as a call, from what the body holds. An
   implementation whose list lacks what a field's drop needs is rejected at
@@ -216,33 +244,34 @@ as an expectation change that this RFC authorizes.
 ## Rules
 
 The proposed text is [chapter 49](../../spec/49-proposed-needs-lists-and-drop.md).
-All cases are paper examples; 28 of the 30 await the grammar, and none has been checked for its verdict.
+All 36 cases are paper examples. 35 of them await the grammar, and none has been checked for its verdict.
+`values.drop.before-gives` and `fn.needs.list.abstract`'s overlap clause only permit, so they have no rejected case of their own.
 
 | Rule | Examples |
 |---|---|
 | `fn.needs.list` | `litmus-packages/needs-lists/mixed-modes.accept.json`, `litmus-packages/needs-lists/by-value-entry.reject.json`, `litmus-packages/needs-lists/not-fungible.reject.json` |
 | `fn.needs.list.member` | `litmus-packages/needs-lists/trait-member.accept.json`, `litmus-packages/needs-lists/impl-omits-list.reject.json` |
 | `fn.needs.list.item` | `litmus-packages/needs-lists/root-bundle.accept.json`, `litmus-packages/needs-lists/names-itself.reject.json` |
-| `fn.needs.list.entry` | `litmus-packages/needs-lists/root-bundle.accept.json`, `litmus-packages/needs-lists/mode-on-list.reject.json` |
-| `fn.needs.list.find` | `litmus-packages/needs-lists/mixed-modes.accept.json`, `litmus-packages/needs-lists/entry-missing.reject.json`, `litmus-packages/needs-lists/two-mut-one-permission.reject.json` |
-| `fn.needs.list.abstract` | `litmus-packages/needs-lists/forward-twice.accept.json`, `litmus-packages/needs-lists/abstract-not-held.reject.json` |
+| `fn.needs.list.entry` | `litmus-packages/needs-lists/root-bundle.accept.json`, `litmus-packages/needs-lists/mode-on-list.reject.json`, `litmus-packages/needs-lists/list-in-gives.reject.json` |
+| `fn.needs.list.find` | `litmus-packages/needs-lists/mixed-modes.accept.json`, `litmus-packages/needs-lists/same-type-merged.accept.json`, `litmus-packages/needs-lists/entry-missing.reject.json`, `litmus-packages/needs-lists/shared-held-for-mut.reject.json` |
+| `fn.needs.list.abstract` | `litmus-packages/needs-lists/forward-twice.accept.json`, `litmus-packages/needs-lists/abstract-inside-known.accept.json`, `litmus-packages/needs-lists/abstract-not-held.reject.json` |
 | `fn.needs.list.slot` | `litmus-packages/needs-lists/explicit-group.accept.json`, `litmus-packages/needs-lists/explicit-spliced.reject.json` |
 | `fn.needs.list.same` | `litmus-packages/needs-lists/trait-member.accept.json`, `litmus-packages/needs-lists/restated-mode-differs.reject.json` |
 | `values.drop.contract` | `litmus-packages/drop-contracts/file-dropped.accept.json`, `litmus-packages/drop-contracts/impl-omits-gives.reject.json` |
-| `values.drop.call` | `litmus-packages/drop-contracts/file-dropped.accept.json`, `litmus-packages/drop-contracts/need-not-held.reject.json`, `litmus-packages/drop-contracts/lifetime-ended.reject.json`, `litmus-packages/drop-contracts/guard-gives.accept.json` |
-| `values.drop.before-gives` | `litmus-packages/drop-contracts/guard-gives.accept.json`, `litmus-packages/drop-contracts/gives-without-drop.reject.json` |
-| `values.drop.discard` | `litmus-packages/drop-contracts/empty-drop-is-discard.accept.json`, `litmus-packages/drop-contracts/file-as-discard-argument.reject.json` |
+| `values.drop.call` | `litmus-packages/drop-contracts/file-dropped.accept.json`, `litmus-packages/drop-contracts/need-not-held.reject.json`, `litmus-packages/drop-contracts/lifetime-ended.reject.json`, `litmus-packages/drop-contracts/guard-gives.accept.json`, `litmus-packages/drop-contracts/generic-gives-abandoned.reject.json` |
+| `values.drop.before-gives` | `litmus-packages/drop-contracts/guard-gives.accept.json` |
+| `values.drop.discard` | `litmus-packages/drop-contracts/empty-drop-is-discard.accept.json`, `litmus-packages/drop-contracts/discard-meets-drop-bound.accept.json`, `litmus-packages/drop-contracts/file-as-discard-argument.reject.json`, `litmus-packages/drop-contracts/tuple-of-file.reject.json` |
 | `values.drop.fields` | `litmus-packages/drop-contracts/written-drop-covers-field.accept.json`, `litmus-packages/drop-contracts/field-not-declared.reject.json`, `litmus-packages/drop-contracts/written-drop-misses-field.reject.json` |
-| `values.drop.derive` | `litmus-packages/drop-contracts/derived-option.accept.json`, `litmus-packages/drop-contracts/derive-linear-field.reject.json` |
-| `values.drop.param` | `litmus-packages/drop-contracts/generic-drop-bound.accept.json`, `litmus-packages/drop-contracts/generic-without-needs.reject.json` |
+| `values.drop.derive` | `litmus-packages/drop-contracts/derived-option.accept.json`, `litmus-packages/drop-contracts/derive-linear-gives.reject.json` |
+| `values.drop.param` | `litmus-packages/drop-contracts/generic-drop-bound.accept.json`, `litmus-packages/drop-contracts/generic-without-needs.reject.json`, `litmus-packages/drop-contracts/conditional-impl-linear.reject.json` |
 
 ## Interactions
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | A new kind of trait member and module item, the needs list. `Drop` gains two members. `Discard` is redefined by `values.drop.discard`. `Drop` may be derived. A trait value (RFC 0012, not accepted) hides its type, so its type would have to bound what the hidden type's `drop` needs; that belongs to RFC 0012's review |
+| Types and interfaces | A new kind of trait member and module item, the needs list. `Drop` gains two members. `Discard` is redefined by `values.drop.discard`. `Drop` may be derived. The compiler supplies `Drop` for every `Discard` type that writes none, a second exception to `gen.impl.no-blanket`. A trait value (RFC 0012, not accepted) hides its type, so its type would have to bound what the hidden type's `drop` needs; that belongs to RFC 0012's review |
 | Contracts, logic and proofs | A list is one entry of a `needs` block. Entries are found by type as RFC 0003 finds any entry. What an implicit drop gives is in scope unnamed; naming it takes an explicit `drop` call, so every fact stays nameable |
-| Ownership and permissions | `perm.tuple` and `perm.tuple.mut` are unchanged: a list is not a tuple type. A `&mut` entry of a known list is found on its own, which a `&mut` tuple is not |
+| Ownership and permissions | `perm.tuple` and `perm.tuple.mut` are unchanged: a list is not a tuple type. A `&mut` entry of a known list is found on its own, which a `&mut` tuple is not. Entries of one permission type merge, so a list never asks for one permission twice |
 | Erasure and runtime behavior | None at run time. Every entry of a list is a permission or a proof and erases. A drop is the call it was |
 | Modules, compilation and caching | A list item has a visibility and is part of its module's signature. A trait's list member is part of the trait's. The lookup at an inserted drop is the lookup at a call: one per drop per entry |
 | C interoperability | None directly. An `extern fn` definition still has no `needs` block, so a value whose drop needs something cannot go out of scope in one |
@@ -295,7 +324,26 @@ The owner's choices are in
 by-value entries), N2 (list items), N3 (lists as generic parameters and in
 function types, deferred), N4 (containers stay as RFC 0003 left them), N5
 (the relaxed bound rule) and N6 (closures that borrow mutably, deferred).
-Each says what it blocks.
+N7 (a list is a set) came from the review. Each says what it blocks.
+
+Not decided by this RFC, and to be settled before it is accepted or
+listed as out of scope by the owner:
+
+- A static whose type's `drop` has needs. Statics are not dropped today,
+  so nothing changes, but a type moved out of one is.
+- A closure that captures a value whose `drop` has needs. By
+  `values.drop.discard` the closure is linear. Whether a closure should
+  instead get a derived `Drop` is open.
+- Drop order against permission locals. Locals are dropped newest first.
+  A permission bound after the value that needs it is still in scope at
+  the value's drop only if permissions are not "dropped" in that order.
+  The chapter assumes a `Discard` permission stays usable to the end of
+  its scope.
+- Destructuring a value of a type that implements `Drop` only for some
+  instances.
+- A `Discard` permission given by an implicit drop goes unused without a
+  word. That is the ordinary rule for `Discard`, but here the giver is a
+  call nobody wrote. A lint is possible.
 
 Implementation sequence after acceptance, each step in the Lean model
 first: the member kind and the lookup through a list; `Drop`'s contract
@@ -305,4 +353,9 @@ their examples. Verification is by the package cases here once the
 grammar exists, by differential tests of the model against the compiler,
 and by weakening each rule to see its rejected case pass.
 
-No adversarial review has been done. The RFC stays `draft` until one has.
+An adversarial review was done on 2026-12-10 by a separate agent that read
+the proposal and the affected rules. It reported fifteen findings; the
+issue's log lists them and what was done with each. Its limits: it was a
+reading, with no model and no implementation behind it, and the set rule
+(N7) that answers three of its findings has not itself been reviewed or
+checked against the Lean model.

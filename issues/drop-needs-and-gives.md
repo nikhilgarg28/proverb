@@ -19,8 +19,10 @@ owner already decided in conversation.
 | N2 | May a module declare a needs list as an item, such as `pub needs HostIo = (&Fs, &Net);`? Blocks `fn.needs.list.item` | (a) Yes. (b) No: lists are trait members only | (a): it is the bundle of roots that RFC 0019's signatures want, at no cost beyond the member form |
 | N3 | May a function take a needs list as a generic parameter, and may a function type carry a `needs` block that names one? Blocks nothing in this RFC | (a) Defer both. (b) Add `<needs N>` now | (a): function types have no contract today, and the owner left variadics open |
 | N4 | Does a container get a `Drop`? Blocks how `Vec` is ended | (a) No, as `mem.alloc.heap` says: it is ended by a call that takes the allocator, since an allocator is a runtime value and a list holds none. (b) Revisit with RFC 0020, by storing in the container what freeing needs, or by a logical permission that stands for the allocator | (a) for this RFC; (b) is a separate decision |
-| N5 | May a `Drop` implementation bound by `Drop` a parameter the type marks `?Discard`? Blocks `values.drop.param`, `Box`, `Option` and every derive on a generic type | (a) Yes, that one addition to the bounds the type declares. (b) No: keep the core-conformance check (R1g of `witness-table-dictionaries`) exact, and declare such types with `T: ?Discard + Drop`, so they cannot hold a linear value | (a) |
+| N5 | May a `Drop` implementation bound by `Drop` (or `Drop<Gives = ()>`) a parameter the type marks `?Discard`? Blocks `values.drop.param`, `Box`, `Option` and every derive on a generic type | (a) Yes, that one addition to the bounds the type declares. (b) No: keep the core-conformance check (R1g of `witness-table-dictionaries`) exact, and declare such types with `T: ?Discard + Drop`, so they cannot hold a linear value | (a) |
 | N6 | May a `move` closure borrow a permission by `&mut` through its list? Blocks nothing in this RFC | (a) Defer: `fn.closure.move.needs` keeps "shared only". (b) Allow it now | (a) |
+| N7 | Is a needs list a set or a sequence? Blocks `fn.needs.list.find`, `fn.needs.list.same`, `fn.needs.list.slot` and every adapter whose list names two others | (a) A set: nested lists are flattened and entries of one permission type merge into one, `&mut` if any is. (b) A sequence: `(I::Needs, F::Needs)` asks for each entry separately, so two parts that both borrow `&mut Journal` cannot be combined, and two lists with the same entries in another order differ | (a). Not checked against a model. Its cost: a function that needs two permissions of one type at once cannot say so through a list, and writes them in its own `needs` block |
+| N8 | Is an abstract `T::Gives` linear by default? Blocks `values.drop.call`, `values.drop.derive` | (a) Yes: generic code that lets a `T: Drop` go must consume what it gives, or bound `T: Drop<Gives = ()>`. (b) Require `Gives = ()` in every generic `Drop` bound | (a) |
 
 ## Log
 
@@ -52,3 +54,26 @@ Decided by the owner in conversation, and written into the RFC:
 
 Not decided, and left as it is: `Scope` (RFC 0015 is not accepted) would
 declare one list where its draft had `Needs` and `NeedsMut`.
+
+### 2026-12-10, adversarial review
+
+A separate agent read the RFC, chapter 49 and the rules they revise, and
+reported fifteen findings. Nothing was run.
+
+| # | Finding | Answer |
+|---|---|---|
+| 1 | Generic code could abandon a linear `T::Gives` | `values.drop.call`: an unknown `Gives` is linear; `Drop<Gives = ()>` says otherwise (N8) |
+| 2 | `Discard` was not defined for tuples, arrays, closures and unions | `values.drop.discard` now says, by form |
+| 3, 4, 14 | Two lists with a shared `&mut` entry could not be combined; equality depended on order; a duplicate entry had no meaning | A list is a set (N7) |
+| 5 | An abstract list inside a known list was not held | `fn.needs.list.abstract` |
+| 6 | "Every `Discard` type satisfies `Drop`" had no implementation behind it, and `x.drop()` double-dropped | Compiler-supplied `Drop`, an exception to `gen.impl.no-blanket`; `drop` is not called by name |
+| 7 | The revision table missed four rules | Rows added |
+| 8 | `.same` and `.slot` were unclear at a trait member call; `gives(())` had to be written | Clarified; `gives` may be left out |
+| 9 | `before-gives` did not cover `return` or a written `drop` | Covered |
+| 10, 11 | Three examples did not test their rule | Replaced |
+| 12 | Missing boundary examples | Nine added |
+| 13 | Statics, closure captures, drop order against permission locals, destructuring a conditionally-`Drop` type | Not decided; listed in the RFC's unresolved questions |
+| 15 | A `Discard` permission given by an implicit drop is lost silently | Listed there too |
+
+The set rule and the linear default for `Gives` are the review's
+consequences that change semantics, so they are N7 and N8 for the owner.

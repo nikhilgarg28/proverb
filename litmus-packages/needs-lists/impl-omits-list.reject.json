@@ -7,7 +7,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "trait Sink {\n    needs Needs;\n    fn put(&mut self, b: u8) needs(Needs);\n}\nstruct Null;\nimpl Sink for Null {\n    fn put(&mut self, b: u8) {}\n}\n"
+    "app/src/lib.prvb": "trait Sink {\n    needs Needs;\n    fn put(&mut self, b: u8) needs(Needs);\n}\nstruct Null;\nimpl Sink for Null {\n    fn put(&mut self, b: u8) needs(Needs) {}\n}\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0049 needs-list and Drop contract grammar is not implemented; this is paper source."
