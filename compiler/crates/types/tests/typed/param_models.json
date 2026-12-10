@@ -1332,7 +1332,8 @@
   "path": 0,
   "paths": [
     "param_models::bump",
-    "param_models::Span2"
+    "param_models::Span2",
+    "std::logical::Model"
   ],
   "file": 0,
   "node": 432,
@@ -1347,6 +1348,15 @@
     {
       "tuple": []
     },
+    {
+      "assoc": {
+        "trait": 2,
+        "name": "M",
+        "args": [
+          0
+        ]
+      }
+    },
     "nat",
     {
       "int": "u32"
@@ -1359,7 +1369,7 @@
   "terms": [
     {
       "node": 455,
-      "ty": 4,
+      "ty": 5,
       "role": "prop",
       "kind": {
         "logicOp": {
@@ -1367,13 +1377,13 @@
           "args": [
             {
               "node": 456,
-              "ty": 2,
+              "ty": 3,
               "role": "term",
               "kind": {
                 "field": {
                   "base": {
                     "node": 457,
-                    "ty": 0,
+                    "ty": 2,
                     "role": "term",
                     "kind": {
                       "final": 0
@@ -1385,12 +1395,12 @@
             },
             {
               "node": 468,
-              "ty": 2,
+              "ty": 3,
               "role": "term",
               "kind": {
                 "model": {
                   "node": 468,
-                  "ty": 3,
+                  "ty": 4,
                   "role": "runtime",
                   "kind": {
                     "field": {
@@ -1430,7 +1440,7 @@
       "gives": [
         {
           "local": 1,
-          "ty": 5
+          "ty": 6
         }
       ],
       "attrs": {
@@ -1448,7 +1458,7 @@
         },
         {
           "name": "_",
-          "ty": 5,
+          "ty": 6,
           "mutable": false,
           "node": 450
         }

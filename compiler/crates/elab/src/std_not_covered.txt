@@ -40,12 +40,12 @@ impl std::lifetime::State	uses: it uses `std::lifetime::State::cases`, which is 
 impl std::lifetime::impl#4	uses: it uses `std::lifetime::impl#4::valid`, which is not covered
 impl std::ops::impl#0	uses: it uses `std::ops::Assurance`, which is not covered
 impl std::ops::impl#1	uses: it uses `std::ops::Assurance`, which is not covered
-impl std::ops::impl#2	uses: it uses `std::ops::impl#2::within_step`, which is not covered
-impl std::ops::impl#3	uses: it uses `std::ops::impl#3::within_step`, which is not covered
-impl std::ops::impl#4	uses: it uses `std::ops::impl#4::within_step`, which is not covered
-impl std::ops::impl#5	uses: it uses `std::ops::impl#5::within_step`, which is not covered
-impl std::ops::impl#6	uses: it uses `std::ops::impl#6::within_step`, which is not covered
-impl std::ops::impl#7	uses: it uses `std::ops::impl#7::within_step`, which is not covered
+impl std::ops::impl#2	uses: it uses `std::ops::impl#2::next`, which is not covered
+impl std::ops::impl#3	uses: it uses `std::ops::impl#3::next`, which is not covered
+impl std::ops::impl#4	uses: it uses `std::ops::impl#4::next`, which is not covered
+impl std::ops::impl#5	uses: it uses `std::ops::impl#5::next`, which is not covered
+impl std::ops::impl#6	uses: it uses `std::ops::impl#6::next`, which is not covered
+impl std::ops::impl#7	uses: it uses `std::ops::impl#7::next`, which is not covered
 impl std::ops::impl#8	uses: it uses `std::ops::impl#8::within_start`, which is not covered
 impl std::ops::impl#9	uses: it uses `std::ops::impl#9::within_start`, which is not covered
 impl std::ops::impl#10	uses: it uses `std::ops::impl#10::within_start`, which is not covered
@@ -53,10 +53,10 @@ impl std::ops::impl#11	uses: it uses `std::ops::impl#11::within_start`, which is
 impl std::ops::impl#12	uses: it uses `std::ops::impl#12::within_start`, which is not covered
 impl std::ops::impl#13	uses: it uses `std::ops::impl#13::within_start`, which is not covered
 impl std::option::Option	uses: it uses `std::option::Option::unwrap`, which is not covered
-impl std::option::impl#1	uses: it uses `std::option::impl#1::eq`, which is not covered
-impl std::option::impl#2	uses: it needs `std::option::impl#1`, its type's implementation of a supertrait, which is not covered
-impl std::option::impl#3	uses: it needs `std::option::impl#1`, its type's implementation of a supertrait, which is not covered
-impl std::option::impl#4	uses: it needs `std::option::impl#2`, its type's implementation of a supertrait, which is not covered
+impl std::option::impl#1	uses: it uses `std::cmp::PartialEq`, which is not covered
+impl std::option::impl#2	uses: it uses `std::cmp::Eq`, which is not covered
+impl std::option::impl#3	uses: it uses `std::cmp::PartialOrd`, which is not covered
+impl std::option::impl#4	uses: it uses `std::cmp::Ord`, which is not covered
 impl std::perm::impl#0	uses: it uses `std::perm::Fungible`, which is not covered
 impl std::perm::impl#1	typed trees: a declaration with a logical or const parameter
 impl std::prim::impl#0	uses: it uses `std::prim::impl#0::wrapping_add`, which is not covered
@@ -390,10 +390,10 @@ impl std::prim::impl#327	uses: it uses `std::ops::BitXorAssign`, which is not co
 impl std::prim::impl#328	uses: it uses `std::ops::Not`, which is not covered
 impl std::prim::impl#329	uses: it uses `std::prim::impl#329::add_ok_eq`, which is not covered
 impl std::result::Result	uses: it uses `std::result::Result::unwrap`, which is not covered
-impl std::result::impl#1	uses: it uses `std::result::impl#1::eq`, which is not covered
-impl std::result::impl#2	uses: it needs `std::result::impl#1`, its type's implementation of a supertrait, which is not covered
-impl std::result::impl#3	uses: it needs `std::result::impl#1`, its type's implementation of a supertrait, which is not covered
-impl std::result::impl#4	uses: it needs `std::result::impl#2`, its type's implementation of a supertrait, which is not covered
+impl std::result::impl#1	uses: it uses `std::cmp::PartialEq`, which is not covered
+impl std::result::impl#2	uses: it uses `std::cmp::Eq`, which is not covered
+impl std::result::impl#3	uses: it uses `std::cmp::PartialOrd`, which is not covered
+impl std::result::impl#4	uses: it uses `std::cmp::Ord`, which is not covered
 fn std::cmp::PartialEq::eq	uses: it uses `std::cmp::PartialEq`, which is not covered
 fn std::cmp::PartialEq::ne	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::cmp::PartialOrd::partial_cmp	uses: it uses `std::cmp::PartialOrd`, which is not covered
@@ -412,14 +412,14 @@ fn std::lifetime::RefMut::freeze	typed trees: a declaration with a logical or co
 fn std::lifetime::begin_mutable	typed trees: a type parameter out of place
 fn std::lifetime::end_mutable	typed trees: a declaration with a logical or const parameter
 fn std::lifetime::State::cases	typed trees: a logical function type
-fn std::lifetime::State::empty_left	elaboration: a logic fn the kernel does not admit is not supported yet
+fn std::lifetime::State::empty_left	uses: it uses `std::lifetime::impl#4`, which is not covered
 fn std::lifetime::State::empty_right	typed trees: this logical expression (ClosureExpr)
-fn std::lifetime::State::conflict_left	elaboration: a logic fn the kernel does not admit is not supported yet
+fn std::lifetime::State::conflict_left	uses: it uses `std::lifetime::impl#4`, which is not covered
 fn std::lifetime::State::conflict_right	typed trees: this logical expression (ClosureExpr)
-fn std::lifetime::State::live_live	elaboration: a logic fn the kernel does not admit is not supported yet
-fn std::lifetime::State::live_ended	elaboration: a logic fn the kernel does not admit is not supported yet
-fn std::lifetime::State::ended_live	elaboration: a logic fn the kernel does not admit is not supported yet
-fn std::lifetime::State::ended_ended	elaboration: a logic fn the kernel does not admit is not supported yet
+fn std::lifetime::State::live_live	uses: it uses `std::lifetime::impl#4`, which is not covered
+fn std::lifetime::State::live_ended	uses: it uses `std::lifetime::impl#4`, which is not covered
+fn std::lifetime::State::ended_live	uses: it uses `std::lifetime::impl#4`, which is not covered
+fn std::lifetime::State::ended_ended	uses: it uses `std::lifetime::impl#4`, which is not covered
 fn std::lifetime::State::comm_live	typed trees: this logical expression (ClosureExpr)
 fn std::lifetime::State::comm_ended	typed trees: this logical expression (ClosureExpr)
 fn std::lifetime::State::assoc_through	typed trees: this statement
@@ -504,17 +504,11 @@ fn std::ops::impl#0::weaken	elaboration: a logic fn the kernel does not admit is
 fn std::ops::impl#0::fail	elaboration: a proof in this position is not supported yet
 fn std::ops::impl#1::weaken	elaboration: a logic fn the kernel does not admit is not supported yet
 fn std::ops::impl#1::fail	elaboration: a proof in this position is not supported yet
-fn std::ops::impl#2::within_step	elaboration: no fact in scope proves what this needs
 fn std::ops::impl#2::next	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::ops::impl#3::within_step	elaboration: no fact in scope proves what this needs
 fn std::ops::impl#3::next	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::ops::impl#4::within_step	elaboration: no fact in scope proves what this needs
 fn std::ops::impl#4::next	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::ops::impl#5::within_step	elaboration: no fact in scope proves what this needs
-fn std::ops::impl#5::next	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::ops::impl#6::within_step	elaboration: no fact in scope proves what this needs
+fn std::ops::impl#5::next	the chapter 13 checker: two implementations of std::iter::Iterator for one type
 fn std::ops::impl#6::next	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::ops::impl#7::within_step	elaboration: no fact in scope proves what this needs
 fn std::ops::impl#7::next	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::ops::impl#8::within_start	elaboration: no fact in scope proves what this needs
 fn std::ops::impl#8::within_step	elaboration: no fact in scope proves what this needs
@@ -538,7 +532,7 @@ fn std::option::Option::is_some	the chapter 13 checker: no fact in scope proves 
 fn std::option::Option::is_none	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::option::Option::unwrap	typed trees: a call of a runtime function in logical code
 fn std::option::Option::get	typed trees: an accessor
-fn std::option::impl#1::eq	the chapter 13 checker: std::option::impl#1::eq does not have the signature of std::cmp::PartialEq::eq
+fn std::option::impl#1::eq	uses: it uses `std::cmp::PartialEq`, which is not covered
 fn std::option::impl#3::partial_cmp	uses: it uses `std::cmp::PartialOrd`, which is not covered
 fn std::option::impl#4::cmp	uses: it uses `std::cmp::Ord`, which is not covered
 fn std::perm::Fungible::same	typed trees: this logical expression (SnapExpr)
@@ -1299,6 +1293,6 @@ fn std::result::Result::is_ok	the chapter 13 checker: no fact in scope proves wh
 fn std::result::Result::is_err	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::result::Result::unwrap	typed trees: a call of a runtime function in logical code
 fn std::result::Result::or_abort	the chapter 13 checker: the value has another type
-fn std::result::impl#1::eq	the chapter 13 checker: std::result::impl#1::eq does not have the signature of std::cmp::PartialEq::eq
+fn std::result::impl#1::eq	uses: it uses `std::cmp::PartialEq`, which is not covered
 fn std::result::impl#3::partial_cmp	uses: it uses `std::cmp::PartialOrd`, which is not covered
 fn std::result::impl#4::cmp	uses: it uses `std::cmp::Ord`, which is not covered

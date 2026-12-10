@@ -11,6 +11,7 @@ mod check;
 pub mod codes;
 mod coherence;
 mod defaults;
+mod finite;
 mod foreign;
 mod founded;
 pub mod items;
@@ -142,6 +143,7 @@ fn run(
     sigs.diags.extend(founded.diags);
     sigs.invalid_associated_traits = founded.rejected;
     sigs.self_requiring_traits = founded.self_requiring;
+    sigs.diags.extend(finite::check(&reader, &sigs));
     defaults::lower(&reader, &mut sigs);
     let foreign = foreign::Values::new(&sigs);
     let reference = |name| {

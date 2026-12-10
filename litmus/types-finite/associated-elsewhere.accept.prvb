@@ -1,0 +1,11 @@
+//~ question: May a struct hold an associated type whose definitions do not hold the struct?
+//~ spec: types.decl.finite
+//~ rfc: 0045
+
+trait Source { type Item; }
+
+struct Peek<I: Source> { it: I, next: Option<I::Item> }
+
+struct Bytes {}
+
+impl Source for Bytes { type Item = u8; }

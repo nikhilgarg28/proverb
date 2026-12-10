@@ -216,7 +216,8 @@ partial def directProjection (w : World) (s : FnSig) : Nat → Ty → Ty
     | t => t
 
 /-- The structural model of a type no `Model` implementation replaces
-(`types.logical.model.structural`); `none` where it is not known here. -/
+(`types.logical.model.structural`); `none` where it is not known here: a
+parameter, a projection, and a runtime struct or enum. -/
 partial def structuralModel (w : World) (s : FnSig) (fuel : Nat) (member : String) (t : Ty) : Option Ty :=
   let parts (ts : List Ty) : Option (List Ty) := ts.mapM (modelOf w s fuel member)
   match t with
@@ -230,8 +231,10 @@ partial def structuralModel (w : World) (s : FnSig) (fuel : Nat) (member : Strin
     let e ← modelOf w s fuel member e
     some (.adt list [e])
   | .adt k ts =>
+    -- a runtime struct's or enum's model stays its projection over its
+    -- runtime arguments, its parts read at their models (RFC 0044 T6)
     match w.adts[k]? with
-    | some a => if hasClass w a.file a.node "Logical" then some t else (parts ts).map (.adt k)
+    | some a => if hasClass w a.file a.node "Logical" then some t else none
     | none => none
   | .nat | .logicInt | .prop | .proof | .arrow .. => some t
   | _ => none
@@ -455,9 +458,86 @@ def logical {α : Type} (k : B α) : B α := do
   modify fun s => { s with logic := was }
   return a
 
+/-- A runtime value's model where an operand of logical code stands: an
+integer's or a `char`'s number; a parameter's or a projection's
+`<T as Model>::M` outside a logic function, whose own parameters are
+logical types already (`types.logical.model`). -/
+def scalarModel (t : Ty) : B Ty := do
+  let t ← shallow t
+  let w := (← read).w
+  let some model := w.lang.get? "model" | return t
+  let project := do return (← resolvedType (.assoc model "M" [t]))
+  match t with
+  | .int _ | .char => return (← number t).getD t
+  | .param _ => if (← read).sig.logic then return t else project
+  | .assoc key .. => if key == model then return t else project
+  | _ => return t
+
+/-- A call of the one member of the operator trait that is the language
+item `item`, on operands of these types, each its model
+(`ops.trait.logic`); none when the standard library does not declare the
+trait. -/
+def logicMember (n : Nat) (item : String) (operands : List Ty) : B (Option Ty) := do
+  let w := (← read).w
+  let some key := w.lang.get? item | return none
+  let some members := w.traitMembers[key]? | return none
+  let #[fid] := members | return none
+  let f := w.fns[fid]!
+  if f.params.size != operands.length then return none
+  let vs ← f.generics.mapM fun _ => fresh
+  for (i, t, p) in (List.range operands.length).zip (operands.zip f.params.toList) do
+    let t ← scalarModel t
+    -- `Self`, then the trait's parameters, `Rhs`
+    if let some v := vs[i]? then let _ ← unify v t
+    let _ ← unify (p.ty.subst vs) t
+  modify fun st => { st with lastCall := some (n, f), requirements := st.requirements.push (n, f, vs) }
+  return some (f.ret.subst vs)
+
 /-- Fresh variables for the generic parameters of a declaration. -/
 def instantiate (gens : Array Generic) : B (Array Ty) :=
   gens.mapM fun _ => fresh
+
+/-- `<S<A..> as Model>::M` for a runtime struct or enum `S` whose model is
+structural (`types.logical.model.structural`, RFC 0044 T6): `S`'s key and
+arguments. -/
+def modelView (t : Ty) : B (Option (String × List Ty)) := do
+  let w := (← read).w
+  match ← shallow (← resolvedType t) with
+  | .assoc key _ [r] =>
+    if w.lang.get? "model" != some key then return none
+    match ← shallow r with
+    | .adt k ts =>
+      match w.adts[k]? with
+      | some a => return if hasClass w a.file a.node "Logical" then none else some (k, ts)
+      | none => return none
+    | _ => return none
+  | _ => return none
+
+/-- The arguments of struct or enum `key` built or matched where `exp` is
+expected: those of its structural model if `exp` is one, with `true`;
+fresh ones otherwise. -/
+def adtArguments (key : String) (gens : Array Generic) (exp : Option Ty) : B (Array Ty × Bool) := do
+  if let some e := exp then
+    if let some (k, ts) ← modelView e then
+      if k == key then return (ts.toArray, true)
+  return (← instantiate gens, false)
+
+/-- A part of a struct or enum as read in its structural model: the
+part's model. -/
+def partModel (t : Ty) : B Ty := do
+  let w := (← read).w
+  match w.lang.get? "model" with
+  | some model => match modelMember w model with
+    | some m => resolvedType (.assoc model m [t])
+    | none => return t
+  | none => return t
+
+/-- What a constructor expects where logical code expects a structural
+model: that model; nothing otherwise. -/
+def modelExpected (exp : Option Ty) : B (Option Ty) := do
+  let some e := exp | return none
+  if !(← get).logic then return none
+  return if (← modelView e).isSome then some e else none
 
 /-- Whether a parameter occurs in an ordinary parameter's type, outside any
 associated type (`fn.contract.determined`). -/
@@ -681,8 +761,15 @@ def endValue (f : SFile) (e : Nat) : B (Option ConstValue) := do
     | _ => return none
   | _ => return none
 
-/-- What the values of a type are, for usefulness. -/
-def shapeOf (t : Ty) : B (Usefulness.Shape Ty) := do
+/-- A type as patterns see it: a runtime struct's or enum's structural
+model is matched as the type is (`shapeOf`). -/
+def patternTy (t : Ty) : B Ty := do
+  match ← modelView t with
+  | some (k, ts) => return .adt k ts
+  | none => shallow t
+
+/-- What the values of a type are, for usefulness, as written. -/
+def ownShape (t : Ty) : B (Usefulness.Shape Ty) := do
   match ← shallow t with
   | .bool => return .variants [[], []]
   | .never => return .variants []
@@ -700,6 +787,18 @@ def shapeOf (t : Ty) : B (Usefulness.Shape Ty) := do
     return .single (a.fields.toList.map fun fl =>
       if fl.logical then Ty.unknown else fl.ty.subst args.toArray)
   | _ => return .opaque
+
+/-- What the values of a type are, for usefulness. A runtime struct's or
+enum's structural model is matched as the type is, its parts read at
+their models (RFC 0044 T6). -/
+def shapeOf (t : Ty) : B (Usefulness.Shape Ty) := do
+  let some (k, ts) ← modelView t | ownShape t
+  let models (us : List Ty) : B (List Ty) :=
+    us.mapM fun u => if u == .unknown then pure u else partModel u
+  match ← ownShape (.adt k ts) with
+  | .variants vs => return .variants (← vs.mapM models)
+  | .single us => return .single (← models us)
+  | sh => return sh
 
 /-- The variant a pattern's path names. -/
 def variantOf (f : SFile) (p : Nat) : B (Option (String × Nat)) := do
@@ -785,7 +884,7 @@ partial def lowerPat (p : Nat) (t : Ty) : StateT Bool B Usefulness.Pat := do
       | .single parts => return .ctor .single (← positional subs parts)
       | _ => reported
   | "StructPat" =>
-    let .adt key _ ← shallow t | reported
+    let .adt key _ ← patternTy t | reported
     let .single parts ← shapeOf t | reported
     let some a := (← read).w.adts[key]? | reported
     let mut fields := Array.replicate parts.length Usefulness.Pat.wild
@@ -976,7 +1075,7 @@ partial def droppedPart (p : Nat) (t : Ty) : B (Option Nat) := do
     | .single parts => positionalDropped subs parts
     | _ => return none
   | "StructPat" =>
-    let .adt key _ ← shallow t | return none
+    let .adt key _ ← patternTy t | return none
     let .single parts ← shapeOf t | return none
     let some a := (← read).w.adts[key]? | return none
     let mut named := Array.replicate parts.length false
@@ -1407,7 +1506,7 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     return t
   -- a bare name written as an index term, `A::Bound<p>`
   | "PathExpr" | "PathType" =>
-    let t ← pathValue n
+    let t ← pathValue n (← modelExpected exp)
     expect n t exp
     return t
   | "TupleExpr" =>
@@ -1704,7 +1803,7 @@ partial def literal (n : Nat) (exp : Option Ty) (negative : Bool := false) : B T
   return t
 
 /-- A path used as a value. -/
-partial def pathValue (n : Nat) : B Ty := do
+partial def pathValue (n : Nat) (mexp : Option Ty := none) : B Ty := do
   let f ← file
   let w := (← read).w
   let some last := (pathToks f n).back? | return .error
@@ -1755,8 +1854,10 @@ partial def pathValue (n : Nat) : B Ty := do
     | some a =>
       match a.variants[v]? with
       | some (_, []) =>
-        let args ← instantiate a.generics
-        return .adt key args.toList
+        let (args, model) ← adtArguments key a.generics mexp
+        match model, mexp with
+        | true, some e => return e
+        | _, _ => return .adt key args.toList
       | some _ =>
         -- a variant that holds a payload is written with it
         report "P0209" last
@@ -2091,8 +2192,18 @@ partial def binary (n : Nat) (exp : Option Ty) : B Ty := do
       if lt' == .unknown || rt' == .unknown then
         expect n .unknown exp
         return .unknown
-      -- on a model not computed here, the operator is its trait's member
-      -- (`ops.trait.logic`), not checked yet
+      -- on any other logical type, the operator is its trait's member
+      -- (`ops.trait.logic`)
+      if (← numbers lt rt).isNone then
+        let item := match op with
+          | "+" => "logic.sum" | "-" => "logic.difference" | "*" => "logic.product"
+          | "/" => "logic.quotient" | "%" => "logic.remainder"
+          | "&" => "logic.intersection" | "|" => "logic.union"
+          | "^" => "logic.symmetric_difference"
+          | "<<" => "logic.shift_left" | _ => "logic.shift_right"
+        if let some t ← logicMember n item [lt, rt] then
+          expect n t exp
+          return t
       if (← modelPending lt') || (← modelPending rt') then
         expect n .unknown exp
         return .unknown
@@ -2236,6 +2347,14 @@ partial def prefixExpr (n : Nat) (exp : Option Ty) : B Ty := do
       if let .var _ ← shallow num then let _ ← unify num .logicInt
       expect n .logicInt exp
       return .logicInt
+    -- on any other logical type, its trait's member
+    let known := match ← shallow t with
+      | .prop | .bool | .var _ | .unknown | .error => false
+      | _ => true
+    if known then
+      if let some r ← logicMember n "logic.complement" [t] then
+        expect n r exp
+        return r
     if ← modelPending (← shallow t) then
       expect n .unknown exp
       return .unknown
@@ -2252,7 +2371,11 @@ partial def prefixExpr (n : Nat) (exp : Option Ty) : B Ty := do
     if t' == .unknown || t' == .error then
       expect n t exp
       return t
-    -- `Negation` on a model not computed here (`ops.trait.logic`)
+    -- on any other logical type, its trait's member (`ops.trait.logic`)
+    if (← number t).isNone then
+      if let some r ← logicMember n "logic.negation" [t] then
+        expect n r exp
+        return r
     if ← modelPending t' then
       expect n .unknown exp
       return .unknown
@@ -2580,7 +2703,8 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
       if let some i := w.fnOf[key]? then return ← callSig n w.fns[i]! false exp
       if let some a := (w.adts[key]?).filter (·.tuple) then
         -- `Name(e, ..)`: a tuple struct built by position (`types.struct.tuple.literal`)
-        let vs ← instantiate a.generics
+        let mexp ← modelExpected exp
+        let (vs, model) ← adtArguments key a.generics mexp
         let given := ((f.child n "Args").map f.nodes).getD #[]
         if given.size != a.fields.size then report "P0205" ((f.child n "Args").getD n)
         for (g, i) in given.zipIdx do
@@ -2589,8 +2713,12 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
           | some fl =>
             checkVisibility fl.vis a.file g
             if fl.logical then let _ ← expr g none
-            else let _ ← expr g (some (fl.ty.subst vs))
-        let t := Ty.adt key vs.toList
+            else
+              let u := fl.ty.subst vs
+              let _ ← expr g (some (← if model then partModel u else pure u))
+        let t := match model, mexp with
+          | true, some e => e
+          | _, _ => Ty.adt key vs.toList
         expect n t exp
         return t
       if w.adts.contains key then
@@ -2600,8 +2728,13 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
         return .error
     | .variant key v =>
       if let some a := w.adts[key]? then
-        let vs ← instantiate a.generics
+        let mexp ← modelExpected exp
+        let (vs, model) ← adtArguments key a.generics mexp
         let payload := (a.variants[v]?.map (·.2)).getD []
+        -- a variant of a structural model holds its parts' models
+        let parts ← payload.mapM fun u => do
+          let u := u.subst vs
+          if model then partModel u else pure u
         let mut bad := false
         if let some al := f.child n "Args" then
           for g in f.nodes al do
@@ -2613,16 +2746,20 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
           if let some al := f.child n "Args" then
             let given := f.nodes al
             if given.size != payload.length then report "P0201" n
-            for (g, u) in given.toList.zip (payload ++ List.replicate given.size .unknown) do
+            for (g, u) in given.toList.zip (parts ++ List.replicate given.size .unknown) do
               if f.kind g == "RefExpr" then
                 let _ ← expr (f.nodes g)[0]! none
                 record g .error
-              else let _ ← expr g (some (u.subst vs))
-          let t := Ty.adt key (vs.toList.map fun _ => Ty.error)
+              else let _ ← expr g (some u)
+          let t := match model, mexp with
+            | true, some e => e
+            | _, _ => Ty.adt key (vs.toList.map fun _ => Ty.error)
           expect n t exp
           return t
-        args n (payload.toArray.map fun t => (Mode.val, t.subst vs))
-        let t := Ty.adt key vs.toList
+        args n (parts.toArray.map fun t => (Mode.val, t))
+        let t := match model, mexp with
+          | true, some e => e
+          | _, _ => Ty.adt key vs.toList
         expect n t exp
         return t
     | .member =>
@@ -2951,7 +3088,12 @@ partial def fieldOf (n : Nat) : B Ty := do
   let rt ← resolvedType rt
   let some tok := (f.children n).find? (fun c => f.kind c == "Ident" || f.kind c == "Int") | return .error
   let name := f.text tok
-  match ← shallow rt with
+  -- a field of a structural model is the field's model
+  let view ← modelView rt
+  let rt ← match view with
+    | some (k, ts) => pure (Ty.adt k ts)
+    | none => shallow rt
+  match rt with
   | .tuple ts =>
     match name.toNat? >>= (ts[·]?) with
     | some t => return t
@@ -2964,7 +3106,9 @@ partial def fieldOf (n : Nat) : B Ty := do
       match a.fields.find? (·.name == name) with
       | some fl =>
         checkVisibility fl.vis a.file tok
-        return fl.ty.subst as.toArray
+        let t := fl.ty.subst as.toArray
+        if view.isSome then return ← partModel t
+        return t
       | none =>
         report "P0203" tok
         return .error
@@ -3009,7 +3153,8 @@ partial def structLit (n : Nat) (exp : Option Ty) : B Ty := do
     report "P0209" last
     fields (fun _ => some .unknown)
     return .error
-  let vs ← instantiate a.generics
+  let mexp ← modelExpected exp
+  let (vs, model) ← adtArguments key a.generics mexp
   let mut seen : Std.HashMap String Unit := {}
   for fi in f.nodes n do
     if f.kind fi != "FieldInit" then continue
@@ -3020,6 +3165,7 @@ partial def structLit (n : Nat) (exp : Option Ty) : B Ty := do
     if !(a.fields.any (·.name == name)) then report "P0205" tok
     if let some fl := a.fields.find? (·.name == f.text tok) then checkVisibility fl.vis a.file tok
     let fty := ((a.fields.find? (·.name == f.text tok)).map (·.ty.subst vs)).getD .unknown
+    let fty ← if model && fty != .unknown then partModel fty else pure fty
     match (f.nodes fi)[0]? with
     | some e => let _ ← expr e (some fty)
     | none =>
@@ -3032,7 +3178,9 @@ partial def structLit (n : Nat) (exp : Option Ty) : B Ty := do
   -- Erasure never supplies a field: logical witnesses, proofs and
   -- permissions have exactly the same explicit-presence requirement (T6).
   if a.fields.any (fun fl => !seen.contains fl.name) then report "P0205" n
-  let t := Ty.adt key vs.toList
+  let t := match model, mexp with
+    | true, some e => e
+    | _, _ => Ty.adt key vs.toList
   expect n t exp
   return t
 
@@ -3199,8 +3347,9 @@ partial def pattern (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
         if !(← unify ct t) then report "P0200" n
     | .variant key _ =>
       if let some a := w.adts[key]? then
-        let vs ← instantiate a.generics
-        if !(← unify (.adt key vs.toList) t) then report "P0200" n
+        -- a variant of a structural model is matched at that model
+        let (vs, model) ← adtArguments key a.generics (some t)
+        if !model && !(← unify (.adt key vs.toList) t) then report "P0200" n
     -- a later alternative's name for the first's local (`ops.pat.or`):
     -- the same type in each
     | .loc d _ =>
@@ -3293,34 +3442,38 @@ partial def patternOf (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
       let named := (subs.filter (fun p => f.kind p != "RestPat")).size
       let rest := subs.any (fun p => f.kind p == "RestPat")
       let before := (subs.toList.takeWhile (fun p => f.kind p != "RestPat")).length
-      let positional (payload : List Ty) (vs : Array Ty) : B Unit := do
+      let positional (payload : List Ty) (vs : Array Ty) (model : Bool) : B Unit := do
         for (p, i) in subs.zipIdx do
           if f.kind p == "RestPat" then continue
           let slot := if i < before then some i
             else if payload.length + i >= subs.size then some (payload.length + i - subs.size) else none
-          if let some u := slot.bind (payload[·]?) then pattern p (u.subst vs) mode
+          if let some u := slot.bind (payload[·]?) then
+            -- a part of a structural model is the part's model
+            let u := u.subst vs
+            let u ← if model && u != .unknown then partModel u else pure u
+            pattern p u mode
       let wrong (len : Nat) : Bool := named != len && (!rest || named > len)
       match ← nameOf last with
       | .variant key v =>
         match w.adts[key]? with
         | some a =>
-          let vs ← instantiate a.generics
-          if !(← unify (.adt key vs.toList) t) then report "P0200" n
+          let (vs, model) ← adtArguments key a.generics (some t)
+          if !model && !(← unify (.adt key vs.toList) t) then report "P0200" n
           let payload := (a.variants[v]?.map (·.2)).getD []
           if f.kind n == "TupleStructPat" &&
               ((payload.isEmpty && !subs.isEmpty) || wrong payload.length) then report "P0201" n
           if f.kind n == "PathPat" && !payload.isEmpty then report "P0201" n
-          positional payload vs
+          positional payload vs model
         | none => for p in subs do pattern p .unknown mode
       | .item key =>
         match (w.adts[key]?).filter (·.tuple) with
         | some a =>
           -- `Name(p, ..)`: a tuple struct taken apart by position
-          let vs ← instantiate a.generics
-          if !(← unify (.adt key vs.toList) t) then report "P0200" n
+          let (vs, model) ← adtArguments key a.generics (some t)
+          if !model && !(← unify (.adt key vs.toList) t) then report "P0200" n
           for fl in a.fields do checkVisibility fl.vis a.file last
           if wrong a.fields.size then report "P0205" n
-          positional (a.fields.toList.map fun fl => if fl.logical then Ty.unknown else fl.ty) vs
+          positional (a.fields.toList.map fun fl => if fl.logical then Ty.unknown else fl.ty) vs model
         | none => for p in subs do pattern p .unknown mode
       | _ => for p in subs do pattern p .unknown mode
     | none => for p in subs do pattern p .unknown mode
@@ -3331,12 +3484,15 @@ partial def patternOf (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
       | some last => match ← nameOf last with
         | .item key => match w.adts[key]? with
           | some a =>
-            let vs ← instantiate a.generics
-            if !(← unify (.adt key vs.toList) t) then report "P0200" n
+            let (vs, model) ← adtArguments key a.generics (some t)
+            if !model && !(← unify (.adt key vs.toList) t) then report "P0200" n
             for fp in f.nodes n do
               if let some tok := f.child fp "Ident" then
                 if let some fl := a.fields.find? (·.name == f.text tok) then checkVisibility fl.vis a.file tok
-            pure (some (a.fields.map fun fl => (fl.name, fl.ty.subst vs)))
+            let fields ← a.fields.mapM fun fl => do
+              let u := fl.ty.subst vs
+              return (fl.name, ← if model then partModel u else pure u)
+            pure (some fields)
           | none => pure none
         -- a variant's payload is positional (`types.enum`)
         | .variant .. => do report "P0205" n; pure none
@@ -3616,7 +3772,7 @@ def checkStruct (w : World) (a : Adt) : Option (Except String BSt) := do
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0235", "P0236", "P0247", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246"]
+   "P0219", "P0220", "P0221", "P0222", "P0235", "P0236", "P0247", "P0248", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool
@@ -3926,6 +4082,97 @@ def requirements (w : World) (tb : Tables) : Array (Nat × String × Nat) := Id.
 
 end Founded
 
+/-! ## Finite types (`types.decl.finite`, RFC 0045)
+
+A struct, enum or union never holds a value of its own type inline. The
+graph of what holds what inline is followed once over the declarations:
+a struct or enum holds the arguments for the parameters it holds inline,
+and an associated type holds every part of its receiver and arguments and
+what each definition of it holds inline. -/
+namespace Finite
+
+/-- What a type holds inline: nodes (declarations by key, associated types
+as `trait|member`) and parameters. -/
+partial def reach (inline : Std.HashMap String (Array Bool)) : Ty → List String × List Nat
+  | .param i => ([], [i])
+  | .tuple ts => all inline ts
+  | .array e _ | .slice e => reach inline e
+  | .adt k ts =>
+    match inline[k]? with
+    | none => ([], [])
+    | some held =>
+      let (ns, ps) := all inline ((ts.zip held.toList).filterMap fun (t, h) => if h then some t else none)
+      (("adt " ++ k) :: ns, ps)
+  | .assoc key m ts =>
+    let (ns, ps) := all inline ts
+    (("assoc " ++ key ++ "|" ++ m) :: ns, ps)
+  | _ => ([], [])
+where
+  all (inline : Std.HashMap String (Array Bool)) (ts : List Ty) : List String × List Nat :=
+    ts.foldl (fun (ns, ps) t => let (n, p) := reach inline t; (ns ++ n, ps ++ p)) ([], [])
+
+/-- `P0248`, as (file, code, node), for each struct, enum or union on a
+cycle of what holds what inline. -/
+def check (w : World) : Array (Nat × String × Nat) := Id.run do
+  let adts := (w.adts.toList.filter fun (_, a) => !hasClass w a.file a.node "Logical").map (·.2)
+  let parts (a : Adt) : List Ty :=
+    (a.fields.toList.filter (!·.logical)).map (·.ty) ++ a.variants.toList.flatMap (·.2)
+  -- which parameters each holds inline, to a fixed point
+  let mut inline : Std.HashMap String (Array Bool) :=
+    adts.foldl (fun m a => m.insert a.key (Array.replicate a.generics.size false)) {}
+  let mut changed := true
+  while changed do
+    changed := false
+    for a in adts do
+      let held := (parts a).flatMap fun t => (reach inline t).2
+      let own := inline.getD a.key #[]
+      let own' := own.mapIdx fun i h => h || held.contains i
+      if own' != own then
+        inline := inline.insert a.key own'
+        changed := true
+  -- what each node holds inline
+  let mut edges : Std.HashMap String (List String) := {}
+  for a in adts do
+    edges := edges.insert ("adt " ++ a.key) ((parts a).flatMap fun t => (reach inline t).1)
+  let mut todo := edges.toList.flatMap (·.2) |>.filter (·.startsWith "assoc ")
+  while !todo.isEmpty do
+    let n := todo.head!
+    todo := todo.tail!
+    if edges.contains n then continue
+    let some (key, sep) := (match ((n.drop 6).toString.splitOn "|") with
+      | [k, m] => some (k, m)
+      | _ => none) | continue
+    let mut out : List String := []
+    let default : Option (TyScope × Nat × Nat) := do
+      let (tfi, tdecl, tsc) ← Founded.traitScope w key
+      let tf := w.files[tfi]!.src
+      let d ← (((tf.child tdecl "ItemList").map tf.nodes).getD #[]).find? fun d =>
+        tf.kind d == "TypeItem" && (tf.child d "Ident").map tf.text == some sep
+      let v ← (tf.nodes d).find? (fun c => isType (tf.kind c))
+      return (tsc, tfi, v)
+    for i in w.instances do
+      if i.application.key != key then continue
+      let value := (implAssociatedValue w i sep).orElse fun _ =>
+        default.map fun (tsc, _, v) =>
+          (readTy w tsc v).subst (i.application.receiver :: i.application.arguments.toList).toArray
+      if let some v := value then out := out ++ (reach inline v).1
+    edges := edges.insert n out
+    todo := todo ++ out.filter (fun m => m.startsWith "assoc " && !edges.contains m)
+  let mut found := #[]
+  for a in adts do
+    let start := "adt " ++ a.key
+    let mut seen : Std.HashSet String := {}
+    let mut next := edges.getD start []
+    while !next.isEmpty && !seen.contains start do
+      let fresh := next.filter (!seen.contains ·)
+      seen := fresh.foldl (·.insert ·) seen
+      next := fresh.flatMap (edges.getD · [])
+    if seen.contains start then
+      found := found.push (a.file, "P0248", (w.files[a.file]!.src.child a.node "Ident").getD a.node)
+  return found
+
+end Finite
+
 /-- Whether a type holds something not understood here. -/
 partial def unclearTy : Ty → Bool
   | .unknown | .error | .var _ => true
@@ -4075,7 +4322,7 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
   let tb := Founded.tables w
   let (founded, rejected) := Founded.check w tb
   w := {w with invalidAssociated := rejected}
-  for (fi, code, pos) in founded ++ Founded.acyclic w tb ++ Founded.requirements w tb do
+  for (fi, code, pos) in founded ++ Founded.acyclic w tb ++ Founded.requirements w tb ++ Finite.check w do
     out := out.modify fi fun r => {r with errors := r.errors.push (code, w.files[fi]!.src.line pos)}
   -- the defaults of generic parameters (`gen.param.default.check`)
   for (_, a) in w.adts.toList do

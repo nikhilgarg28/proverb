@@ -736,27 +736,13 @@ impl<'a> Emit<'a> {
             }
             // a model is its own model
             Kind::Associated(id, ..) if Some(id) == self.sigs.model_trait => return Ok(None),
-            // a parameter's or a projection's model, `Self`'s included, is
-            // its projection `<T as Model>::M` (`types.logical.model.structural`)
-            Kind::Param(_) | Kind::Associated(..) => match self.model_projection(at, ty)? {
-                Some(m) => m,
-                None => return unsupported(at, "a value whose model is not computed yet"),
-            },
-            // a struct or enum's structural model: the same declaration
-            // over its arguments' models (`types.logical.model.structural`)
-            Kind::Adt(item, l) => {
-                let parts = self.view.list(l).to_vec();
-                let mut args = Vec::with_capacity(parts.len());
-                for p in parts {
-                    args.push(match self.model_ty(at, p)? {
-                        Some(m) => m,
-                        None => self.ty(at, p)?,
-                    });
-                }
-                t::Ty::Adt {
-                    path: self.path(super::item_path(self.resolved, item)),
-                    args,
-                    indices: Vec::new(),
+            // a parameter's, a projection's and a run-time struct's or
+            // enum's model, `Self`'s included, is its projection
+            // `<T as Model>::M` (`types.logical.model.structural`)
+            Kind::Param(_) | Kind::Associated(..) | Kind::Adt(..) => {
+                match self.model_projection(at, ty)? {
+                    Some(m) => m,
+                    None => return unsupported(at, "a value whose model is not computed yet"),
                 }
             }
             Kind::Var(_) => return unsupported(at, "a number whose type inference did not settle"),
