@@ -720,7 +720,8 @@ def boundRefs (p : Kernel.TyParam) : List Kernel.Bound := boundTables.boundRefs 
 /-- The bound `b` with the type parameters of `s` replaced in its arguments,
 each normalized. -/
 def boundAt (b : Kernel.Bound) (s : List (String × Kernel.Ty)) : Kernel.Bound :=
-  { trait := b.trait, args := b.args.map fun t => normTy P (t.subst s id id) }
+  { trait := b.trait, args := b.args.map fun t => normTy P (t.subst s id id),
+    bindings := b.bindings.map fun (n, t) => (n, normTy P (t.subst s id id)) }
 
 /-- The types a trait's `Self` and parameters take at a member table's or a
 member call's receiver and arguments, `ts` (receiver first). -/

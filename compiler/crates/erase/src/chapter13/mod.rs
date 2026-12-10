@@ -245,6 +245,11 @@ pub(crate) fn bound_at(cx: &Cx<'_>, b: &c::Bound, s: &ty::Subst) -> c::Bound {
     c::Bound {
         r#trait: b.r#trait.clone(),
         args: b.args.iter().map(|t| cx.close(t, s)).collect(),
+        bindings: b
+            .bindings
+            .iter()
+            .map(|(n, t)| (n.clone(), cx.close(t, s)))
+            .collect(),
     }
 }
 

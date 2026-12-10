@@ -60,3 +60,12 @@ error[P0225]: `<Self as Model>::M` does not satisfy `Negation` required by `nega
     |              -------- the signature requires `<Self as Model>::M: Negation`
 help: provide an applicable implementation, or declare the required bound on the caller's type parameter
 
+warning[W0002]: the parameter `x` is never used
+  --> app/main.prvb:37:14
+   |
+37 | fn trivially(x: u32, t: @true) needs(f: @false) {}
+   |              ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+37 | fn trivially(_x: u32, t: @true) needs(f: @false) {}
+

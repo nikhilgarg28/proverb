@@ -522,12 +522,12 @@ def bindingCases : List TraitCase :=
     { base with name := "a call where the implementation gives the type the bound fixes"
                 body := fixedCall pair },
     { base with name := "a call where the implementation gives another type than the bound fixes"
-                impls := [flagImpl (.int 8 false)], expect := "core.check.trait" },
+                impls := [flagImpl (.int 8 false false)], expect := "core.check.trait" },
     { base with name := "an associated type a supertrait's bound fixes"
                 traits := [strictFixed], impls := [flagImpl, strictImpl]
                 fns := [("pair_get", pairGetSig), ("fixed", fixedSig "Strict")] },
     { base with name := "an implementation whose supertrait's bound fixes another type"
-                traits := [strictFixed], impls := [flagImpl (.int 8 false), strictImpl]
+                traits := [strictFixed], impls := [flagImpl (.int 8 false false), strictImpl]
                 fns := [("pair_get", pairGetSig), ("fixed", fixedSig "Strict")]
                 body := retBool true, expect := "core.check.trait" } ]
 
