@@ -265,7 +265,7 @@ a constant or a static must declare `#[derive(Literal)]`.
 | Rule | Examples |
 |---|---|
 | `types.class.literal` | `litmus/types-class/literal-struct.accept.prvb`, `litmus/types-class/literal-generic.accept.prvb`, `litmus/types-class/literal-generic-argument.reject.prvb`, `litmus/types-class/literal-pointer-field.reject.prvb`, `litmus/types-class/literal-with-drop.reject.prvb` |
-| `types.class.structural` | `litmus/types-class/structural-enum.accept.prvb`, `litmus/types-class/structural-written-eq.accept.prvb`, `litmus/types-class/structural-written-model.reject.prvb`, `litmus/types-class/structural-without-model-relations.reject.prvb`, `litmus/types-class/structural-bound-float.reject.prvb` |
+| `types.class.structural` | `litmus/types-class/structural-enum.accept.prvb`, `litmus/types-class/structural-written-eq.accept.prvb`, `litmus/types-class/structural-written-model.reject.prvb`, `litmus/types-class/structural-bound-float.reject.prvb` |
 | `types.static` | `litmus/types-static/static-field.accept.prvb`, `litmus/types-static/static-equal-by-contents.accept.prvb`, `litmus/types-static/static-of-pointer.reject.prvb` |
 | `types.static.form` | `litmus/types-static/form-literals.accept.prvb`, `litmus/types-static/form-static-item.accept.prvb`, `litmus/types-static/form-nested.accept.prvb`, `litmus/types-static/form-runtime-value.reject.prvb`, `litmus/types-static/form-local-array.reject.prvb`, `litmus/types-static/form-static-mut.reject.prvb`, `litmus/types-static/form-generic-unknown.reject.prvb` |
 | `types.static.read` | `litmus/types-static/read-outlives-handle.accept.prvb`, `litmus/types-static/read-through-dot.accept.prvb`, `litmus/types-static/address-for-c.accept.prvb`, `litmus/types-static/read-not-written.reject.prvb` |
