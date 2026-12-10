@@ -196,6 +196,8 @@ structure Generic where
   default : Option Nat := none
   /-- a function's parameter that a `needs` or `gives` entry mentions -/
   inContract : Bool := false
+  /-- a trait's `Self` whose trait has `Logical` among its supertraits -/
+  logical : Bool := false
   deriving Inhabited
 
 /-- Source visibility, read independently of the resolver. -/
@@ -477,14 +479,33 @@ def hasClass (w : World) (fi n : Nat) (name : String) : Bool :=
     !(f.has b "Bang") && !(f.has b "Question") &&
     (f.nodes b).any fun p => ((segments f p).1.back?.bind (fun t => tf.names[t]?)) == some (.builtin "class" name)).getD false
 
-/-- Whether a type parameter, declared in file `fi`, is bound by
-`Logical`: its snapshot is itself (`types.logical.snapshot`). -/
+/-- Whether trait `key` has `Logical` among its supertraits, directly or
+through another trait. -/
+partial def traitLogical (w : World) (key : String) (seen : List String := []) : Bool :=
+  if seen.contains key || w.kinds[key]? != some "TraitItem" then false else
+  match w.locate key with
+  | none => false
+  | some (fi, decl) =>
+    let tf := w.files[fi]!
+    let f := tf.src
+    ((f.child decl "Bounds").map fun bs => (f.nodes bs).any fun b =>
+      f.kind b == "Bound" && !(f.has b "Bang") &&
+      ((f.child b "PathType").bind (fun p => (segments f p).1.back?)).any fun tok =>
+        match (tf.names[tok]? : Option RDef) with
+        | some (RDef.item k) => traitLogical w k (key :: seen)
+        | some (RDef.builtin _ "Logical") | some (RDef.planned _ "Logical") => true
+        | _ => false).getD false
+
+/-- Whether a type parameter, declared in file `fi`, is `Logical`, by a
+bound or through a trait's supertraits: its snapshot is itself
+(`types.logical.snapshot`). -/
 def genericLogical (w : World) (fi : Nat) (g : Generic) : Bool :=
   let tf := w.files[fi]!
-  g.boundNodes.any fun b =>
+  g.logical || g.boundNodes.any fun b =>
     ((tf.src.child b "PathType").bind (fun p => (segments tf.src p).1.back?)).any fun tok =>
-      match tf.names[tok]? with
-      | some (.builtin _ "Logical") | some (.planned _ "Logical") => true
+      match (tf.names[tok]? : Option RDef) with
+      | some (RDef.builtin _ "Logical") | some (RDef.planned _ "Logical") => true
+      | some (RDef.item k) => traitLogical w k
       | _ => false
 
 /-- What `Snap<t>` is when it is not a type of its own
@@ -1220,7 +1241,8 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
                       fns := w.fns.push (collectFn w fi n #[] none) }
       | "TraitItem" =>
         let key := keyOf tf n
-        let selfParam : Generic := {decl := f.elems.size, name := "Self", kind := .type}
+        let selfParam : Generic :=
+          {decl := f.elems.size, name := "Self", kind := .type, logical := traitLogical w key}
         let outer := #[selfParam] ++ genericsOf w fi n
         let selfBound : TraitApplication := {
           key := key

@@ -26,3 +26,10 @@ error[P0200]: expected `T`, found `Snap<T>`
    |                                         - the function returns `T`
    |                                             ^ this is `Snap<T>`
 
+error[P0200]: expected `Self`, found `Snap<Self>`
+  --> app/main.prvb:44:42
+   |
+44 |     logic fn not_own(a: &Self) -> Self { snap!(a) }
+   |                                   ---- the function returns `Self`
+   |                                          ^^^^^^^^ this is `Snap<Self>`
+
