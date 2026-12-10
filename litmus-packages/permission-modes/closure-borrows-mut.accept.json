@@ -1,0 +1,12 @@
+{
+  "question": "May a move closure borrow a permission mutably through the trait it implements?",
+  "spec": [
+    "gen.trait.perm.modes"
+  ],
+  "rfc": "0049",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::perm::Fungible;\n#[derive(Logical)]\nstruct Journal;\nimpl Fungible for Journal { logic fn same(a: &Self, b: &Self) -> @(snap(a) === snap(b)) { _ } }\ntrait Step {\n    type Needs: ?Discard + Fungible;\n    type NeedsMut: ?Discard + Fungible;\n    fn step(&self, x: u32) -> u32 needs(&Needs, &mut NeedsMut);\n}\nfn twice<F: Step>(f: F) -> u32 needs(&F::Needs, &mut F::NeedsMut) { f.step(1) + f.step(2) }\nfn note() needs(&mut Journal) {}\npub fn client(j: Journal) -> u32 { let mut j = j; twice(move |x: u32| { note(); x }) }\n"
+  }
+}

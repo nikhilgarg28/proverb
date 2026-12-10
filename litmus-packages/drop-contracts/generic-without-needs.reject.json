@@ -1,0 +1,19 @@
+{
+  "question": "Is a value of a Drop-bounded parameter linear where its needs are not held?",
+  "spec": [
+    "values.drop.param"
+  ],
+  "rfc": "0049",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub fn discard<T: ?Discard + Drop<Gives = ()>>(x: T) {}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "The parser does not yet accept an associated-type equality in a bound; this source does not parse yet."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "is dropped here and its `drop` needs `&T::Needs`"
+  }
+}

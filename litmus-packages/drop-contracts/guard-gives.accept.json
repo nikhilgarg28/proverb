@@ -1,0 +1,13 @@
+{
+  "question": "Does what a parameter's drop gives at the end of a body count as what the function gives?",
+  "spec": [
+    "values.drop.call",
+    "values.drop.before-gives"
+  ],
+  "rfc": "0049",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::perm::Fungible;\n#[derive(Logical)]\nstruct Journal;\nimpl Fungible for Journal { logic fn same(a: &Self, b: &Self) -> @(snap(a) === snap(b)) { _ } }\nstruct Guard { slot: u32 }\nimpl Drop for Guard {\n    type Needs = ();\n    type NeedsMut = ();\n    type Gives = Journal;\n    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { .. }\n}\npub fn unlock(g: Guard) gives(Journal) {}\n"
+  }
+}

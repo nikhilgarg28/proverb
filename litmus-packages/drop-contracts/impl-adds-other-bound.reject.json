@@ -1,0 +1,16 @@
+{
+  "question": "May a Drop implementation add a bound other than Drop?",
+  "spec": [
+    "values.drop.param"
+  ],
+  "rfc": "0049",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Named { fn name(&self) -> u32; }\nstruct Shelf<T: ?Discard> { item: T }\nimpl<T: ?Discard + Drop + Named> Drop for Shelf<T> {\n    type Needs = T::Needs;\n    type NeedsMut = T::NeedsMut;\n    type Gives = T::Gives;\n    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "adds the bound `Named`"
+  }
+}

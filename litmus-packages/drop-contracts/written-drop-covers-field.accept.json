@@ -1,0 +1,12 @@
+{
+  "question": "Does a written drop that borrows what its field's drop needs drop the field at the end of its body?",
+  "spec": [
+    "values.drop.fields"
+  ],
+  "rfc": "0049",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct File { fd: i32 }\nimpl Drop for File {\n    type Needs = (Globals, Abort);\n    type NeedsMut = ();\n    type Gives = ();\n    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { close_fd(self.fd) }\n}\nfn close_fd(fd: i32) needs(&Globals, &Abort) { .. }\nfn open() -> File needs(&Globals) { .. }\nstruct Session { f: File, id: u32 }\nimpl Drop for Session {\n    type Needs = (Globals, Abort);\n    type NeedsMut = ();\n    type Gives = ();\n    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}\n}\n"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "question": "May drop be called by name?",
+  "spec": [
+    "values.drop.contract"
+  ],
+  "rfc": "0049",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct Tmp { fd: i32 }\nimpl Drop for Tmp {\n    type Needs = ();\n    type NeedsMut = ();\n    type Gives = ();\n    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}\n}\npub fn client(t: Tmp) { let mut t = t; t.drop(); }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`drop` is not called by name"
+  }
+}
