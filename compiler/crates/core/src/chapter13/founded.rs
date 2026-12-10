@@ -1,0 +1,426 @@
+//! Termination of implementations by their form (RFC 0044:
+//! `core.check.impl.founded`, `core.check.impl.founded.assoc`) and finite
+//! types (RFC 0045: `types.decl.finite`), once per program. The model is
+//! `Program.foundedOk` and `Program.finiteOk` (`CoreSpec.Kernel`).
+
+use super::error::{CoreError, Rule};
+use super::kernel::ty_params_of;
+use crate::chapter13::{Program, Ty};
+
+type Chk<T> = Result<T, CoreError>;
+
+/// Each name and type parameter written in a type, each occurrence
+/// counted; logical types count nothing.
+fn size(t: &Ty) -> usize {
+    match t {
+        Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => 1 + size(t),
+        Ty::Tuple { elems: ts } | Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
+            1 + ts.iter().map(size).sum::<usize>()
+        }
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+            1 + size(ret) + params.iter().map(size).sum::<usize>()
+        }
+        Ty::Logical { .. } => 0,
+        _ => 1,
+    }
+}
+
+fn params(ts: &[Ty]) -> Vec<String> {
+    let mut out = vec![];
+    ts.iter().for_each(|t| ty_params_of(t, &mut out));
+    out
+}
+
+/// `goal` is smaller (`strict`) or not larger than `head`.
+fn sized_below(strict: bool, goal: &[Ty], head: &[Ty]) -> bool {
+    let (g, h): (usize, usize) = (goal.iter().map(size).sum(), head.iter().map(size).sum());
+    let (gp, hp) = (params(goal), params(head));
+    let occ = |ps: &[String], a: &str| ps.iter().filter(|p| *p == a).count();
+    (if strict { g < h } else { g <= h }) && gp.iter().all(|a| occ(&gp, a) <= occ(&hp, a))
+}
+
+/// `X, B..` is below `H, A..`: `X` smaller than `H`, or not larger and the
+/// whole goal smaller.
+fn below(goal: &[Ty], head: &[Ty]) -> bool {
+    let (Some(x), Some(h)) = (goal.first(), head.first()) else {
+        return false;
+    };
+    let (x, h) = (std::slice::from_ref(x), std::slice::from_ref(h));
+    sized_below(true, x, h) || (sized_below(false, x, h) && sized_below(true, goal, head))
+}
+
+fn names_assoc(t: &Ty) -> bool {
+    match t {
+        Ty::Assoc { .. } => true,
+        Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => names_assoc(t),
+        Ty::Tuple { elems: ts } | Ty::Named { args: ts, .. } => ts.iter().any(names_assoc),
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+            names_assoc(ret) || params.iter().any(names_assoc)
+        }
+        _ => false,
+    }
+}
+
+/// The goals, receiver first, of the projections a type names, outermost.
+fn assoc_goals<'t>(t: &'t Ty, out: &mut Vec<&'t [Ty]>) {
+    match t {
+        Ty::Assoc { args, .. } => out.push(args),
+        Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
+            assoc_goals(t, out)
+        }
+        Ty::Tuple { elems: ts } | Ty::Named { args: ts, .. } => {
+            ts.iter().for_each(|t| assoc_goals(t, out))
+        }
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+            assoc_goals(ret, out);
+            params.iter().for_each(|t| assoc_goals(t, out))
+        }
+        _ => {}
+    }
+}
+
+/// `core.check.impl.founded` and `core.check.impl.founded.assoc`, per
+/// implementation.
+pub fn founded_ok(p: &Program) -> Chk<()> {
+    for i in &p.impls {
+        let bad = |rule, detail: String| {
+            Err(CoreError::new(
+                rule,
+                format!("the implementation of {}: {detail}", i.r#trait),
+            ))
+        };
+        let head: Vec<Ty> = std::iter::once(i.ty.clone())
+            .chain(i.args.iter().cloned())
+            .collect();
+        if head.iter().any(names_assoc) {
+            return bad(
+                Rule::CheckImplFounded,
+                "its type or arguments name an associated type".into(),
+            );
+        }
+        let in_head = params(&head);
+        for q in &i.type_params {
+            for b in &q.bounds {
+                let goal: Vec<Ty> = std::iter::once(Ty::Param {
+                    name: q.name.clone(),
+                })
+                .chain(b.args.iter().cloned())
+                .collect();
+                let shown = format!("{}: {}", q.name, b.r#trait);
+                if b.args.iter().any(names_assoc) {
+                    return bad(
+                        Rule::CheckImplFounded,
+                        format!("the bound {shown} names an associated type"),
+                    );
+                }
+                if !params(&goal).iter().all(|a| in_head.contains(a)) {
+                    return bad(
+                        Rule::CheckImplFounded,
+                        format!("the bound {shown} names a parameter not in its type or arguments"),
+                    );
+                }
+                if !below(&goal, &head) {
+                    return bad(
+                        Rule::CheckImplFounded,
+                        format!("the bound {shown} is not below the implemented type"),
+                    );
+                }
+            }
+        }
+        for (n, t) in &i.assoc_tys {
+            let mut goals = vec![];
+            assoc_goals(t, &mut goals);
+            for g in goals {
+                if g.iter().any(names_assoc) {
+                    return bad(
+                        Rule::CheckImplFoundedAssoc,
+                        format!("{n} names an associated type of an associated type"),
+                    );
+                }
+                if !below(g, &head) {
+                    return bad(
+                        Rule::CheckImplFoundedAssoc,
+                        format!(
+                            "{n} names an associated type of a type not below the implemented type"
+                        ),
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+type Held = Vec<(String, Vec<bool>)>;
+
+/// What a type holds inline: declarations by name and associated types as
+/// `I|N`, then type parameters.
+fn holds_inline(held: &Held, t: &Ty, nodes: &mut Vec<String>, ps: &mut Vec<String>) {
+    match t {
+        Ty::Param { name } => ps.push(name.clone()),
+        Ty::Tuple { elems } => elems.iter().for_each(|t| holds_inline(held, t, nodes, ps)),
+        Ty::Array { elem, .. } | Ty::Slice { elem } => holds_inline(held, elem, nodes, ps),
+        Ty::Named { name, args, .. } => {
+            let Some((_, hs)) = held.iter().find(|(n, _)| n == name) else {
+                return;
+            };
+            nodes.push(name.clone());
+            for (a, h) in args.iter().zip(hs) {
+                if *h {
+                    holds_inline(held, a, nodes, ps);
+                }
+            }
+        }
+        Ty::Assoc {
+            r#trait,
+            name,
+            args,
+            ..
+        } => {
+            nodes.push(format!("{trait}|{name}", trait = r#trait));
+            args.iter().for_each(|t| holds_inline(held, t, nodes, ps));
+        }
+        _ => {}
+    }
+}
+
+/// `types.decl.finite`: no struct or enum holds a value of its own type
+/// inline, also through the associated types implementations give.
+pub fn finite_ok(p: &Program) -> Chk<()> {
+    let decls: Vec<(&str, Vec<&str>, Vec<&Ty>)> = p
+        .structs
+        .iter()
+        .map(|d| {
+            (
+                d.name.as_str(),
+                d.type_params.iter().map(|q| q.name.as_str()).collect(),
+                d.fields.iter().map(|f| &f.1).collect(),
+            )
+        })
+        .chain(p.enums.iter().map(|d| {
+            (
+                d.name.as_str(),
+                d.type_params.iter().map(|q| q.name.as_str()).collect(),
+                d.variants.iter().flat_map(|v| v.1.iter()).collect(),
+            )
+        }))
+        .collect();
+    let mut held: Held = decls
+        .iter()
+        .map(|(n, ps, _)| (n.to_string(), vec![false; ps.len()]))
+        .collect();
+    loop {
+        let next: Held = decls
+            .iter()
+            .map(|(n, ps, ts)| {
+                let (mut nodes, mut inline) = (vec![], vec![]);
+                ts.iter()
+                    .for_each(|t| holds_inline(&held, t, &mut nodes, &mut inline));
+                (
+                    n.to_string(),
+                    ps.iter().map(|q| inline.iter().any(|a| a == q)).collect(),
+                )
+            })
+            .collect();
+        if next == held {
+            break;
+        }
+        held = next;
+    }
+    let edges = |node: &str| -> Vec<String> {
+        let mut nodes = vec![];
+        let mut ps = vec![];
+        if let Some((_, _, ts)) = decls.iter().find(|d| d.0 == node) {
+            ts.iter()
+                .for_each(|t| holds_inline(&held, t, &mut nodes, &mut ps));
+        } else if let Some((tr, n)) = node.split_once('|') {
+            for i in p.impls.iter().filter(|i| i.r#trait == tr) {
+                if let Some((_, t)) = i.assoc_tys.iter().find(|(m, _)| m == n) {
+                    holds_inline(&held, t, &mut nodes, &mut ps);
+                }
+            }
+        }
+        nodes
+    };
+    for (n, _, _) in &decls {
+        let mut seen: Vec<String> = vec![];
+        let mut next = edges(n);
+        while !next.is_empty() && !seen.iter().any(|s| s == n) {
+            let mut fresh: Vec<String> = vec![];
+            for m in next {
+                if !seen.contains(&m) && !fresh.contains(&m) {
+                    fresh.push(m);
+                }
+            }
+            seen.extend(fresh.iter().cloned());
+            next = fresh.iter().flat_map(|m| edges(m)).collect();
+        }
+        if seen.iter().any(|s| s == n) {
+            return Err(CoreError::new(
+                Rule::TypesDeclFinite,
+                format!("{n} holds a value of its own type inline"),
+            )
+            .in_decl(n));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn program(v: serde_json::Value) -> Program {
+        let mut base = json!({"definitions": [], "structs": [], "enums": [], "traits": [],
+            "impls": [], "perms": [], "records": [], "fns": [], "trusted": [],
+            "erasedFns": [], "bodies": []});
+        for (k, x) in v.as_object().unwrap() {
+            base[k] = x.clone();
+        }
+        serde_json::from_value(base).unwrap()
+    }
+
+    fn rule(r: Chk<()>) -> &'static str {
+        match r {
+            Ok(()) => "ok",
+            Err(e) => e.rule.id(),
+        }
+    }
+
+    fn param(n: &str) -> serde_json::Value {
+        json!({"param": {"name": n}})
+    }
+    fn wrap(t: serde_json::Value) -> serde_json::Value {
+        json!({"named": {"name": "Wrap", "args": [t], "indices": []}})
+    }
+    fn assoc(tr: &str, n: &str, t: serde_json::Value) -> serde_json::Value {
+        json!({"assoc": {"trait": tr, "name": n, "args": [t], "indices": []}})
+    }
+    fn imp(
+        ty: serde_json::Value,
+        tr: &str,
+        params: serde_json::Value,
+        assocs: serde_json::Value,
+    ) -> serde_json::Value {
+        json!({"typeParams": params, "ty": ty, "trait": tr, "witness": {"var": {"x": "w"}}, "assocTys": assocs})
+    }
+
+    #[test]
+    fn termination_by_form() {
+        let t = param("T");
+        let cases = [
+            (
+                "bound on a part",
+                imp(
+                    wrap(t.clone()),
+                    "Tr",
+                    json!([{"name": "T", "bounds": [{"trait": "Tr", "args": []}]}]),
+                    json!([]),
+                ),
+                "ok",
+            ),
+            (
+                "bound on a fresh parameter",
+                imp(
+                    wrap(t.clone()),
+                    "Tr",
+                    json!([{"name": "T", "bounds": []}, {"name": "U", "bounds": [{"trait": "Tr", "args": []}]}]),
+                    json!([]),
+                ),
+                "core.check.impl.founded",
+            ),
+            (
+                "head names an associated type",
+                imp(
+                    assoc("Src", "Item", t.clone()),
+                    "Tr",
+                    json!([{"name": "T", "bounds": []}]),
+                    json!([]),
+                ),
+                "core.check.impl.founded",
+            ),
+            (
+                "associated type of a part",
+                imp(
+                    wrap(t.clone()),
+                    "Tr",
+                    json!([{"name": "T", "bounds": [{"trait": "Src", "args": []}]}]),
+                    json!([["N", assoc("Src", "Item", t.clone())]]),
+                ),
+                "ok",
+            ),
+            (
+                "associated type of a larger type",
+                imp(
+                    wrap(t.clone()),
+                    "Tr",
+                    json!([{"name": "T", "bounds": []}]),
+                    json!([["N", assoc("Tr", "N", wrap(wrap(t.clone())))]]),
+                ),
+                "core.check.impl.founded.assoc",
+            ),
+            (
+                "nested associated type",
+                imp(
+                    wrap(t.clone()),
+                    "Tr",
+                    json!([{"name": "T", "bounds": []}]),
+                    json!([["N", assoc("Tr", "N", assoc("Src", "Item", t.clone()))]]),
+                ),
+                "core.check.impl.founded.assoc",
+            ),
+        ];
+        for (name, i, want) in cases {
+            let p = program(json!({"impls": [i]}));
+            assert_eq!(rule(founded_ok(&p)), want, "{name}");
+        }
+    }
+
+    #[test]
+    fn finite_types() {
+        let named = |n: &str, args: serde_json::Value| json!({"named": {"name": n, "args": args, "indices": []}});
+        let u8 = json!({"int": {"width": 8, "signed": false}});
+        let chain = |held: serde_json::Value| json!({"name": "Chain", "typeParams": [], "indices": [], "plain": false, "fields": [["next", held]]});
+        let pair = json!({"name": "Pair", "typeParams": [{"name": "A", "bounds": []}, {"name": "B", "bounds": []}], "indices": [], "plain": false, "fields": [["a", param("A")], ["b", param("B")]]});
+        let boxed = json!({"name": "Boxed", "typeParams": [{"name": "T", "bounds": []}], "indices": [], "plain": false, "fields": [["at", {"ptr": {"target": param("T")}}]]});
+        let holder = json!({"name": "Holder", "typeParams": [{"name": "T", "bounds": []}], "indices": [], "plain": false, "fields": [["out", assoc("Shape", "Out", param("T"))]]});
+        let shape =
+            |out: serde_json::Value| imp(u8.clone(), "Shape", json!([]), json!([["Out", out]]));
+        let cases = [
+            (
+                "holds itself",
+                json!({"structs": [chain(named("Chain", json!([])))]}),
+                "types.decl.finite",
+            ),
+            (
+                "behind a pointer",
+                json!({"structs": [chain(json!({"ptr": {"target": named("Chain", json!([]))}}))]}),
+                "ok",
+            ),
+            (
+                "through an argument",
+                json!({"structs": [pair, chain(named("Pair", json!([u8, named("Chain", json!([]))])))]}),
+                "types.decl.finite",
+            ),
+            (
+                "argument behind a pointer",
+                json!({"structs": [boxed, chain(named("Boxed", json!([named("Chain", json!([]))])))]}),
+                "ok",
+            ),
+            (
+                "through an associated type",
+                json!({"structs": [holder.clone()], "impls": [shape(named("Holder", json!([u8])))]}),
+                "types.decl.finite",
+            ),
+            (
+                "associated type elsewhere",
+                json!({"structs": [holder], "impls": [shape(u8.clone())]}),
+                "ok",
+            ),
+        ];
+        for (name, p, want) in cases {
+            assert_eq!(rule(finite_ok(&program(p))), want, "{name}");
+        }
+    }
+}
