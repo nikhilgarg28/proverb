@@ -581,8 +581,9 @@ def recordCallCases : List (String × RecordCallCase × Bool) :=
 private def unitCarrier : Ty := .logical (.ty (Kernel.c "PUnit" [1]))
 private def unitImpl : Impl :=
   { ty := unitCarrier, trait := "Charter", witness := unitCharter }
-/-- The rules at the type parameter `R: Charter`. -/
-private def atR : At := { C := v "R", W := v (dictName "R" "Charter") }
+/-- The rules at the type parameter `R: Charter`: the charter is `R`'s model
+(`core.check.trait`). -/
+private def atR : At := { C := v (modelName "R"), W := v (dictName "R" "Charter") }
 private def charterParam : List TyParam := [{ name := "R", bounds := ["Charter"] }]
 
 /-- `GenericLitmus.runtimeDeedInstanceProgram`: the generic function

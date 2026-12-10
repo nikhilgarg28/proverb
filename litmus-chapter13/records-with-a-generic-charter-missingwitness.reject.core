@@ -16,6 +16,6 @@ fn main() -> (result: val u32) {
     return (copy input.value)
 }
 
-fn forward<R: Charter; x: Asset R, s: R>(record: WrappedCarrier<R>; perm owned: Deed(R, R::Charter, x, s)) -> (result: val WrappedCarrier<R>; out: Deed(R, R::Charter, x, s)) {
+fn forward<R: Charter; x: Asset R::model, s: R::model>(record: WrappedCarrier<R>; perm owned: Deed(R::model, R::Charter, x, s)) -> (result: val WrappedCarrier<R>; out: Deed(R::model, R::Charter, x, s)) {
     return (move record; perm owned)
 }

@@ -88,6 +88,7 @@ pub fn std_declarations(
     pointer_width: u32,
 ) -> Result<Vec<(String, Covered)>, String> {
     let named = typed_out::emit_std_named(resolved, checked);
+    let supers = supertrait_impls(&named);
     let trees: Vec<_> = named
         .iter()
         .filter_map(|(_, _, t)| t.as_ref().ok())
@@ -117,8 +118,8 @@ pub fn std_declarations(
             *o = Err(("elaboration", why));
         }
     }
-    uses_only_covered(&mut out);
-    core_checks_covered(&mut out, pointer_width)?;
+    uses_only_covered(&mut out, &supers);
+    core_checks_covered(&mut out, pointer_width, &supers)?;
     Ok(out)
 }
 
@@ -129,7 +130,11 @@ pub fn std_declarations(
 /// are checked again until the checker takes them all. The checker stops
 /// at its first rejection, so this runs once per rejected declaration. A
 /// rejection no declaration owns is the error.
-fn core_checks_covered(decls: &mut [(String, Covered)], pointer_width: u32) -> Result<(), String> {
+fn core_checks_covered(
+    decls: &mut [(String, Covered)],
+    pointer_width: u32,
+    supers: &std::collections::BTreeMap<String, Vec<String>>,
+) -> Result<(), String> {
     loop {
         let trees: Vec<_> = decls
             .iter()
@@ -162,8 +167,56 @@ fn core_checks_covered(decls: &mut [(String, Covered)], pointer_width: u32) -> R
             return Err(format!("the chapter 13 checker rejects them: {e}"));
         };
         decls[i].1 = Err(("the chapter 13 checker", e.detail.clone()));
-        uses_only_covered(decls);
+        uses_only_covered(decls, supers);
     }
+}
+
+/// For each implementation, by its key, the implementations of its trait's
+/// supertraits for the same type that the standard library declares, by
+/// theirs: Core checks an implementation only with them
+/// (`core.check.trait`). Types are told apart by their head: the
+/// declaration a struct or enum type names, or the type itself.
+fn supertrait_impls<E>(
+    named: &[(u32, String, Result<proverb_typed::TypedDecl, E>)],
+) -> std::collections::BTreeMap<String, Vec<String>> {
+    use proverb_typed as t;
+    let mut traits: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    let mut impls: Vec<(String, String, String)> = vec![];
+    for (_, key, tree) in named {
+        let Ok(d) = tree else { continue };
+        match &d.kind {
+            t::DeclKind::Trait(tr) => {
+                traits.insert(
+                    d.path_of(d.path).to_string(),
+                    tr.supertraits
+                        .iter()
+                        .map(|s| d.path_of(s.r#trait).to_string())
+                        .collect(),
+                );
+            }
+            t::DeclKind::Impl(i) => {
+                let Some(tr) = &i.r#trait else { continue };
+                let head = match d.ty(i.self_ty) {
+                    t::Ty::Adt { path, .. } => d.path_of(*path).to_string(),
+                    other => format!("{other:?}"),
+                };
+                impls.push((key.clone(), d.path_of(tr.r#trait).to_string(), head));
+            }
+            _ => {}
+        }
+    }
+    impls
+        .iter()
+        .map(|(key, tr, head)| {
+            let needed = traits.get(tr).map_or(&[][..], |v| &v[..]);
+            let by = impls
+                .iter()
+                .filter(|(_, s, h)| h == head && needed.contains(s))
+                .map(|(k, _, _)| k.clone())
+                .collect();
+            (key.clone(), by)
+        })
+        .collect()
 }
 
 /// A declaration's typed tree, or why it is not covered.
@@ -176,7 +229,10 @@ pub type Covered = Result<proverb_typed::TypedDecl, (&'static str, String)>;
 /// Functions, types and traits are what a use can name; an inherent
 /// implementation is not a declaration of the core, and shares its type's
 /// path.
-fn uses_only_covered(decls: &mut [(String, Covered)]) {
+fn uses_only_covered(
+    decls: &mut [(String, Covered)],
+    supers: &std::collections::BTreeMap<String, Vec<String>>,
+) {
     let target = |key: &str| {
         ["fn ", "type ", "trait "]
             .iter()
@@ -188,22 +244,41 @@ fn uses_only_covered(decls: &mut [(String, Covered)]) {
         .filter(|(_, o)| o.is_err())
         .filter_map(|(k, _)| target(k))
         .collect();
+    let mut stopped_impls: std::collections::BTreeSet<String> = decls
+        .iter()
+        .filter(|(k, o)| o.is_err() && k.starts_with("impl "))
+        .map(|(k, _)| k.clone())
+        .collect();
     loop {
         let mut changed = false;
         for (key, outcome) in decls.iter_mut() {
             let Ok(d) = outcome else { continue };
             let own = d.paths.get(d.path.0 as usize).cloned();
-            let Some(used) = d
+            let used = d
                 .paths
                 .iter()
+                // `ModelOf<T>` names the built-in `Model` trait, whose
+                // projection elaboration reads itself (`core.check.trait`)
+                .filter(|p| p.as_str() != crate::from_typed::MODEL)
                 .find(|p| Some(*p) != own.as_ref() && stopped.contains(*p))
-                .cloned()
-            else {
-                continue;
+                .cloned();
+            let needed = supers
+                .get(key.as_str())
+                .and_then(|by| by.iter().find(|k| stopped_impls.contains(*k)));
+            let why = match (used, needed) {
+                (Some(used), _) => format!("it uses `{used}`, which is not covered"),
+                (None, Some(k)) => format!(
+                    "it needs `{}`, its type's implementation of a supertrait, which is not covered",
+                    k.trim_start_matches("impl ")
+                ),
+                (None, None) => continue,
             };
-            *outcome = Err(("uses", format!("it uses `{used}`, which is not covered")));
+            *outcome = Err(("uses", why));
             if let Some(t) = target(key) {
                 stopped.insert(t);
+            }
+            if key.starts_with("impl ") {
+                stopped_impls.insert(key.clone());
             }
             changed = true;
         }
