@@ -59,6 +59,21 @@ impl Identities {
                 hash.update(&(part.len() as u64).to_le_bytes());
                 hash.update(part.as_bytes());
             }
+            // A module's spec and implementation blocks can be written in
+            // one file (`mod.spec`): each is a file of its own, by its
+            // kind. A block that is not loaded has no declarations, and is
+            // told apart by where it is declared.
+            let id = FileId(files.len() as u32);
+            if let Some(block) = world.spec_blocks.get(&id) {
+                let kind: u8 = match block.kind {
+                    proverb_resolve::organization::BlockKind::Spec => 1,
+                    proverb_resolve::organization::BlockKind::Implementation => 2,
+                };
+                hash.update(&[kind]);
+                if block.unloaded.is_some() {
+                    hash.update(&u64::from(block.declared.1.start).to_le_bytes());
+                }
+            }
             let mut module_hash = Hasher::new();
             for part in std::iter::once(package).chain(&module.path) {
                 module_hash.update(&(part.len() as u64).to_le_bytes());
@@ -165,6 +180,11 @@ impl Identities {
 
     /// The identity of an item.
     pub fn item(&self, _world: &World, id: ItemId) -> Option<Identity> {
+        *self.by_item.get(id.0 as usize)?
+    }
+
+    /// The identity of an item.
+    pub fn item_identity(&self, id: ItemId) -> Option<Identity> {
         *self.by_item.get(id.0 as usize)?
     }
 

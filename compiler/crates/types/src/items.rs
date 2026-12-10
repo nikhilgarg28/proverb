@@ -362,6 +362,7 @@ pub struct Sigs {
     pub(crate) invalid_associated_traits: std::collections::HashSet<ItemId>,
     /// The traits that require themselves (`core.check.trait.acyclic`):
     /// no query runs over a program that holds one.
+    #[serde(serialize_with = "crate::record::sorted_set")]
     pub(crate) self_requiring_traits: std::collections::HashSet<ItemId>,
     #[serde(skip)]
     pub(crate) short_heads: std::sync::Arc<crate::associated::HeadIndex>,
@@ -493,7 +494,9 @@ mod local_functions {
         functions: &crate::record::Map<crate::record::AtKey, FnId>,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(functions.unrecorded().iter())
+        let mut entries: Vec<_> = functions.unrecorded().iter().collect();
+        entries.sort_unstable_by_key(|(at, _)| **at);
+        serializer.collect_seq(entries)
     }
 
     pub fn deserialize<'de, D: Deserializer<'de>>(
@@ -850,7 +853,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     /// that projection of std's `Model` (language item `model`).
     fn model_of(&mut self, n: Node<'r>) -> Ty {
         let args = self.args(n);
-        let world = &self.reader.resolved().world;
+        let world = self.reader.std();
         let (Some(id), [arg]) = (world.lang_item("model"), args.as_slice()) else {
             return self.unknown();
         };
@@ -883,7 +886,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         else {
             return self.unknown();
         };
-        let item = self.reader.resolved().world.item(id);
+        let item = self.reader.item(id);
         if item.kind != ItemKind::Interface {
             return self.unknown();
         }
@@ -976,7 +979,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         args: &mut Vec<Ty>,
         receiver: Option<Ty>,
     ) -> Option<usize> {
-        let file = self.reader.resolved().world.item(owner).file;
+        let file = self.reader.item(owner).file;
         let mut scope = Vec::new();
         if receiver.is_some() {
             scope.push(self_generic());
@@ -1068,7 +1071,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     }
 
     pub(crate) fn applied_data(&mut self, id: ItemId, written: Option<Node<'r>>, at: Span) -> Ty {
-        let item = self.reader.resolved().world.item(id);
+        let item = self.reader.item(id);
         let parameters = generics_of(self.reader, id);
         let args = if parameters.iter().any(|p| p.opaque_index.is_some()) {
             written
@@ -1142,7 +1145,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                     .and_then(|n| self.reader.def(self.file, n.index()))
                     .is_some_and(|d| {
                         matches!(d, Def::Item(id)
-                        if self.reader.resolved().world.item(id).kind == ItemKind::Struct
+                        if self.reader.item(id).kind == ItemKind::Struct
                             && declared_class(self.reader, id).2)
                     })
             })
@@ -1152,7 +1155,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             // an unknown argument cannot construct a checked indexed shape.
             return self.unknown();
         }
-        let expected = &self.reader.resolved().world.item(expected).name;
+        let expected = &self.reader.item(expected).name;
         self.error(Diagnostic::new(
             codes::MISMATCH,
             format!("expected a logical parameter of type `{expected}` as this index"),
@@ -1174,7 +1177,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             let Some(Def::Item(interface)) = self.reader.def(self.file, last.index()) else {
                 continue;
             };
-            if self.reader.resolved().world.item(interface).kind != ItemKind::Interface {
+            if self.reader.item(interface).kind != ItemKind::Interface {
                 continue;
             }
             let parameters = generics_of(self.reader, interface);
@@ -1206,7 +1209,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     /// The bindings `N = U` of a bound's trait, written after its
     /// arguments: each fixes one associated type of the trait, once.
     fn bindings(&mut self, interface: ItemId, receiver: Ty, arguments: &[Ty], written: Node<'r>) {
-        let item = self.reader.resolved().world.item(interface);
+        let item = self.reader.item(interface);
         let declared = self
             .reader
             .node(item.file, item.node)
@@ -1550,7 +1553,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         }
         let mut candidates = vec![];
         for app in applications {
-            let item = self.reader.resolved().world.item(app.interface);
+            let item = self.reader.item(app.interface);
             let declaration = self.reader.node(item.file, item.node);
             let member = declaration
                 .child(K::ItemList)
@@ -1621,7 +1624,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     }
 
     fn alive_type(&mut self, item: ItemId, use_site: Node<'r>) -> Ty {
-        let declaration = self.reader.resolved().world.item(item);
+        let declaration = self.reader.item(item);
         let tree = self.reader.tree(declaration.file);
         let Some(parameter) = tree
             .node(declaration.node)
@@ -1668,7 +1671,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         };
         let def = self.reader.def(self.file, last.index());
         if let Some(Def::Item(id)) = def
-            && self.reader.resolved().world.item(id).kind == ItemKind::Perm
+            && self.reader.item(id).kind == ItemKind::Perm
             && self
                 .reader
                 .resolved
@@ -1678,8 +1681,9 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             return self.alive_type(id, n);
         }
         if let Some(Def::Item(id)) = def
-            && self.reader.resolved().world.item(id).kind == ItemKind::Perm
-            && self.reader.resolved().world.is_std_item(id, "perm", "Deed")
+            && self.reader.item(id).kind == ItemKind::Perm
+            // the item read above is std's or not by its identity
+            && self.reader.unrecorded().world.is_std_item(id, "perm", "Deed")
         {
             let args = self.args(n);
             if args.len() != 1
@@ -1700,7 +1704,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             let Some(Def::Item(id)) = def else {
                 return self.unknown();
             };
-            let item = self.reader.resolved().world.item(id);
+            let item = self.reader.item(id);
             let declaration = self.reader.node(item.file, item.node);
             let Some(indices) = declaration.child(K::Params) else {
                 return self.unknown();
@@ -1787,7 +1791,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 self.unknown()
             }
             Some(Def::Item(id)) => {
-                let item = self.reader.resolved().world.item(id);
+                let item = self.reader.item(id);
                 match item.kind {
                     ItemKind::Struct | ItemKind::Enum | ItemKind::Union => {
                         self.applied_data(id, last_args(n), last.span())
@@ -1837,7 +1841,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             return self.unknown();
         };
         if self.expanding.contains(&id) {
-            let name = self.reader.resolved().world.item(id).name.clone();
+            let name = self.reader.item(id).name.clone();
             let d = Diagnostic::new(
                 codes::ALIAS_CYCLE,
                 format!("the type `{name}` is defined in terms of itself"),
@@ -1887,7 +1891,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
 /// through another trait: its `Self` and a parameter it bounds are then
 /// `Logical` (`types.logical.snapshot`).
 pub(crate) fn trait_logical(reader: &Reader<'_>, id: ItemId, seen: &mut Vec<ItemId>) -> bool {
-    let item = reader.resolved().world.item(id);
+    let item = reader.item(id);
     if item.kind != ItemKind::Interface || seen.contains(&id) {
         return false;
     }
@@ -1920,7 +1924,7 @@ fn logical_bound(reader: &Reader<'_>, mut def: Def) -> bool {
                     return false;
                 }
                 seen.push(id);
-                let it = reader.resolved().world.item(id);
+                let it = reader.item(id);
                 if it.kind == ItemKind::Interface {
                     return false;
                 }
@@ -1949,7 +1953,7 @@ fn opaque_index_type(reader: &Reader<'_>, mut def: Def) -> Option<ItemId> {
             return None;
         }
         seen.push(id);
-        let item = reader.resolved().world.item(id);
+        let item = reader.item(id);
         let decl = reader.node(item.file, item.node);
         if decl.child(K::Generics).is_some() {
             return None;
@@ -1991,7 +1995,7 @@ pub(crate) fn index_parameters<S: Store>(
     interface: ItemId,
     member_token: u32,
 ) -> Vec<(FileId, Span, Ty)> {
-    let item = lower.reader.resolved().world.item(interface);
+    let item = lower.reader.item(interface);
     let file = item.file;
     let tree = lower.reader.tree(file);
     let Some(member) = tree
@@ -2161,7 +2165,7 @@ pub(crate) fn self_generic() -> Generic {
 }
 
 fn generics_of(reader: &Reader<'_>, id: ItemId) -> Vec<Generic> {
-    let item = reader.resolved().world.item(id);
+    let item = reader.item(id);
     let decl = reader.node(item.file, item.node);
     read_generics(reader, item.file, decl, &[])
 }
@@ -2169,7 +2173,7 @@ fn generics_of(reader: &Reader<'_>, id: ItemId) -> Vec<Generic> {
 /// What the class of a struct, enum or union says: `Copy`, `!Discard`,
 /// `Logical`; and where the class is written.
 pub(crate) fn declared_class(reader: &Reader<'_>, id: ItemId) -> (bool, bool, bool, Option<Span>) {
-    let item = reader.resolved().world.item(id);
+    let item = reader.item(id);
     // An open struct of a spec has its classes where the spec writes them
     // (`mod.spec.fields`, RFC 0051).
     let (file, node) = if reader.unrecorded().world.spec_declarations.is_empty() {
@@ -2313,7 +2317,7 @@ fn logical_type_node(reader: &Reader<'_>, file: FileId, n: Node<'_>) -> bool {
                             .is_some_and(|(_, standing, _)| standing == Standing::Family)
                 }
                 Some(Def::Item(id)) => {
-                    let item = reader.resolved().world.item(id);
+                    let item = reader.item(id);
                     match item.kind {
                         ItemKind::Perm | ItemKind::Prop => true,
                         ItemKind::Struct | ItemKind::Enum => declared_class(reader, id).2,
@@ -2335,10 +2339,7 @@ fn linear_logical_result(reader: &Reader<'_>, file: FileId, node: Node<'_>) -> b
     else {
         return false;
     };
-    if !matches!(
-        reader.resolved().world.item(id).kind,
-        ItemKind::Struct | ItemKind::Enum
-    ) {
+    if !matches!(reader.item(id).kind, ItemKind::Struct | ItemKind::Enum) {
         return false;
     }
     let (_, linear, logical, _) = declared_class(reader, id);
@@ -2349,14 +2350,15 @@ fn linear_logical_result(reader: &Reader<'_>, file: FileId, node: Node<'_>) -> b
 /// on its own, on `threads` threads, then put together in the order of the
 /// files.
 pub(crate) fn collect(resolved: &Resolved, threads: usize) -> Sigs {
-    collect_with_cache(resolved, threads, None).0
+    collect_with_cache(resolved, threads, None, false).0
 }
 
 pub(crate) fn collect_with_cache(
     resolved: &Resolved,
     threads: usize,
     cache: Option<(&dyn SourceCache, &Revisions)>,
-) -> (Sigs, Reuse) {
+    verify: bool,
+) -> (Sigs, Reuse, Vec<FileId>) {
     let world = &resolved.world;
     let heads = std::sync::Arc::new(crate::associated::HeadIndex::new(&Reader::new(resolved)));
     let aliases: crate::record::ItemTable<(FileId, u32)> = world
@@ -2383,6 +2385,12 @@ pub(crate) fn collect_with_cache(
     } else {
         world.files.len().div_ceil(runs).max(1)
     };
+    // what collecting a file may record reads no signatures
+    let empty = Sigs::default();
+    let current = cache.map(|(_, revisions)| {
+        crate::keys::Current::new(resolved, revisions, &empty, [0; 32], false)
+    });
+    let cache = cache.map(|(cache, _)| cache);
     let parts = proverb_resolve::in_parallel(world.files.len().div_ceil(per), threads, |r| {
         let start = r * per;
         let end = (start + per).min(world.files.len());
@@ -2390,44 +2398,57 @@ pub(crate) fn collect_with_cache(
             short_heads: heads.clone(),
             ..Default::default()
         };
-        // with a cache, each run is one file (`per` is 1)
-        let cached = cache.map(|(cache, revisions)| {
-            (
-                cache,
-                revisions.signature_shard(start, end),
-                revisions.identities.file(FileId(start as u32)),
-            )
-        });
-        if let Some((cache, key, archive)) = cached
-            && let Some(bytes) = cache.read("module-signatures", archive, [0; 32], key)
-            && let Ok(mut previous) = postcard::from_bytes::<Sigs>(&bytes)
-            && previous.interner.standalone()
-        {
-            for index in start..end {
-                check_class_arguments(&mut previous, &Reader::new(resolved), FileId(index as u32));
+        // with a cache, each run is one file (`per` is 1), filed by the
+        // file's text and what collecting it read (RFC 0056)
+        if let Some((cache, current)) = cache.zip(current.as_ref()) {
+            let file = FileId(start as u32);
+            let shard = crate::replay::Shard::new(resolved, current, file);
+            if let Some(mut previous) = shard.lookup(cache)
+                && previous.interner.standalone()
+            {
+                let mut differs = false;
+                if verify {
+                    // the same signatures as collecting afresh, or a
+                    // reported difference
+                    collect_file(&mut sigs, resolved, &aliases, &items_of[start], file);
+                    if shard.encode(&sigs) != shard.encode(&previous) {
+                        differs = true;
+                        previous = sigs;
+                    }
+                }
+                check_class_arguments(&mut previous, &Reader::new(resolved), file);
+                return (previous, true, differs);
             }
-            return (previous, true);
+            let ((), deps) = crate::record::scoped(|| {
+                collect_file(&mut sigs, resolved, &aliases, &items_of[start], file);
+            });
+            if sigs.diags.is_empty() {
+                shard.store(cache, &sigs, &deps);
+            }
+            check_class_arguments(&mut sigs, &Reader::new(resolved), file);
+            return (sigs, false, false);
         }
         for (i, items) in items_of.iter().enumerate().skip(start).take(per) {
             collect_file(&mut sigs, resolved, &aliases, items, FileId(i as u32));
         }
-        if let Some((cache, key, archive)) = cached
-            && sigs.diags.is_empty()
-            && let Ok(bytes) = postcard::to_allocvec(&sigs)
-        {
-            cache.write("module-signatures", archive, [0; 32], key, bytes);
-        }
         for index in start..end {
             check_class_arguments(&mut sigs, &Reader::new(resolved), FileId(index as u32));
         }
-        (sigs, false)
+        (sigs, false, false)
     });
     let mut reuse = Reuse::default();
+    let mut differs = Vec::new();
     let mut sigs = merge(
-        parts.into_iter().map(|(sigs, hit)| {
-            reuse.record(hit);
-            sigs
-        }),
+        parts
+            .into_iter()
+            .enumerate()
+            .map(|(i, (sigs, hit, differ))| {
+                reuse.record(hit);
+                if differ {
+                    differs.push(FileId(i as u32));
+                }
+                sigs
+            }),
         aliases,
         |id| world.item(id).file,
     );
@@ -2497,7 +2518,7 @@ pub(crate) fn collect_with_cache(
     sigs.model_trait = resolved.world.lang_item("model");
     sigs.list_adt = resolved.world.lang_item("list");
     sigs.unreachable = resolved.world.lang_item("unreachable");
-    (sigs, reuse)
+    (sigs, reuse, differs)
 }
 
 fn check_class_arguments(sigs: &mut Sigs, reader: &Reader<'_>, file_id: FileId) {
@@ -2710,7 +2731,11 @@ fn collect_file(
                         fields.push(FieldSig {
                             name: name.text(text).to_string(),
                             ty: lower.ty(tnode),
-                            vis: reader.resolved().world.visibility_of(file, f).min(item.vis),
+                            vis: reader
+                                .unrecorded()
+                                .world
+                                .visibility_of(file, f)
+                                .min(item.vis),
                             span: name.span(),
                             logical,
                             proof: tnode.kind() == K::ProofType,
@@ -3370,7 +3395,7 @@ fn implementation(
             .note("the compiler derives `Copy`, `Logical` and `!Discard`, and checks what each requires of the fields"),
         ));
     }
-    let id = ImplId(sigs.impls.len() as u32);
+    let id = ImplId(sigs.impls.unrecorded().len() as u32);
     sigs.impls.push(ImplSig {
         file,
         node: n.index(),
@@ -3399,7 +3424,7 @@ fn implementation(
             sigs.impls[id.0 as usize].application(),
         );
         if let Some((Def::Item(iface), _)) = &sigs.impls[id.0 as usize].interface {
-            let decl = reader.resolved().world.item(*iface);
+            let decl = reader.item(*iface);
             sigs.fns[fid.0 as usize].vis = decl.vis;
             sigs.fns[fid.0 as usize].visibility_file = decl.file;
         }
@@ -3440,7 +3465,7 @@ fn function(
     if reader
         .resolved
         .world
-        .in_std(reader.resolved().world.file(file).module)
+        .in_std(reader.unrecorded().world.file(file).module)
         && n.child(K::TrustedNote).is_some()
         && let Some(named) = n.child(K::Ret).and_then(|ret| ret.child(K::NamedRet))
     {
@@ -3491,7 +3516,7 @@ fn function(
             .filter_map(last_segment)
             .any(|token| {
                 matches!(reader.def(file, token.index()), Some(Def::Item(id))
-                if reader.resolved().world.item(id).kind == ItemKind::Perm)
+                if reader.item(id).kind == ItemKind::Perm)
             });
     let mut filled = Vec::new();
     let mut lower = Lower {
@@ -3588,7 +3613,8 @@ fn function(
                         None
                     };
                     let deed = matches!(declaration, Some(Def::Item(id))
-                        if reader.resolved().world.is_std_item(id, "perm", "Deed"));
+                        if reader.item(id).kind == ItemKind::Perm
+                            && reader.unrecorded().world.is_std_item(id, "perm", "Deed"));
                     returns_named_deed |= logic && deed;
                     if logical_type_node(lower.reader, file, tnode)
                         && !deed
@@ -3655,10 +3681,7 @@ fn function(
                 let Def::Item(item) = reader.def(file, name.index())? else {
                     return None;
                 };
-                if !matches!(
-                    reader.resolved().world.item(item).kind,
-                    ItemKind::Struct | ItemKind::Type
-                ) {
+                if !matches!(reader.item(item).kind, ItemKind::Struct | ItemKind::Type) {
                     return None;
                 }
                 Some(RecordEntry {
@@ -3715,13 +3738,14 @@ fn function(
             Some(lower.ty(bound.child(K::PathType)?))
         })
         .collect();
-    let id = FnId(sigs.fns.len() as u32);
+    let id = FnId(sigs.fns.unrecorded().len() as u32);
     sigs.fns.push(FnSig {
         name: name.map_or_else(String::new, |n| n.text(text).to_string()),
         file,
         node: n.index(),
         name_span: name.map_or(n.span(), |n| n.span()),
-        vis: reader.resolved().world.visibility_of(file, n),
+        // the file's own declaration, which its text covers
+        vis: reader.unrecorded().world.visibility_of(file, n),
         visibility_file: file,
         generics,
         logical_results,

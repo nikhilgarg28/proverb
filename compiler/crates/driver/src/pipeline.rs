@@ -564,6 +564,16 @@ pub fn load(
                 proverb_types::whole_reads()
             );
         }
+        if let Some(&file) = reuse.signatures_differ.first() {
+            return Err(Failure::new(
+                906,
+                format!(
+                    "the stored signatures of {} differ from those collected afresh",
+                    resolved.world.file(file).path
+                ),
+                "This is a compiler bug: please report it. Removing target/proverb-cache works around it.",
+            ));
+        }
         if let Some(&id) = reuse.differs.first() {
             let f = &checked.sigs.fns[id.0 as usize];
             return Err(Failure::new(
