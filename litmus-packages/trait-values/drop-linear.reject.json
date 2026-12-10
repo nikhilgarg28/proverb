@@ -1,0 +1,18 @@
+{
+  "question": "Is a trait value whose bound says `?Discard` linear, so that dropping it is rejected?",
+  "spec": [
+    "gen.any.class"
+  ],
+  "rfc": "0012",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\n\nfn lose(d: Any<|S: Show + ?Discard| Box<S>>) {}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern, tuple-struct construction) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`d` is linear"
+  }
+}

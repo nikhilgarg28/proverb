@@ -1,0 +1,18 @@
+{
+  "question": "Is a `move` closure that captures a value of a destructured type rejected when it leaves the block?",
+  "spec": [
+    "gen.any.scope"
+  ],
+  "rfc": "0012",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\ntype AnyShow = Any<|S: Show| Box<S>>;\n\nfn leak(d: AnyShow) -> u32 {\n    let f = { let Any(b) = d; move |x: u32| b.show() + x };\n    0\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern, tuple-struct construction) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot leave the scope of the hidden type"
+  }
+}

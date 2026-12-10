@@ -159,7 +159,8 @@ rule introduces neither type-parameterized associated types nor Try semantics.
 ## Not in the first version
 
 r[gen.no-dyn]
-There are no trait values: no dynamic dispatch through a trait.
+A trait is not a type. The trait values are the values of the types
+`Any<|S: B| Body>` ([gen.any.type](23-trait-values.md)).
 
 ## Compilation of generics
 

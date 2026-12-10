@@ -1,0 +1,14 @@
+{
+  "question": "May the body of an open consume a linear payload whose type mentions the open's name before it exits?",
+  "spec": [
+    "core.any.exit"
+  ],
+  "rfc": "0022",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Job { fn run(self) -> u32; }\n\nfn go(d: Any<|S: Job + ?Discard| Box<S>>) -> u32 {\n    let Any(b) = d;\n    Box::into_inner(b).run()\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern) is not implemented; this is paper source for RFC 0022's core rules. `Box`, `BoxIn`, `Book` and `abandon` are as RFC 0012 assumes."
+  }
+}
