@@ -248,6 +248,14 @@ def inherentMethod : MethodCandidate := ⟨"inherent", none, true⟩
 #guard hasGlob (.group ["crate"] [.leaf (.name ["a"]), .group ["b"] [.leaf (.glob [])]])
 #guard !hasGlob (.group ["crate"] [.leaf (.name ["a"]), .leaf .selfName])
 
+-- RFC 0050 U1
+#guard unusedImports
+  [⟨"root", "f", ["f"], false⟩, ⟨"root", "_", ["U"], false⟩, ⟨"root", "g", ["g"], true⟩,
+   ⟨"probe", "h", ["f"], false⟩]
+  [⟨"root", some "f", "f"⟩, ⟨"root", none, "U"⟩] == ["h"]
+#guard unusedImports [⟨"root", "f", ["f"], false⟩] [⟨"probe", some "f", "f"⟩] == ["f"]
+#guard unusedImports [⟨"root", "T", ["T"], false⟩] [⟨"root", none, "T"⟩] == []
+
 def x : Binding := ⟨a, "x", .value, "real-x", .everywhere⟩
 def hidden : Binding := ⟨a, "hidden", .value, "hidden", .within a⟩
 
