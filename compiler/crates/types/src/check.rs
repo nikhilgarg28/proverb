@@ -2729,6 +2729,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Ok(crate::queries::CallEvidence::Satisfied(selected, picked))
                     if self.cx.locals || self.cx.impl_equalities =>
                 {
+                    // whether any implementation has equality bounds
+                    crate::record::record(crate::record::Dep::Derived(4));
                     let found = self.call_impls(&required, &picked, 0);
                     if let Some(found) = &found
                         && self.cx.impl_equalities

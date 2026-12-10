@@ -46,6 +46,8 @@ impl<'a> Values<'a> {
         this
     }
     fn cached_adt(&self, id: ItemId) -> Result<(), String> {
+        // worked out before any body, over every extern type's fields
+        crate::record::record(crate::record::Dep::Derived(2));
         self.seen
             .get(&id)
             .and_then(|r| r.as_ref())

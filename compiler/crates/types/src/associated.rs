@@ -134,8 +134,16 @@ impl HeadIndex {
         receiver: Root,
         name: &str,
     ) -> Option<Vec<ItemId>> {
-        let world = &reader.resolved().world;
-        let here = world.file(file).module;
+        // The heads read are those of the receiver's implementations, and
+        // those whose receiver is not known (RFC 0056).
+        use crate::record::{Dep, record};
+        match receiver {
+            Root::Data(id) => record(Dep::ImplsOf(id)),
+            Root::Primitive(_) => record(Dep::Whole),
+        }
+        record(Dep::Derived(3));
+        let world = &reader.unrecorded().world;
+        let here = reader.file(file).module;
         let mut out = Vec::new();
         for head in self
             .roots
@@ -144,7 +152,8 @@ impl HeadIndex {
             .flatten()
             .chain(&self.unknown)
         {
-            let item = world.item(head.interface);
+            let item = reader.item(head.interface);
+            record(Dep::File(head.file));
             if !world.visible(item, file) {
                 continue;
             }

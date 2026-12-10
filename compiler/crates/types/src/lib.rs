@@ -234,7 +234,12 @@ fn run(
         }
         // what the check consults: kept to measure how far reads are
         // narrowed (RFC 0056 step 2); keys still cover the whole program
-        let (body, deps) = record::scoped(|| check::check_fn(&cx, id));
+        let (body, deps) = record::scoped(|| {
+            // every body reads the standard library and its own file
+            record::record(record::Dep::Std);
+            record::record(record::Dep::File(signature.file));
+            check::check_fn(&cx, id)
+        });
         if deps.contains(&record::Dep::Whole) {
             WHOLE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
