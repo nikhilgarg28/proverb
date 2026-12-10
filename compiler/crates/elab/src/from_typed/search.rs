@@ -33,6 +33,99 @@ impl c::check::Search for FactSearch {
     ) -> Option<c::Tm> {
         solve(k, l, a)
     }
+
+    fn complete(
+        &self,
+        k: &c::kernel::Kernel<'_>,
+        l: &[(String, c::LogicalTy)],
+        t: &c::Tm,
+        a: &c::LogicalTy,
+    ) -> Option<Vec<(u32, c::Tm)>> {
+        complete_holes(k, l, t, a)
+    }
+}
+
+/// A term for each hole of `t`, written where a term of type `a` is
+/// wanted. A call written at its type (`let x: T = f(..); x`) whose
+/// logical arguments are holes finds them by matching `T` with the type
+/// wanted (first-order, no unfolding); each proof hole, written at its
+/// goal outside any binder, is then the search's at that goal.
+pub(super) fn complete_holes(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    t: &c::Tm,
+    a: &c::LogicalTy,
+) -> Option<Vec<(u32, c::Tm)>> {
+    let mut fills: Vec<(u32, c::Tm)> = vec![];
+    if let (c::Tm::LetE { ty, value, body }, c::LogicalTy::Ty { r#type: want }) = (t, a)
+        && **body == (c::Tm::Bound { i: 0 })
+        && !matches!(**value, c::Tm::Hole { .. })
+    {
+        let name = |id: u32| format!("?hole{id}");
+        let metas: Vec<u32> = ty.holes().into_iter().map(|(i, _)| i).collect();
+        let as_vars: Vec<(u32, c::Tm)> = metas
+            .iter()
+            .map(|i| (*i, c::Tm::Var { x: name(*i) }))
+            .collect();
+        let pattern = ty.fill(&as_vars);
+        let mut solved: Vec<(String, Option<c::Tm>)> =
+            metas.iter().map(|i| (name(*i), None)).collect();
+        super::logic::first_order_match(&pattern, want, &mut solved);
+        for (i, (_, v)) in metas.iter().zip(solved) {
+            fills.push((*i, v?));
+        }
+    }
+    proofs(k, l, t, 0, &mut fills)?;
+    t.holes()
+        .iter()
+        .all(|(i, _)| fills.iter().any(|(j, _)| j == i))
+        .then_some(fills)
+}
+
+/// The proof holes of `t` under `depth` binders, each solved at its goal
+/// with the holes `fills` already has filled in.
+fn proofs(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    t: &c::Tm,
+    depth: u32,
+    fills: &mut Vec<(u32, c::Tm)>,
+) -> Option<()> {
+    match t {
+        c::Tm::LetE { ty, value, body }
+            if matches!(**value, c::Tm::Hole { .. }) && **body == (c::Tm::Bound { i: 0 }) =>
+        {
+            let c::Tm::Hole { id } = **value else {
+                return None;
+            };
+            if depth > 0 || fills.iter().any(|(j, _)| *j == id) {
+                return (depth == 0).then_some(());
+            }
+            let goal = ty.fill(fills);
+            proofs(k, l, &goal, depth, fills)?;
+            let goal = goal.fill(fills);
+            if !goal.holes().is_empty() {
+                return None;
+            }
+            let p = solve(k, l, &c::LogicalTy::Ty { r#type: goal })?;
+            fills.push((id, p));
+            Some(())
+        }
+        c::Tm::App { f, a } => {
+            proofs(k, l, f, depth, fills)?;
+            proofs(k, l, a, depth, fills)
+        }
+        c::Tm::LetE { ty, value, body } => {
+            proofs(k, l, ty, depth, fills)?;
+            proofs(k, l, value, depth, fills)?;
+            proofs(k, l, body, depth + 1, fills)
+        }
+        c::Tm::Lam { domain, body } | c::Tm::Pi { domain, body } => {
+            proofs(k, l, domain, depth, fills)?;
+            proofs(k, l, body, depth + 1, fills)
+        }
+        _ => Some(()),
+    }
 }
 
 /// The newest fact in `l` whose type converts to `a`.
@@ -41,18 +134,33 @@ fn fact(
     l: &[(String, c::LogicalTy)],
     a: &c::LogicalTy,
 ) -> Option<c::Tm> {
-    if let Some((x, _)) = l
-        .iter()
-        .rev()
-        .find(|(_, b)| matches!(b, c::LogicalTy::Ty { .. }) && k.conv(l, b, a))
-    {
-        return Some(c::Tm::Var { x: x.clone() });
-    }
-    facts(l)
+    let c::LogicalTy::Ty { r#type: goal } = a else {
+        return l
+            .iter()
+            .rev()
+            .find(|(_, b)| matches!(b, c::LogicalTy::Ty { .. }) && k.conv(l, b, a))
+            .map(|(x, _)| c::Tm::Var { x: x.clone() });
+    };
+    // The facts in scope, newest first, then the parts of conjunctions,
+    // compared with the goal in one pass of the kernel.
+    let parts: Vec<(c::Tm, c::Tm)> = facts(l)
         .into_iter()
         .filter(|(p, _)| !matches!(p, c::Tm::Var { .. }))
-        .find(|(_, b)| k.conv(l, &c::LogicalTy::Ty { r#type: b.clone() }, a))
-        .map(|(p, _)| p)
+        .collect();
+    let mut proofs: Vec<c::Tm> = vec![];
+    let mut props: Vec<&c::Tm> = vec![];
+    for (x, b) in l.iter().rev() {
+        if let c::LogicalTy::Ty { r#type } = b {
+            proofs.push(c::Tm::Var { x: x.clone() });
+            props.push(r#type);
+        }
+    }
+    for (p, b) in &parts {
+        proofs.push(p.clone());
+        props.push(b);
+    }
+    let i = k.first_same(l, goal, &props)?;
+    Some(proofs.swap_remove(i))
 }
 
 /// [`facts`], for the `linear` procedure.
@@ -391,7 +499,80 @@ pub(super) fn solve(
     l: &[(String, c::LogicalTy)],
     a: &c::LogicalTy,
 ) -> Option<c::Tm> {
+    // A field of a record value written out is that value (iota, no
+    // unfolding): a tuple result's parts read where the result is known.
+    let a = match a {
+        c::LogicalTy::Ty { r#type } if has_record_field(r#type) => &c::LogicalTy::Ty {
+            r#type: record_fields(r#type),
+        },
+        _ => a,
+    };
     derive(k, l, a).or_else(|| forward_step(k, l, a))
+}
+
+fn has_record_field(t: &c::Tm) -> bool {
+    match t {
+        c::Tm::Field { t, .. } => matches!(**t, c::Tm::Record { .. }) || has_record_field(t),
+        c::Tm::App { f, a } => has_record_field(f) || has_record_field(a),
+        c::Tm::Lam { domain, body } | c::Tm::Pi { domain, body } => {
+            has_record_field(domain) || has_record_field(body)
+        }
+        c::Tm::LetE { ty, value, body } => {
+            has_record_field(ty) || has_record_field(value) || has_record_field(body)
+        }
+        c::Tm::Record { values, .. } | c::Tm::Variant { values, .. } => {
+            values.iter().any(has_record_field)
+        }
+        _ => false,
+    }
+}
+
+/// `t` with each field of a record value written out replaced by that
+/// field's value.
+fn record_fields(t: &c::Tm) -> c::Tm {
+    let go = |t: &c::Tm| Box::new(record_fields(t));
+    match t {
+        c::Tm::Field { t: r, f } => match record_fields(r) {
+            c::Tm::Record {
+                s: c::Shape::Record { fields, .. },
+                values,
+            } if fields.len() == values.len() => match fields.iter().position(|(g, _)| g == f) {
+                Some(i) => values[i].clone(),
+                None => c::Tm::Field {
+                    t: go(r),
+                    f: f.clone(),
+                },
+            },
+            r => c::Tm::Field {
+                t: Box::new(r),
+                f: f.clone(),
+            },
+        },
+        c::Tm::App { f, a } => apps(record_fields(f), [record_fields(a)]),
+        c::Tm::Lam { domain, body } => c::Tm::Lam {
+            domain: go(domain),
+            body: go(body),
+        },
+        c::Tm::Pi { domain, body } => c::Tm::Pi {
+            domain: go(domain),
+            body: go(body),
+        },
+        c::Tm::LetE { ty, value, body } => c::Tm::LetE {
+            ty: go(ty),
+            value: go(value),
+            body: go(body),
+        },
+        c::Tm::Record { s, values } => c::Tm::Record {
+            s: s.clone(),
+            values: values.iter().map(record_fields).collect(),
+        },
+        c::Tm::Variant { s, v, values } => c::Tm::Variant {
+            s: s.clone(),
+            v: v.clone(),
+            values: values.iter().map(record_fields).collect(),
+        },
+        _ => t.clone(),
+    }
 }
 
 /// The name of a fact [`forward_step`] adds.
@@ -1265,7 +1446,8 @@ pub(super) fn abstract_term(t: &c::Tm, target: &c::Tm, depth: u32) -> Option<c::
             r: Box::new(abstract_term(r, target, depth)?),
             arms: abstract_all(arms, target, depth)?,
         },
-        c::Tm::ShapeTy { .. } | c::Tm::Unrepresented { .. } => t.clone(),
+        // A hole names no variable: its goal, beside it, is abstracted.
+        c::Tm::ShapeTy { .. } | c::Tm::Unrepresented { .. } | c::Tm::Hole { .. } => t.clone(),
         _ => return None,
     })
 }
