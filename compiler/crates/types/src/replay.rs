@@ -52,7 +52,7 @@ pub(crate) struct Revisions {
     standard: Vec<bool>,
     modules: Vec<(Revision, Vec<ItemId>)>,
     function_headers: Vec<Option<Revision>>,
-    pub(crate) identities: Identities,
+    pub(crate) identities: std::sync::Arc<Identities>,
     pub(crate) units: Units,
     /// the standard library's texts by path (`Dep::Std`)
     pub(crate) std: Revision,
@@ -426,9 +426,12 @@ fn components(n: usize, edges: &[Vec<u32>]) -> Vec<Vec<u32>> {
 }
 
 impl Revisions {
-    pub(crate) fn new(resolved: &Resolved, target: proverb_target::Target) -> Self {
+    pub(crate) fn new(
+        resolved: &Resolved,
+        target: proverb_target::Target,
+        identities: std::sync::Arc<Identities>,
+    ) -> Self {
         let world = &resolved.world;
-        let identities = Identities::new(world);
         let by_identity = Names::Identities(&identities, world);
         let mut layout = Hasher::new();
         write(&mut layout, &target);

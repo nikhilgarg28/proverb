@@ -366,6 +366,9 @@ pub struct Sigs {
     #[serde(skip)]
     pub(crate) short_heads: std::sync::Arc<crate::associated::HeadIndex>,
     pub target: proverb_target::Target,
+    /// Every declaration's identity (RFC 0056).
+    #[serde(skip)]
+    pub identities: std::sync::Arc<crate::identity::Identities>,
     /// Resolved targets of nongeneric extern aliases, for checking/publication.
     #[serde(skip)]
     pub foreign_aliases: crate::record::ItemTable<Ty>,

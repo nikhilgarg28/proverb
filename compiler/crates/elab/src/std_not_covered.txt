@@ -9,55 +9,55 @@ impl std::lifetime::Ref	typed trees: a declaration with a logical or const param
 impl std::lifetime::Ref	typed trees: a declaration with a logical or const parameter
 impl std::lifetime::RefMut	typed trees: a declaration with a logical or const parameter
 impl std::lifetime::State	uses: it uses `std::lifetime::State::cases`, which is not covered
-impl std::lifetime::impl#4	uses: it uses `std::lifetime::impl#4::comm`, which is not covered
-impl std::logical::impl#3	uses: it uses `std::logical::impl#3::sum`, which is not covered
-impl std::logical::impl#4	uses: it uses `std::logical::impl#4::difference`, which is not covered
-impl std::logical::impl#5	uses: it uses `std::logical::impl#5::product`, which is not covered
-impl std::logical::impl#6	uses: it uses `std::logical::impl#6::quotient`, which is not covered
-impl std::logical::impl#7	uses: it uses `std::logical::impl#7::remainder`, which is not covered
-impl std::logical::impl#8	uses: it uses `std::logical::impl#8::intersection`, which is not covered
-impl std::logical::impl#9	uses: it uses `std::logical::impl#9::unite`, which is not covered
-impl std::logical::impl#10	uses: it uses `std::logical::impl#10::symmetric_difference`, which is not covered
-impl std::logical::impl#11	uses: it uses `std::logical::impl#11::shift_left`, which is not covered
-impl std::logical::impl#12	uses: it uses `std::logical::impl#12::shift_right`, which is not covered
-impl std::logical::impl#13	uses: it uses `std::logical::impl#13::sum`, which is not covered
-impl std::logical::impl#14	uses: it uses `std::logical::impl#14::difference`, which is not covered
-impl std::logical::impl#15	uses: it uses `std::logical::impl#15::product`, which is not covered
-impl std::logical::impl#16	uses: it uses `std::logical::impl#16::quotient`, which is not covered
-impl std::logical::impl#17	uses: it uses `std::logical::impl#17::remainder`, which is not covered
-impl std::logical::impl#18	uses: it uses `std::logical::impl#18::negation`, which is not covered
-impl std::logical::impl#19	uses: it uses `std::logical::impl#19::intersection`, which is not covered
-impl std::logical::impl#20	uses: it uses `std::logical::impl#20::unite`, which is not covered
-impl std::logical::impl#21	uses: it uses `std::logical::impl#21::symmetric_difference`, which is not covered
-impl std::logical::impl#22	uses: it uses `std::logical::impl#22::shift_left`, which is not covered
-impl std::logical::impl#23	uses: it uses `std::logical::impl#23::shift_right`, which is not covered
-impl std::logical::impl#24	uses: it uses `std::logical::impl#24::complement`, which is not covered
-impl std::ops::impl#0	uses: it uses `std::ops::Assurance`, which is not covered
-impl std::ops::impl#1	uses: it uses `std::ops::Assurance`, which is not covered
+impl std::lifetime::impl#0bf84a21	uses: it uses `std::lifetime::impl#0bf84a21::comm`, which is not covered
+impl std::logical::impl#86a50b86	uses: it uses `std::logical::impl#86a50b86::sum`, which is not covered
+impl std::logical::impl#ae90f975	uses: it uses `std::logical::impl#ae90f975::difference`, which is not covered
+impl std::logical::impl#858869df	uses: it uses `std::logical::impl#858869df::product`, which is not covered
+impl std::logical::impl#4e2aa205	uses: it uses `std::logical::impl#4e2aa205::quotient`, which is not covered
+impl std::logical::impl#c6235946	uses: it uses `std::logical::impl#c6235946::remainder`, which is not covered
+impl std::logical::impl#a447b384	uses: it uses `std::logical::impl#a447b384::intersection`, which is not covered
+impl std::logical::impl#bb6fb43e	uses: it uses `std::logical::impl#bb6fb43e::unite`, which is not covered
+impl std::logical::impl#a0930c70	uses: it uses `std::logical::impl#a0930c70::symmetric_difference`, which is not covered
+impl std::logical::impl#4eeafce1	uses: it uses `std::logical::impl#4eeafce1::shift_left`, which is not covered
+impl std::logical::impl#b7341747	uses: it uses `std::logical::impl#b7341747::shift_right`, which is not covered
+impl std::logical::impl#88a8e849	uses: it uses `std::logical::impl#88a8e849::sum`, which is not covered
+impl std::logical::impl#fef13f3d	uses: it uses `std::logical::impl#fef13f3d::difference`, which is not covered
+impl std::logical::impl#1ec99b34	uses: it uses `std::logical::impl#1ec99b34::product`, which is not covered
+impl std::logical::impl#48db288a	uses: it uses `std::logical::impl#48db288a::quotient`, which is not covered
+impl std::logical::impl#2eeebbf3	uses: it uses `std::logical::impl#2eeebbf3::remainder`, which is not covered
+impl std::logical::impl#0d708dd1	uses: it uses `std::logical::impl#0d708dd1::negation`, which is not covered
+impl std::logical::impl#393e2048	uses: it uses `std::logical::impl#393e2048::intersection`, which is not covered
+impl std::logical::impl#31e153a6	uses: it uses `std::logical::impl#31e153a6::unite`, which is not covered
+impl std::logical::impl#eccd8c82	uses: it uses `std::logical::impl#eccd8c82::symmetric_difference`, which is not covered
+impl std::logical::impl#677f8174	uses: it uses `std::logical::impl#677f8174::shift_left`, which is not covered
+impl std::logical::impl#61a4ca87	uses: it uses `std::logical::impl#61a4ca87::shift_right`, which is not covered
+impl std::logical::impl#8ecb0cb6	uses: it uses `std::logical::impl#8ecb0cb6::complement`, which is not covered
+impl std::ops::impl#6f16e190	uses: it uses `std::ops::Assurance`, which is not covered
+impl std::ops::impl#0203b1e4	uses: it uses `std::ops::Assurance`, which is not covered
 impl std::option::Option	uses: it uses `std::option::Option::unwrap`, which is not covered
-impl std::option::impl#1	uses: it uses `std::option::impl#1::eq`, which is not covered
-impl std::option::impl#2	uses: it needs `std::option::impl#1`, its type's implementation of a supertrait, which is not covered
-impl std::option::impl#3	uses: it uses `std::option::impl#3::partial_cmp`, which is not covered
-impl std::option::impl#4	uses: it uses `std::option::impl#4::cmp`, which is not covered
-impl std::perm::impl#0	uses: it uses `std::perm::impl#0::same`, which is not covered
-impl std::perm::impl#1	typed trees: a declaration with a logical or const parameter
-impl std::prim::impl#0	uses: it uses `std::prim::impl#0::leading_zeros`, which is not covered
-impl std::prim::impl#1	uses: it uses `std::prim::impl#1::leading_zeros`, which is not covered
-impl std::prim::impl#2	uses: it uses `std::prim::impl#2::leading_zeros`, which is not covered
-impl std::prim::impl#3	uses: it uses `std::prim::impl#3::leading_zeros`, which is not covered
-impl std::prim::impl#4	uses: it uses `std::prim::impl#4::leading_zeros`, which is not covered
-impl std::prim::impl#5	uses: it uses `std::prim::impl#5::leading_zeros`, which is not covered
-impl std::prim::impl#6	uses: it uses `std::prim::impl#6::leading_zeros`, which is not covered
-impl std::prim::impl#7	uses: it uses `std::prim::impl#7::leading_zeros`, which is not covered
-impl std::prim::impl#8	uses: it uses `std::prim::impl#8::leading_zeros`, which is not covered
-impl std::prim::impl#9	uses: it uses `std::prim::impl#9::leading_zeros`, which is not covered
-impl std::prim::impl#10	uses: it uses `std::prim::impl#10::leading_zeros`, which is not covered
-impl std::prim::impl#11	uses: it uses `std::prim::impl#11::leading_zeros`, which is not covered
+impl std::option::impl#fd15d66f	uses: it uses `std::option::impl#fd15d66f::eq`, which is not covered
+impl std::option::impl#01e0f502	uses: it needs `std::option::impl#fd15d66f`, its type's implementation of a supertrait, which is not covered
+impl std::option::impl#b7842339	uses: it uses `std::option::impl#b7842339::partial_cmp`, which is not covered
+impl std::option::impl#baf8720d	uses: it uses `std::option::impl#baf8720d::cmp`, which is not covered
+impl std::perm::impl#d04983f1	uses: it uses `std::perm::impl#d04983f1::same`, which is not covered
+impl std::perm::impl#745f2278	typed trees: a declaration with a logical or const parameter
+impl std::prim::impl#da2f11e1	uses: it uses `std::prim::impl#da2f11e1::leading_zeros`, which is not covered
+impl std::prim::impl#ad790476	uses: it uses `std::prim::impl#ad790476::leading_zeros`, which is not covered
+impl std::prim::impl#8211ab0b	uses: it uses `std::prim::impl#8211ab0b::leading_zeros`, which is not covered
+impl std::prim::impl#95d851bf	uses: it uses `std::prim::impl#95d851bf::leading_zeros`, which is not covered
+impl std::prim::impl#8edc9dc1	uses: it uses `std::prim::impl#8edc9dc1::leading_zeros`, which is not covered
+impl std::prim::impl#ad17ff9e	uses: it uses `std::prim::impl#ad17ff9e::leading_zeros`, which is not covered
+impl std::prim::impl#1d6088c0	uses: it uses `std::prim::impl#1d6088c0::leading_zeros`, which is not covered
+impl std::prim::impl#d373568d	uses: it uses `std::prim::impl#d373568d::leading_zeros`, which is not covered
+impl std::prim::impl#4cb08a81	uses: it uses `std::prim::impl#4cb08a81::leading_zeros`, which is not covered
+impl std::prim::impl#d02ea857	uses: it uses `std::prim::impl#d02ea857::leading_zeros`, which is not covered
+impl std::prim::impl#8d52857d	uses: it uses `std::prim::impl#8d52857d::leading_zeros`, which is not covered
+impl std::prim::impl#48a237fb	uses: it uses `std::prim::impl#48a237fb::leading_zeros`, which is not covered
 impl std::result::Result	uses: it uses `std::result::Result::unwrap`, which is not covered
-impl std::result::impl#1	uses: it uses `std::result::impl#1::eq`, which is not covered
-impl std::result::impl#2	uses: it needs `std::result::impl#1`, its type's implementation of a supertrait, which is not covered
-impl std::result::impl#3	uses: it uses `std::result::impl#3::partial_cmp`, which is not covered
-impl std::result::impl#4	uses: it uses `std::result::impl#4::cmp`, which is not covered
+impl std::result::impl#123e1ef9	uses: it uses `std::result::impl#123e1ef9::eq`, which is not covered
+impl std::result::impl#b063062a	uses: it needs `std::result::impl#123e1ef9`, its type's implementation of a supertrait, which is not covered
+impl std::result::impl#8647bfff	uses: it uses `std::result::impl#8647bfff::partial_cmp`, which is not covered
+impl std::result::impl#5b6f38ea	uses: it uses `std::result::impl#5b6f38ea::cmp`, which is not covered
 fn std::lifetime::read	typed trees: a declaration with a logical or const parameter
 fn std::lifetime::Ref::get	typed trees: a declaration with a logical or const parameter
 fn std::lifetime::Ref::deref	typed trees: a declaration with a logical or const parameter
@@ -68,14 +68,14 @@ fn std::lifetime::RefMut::freeze	typed trees: a declaration with a logical or co
 fn std::lifetime::begin_mutable	typed trees: a type parameter out of place
 fn std::lifetime::end_mutable	typed trees: a declaration with a logical or const parameter
 fn std::lifetime::State::cases	typed trees: a logical function type
-fn std::lifetime::State::empty_left	uses: it uses `std::lifetime::impl#4`, which is not covered
+fn std::lifetime::State::empty_left	uses: it uses `std::lifetime::impl#0bf84a21`, which is not covered
 fn std::lifetime::State::empty_right	typed trees: this logical expression (ClosureExpr)
-fn std::lifetime::State::conflict_left	uses: it uses `std::lifetime::impl#4`, which is not covered
+fn std::lifetime::State::conflict_left	uses: it uses `std::lifetime::impl#0bf84a21`, which is not covered
 fn std::lifetime::State::conflict_right	typed trees: this logical expression (ClosureExpr)
-fn std::lifetime::State::live_live	uses: it uses `std::lifetime::impl#4`, which is not covered
-fn std::lifetime::State::live_ended	uses: it uses `std::lifetime::impl#4`, which is not covered
-fn std::lifetime::State::ended_live	uses: it uses `std::lifetime::impl#4`, which is not covered
-fn std::lifetime::State::ended_ended	uses: it uses `std::lifetime::impl#4`, which is not covered
+fn std::lifetime::State::live_live	uses: it uses `std::lifetime::impl#0bf84a21`, which is not covered
+fn std::lifetime::State::live_ended	uses: it uses `std::lifetime::impl#0bf84a21`, which is not covered
+fn std::lifetime::State::ended_live	uses: it uses `std::lifetime::impl#0bf84a21`, which is not covered
+fn std::lifetime::State::ended_ended	uses: it uses `std::lifetime::impl#0bf84a21`, which is not covered
 fn std::lifetime::State::comm_live	typed trees: this logical expression (ClosureExpr)
 fn std::lifetime::State::comm_ended	typed trees: this logical expression (ClosureExpr)
 fn std::lifetime::State::assoc_through	typed trees: this statement
@@ -88,11 +88,11 @@ fn std::lifetime::State::assoc_ended	typed trees: this logical expression (Closu
 fn std::lifetime::State::end_with_frame	typed trees: this statement
 fn std::lifetime::State::end_frame	typed trees: a type this stage does not check yet
 fn std::lifetime::State::valid_live	typed trees: this statement
-fn std::lifetime::impl#4::comm	typed trees: this logical expression (ClosureExpr)
-fn std::lifetime::impl#4::assoc	typed trees: this logical expression (ClosureExpr)
-fn std::lifetime::impl#4::unit	typed trees: this statement
-fn std::lifetime::impl#4::valid_part	typed trees: this statement
-fn std::lifetime::impl#4::valid_empty	typed trees: this statement
+fn std::lifetime::impl#0bf84a21::comm	typed trees: this logical expression (ClosureExpr)
+fn std::lifetime::impl#0bf84a21::assoc	typed trees: this logical expression (ClosureExpr)
+fn std::lifetime::impl#0bf84a21::unit	typed trees: this statement
+fn std::lifetime::impl#0bf84a21::valid_part	typed trees: this statement
+fn std::lifetime::impl#0bf84a21::valid_empty	typed trees: this statement
 fn std::lifetime::new_live	typed trees: a type of the standard library's permissions
 fn std::lifetime::end_live	typed trees: a type of the standard library's permissions
 fn std::lifetime::certify_death	typed trees: a type of the standard library's permissions
@@ -105,28 +105,28 @@ fn std::logical::bit_not	elaboration: a logic fn without a body is not supported
 fn std::logical::shl	elaboration: a logic fn without a body is not supported yet
 fn std::logical::shr	elaboration: a logic fn without a body is not supported yet
 fn std::logical::bit	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#3::sum	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#4::difference	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#5::product	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#6::quotient	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#7::remainder	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#8::intersection	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#9::unite	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#10::symmetric_difference	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#11::shift_left	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#12::shift_right	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#13::sum	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#14::difference	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#15::product	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#16::quotient	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#17::remainder	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#18::negation	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#19::intersection	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#20::unite	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#21::symmetric_difference	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#22::shift_left	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#23::shift_right	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#24::complement	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#86a50b86::sum	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#ae90f975::difference	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#858869df::product	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#4e2aa205::quotient	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#c6235946::remainder	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#a447b384::intersection	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#bb6fb43e::unite	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#a0930c70::symmetric_difference	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#4eeafce1::shift_left	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#b7341747::shift_right	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#88a8e849::sum	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#fef13f3d::difference	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#1ec99b34::product	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#48db288a::quotient	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#2eeebbf3::remainder	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#0d708dd1::negation	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#393e2048::intersection	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#31e153a6::unite	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#eccd8c82::symmetric_difference	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#677f8174::shift_left	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#61a4ca87::shift_right	elaboration: a logic fn without a body is not supported yet
+fn std::logical::impl#8ecb0cb6::complement	elaboration: a logic fn without a body is not supported yet
 fn std::logical::get	typed trees: a type this stage does not check yet
 fn std::ops::Assurance::weaken	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::ops::Assurance::fail	elaboration: an associated type with index terms is not supported yet
@@ -135,406 +135,406 @@ fn std::ops::Index::index_value	uses: it uses `std::ops::Index`, which is not co
 fn std::ops::Index::index	typed trees: an accessor
 fn std::ops::IndexMut::index_mut	typed trees: an accessor
 fn std::ops::unreachable	elaboration: a trusted or language item is not supported yet
-fn std::ops::impl#0::fail	elaboration: a proof in this position is not supported yet
-fn std::ops::impl#1::fail	elaboration: a proof in this position is not supported yet
+fn std::ops::impl#6f16e190::fail	elaboration: a proof in this position is not supported yet
+fn std::ops::impl#0203b1e4::fail	elaboration: a proof in this position is not supported yet
 fn std::option::Option::unwrap	typed trees: a call of a runtime function in logical code
 fn std::option::Option::get	typed trees: an accessor
-fn std::option::impl#1::eq	typed trees: a `match` with nothing to match
-fn std::option::impl#3::partial_cmp	typed trees: a `match` with nothing to match
-fn std::option::impl#4::cmp	typed trees: a `match` with nothing to match
-fn std::perm::impl#0::same	elaboration: a logical value of this type is not supported yet
-fn std::perm::impl#1::create	typed trees: a type this stage does not check yet
-fn std::perm::impl#1::validate	typed trees: a type of the standard library's permissions
-fn std::perm::impl#1::split	typed trees: a type of the standard library's permissions
-fn std::perm::impl#1::join	typed trees: a type of the standard library's permissions
-fn std::perm::impl#1::update	typed trees: a type of the standard library's permissions
-fn std::perm::impl#1::validate_two	typed trees: a type of the standard library's permissions
-fn std::prim::impl#0::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::checked_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::checked_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::saturating_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::wrapping_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::checked_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::overflowing_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::wrapping_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::checked_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::count_ones	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::count_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::leading_zeros	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#0::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#0::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#0::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#0::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#0::to_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#0::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#0::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#1::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::checked_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::checked_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::saturating_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::wrapping_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::checked_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::overflowing_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::wrapping_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::checked_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::count_ones	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::count_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::leading_zeros	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#1::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#1::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#1::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#1::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#1::to_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#1::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#1::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#2::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::checked_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::checked_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::saturating_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::wrapping_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::checked_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::overflowing_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::wrapping_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::checked_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::count_ones	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::count_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::leading_zeros	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#2::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#2::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#2::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#2::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#2::to_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#2::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#2::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#3::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::checked_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::checked_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::saturating_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::wrapping_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::checked_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::overflowing_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::wrapping_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::checked_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::count_ones	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::count_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::leading_zeros	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#3::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#3::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#3::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#3::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#3::to_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#3::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#3::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#4::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::checked_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::checked_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::saturating_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::wrapping_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::checked_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::overflowing_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::wrapping_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::checked_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::count_ones	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::count_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::leading_zeros	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#4::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#4::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#4::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#4::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#4::to_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#4::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#4::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#5::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::checked_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::checked_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::saturating_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::wrapping_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::checked_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::overflowing_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::wrapping_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::checked_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::count_ones	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::count_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::leading_zeros	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#5::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#5::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#5::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#5::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#5::to_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#5::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#5::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#6::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#6::checked_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#6::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#6::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#6::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#6::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#6::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#6::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#6::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#6::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#6::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#6::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#6::wrapping_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#6::checked_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#6::overflowing_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#6::wrapping_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#6::checked_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#6::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#6::leading_zeros	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#6::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#6::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#6::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#6::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#6::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#6::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#6::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#6::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#6::to_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#6::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#6::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#7::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#7::checked_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#7::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#7::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#7::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#7::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#7::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#7::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#7::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#7::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#7::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#7::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#7::wrapping_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#7::checked_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#7::overflowing_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#7::wrapping_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#7::checked_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#7::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#7::leading_zeros	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#7::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#7::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#7::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#7::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#7::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#7::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#7::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#7::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#7::to_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#7::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#7::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#8::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#8::checked_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#8::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#8::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#8::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#8::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#8::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#8::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#8::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#8::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#8::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#8::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#8::wrapping_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#8::checked_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#8::overflowing_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#8::wrapping_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#8::checked_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#8::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#8::leading_zeros	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#8::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#8::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#8::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#8::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#8::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#8::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#8::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#8::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#8::to_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#8::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#8::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#9::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#9::checked_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#9::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#9::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#9::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#9::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#9::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#9::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#9::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#9::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#9::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#9::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#9::wrapping_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#9::checked_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#9::overflowing_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#9::wrapping_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#9::checked_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#9::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#9::leading_zeros	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#9::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#9::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#9::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#9::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#9::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#9::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#9::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#9::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#9::to_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#9::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#9::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#10::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#10::checked_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#10::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#10::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#10::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#10::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#10::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#10::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#10::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#10::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#10::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#10::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#10::wrapping_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#10::checked_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#10::overflowing_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#10::wrapping_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#10::checked_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#10::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#10::leading_zeros	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#10::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#10::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#10::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#10::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#10::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#10::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#10::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#10::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#10::to_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#10::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#10::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#11::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#11::checked_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#11::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#11::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#11::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#11::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#11::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#11::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#11::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#11::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#11::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#11::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#11::wrapping_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#11::checked_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#11::overflowing_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#11::wrapping_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#11::checked_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#11::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#11::leading_zeros	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#11::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#11::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#11::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#11::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#11::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#11::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#11::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#11::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#11::to_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#11::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#11::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::option::impl#fd15d66f::eq	typed trees: a `match` with nothing to match
+fn std::option::impl#b7842339::partial_cmp	typed trees: a `match` with nothing to match
+fn std::option::impl#baf8720d::cmp	typed trees: a `match` with nothing to match
+fn std::perm::impl#d04983f1::same	elaboration: a logical value of this type is not supported yet
+fn std::perm::impl#745f2278::create	typed trees: a type this stage does not check yet
+fn std::perm::impl#745f2278::validate	typed trees: a type of the standard library's permissions
+fn std::perm::impl#745f2278::split	typed trees: a type of the standard library's permissions
+fn std::perm::impl#745f2278::join	typed trees: a type of the standard library's permissions
+fn std::perm::impl#745f2278::update	typed trees: a type of the standard library's permissions
+fn std::perm::impl#745f2278::validate_two	typed trees: a type of the standard library's permissions
+fn std::prim::impl#da2f11e1::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#da2f11e1::checked_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#da2f11e1::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#da2f11e1::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#da2f11e1::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#da2f11e1::checked_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#da2f11e1::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#da2f11e1::saturating_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#da2f11e1::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#da2f11e1::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#da2f11e1::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#da2f11e1::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#da2f11e1::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#da2f11e1::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#da2f11e1::wrapping_shl	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#da2f11e1::checked_shl	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#da2f11e1::overflowing_shl	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#da2f11e1::wrapping_shr	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#da2f11e1::checked_shr	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#da2f11e1::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#da2f11e1::count_ones	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#da2f11e1::count_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#da2f11e1::leading_zeros	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#da2f11e1::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#da2f11e1::rotate_left	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#da2f11e1::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#da2f11e1::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#da2f11e1::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#da2f11e1::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#da2f11e1::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#da2f11e1::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#da2f11e1::to_be_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#da2f11e1::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#da2f11e1::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#ad790476::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad790476::checked_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad790476::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad790476::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad790476::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad790476::checked_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad790476::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad790476::saturating_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad790476::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad790476::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad790476::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad790476::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad790476::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad790476::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad790476::wrapping_shl	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad790476::checked_shl	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad790476::overflowing_shl	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad790476::wrapping_shr	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad790476::checked_shr	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad790476::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad790476::count_ones	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad790476::count_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad790476::leading_zeros	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#ad790476::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad790476::rotate_left	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#ad790476::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad790476::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad790476::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad790476::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#ad790476::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#ad790476::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#ad790476::to_be_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#ad790476::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#ad790476::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#8211ab0b::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8211ab0b::checked_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8211ab0b::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8211ab0b::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8211ab0b::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8211ab0b::checked_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8211ab0b::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8211ab0b::saturating_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8211ab0b::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8211ab0b::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8211ab0b::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8211ab0b::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8211ab0b::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8211ab0b::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8211ab0b::wrapping_shl	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8211ab0b::checked_shl	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8211ab0b::overflowing_shl	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8211ab0b::wrapping_shr	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8211ab0b::checked_shr	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8211ab0b::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8211ab0b::count_ones	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8211ab0b::count_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8211ab0b::leading_zeros	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#8211ab0b::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8211ab0b::rotate_left	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#8211ab0b::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8211ab0b::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8211ab0b::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8211ab0b::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#8211ab0b::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#8211ab0b::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#8211ab0b::to_be_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#8211ab0b::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#8211ab0b::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#95d851bf::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#95d851bf::checked_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#95d851bf::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#95d851bf::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#95d851bf::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#95d851bf::checked_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#95d851bf::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#95d851bf::saturating_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#95d851bf::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#95d851bf::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#95d851bf::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#95d851bf::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#95d851bf::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#95d851bf::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#95d851bf::wrapping_shl	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#95d851bf::checked_shl	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#95d851bf::overflowing_shl	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#95d851bf::wrapping_shr	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#95d851bf::checked_shr	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#95d851bf::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#95d851bf::count_ones	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#95d851bf::count_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#95d851bf::leading_zeros	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#95d851bf::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#95d851bf::rotate_left	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#95d851bf::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#95d851bf::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#95d851bf::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#95d851bf::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#95d851bf::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#95d851bf::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#95d851bf::to_be_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#95d851bf::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#95d851bf::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#8edc9dc1::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8edc9dc1::checked_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8edc9dc1::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8edc9dc1::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8edc9dc1::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8edc9dc1::checked_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8edc9dc1::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8edc9dc1::saturating_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8edc9dc1::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8edc9dc1::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8edc9dc1::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8edc9dc1::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8edc9dc1::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8edc9dc1::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8edc9dc1::wrapping_shl	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8edc9dc1::checked_shl	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8edc9dc1::overflowing_shl	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8edc9dc1::wrapping_shr	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8edc9dc1::checked_shr	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8edc9dc1::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8edc9dc1::count_ones	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8edc9dc1::count_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8edc9dc1::leading_zeros	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#8edc9dc1::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8edc9dc1::rotate_left	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#8edc9dc1::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8edc9dc1::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8edc9dc1::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8edc9dc1::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#8edc9dc1::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#8edc9dc1::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#8edc9dc1::to_be_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#8edc9dc1::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#8edc9dc1::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#ad17ff9e::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad17ff9e::checked_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad17ff9e::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad17ff9e::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad17ff9e::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad17ff9e::checked_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad17ff9e::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad17ff9e::saturating_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad17ff9e::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad17ff9e::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad17ff9e::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad17ff9e::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad17ff9e::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad17ff9e::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad17ff9e::wrapping_shl	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad17ff9e::checked_shl	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad17ff9e::overflowing_shl	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad17ff9e::wrapping_shr	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad17ff9e::checked_shr	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad17ff9e::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad17ff9e::count_ones	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad17ff9e::count_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad17ff9e::leading_zeros	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#ad17ff9e::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad17ff9e::rotate_left	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#ad17ff9e::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad17ff9e::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad17ff9e::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#ad17ff9e::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#ad17ff9e::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#ad17ff9e::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#ad17ff9e::to_be_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#ad17ff9e::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#ad17ff9e::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#1d6088c0::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#1d6088c0::checked_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#1d6088c0::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#1d6088c0::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#1d6088c0::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#1d6088c0::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#1d6088c0::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#1d6088c0::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#1d6088c0::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#1d6088c0::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#1d6088c0::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#1d6088c0::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#1d6088c0::wrapping_shl	uses: it uses `std::logical::shl`, which is not covered
+fn std::prim::impl#1d6088c0::checked_shl	uses: it uses `std::logical::shl`, which is not covered
+fn std::prim::impl#1d6088c0::overflowing_shl	uses: it uses `std::logical::shl`, which is not covered
+fn std::prim::impl#1d6088c0::wrapping_shr	uses: it uses `std::logical::shr`, which is not covered
+fn std::prim::impl#1d6088c0::checked_shr	uses: it uses `std::logical::shr`, which is not covered
+fn std::prim::impl#1d6088c0::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
+fn std::prim::impl#1d6088c0::leading_zeros	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#1d6088c0::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#1d6088c0::rotate_left	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#1d6088c0::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#1d6088c0::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#1d6088c0::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#1d6088c0::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#1d6088c0::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#1d6088c0::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#1d6088c0::to_be_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#1d6088c0::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#1d6088c0::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#d373568d::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#d373568d::checked_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#d373568d::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#d373568d::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#d373568d::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#d373568d::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#d373568d::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#d373568d::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#d373568d::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#d373568d::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#d373568d::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#d373568d::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#d373568d::wrapping_shl	uses: it uses `std::logical::shl`, which is not covered
+fn std::prim::impl#d373568d::checked_shl	uses: it uses `std::logical::shl`, which is not covered
+fn std::prim::impl#d373568d::overflowing_shl	uses: it uses `std::logical::shl`, which is not covered
+fn std::prim::impl#d373568d::wrapping_shr	uses: it uses `std::logical::shr`, which is not covered
+fn std::prim::impl#d373568d::checked_shr	uses: it uses `std::logical::shr`, which is not covered
+fn std::prim::impl#d373568d::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
+fn std::prim::impl#d373568d::leading_zeros	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#d373568d::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#d373568d::rotate_left	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#d373568d::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#d373568d::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#d373568d::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#d373568d::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#d373568d::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#d373568d::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#d373568d::to_be_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#d373568d::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#d373568d::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#4cb08a81::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#4cb08a81::checked_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#4cb08a81::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#4cb08a81::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#4cb08a81::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#4cb08a81::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#4cb08a81::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#4cb08a81::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#4cb08a81::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#4cb08a81::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#4cb08a81::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#4cb08a81::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#4cb08a81::wrapping_shl	uses: it uses `std::logical::shl`, which is not covered
+fn std::prim::impl#4cb08a81::checked_shl	uses: it uses `std::logical::shl`, which is not covered
+fn std::prim::impl#4cb08a81::overflowing_shl	uses: it uses `std::logical::shl`, which is not covered
+fn std::prim::impl#4cb08a81::wrapping_shr	uses: it uses `std::logical::shr`, which is not covered
+fn std::prim::impl#4cb08a81::checked_shr	uses: it uses `std::logical::shr`, which is not covered
+fn std::prim::impl#4cb08a81::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
+fn std::prim::impl#4cb08a81::leading_zeros	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#4cb08a81::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#4cb08a81::rotate_left	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#4cb08a81::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#4cb08a81::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#4cb08a81::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#4cb08a81::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#4cb08a81::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#4cb08a81::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#4cb08a81::to_be_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#4cb08a81::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#4cb08a81::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#d02ea857::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#d02ea857::checked_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#d02ea857::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#d02ea857::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#d02ea857::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#d02ea857::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#d02ea857::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#d02ea857::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#d02ea857::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#d02ea857::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#d02ea857::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#d02ea857::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#d02ea857::wrapping_shl	uses: it uses `std::logical::shl`, which is not covered
+fn std::prim::impl#d02ea857::checked_shl	uses: it uses `std::logical::shl`, which is not covered
+fn std::prim::impl#d02ea857::overflowing_shl	uses: it uses `std::logical::shl`, which is not covered
+fn std::prim::impl#d02ea857::wrapping_shr	uses: it uses `std::logical::shr`, which is not covered
+fn std::prim::impl#d02ea857::checked_shr	uses: it uses `std::logical::shr`, which is not covered
+fn std::prim::impl#d02ea857::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
+fn std::prim::impl#d02ea857::leading_zeros	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#d02ea857::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#d02ea857::rotate_left	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#d02ea857::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#d02ea857::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#d02ea857::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#d02ea857::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#d02ea857::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#d02ea857::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#d02ea857::to_be_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#d02ea857::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#d02ea857::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#8d52857d::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8d52857d::checked_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8d52857d::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8d52857d::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8d52857d::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8d52857d::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8d52857d::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8d52857d::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8d52857d::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8d52857d::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8d52857d::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8d52857d::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8d52857d::wrapping_shl	uses: it uses `std::logical::shl`, which is not covered
+fn std::prim::impl#8d52857d::checked_shl	uses: it uses `std::logical::shl`, which is not covered
+fn std::prim::impl#8d52857d::overflowing_shl	uses: it uses `std::logical::shl`, which is not covered
+fn std::prim::impl#8d52857d::wrapping_shr	uses: it uses `std::logical::shr`, which is not covered
+fn std::prim::impl#8d52857d::checked_shr	uses: it uses `std::logical::shr`, which is not covered
+fn std::prim::impl#8d52857d::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
+fn std::prim::impl#8d52857d::leading_zeros	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#8d52857d::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8d52857d::rotate_left	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#8d52857d::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8d52857d::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8d52857d::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#8d52857d::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#8d52857d::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#8d52857d::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#8d52857d::to_be_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#8d52857d::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#8d52857d::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#48a237fb::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#48a237fb::checked_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#48a237fb::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#48a237fb::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#48a237fb::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#48a237fb::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#48a237fb::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#48a237fb::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#48a237fb::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#48a237fb::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#48a237fb::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#48a237fb::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#48a237fb::wrapping_shl	uses: it uses `std::logical::shl`, which is not covered
+fn std::prim::impl#48a237fb::checked_shl	uses: it uses `std::logical::shl`, which is not covered
+fn std::prim::impl#48a237fb::overflowing_shl	uses: it uses `std::logical::shl`, which is not covered
+fn std::prim::impl#48a237fb::wrapping_shr	uses: it uses `std::logical::shr`, which is not covered
+fn std::prim::impl#48a237fb::checked_shr	uses: it uses `std::logical::shr`, which is not covered
+fn std::prim::impl#48a237fb::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
+fn std::prim::impl#48a237fb::leading_zeros	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#48a237fb::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#48a237fb::rotate_left	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#48a237fb::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#48a237fb::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#48a237fb::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#48a237fb::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#48a237fb::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#48a237fb::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#48a237fb::to_be_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#48a237fb::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
+fn std::prim::impl#48a237fb::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::result::Result::unwrap	typed trees: a call of a runtime function in logical code
 fn std::result::Result::or_abort	typed trees: a call this stage did not resolve to a function
-fn std::result::impl#1::eq	typed trees: a `match` with nothing to match
-fn std::result::impl#3::partial_cmp	typed trees: a `match` with nothing to match
-fn std::result::impl#4::cmp	typed trees: a `match` with nothing to match
+fn std::result::impl#123e1ef9::eq	typed trees: a `match` with nothing to match
+fn std::result::impl#8647bfff::partial_cmp	typed trees: a `match` with nothing to match
+fn std::result::impl#5b6f38ea::cmp	typed trees: a `match` with nothing to match

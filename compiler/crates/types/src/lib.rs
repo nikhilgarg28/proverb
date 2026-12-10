@@ -73,7 +73,7 @@ pub struct Checked {
     pub revisions: Vec<Option<replay::Revision>>,
     /// The identities stored results are filed under, when checked with
     /// source artifact reuse.
-    pub identities: Option<identity::Identities>,
+    pub identities: Option<std::sync::Arc<identity::Identities>>,
 }
 
 /// Check the bodies of every function of the packages on `threads` threads
@@ -142,7 +142,11 @@ fn run(
 ) -> (Checked, SourceReuse) {
     let verify = cache.is_some_and(|(_, verify)| verify);
     let cache = cache.map(|(cache, _)| cache);
-    let table = cache.map(|_| replay::Revisions::new(resolved, target));
+    // every declaration's identity: what stored results are filed under
+    // and what keeps the names of nested functions and implementations
+    // apart (RFC 0056)
+    let identities = std::sync::Arc::new(identity::Identities::new(&resolved.world));
+    let table = cache.map(|_| replay::Revisions::new(resolved, target, identities.clone()));
     let incremental = cache.zip(table.as_ref());
     let (mut sigs, signatures) = if incremental.is_some() {
         items::collect_with_cache(resolved, threads, incremental)
@@ -150,6 +154,7 @@ fn run(
         (items::collect(resolved, threads), replay::Reuse::default())
     };
     sigs.target = target;
+    sigs.identities = identities;
     let reader = Reader::new(resolved);
     // termination by form (RFC 0044): no other analysis runs
     let founded = founded::check(&reader, &sigs);
