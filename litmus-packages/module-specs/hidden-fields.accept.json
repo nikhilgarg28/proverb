@@ -1,0 +1,12 @@
+{
+  "question": "May a client read a listed field of a struct whose other fields are in the implementation?",
+  "spec": [
+    "mod.spec.fields"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod ring {\n    pub struct Stats { pub pushes: u64, .. }\n    pub fn fresh() -> Stats;\n}\nimpl mod ring {\n    struct Stats { pushes: u64, dropped: u64 }\n    fn fresh() -> Stats { Stats { pushes: 0, dropped: 0 } }\n}\npub fn pushes() -> u64 { ring::fresh().pushes }\n"
+  }
+}

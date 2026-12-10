@@ -1,0 +1,16 @@
+{
+  "question": "Is a nested spec signature rejected when it opens a body in the enclosing module's implementation?",
+  "spec": [
+    "mod.spec.final"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod outer {\n    pub logic fn small(n: Nat) -> Prop;\n    pub spec mod inner {\n        pub fn next(x: u32) -> (r: u32) needs(@(unfold!(super::small(x))));\n    }\n}\nimpl mod outer {\n    logic fn small(n: Nat) -> Prop { n < 100 }\n    impl mod inner {\n        fn next(x: u32) -> (r: u32) needs(@(unfold!(super::small(x)))) { x }\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "the body of `small` is not written in the spec"
+  }
+}

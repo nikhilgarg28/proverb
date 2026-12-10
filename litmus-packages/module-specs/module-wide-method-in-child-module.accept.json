@@ -1,0 +1,12 @@
+{
+  "question": "May a child module of an implementation add an inherent method whose visibility stops at the module?",
+  "spec": [
+    "mod.spec.private"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod ring {\n    pub struct Ring { .. }\n}\nimpl mod ring {\n    struct Ring { n: u32 }\n    mod helpers { impl super::Ring { pub(super) fn secret(&self) -> u32 { 7 } } }\n}\n"
+  }
+}

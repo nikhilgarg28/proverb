@@ -1,0 +1,12 @@
+{
+  "question": "May a spec hold whole constants, enums, traits and structs beside an open member of a declared impl?",
+  "spec": [
+    "mod.spec.items"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod shapes {\n    pub const SIDES: u32 = 4;\n    pub enum Kind { Square, Circle }\n    pub trait Area {\n        fn area(&self) -> u32;\n        fn double(&self) -> u32 { self.area() + self.area() }\n    }\n    pub struct Square { pub side: u32 }\n    impl Area for Square { fn area(&self) -> u32; }\n}\nimpl mod shapes {\n    impl Area for Square { fn area(&self) -> u32 { self.side } }\n}\n"
+  }
+}

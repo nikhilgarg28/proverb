@@ -1,0 +1,16 @@
+{
+  "question": "Is a spec rejected when a name it uses resolves to a type the implementation declares in place of the prelude's?",
+  "spec": [
+    "mod.spec.closed"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    pub struct S { pub v: Option<u32> }\n}\nimpl mod m {\n    struct Option<T> { x: T }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`Option` is declared in the implementation"
+  }
+}

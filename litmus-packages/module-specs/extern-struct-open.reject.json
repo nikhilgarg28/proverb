@@ -1,0 +1,16 @@
+{
+  "question": "Is an extern struct rejected when its field list ends in `..`?",
+  "spec": [
+    "mod.spec.items"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    pub extern struct Header { pub len: u32, .. }\n}\nimpl mod m {\n    extern struct Header { len: u32, pad: u32 }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "an `extern` struct is written whole in the spec"
+  }
+}

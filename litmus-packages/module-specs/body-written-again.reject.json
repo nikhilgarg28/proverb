@@ -1,0 +1,16 @@
+{
+  "question": "Is a function with its body in the spec rejected when the implementation writes it again?",
+  "spec": [
+    "mod.spec.final"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    pub fn one() -> u32 { 1 }\n}\nimpl mod m {\n    fn one() -> u32 { 1 }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`one` has its body in the spec"
+  }
+}
