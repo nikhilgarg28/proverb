@@ -759,11 +759,12 @@ def primCases : List TraitCase :=
   -- `fn main(x: u8, y: u8; h: @(x + y < 256)) -> u8 { r := op(copy x, copy y; h);
   -- s := sum(copy x, copy y, copy r; Eq.refl (x + y)); return copy s }`: a
   -- proved addition's result is the exact sum (`core.check.prim`).
-  let exact (name : String) (opSig : Sig) (expect : String) : TraitCase :=
+  let exact (name : String) (opSig : Sig) (expect : String)
+      (result : KTm → KTm → KTm := fun a b => apps (c "Nat.add") [a, b]) : TraitCase :=
     let sumSig : Sig :=
       { params := [("a0", .val, u8), ("a1", .val, u8), ("a2", .val, u8)], ret := .owned u8,
         needs := [{ name := "pf", ty := .ty (eq (c "Nat") (intModel 8 false "a2")
-          (apps (c "Nat.add") [intModel 8 false "a0", intModel 8 false "a1"])) }] }
+          (result (intModel 8 false "a0") (intModel 8 false "a1"))) }] }
     { name, fns := [("pair_get", pairGetSig), ("op", opSig), ("sum", sumSig)],
       bodies := [("pair_get", pairGetBody)],
       sig := { params := [("x", .val, u8), ("y", .val, u8)], ret := .owned u8,
@@ -773,13 +774,28 @@ def primCases : List TraitCase :=
           (if opSig.needs.isEmpty then [] else [.term (v "h")]) [] [])
         (.var "s" u8 (.assign (loc "s")
           (.call { callee := .fn "sum" } [.val (.copy (loc "x")), .val (.copy (loc "y")), .val (.copy (loc "r"))]
-            [.term (apps (c "Eq.refl" [1]) [c "Nat", apps (c "Nat.add") [intModel 8 false "x", intModel 8 false "y"]])] [] [])
+            [.term (apps (c "Eq.refl" [1]) [c "Nat", result (intModel 8 false "x") (intModel 8 false "y")])] [] [])
           (.ret (.copy (loc "s")) [])))),
       expect }
   [ exact "a proved addition's result is the exact sum"
       (primSig (.arith .add .proved) [u8, u8] u8 (proofOf sumFits)) "ok",
     exact "a wrapping addition's result is not known to be the exact sum"
       (primSig (.arith .add .wrapping) [u8, u8] u8) "core.check.call",
+    exact "a wrapping addition's result is the sum modulo 2^8"
+      (primSig (.arith .add .wrapping) [u8, u8] u8) "ok"
+      (fun a b => apps (c "Nat.mod") [apps (c "Nat.add") [a, b], .nat 256]),
+    exact "a wrapping subtraction's result is the difference modulo 2^8"
+      (primSig (.arith .sub .wrapping) [u8, u8] u8) "ok"
+      (fun a b => apps (c "Nat.mod") [apps (c "Nat.sub") [apps (c "Nat.add") [.nat 256, a], b], .nat 256]),
+    exact "a wrapping multiplication's result is the product modulo 2^8"
+      (primSig (.arith .mul .wrapping) [u8, u8] u8) "ok"
+      (fun a b => apps (c "Nat.mod") [apps (c "Nat.mul") [a, b], .nat 256]),
+    exact "a wrapping shift's result is the product by a power of 2 modulo 2^8"
+      (primSig (.arith .shl .wrapping) [u8, u8] u8) "ok"
+      (fun a b => apps (c "Nat.mod") [apps (c "Nat.mul") [a, .app (c "pow2") b], .nat 256]),
+    exact "a wrapping subtraction's result is not known to be the truncated difference"
+      (primSig (.arith .sub .wrapping) [u8, u8] u8) "core.check.call"
+      (fun a b => apps (c "Nat.sub") [a, b]),
     branch "a branch on less-than knows the order" (.cmp .lt) ltSig ltSound "ok",
     branch "a branch on at-most does not know the strict order" (.cmp .le) ltSig ltSound "core.check.call",
     branch "a branch on less-than through an ordinary function knows nothing" (.cmp .lt) ltSig ltSound

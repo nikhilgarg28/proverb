@@ -3754,8 +3754,9 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
 /// through `Nat.ble.complete` and `Nat.ble.sound`.
 pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> Option<Tm> {
     use super::kernel::{app, apps, c, embed, int_model, nat, pow2};
-    use super::{ArithOp as A, CmpOp as C, Intrinsic as I, OpMode::Proved};
-    let exactly = |w: u32, e: Tm, pf: &str| -> Option<Tm> {
+    use super::{ArithOp as A, CmpOp as C, Intrinsic as I, OpMode::Proved, OpMode::Wrapping};
+    // The value `e` of a `W`-bit unsigned result, from `pf : e + 1 <= 2^W`.
+    let fitting = |w: u32, e: Tm, pf: Tm| -> Option<Tm> {
         let (domain, range) = crate::runtime_model::integer_snapshot(w, false).ok()?;
         let lim = pow2(w);
         // `2^W - 1`, the largest value of the type.
@@ -3767,7 +3768,7 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
                 below,
                 apps(
                     c("Nat.ble.complete", &[]),
-                    [app(c("Nat.succ", &[]), e.clone()), lim, var(pf)],
+                    [app(c("Nat.succ", &[]), e.clone()), lim, pf],
                 ),
             ],
         );
@@ -3775,6 +3776,23 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
             c("PSigma.mk", &[1, 0]),
             [embed(&domain), embed(&range), e, fits],
         ))
+    };
+    let exactly = |w: u32, e: Tm, pf: &str| fitting(w, e, var(pf));
+    // `s mod 2^W`, which fits by `Nat.mod_lt` at `1 <= 2^W`, decided.
+    let wrapped = |w: u32, s: Tm| -> Option<Tm> {
+        let lim = pow2(w);
+        let one = nat(1);
+        let positive = apps(
+            c("Nat.ble.sound", &[]),
+            [
+                one.clone(),
+                lim.clone(),
+                apps(c("Eq.refl", &[1]), [c("Bool", &[]), c("Bool.true", &[])]),
+            ],
+        );
+        let e = apps(c("Nat.mod", &[]), [s.clone(), lim.clone()]);
+        let pf = apps(c("Nat.mod_lt", &[]), [s, lim, positive]);
+        fitting(w, e, pf)
     };
     let unsigned = |t: &Ty| match t {
         Ty::Int {
@@ -3791,6 +3809,27 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
             A::Add if w == wb => exactly(w, apps(c("Nat.add", &[]), [x, y]), pf),
             A::Mul if w == wb => exactly(w, apps(c("Nat.mul", &[]), [x, y]), pf),
             A::Shl => exactly(w, apps(c("Nat.mul", &[]), [x, app(c("pow2", &[]), y)]), pf),
+            _ => None,
+        };
+    }
+    // A wrapping operation's result is the mathematical one modulo `2^W`.
+    if let (I::Arith { op, mode: Wrapping }, [(a, ta), (b, tb)]) = (i, ins) {
+        let w = unsigned(ta)?;
+        let wb = unsigned(tb)?;
+        let (x, y) = (int_model(w, false, a), int_model(wb, false, b));
+        return match op {
+            A::Add if w == wb => wrapped(w, apps(c("Nat.add", &[]), [x, y])),
+            // `x - y` modulo `2^W` is `(2^W + x) - y`, as `y < 2^W`; the
+            // numeral comes first, as `Nat.add` recurses on its second.
+            A::Sub if w == wb => wrapped(
+                w,
+                apps(
+                    c("Nat.sub", &[]),
+                    [apps(c("Nat.add", &[]), [pow2(w), x]), y],
+                ),
+            ),
+            A::Mul if w == wb => wrapped(w, apps(c("Nat.mul", &[]), [x, y])),
+            A::Shl => wrapped(w, apps(c("Nat.mul", &[]), [x, app(c("pow2", &[]), y)])),
             _ => None,
         };
     }
