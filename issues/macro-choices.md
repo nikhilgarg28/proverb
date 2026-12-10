@@ -1012,3 +1012,17 @@ Put to the owner one at a time, each with an example.
   could prove is deferred: its statement differs per type, so it needs a
   generated obligation or a conversion to the derived model type, and
   the second brings back the shape types this RFC withdraws.
+
+### 2026-12-10, the build of step 1
+
+The build of expression macros that are one template (PR #174) found
+three points the text left open.
+
+- B1: a template's kind. The owner chose the parser reading the type
+  name as written over a second parse after type checking
+  (`macro.template`).
+- B2: `return` and `?` in a template. The owner chose to reject them
+  where the macro is declared (`macro.template.leave`); the author
+  applied the same to a `break` or `continue` that no loop of the
+  template encloses.
+- B3: `Ok(`..`)` as a macro's result is open; see the RFC.

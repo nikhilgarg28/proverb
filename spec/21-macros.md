@@ -228,10 +228,25 @@ r[macro.template]
 A template is code between backticks. It is an expression of the ordinary
 code around it. It is parsed as an expression, a pattern, a type, a
 declaration or a fragment (`macro.template.fragment`), whichever the type
-expected of it names, and its value is of that type. A template of which
-no type is expected is rejected; a `let` that binds one states its type. A
-template that does not parse in its category is rejected where the macro
-is declared.
+expected of it names, and its value is of that type. The type expected is
+read from the source, by its name as written, so that a template is parsed
+when its file is: a template stands as the result of a macro whose result
+type is written, as the value of a `let` that states its type, or on the
+right of `=` or `+=` to a local whose `let` states its type. The name
+written is the name `std::macros` gives the type: an import does not
+rename one of these types, and a name that does not refer to the
+`std::macros` type is rejected. A template anywhere else, an argument of a
+call among them, is rejected: a `let` that states its type binds it first.
+A template that does not parse in its category is rejected where the
+macro is declared.
+
+r[macro.template.leave]
+A template does not leave the function of a use. `return` and `?` in a
+template are rejected where the macro is declared, and so are a `break`
+and a `continue` that no loop of the template itself encloses. A template
+is checked once, where the macro is declared, and the function of a use
+is not known there. An argument is the code of the use and leaves what
+encloses the use (`macro.value.identity`).
 
 r[macro.template.splice]
 `$( e )` in a template evaluates the ordinary code `e` when the macro runs

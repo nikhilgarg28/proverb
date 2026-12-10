@@ -493,7 +493,8 @@ examples are package cases under `litmus-packages/macros/`, paper source.
 | `macro.value.type` | `litmus-packages/macros/requirement-met.accept.json`, `litmus-packages/macros/type-compared.reject.json`, `litmus-packages/macros/type-decides-member.reject.json` |
 | `macro.value.trait` | `litmus-packages/macros/chosen-trait-member.reject.json`, `litmus-packages/macros/generated-type-chosen-derive.accept.json` |
 | `macro.value.array` | `litmus-packages/macros/array-at-run-time.reject.json`, `litmus-packages/macros/array-operations.accept.json` |
-| `macro.template` | `litmus-packages/macros/plain-fn-in-template.accept.json`, `litmus-packages/macros/template-category.reject.json`, `litmus-packages/macros/template-ok-result.accept.json`, `litmus-packages/macros/template-with-type.accept.json`, `litmus-packages/macros/template-without-type.reject.json` |
+| `macro.template` | `litmus-packages/macros/plain-fn-in-template.accept.json`, `litmus-packages/macros/template-category.reject.json`, `litmus-packages/macros/template-ok-result.accept.json`, `litmus-packages/macros/template-with-type.accept.json`, `litmus-packages/macros/template-without-type.reject.json`, `litmus-packages/macros/template-as-argument.reject.json`, `litmus-packages/macros/template-type-renamed.reject.json` |
+| `macro.template.leave` | `litmus-packages/macros/template-own-loop.accept.json`, `litmus-packages/macros/template-returns.reject.json`, `litmus-packages/macros/template-tries.reject.json`, `litmus-packages/macros/template-breaks-outward.reject.json` |
 | `macro.template.splice` | `litmus-packages/macros/constant-as-literal.accept.json`, `litmus-packages/macros/literal-placed.accept.json`, `litmus-packages/macros/name-not-identifier.reject.json`, `litmus-packages/macros/sequence-in-wrong-position.reject.json`, `litmus-packages/macros/shorthand-is-identifier-only.accept.json`, `litmus-packages/macros/text-looks-up-member.reject.json`, `litmus-packages/macros/type-as-expression.reject.json` |
 | `macro.template.fragment` | `litmus-packages/macros/bind-variant.accept.json`, `litmus-packages/macros/builder.accept.json`, `litmus-packages/macros/conditional-member.accept.json`, `litmus-packages/macros/empty-sequence.accept.json`, `litmus-packages/macros/fragment-from-helper.accept.json`, `litmus-packages/macros/sequence-in-wrong-position.reject.json`, `litmus-packages/macros/shared-var.accept.json`, `litmus-packages/macros/skipped-member-absent.reject.json`, `litmus-packages/macros/wrong-sequence.reject.json` |
 | `macro.template.opaque` | `litmus-packages/macros/field-moved-without-requirement.accept.json`, `litmus-packages/macros/field-used-twice.reject.json`, `litmus-packages/macros/member-without-requirement.reject.json` |
@@ -659,6 +660,20 @@ decided; N4 and N5 are deferred and block nothing here:
   definition. Deferred by the owner on 2026-12-10 to a follow-on RFC.
 - **N5. Logical types as constant arguments** (`Nat`). With S7 of RFC
   0052.
+
+Found by the build of step 1 (PR #174) and put to the owner:
+
+- **B1. How a template's kind is known.** Decided 2026-12-10: the parser
+  reads it from the type name as written (`macro.template`), so a file
+  is parsed once, before any name is resolved.
+- **B2. `return` and `?` in a template.** Decided 2026-12-10: rejected
+  where the macro is declared (`macro.template.leave`). An argument may
+  hold them.
+- **B3. `Ok(`..`)` as a macro's result.** Open. Five examples write a
+  template as the argument of `Ok` in a macro whose result is
+  `Result<K, Error>`, which B1 as written rejects. The author recommends
+  allowing exactly that form: `Ok(` template `)` in the result position
+  of a macro whose result is written `Result<K, E>`.
 
 Carried from the first draft and unchanged: M2's remaining half, proofs
 for enums and generic types, is build work under step 5 and is not shown
