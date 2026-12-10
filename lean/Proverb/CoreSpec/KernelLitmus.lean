@@ -810,7 +810,7 @@ def primCases : List TraitCase :=
     overflowing "an overflowing addition's result is the wrapped sum and whether it overflowed"
       .add add past "ok",
     overflowing "an overflowing subtraction's result says whether the subtrahend is larger"
-      .sub (fun a b => apps (c "Nat.sub") [add (.nat 256) a, b])
+      .sub (fun a b => apps (c "Nat.sub") [add a (.nat 256), b])
       (fun a b => apps (c "Nat.ble") [.app (c "Nat.succ") a, b]) "ok",
     overflowing "an overflowing addition's flag is not the sum's own order"
       .add add (fun a b => apps (c "Nat.ble") [.nat 255, add a b]) "core.check.call",
@@ -821,7 +821,7 @@ def primCases : List TraitCase :=
       (fun a b => apps (c "Nat.mod") [apps (c "Nat.add") [a, b], .nat 256]),
     exact "a wrapping subtraction's result is the difference modulo 2^8"
       (primSig (.arith .sub .wrapping) [u8, u8] u8) "ok"
-      (fun a b => apps (c "Nat.mod") [apps (c "Nat.sub") [apps (c "Nat.add") [.nat 256, a], b], .nat 256]),
+      (fun a b => apps (c "Nat.mod") [apps (c "Nat.sub") [apps (c "Nat.add") [a, .nat 256], b], .nat 256]),
     exact "a wrapping multiplication's result is the product modulo 2^8"
       (primSig (.arith .mul .wrapping) [u8, u8] u8) "ok"
       (fun a b => apps (c "Nat.mod") [apps (c "Nat.mul") [a, b], .nat 256]),
@@ -846,6 +846,11 @@ def primCases : List TraitCase :=
     call "a proved addition called with a proof over other values"
       (natLt (apps (c "Nat.add") [intModel 8 false "y", intModel 8 false "y"]) (.nat 256)) "core.check.call",
     prim "a wrapping addition" (primSig (.arith .add .wrapping) [u8, u8] u8) (expect := "ok"),
+    prim "a wrapping addition that states its result in gives"
+      { primSig (.arith .add .wrapping) [u8, u8] u8 with
+        gives := [("pf", .ty (eq (c "Nat") (intModel 8 false "result")
+          (apps (c "Nat.add") [intModel 8 false "a0", intModel 8 false "a1"])))] }
+      (expect := "core.check.prim"),
     prim "an overflowing addition" (primSig (.arith .add .overflowing) [u8, u8] (.tuple [u8, .bool]))
       (expect := "ok"),
     prim "an overflowing addition that returns only the value"

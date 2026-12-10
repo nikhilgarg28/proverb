@@ -396,7 +396,7 @@ def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (proofs : Lis
   | .arith .shl .proved, [(a, .int w false), (n, .int wn false)], [pf] =>
     some (exactly w (apps (c "Nat.mul") [intModel w false a, .app (c "pow2") (intModel wn false n)]) pf)
   -- A wrapping operation's result is the mathematical one modulo `2^W`
-  -- (`x - y` is `(2^W + x) - y`, as `y < 2^W`); an overflowing one's is
+  -- (`x - y` is `(x + 2^W) - y`, as `y < 2^W`); an overflowing one's is
   -- that with whether it differs from the mathematical one.
   | .arith op mode, [(a, .int w false), (b, .int w' false)], _ =>
     if mode == .proved then none else
@@ -407,7 +407,7 @@ def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (proofs : Lis
       | .add => if w != w' then none else
         let s := apps (c "Nat.add") [x, y]; some (s, past s)
       | .sub => if w != w' then none else
-        some (apps (c "Nat.sub") [apps (c "Nat.add") [lim, x], y],
+        some (apps (c "Nat.sub") [apps (c "Nat.add") [x, lim], y],
           apps (c "Nat.ble") [.app (c "Nat.succ") x, y])
       | .mul => if w != w' then none else
         let s := apps (c "Nat.mul") [x, y]; some (s, past s)

@@ -618,6 +618,14 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                     let ((s, chain), prims) = body.run(b)?;
                     (Some(s), Origins { chain }, prims)
                 }
+                // A primitive whose `gives` states its result: a body that
+                // calls the primitive, whose `gives` the search proves from
+                // what the operation computes (`core.check.prim`), so it
+                // is not taken on trust.
+                None if sig.intrinsic.is_some() && !sig.gives.is_empty() => {
+                    let (body, prims) = intrinsic_body(d.node, f, &mut sig)?;
+                    (Some(body), Origins::default(), prims)
+                }
                 None => (None, Origins::default(), BTreeMap::new()),
             };
             Ok(Elaborated::Fn(Box::new(ElabFn {
@@ -1723,11 +1731,6 @@ impl Types<'_> {
             sig_holes = s.holes.take().unwrap_or_default();
             gives.push((names[g.local.0 as usize].clone(), ty));
         }
-        if intrinsic.is_some() && !gives.is_empty() {
-            // the core does not yet check a primitive's `gives` against
-            // what the operation computes, so it is not taken on trust
-            return unsupported(node, "a `gives` on a primitive operation");
-        }
         let sig = c::FnSig {
             type_params: self.ty_params(node, &f.type_params)?,
             generic,
@@ -1747,6 +1750,83 @@ impl Types<'_> {
         };
         Ok((sig, sig_holes))
     }
+}
+
+/// The body of a `std` function that is a primitive operation and states
+/// its result in `gives`: `r := $op(params; needs); return r`, each `gives`
+/// a hole. The function becomes an ordinary one; the primitive is named as
+/// a bare operator's is (`$add.wrapping.u32.u32`).
+fn intrinsic_body(
+    node: t::NodeId,
+    f: &t::FnDecl,
+    sig: &mut c::FnSig,
+) -> R<(c::Stmt, BTreeMap<String, c::FnSig>)> {
+    let i = sig.intrinsic.take().expect("an intrinsic");
+    let key = f
+        .attrs
+        .lang
+        .as_deref()
+        .and_then(|item| item.strip_prefix("intrinsic."))
+        .and_then(|k| k.rsplit_once('.'))
+        .map(|(k, _)| k)
+        .expect("an intrinsic's language item");
+    let ins: Vec<c::Ty> = sig.params.iter().map(|p| p.1.1.clone()).collect();
+    let c::FnResult::Owned { ty: ret } = &sig.ret else {
+        return unsupported(node, "a primitive operation that returns a place");
+    };
+    let Some((g, prim)) = intrinsic_sig(key, i, &ins, ret) else {
+        return unsupported(node, "a primitive operation of this signature");
+    };
+    if prim.needs.len() != sig.needs.len() {
+        return unsupported(
+            node,
+            "a primitive operation whose `needs` differ from its own",
+        );
+    }
+    let r = "$r".to_string();
+    let local = |x: &str| c::Place::Loc { x: x.to_string() };
+    let call = c::RVal::Call {
+        f: c::Target {
+            callee: c::Callee::Fn { g: g.clone() },
+            types: vec![],
+            indices: vec![],
+        },
+        args: sig
+            .params
+            .iter()
+            .map(|p| c::Arg::Val {
+                o: c::Operand::Copy { p: local(&p.0) },
+            })
+            .collect(),
+        largs: sig
+            .needs
+            .iter()
+            .map(|q| c::LArg::Term {
+                t: c::Tm::Var { x: q.name.clone() },
+            })
+            .collect(),
+        binds: vec![],
+        apart: vec![],
+    };
+    let gives = (0..sig.gives.len() as u32)
+        .map(|id| c::LArg::Term {
+            t: c::Tm::Hole { id },
+        })
+        .collect();
+    let body = c::Stmt::Var {
+        x: r.clone(),
+        ty: ret.clone(),
+        rest: Box::new(c::Stmt::Assign {
+            p: local(&r),
+            r: call,
+            // Integers and their pairs with a `bool` are `Copy`.
+            rest: Box::new(c::Stmt::Ret {
+                o: c::Operand::Copy { p: local(&r) },
+                gives,
+            }),
+        }),
+    };
+    Ok((body, BTreeMap::from([(g, prim)])))
 }
 
 /// The primitive a language item `intrinsic.<op>.<mode>.<type>` names

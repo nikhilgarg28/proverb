@@ -34,13 +34,13 @@ fn pair_get(x: &Pair) -> (result: val bool) {
 #[intrinsic(sub wrapping)]
 fn op(a0: u8, a1: u8) -> (result: val u8);
 
-fn sum(a0: u8, a1: u8, a2: u8; pf: Eq.{1} Nat (PSigma.fst.{1, 0} Nat (fun _: Nat => Nat.le #0 255) a2) (Nat.mod (Nat.sub (Nat.add 256 (PSigma.fst.{1, 0} Nat (fun _: Nat => Nat.le #0 255) a0)) (PSigma.fst.{1, 0} Nat (fun _: Nat => Nat.le #0 255) a1)) 256)) -> (result: val u8);
+fn sum(a0: u8, a1: u8, a2: u8; pf: Eq.{1} Nat (PSigma.fst.{1, 0} Nat (fun _: Nat => Nat.le #0 255) a2) (Nat.mod (Nat.sub (Nat.add (PSigma.fst.{1, 0} Nat (fun _: Nat => Nat.le #0 255) a0) 256) (PSigma.fst.{1, 0} Nat (fun _: Nat => Nat.le #0 255) a1)) 256)) -> (result: val u8);
 
 fn main(x: u8, y: u8) -> (result: val u8) {
     var r: u8;
     r := op(copy x, copy y);
     var s: u8;
-    s := sum(copy x, copy y, copy r; Eq.refl.{1} Nat (Nat.mod (Nat.sub (Nat.add 256 (PSigma.fst.{1, 0} Nat (fun _: Nat => Nat.le #0 255) x)) (PSigma.fst.{1, 0} Nat (fun _: Nat => Nat.le #0 255) y)) 256));
+    s := sum(copy x, copy y, copy r; Eq.refl.{1} Nat (Nat.mod (Nat.sub (Nat.add (PSigma.fst.{1, 0} Nat (fun _: Nat => Nat.le #0 255) x) 256) (PSigma.fst.{1, 0} Nat (fun _: Nat => Nat.le #0 255) y)) 256));
     return (copy s)
 }
 

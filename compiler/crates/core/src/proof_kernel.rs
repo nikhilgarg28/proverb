@@ -472,6 +472,90 @@ impl Kernel {
             _ => Ok(None),
         }
     }
+    /// `e` as `t + n` for a numeral `n`, as written: through `Nat.succ` and
+    /// `Nat.add` of a numeral.
+    fn offset(&self, mut e: Id) -> (Id, BigUint) {
+        let mut n = BigUint::zero();
+        loop {
+            let (head, args) = self.spine(e);
+            let Node::Constant(name, _) = self.node(head) else {
+                return (e, n);
+            };
+            match (name.as_str(), args.as_slice()) {
+                ("Nat.succ", [t]) => {
+                    n += 1u32;
+                    e = *t;
+                }
+                ("Nat.add", [t, k]) => match self.node(*k) {
+                    Node::Nat(k) => {
+                        n += k;
+                        e = *t;
+                    }
+                    _ => return (e, n),
+                },
+                _ => return (e, n),
+            }
+        }
+    }
+    /// `e` as `t - n` for a numeral `n`, as written: through `Nat.pred` and
+    /// `Nat.sub` of a numeral.
+    fn pred_offset(&self, mut e: Id) -> (Id, BigUint) {
+        let mut n = BigUint::zero();
+        loop {
+            let (head, args) = self.spine(e);
+            let Node::Constant(name, _) = self.node(head) else {
+                return (e, n);
+            };
+            match (name.as_str(), args.as_slice()) {
+                ("Nat.pred", [t]) => {
+                    n += 1u32;
+                    e = *t;
+                }
+                ("Nat.sub", [t, k]) => match self.node(*k) {
+                    Node::Nat(k) => {
+                        n += k;
+                        e = *t;
+                    }
+                    _ => return (e, n),
+                },
+                _ => return (e, n),
+            }
+        }
+    }
+    fn sub_numeral(&mut self, t: Id, n: BigUint) -> Id {
+        if n.is_zero() {
+            return t;
+        }
+        let sub = self.constant("Nat.sub");
+        let n = self.intern(Node::Nat(n));
+        self.apps(sub, &[t, n])
+    }
+    fn add_numeral(&mut self, t: Id, n: BigUint) -> Id {
+        if n.is_zero() {
+            return t;
+        }
+        let add = self.constant("Nat.add");
+        let n = self.intern(Node::Nat(n));
+        self.apps(add, &[t, n])
+    }
+    /// `e` is `Nat.add a n` where `a` does not reduce to a numeral.
+    fn sum_over_non_numeral(&mut self, context: &mut Context, e: Id) -> Result<bool> {
+        let (head, args) = self.spine(e);
+        if args.len() != 2 || !matches!(self.node(head), Node::Constant(n, _) if n == "Nat.add") {
+            return Ok(false);
+        }
+        let a = self.whnf(context, args[0])?;
+        Ok(!matches!(self.node(a), Node::Nat(_)))
+    }
+    /// `e` is `Nat.sub a n` where `a` reduces to neither a numeral nor a
+    /// successor.
+    fn difference_of_stuck(&mut self, context: &mut Context, e: Id) -> Result<bool> {
+        let (head, args) = self.spine(e);
+        if args.len() != 2 || !matches!(self.node(head), Node::Constant(n, _) if n == "Nat.sub") {
+            return Ok(false);
+        }
+        Ok(self.natural_constructor(context, args[0])?.is_none())
+    }
     fn reduce_primitive(&mut self, context: &mut Context, e: Id) -> Result<Option<Id>> {
         let (head, args) = self.spine(e);
         let Node::Constant(name, levels) = self.node(head).clone() else {
@@ -481,14 +565,21 @@ impl Kernel {
             return Ok(Some(reduced));
         }
         // Constructor numerals share one canonical representation.
-        if name == "Nat.succ" && args.len() == 1 {
+        // `x + n` with `x` not a numeral is never one (it is `n` units of
+        // `Nat.succ` over `x`), so it is not reduced to find out: that
+        // would take a frame per unit.
+        if name == "Nat.succ" && args.len() == 1 && !self.sum_over_non_numeral(context, args[0])? {
             let a = self.whnf(context, args[0])?;
             if let Node::Nat(n) = self.node(a) {
                 return Ok(Some(self.intern(Node::Nat(n + BigUint::one()))));
             }
         }
+        // `x - n` with `x` neither a numeral nor a successor is `n` units
+        // of `Nat.pred` over `x`, never a constructor: not reduced to find
+        // out, for the same reason.
         if name == "Nat.pred"
             && args.len() == 1
+            && !self.difference_of_stuck(context, args[0])?
             && let Some(constructor) = self.natural_constructor(context, args[0])?
         {
             return Ok(Some(match constructor {
@@ -773,6 +864,32 @@ impl Kernel {
     fn equal(&mut self, context: &mut Context, a: Id, b: Id) -> Result<bool> {
         if a == b {
             return Ok(true);
+        }
+        // `t + j` and `u + k`, as numerals of `Nat.succ` over `t` and `u`,
+        // are equal exactly when their difference over the smaller offset
+        // is: compared so, not one unit at a time.
+        let (t, j) = self.offset(a);
+        let (u, k) = self.offset(b);
+        if j > BigUint::zero() && k > BigUint::zero() {
+            let m = (&j).min(&k).clone();
+            let a = self.add_numeral(t, j - &m);
+            let b = self.add_numeral(u, k - &m);
+            return self.equal(context, a, b);
+        }
+        // `t - j` and `u - k` over `t` and `u` that are neither numerals
+        // nor successors are `j` and `k` units of `Nat.pred` over them,
+        // compared the same way.
+        let (t, j) = self.pred_offset(a);
+        let (u, k) = self.pred_offset(b);
+        if j > BigUint::zero()
+            && k > BigUint::zero()
+            && self.natural_constructor(context, t)?.is_none()
+            && self.natural_constructor(context, u)?.is_none()
+        {
+            let m = (&j).min(&k).clone();
+            let a = self.sub_numeral(t, j - &m);
+            let b = self.sub_numeral(u, k - &m);
+            return self.equal(context, a, b);
         }
         let a = self.whnf(context, a)?;
         let b = self.whnf(context, b)?;
@@ -1261,6 +1378,40 @@ mod quotient_tests {
                 assert_eq!(fast, slow, "{name} {a} {b}");
             }
         }
+    }
+
+    /// `x + 2^64` for an open `x` reduces one unit at a time, and is
+    /// compared without building the chain of `Nat.succ`.
+    #[test]
+    fn adding_a_large_numeral_to_a_variable_stays_shallow() {
+        let mut k = Kernel::default();
+        let nat = k
+            .input(&Term::Constant {
+                name: "Nat".into(),
+                levels: vec![],
+            })
+            .unwrap();
+        let mut context = Context::default();
+        k.bind(&mut context, nat);
+        let add = |a: Term, b: Term| Term::App {
+            r#fn: Box::new(Term::App {
+                r#fn: Box::new(Term::Constant {
+                    name: "Nat.add".into(),
+                    levels: vec![],
+                }),
+                arg: Box::new(a),
+            }),
+            arg: Box::new(b),
+        };
+        let x = Term::Bound { index: 0 };
+        let big = |n: &str| Term::Nat { value: n.into() };
+        let one = k
+            .input(&add(x.clone(), big("18446744073709551616")))
+            .unwrap();
+        let other = k
+            .input(&add(add(x, big("18446744073709551615")), big("1")))
+            .unwrap();
+        assert!(k.equal(&mut context, one, other).unwrap());
     }
 
     /// A definition that is not the prelude's gets no fast path.
