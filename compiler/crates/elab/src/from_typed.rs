@@ -3740,11 +3740,59 @@ impl<'a> Body<'a> {
     }
 
     /// A logical term of the body, its current values numbered on.
+    /// Each `Nat` quotient it writes gives its facts, which join `L` here,
+    /// before the term's use (see [`logic::quotients`]).
     fn logic_term(&mut self, e: &t::Expr) -> R<c::Tm> {
         let mut s = logic::Scope::in_body(&self.contract, &self.names, self.next_id);
         let t = self.tys.term(e, &mut s)?;
         self.next_id = s.next_id.unwrap_or(self.next_id);
+        for (a, m) in logic::quotients(&t) {
+            for (prop, proof) in logic::quotient_gives(&a, &m) {
+                // The fact stands before the term: its current values are
+                // numbered again, for where it stands.
+                let mut ids = BTreeMap::new();
+                let r#type = self.renumber_now(&prop, &mut ids);
+                let value = self.renumber_now(&proof, &mut ids);
+                let x = self.fresh("given");
+                self.push(Frame::LetE {
+                    x,
+                    ty: c::LogicalTy::Ty { r#type },
+                    value,
+                });
+            }
+        }
         Ok(t)
+    }
+
+    /// `t` with each current value `Now` given a fresh number, the same for
+    /// the same number in `ids`.
+    fn renumber_now(&mut self, t: &c::Tm, ids: &mut BTreeMap<u32, u32>) -> c::Tm {
+        match t {
+            c::Tm::Now { id, x } => {
+                let id = *ids.entry(*id).or_insert_with(|| {
+                    self.next_id += 1;
+                    self.next_id - 1
+                });
+                c::Tm::Now { id, x: x.clone() }
+            }
+            c::Tm::App { f, a } => c::Tm::App {
+                f: Box::new(self.renumber_now(f, ids)),
+                a: Box::new(self.renumber_now(a, ids)),
+            },
+            c::Tm::Lam { domain, body } => c::Tm::Lam {
+                domain: Box::new(self.renumber_now(domain, ids)),
+                body: Box::new(self.renumber_now(body, ids)),
+            },
+            c::Tm::Pi { domain, body } => c::Tm::Pi {
+                domain: Box::new(self.renumber_now(domain, ids)),
+                body: Box::new(self.renumber_now(body, ids)),
+            },
+            c::Tm::Field { t, f } => c::Tm::Field {
+                t: Box::new(self.renumber_now(t, ids)),
+                f: f.clone(),
+            },
+            t => t.clone(),
+        }
     }
 
     fn args(&mut self, es: &[t::Expr]) -> R<Vec<c::Arg>> {
