@@ -4,9 +4,12 @@
 assuming this design will be accepted, and selected proof-producing expressions.
 This chapter states the design; it does not claim complete implementation.
 **RFC 0046 (proposed)** revises `logic.unfold.application`,
-`logic.unfold.scope` and `logic.unfold.privacy`, and adds
-`logic.unfold.open` and `logic.unfold.signature`: `unfold!` names a body
-rather than proving an equation.
+`logic.unfold.scope`, `logic.unfold.privacy` and
+`logic.unfold.dependencies`, and adds `logic.unfold.open` and
+`logic.unfold.signature`: `unfold!` names a body rather than proving an
+equation, replacing the proof-producing expression selected earlier.
+Sentences that depend on its open questions are marked (U1) or (U2)
+(`issues/unfold-term.md`).
 
 ## Context and access
 
@@ -98,15 +101,22 @@ logical arguments and captured versions of value arguments are retained.
 When the result type is `Prop`, `unfold!(p(args))` is a proposition, not a
 proof of it; `@(unfold!(p(args)))` is the type of its proofs. It does not
 execute a runtime call or consume a permission, and is rejected in run-time
-positions. The `!` and parentheses are required built-in syntax, not an
-invocation of a user macro.
+positions. Within a logic fn's body, an `unfold!(h(..))` is part of that
+body: a later `unfold!` of the enclosing fn shows `h`'s body there, and
+opening the enclosing fn depends on `h`'s body as well. A body may not
+open its own fn, directly or through the bodies it opens
+(`logic.unfold.checked`). The `!` and parentheses are required built-in
+syntax, not an invocation of a user macro.
 
 r[logic.unfold.scope]
-The equation `f(args) === unfold!(f(args))` holds by reflexivity: a goal of
-that form, or its reverse, is proved by a hole, and the kernel checks the
-reflexivity by unfolding the definition. Written as a goal
+Two logical terms are *equal up to written unfolding* when they are equal
+after each `unfold!(e)` written in them is replaced by `e`, in any number
+of positions. A goal `a === b` whose sides are equal up to written
+unfolding is proved by a hole (U1); in the chapter 13 core the proof is
+reflexivity, which the kernel checks by unfolding the definition. Written as a goal
 (`prove!(f(args) === unfold!(f(args)))`, a signature, or a `rewrite f(args)
-=> unfold!(f(args));` whose proof is a hole) it gives an ordinary proof
+=> unfold!(f(args));` whose proof is a hole; `logic.rewrite.limits` applies
+to `u` after expansion) it gives an ordinary proof
 value: it may be bound, passed, returned, reversed with `sym` or composed
 through the existing equality lemmas, and leaves a block under the ordinary
 scope and signature rules without body-access authority. Obtaining or
@@ -121,28 +131,36 @@ by `compute`, `linear`, proof holes or conversion: a goal is proved through
 a body only where `unfold!` names it.
 
 r[logic.unfold.open]
-A proof whose type is `P` is accepted where `Q` is expected when `Q` is
-obtained from `P` by replacing applications `f(args)` with
-`unfold!(f(args))` (opening), or the reverse (folding), and every such
-`unfold!` is written in the source of `P` or of `Q` and passes the access
-rules for that application. Elaboration inserts the rewrite along the
-reflexive equation of `logic.unfold.scope`; the resulting proof term is
-explicit and checked by the kernel. Neither the search nor any other
-conversion opens or folds an application that no written `unfold!` names.
+A proof whose type is `P` is accepted where `Q` is expected when `P` and
+`Q` are equal up to written unfolding (`logic.unfold.scope`): opening
+replaces an application by its unfolding, folding the reverse (U2). Only
+an `unfold!` written in the current declaration's own source licenses this:
+in its body, or in its own signature while its body is checked. Each such
+`unfold!` passes the access rules where it is written. An expanded signature
+of another declaration carries no `unfold!` (`logic.unfold.signature`), so
+passing a proof to or from a callee opens nothing for the caller.
+Elaboration inserts the rewrite along the definition's equation; the proof
+term is explicit and checked by the kernel. Neither the search nor any
+other conversion opens or folds an application that no written `unfold!`
+names.
 
 r[logic.unfold.signature]
-An `unfold!` may be written in a declaration's signature: its `needs`,
-`gives`, a logic fn's result type, or an implementation member's restated
-signature (`gen.trait.contract.restate`). It is checked with the access
-rules in the declaration's own context, and expanded once there. The
-expanded signature is the declaration's signature for every other use:
-callers, the restate comparison, other modules and other packages. A caller
-thereby sees the opened body without access to open it itself. The opened
-definitions must be checked before the signature, and a signature may not
-open its own declaration directly or through the bodies it opens. Calls
-inside an expanded body stay calls unless the signature opens them with a
-nested `unfold!`. The signature depends on each body it opens
-(`logic.unfold.dependencies`).
+An `unfold!` may be written in a declaration's signature: parameter types
+(proof parameters included), `needs`, `gives`, a logic fn's result type,
+and an implementation member's restated signature
+(`gen.trait.contract.restate`). It is checked with the access rules in the
+declaration's own context, with the declaration's earlier parameters and
+`needs` in scope for the opened call's obligations, and expanded once there.
+A trait's own member signatures have no implementation context
+(`logic.unfold.defaults`), so they cannot open an implementation's member.
+The expanded signature, with no `unfold!` left in it, is the declaration's
+signature for every other use: callers, the restate comparison, other
+modules and other packages. A caller thereby sees the opened body without
+access to open it itself. Calls inside an expanded body stay calls unless
+the signature opens them with a nested `unfold!`. Declarations are checked
+in an order where each signature follows the bodies it opens and each body
+follows the signatures of the declarations it uses; a cycle in that order
+is an error at the `unfold!` that closes it.
 
 r[logic.unfold.checked]
 Only a supplied, already checked pure logical definition can be opened. Runtime
@@ -158,7 +176,11 @@ An explicit opening records a proof dependency on the exact supplied definition
 and its checked instantiated equation. Changes to that body invalidate proofs
 which used it, including in descendant contexts, and any subsequent
 body-dependent proofs. Calls using only unchanged declared signatures and laws
-do not acquire body dependencies. Ancestry exists only within one resolved
+do not acquire body dependencies. A signature that writes `unfold!`
+(`logic.unfold.signature`) is its expansion: the declaration depends on
+each opened body, its interface and fingerprint are those of the expanded
+signature, and a change to an opened body is a change to that signature
+for every user, in other packages too. Ancestry exists only within one resolved
 module tree, never across crates/compilation units or packages; no opening
 authorizes importing an external compilation unit's bodies for checking. Opening and its proof
 certificate erase, introducing no runtime storage, branch or dictionary slot.

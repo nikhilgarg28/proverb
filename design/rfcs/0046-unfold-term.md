@@ -1,6 +1,6 @@
 # RFC 0046: `unfold!` names a body, not an equation
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/unfold-term.md
 - **Supersedes:** none
 - **Depends on:** RFC 0008 (explicit logical unfolding, proposed, built),
@@ -30,12 +30,19 @@ Three uses follow from that one meaning:
   duplication).
 
 No new trust follows. Elaboration replaces every `unfold!` by the body
-before the kernel sees the program. The kernel already converts by
-unfolding definitions, so it needs no opacity tracking. Opacity is a
-source rule: a body is seen only where `unfold!` is written.
+before the kernel sees the program, and proves the equation it relies on
+the way it does today: in the chapter 13 core that proof is reflexivity,
+which the kernel checks by unfolding the definition once (elab's
+`unfold` lowering on the new pipeline). The old pipeline's proof kernel
+seals bodies and proves the equation with an opaque `$unfold equation`
+constant; there the same rewrite runs along that constant, which is the
+path RFC 0008 already uses. Opacity is a source rule: a body is seen only
+where `unfold!` is written.
 
 Accepting this authorizes the revised rules `logic.unfold.application`,
-`logic.unfold.scope` and `logic.unfold.privacy`, the new rules
+`logic.unfold.scope`, `logic.unfold.privacy` and
+`logic.unfold.dependencies`, a note in `gen.trait.contract.restate`, the
+new rules
 `logic.unfold.open` and `logic.unfold.signature`, the examples in
 `litmus/unfold-term/`, and the migration of RFC 0008's examples in
 `litmus-packages/logical-unfolding/` listed under Rules. Nothing here has
@@ -66,7 +73,9 @@ impl Iterator for Range<u32> {
 Today `unfold!(f(a))` is a proof of `f(a) === body`, so it can't stand in
 for the body inside a proposition. It can only be passed to `rewrite`,
 `trans` or `sym`. The same tension shows up in std's integer impls, which
-carry 258 lemmas of the form
+carry 258 lemmas of the form (counted on std Build branch nr89n9 at
+85193059, over `std/**/*.prvb` without the generated loose-layout copy
+`std/prim.prvb`)
 
 ```
 pub logic fn add_ok_eq(a: Int, b: Int)
@@ -103,6 +112,11 @@ about the callee still holds:
 - that only a checked pure logical definition may be opened
   (`logic.unfold.checked`).
 
+An `unfold!(h(..))` inside a logic fn `g`'s body is part of that body:
+a later `unfold!(g(..))` shows `h`'s body there, and opening `g` depends
+on `h`'s body too. A body may not open its own fn, directly or through
+the bodies it opens.
+
 It can be written wherever a logical expression of that type can: in
 `@(..)`, in a logic fn's body, in a contract, under `prove!`. It is not
 a run-time expression.
@@ -112,7 +126,7 @@ proof of it. `@(unfold!(p(a)))` is the type of its proofs:
 
 ```
 logic fn p() -> Prop { False }
-logic fn lie() -> @(p()) { unfold!(p()) }     // error[P0200]: a `Prop`, where a proof is expected
+logic fn lie() -> @(p()) { unfold!(p()) }     // error: type does not match
 ```
 
 ### The equation
@@ -122,9 +136,10 @@ logic fn next(n: Nat) -> Nat { n + 1 }
 logic fn law(n: Nat) -> @(next(n) === unfold!(next(n))) { _ }   // @(next(n) === n + 1)
 ```
 
-The proof search proves a goal `e === unfold!(e)`, or
-`unfold!(e) === e`, by reflexivity: the written `unfold!` is what lets it
-see through `e`. The kernel checks that reflexivity by unfolding the
+Two terms are *equal up to written unfolding* when they are equal after
+each `unfold!(e)` written in them is replaced by `e`. The proof search
+proves a goal `a === b` whose sides are equal up to written unfolding:
+the written `unfold!` is what lets it see through `e` (U1). The kernel checks that reflexivity by unfolding the
 definition, which it already does. No other goal gets a body opened. A
 goal `next(n) === n + 1` with no `unfold!` written stays unproved, as
 today (`logic.unfold.scope`).
@@ -134,18 +149,21 @@ This replaces today's proof result. Old uses migrate as follows:
 | Today | With this RFC |
 |---|---|
 | `let e = unfold!(f(a));` | `let e = prove!(f(a) === unfold!(f(a)));` |
-| `rewrite f(a) => b using unfold!(f(a));` | `rewrite f(a) => unfold!(f(a));` (the hole is the equation) |
+| `rewrite f(a) => b using unfold!(f(a));` | `rewrite f(a) => unfold!(f(a));` (the hole is the equation; `logic.rewrite.limits`' "`t` may not occur in `u`" applies to `u` after expansion) |
 | `sym(unfold!(f(a)))`, `trans(unfold!(f(a)), h)` | `sym(prove!(f(a) === unfold!(f(a))))`, or state the goal and use `_` |
 | `-> @(f(a) === body) { unfold!(f(a)) }` | `-> @(f(a) === unfold!(f(a))) { _ }` |
 
 ### Opening and folding a fact
 
-A proof whose type is `P` is accepted where `Q` is expected when `Q`
-can be obtained from `P` by replacing applications `f(a)` with
-`unfold!(f(a))`, or the reverse, and each `unfold!` involved is written
-in the source of `P` or of `Q`. Elaboration inserts the rewrite along
-the reflexive equation. The proof term is explicit, and the kernel
-checks it.
+A proof whose type is `P` is accepted where `Q` is expected when `P` and
+`Q` are equal up to written unfolding (opening one way, folding the
+other, U2). Only an `unfold!` written in the current declaration's own
+source counts: in its body, or in its own signature while its body is
+checked. An expanded signature of another declaration carries no
+`unfold!`, so routing a proof through a callee opens nothing for the
+caller (`open-through-callee.reject`). Elaboration inserts the rewrite
+along the definition's equation; the proof term is explicit and the
+kernel checks it.
 
 ```
 logic fn p(n: Nat) -> Prop { n === n }
@@ -163,8 +181,14 @@ with a fact `@(n === n)` in scope stays unproved without `unfold!`.
 
 ### Signatures
 
-An `unfold!` in a declaration's signature is expanded once, in the
-declaration's own context, where RFC 0008 checks the access. The
+An `unfold!` may be written in a declaration's signature: parameter
+types (proof parameters included), `needs`, `gives`, a logic fn's
+result, and a restated member signature. It is expanded once, in the
+declaration's own context, where RFC 0008 checks the access; the opened
+call's own obligations are discharged there, with the declaration's
+earlier parameters and `needs` in scope. A trait's member signatures
+have no implementation context (`logic.unfold.defaults`), so they can't
+open an implementation's member. The
 expanded signature is the one everyone else sees: callers, the restate
 check of RFC 0041, and other packages. A caller who could not write
 `unfold!(f(a))` still sees `f`'s body here, because the declaration
@@ -196,41 +220,63 @@ Three limits apply.
    visibility, like any exported lemma (`logic.unfold.privacy`). A body
    that names a private field or a private helper can't be exported
    this way. The error is at the `unfold!`.
-2. **No cycles.** A signature may not open its own declaration, directly
-   or through the bodies it opens. Those bodies must be checked before
-   the signature can be expanded.
+2. **No cycles.** Declarations are checked in an order where each
+   signature follows the bodies it opens, and each body follows the
+   signatures of what it uses. A cycle is an error: a signature opening
+   `p` whose body calls that signature's declaration is rejected
+   (`signature-self-cycle.reject`).
 3. **One layer.** Calls inside the expanded body stay calls, opaque to
    the caller unless the declaration opens them too with a nested
    `unfold!` of its own.
 
 ### What does not change
 
-- RFC 0008's access rules, its diagnostics and its body dependencies:
-  a signature that expands a body depends on that body.
+- RFC 0008's access rules and diagnostics.
+- Body dependencies, with one addition: a signature that writes
+  `unfold!` is its expansion, so the declaration depends on each opened
+  body, its interface fingerprint is that of the expansion, and editing
+  an opened body changes that signature for every user, in other packages
+  too. That is the declaration's choice to export the body, like writing
+  the body out today.
 - The search, apart from the reflexive equation above. It still never
   opens a body that no `unfold!` names.
-- The kernel: no new judgement, no opacity flags.
+- The kernel: no new judgement.
 - Run time: `unfold!` erases with all logic.
 
 ## Rules
 
 `logic.unfold.open` and `logic.unfold.signature` are new;
-`logic.unfold.application`, `logic.unfold.scope` and
-`logic.unfold.privacy` are revisions of RFC 0008's proposed rules.
+`logic.unfold.application`, `logic.unfold.scope`, `logic.unfold.privacy`
+and `logic.unfold.dependencies` are revisions of RFC 0008's proposed
+rules; `gen.trait.contract.restate` (accepted, RFC 0041) gains a note
+that a restated signature may write `unfold!`. `logic.unfold.dependencies`
+has no example of a changed body behind a signature: a package example
+has one version of each file, so the change itself is not expressible
+here. The examples that depend on U1 or U2 (`equation-by-hole`,
+`fold-fact`, `open-fact`) use the recommended options.
 
 | Rule | Examples |
 |---|---|
-| `logic.unfold.application` | `litmus/unfold-term/body-term.accept.prvb`, `litmus/unfold-term/prop-is-not-proof.reject.prvb`, `litmus-packages/logical-unfolding/equation-value.accept.json`, `litmus-packages/logical-unfolding/equation-not-truth.reject.json`, `litmus-packages/logical-unfolding/equation-inline-rewrite.accept.json`, `litmus-packages/logical-unfolding/equation-prop-rewrite.accept.json`, `litmus-packages/logical-unfolding/call-obligation.reject.json`, `litmus-packages/logical-unfolding/different-application.reject.json`, `litmus-packages/logical-unfolding/explicit-free-helper.accept.json`, `litmus-packages/logical-unfolding/inherent-to-trait.accept.json`, `litmus-packages/logical-unfolding/nested-explicit.accept.json`, `litmus-packages/logical-unfolding/nested-one-layer.reject.json`, `litmus-packages/logical-unfolding/new-capture.reject.json`, `litmus-packages/logical-unfolding/no-implicit-opening.reject.json`, `litmus-packages/logical-unfolding/same-constructor-distinct-applications.reject.json`, `litmus-packages/logical-unfolding/wrapper-keeps-default-opaque.reject.json` |
-| `logic.unfold.scope` | `litmus/unfold-term/equation-by-hole.accept.prvb`, `litmus/unfold-term/no-equation-without-unfold.reject.prvb`, `litmus-packages/logical-unfolding/equation-value.accept.json`, `litmus-packages/logical-unfolding/equation-no-effect.reject.json`, `litmus-packages/logical-unfolding/equation-leaves-block.accept.json`, `litmus-packages/logical-unfolding/equation-fold.accept.json`, `litmus-packages/logical-unfolding/equation-substitution.accept.json`, `litmus-packages/logical-unfolding/equation-compose.accept.json`, `litmus-packages/logical-unfolding/opening-does-not-escape.reject.json`, `litmus-packages/logical-unfolding/proof-leaves-block.accept.json` |
-| `logic.unfold.open` | `litmus/unfold-term/fold-fact.accept.prvb`, `litmus/unfold-term/open-fact.accept.prvb`, `litmus/unfold-term/no-silent-open.reject.prvb`, `litmus/unfold-term/open-wrong-application.reject.prvb` |
-| `logic.unfold.signature` | `litmus/unfold-term/signature-lemma.accept.prvb`, `litmus/unfold-term/signature-restated.accept.prvb`, `litmus-packages/unfold-term/signature-self-cycle.reject.json`, `litmus/unfold-term/signature-one-layer.reject.prvb`, `litmus-packages/unfold-term/signature-caller-sees-body.accept.json`, `litmus-packages/unfold-term/signature-no-access.reject.json` |
-| `logic.unfold.privacy` | `litmus-packages/unfold-term/signature-private-field.reject.json`, `litmus-packages/logical-unfolding/hidden-helper-equation.accept.json`, `litmus-packages/logical-unfolding/private-field-other-file.reject.json` |
+| `logic.unfold.application` | `litmus/unfold-term/body-term.accept.prvb`, `litmus/unfold-term/body-unfold.accept.prvb`, `litmus-packages/unfold-term/body-self-open.reject.json`, `litmus-packages/logical-unfolding/equation-value.accept.json`, `litmus-packages/logical-unfolding/equation-not-truth.reject.json`, `litmus-packages/logical-unfolding/equation-inline-rewrite.accept.json`, `litmus-packages/logical-unfolding/equation-prop-rewrite.accept.json`, `litmus-packages/logical-unfolding/call-obligation.reject.json`, `litmus-packages/logical-unfolding/different-application.reject.json`, `litmus-packages/logical-unfolding/explicit-free-helper.accept.json`, `litmus-packages/logical-unfolding/inherent-to-trait.accept.json`, `litmus-packages/logical-unfolding/nested-explicit.accept.json`, `litmus-packages/logical-unfolding/nested-one-layer.reject.json`, `litmus-packages/logical-unfolding/new-capture.reject.json`, `litmus-packages/logical-unfolding/no-implicit-opening.reject.json`, `litmus-packages/logical-unfolding/same-constructor-distinct-applications.reject.json`, `litmus-packages/logical-unfolding/wrapper-keeps-default-opaque.reject.json` |
+| `logic.unfold.scope` | `litmus/unfold-term/equation-by-hole.accept.prvb`, `litmus/unfold-term/no-equation-without-unfold.reject.prvb`, `litmus-packages/logical-unfolding/equation-value.accept.json`, `litmus-packages/logical-unfolding/equation-no-effect.reject.json`, `litmus-packages/logical-unfolding/equation-leaves-block.accept.json`, `litmus-packages/logical-unfolding/equation-fold.accept.json`, `litmus-packages/logical-unfolding/equation-substitution.accept.json`, `litmus-packages/logical-unfolding/equation-compose.accept.json`, `litmus-packages/logical-unfolding/equation-inline-rewrite.accept.json`, `litmus-packages/logical-unfolding/opening-does-not-escape.reject.json`, `litmus-packages/logical-unfolding/proof-leaves-block.accept.json` |
+| `logic.unfold.open` | `litmus/unfold-term/fold-fact.accept.prvb`, `litmus/unfold-term/open-fact.accept.prvb`, `litmus/unfold-term/no-silent-open.reject.prvb`, `litmus/unfold-term/open-wrong-application.reject.prvb`, `litmus/unfold-term/open-through-callee.reject.prvb`, `litmus-packages/unfold-term/open-no-access.reject.json` |
+| `logic.unfold.signature` | `litmus/unfold-term/signature-lemma.accept.prvb`, `litmus/unfold-term/signature-restated.accept.prvb`, `litmus/unfold-term/signature-one-layer.reject.prvb`, `litmus/unfold-term/restate-wrong-application.reject.prvb`, `litmus/unfold-term/open-through-callee.reject.prvb`, `litmus-packages/unfold-term/signature-caller-sees-body.accept.json`, `litmus-packages/unfold-term/signature-no-access.reject.json`, `litmus-packages/unfold-term/signature-self-cycle.reject.json`, `litmus-packages/unfold-term/trait-signature-unfold.reject.json` |
+| `logic.unfold.privacy` | `litmus-packages/unfold-term/signature-private-field.reject.json`, `litmus-packages/unfold-term/signature-caller-sees-body.accept.json`, `litmus-packages/logical-unfolding/hidden-helper-equation.accept.json`, `litmus-packages/logical-unfolding/private-field-other-file.reject.json` |
+| `logic.unfold.dependencies` | `litmus-packages/unfold-term/signature-caller-sees-body.accept.json`, `litmus-packages/logical-unfolding/changed-opened-body.reject.json`, `litmus-packages/logical-unfolding/checked-definition.accept.json` |
+| `gen.trait.contract.restate` | `litmus/unfold-term/signature-restated.accept.prvb`, `litmus/unfold-term/restate-wrong-application.reject.prvb`, `litmus/range-loops/restated-concrete.accept.prvb`, `litmus/range-loops/not-restated.reject.prvb` |
 
 The other examples in `litmus-packages/logical-unfolding/` are migrated
 in this PR by one mechanical rule: every `unfold!(X)` used as a proof
 becomes `prove!(X === unfold!(X))`. Their structure, verdicts, expected
-errors and cited rules are unchanged; only `equation-not-truth.reject`
-keeps its bare `unfold!(p())`, which is the point of that example.
+errors and cited rules are unchanged, with four exceptions:
+
+- `equation-not-truth.reject` keeps its bare `unfold!(p())`. That is its
+  point, and its question is reworded.
+- `equation-inline-rewrite.accept` becomes `rewrite next(n) =>
+  unfold!(next(n)); _`, so it still tests the direct rewrite.
+- `call-obligation.reject` and `runtime-body.reject` become
+  `let t = unfold!(..);`. Otherwise the equation's left side, an ordinary
+  call, would fail first and they would stop testing the opening.
 
 ## Interactions
 
@@ -242,7 +288,7 @@ keeps its bare `unfold!(p())`, which is the point of that example.
 | Erasure and runtime behavior | None: logic erases. `unfold!` is rejected in run-time positions as today |
 | Modules, compilation and caching | A signature with `unfold!` depends on the opened body (`logic.unfold.dependencies`). Changing that body re-checks the signature's dependents, like any signature change |
 | C interoperability | None |
-| Diagnostics | "a `Prop`, where a proof is expected" when a Prop-valued `unfold!` is used as a proof. The access diagnostics of `logic.unfold.diagnostic` now also fire at signature sites, and a privacy error names the private item the expansion would export |
+| Diagnostics | A Prop-valued `unfold!` used as a proof is an ordinary type mismatch. The access diagnostics of `logic.unfold.diagnostic` now also fire at signature sites, a privacy error names the private item the expansion would export, and a cycle is reported at the `unfold!` that closes it. `logic.unfold.open` is a conversion at an expected type, an exception to P0200's "types are never converted on their own" that its page should name |
 | Trust model and Lean model | No new trust: elaboration expands before the kernel. The Lean type-checking model gives `unfold!` its new type and adds the expected-type conversion. The kernel is unchanged |
 
 ## Alternatives
@@ -295,8 +341,10 @@ Implementation sequence after acceptance:
    Search reflexivity for `e === unfold!(e)`. The expected-type
    conversion of `logic.unfold.open`. Signatures expanded at
    declaration.
-3. std (agent 5): migrate the `unfold!` uses, replace the `*_ok_eq`
+3. std (agent 5): migrate the `unfold!` uses (the integer templates and
+   `std/lifetime/lifetime.prvb`'s proof uses), replace the `*_ok_eq`
    bodies, and rewrite the `Range` impls with `unfold!` in place of the
-   copied bodies.
+   copied bodies. The elab tests that expect today's equation type move
+   with step 2.
 4. Run `litmus/unfold-term/` and the migrated RFC 0008 package examples
    once their runners exist; until then they are design fixtures.

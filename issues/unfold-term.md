@@ -40,3 +40,21 @@ drafted with U1 and U2 open. RFC 0008's package examples are migrated mechanical
 `unfold!(X)` used as a proof becomes `prove!(X === unfold!(X))`
 (50 files; `equation-not-truth.reject` keeps its bare `unfold!`).
 Verdicts and expected errors are unchanged.
+
+### 2026-12-10, review
+
+A fresh review raised 16 points; all are addressed in the RFC, spec
+chapter 22 and the examples. The main changes:
+
+- only an `unfold!` written in the current declaration licenses opening
+  or folding, so a proof routed through a callee opens nothing;
+- the check order is a graph, so a cycle through a call is caught;
+- signature positions now include parameters, and trait signatures have
+  no context;
+- a signature's fingerprint is its expansion;
+- an `unfold!` inside a body is part of that body;
+- the kernel wording now covers both pipelines;
+- four migrated examples were adjusted so they keep testing what they
+  tested.
+
+RFC marked proposed.
