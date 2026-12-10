@@ -1,0 +1,17 @@
+//~ question: May a string literal stand where a type that implements `FromStatic` is expected?
+//~ spec: text.lit.trait
+//~ rfc: 0052
+
+#[derive(Copy)]
+struct Label { text: Static<str> }
+
+impl FromStatic for Label {
+    fn from_static(s: Static<str>) -> Label { Label { text: s } }
+}
+
+fn length() -> usize {
+    let l: Label = "ready";
+    l.text.len()
+}
+
+//~ run: length() => 5
