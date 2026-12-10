@@ -99,7 +99,7 @@
 {
   "path": 0,
   "paths": [
-    "trait_wheres::impl#0",
+    "trait_wheres::impl#a055bf35",
     "trait_wheres::Total"
   ],
   "file": 0,
@@ -131,10 +131,10 @@
 {
   "path": 0,
   "paths": [
-    "trait_wheres::impl#1",
+    "trait_wheres::impl#b798bb3e",
     "trait_wheres::Join",
-    "trait_wheres::impl#1::join",
-    "trait_wheres::impl#0"
+    "trait_wheres::impl#b798bb3e::join",
+    "trait_wheres::impl#a055bf35"
   ],
   "file": 0,
   "node": 116,
@@ -259,7 +259,7 @@
 {
   "path": 0,
   "paths": [
-    "trait_wheres::impl#1::join"
+    "trait_wheres::impl#b798bb3e::join"
   ],
   "file": 0,
   "node": 133,

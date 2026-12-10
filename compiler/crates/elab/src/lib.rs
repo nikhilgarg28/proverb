@@ -124,7 +124,12 @@ struct OrdinaryPermissions {
 
 /// The core name of a declaration; `modules` holds each module's path,
 /// written once.
-fn item_name(resolved: &Resolved, modules: &[String], id: ItemId) -> String {
+fn item_name(
+    resolved: &Resolved,
+    identities: &proverb_types::identity::Identities,
+    modules: &[String],
+    id: ItemId,
+) -> String {
     let w = &resolved.world;
     let item = w.item(id);
     let first_root = w.packages.first().map(|p| p.root);
@@ -133,8 +138,9 @@ fn item_name(resolved: &Resolved, modules: &[String], id: ItemId) -> String {
     } else {
         format!("{}::{}", modules[item.module.0 as usize], item.name)
     };
-    // File-private helpers can share a spelling. Keep the resolved
-    // declaration identity after module and file scopes have been erased.
+    // File-private helpers can share a spelling. Keep the declaration's
+    // identity after module and file scopes have been erased: its mark
+    // stays when other declarations come and go (RFC 0056).
     let competing = w
         .module(item.module)
         .names
@@ -144,9 +150,42 @@ fn item_name(resolved: &Resolved, modules: &[String], id: ItemId) -> String {
                 .any(|other| *other != id && w.item(*other).kind == item.kind)
         });
     if competing {
-        format!("{name}#{}", id.0)
+        format!("{name}#{}", identities.mark(item.file, item.node))
     } else {
         name
+    }
+}
+
+/// Functions whose names are spelled alike (members of two trait
+/// implementations for one type) each take their declaration's mark, and
+/// any two functions left with one name are a compiler fault: one Core
+/// name is one declaration.
+fn distinct_function_names(fns: &mut HashMap<FnId, String>, sigs: &proverb_types::Sigs) {
+    let mut by_name: HashMap<&str, Vec<FnId>> = HashMap::default();
+    for (id, name) in fns.iter() {
+        by_name.entry(name.as_str()).or_default().push(*id);
+    }
+    let shared: Vec<FnId> = by_name
+        .into_values()
+        .filter(|ids| ids.len() > 1)
+        .flatten()
+        .collect();
+    for id in shared {
+        let f = &sigs.fns[id.0 as usize];
+        let mark = sigs.identities.mark(f.file, f.node);
+        if let Some(name) = fns.get_mut(&id) {
+            name.push('#');
+            name.push_str(&mark);
+        }
+    }
+    let mut seen: HashMap<&str, FnId> = HashMap::default();
+    for (id, name) in fns.iter() {
+        if let Some(other) = seen.insert(name.as_str(), *id) {
+            panic!(
+                "functions {} and {} share the Core name `{name}`",
+                other.0, id.0
+            );
+        }
     }
 }
 
@@ -492,14 +531,16 @@ fn run(
         }
         names
             .items
-            .insert(**id, item_name(resolved, &modules, **id));
+            .insert(**id, item_name(resolved, &sigs.identities, &modules, **id));
     }
     for (&id, tr) in &sigs.traits {
         if !unlowered_std(tr.file)
             || source_std.traits.contains(&id)
             || source_std.logical_traits.contains(&id)
         {
-            names.items.insert(id, item_name(resolved, &modules, id));
+            names
+                .items
+                .insert(id, item_name(resolved, &sigs.identities, &modules, id));
         }
     }
     let item_of_fn: HashMap<FnId, ItemId> = sigs.fn_of_item.iter().map(|(i, f)| (*f, *i)).collect();
@@ -625,12 +666,20 @@ fn run(
             }
         }
         let name = if let Some(tr) = f.trait_owner {
-            format!("{}::{}", item_name(resolved, &modules, tr), f.name)
+            format!(
+                "{}::{}",
+                item_name(resolved, &sigs.identities, &modules, tr),
+                f.name
+            )
         } else {
             match f.owner {
                 Some(o) => match sigs.interner.global_kind(sigs.impls[o.0 as usize].self_ty) {
                     Kind::Adt(id, _) => {
-                        format!("{}::{}", item_name(resolved, &modules, id), f.name)
+                        format!(
+                            "{}::{}",
+                            item_name(resolved, &sigs.identities, &modules, id),
+                            f.name
+                        )
                     }
                     Kind::Int(t) => format!("{}::{}", t.name(), f.name),
                     Kind::Bool => format!("bool::{}", f.name),
@@ -642,22 +691,23 @@ fn run(
                             "{}::{}#{}",
                             resolved.world.file(f.file).path,
                             f.name,
-                            f.node
+                            sigs.identities.mark(f.file, f.node)
                         )
                     },
-                    |item| item_name(resolved, &modules, *item),
+                    |item| item_name(resolved, &sigs.identities, &modules, *item),
                 ),
             }
         };
         let name = if f.owner.is_some() && f.permission_step && names.deed_steps.contains(&id.0) {
             // An erased associated function lowers to a checked Core
             // function. Its declaration remains distinct across impls.
-            format!("{name}#{}", id.0)
+            format!("{name}#{}", sigs.identities.mark(f.file, f.node))
         } else {
             name
         };
         names.fns.insert(id, name);
     }
+    distinct_function_names(&mut names.fns, sigs);
 
     let binding = |wanted| {
         names
