@@ -103,6 +103,11 @@ pub struct Env {
     /// Each implementation's witness and its associated types' snapshot
     /// types, by its path, where its trait has logical members.
     pub witnesses: BTreeMap<String, (c::Tm, Vec<c::Tm>)>,
+    /// Each run-time fn with generic logical parameters and proof
+    /// parameters, by its path: those parameters' names and the proof
+    /// parameters' propositions over them, from which a call finds the
+    /// arguments it leaves out.
+    pub fn_proofs: BTreeMap<String, (Vec<String>, Vec<c::Tm>)>,
     /// Each logic fn's type parameters with their bounds' traits, in
     /// order, by its path: what a call passes before its arguments.
     pub logic_generics: BTreeMap<String, Vec<(String, Vec<String>)>>,
@@ -254,6 +259,7 @@ impl Env {
             logic_decls: BTreeSet::new(),
             impl_members: BTreeMap::new(),
             witnesses: BTreeMap::new(),
+            fn_proofs: BTreeMap::new(),
             logic_generics: BTreeMap::new(),
         };
         for d in decls {
@@ -403,6 +409,32 @@ impl Env {
             }
             env.witnesses.extend(found);
         }
+        // What a call infers a run-time fn's generic logical arguments from.
+        let mut fn_proofs = BTreeMap::new();
+        for d in decls {
+            let t::DeclKind::Fn(f) = &d.kind else {
+                continue;
+            };
+            let proofs = proof_params(d, f).0.len();
+            if f.generic.is_empty() || proofs == 0 {
+                continue;
+            }
+            let names = local_names(f);
+            if let Ok((sig, _)) = (Types { env: &env, d }).sig(f, &names) {
+                let props = sig.needs[..proofs]
+                    .iter()
+                    .map(|q| match &q.ty {
+                        c::LogicalTy::Ty { r#type } => r#type.clone(),
+                        _ => c::Tm::Unrepresented {
+                            what: "a proof parameter's proposition".into(),
+                        },
+                    })
+                    .collect();
+                let generics = sig.generic.iter().map(|(x, _)| x.clone()).collect();
+                fn_proofs.insert(d.path_of(d.path).to_string(), (generics, props));
+            }
+        }
+        env.fn_proofs = fn_proofs;
         for d in decls {
             let path = d.path_of(d.path).to_string();
             match &d.kind {
@@ -714,6 +746,12 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
         t::DeclKind::LogicFn(f) if env.members.contains_key(&name) => {
             if f.body.is_some() {
                 return unsupported(d.node, "a logical member with a default body");
+            }
+            // A trait without an interface: its member says why, if it is
+            // the one that does not lower.
+            let m = &env.members[&name];
+            if !env.interfaces.contains_key(&m.r#trait) {
+                tys.member_type(f, &m.r#trait)?;
             }
             Ok(Elaborated::Nothing)
         }
@@ -1815,6 +1853,13 @@ impl Types<'_> {
                 },
             },
             t::Ty::Proof(_) => return unsupported(node, "a proof in this position"),
+            // a snapshot in a run-time position: a logical value of the
+            // snapshot type (`types.logical.snapshot`)
+            t::Ty::Snap(u) => c::Ty::Logical {
+                ty: c::LogicalTy::Ty {
+                    r#type: self.snapshot_type(node, *u)?,
+                },
+            },
         })
     }
 
@@ -2362,7 +2407,8 @@ struct Body<'a> {
     doomed: BTreeMap<String, Vec<String>>,
     /// The primitive operations called, by name.
     prims: BTreeMap<String, c::FnSig>,
-    /// The locals of the function's logic (`contract_locals`).
+    /// The locals of the function's logic (`contract_locals`), then the
+    /// proofs its body names.
     contract: Vec<t::LocalId>,
     /// The permissions of the function's `needs`, with their types.
     perms: Vec<(t::LocalId, t::TyId)>,
@@ -3243,7 +3289,7 @@ impl<'a> Body<'a> {
             } if e.role == t::Role::Proof => {
                 let x = self.local(*local);
                 self.fact(x, e)?;
-                // a logical name from here on
+                // a logical local of the body from here on
                 self.contract.push(*local);
             }
             t::Stmt::Expr(e) if e.role == t::Role::Proof => {
@@ -3999,16 +4045,81 @@ impl<'a> Body<'a> {
         }
     }
 
-    fn target(&self, node: t::NodeId, callee: &t::Callee) -> R<c::Target> {
-        let path = self.tys.path(callee.item);
-        let indices = callee
+    /// A call's generic logical arguments: each written one, and each left
+    /// out found where the callee's proof parameters' propositions meet the
+    /// proof arguments' (first-order, no unfolding; the checker checks the
+    /// call).
+    fn call_indices(
+        &mut self,
+        node: t::NodeId,
+        callee: &t::Callee,
+        args: &[t::Expr],
+    ) -> R<Vec<c::Tm>> {
+        if !callee
             .logical
             .iter()
-            .map(|a| {
-                self.tys
-                    .term(a, &mut logic::Scope::new(&self.contract, &[], &self.names))
+            .any(|a| matches!(a.kind, t::ExprKind::Hole))
+        {
+            return self.indices(callee);
+        }
+        let path = self.tys.path(callee.item);
+        let Some((generics, props)) = self.tys.env.fn_proofs.get(&path) else {
+            return unsupported(node, "a generic logical argument left to infer");
+        };
+        let mut solved: Vec<(String, Option<c::Tm>)> = vec![];
+        for (g, a) in generics.iter().zip(&callee.logical) {
+            let known = match a.kind {
+                t::ExprKind::Hole => None,
+                _ => Some(self.logic_term(a)?),
+            };
+            solved.push((g.clone(), known));
+        }
+        let proofs = args
+            .iter()
+            .filter(|a| matches!(self.tys.d.ty(a.ty), t::Ty::Proof(_)));
+        for (a, pattern) in proofs.zip(props) {
+            let mut s = logic::Scope::in_body(&self.contract, &self.names, self.next_id);
+            let (given, _) = self.tys.entry_type(a.node, a.ty, &mut s)?;
+            self.next_id = s.next_id.unwrap_or(self.next_id);
+            if let c::LogicalTy::Ty { r#type } = given {
+                logic::first_order_match(pattern, &r#type, &mut solved);
+            }
+        }
+        solved
+            .into_iter()
+            .map(|(_, t)| match t {
+                Some(t) => Ok(t),
+                None => unsupported(
+                    node,
+                    "a generic logical argument this call does not determine",
+                ),
             })
-            .collect::<R<Vec<_>>>()?;
+            .collect()
+    }
+
+    fn indices(&self, callee: &t::Callee) -> R<Vec<c::Tm>> {
+        callee
+            .logical
+            .iter()
+            .map(|a| match a.kind {
+                t::ExprKind::Hole => {
+                    unsupported(a.node, "a generic logical argument left to infer")
+                }
+                _ => self
+                    .tys
+                    .term(a, &mut logic::Scope::new(&self.contract, &[], &self.names)),
+            })
+            .collect()
+    }
+
+    fn target(&self, node: t::NodeId, callee: &t::Callee) -> R<c::Target> {
+        let indices = self.indices(callee)?;
+        self.target_at(node, callee, indices)
+    }
+
+    /// The callee at its type and logical arguments.
+    fn target_at(&self, node: t::NodeId, callee: &t::Callee, indices: Vec<c::Tm>) -> R<c::Target> {
+        let path = self.tys.path(callee.item);
         let types = callee
             .types
             .iter()
@@ -4291,7 +4402,8 @@ impl<'a> Body<'a> {
                 args,
                 needs,
             } => {
-                let f = self.target(e.node, callee)?;
+                let indices = self.call_indices(e.node, callee, args)?;
+                let f = self.target_at(e.node, callee, indices)?;
                 // proof arguments first, as the callee's `needs` entries
                 let (proofs, args): (Vec<&t::Expr>, Vec<&t::Expr>) = args
                     .iter()
@@ -4474,6 +4586,13 @@ enum ArmExit {
 
 impl<'a> Body<'a> {
     fn match_(&mut self, scrutinee: &t::Expr, arms: &[t::Arm], dest: Dest) -> R<()> {
+        // `match p {}` on a proof of `False` ends the path
+        // (`core.check.absurd`, `logic.unreachable`).
+        if arms.is_empty() && matches!(self.tys.d.ty(scrutinee.ty), t::Ty::Proof(_)) {
+            let t = self.logic_term(scrutinee)?;
+            self.end_with(c::Stmt::Absurd { t }, vec![]);
+            return Ok(());
+        }
         let names: Vec<_> = arms.iter().map(|a| a.name.map(|h| (h, true))).collect();
         self.match_named(scrutinee, arms, &names, dest)
     }
