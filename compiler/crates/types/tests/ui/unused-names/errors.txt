@@ -1,0 +1,28 @@
+warning[W0002]: the parameter `factor` is never used
+ --> app/main.prvb:5:22
+  |
+5 | fn scale(value: u32, factor: u32, _scale: u32) -> u32 { value }
+  |                      ^^^^^^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+  |
+5 | fn scale(value: u32, _factor: u32, _scale: u32) -> u32 { value }
+
+warning[W0003]: `half` is never used
+  --> app/main.prvb:12:9
+   |
+12 |     let half = 2u32;
+   |         ^^^^ unused name
+help: begin the name with `_`, or remove it
+   |
+12 |     let _half = 2u32;
+
+warning[W0005]: `Blue` binds a new name, and does not match the variant `Color::Blue`
+  --> app/main.prvb:22:9
+   |
+22 |         Blue => 2u32,
+   |         ^^^^ matches any value
+help: write `Color::Blue`, or import the variant, to match it
+   |
+22 |         Color::Blue => 2u32,
+help: or give the binding another name
+

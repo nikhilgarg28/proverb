@@ -374,11 +374,36 @@ struct CheckedBody {
     lends: Vec<(u32, u32, Mode)>,
     props: Vec<u32>,
     to_nat: Vec<u32>,
+    unwritten: Vec<u32>,
     summaries: Vec<(Span, String, String)>,
+    /// warnings about the body (RFC 0050 W1: stored with the result),
+    /// with spans from the declaration's start
+    warnings: Vec<proverb_syntax::Diagnostic>,
+}
+
+/// Move every span of a diagnostic by `by` bytes; none if one would leave
+/// the file's range of offsets.
+fn shift(d: &proverb_syntax::Diagnostic, by: i64) -> Option<proverb_syntax::Diagnostic> {
+    let at = |span: Span| {
+        let start = u32::try_from(i64::from(span.start) + by).ok()?;
+        let end = u32::try_from(i64::from(span.end) + by).ok()?;
+        Some(Span::new(start, end))
+    };
+    let mut d = d.clone();
+    d.primary.span = at(d.primary.span)?;
+    for label in &mut d.secondary {
+        label.span = at(label.span)?;
+    }
+    for help in &mut d.help {
+        for edit in &mut help.edits {
+            edit.span = at(edit.span)?;
+        }
+    }
+    Some(d)
 }
 
 pub(crate) fn encode_body(sigs: &Sigs, decl: Node<'_>, checked: &FnResult) -> Option<Vec<u8>> {
-    if !checked.diags.is_empty() {
+    if checked.diags.iter().any(|(_, d)| !d.is_warning()) {
         return None;
     }
     let body = checked.body.as_ref()?;
@@ -406,6 +431,11 @@ pub(crate) fn encode_body(sigs: &Sigs, decl: Node<'_>, checked: &FnResult) -> Op
         .collect::<Option<_>>()?;
     let props = body
         .props
+        .iter()
+        .map(|&index| node(index))
+        .collect::<Option<Vec<_>>>()?;
+    let unwritten = body
+        .unwritten
         .iter()
         .map(|&index| node(index))
         .collect::<Option<Vec<_>>>()?;
@@ -482,12 +512,23 @@ pub(crate) fn encode_body(sigs: &Sigs, decl: Node<'_>, checked: &FnResult) -> Op
         lends,
         props,
         to_nat,
+        unwritten,
         summaries,
+        warnings: checked
+            .diags
+            .iter()
+            .map(|(_, d)| shift(d, -i64::from(start)))
+            .collect::<Option<_>>()?,
     })
     .ok()
 }
 
-pub(crate) fn decode_body(sigs: &Sigs, decl: Node<'_>, wire: &[u8]) -> Option<FnResult> {
+pub(crate) fn decode_body(
+    sigs: &Sigs,
+    file: proverb_resolve::FileId,
+    decl: Node<'_>,
+    wire: &[u8],
+) -> Option<FnResult> {
     let CheckedBody {
         arena,
         exprs,
@@ -498,8 +539,10 @@ pub(crate) fn decode_body(sigs: &Sigs, decl: Node<'_>, wire: &[u8]) -> Option<Fn
         lends,
         props,
         to_nat,
+        unwritten,
         summaries,
         implementations,
+        warnings,
     } = postcard::from_bytes(wire).ok()?;
     if !arena.standalone()
         || implementations
@@ -530,6 +573,10 @@ pub(crate) fn decode_body(sigs: &Sigs, decl: Node<'_>, wire: &[u8]) -> Option<Fn
         .collect::<Option<_>>()?;
     let props = props.into_iter().map(node).collect::<Option<Vec<_>>>()?;
     let to_nat = to_nat.into_iter().map(node).collect::<Option<Vec<_>>>()?;
+    let unwritten = unwritten
+        .into_iter()
+        .map(node)
+        .collect::<Option<Vec<_>>>()?;
     let pats = pats
         .into_iter()
         .map(|(index, value)| Some((node(index)?, ty(value)?)))
@@ -615,9 +662,13 @@ pub(crate) fn decode_body(sigs: &Sigs, decl: Node<'_>, wire: &[u8]) -> Option<Fn
             lends,
             props,
             to_nat,
+            unwritten,
         }),
         locals: summaries,
-        diags: vec![],
+        diags: warnings
+            .iter()
+            .map(|d| Some((file, shift(d, i64::from(start))?)))
+            .collect::<Option<_>>()?,
         logical: None,
     })
 }

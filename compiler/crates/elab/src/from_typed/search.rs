@@ -693,7 +693,10 @@ pub(super) fn derive(
             .or_else(|| opening(k, l, goal))
             .or_else(|| super::linear::prove(k, l, goal).ok()),
         ("False", []) => super::linear::prove(k, l, goal).ok(),
-        ("Int.le", [zero, e]) if is_int_zero(zero) => int_nonneg(k, l, e),
+        ("Int.le", [zero, e]) if is_int_zero(zero) => {
+            int_nonneg(k, l, e).or_else(|| super::linear::prove(k, l, goal).ok())
+        }
+        ("Int.le" | "Int.lt", [_, _]) => super::linear::prove(k, l, goal).ok(),
         ("Nat.le", [x, y]) => {
             order(k, l, x, y, ORDER_DEPTH).or_else(|| super::linear::prove(k, l, goal).ok())
         }
@@ -1147,7 +1150,7 @@ fn beta_head(t: c::Tm) -> c::Tm {
 }
 
 /// `t` occurs in `u`.
-fn occurs(t: &c::Tm, u: &c::Tm) -> bool {
+pub(super) fn occurs(t: &c::Tm, u: &c::Tm) -> bool {
     abstract_term(u, t, 0).is_some_and(|a| a != *u)
 }
 

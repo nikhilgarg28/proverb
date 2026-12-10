@@ -194,6 +194,11 @@ pub struct FnDecl {
     pub attrs: FnAttrs,
     /// Every binding of the body, parameters first, in source order.
     pub locals: Vec<LocalDecl>,
+    /// The `needs` entries and named proofs that the source never names
+    /// (RFC 0050 U2): unused unless a proof that elaboration or the core
+    /// checker finds uses one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unwritten: Vec<LocalId>,
     pub body: Option<Block>,
 }
 
@@ -979,6 +984,7 @@ mod tests {
                 decreases: None,
                 attrs: FnAttrs::default(),
                 locals: vec![],
+                unwritten: vec![],
                 body: Some(Block {
                     node: NodeId(4),
                     ty: unit,

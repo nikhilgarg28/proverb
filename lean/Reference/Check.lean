@@ -24,12 +24,19 @@ open Reference
 inductive VKind | any | int | float
   deriving BEq, Inhabited
 
+/-- How a local name came to be, for the unused-name warnings
+(`names.unused`): a parameter, a binding in the body, or a name that may
+be used without being written (`self`, a `needs` entry, a named result). -/
+inductive Origin | param | binding | exempt
+  deriving BEq, Inhabited
+
 structure Local where
   ty : Ty
   mode : Mode
   mutable : Bool
   /-- `let x;`: assigned later, with or without `mut` -/
   later : Bool := false
+  origin : Origin := .binding
   deriving Inhabited
 
 structure BCx where
@@ -58,6 +65,8 @@ structure BSt where
   (`gen.param.default.call`). -/
   callDefaults : Array (Ty × Option Ty × Nat) := #[]
   errors : Array (String × Nat) := #[]
+  /-- the warnings (`unusedLocals`), which reject nothing -/
+  warnings : Array (String × Nat) := #[]
   errorNodes : Array Nat := #[]
   /-- the loops around, innermost first: for `loop`, the variable of its
   value -/
@@ -3843,6 +3852,54 @@ def finishChecks (w : World) (s : FnSig) (sc : TyScope) : B Unit := do
       let v ← resolvedType (e.value.subst actual)
       if !(← unify p v) then report "P0225" n
 
+/-- Whether a value of a type may be used without being named: a proof,
+which search may use, or a permission, which a call may take from scope
+(`names.unused`). -/
+def implicitTy (w : World) : Ty → Bool
+  | .proof | .adt "Alive" _ | .adt "Deed" _ => true
+  | .adt key _ => ["Abort", "Heap", "Globals"].any (standardItem w (.item key) "perm" "PermItem")
+  | _ => false
+
+/-- RFC 0050 U2 (`names.unused`): the parameters and body bindings of a
+function with a body that no reference in the declaration names, warned
+of after the body's types are found; and (G5) each body binding named as a
+variant of its enum type. A name beginning with `_` is left
+alone, and so is a value that may be linear (its own error says it is
+never consumed) or used implicitly. A trait fixes the parameters of its
+members, declared there or in an implementation of it. -/
+def unusedLocals : B Unit := do
+  let cx ← read
+  let (w, s) := (cx.w, cx.sig)
+  let tf := w.files[s.file]!
+  if tf.standard then return
+  let f := tf.src
+  let fixed := s.traitOwner.isSome || s.implementedTrait.isSome
+  let mut used : Std.HashSet Nat := {}
+  for tok in [s.node:f.elems[s.node]!.next] do
+    if let some (.loc d _) := tf.names[tok]? then
+      if d != tok then used := used.insert d
+  for (d, l) in (← get).locals.toList do
+    let t ← resolvedType l.ty
+    -- a pattern name that is also the matched enum's variant (G5), used or
+    -- not
+    if l.origin == .binding then
+      if let .adt key _ := t then
+        if let some a := w.adts[key]? then
+          if a.kind == "EnumItem" && a.variants.any (·.1 == f.text d) then
+            modify fun st => { st with warnings := st.warnings.push ("W0005", f.line d) }
+            continue
+    if (f.text d).startsWith "_" || used.contains d then continue
+    let code := match l.origin with
+      | .param => if fixed then none else some "W0002"
+      | .binding => some "W0003"
+      | .exempt => none
+    let some code := code | continue
+    let maybeLinear ← match t with
+      | .param i => pure ((s.generics[i]?).any (genericMaybeLinear tf))
+      | _ => linearTy t
+    if maybeLinear || implicitTy w t then continue
+    modify fun st => { st with warnings := st.warnings.push (code, f.line d) }
+
 /-- The types found in one function's body, or why it was not checked. -/
 def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
   let f := w.files[s.file]!.src
@@ -3863,22 +3920,22 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
     return .error "short associated lookup uses an unrepresented receiver, application or visibility context"
   let run : B Unit := do
     for p in s.params do
-      let l : Local := { ty := p.ty, mode := p.mode, mutable := p.mutable || p.mode == .mut }
+      let l : Local := { ty := p.ty, mode := p.mode, mutable := p.mutable || p.mode == .mut, origin := .param }
       modify fun st => { st with locals := st.locals.insert p.decl l }
     if let some needs := f.child s.node "Needs" then
       for item in f.nodes needs do
         if f.kind item != "ContractItem" then continue
         let some name := f.child item "Ident" | continue
         if f.has item "ProofType" then
-          modify fun st => { st with locals := st.locals.insert name { ty := .proof, mode := .val, mutable := false } }
+          modify fun st => { st with locals := st.locals.insert name { ty := .proof, mode := .val, mutable := false, origin := .exempt } }
           continue
         let some written := (f.child item "RefType").orElse (fun _ => f.child item "PathType") | continue
         let (mode, ty) := modeTy w sc written
         if (match ty with | .adt "Alive" [_] | .adt "Deed" [_] => true | _ => false) then
-          let l : Local := { ty, mode, mutable := mode == .mut }
+          let l : Local := { ty, mode, mutable := mode == .mut, origin := .exempt }
           modify fun st => { st with locals := st.locals.insert name l }
     if let some (m, tok) := s.receiver then
-      let l : Local := { ty := (s.writtenReceiver <|> s.owner).getD .unknown, mode := m, mutable := m == .mut }
+      let l : Local := { ty := (s.writtenReceiver <|> s.owner).getD .unknown, mode := m, mutable := m == .mut, origin := .exempt }
       modify fun st => { st with locals := st.locals.insert tok l }
     -- the signature's propositions, with the named results in scope
     if !props.isEmpty then
@@ -3890,7 +3947,7 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
         let whole := parts.size == names.size
         for k in [:names.size] do
           let ty := if whole then parts[k]! else .unknown
-          modify fun st => { st with locals := st.locals.insert names[k]! { ty, mode := .val, mutable := false } }
+          modify fun st => { st with locals := st.locals.insert names[k]! { ty, mode := .val, mutable := false, origin := .exempt } }
       for p in props do proposition p
     -- `#[decreases(e)]` (`logic.fn.total`): logical code over the
     -- parameters, a `Nat` or an `Int`, on a logic function; the one
@@ -3911,6 +3968,7 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
       else
         let _ ← exprR b (some s.ret) true
     finishChecks w s sc
+    if runtime.isSome then unusedLocals
   let ((), st) := (run { w, fi := s.file, sig := s, sc }).run {}
   match st.unsupported with
   | some why => some (.error why)
@@ -3991,7 +4049,7 @@ def checkStruct (w : World) (a : Adt) : Option (Except String BSt) := do
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246"]
+   "P0219", "P0220", "P0221", "P0222", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool
@@ -4690,7 +4748,7 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
       let uses := st.exprs.map (fun (n, t) => (n, "expr " ++ t.text)) ++
         st.locals.toArray.map (fun (d, l) =>
           (d, "local " ++ (if l.mutable then "mut " else "") ++ l.mode.text ++ l.ty.text))
-      out := out.modify s.file fun r => { r with uses := r.uses ++ uses, errors := r.errors ++ st.errors }
+      out := out.modify s.file fun r => { r with uses := r.uses ++ uses, errors := r.errors ++ st.errors, warnings := r.warnings ++ st.warnings }
   -- the logical code of struct field types
   for (_, a) in w.adts.toList do
     let f := w.files[a.file]!.src
@@ -4702,7 +4760,7 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
         { r with skipped := r.skipped.push (a.node, stop, f.line a.node, f.line (stop - 1), why, false) }
     | some (.ok st) =>
       let uses := st.exprs.map (fun (n, t) => (n, "expr " ++ t.text))
-      out := out.modify a.file fun r => { r with uses := r.uses ++ uses, errors := r.errors ++ st.errors }
+      out := out.modify a.file fun r => { r with uses := r.uses ++ uses, errors := r.errors ++ st.errors, warnings := r.warnings ++ st.warnings }
   -- the logical code of associated values with indices
   for i in w.instances do
     let f := w.files[i.file]!.src
@@ -4717,7 +4775,7 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
           { r with skipped := r.skipped.push (m, stop, f.line m, f.line (stop - 1), why, false) }
       | some (.ok st) =>
         let uses := st.exprs.map (fun (n, t) => (n, "expr " ++ t.text))
-        out := out.modify i.file fun r => { r with uses := r.uses ++ uses, errors := r.errors ++ st.errors }
+        out := out.modify i.file fun r => { r with uses := r.uses ++ uses, errors := r.errors ++ st.errors, warnings := r.warnings ++ st.warnings }
   let keep := (List.range files.size).filter fun i => alone || !files[i]!.standard
   return (keep.toArray.map (out[·]!), #[])
 

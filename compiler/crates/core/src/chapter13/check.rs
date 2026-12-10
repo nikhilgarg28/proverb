@@ -4425,7 +4425,19 @@ pub fn check_program(p: &Program) -> Chk<()> {
 /// resolved to, by function and id, for elaboration to write in. The
 /// program with them written in is the one this pass checked.
 pub fn check_program_with(p: &Program, search: Option<&dyn Search>) -> Chk<super::Fills> {
-    check_program_bodies(p, search, None)
+    check_program_bodies(p, search, None, &|_| false)
+}
+
+/// `check_program_with` on a program that adds declarations to a library
+/// already checked with its own (`core.syntax.decls`): the bodies of the
+/// functions `checked` names are not checked again. Admission, the
+/// implementations and every other body are.
+pub fn check_program_after(
+    p: &Program,
+    checked: &dyn Fn(&str) -> bool,
+    search: Option<&dyn Search>,
+) -> Chk<super::Fills> {
+    check_program_bodies(p, search, None, checked)
 }
 
 /// `check_program_with`, going on past a function body the checker
@@ -4436,7 +4448,7 @@ pub fn check_program_each(
     search: Option<&dyn Search>,
 ) -> Chk<(super::Fills, Vec<CoreError>)> {
     let mut failed = vec![];
-    let fills = check_program_bodies(p, search, Some(&mut failed))?;
+    let fills = check_program_bodies(p, search, Some(&mut failed), &|_| false)?;
     Ok((fills, failed))
 }
 
@@ -4444,6 +4456,7 @@ fn check_program_bodies(
     p: &Program,
     search: Option<&dyn Search>,
     mut failed: Option<&mut Vec<CoreError>>,
+    checked: &dyn Fn(&str) -> bool,
 ) -> Chk<super::Fills> {
     let mut out = vec![];
     // A rejected body ends the check, or is recorded and the check goes on.
@@ -4505,7 +4518,9 @@ fn check_program_bodies(
     erase::erased_acyclic(&p.traits, &p.impls, &erased_bodies)?;
     impls_ok(&k)?;
     for (name, (sig, body)) in &p.erased_fns {
-        if let Some(body) = body {
+        if let Some(body) = body
+            && !checked(name)
+        {
             k.scope = sig.type_params.clone();
             match check_fn_with(&k, sig, body, search) {
                 Ok(fs) if !fs.is_empty() => out.push((name.clone(), fs)),
@@ -4520,6 +4535,9 @@ fn check_program_bodies(
                 CoreError::new(Rule::SyntaxFunctions, "a body with no signature").in_decl(name),
             );
         };
+        if checked(name) {
+            continue;
+        }
         k.scope = sig.type_params.clone();
         match check_fn_with(&k, sig, body, search) {
             Ok(fs) if !fs.is_empty() => out.push((name.clone(), fs)),
