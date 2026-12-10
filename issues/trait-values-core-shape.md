@@ -112,3 +112,10 @@ an accessor may return a borrow into a trait value's payload whose type
 mentions no opened name, and the open is closed when the caller releases it
 ("yep", after asking for the downside: one more kind of pending restoration
 in the accessor rules and the Lean model).
+
+### 2026-12-10, owner, project thread (logical trait values in the kernel)
+
+On a decision card the owner chose "Always held, opaque to the kernel": a
+logical trait value is always a linear variable of `L` going through
+put/open/take, even when it holds no permission, and the kernel sees only an
+opaque type ("sure").
