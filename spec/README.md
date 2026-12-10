@@ -41,7 +41,7 @@ predate numbered RFCs without changing their status.
 | [19-configuration-and-tests](19-configuration-and-tests.md) | Target layout, cfg and testing (RFC 0006) |
 | [20-builtin-forms](20-builtin-forms.md) | Reserved bang syntax and assertion wrappers (RFC 0006) |
 | [23-trait-values](23-trait-values.md) | Trait values: `Any`, its constructor and destructuring (RFC 0012, RFC 0053) |
-| [25-proposed-core-trait-values](25-proposed-core-trait-values.md) | Proposed: trait values in the core calculus (RFC 0022) |
+| [25-core-trait-values](25-core-trait-values.md) | Trait values in the core calculus (RFC 0022) |
 
 ## Conventions
 

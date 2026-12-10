@@ -1,6 +1,6 @@
 # RFC 0022: Trait values in the core calculus
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/trait-values-core-shape.md
 - **Supersedes:** none
 
@@ -19,7 +19,7 @@ binders need no further forms.
 It revises `core.syntax.types`, `core.syntax.places`,
 `core.syntax.statements`, `core.syntax.steps`, `core.syntax.none`,
 `core.dyn.erasure` and `core.dyn.steps`, and adds the rules of
-[spec/25-proposed-core-trait-values.md](../../spec/25-proposed-core-trait-values.md).
+[spec/25-core-trait-values.md](../../spec/25-core-trait-values.md).
 Writing the core rules exposed one gap in an accepted source rule:
 `gen.any.keys` did not count a generic function's lifetime parameters as
 keys ([issues/trait-values-key-parameters.md](../../issues/trait-values-key-parameters.md)).
