@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "trait Total { logic fn le(a: Self, b: Self) -> Prop; }\ntrait Sorted where ModelOf<Self>: Total { fn least(&self) -> u32; }\nimpl Sorted for u32 { fn least(&self) -> u32 { 0 } }\n"
+    "app/src/lib.prvb": "use std::logical::ModelOf;\ntrait Total { logic fn le(a: Self, b: Self) -> Prop; }\ntrait Sorted where ModelOf<Self>: Total { fn least(&self) -> u32; }\nimpl Sorted for u32 { fn least(&self) -> u32 { 0 } }\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

@@ -59,58 +59,36 @@ def run : IO Unit := do
   aliased := named (named aliased "Family" (.item (keyOf aliased items[0]!)))
     "Alias" (.item (keyOf aliased items[1]!))
   checkFile "trait and receiver aliases retain declaration identity" aliased []
-  let self := source [shape,data "S",implementation "S" (short "S")]
-  checkFile "direct nondecreasing cycle" self ["P0236"]
-  let directPaths := Queries.declarationCycles (build #[self])
-  assertThat "direct path closes at the associated definition"
-    (directPaths.paths == #[[(0,memberNode self 2),(0,memberNode self 2)]])
-  let mutually :=  source [shape,data "Earlier",data "A",data "B",
-    implementation "Earlier" (ty "u32"),implementation "A" (short "B"),implementation "B" (short "A"),
-    fnTree (some (short "A")) [stmt (lit "42")]]
-  checkFile "mutual cycle has no dependent mismatch cascade" mutually ["P0236"]
-  let paths := Queries.declarationCycles (build #[mutually])
-  assertThat "valid earlier definition is not blamed"
-    (paths.paths == #[[(0,memberNode mutually 5),(0,memberNode mutually 6),(0,memberNode mutually 5)]])
-  checkFile "independent cyclic components are separate errors" (source [shape,data "A",data "B",
+  -- RFC 0044: each definition naming a projection whose receiver is not
+  -- smaller than its implementation's head is its own error
+  checkFile "a definition naming itself" (source [shape,data "S",implementation "S" (short "S")]) ["P0236"]
+  checkFile "each definition between unrelated types is an error, the valid one not blamed"
+    (source [shape,data "Earlier",data "A",data "B",
+      implementation "Earlier" (ty "u32"),implementation "A" (short "B"),implementation "B" (short "A"),
+      fnTree (some (short "A")) [stmt (lit "42")]]) ["P0236","P0236"]
+  checkFile "independent definitions are separate errors" (source [shape,data "A",data "B",
     implementation "A" (short "A"),implementation "B" (short "B")]) ["P0236","P0236"]
   let base := [shape "Base",data "S",implementation "S" (short "S") "Base"]
   let dependent := [shape "Other",data "T",implementation "T" (short "S") "Other"]
-  checkFile "overlapping query components report a closed SCC only once"
-    (source (base ++ dependent)) ["P0236"]
-  checkFile "closed SCC deduplication is independent of dependency order"
-    (source (dependent ++ base)) ["P0236"]
-  let nestedCycle := source [shape,data "A",data "B",
-    implementation "A" (projection (short "B") (ty "Shape")),implementation "B" (ty "A")]
-  checkFile "closed receiver normalization exposes the cyclic query" nestedCycle ["P0236"]
-  assertThat "terminating receiver helper is not blamed for the outer cycle"
-    ((Queries.declarationCycles (build #[nestedCycle])).paths ==
-      #[[(0,memberNode nestedCycle 3),(0,memberNode nestedCycle 3)]])
-  checkFile "a failed first sibling does not conceal another direct cycle"
+  checkFile "a definition is checked by its own form" (source (base ++ dependent)) ["P0236","P0236"]
+  checkFile "the form check is independent of declaration order" (source (dependent ++ base)) ["P0236","P0236"]
+  checkFile "a projection of a projection is an error, whatever the graph"
+    (source [shape,data "A",data "B",data "C",
+      implementation "A" (projection (short "B") (ty "Shape")),implementation "B" (ty "C"),
+      implementation "C" (ty "u32")]) ["P0236"]
+  checkFile "a definition is reported once, at its first projection"
     (source [shape,data "A",data "B",
       implementation "A" (node "TupleType" [short "B",short "A"]),implementation "B" (short "B")])
     ["P0236","P0236"]
-  checkFile "a failed first sibling does not conceal a later normalized cycle"
-    (source [shape,data "A",data "B",data "C",
-      implementation "A" (node "TupleType" [short "B",projection (short "C") (ty "Shape")]),
-      implementation "B" (short "B"),implementation "C" (ty "A")]) ["P0236","P0236"]
-  let nestedFinite := source [shape,data "A",data "B",data "C",
-    implementation "A" (projection (short "B") (ty "Shape")),implementation "B" (ty "C"),
-    implementation "C" (ty "u32")]
-  let nestedFiniteCycles := Queries.declarationCycles (build #[nestedFinite])
-  -- The present SCT abstraction rejects this unknown projected receiver.
-  -- Diagnostic recovery must neither invent a concrete cycle nor pretend
-  -- that this conservative failure has a represented source diagnosis.
-  assertThat "finite nested receivers do not manufacture a closed cycle"
-    (nestedFiniteCycles.paths.isEmpty && !nestedFiniteCycles.unsupported.isEmpty)
   let diamondNames := (List.range 25).map fun i => s!"Diamond{i}"
   let diamondImpls := (List.range 25).map fun i =>
     implementation s!"Diamond{i}" (if i == 0 then short "Diamond0" else
       node "TupleType" [short s!"Diamond{i-1}",short s!"Diamond{i-1}"])
-  checkFile "shared failed closed queries do not expand their dependency diamond"
-    (source ([shape] ++ diamondNames.map data ++ diamondImpls)) ["P0236"]
-  checkFile "finite chain normalizes" (source [shape,data "A",data "B",
+  checkFile "each definition of a diamond is checked once"
+    (source ([shape] ++ diamondNames.map data ++ diamondImpls)) ((List.range 25).map fun _ => "P0236")
+  checkFile "a chain between unrelated types is an error even where it ends" (source [shape,data "A",data "B",
     implementation "A" (short "B"),implementation "B" (ty "u32"),
-    fnTree (some (short "A")) [stmt (lit "42")]]) []
+    fnTree (some (short "A")) [stmt (lit "42")]]) ["P0236"]
   let genericTrait := node "TraitItem" [tok "Trait" "trait",tok "Ident" "Family",
     node "Generics" [node "GenericParam" [tok "Ident" "T"]],
     node "ItemList" [node "TypeItem" [tok "Type" "type",tok "Ident" "Inner"]]]
@@ -124,10 +102,7 @@ def run : IO Unit := do
       projection (ty "A") projectedArgument]]]
   let argumentCycle := source [shape,genericTrait,data "A",data "B",
     implementation "B" (ty "u32"),argumentCycleImpl]
-  checkFile "closed trait argument normalization exposes the cyclic query" argumentCycle ["P0236"]
-  assertThat "trait argument normalization blames the cyclic definition"
-    ((Queries.declarationCycles (build #[argumentCycle])).paths ==
-      #[[(0,memberNode argumentCycle 5),(0,memberNode argumentCycle 5)]])
+  checkFile "a projection in a receiver's trait arguments is an error" argumentCycle ["P0236"]
   let unsupported := source [genericTrait,data "S",appliedImpl,fnTree (some (short "S")) [stmt (lit "42")]]
   let (limited,_) := checkAll #[unsupported] false
   assertThat "an unsupported application cannot become fake success"
@@ -200,9 +175,9 @@ def run : IO Unit := do
   let parameter := (mixed.src.nodes ((mixed.src.child genericNode "Generics").getD 0))[0]!
   mixed := named (named mixed "T" (.loc ((mixed.src.child parameter "Ident").getD 0) "generic")) "Self" .selfType
   let (mixedResults,_) := checkAll #[mixed] false
-  assertThat "a known closed cycle does not conceal an unsupported generic cycle"
-    (mixedResults[0]!.errors.toList.map Prod.fst == ["P0236"] && !mixedResults[0]!.skipped.isEmpty)
-  IO.println "Concrete associated lookup and cycle reference tests passed"
+  assertThat "a generic definition naming its own head is an error too"
+    (mixedResults[0]!.errors.toList.map Prod.fst == ["P0236","P0236"])
+  IO.println "Concrete associated lookup and definition form reference tests passed"
 
 #eval run
 end Reference.AssociatedTypesTests

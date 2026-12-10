@@ -4807,10 +4807,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // a proof of a `forall` applied to values: a proof of its body at
         // them, whose proposition the kernel finds (`logic.prop.forall`)
         if self.tys.kind(t) == Kind::Proof {
+            // each argument is a term, its type as found: a number nothing
+            // fixes is a `Nat` (`types.logical`)
             let was = std::mem::replace(&mut self.logic, true);
             for a in args {
-                let t = self.check(*a, None);
-                self.absorb(t);
+                self.check(*a, None);
             }
             self.logic = was;
             return t;

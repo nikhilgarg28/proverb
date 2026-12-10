@@ -8,6 +8,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "trait Source { type Item; }\nstruct Peek<I: Source> { it: I, next: Option<I::Item> }\nlogic fn ahead<I: Source>(p: ModelOf<Peek<I>>) -> ModelOf<Option<I::Item>> { p.next }\n"
+    "app/src/lib.prvb": "use std::logical::{Model, ModelOf};\ntrait Source { type Item; }\nstruct Peek<I: Source> { it: I, next: Option<I::Item> }\nlogic fn ahead<I: Source>(p: ModelOf<Peek<I>>) -> ModelOf<Option<I::Item>> { p.next }\n"
   }
 }
