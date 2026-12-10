@@ -263,6 +263,27 @@ in the same scope and namespace, including an identical repeated import.
 A collision in either imported namespace rejects the import. An explicit
 binding may shadow an implicit prelude binding.
 
+r[mod.use.unused]
+Every name an import binds is used in the import's scope, or the import is
+an error. A use is a path or a name that resolves through the binding, in a
+body, a signature, a contract, a proof or another import. An import of a
+trait, named or anonymous, is also used when a method call resolves through
+that trait under mod.method.outside. An import with a visibility modifier is
+a re-export and counts as used. Each entry of a brace list is judged on its
+own. Configuration is applied first (cfg.selection): a binding used only in
+code that configuration removes is unused, so its import carries the same
+gate as that code. This is a proposed revision under RFC 0050.
+
+```
+use crate::math::add;       // reject if nothing in this module uses `add`
+pub use crate::math::sub;   // accept: a re-export
+
+#[cfg(test)]
+use crate::math::mul;       // accept: gated with its only use
+#[test]
+fn doubles() { assert(mul(2u32, 2u32) == 4u32); }
+```
+
 r[mod.prelude]
 A fixed set of standard names is usable in every file without an import.
 The table records the current compiler inventory. The proposed RFC 0006

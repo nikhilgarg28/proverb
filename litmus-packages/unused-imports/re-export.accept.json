@@ -1,0 +1,12 @@
+{
+  "question": "Is a re-export accepted when nothing in its module uses it?",
+  "spec": [
+    "mod.use.unused"
+  ],
+  "rfc": "0050",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\nversion=\"1.0.0\"\n",
+    "app/src/lib.prvb": "mod math {\n    pub fn add(a: u32, b: u32) -> u32 { a }\n    pub fn sub(a: u32, b: u32) -> u32 { a }\n    pub struct Pair { pub a: u32 }\n}\npub use crate::math::add;\n"
+  }
+}
