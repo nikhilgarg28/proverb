@@ -1,4 +1,5 @@
 import Proverb.CoreSpec.Run
+import Proverb.CoreSpec.Print
 import Lean.Data.Json
 
 /-!
@@ -347,15 +348,18 @@ inductive Kind where
   deriving BEq, Inhabited
 
 /-- A static a lowered function refers to by the key the linker makes it
-from: a trait's member table, or a type record, at a concrete type. -/
+from: a trait's member table, or a type record, at a concrete type. A
+member table is of a trait at its arguments (`Join<u32>` at `u32`): the
+implementation its entries run is the one at the receiver and those
+arguments (`core.check.trait`). -/
 inductive Table where
-  | members (trait : String)
+  | members (b : Kernel.Bound)
   | record
   deriving BEq, Inhabited
 
 /-- The name of the static of `k` at the runtime type `rt`. -/
 def Table.staticName : Table → RTy → String
-  | .members I, rt => s!"{I} table for {rt.show}"
+  | .members b, rt => s!"{Print.bound b} table for {rt.show}"
   | .record, rt => s!"record for {rt.show}"
 
 /-- The name of the drop entry of the records of types with no cleanup. -/
@@ -700,7 +704,28 @@ def traitDecl (I : String) : Except String Kernel.TraitDecl :=
 parameter `p`: each bound and, transitively, its supertraits, first
 occurrence first. -/
 def boundTables (p : Kernel.TyParam) : List String :=
-  (p.bounds.flatMap (P.boundClosure ·.trait)).eraseDups
+  (boundRefs p).map (·.trait)
+where
+  /-- The bounds whose member tables a shared body takes for `p`, as
+  `boundTables` lists them, each with its trait's arguments over the
+  declaration's type parameters, once per trait (`broughtAt`). -/
+  boundRefs (p : Kernel.TyParam) : List Kernel.Bound := broughtAt P p [] (.param p.name)
+
+/-- The bounds of `boundTables`, with their trait's arguments. -/
+def boundRefs (p : Kernel.TyParam) : List Kernel.Bound := boundTables.boundRefs P p
+
+/-- The bound `b` with the type parameters of `s` replaced in its arguments,
+each normalized. -/
+def boundAt (b : Kernel.Bound) (s : List (String × Kernel.Ty)) : Kernel.Bound :=
+  { trait := b.trait, args := b.args.map fun t => normTy P (t.subst s id id) }
+
+/-- The types a trait's `Self` and parameters take at a member table's or a
+member call's receiver and arguments, `ts` (receiver first). -/
+def traitSubst (I : String) (ts : List Kernel.Ty) : Except String (List (String × Kernel.Ty)) := do
+  let d ← traitDecl P I
+  if ts.length != 1 + d.params.length then
+    throw (unsupported "a trait at the wrong number of arguments")
+  pure (("Self" :: d.params).zip ts)
 
 /-- The function a member call of `I` at the concrete `args` (receiver
 first) runs, and its type arguments, given the call's own `types`
@@ -1064,19 +1089,19 @@ def declParams (t : Kernel.Ty) : List Kernel.TyParam :=
 
 /-- The member table of `I` at `u`, as a byte pointer made on entry: a type
 parameter's from its bound; a concrete type's static. -/
-def entryTable (I : String) (u : Kernel.Ty) : FxM IOperand := do
+def entryTable (b : Kernel.Bound) (u : Kernel.Ty) : FxM IOperand := do
   let v ← match u with
     | .param n => do
-      let some l := (← sh).tables.lookup (n, I)
+      let some l := (← sh).tables.lookup (n, b.trait)
         | throw (EraseError.of (unsupported "a bound the caller does not have"))
       pure (IValue.use (.read ⟨l, []⟩))
     | _ => do
-      if ← isDyn u then
+      if (← isDyn u) || (← b.args.anyM isDyn) then
         throw (EraseError.of (unsupported "a bound at a type argument that is not a parameter"))
-      addTable (.members I) u
+      addTable (.members b) u
       let rt ← rtyM P u
-      pure (IValue.address ⟨.static ((Table.members I).staticName rt), []⟩)
-  entryByteCast P v (.table I)
+      pure (IValue.address ⟨.static ((Table.members b).staticName rt), []⟩)
+  entryByteCast P v (.table b.trait)
 
 /-- The value at `p`, of runtime type `rt`, read into a temporary on entry. -/
 def entryRead (p : IPlace) (rt : RTy) : FxM IOperand := do
@@ -1139,9 +1164,10 @@ partial def record (t : Kernel.Ty) : FxM IOperand := do
         recs := recs ++ [← record u]
       -- After the records, the member tables of the bounds the type
       -- declares on each parameter, which its shared glue needs.
+      let s := ((declParams P t).map (·.name)).zip args
       for (p, u) in (declParams P t).zip args do
-        for b in boundTables P p do
-          recs := recs ++ [← entryTable P b u]
+        for b in boundRefs P p do
+          recs := recs ++ [← entryTable P (boundAt P b s) u]
       let drop ← recordDropDyn P t
       let n := recs.length
       let rec ← temp (.record n)
@@ -1622,20 +1648,21 @@ def staticTable (k : Table) (t : Kernel.Ty) (pointee : RTy) : LM IOperand := do
   emit (.assign ⟨tmp, []⟩ (.address ⟨.static (k.staticName rt), []⟩))
   pure (.read ⟨tmp, []⟩)
 
-def tableAddress (I : String) (t : Kernel.Ty) : LM IOperand :=
-  staticTable P (.members I) t (.table I)
+def tableAddress (b : Kernel.Bound) (t : Kernel.Ty) : LM IOperand :=
+  staticTable P (.members b) t (.table b.trait)
 
-/-- The member table of `I` at `u` for a call: a type parameter's from its
-bound; a concrete type's static. -/
-def tableOf (I : String) (u : Kernel.Ty) : LM IOperand := do
+/-- The member table of the bound `b` at `u` for a call: a type parameter's
+from its bound; a concrete type's static. -/
+def tableOf (b : Kernel.Bound) (u : Kernel.Ty) : LM IOperand := do
   match u with
   | .param name =>
-    let some table := (← liftM (sh)).tables.lookup (name, I)
+    let some table := (← liftM (sh)).tables.lookup (name, b.trait)
       | throwE (unsupported "a bound the caller does not have")
     pure (.read ⟨table, []⟩)
   | _ =>
-    if mentionsParam u then throwE (unsupported "a bound at a type argument that is not a parameter")
-    tableAddress P I u
+    if mentionsParam u || b.args.any mentionsParam then
+      throwE (unsupported "a bound at a type argument that is not a parameter")
+    tableAddress P b u
 
 /-- The value of a call of the shared ABI made by `mk` from `args`, for a
 callee whose result is declared `decl` and closed at `ret`: where `decl` is
@@ -1777,14 +1804,15 @@ def callShared (f : Target KTm KTy) (as : List (Arg KTm KTy)) (dest : Option IOp
       | throwE (unsupported "a member its trait does not declare")
     let some (_, msig) := members[k]? | throwE (unsupported "a member its trait does not declare")
     let own ← liftE (bindTypes msig.typeParams types)
-    let (params, ret) := closeSig P msig ([("Self", targs[0]!)] ++ own)
+    let s := (← liftE (traitSubst P I targs)) ++ own
+    let (params, ret) := closeSig P msig s
     -- The member's own type arguments: records, then tables.
     let mut out := []
     for u in types do
       out := out ++ [IArg.value (← liftM (record P u))]
     for (p, u) in msig.typeParams.zip types do
-      for b in boundTables P p do
-        out := out ++ [.value (← tableOf P b u)]
+      for b in boundRefs P p do
+        out := out ++ [.value (← tableOf P (boundAt P b s) u)]
     if params.length != as.length then
       throwE (unsupported "a call with the wrong number of arguments")
     for (((_, _, d), (_, mode, t)), a) in (msig.params.zip params).zip as do
@@ -1808,8 +1836,8 @@ def callShared (f : Target KTm KTy) (as : List (Arg KTm KTy)) (dest : Option IOp
     for t in types do
       out := out ++ [.value (← liftM (record P t))]
     for (p, t) in sig.typeParams.zip types do
-      for b in boundTables P p do
-        out := out ++ [.value (← tableOf P b t)]
+      for b in boundRefs P p do
+        out := out ++ [.value (← tableOf P (boundAt P b s) t)]
     if params.length != as.length then
       throwE (unsupported "a call with the wrong number of arguments")
     -- The shared body's ABI follows the declared types: a parameter of
@@ -2472,8 +2500,8 @@ def lowerAdapter (inst : Instance) : Except EraseError Lowered := do
     for t in inst.types do
       args := args ++ [IArg.value (← staticRecord P t)]
     for (p, t) in sig.typeParams.zip inst.types do
-      for b in boundTables P p do
-        args := args ++ [.value (← tableAddress P b t)]
+      for b in boundRefs P p do
+        args := args ++ [.value (← tableAddress P (boundAt P b s) t)]
     for ((x, m, t), (_, _, ct)) in sig.params.zip closed do
       if !mentionsParam t then
         args := args ++ (← liftM (paramArg x m))
@@ -2518,8 +2546,7 @@ parameters stay parameters, given by records and tables as in a shared
 body, and the implementation's function is called through its shared body
 at the implementation's arguments and those parameters. -/
 def lowerGenericThunk (inst : Instance) (I m : String) (sig : FnSig KTm KTy) : Except EraseError Lowered := do
-  let selfTy := inst.types[0]!
-  let s := [("Self", selfTy)]
+  let s ← traitSubst P I inst.types
   let (closed, closedRet) := closeSig P sig s
   let go : LM (List (Nat × IMode) × RTy × List IStmt) := do
     let mut params := []
@@ -2566,7 +2593,7 @@ def lowerGenericThunk (inst : Instance) (I m : String) (sig : FnSig KTm KTy) : E
     for (x, b) in binds do
       modifyThe Fx fun fx => { fx with names := (x, b) :: fx.names }
     let own : List Kernel.Ty := sig.typeParams.map fun p => .param p.name
-    let some (g, types, _, _, _) ← target P { callee := .member I [selfTy] m, types := own }
+    let some (g, types, _, _, _) ← target P { callee := .member I inst.types m, types := own }
       | throwE (unsupported "a runtime member implemented by a logical function")
     let call : Target KTm KTy := { callee := .fn g, types }
     let args : List (Arg KTm KTy) := sig.params.map fun (x, mode, _) =>
@@ -2605,11 +2632,10 @@ def lowerThunk (inst : Instance) (I : String) (member : Nat) : Except EraseError
   let members ← runtimeMembers P I
   let some (m, sig) := members[member]? | throw (EraseError.of (unsupported "a member its trait does not declare"))
   if !sig.typeParams.isEmpty then return ← lowerGenericThunk P inst I m sig
-  let selfTy := inst.types[0]!
-  let s := [("Self", selfTy)]
+  let s ← traitSubst P I inst.types
   let (closed, closedRet) := closeSig P sig s
   let go : LM (List (Nat × IMode) × RTy) := do
-    let some (g, types, implParams, implRet, intr) ← target P { callee := .member I [selfTy] m }
+    let some (g, types, implParams, implRet, intr) ← target P { callee := .member I inst.types m }
       | throwE (unsupported "a runtime member implemented by a logical function")
     let mut params := []
     let mut args := []
@@ -2730,22 +2756,24 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
         let rt ← rty P t
         let name := k.staticName rt
         if tables.any (·.1 == name) then continue
-        let I ← match k with
-          | .members I => pure I
+        let b ← match k with
+          | .members b => pure b
           | .record =>
             let inst := recordDropInst P t rt
             if !(queue.any (·.key == inst.key)) then queue := queue.push inst
             tables := tables.push (name, k, t, [inst.key])
             continue
+        let I := b.trait
         let mut entries := []
         for ((m, _), k) in (← runtimeMembers P I).zipIdx do
-          let key := s!"{I}.{m}<{rt.show}><thunk>"
+          let key := s!"{Print.bound b}.{m}<{rt.show}><thunk>"
           if !(queue.any (·.key == key)) then
-            queue := queue.push { name := s!"{I}.{m}", types := [t], key, kind := .thunk I k }
+            queue := queue.push
+              { name := s!"{Print.bound b}.{m}", types := t :: b.args, key, kind := .thunk I k }
           entries := entries ++ [key]
         -- The drop entry of each associated type's record.
         for a in (← traitDecl P I).assocs do
-          let aty := normTy P (.assoc I a [t] [])
+          let aty := normTy P (.assoc I a (t :: b.args) [])
           let inst := recordDropInst P aty (← rty P aty)
           if !(queue.any (·.key == inst.key)) then queue := queue.push inst
           entries := entries ++ [inst.key]
@@ -2777,19 +2805,20 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
     statics := statics ++ [(d.name, ty, init)]
   for (name, k, t, entries) in tables do
     let conv : RM (IType × List IOperand) := do
-      let .members I := k | do
+      let .members b := k | do
         -- `{ size, align, drop }` (`RTy.record 0`).
         let ty ← needed (← itype P (.record 0))
         let (size, align) := match ← itype P (← liftM (rty P t)) with
           | some it => (IOperand.sizeOf it, IOperand.alignOf it)
           | none => (u64C 0, u64C 1)
         pure (ty, [size, align, .function entries[0]!])
+      let I := b.trait
       let ty ← needed (← itype P (.table I))
       let assocs := (← liftM (traitDecl P I)).assocs
       let members := entries.length - assocs.length
       let mut init := (entries.take members).map IOperand.function
       for (a, drop) in assocs.zip (entries.drop members) do
-        let aty := normTy P (.assoc I a [t] [])
+        let aty := normTy P (.assoc I a (t :: b.args) [])
         match ← itype P (← liftM (rty P aty)) with
         | some it => init := init ++ [.sizeOf it, .alignOf it, .function drop]
         | none => init := init ++ [u64C 0, u64C 1, .function drop]

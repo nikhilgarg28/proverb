@@ -33,6 +33,11 @@ trait Pass {
     fn keep<U>(x: &Self, y: U, n: u32) -> (result: val u32);
 }
 
+trait Mix<R> {
+    interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
+    fn mix(x: &Self, r: R) -> (result: val u32);
+}
+
 impl Val for u8 {
     witness := Bool.true;
     val = u8_val;
@@ -52,6 +57,16 @@ impl Pass for u8 {
     witness := Bool.true;
     pass = u8_pass;
     keep = u8_keep;
+}
+
+impl Mix<u8> for u32 {
+    witness := Bool.true;
+    mix = u32_mix8;
+}
+
+impl Mix<u16> for u32 {
+    witness := Bool.true;
+    mix = u32_mix16;
 }
 
 impl Big for u8 {
@@ -74,6 +89,14 @@ fn u8_val(x: &u8) -> (result: val u32) {
 }
 
 fn u64_val(x: &u64) -> (result: val u32) {
+    return (20u32)
+}
+
+fn u32_mix8(x: &u32, r: u8) -> (result: val u32) {
+    return (10u32)
+}
+
+fn u32_mix16(x: &u32, r: u16) -> (result: val u32) {
     return (20u32)
 }
 
@@ -191,6 +214,18 @@ fn pass_u32<T: Pass>(s: &T) -> (result: val u32) {
 fn keep_dyn<T: Pass, V>(s: &T, v: V) -> (result: val u32) {
     var r: u32;
     r := Pass<T>::keep<V>(&s, move v, 4u32);
+    return (copy r)
+}
+
+fn by_byte<T: Mix<u8>>(x: &T) -> (result: val u32) {
+    var r: u32;
+    r := Mix<T, u8>::mix(&x, 1u8);
+    return (copy r)
+}
+
+fn by_half<T: Mix<u16>>(x: &T) -> (result: val u32) {
+    var r: u32;
+    r := Mix<T, u16>::mix(&x, 1u16);
     return (copy r)
 }
 
