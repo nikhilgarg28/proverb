@@ -1,0 +1,9 @@
+//~ question: May a constant be a handle to text?
+//~ spec: const.item
+//~ rfc: 0052
+
+const NAME: Static<str> = "proverb";
+
+fn length() -> usize { NAME.len() }
+
+//~ run: length() => 7

@@ -1,0 +1,9 @@
+//~ question: Is a float rejected where a `Structural` type is required?
+//~ spec: types.class.structural
+//~ rfc: 0052
+
+fn same<T: Structural>(a: &T, b: &T) -> bool { a == b }
+
+fn check() -> bool {
+    same(&1.5f64, &1.5f64) //~ error[P0225]: `f64` is not `Structural`
+}

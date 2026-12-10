@@ -1,0 +1,9 @@
+//~ question: Is a string literal rejected where the expected type has no `FromStatic`?
+//~ spec: text.lit.trait
+//~ rfc: 0052
+
+struct Label { id: u32 }
+
+fn f() {
+    let l: Label = "ready"; //~ error[P0200]: expected `Label`
+}

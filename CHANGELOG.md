@@ -5,13 +5,12 @@ only the current rules; the history lives here.
 
 ## 2026-12-10
 
-### Recorded dependencies for item caches (RFC 0056)
+### Static data (draft RFC 0052)
 
-- No rule changes. Per-item caches (module signatures, typed bodies,
-  lowered bodies, proof results, Core memos) are filed by path identity
-  and reused only when the item's text and the declarations it consulted
-  are unchanged, gated by `--verify-incremental` and a randomized edit
-  test.
+- Propose the classes `Literal` and `Structural` and the type `Static<T>`,
+  one vocabulary for data in the compiled program. Proposes renaming the
+  proposition `Static` to `StaticAt` and the string-literal trait `Literal`
+  to `FromStatic`. Nothing is accepted.
 
 ## 2026-12-05
 
