@@ -446,8 +446,9 @@ impl<'a> Emit<'a> {
         })
     }
 
-    /// `unfold!(f(args))`: a proof of `f(args) === ?`, the right side
-    /// left to the proof stage (the callee's body at the arguments).
+    /// `unfold!(f(args))`: a term of the call's type, one layer of the
+    /// callee's body at the arguments, which elaboration opens
+    /// (`logic.unfold.application`).
     pub(super) fn unfold(&mut self, n: Node<'a>) -> R<t::Expr> {
         let Some(c) = n.children().find(|c| !c.is_token()) else {
             return unsupported(n, "`unfold!` with no call");
@@ -462,28 +463,10 @@ impl<'a> Emit<'a> {
                 "`unfold!` of something other than a call of a logic function",
             );
         }
-        let unfolded = t::Expr {
+        Ok(t::Expr {
             node: t::NodeId(n.index()),
             ty: call.ty,
             role: call.role,
-            kind: t::ExprKind::Hole,
-        };
-        let prop = self.intern(t::Ty::Prop);
-        let id = t::TermId(self.terms.len() as u32);
-        self.terms.push(t::Expr {
-            node: t::NodeId(n.index()),
-            ty: prop,
-            role: t::Role::Prop,
-            kind: t::ExprKind::LogicOp {
-                op: t::LogicOp::StrictEq,
-                args: vec![call.clone(), unfolded],
-            },
-        });
-        let ty = self.intern(t::Ty::Proof(id));
-        Ok(t::Expr {
-            node: t::NodeId(n.index()),
-            ty,
-            role: t::Role::Proof,
             kind: t::ExprKind::Unfold {
                 call: Box::new(call),
             },

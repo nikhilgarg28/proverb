@@ -16,7 +16,7 @@ logic fn length<T>(c: Chain<T>) -> Nat {
 }
 
 logic fn two() -> @(length(Chain::Link(1, Chain::Link(2, Chain::End))) === 2) {
-    unfold!(length(Chain::Link(1, Chain::Link(2, Chain::End))))
+    prove!(length(Chain::Link(1, Chain::Link(2, Chain::End))) === unfold!(length(Chain::Link(1, Chain::Link(2, Chain::End)))))
 }
 
 fn main() -> u32 { 42 }
