@@ -1867,6 +1867,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // a parameter's or a projection's value is its model,
             // `<T as Model>::M` (`types.logical.model`); a projection of
             // `Model` itself is a model already
+            // a logic function's own parameters are logical types
+            // already: their values are themselves
+            Kind::Param(_) if self.f.logic => None,
             Kind::Param(_) => self.model_projection(t),
             Kind::Associated(id, ..) if Some(id) != self.cx.sigs.model_trait => {
                 self.model_projection(t)
@@ -2600,6 +2603,29 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
             }
             out.push(b);
+        }
+        // a bound on a type parameter is met by its model too: a trait's
+        // logic members are read over each type's model (`logic.model`),
+        // so a logic function called with `<T as Model>::M` uses `T`'s
+        if let Some(model) = self.cx.sigs.model_trait {
+            let params: Vec<TraitApplication> = out
+                .iter()
+                .filter(|b| {
+                    b.interface != model && matches!(self.tys.kind(b.receiver), Kind::Param(_))
+                })
+                .cloned()
+                .collect();
+            let mut images = Vec::with_capacity(params.len());
+            for b in params {
+                if let Some(receiver) = self.model_projection(b.receiver) {
+                    images.push(TraitApplication { receiver, ..b });
+                }
+            }
+            for b in images {
+                if !out.contains(&b) {
+                    out.push(b);
+                }
+            }
         }
         out
     }
@@ -5051,10 +5077,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // a proof of a `forall` applied to values: a proof of its body at
         // them, whose proposition the kernel finds (`logic.prop.forall`)
         if self.tys.kind(t) == Kind::Proof {
+            // each argument is a term, its type as found: a number nothing
+            // fixes is a `Nat` (`types.logical`)
             let was = std::mem::replace(&mut self.logic, true);
             for a in args {
-                let t = self.check(*a, None);
-                self.absorb(t);
+                self.check(*a, None);
             }
             self.logic = was;
             return t;

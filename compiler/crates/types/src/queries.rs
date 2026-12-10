@@ -10,7 +10,7 @@ use proverb_core::{
     generics::{
         declarations,
         environment::{Environment, Evidence, Scope},
-        matching, termination,
+        matching,
     },
     syntax as core,
 };
@@ -103,40 +103,14 @@ impl Dependency {
 }
 
 /// The trait solver's programs that a package's queries have found
-/// coherent, terminating and well formed, each by the declarations it
-/// holds. A program is made of those declarations alone, so the verdict
-/// is the same for every query that builds it: checked once, not at
-/// every call. Only a success is kept, so a failure is reported the same
-/// way whichever query meets it first.
-///
-/// Termination is a property of the package's declarations, checked once
-/// per package by component (`core.check.impl.founded`): a query's program
-/// adds only the caller's bounds, assumptions with no premises, which
-/// close no cycle. Where every component is well formed and terminates, a
-/// query's program does not repeat the analysis.
+/// coherent and well formed, each by the declarations it holds. A program
+/// is made of those declarations alone, so the verdict is the same for
+/// every query that builds it: checked once, not at every call. Only a
+/// success is kept, so a failure is reported the same way whichever query
+/// meets it first. Termination needs no check here: the form of each
+/// implementation makes every search end (`core.check.impl.founded`).
 #[derive(Default)]
-pub(crate) struct CheckedPrograms(
-    std::sync::Mutex<std::collections::HashSet<Vec<Dependency>>>,
-    std::sync::OnceLock<Components>,
-);
-
-/// The components whose termination check fails, and the declarations
-/// they hold, terminal leaves excluded.
-#[derive(Default)]
-struct Components {
-    failing: Vec<core::Program>,
-    held: std::collections::HashSet<Dependency>,
-}
-
-impl CheckedPrograms {
-    /// The components of the package's declarations whose termination
-    /// check fails, computed once. A declaration left out of every
-    /// component, as unsupported or incoherent, fails any query's program
-    /// that holds it before termination is asked.
-    fn nonterminating(&self, reader: &Reader<'_>, sigs: &Sigs) -> &Components {
-        self.1.get_or_init(|| components(reader, sigs))
-    }
-}
+pub(crate) struct CheckedPrograms(std::sync::Mutex<std::collections::HashSet<Vec<Dependency>>>);
 
 struct Builder<'a, 'r, S> {
     reader: &'a Reader<'r>,
@@ -219,6 +193,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         let trait_scope = scope.trait_owner.is_some();
         self.generic_bounds(scope.file, &scope.generics)?;
         let mut bounds = self.bounds(bounds, trait_scope)?;
+        bounds.extend(self.model_images(&bounds));
         bounds.extend(self.model_bounds(&scope.generics, trait_scope)?);
         Ok(Scope {
             parameters: parameters(&scope.generics, trait_scope)?,
@@ -250,6 +225,30 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             });
         }
         Ok(out)
+    }
+    /// A bound on a type parameter is met by its model too: a trait's
+    /// logic members are read over each type's model (`logic.model`), so
+    /// a logic function called at `<T as Model>::M` uses `T`'s bound.
+    fn model_images(&self, bounds: &[core::TraitApplication]) -> Vec<core::TraitApplication> {
+        let Some(model) = self.sigs.model_trait else {
+            return vec![];
+        };
+        let model_name = trait_name(model);
+        bounds
+            .iter()
+            .filter(|b| b.name != model_name && matches!(b.receiver, core::Ty::Param(_)))
+            .map(|b| core::TraitApplication {
+                receiver: core::Ty::Assoc(
+                    model_name.clone(),
+                    Box::new(b.receiver.clone()),
+                    vec![],
+                    vec![],
+                    "M".into(),
+                    vec![],
+                ),
+                ..b.clone()
+            })
+            .collect()
     }
     fn require(&mut self, d: Dependency) {
         self.pending.push(d);
@@ -711,16 +710,6 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             return Ok(());
         }
         matching::check_coherence(&self.program.generics.impls)?;
-        // only a program that holds a declaration of a failing component
-        // can fail to terminate; the package's check reports that one
-        let failing = &self
-            .sigs
-            .checked_programs
-            .nonterminating(self.reader, self.sigs)
-            .held;
-        if key.iter().any(|d| failing.contains(d)) {
-            termination::check(&self.program)?;
-        }
         declarations::check(&self.program)?;
         if let Ok(mut c) = checked.lock() {
             c.insert(key);
@@ -728,142 +717,6 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         Ok(())
     }
 }
-/// Complete metadata and coherence precede the termination verdict. An
-/// unrepresented component is not mistaken for a failed termination check.
-pub(crate) fn nonterminating_components<'s>(
-    reader: &Reader<'_>,
-    sigs: &'s Sigs,
-) -> &'s [core::Program] {
-    &sigs.checked_programs.nonterminating(reader, sigs).failing
-}
-
-/// The components whose termination check fails.
-fn components(reader: &Reader<'_>, sigs: &Sigs) -> Components {
-    use std::collections::{HashMap, HashSet, VecDeque};
-    // Materialize each declaration once. Rebuilding a complete reachable
-    // program from every leaf-first trait made a chain quadratic before SCT.
-    let mut pending = sigs
-        .traits
-        .iter()
-        .filter(|(_, t)| !t.associated.is_empty())
-        .map(|(id, _)| Dependency::Trait(*id))
-        .collect::<Vec<_>>();
-    pending.sort_by_key(|d| match d {
-        Dependency::Trait(id) => id.0,
-        _ => 0,
-    });
-    let mut ids = HashMap::new();
-    let mut keys = Vec::new();
-    let mut pieces = Vec::new();
-    let mut dependencies = Vec::new();
-    let mut invalid = Vec::new();
-    while let Some(d) = pending.pop() {
-        if ids.contains_key(&d) {
-            continue;
-        }
-        ids.insert(d.clone(), keys.len());
-        keys.push(d.clone());
-        let mut b = Builder::new(reader, sigs, &sigs.interner);
-        // An overlap is local to this trait. Reject it before shared data
-        // dependencies group components, so it cannot mask another cycle.
-        let failed = b.declaration(d).is_err()
-            || matching::check_coherence(&b.program.generics.impls).is_err();
-        pending.extend(b.pending.iter().cloned());
-        dependencies.push(b.pending);
-        invalid.push(failed);
-        pieces.push(b.program);
-    }
-    let edges = dependencies
-        .iter()
-        .map(|ds| ds.iter().map(|d| ids[d]).collect::<Vec<_>>())
-        .collect::<Vec<_>>();
-    let mut reverse = vec![vec![]; pieces.len()];
-    for (i, ds) in edges.iter().enumerate() {
-        for &d in ds {
-            reverse[d].push(i);
-        }
-    }
-    let mut queue = invalid
-        .iter()
-        .enumerate()
-        .filter_map(|(i, b)| b.then_some(i))
-        .collect::<VecDeque<_>>();
-    while let Some(i) = queue.pop_front() {
-        for &parent in &reverse[i] {
-            if !invalid[parent] {
-                invalid[parent] = true;
-                queue.push_back(parent);
-            }
-        }
-    }
-    // Independent declaration components are validated separately, so an
-    // unsupported or incoherent component cannot conceal another one's cycle.
-    // Atoms/tuple layouts are terminal leaves shared by otherwise unrelated
-    // components; they do not join those components together.
-    let terminal = |i: usize| {
-        matches!(
-            keys[i],
-            Dependency::Atom(_) | Dependency::Root(_) | Dependency::Tuple(_)
-        )
-    };
-    let mut visited = vec![false; pieces.len()];
-    let mut failures = Components::default();
-    for start in 0..pieces.len() {
-        if invalid[start] || visited[start] || terminal(start) {
-            continue;
-        }
-        let mut members = Vec::new();
-        let mut stack = vec![start];
-        let mut leaves = HashSet::new();
-        while let Some(i) = stack.pop() {
-            if invalid[i] || visited[i] {
-                continue;
-            }
-            visited[i] = true;
-            members.push(i);
-            for &d in &edges[i] {
-                if terminal(d) {
-                    leaves.insert(d);
-                } else {
-                    stack.push(d);
-                }
-            }
-            stack.extend(reverse[i].iter().copied().filter(|j| !invalid[*j]));
-        }
-        let held: Vec<Dependency> = members.iter().map(|&i| keys[i].clone()).collect();
-        members.extend(leaves);
-        members.sort_unstable();
-        let mut program = Builder::new(reader, sigs, &sigs.interner).program;
-        for i in members {
-            let piece = &pieces[i];
-            program.structs.extend(piece.structs.iter().cloned());
-            program
-                .generics
-                .structs
-                .extend(piece.generics.structs.iter().cloned());
-            program
-                .generics
-                .permissions
-                .extend(piece.generics.permissions.iter().cloned());
-            program
-                .generics
-                .traits
-                .extend(piece.generics.traits.iter().cloned());
-            program
-                .generics
-                .impls
-                .extend(piece.generics.impls.iter().cloned());
-        }
-        if matching::check_coherence(&program.generics.impls).is_ok()
-            && termination::check(&program).is_err()
-        {
-            failures.failing.push(program);
-            failures.held.extend(held);
-        }
-    }
-    failures
-}
-
 fn decode(store: &mut impl Store, sigs: &Sigs, t: &core::Ty, trait_scope: bool) -> Result<Ty> {
     let kind = match t {
         core::Ty::Named(n) => {
@@ -954,7 +807,7 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &core::Ty, trait_scope: bool) 
     Ok(store.mk(kind))
 }
 
-/// Query only after metadata/coherence/termination checks. `Unknown` and
+/// Query only after metadata and coherence checks. `Unknown` and
 /// inference variables cannot acquire an invented nominal identity here.
 pub(crate) fn normalize(
     reader: &Reader<'_>,
@@ -1136,7 +989,7 @@ pub fn unsupported_supertrait(
 }
 
 /// Extend the short lookup candidates with the applications implied by their
-/// declared bounds. Validate the component's termination before traversing it.
+/// declared bounds.
 pub(crate) fn extend_method_bounds(
     reader: &Reader<'_>,
     sigs: &Sigs,
@@ -1162,9 +1015,7 @@ pub(crate) fn extend_method_bounds(
         let tr = sigs.traits.get(&id).ok_or("unavailable trait header")?;
         let decl = reader.tree(tr.file).node(tr.node);
         if decl.child(K::WhereClause).is_some() {
-            // A `where` clause may require a trait of any type, which the
-            // checked program below cannot state: the closure is bounded
-            // by size instead (`core.check.impl.founded`).
+            // a `where` clause may require a trait of any type
             return close_bounds(sigs, store, available, CLOSURE_LIMIT);
         }
         let inherited = decl
@@ -1189,23 +1040,12 @@ pub(crate) fn extend_method_bounds(
             }
         }
         pending.extend(tr.bounds.iter().map(|b| b.interface));
-        let bounds = builder.bounds(&tr.bounds, true)?;
-        builder.program.generics.traits.push(core::TraitDecl {
-            charter: false,
-            charter_asset: None,
-            name: trait_name(id),
-            parameters: parameters(&tr.generics, false)?,
-            bounds,
-            indices: vec![],
-            associated: vec![],
-            members: vec![],
-            logical_interface: None,
-            logical_models: vec![],
-            logical_self_snapshot: false,
-        });
+        builder.bounds(&tr.bounds, true)?;
     }
-    termination::check(&builder.program)?;
-    close_bounds(sigs, store, available, usize::MAX)
+    // the traits a trait requires never lead back to it
+    // (`core.check.trait.acyclic`), so the closure ends; a reported cycle
+    // is cut off at the limit
+    close_bounds(sigs, store, available, CLOSURE_LIMIT)
 }
 
 /// The most requirements a closure over `where` clauses collects.

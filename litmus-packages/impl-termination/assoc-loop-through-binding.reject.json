@@ -1,0 +1,20 @@
+{
+  "question": "Is a loop that alternates between a bound fixing an associated type and an associated type definition rejected?",
+  "spec": [
+    "core.check.impl.founded.assoc"
+  ],
+  "rfc": "0044",
+  "issue": "issues/impl-termination.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Tr<D> { type N; }\nstruct W<T> { v: T }\nstruct Leaf {}\nimpl<T, D> Tr<D> for W<T> where T: Tr<W<W<W<D>>>, N = Leaf> { type N = Leaf; }\nimpl<D> Tr<W<W<D>>> for Leaf { type N = <W<Leaf> as Tr<D>>::N; }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "associated type bindings in bounds are not parsed yet; this is paper source."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "is not smaller than"
+  }
+}
