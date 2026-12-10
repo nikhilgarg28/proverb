@@ -718,7 +718,9 @@ Checked main.prvb
 #[test]
 fn cli_diagnostic_pages_are_executable_examples() {
     let w = Workspace::new();
-    for page in ["P0113", "W0001", "P0902", "P0903", "P0904", "P0905"] {
+    for page in [
+        "P0023", "P0113", "W0001", "P0902", "P0903", "P0904", "P0905",
+    ] {
         success(w.run(&["explain", page]));
         let text = fs::read_to_string(root().join(format!("diagnostics/{page}.md"))).unwrap();
         let mut examples = 0;
@@ -1005,7 +1007,7 @@ fn explicit_modules_and_cfg_are_checked_from_manifest_roots() {
         "src/lib.prvb",
         "mod codec;\n#[cfg(false)] mod absent;\n#[cfg(extra)] mod missing;\n\
          pub fn value() -> u32 { codec::value() }\n\
-         struct S { #[cfg(false)] omitted: Missing, value: u32 }\n\
+         struct S { value: u32 }\n\
          fn cfg_value() -> bool {\n\
             #[cfg(false)] missing();\n\
             let s = S { #[cfg(false)] omitted: missing(), value: 1u32 };\n\
@@ -1859,9 +1861,9 @@ fn cfg_selects_list_elements_and_validates_the_remaining_form() {
         "src/main.prvb",
         r#"
 #[cfg_attr(all(), cfg_attr(true, derive(Copy)))]
-struct Pair { #[cfg(false)] gone: Missing, kept: u32 }
-enum Shape { Value(#[cfg(false)] Missing, u32), #[cfg(false)] Hidden(Missing) }
-fn pick(#[cfg(false)] gone: Missing, x: u32) -> u32 { x }
+struct Pair { kept: u32 }
+enum Shape { Value(u32) }
+fn pick(x: u32) -> u32 { x }
 fn main() -> u32 {
     let p = Pair { #[cfg(false)] gone: missing(), kept: pick(#[cfg(false)] missing(), 7u32) };
     let shape = Shape::Value(#[cfg(false)] missing(), p.kept);
