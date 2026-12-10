@@ -1,7 +1,8 @@
 # Language changes for compile time
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner's acceptance of RFC 0050 on 2026-12-10, recorded below
 - **Blocks:** resolving imports per module without whole-package rounds; sharing checked items between configurations; the module spec RFC's treatment of imports
 - **Rules:** `mod.use.glob`, `mod.use.forms`, `mod.names.lookup`, `mod.names.collision`, `mod.vis.local`, `mod.names.pattern`, `cfg.placement`
 
@@ -111,3 +112,12 @@ acceptance after the review. What changed in answer to it:
 - In `import-index-without-rounds`, "as `mod.use` already says" refers to
   the sentence now in `mod.vis.local`, and its target is restated on a
   benchmark under `perf/` when built.
+
+### 2026-12-10, accepted
+
+Shown the four changes the review forced (C1′a reversed, C1′b, G5, W1),
+the owner answered "sounds good, please proceed". RFC 0050 is accepted
+with every recommendation in the tables above: G1 to G5, C1′, C1′a, C1′b,
+U1 as a warning, U2, U2a and W1. C2 stays deferred. The build follows the
+RFC's implementation sequence; `import-index-without-rounds` and
+`configuration-in-every-key` are its tasks.
