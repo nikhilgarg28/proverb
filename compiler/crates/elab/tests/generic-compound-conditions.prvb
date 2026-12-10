@@ -2,7 +2,7 @@ use std::logical::ModelOf;
 logic fn same<A: Logical + Copy>(a:A,b:A)->Prop { a === b }
 fn both<T: ?Discard>(x:T,a:bool,b:bool)->(r:T)
     gives(@(same<ModelOf<T>>(x,r))) {
-    let h=unfold!(same<ModelOf<T>>(x,x));
+    let h=prove!(same<ModelOf<T>>(x,x) === unfold!(same<ModelOf<T>>(x,x)));
     let mut a=a;
     while a && b { a=false; }
     prove(a === false || b === false);
@@ -11,7 +11,7 @@ fn both<T: ?Discard>(x:T,a:bool,b:bool)->(r:T)
 }
 fn either<T: ?Discard>(x:T,a:bool,b:bool)->(r:T)
     gives(@(same<ModelOf<T>>(x,r))) {
-    let h=unfold!(same<ModelOf<T>>(x,x));
+    let h=prove!(same<ModelOf<T>>(x,x) === unfold!(same<ModelOf<T>>(x,x)));
     let mut a=a;
     let mut b=b;
     while a || b { a=false; b=false; }
@@ -21,7 +21,7 @@ fn either<T: ?Discard>(x:T,a:bool,b:bool)->(r:T)
 }
 fn mixed<T: ?Discard>(x:T,flag:bool,limit:u32)->(r:T)
     gives(@(same<ModelOf<T>>(x,r))) {
-    let h=unfold!(same<ModelOf<T>>(x,x));
+    let h=prove!(same<ModelOf<T>>(x,x) === unfold!(same<ModelOf<T>>(x,x)));
     let mut count=0u32;
     while flag && count < limit { count=limit; }
     prove(flag === false || limit <= count);
