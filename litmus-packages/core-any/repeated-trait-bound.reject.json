@@ -1,0 +1,19 @@
+{
+  "question": "Is a binder whose bound names the same trait twice, with different arguments, rejected?",
+  "spec": [
+    "gen.any.type",
+    "core.any.type"
+  ],
+  "rfc": "0022",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Into<T> { fn into(self) -> T; }\n\nfn keep(d: Any<|S: Into<u32> + Into<u64>| Box<S>>) {}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "names `Into` twice"
+  }
+}
