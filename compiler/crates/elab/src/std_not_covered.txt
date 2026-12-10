@@ -906,7 +906,6 @@ fn std::prim::impl#168::wrapping_sub	the chapter 13 checker: no fact in scope pr
 fn std::prim::impl#168::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#168::overflowing_mul	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#168::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#168::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#168::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#168::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#168::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
@@ -962,7 +961,6 @@ fn std::prim::impl#195::wrapping_sub	the chapter 13 checker: no fact in scope pr
 fn std::prim::impl#195::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#195::overflowing_mul	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#195::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#195::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#195::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#195::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#195::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
@@ -1018,7 +1016,6 @@ fn std::prim::impl#222::wrapping_sub	the chapter 13 checker: no fact in scope pr
 fn std::prim::impl#222::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#222::overflowing_mul	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#222::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#222::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#222::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#222::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#222::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
@@ -1074,7 +1071,6 @@ fn std::prim::impl#249::wrapping_sub	the chapter 13 checker: no fact in scope pr
 fn std::prim::impl#249::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#249::overflowing_mul	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#249::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#249::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#249::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#249::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#249::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
@@ -1131,7 +1127,6 @@ fn std::prim::impl#276::wrapping_sub	the chapter 13 checker: no fact in scope pr
 fn std::prim::impl#276::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#276::overflowing_mul	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#276::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#276::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#276::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#276::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#276::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
@@ -1187,7 +1182,6 @@ fn std::prim::impl#303::wrapping_sub	the chapter 13 checker: no fact in scope pr
 fn std::prim::impl#303::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#303::overflowing_mul	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#303::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#303::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#303::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#303::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#303::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
