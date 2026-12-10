@@ -512,17 +512,20 @@ impl Kernel {
         cache.insert(key, value);
         Ok(value)
     }
-    /// `Nat.div` or `Nat.mod` of two numerals, computed natively, when the
-    /// admitted definition is the prelude's (`Admitted::native`): the same
-    /// value its unfolding reaches, in one step. `n / 0` is `0` and
-    /// `n % 0` is `n`.
+    /// `Nat.div`, `Nat.mod`, `Nat.land`, `Nat.lor` or `Nat.xor` of two
+    /// numerals, computed natively, when the admitted definition is the
+    /// prelude's (`Admitted::native`): the same value its unfolding reaches,
+    /// in one step. `n / 0` is `0` and `n % 0` is `n`.
     fn native_quotient(&mut self, context: &mut Context, e: Id) -> Result<Option<Id>> {
         let (head, args) = self.spine(e);
         let Node::Constant(name, _) = self.node(head).clone() else {
             return Ok(None);
         };
         if args.len() != 2
-            || !matches!(name.as_str(), "Nat.div" | "Nat.mod")
+            || !matches!(
+                name.as_str(),
+                "Nat.div" | "Nat.mod" | "Nat.land" | "Nat.lor" | "Nat.xor"
+            )
             || !self.definitions.get(&name).is_some_and(|d| d.native)
         {
             return Ok(None);
@@ -533,6 +536,9 @@ impl Kernel {
             return Ok(None);
         };
         let v = match (name.as_str(), b.is_zero()) {
+            ("Nat.land", _) => a & b,
+            ("Nat.lor", _) => a | b,
+            ("Nat.xor", _) => a ^ b,
             ("Nat.div", true) => BigUint::zero(),
             ("Nat.div", false) => a / b,
             (_, true) => a.clone(),
@@ -728,20 +734,6 @@ impl Kernel {
                     self.app(pred, recursive)
                 };
                 return Ok(Some(value));
-            }
-        }
-        // The bit operations compute on numerals only, as Lean's kernel
-        // does on literals.
-        if matches!(name.as_str(), "Nat.land" | "Nat.lor" | "Nat.xor") && args.len() == 2 {
-            let a = self.whnf(context, args[0])?;
-            let b = self.whnf(context, args[1])?;
-            if let (Node::Nat(a), Node::Nat(b)) = (self.node(a), self.node(b)) {
-                let v = match name.as_str() {
-                    "Nat.land" => a & b,
-                    "Nat.lor" => a | b,
-                    _ => a ^ b,
-                };
-                return Ok(Some(self.intern(Node::Nat(v))));
             }
         }
         // The deciders of equality and order: on numerals they compute, as
@@ -1163,6 +1155,10 @@ impl Kernel {
             && match d.name.as_str() {
                 "Nat.mod" => self.definitions.get("Nat.modGo").is_some_and(|g| g.native),
                 "Nat.div" => self.definitions.get("Nat.divGo").is_some_and(|g| g.native),
+                "Nat.land" | "Nat.lor" | "Nat.xor" => self
+                    .definitions
+                    .get("Nat.bitwiseGo")
+                    .is_some_and(|g| g.native),
                 _ => true,
             };
         self.definitions.insert(
@@ -1544,7 +1540,16 @@ mod quotient_tests {
             native.admit(&d).unwrap();
             unfolded.admit(&d).unwrap();
         }
-        for name in ["Nat.mod", "Nat.div", "Nat.modGo", "Nat.divGo"] {
+        for name in [
+            "Nat.mod",
+            "Nat.div",
+            "Nat.modGo",
+            "Nat.divGo",
+            "Nat.bitwiseGo",
+            "Nat.land",
+            "Nat.lor",
+            "Nat.xor",
+        ] {
             assert!(native.definitions[name].native, "{name}");
         }
         let mut cases: Vec<(String, String)> = vec![];
@@ -1564,7 +1569,7 @@ mod quotient_tests {
             cases.push((a.into(), b.into()));
         }
         for (a, b) in &cases {
-            for name in ["Nat.mod", "Nat.div"] {
+            for name in ["Nat.mod", "Nat.div", "Nat.land", "Nat.lor", "Nat.xor"] {
                 let fast = quotient(&mut native, name, a, b);
                 let slow = quotient(&mut unfolded, name, a, b);
                 assert_eq!(fast, slow, "{name} {a} {b}");
@@ -1611,8 +1616,7 @@ mod quotient_tests {
     fn a_different_definition_is_not_native() {
         let mut k = Kernel::default();
         let mut ds = prelude::quotient_definitions();
-        let last = ds.last_mut().unwrap();
-        assert_eq!(last.name, "Nat.div");
+        let last = ds.iter_mut().find(|d| d.name == "Nat.div").unwrap();
         last.value = Term::Lam {
             domain: Box::new(Term::Constant {
                 name: "Nat".into(),
