@@ -38,6 +38,10 @@ partial def encode (traitScope : Bool) (t : Ty) : Build Proverb.Ty := do
   | .float width => require (.atom s!"f{width}"); return .named (atomName s!"f{width}")
   | .char => require (.atom "char"); return .named (atomName "char")
   | .never => require (.atom "!"); return .named (atomName "!")
+  -- the logic's own types, as atoms (`types.logical`)
+  | .nat => require (.atom "Nat"); return .named (atomName "Nat")
+  | .logicInt => require (.atom "Int"); return .named (atomName "Int")
+  | .prop => require (.atom "Prop"); return .named (atomName "Prop")
   | .bool => return .bool
   | .tuple [] => return .unit
   | .tuple ts =>
@@ -177,7 +181,9 @@ private def readTrait (w : World) (key : String) : Build Unit := do
       let sc : TyScope := {file := source,generics := gs,selfTy := none}
       let some selfNode := ts[1]? | throw "missing implementation receiver"
       let receiver := readTy w sc selfNode
-      let arguments := (((segments f path).2.map f.nodes).getD #[]).map (readTy w sc)
+      -- omitted arguments take the trait's defaults, as `impl Sum for Nat`
+      -- is `impl Sum<Nat> for Nat`
+      let arguments := readTraitArguments w sc key (((segments f path).2.map f.nodes).getD #[]) receiver
       let app : TraitApplication := {key,receiver,arguments}
       let sc := {sc with selfTy := some receiver,traitContext := some app}
       let head ← application false app
@@ -325,6 +331,9 @@ partial def decode (traitScope : Bool) (t : Proverb.Ty) : Except String Ty := do
     | "f64" => return .float 64
     | "char" => return .char
     | "!" => return .never
+    | "Nat" => return .nat
+    | "Int" => return .logicInt
+    | "Prop" => return .prop
     | _ => throw "unknown source atom"
   | .bool => return .bool
   | .unit => return .tuple []
