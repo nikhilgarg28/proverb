@@ -9,8 +9,6 @@ mod migration;
 mod paths;
 #[path = "organization_cases/shared.rs"]
 mod shared;
-#[path = "organization_cases/specs.rs"]
-mod specs;
 
 use serde_json::Value;
 use std::{
