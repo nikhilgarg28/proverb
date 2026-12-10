@@ -1,6 +1,0 @@
-//~ question: Is `Structural` on a struct with a float field rejected?
-//~ spec: types.class.structural
-//~ rfc: 0052
-
-#[derive(PartialEq, Structural)]
-struct Sample { at: u64, value: f64 } //~ error[P0261]: equality of `f64` is not equality of its parts

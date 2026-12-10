@@ -12,7 +12,7 @@ only the current rules; the history lives here.
   `name!(..)`. Would retire `derive impl` and the shape types and remove
   "Proverb has no macros". Nothing is accepted.
 
-### Static data (draft RFC 0052)
+### Static data (proposed RFC 0052)
 
 - Propose the classes `Literal` and `Structural` and the type `Static<T>`,
   one vocabulary for data in the compiled program. Proposes renaming the

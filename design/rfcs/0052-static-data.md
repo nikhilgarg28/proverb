@@ -1,6 +1,6 @@
 # RFC 0052: Static data: `Static<T>`, `Literal` and `Structural`
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/static-data.md
 - **Supersedes:** none
 
@@ -19,12 +19,13 @@ program.
   table without owning memory. It replaces `StaticStr`, and it is the
   answer to "what do I write instead of `&str` in a field".
 
-Accepting this RFC authorizes the two classes, the type, and revisions to
-`static.class`, `const.item`, `text.static`, `text.lit.trait`,
-`text.str`, `types.slice`, `fn.accessor.origin` and `trust.base`. It
-renames two existing names: the proposition `Static(a, v)` becomes
-`StaticAt<T>(a, v)`, and the string-literal trait `Literal` becomes
-`FromStatic`. It adds nothing to the trusted base.
+Accepting this RFC authorizes the two classes, the type, and the
+revisions to existing rules listed under Rules. It renames two existing
+names: the proposition `Static(a, v)` becomes `StaticAt<T>(a, v)`, and
+the string-literal trait `Literal` becomes `FromStatic`. It widens one
+trusted fact: the fact that literal bytes live for the whole run becomes
+a fact about a value of any `Literal` type, and the row
+`trusted.static-fact` of `design/TRUST.md` is revised to say so.
 
 This is a specification only. Nothing here is implemented, no example has
 been run, and the Lean model has no part of it. The examples are checked
@@ -66,7 +67,8 @@ type the language can give it. With this RFC it is `item: Static<str>`.
 ### The two classes
 
 ```
-#[derive(PartialEq, Eq, Literal, Structural)]
+#[derive(Model, PartialEq, Eq, Literal, Structural)]
+#[model(derive(PartialEquiv, Equiv))]
 enum Level { Off, On(u8) }
 
 #[derive(Literal)]
@@ -95,8 +97,20 @@ and that this is also when the models are the same. Integers, `bool`,
 `Static<T>` has it when `T` does. A struct or enum has it only with
 `#[derive(Structural)]`, only if every field's type has it, and only if
 its `PartialEq` and `Eq` are derived in the same list and its model is
-the structural one. Floats do not have it (`NaN != NaN`, `0.0 == -0.0`),
-and neither do pointers, function pointers or closures.
+the structural one with the model's relations derived
+(`gen.derive.model.relations`), which a derived `PartialEq` needs
+already. A `Structural` type implements `Eq`, so the bound alone allows
+`==`. Floats do not have it (`NaN != NaN`, `0.0 == -0.0`), and neither
+do pointers, function pointers or closures.
+
+The derive list is long: `Model, PartialEq, Eq, Structural` and the
+`model` attribute. Whether `#[derive(Structural)]` alone should ask for
+the other four is left as a question of ergonomics (see Unresolved
+questions); the rule is the same either way.
+
+For a generic type both classes are decided per instantiation, as
+`Discard` is: `Maybe<u16>` is `Literal` and `Maybe<Ptr<u8>>` is not, and
+no bound is written on the parameter.
 
 The two are independent. `f64` is `Literal` and not `Structural`. A
 struct of two `u32` fields that derives only `Structural` is not
@@ -136,9 +150,31 @@ it can sit inside a static or a constant, and `Structural` when `T` is.
 It is formed only where the expected type is `Static<T>`, from a constant
 expression of type `T` or from the name of a static of type `T`. An array
 constant expression or an array static also forms a `Static<[U]>`. A
-value computed while the program runs never becomes one, so a
-`Static<T>` is a proof by construction that the data is never written
-and never freed.
+value computed while the program runs never becomes one, and neither
+does the name of a `static mut`, so a `Static<T>` is a proof by
+construction that the data is never written and never freed.
+
+The expected type reaches the same positions it reaches for a string
+literal today: a `let`, constant or static with a written type, a field
+or element of a literal, a call argument, a returned value, and the tail
+of a block or arm. A handle may therefore sit inside a constant
+expression, which is how a static holds a table of names:
+
+```
+static NAMES: [Static<str>; 2] = ["north", "south"];
+```
+
+The rule fires only when `T` is known before the expression is looked
+at. In `fn first<T: Literal>(x: Static<T>)`, `first(PRIMES)` is an error
+and `first(b)` with `b: Static<[u32]>` passes `b`; this keeps one
+reading where two were possible (`T = [u32; 4]` or `T = [u32]`). A
+constant expression that depends on a type or constant parameter of the
+enclosing function forms no handle. A static's initializer cannot name
+the static itself, so no cyclic data is built.
+
+The model of a handle is the model of what was written, so the logic
+knows the length and the contents of a `Static<[u32]>` formed from
+`PRIMES`.
 
 It is read with no permission. `get` yields the place, and because the
 data lives for the whole run the place does not borrow the handle: a
@@ -146,13 +182,21 @@ function may take a `Static<str>` by value and return `&str`. It
 implements `Deref`, so `a.len()` works.
 
 Equality, ordering and hashing compare the values referred to, not the
-addresses. No operation gives the address. Two consequences: the
-compiler may keep equal data once, and `Static<T>` is `Structural`
-whenever `T` is, which is what lets an attribute or a macro option hold
-text.
+addresses. Two consequences: the compiler may keep data with the same
+representation once, and `Static<T>` is `Structural` whenever `T` is,
+which is what lets an attribute or a macro option hold text.
+
+`as_ptr` gives the address, with the `StaticAt` fact. It is there
+because the accepted strings design needs it: `CStr` is built from a
+literal with no copy and hands C a pointer (`design/strings.md`), and
+today's `from_static` receives the address for that reason. Two handles
+that are `==` may or may not give the same address, which is the wording
+S9 reserved for this operation. The first draft left the operation out;
+the review found that this would have taken the address away from
+`CStr`.
 
 The model of a `Static<T>` is the model of the `T`. `get`'s contract says
-so: `gives(@(r === model(self)))`.
+so: `gives(@(r === model!(self)))`.
 
 ### What `&` is, restated
 
@@ -190,15 +234,23 @@ trait FromStatic {
 ```
 
 A string literal still stands where a type that implements it is
-expected. `StaticStr` goes away; it was `Static<str>` for one type.
+expected. An implementation that needs the address calls `s.as_ptr()`.
+`StaticStr` goes away; it was `Static<str>` for one type. One accepted
+rule names it: `builtin.assert` types an assertion's message as
+`std::text::StaticStr`, and two decided programs in
+`litmus-packages/code-organization` import that name. The rule's wording
+becomes `Static<str>`, and the two programs are edited, with unchanged
+outcomes, by the build that removes `StaticStr`.
 
 ### Statics and constants
 
 `static.class` required `Discard`. It now requires `Literal`, which
 implies `Discard` and the absence of `Drop`, so the reasons it gave still
 hold: a static holds no permission and no linear value, and nothing is
-lost by never dropping it. `static mut` has the same requirement, since
-its initial value is in the compiled program as well.
+lost by never dropping it. `static mut` keeps today's requirement,
+`Discard`: its storage is written while the program runs, no handle to
+it is ever formed, and `static mut HEAD: Option<Ptr<Node>> = None;` is
+the ordinary way to write a global list head.
 
 `const.item`'s "plain data" becomes "sized and `Literal`". This widens it
 in one way, to `Static<T>`, so `const NAME: Static<str> = "proverb";` is a
@@ -209,12 +261,12 @@ a constant or a static must declare `#[derive(Literal)]`.
 
 | Rule | Examples |
 |---|---|
-| `types.class.literal` | `litmus/types-class/literal-struct.accept.prvb`, `litmus/types-class/literal-generic.accept.prvb`, `litmus/types-class/literal-pointer-field.reject.prvb`, `litmus/types-class/literal-with-drop.reject.prvb` |
-| `types.class.structural` | `litmus/types-class/structural-enum.accept.prvb`, `litmus/types-class/structural-float.reject.prvb`, `litmus/types-class/structural-written-eq.reject.prvb`, `litmus/types-class/structural-bound-float.reject.prvb` |
+| `types.class.literal` | `litmus/types-class/literal-struct.accept.prvb`, `litmus/types-class/literal-generic.accept.prvb`, `litmus/types-class/literal-generic-argument.reject.prvb`, `litmus/types-class/literal-pointer-field.reject.prvb`, `litmus/types-class/literal-with-drop.reject.prvb` |
+| `types.class.structural` | `litmus/types-class/structural-enum.accept.prvb`, `litmus/types-class/structural-written-eq.reject.prvb`, `litmus/types-class/structural-without-model-relations.reject.prvb`, `litmus/types-class/structural-bound-float.reject.prvb` |
 | `types.static` | `litmus/types-static/static-field.accept.prvb`, `litmus/types-static/static-equal-by-contents.accept.prvb`, `litmus/types-static/static-of-pointer.reject.prvb` |
-| `types.static.form` | `litmus/types-static/form-literals.accept.prvb`, `litmus/types-static/form-static-item.accept.prvb`, `litmus/types-static/form-runtime-value.reject.prvb`, `litmus/types-static/form-local-array.reject.prvb` |
-| `types.static.read` | `litmus/types-static/read-outlives-handle.accept.prvb`, `litmus/types-static/read-through-dot.accept.prvb`, `litmus/types-static/read-not-written.reject.prvb` |
-| `static.class` | `litmus/static-class/static-literal-struct.accept.prvb`, `litmus/static-class/static-not-literal.reject.prvb` |
+| `types.static.form` | `litmus/types-static/form-literals.accept.prvb`, `litmus/types-static/form-static-item.accept.prvb`, `litmus/types-static/form-nested.accept.prvb`, `litmus/types-static/form-runtime-value.reject.prvb`, `litmus/types-static/form-local-array.reject.prvb`, `litmus/types-static/form-static-mut.reject.prvb`, `litmus/types-static/form-generic-unknown.reject.prvb` |
+| `types.static.read` | `litmus/types-static/read-outlives-handle.accept.prvb`, `litmus/types-static/read-through-dot.accept.prvb`, `litmus/types-static/address-for-c.accept.prvb`, `litmus/types-static/read-not-written.reject.prvb` |
+| `static.class` | `litmus/static-class/static-literal-struct.accept.prvb`, `litmus/static-class/static-mut-pointer.accept.prvb`, `litmus/static-class/static-not-literal.reject.prvb` |
 | `const.item` | `litmus/const-item/const-static-text.accept.prvb`, `litmus/const-item/const-not-literal.reject.prvb` |
 | `text.static` | `litmus/text-lit/read-without-permission.accept.prvb` |
 | `text.lit.trait` | `litmus/text-lit/from-static.accept.prvb`, `litmus/text-lit/literal-without-from-static.reject.prvb` |
@@ -228,30 +280,46 @@ not edited in this PR.
 `text.static` has no rejected example. Its revision renames a proposition
 that only the compiler creates; the line it draws, that data which is not
 in the compiled program never gets a handle, is tested by the rejected
-examples of `types.static.form`. `text.str`, `types.slice`,
-`fn.accessor.origin` and `trust.base` change in wording only, to mention
-`Static`; the examples of `types.static` and `types.static.read` are the
-programs that wording admits. `values.modes.syntax` is unchanged; its
+examples of `types.static.form`. The chapter's table also revises
+`const.expr`, `const.use`, `builtin.assert`, `text.str`, `types.slice`,
+`types.class.derive.compiler`, `mod.prelude`, `mod.std.builtin`,
+`fn.accessor.origin`, `core.check.accessor-def`, `core.ctx.unsized`,
+`core.dyn.static` and `trust.base`. Each changes in wording to admit
+`Static`, and the examples of `types.static`, `types.static.form` and
+`types.static.read` are the programs that wording admits; they have no
+rows of their own above for that reason.
+
+A float cannot be tested inside a struct that declares `Structural`,
+because deriving `Eq` over a float field is rejected first; the float
+case is tested through a bound. `values.modes.syntax` is unchanged; its
 example records that `&str` in a field stays an error.
 
 The existing example `litmus/static-class/static-linear.reject.prvb`
 keeps its outcome and its code: a `!Discard` type is not `Literal`, and
-the diagnostic for that case stays P0227. No decided example in `litmus/`
-or `litmus-packages/` has a constant or a static whose type is a struct
-or enum without the derive, so no expectation changes.
+`static.class` as revised says that case is reported as P0227. No decided
+example in `litmus/` or `litmus-packages/` has a constant or a static
+whose type is a struct or enum without the derive. Two decided programs
+change their source and keep their outcome, because they import
+`std::text::StaticStr` (see The two renames); this PR does not edit
+them.
+
+Accepted design records that mention the old names and are not edited
+here: `design/strings.md` (S4 and S7: `StaticStr`, the `Static` fact,
+`CStr`), `design/standard-library.md`, `design/owning-closures.md`, and
+the comment at the top of `std/text/text.prvb`.
 
 ## Interactions
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | Two classes beside `Copy`, `Discard` and `Logical`, derived by the compiler and usable as bounds. One type, `Static<T>`, declared in `std::mem` and known to the compiler for its formation rule. `Option` and `Result` in `std` derive both classes. `std` on main still lacks `String` and `StaticStr`; `StaticStr` is not written |
-| Contracts, logic and proofs | The model of a `Static<T>` is the model of its `T`, so facts about a literal follow by evaluation as they do today (`text.lit.str`). `StaticAt<T>` is a proposition and may be duplicated. `Structural` gives a law the logic can use: `a == b` exactly when `model(a) === model(b)` |
+| Types and interfaces | Two classes beside `Copy`, `Discard` and `Logical`, derived by the compiler and usable as bounds. One type, `Static<T>`, declared in `std::mem` and known to the compiler for its formation rule. `Option` and `Result` in `std` are meant to have both classes, but `std` writes their `PartialEq` by hand today and `Structural` needs it derived; they gain `Structural` when their equality is derived, which waits for derives to be built. `std` on main still lacks `String` and `StaticStr`; `StaticStr` is not written. A `Static<T>` implements `Deref`, so `self: Static<Self>` is a receiver under `fn.method.receiver` |
+| Contracts, logic and proofs | The model of a `Static<T>` is the model of its `T`, so facts about a literal follow by evaluation as they do today (`text.lit.str`). `StaticAt<T>` is a proposition and may be duplicated; user code obtains it from `as_ptr`. `Structural` gives a law the logic can use: `a == b` exactly when `model!(a) === model!(b)` |
 | Ownership and permissions | A `Static<T>` holds no permission and needs none to read. It cannot hold a permission or a linear value, because `Literal` excludes them |
-| Erasure and runtime behavior | A handle is one word, or two for `str` and `[U]`. Data formed from constant expressions goes in the read-only data of the compiled program. Equal data may be merged. Comparing two handles reads the data |
+| Erasure and runtime behavior | A handle is one word, or two for `str` and `[U]`. Data formed from constant expressions goes in the read-only data of the compiled program. Data with the same representation may be merged. Comparing two handles reads the data |
 | Modules, compilation and caching | Each class is checked once at the type's declaration, from the classes of its fields; an instantiation looks its arguments up. Nothing is evaluated beyond `const.eval`. A static's handle depends only on the static's declaration, so it needs nothing from another body |
-| C interoperability | None in this RFC. `c"..."` stays a `[u8; N]` constant. Passing static data to C by address needs an operation that gives the address, which is left out here (S9) |
-| Diagnostics | Three planned codes: P0260 (a `Literal` type with a part that cannot be written out), P0261 (a `Structural` type whose equality is not that of its parts), P0262 (a constant or static whose type is not `Literal`). The numbers leave a gap after main's P0238 because open build branches use up to P0250. Existing codes cover the rest: P0225 for a bound, P0200 for a value where a `Static<T>` is expected, P0217 for `&` in a type, P0228 for a write |
-| Trust model and Lean model | Nothing is added to the trusted base. Reading a static with no permission is already `static.read`, and the fact for literals is already `text.static`; this RFC gives the fact a type parameter and a new name. The Lean model has neither classes nor `Static<T>` yet; a build adds them to the model first |
+| C interoperability | `as_ptr` gives the address of static data with the fact that it is never written or freed, which is what `CStr` and a table passed to C need. `c"..."` is unchanged |
+| Diagnostics | Three planned codes: P0260 (a `Literal` type with a part that cannot be written out), P0261 (a `Structural` type whose equality is not that of its parts), P0262 (a constant or static whose type is not `Literal`). The numbers leave a gap after main's P0238 because open build branches use up to P0250. Existing codes cover the rest: P0225 for a bound (its page speaks of a call; a bound that fails in a field's type, as in `Static<Ptr<u8>>`, may need its own code when built), P0200 for a value where a `Static<T>` is expected, P0217 for `&` in a type, P0228 for a write |
+| Trust model and Lean model | One trusted fact widens. Today `trusted.static-fact` assumes that literal bytes live for the whole run, and one trusted function, `static_bytes`, reads `[u8]` with it. After this RFC the fact is about a value of any `Literal` type at its address, in the layout the compiler gives that type, and the trusted `Static<T>::get` and `as_ptr` are generic over `T`. The compiler is trusted to place each value so that the place read has the model stated, including valid text for `str`. No new kind of trusted item is added, and reading a static with no permission is already `static.read`. Core gains no form: a handle is a library struct holding an address, and the placed constants are blocks present at the start of a run (`core.dyn.static`). The Lean model has neither classes nor `Static<T>` yet; a build adds them to the model first |
 | RFC 0018 (language items), not on main | Its `struct Lang { item: &str }` becomes `item: Static<str>`, and its rule that an attribute's value is a constant becomes "a constant of a `Literal + Structural` type". The edit to that RFC's files is made after its PR lands |
 | RFC 0016 (macros), not on main | Will require `Literal + Structural` of non-code parameters, options and attribute values. The value kind it called `Literal` is this class |
 | RFC 0012 (trait values), not on main | Its `Prebuilt` is a different property (the set of types behind a trait value is closed) and keeps its own word |
@@ -308,6 +376,16 @@ written to them.
 S7 (logical types as `Literal`) and the question of function pointers
 (S4) are left open on purpose and block nothing here.
 
+A fresh-session adversarial review on 2026-12-10 led to these changes,
+which the owner has not yet seen: `as_ptr` (S9 as amended, S10),
+`static mut` keeps `Discard` (S11), `Structural` implies `Eq` and needs
+the model's relations derived (S12), a handle is formed only when `T` is
+known beforehand and never from a `static mut` (S13). One question of
+ergonomics is new and open: whether `#[derive(Structural)]` alone should
+ask for `Model`, `PartialEq`, `Eq` and the model's relations (S14). A
+struct with a proof or logical field cannot be `Literal`, so a refined
+type cannot yet be a constant; that goes with S7.
+
 Not in this RFC: operations on handles beyond `get` and comparison, such
 as a part of a `Static<str>` as a `Static<str>` or an array handle as a
 slice handle after it is formed. They are library functions over the same
@@ -322,5 +400,7 @@ the three backends place the data. Each step is checked against the Lean
 model by the existing differential runs, and the examples above become
 its tests. No example here has been run.
 
-An adversarial review in a fresh session has not been done; the RFC
-stays `draft` until it has.
+The review's findings and what was done about each are in the issue's
+log. The reviewer ran `cargo xtask check` and nothing else: no example
+here has been run by any stage of the compiler, so each "accept" is a
+reading of the rules.
