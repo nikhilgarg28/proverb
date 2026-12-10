@@ -34,7 +34,7 @@ fn pair_get(x: &Pair) -> (result: val bool) {
 #[intrinsic(gt)]
 fn cmp(a0: u8, a1: u8) -> (result: val bool);
 
-fn op(a0: u8, a1: u8; pf: Nat.le (Nat.succ (PSigma.fst.{1, 0} Nat (fun _: Nat => Nat.le #0 255) a1)) (PSigma.fst.{1, 0} Nat (fun _: Nat => Nat.le #0 255) a0)) -> (result: val u8);
+fn op(a0: u8, a1: u8; pf: Nat.le (Nat.succ (PSigma.fst.{1, 0} Nat u8.fits a1)) (PSigma.fst.{1, 0} Nat u8.fits a0)) -> (result: val u8);
 
 fn main(x: u8, y: u8) -> (result: val u8) {
     var c: bool;
@@ -42,7 +42,7 @@ fn main(x: u8, y: u8) -> (result: val u8) {
     case copy c as h of {
         true => {
             var r: u8;
-            r := op(copy x, copy y; Nat.ble.sound (Nat.succ (PSigma.fst.{1, 0} Nat (fun _: Nat => Nat.le #0 255) y)) (PSigma.fst.{1, 0} Nat (fun _: Nat => Nat.le #0 255) x) h);
+            r := op(copy x, copy y; Nat.ble.sound (Nat.succ (PSigma.fst.{1, 0} Nat u8.fits y)) (PSigma.fst.{1, 0} Nat u8.fits x) h);
             return (copy r)
         }
         false => {

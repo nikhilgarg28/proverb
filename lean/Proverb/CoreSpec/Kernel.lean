@@ -280,10 +280,18 @@ def refl (A a : KTm) : KTm := apps (c "Eq.refl" [1]) [A, a]
 private def kc (name : String) (levels : List Nat := []) : KTerm := .constant name levels
 private def kapps (f : KTerm) (xs : List KTerm) : KTerm := xs.foldl .app f
 
+/-- The prelude's name for the range of an integer type, `u8.fits` to
+`i128.fits` (`Integers.fits`): `v <= 2^W - 1`, or the magnitude of `v`
+at most `2^(W-1) - 1` when signed. -/
+def fitsName (width : Nat) (signed : Bool) : String :=
+  s!"{if signed then "i" else "u"}{width}.fits"
+
 /-- The snapshot type of an integer type: its value with the proof that it
-is in range (`RuntimeModel.integerSnapshot`). -/
+is in range. The range is the prelude's named predicate, which unfolds to
+`RuntimeModel.integerSnapshot`'s, so that a proof does not restate it at
+every projection. -/
 private def intParts (width : Nat) (signed : Bool) : KTerm × KTerm :=
-  RuntimeModel.integerSnapshot width signed
+  ((RuntimeModel.integerSnapshot width signed).1, kc (fitsName width signed))
 
 /-- A kernel term as a term of the logic. -/
 def embed : KTerm → KTm
