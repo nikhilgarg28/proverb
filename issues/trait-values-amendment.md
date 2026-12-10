@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** acceptance of RFC 0053; revising the draft RFC 0022; the build of trait values on the chapter 13 pipeline
-- **Rules:** `gen.any.layout`, `gen.any.layout.marker`, `gen.any.prebuilt`, `gen.any.keys`, `gen.any.compile`
+- **Rules:** `gen.any.layout`, `gen.any.layout.marker`, `gen.any.prebuilt`, `gen.any.keys`, `gen.any.construct`, `gen.any.held`, `gen.any.compile`
 
 ## Question
 
@@ -53,11 +53,41 @@ fn leak(v: &mut Vec<AnyShow>, set: &Set<u32>) {
 - **(b) Count lifetime parameters as keys.** Leaves keys of other logical
   types and destructured logical values.
 
+### A4. Which names are open (after the review of the first draft)
+
+The first draft listed the local names. The review found that a closure's
+lifetime parameter (`life.scope`), a trait's `Self`, and a call result equal
+to a key were not on the list.
+
+- **(a) Every type, const and logical variable is open unless it is a
+  `Prebuilt` parameter or a logical result its function declares
+  `Prebuilt`** (chosen).
+- **(b) The same with no `Prebuilt` on results.** An allocator identity
+  created at run time could never be hidden.
+- **(c) Keep a list and extend it.**
+
+### A5. Hiding a destructured type under another trait
+
+`impl<T: Show> Describe for T` lets a destructured `S: Show` satisfy
+`Describe`, but no static `Describe` table exists for it.
+
+- **(a) Only under traits of the bound it was destructured with, and their
+  supertraits** (chosen).
+- **(b) Any trait it satisfies,** with a table built at run time.
+
+### A6. `Prebuilt` on a trait method's own parameters
+
+- **(a) Rejected** (chosen): a method reached through a table has one
+  compiled body.
+- **(b) Allowed, callable only on a concrete receiver.**
+
 ### Left open by RFC 0053
 
 Where the type record's address lives in a trait value; whether `Prebuilt`
-is the right name on a logical parameter; how a class on a logical
-parameter is represented in the compiler. None blocks acceptance.
+is the right name on a logical parameter or result; how a class on a
+logical parameter or result is represented in the compiler; compiling a
+declaration per `Prebuilt` argument list while sharing its other
+parameters. None blocks acceptance.
 
 ## Log
 
@@ -79,3 +109,13 @@ parameter is represented in the compiler. None blocks acceptance.
 
 Opened with RFC 0053. The gap in A3 was first found by the review of the
 draft RFC 0022 on 2026-12-08.
+
+### 2026-12-10, fresh review of the first draft, and owner
+
+A separate review session read the first draft and reported 14 findings.
+Four needed design changes: closure parameters and other bindings missing
+from the list of local names; three accepted programs whose tables were not
+statics; a trait's `Self`; and "mentions" not defined under aliases. The
+owner then chose A4 (a), A5 (a) and A6 (a) on decision cards. The RFC was
+revised to those and to the remaining findings. The revised text has not
+had a second fresh review.
