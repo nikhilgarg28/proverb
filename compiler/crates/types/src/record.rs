@@ -9,7 +9,7 @@
 
 use crate::ty::FastMap;
 use crate::{FnId, ImplId};
-use proverb_resolve::ItemId;
+use proverb_resolve::{FileId, ItemId};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::ops::{Index, IndexMut};
@@ -25,15 +25,31 @@ pub enum Dep {
     Item(ItemId),
     /// the head and header of an implementation
     Impl(ImplId),
+    /// the implementations whose type has this head, and their headers
+    ImplsOf(ItemId),
+    /// the implementations of this trait, and their headers
+    ImplsOfTrait(ItemId),
+    /// the declaration a source position is in
+    At(FileId, u32),
+    /// the standard library in use, and its language items
+    Std,
+    /// a set the checker derives from the whole program (traits that
+    /// require themselves, traits with invalid associated types)
+    Derived(u8),
 }
 
 impl Dep {
-    fn order(self) -> (u8, u32) {
+    fn order(self) -> (u8, u32, u32) {
         match self {
-            Dep::Whole => (0, 0),
-            Dep::Fn(id) => (1, id.0),
-            Dep::Item(id) => (2, id.0),
-            Dep::Impl(id) => (3, id.0),
+            Dep::Whole => (0, 0, 0),
+            Dep::Fn(id) => (1, id.0, 0),
+            Dep::Item(id) => (2, id.0, 0),
+            Dep::Impl(id) => (3, id.0, 0),
+            Dep::ImplsOf(id) => (4, id.0, 0),
+            Dep::ImplsOfTrait(id) => (5, id.0, 0),
+            Dep::At(file, node) => (6, file.0, node),
+            Dep::Std => (7, 0, 0),
+            Dep::Derived(set) => (8, u32::from(set), 0),
         }
     }
 }
@@ -81,6 +97,14 @@ pub(crate) fn scoped<R>(f: impl FnOnce() -> R) -> (R, Vec<Dep>) {
     (result, deps)
 }
 
+/// Whether a set the checker derives from the whole program holds `id`,
+/// recorded as a read of the whole set (`Dep::Derived`): 0 is the traits
+/// that require themselves, 1 the traits with invalid associated types.
+pub(crate) fn derived(set: u8, members: &std::collections::HashSet<ItemId>, id: &ItemId) -> bool {
+    record(Dep::Derived(set));
+    members.contains(id)
+}
+
 /// How a table names the dependency of one of its entries.
 pub trait Keyed {
     type Key: Copy;
@@ -100,14 +124,6 @@ impl Keyed for ImplKey {
     type Key = usize;
     fn dep(key: usize) -> Dep {
         Dep::Impl(ImplId(key as u32))
-    }
-}
-
-pub struct ItemKey;
-impl Keyed for ItemKey {
-    type Key = ItemId;
-    fn dep(key: ItemId) -> Dep {
-        Dep::Item(key)
     }
 }
 
@@ -215,14 +231,74 @@ impl<T, K: Keyed<Key = usize>> IndexMut<usize> for Table<T, K> {
     }
 }
 
-/// A table of declarations by item that records what is read of it.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct ItemTable<T> {
-    entries: FastMap<ItemId, T>,
+/// How a map names the dependency of the entry at a key.
+pub trait MapKey {
+    type Key: Copy + Eq + std::hash::Hash;
+    fn dep(key: &Self::Key) -> Dep;
 }
 
-impl<T> Default for ItemTable<T> {
+/// The header of the item.
+pub struct ItemKey;
+impl MapKey for ItemKey {
+    type Key = ItemId;
+    fn dep(key: &ItemId) -> Dep {
+        Dep::Item(*key)
+    }
+}
+
+/// The implementations whose type has this head.
+pub struct HeadKey;
+impl MapKey for HeadKey {
+    type Key = ItemId;
+    fn dep(key: &ItemId) -> Dep {
+        Dep::ImplsOf(*key)
+    }
+}
+
+/// The implementations of this trait.
+pub struct TraitImplsKey;
+impl MapKey for TraitImplsKey {
+    type Key = ItemId;
+    fn dep(key: &ItemId) -> Dep {
+        Dep::ImplsOfTrait(*key)
+    }
+}
+
+/// The declaration a source position is in.
+pub struct AtKey;
+impl MapKey for AtKey {
+    type Key = (FileId, u32);
+    fn dep(&(file, node): &(FileId, u32)) -> Dep {
+        Dep::At(file, node)
+    }
+}
+
+/// What the standard library declares: the methods of primitive types.
+pub struct StdKey;
+impl MapKey for StdKey {
+    type Key = crate::ty::Kind;
+    fn dep(_: &crate::ty::Kind) -> Dep {
+        Dep::Std
+    }
+}
+
+/// A map of declarations that records what is read of it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(
+    transparent,
+    bound(
+        serialize = "D::Key: Serialize, T: Serialize",
+        deserialize = "D::Key: Deserialize<'de>, T: Deserialize<'de>"
+    )
+)]
+pub struct Map<D: MapKey, T> {
+    entries: FastMap<D::Key, T>,
+}
+
+/// The declarations of items, by item.
+pub type ItemTable<T> = Map<ItemKey, T>;
+
+impl<D: MapKey, T> Default for Map<D, T> {
     fn default() -> Self {
         Self {
             entries: FastMap::default(),
@@ -230,31 +306,37 @@ impl<T> Default for ItemTable<T> {
     }
 }
 
-impl<T> ItemTable<T> {
-    pub fn get(&self, id: &ItemId) -> Option<&T> {
-        record(Dep::Item(*id));
-        self.entries.get(id)
+impl<D: MapKey, T> Map<D, T> {
+    pub fn get(&self, key: &D::Key) -> Option<&T> {
+        record(D::dep(key));
+        self.entries.get(key)
     }
-    pub fn get_mut(&mut self, id: &ItemId) -> Option<&mut T> {
-        self.entries.get_mut(id)
+    pub fn get_mut(&mut self, key: &D::Key) -> Option<&mut T> {
+        self.entries.get_mut(key)
     }
-    pub fn contains_key(&self, id: &ItemId) -> bool {
-        record(Dep::Item(*id));
-        self.entries.contains_key(id)
+    pub fn contains_key(&self, key: &D::Key) -> bool {
+        record(D::dep(key));
+        self.entries.contains_key(key)
     }
-    pub fn insert(&mut self, id: ItemId, entry: T) -> Option<T> {
-        self.entries.insert(id, entry)
+    pub fn insert(&mut self, key: D::Key, entry: T) -> Option<T> {
+        self.entries.insert(key, entry)
+    }
+    pub fn entry(&mut self, key: D::Key) -> std::collections::hash_map::Entry<'_, D::Key, T> {
+        self.entries.entry(key)
+    }
+    pub fn remove(&mut self, key: &D::Key) -> Option<T> {
+        self.entries.remove(key)
     }
     /// Every entry: a read of the whole table.
-    pub fn iter(&self) -> impl Iterator<Item = (&ItemId, &T)> {
+    pub fn iter(&self) -> std::collections::hash_map::Iter<'_, D::Key, T> {
         record(Dep::Whole);
         self.entries.iter()
     }
-    pub fn keys(&self) -> impl Iterator<Item = &ItemId> {
+    pub fn keys(&self) -> std::collections::hash_map::Keys<'_, D::Key, T> {
         record(Dep::Whole);
         self.entries.keys()
     }
-    pub fn values(&self) -> impl Iterator<Item = &T> {
+    pub fn values(&self) -> std::collections::hash_map::Values<'_, D::Key, T> {
         record(Dep::Whole);
         self.entries.values()
     }
@@ -265,47 +347,52 @@ impl<T> ItemTable<T> {
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
-    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut T> {
+    pub fn values_mut(&mut self) -> std::collections::hash_map::ValuesMut<'_, D::Key, T> {
         self.entries.values_mut()
     }
-    pub fn iter_mut(&mut self) -> impl Iterator<Item = (&ItemId, &mut T)> {
+    pub fn iter_mut(&mut self) -> std::collections::hash_map::IterMut<'_, D::Key, T> {
         self.entries.iter_mut()
     }
     /// The entries without recording (see [`Table::unrecorded`]).
-    pub fn unrecorded(&self) -> &FastMap<ItemId, T> {
+    pub fn unrecorded(&self) -> &FastMap<D::Key, T> {
         &self.entries
     }
 }
 
-impl<T> Index<&ItemId> for ItemTable<T> {
+impl<D: MapKey, T> Index<&D::Key> for Map<D, T> {
     type Output = T;
-    fn index(&self, id: &ItemId) -> &T {
-        record(Dep::Item(*id));
-        &self.entries[id]
+    fn index(&self, key: &D::Key) -> &T {
+        record(D::dep(key));
+        &self.entries[key]
     }
 }
 
-impl<T> FromIterator<(ItemId, T)> for ItemTable<T> {
-    fn from_iter<I: IntoIterator<Item = (ItemId, T)>>(iter: I) -> Self {
+impl<D: MapKey, T> FromIterator<(D::Key, T)> for Map<D, T> {
+    fn from_iter<I: IntoIterator<Item = (D::Key, T)>>(iter: I) -> Self {
         Self {
             entries: iter.into_iter().collect(),
         }
     }
 }
 
-impl<'a, T> IntoIterator for &'a ItemTable<T> {
-    type Item = (&'a ItemId, &'a T);
-    type IntoIter = std::collections::hash_map::Iter<'a, ItemId, T>;
+impl<'a, D: MapKey, T> IntoIterator for &'a Map<D, T> {
+    type Item = (&'a D::Key, &'a T);
+    type IntoIter = std::collections::hash_map::Iter<'a, D::Key, T>;
     fn into_iter(self) -> Self::IntoIter {
-        record(Dep::Whole);
-        self.entries.iter()
+        self.iter()
     }
 }
 
-impl<T> IntoIterator for ItemTable<T> {
-    type Item = (ItemId, T);
-    type IntoIter = std::collections::hash_map::IntoIter<ItemId, T>;
+impl<D: MapKey, T> IntoIterator for Map<D, T> {
+    type Item = (D::Key, T);
+    type IntoIter = std::collections::hash_map::IntoIter<D::Key, T>;
     fn into_iter(self) -> Self::IntoIter {
         self.entries.into_iter()
+    }
+}
+
+impl<D: MapKey, T> Extend<(D::Key, T)> for Map<D, T> {
+    fn extend<I: IntoIterator<Item = (D::Key, T)>>(&mut self, iter: I) {
+        self.entries.extend(iter);
     }
 }
