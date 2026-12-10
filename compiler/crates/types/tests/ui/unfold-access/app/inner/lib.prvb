@@ -1,0 +1,6 @@
+use app::double;
+
+pub logic fn triple(n: Nat) -> Nat { n + n + n }
+
+// an ancestor's free logic function, from a module inside it
+logic fn quadruple(n: Nat) -> Nat { unfold!(double(n)) + n + n }
