@@ -1,0 +1,15 @@
+{
+  "question": "Does the result type reach a template through Ok?",
+  "spec": [
+    "macro.template",
+    "macro.error"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, concat};\nmacro fn unit_impl<S>(s: Struct<S>) -> Result<Impl<S>, Error> {\n    Ok(`impl S { fn unit() {} }`)\n}\n\n#[derive(unit_impl)]\nstruct P {}\n\nfn f() { P::unit(); }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

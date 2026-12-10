@@ -1,0 +1,18 @@
+{
+  "question": "Is the macro's message added to an unmet requirement?",
+  "spec": [
+    "macro.require"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, concat};\ntrait Show { fn show(&self) -> Static<str>; }\nimpl Show for u32 { fn show(&self) -> Static<str> { \"n\" } }\n\nmacro fn join(..args: ConstArray<Expr>) -> Expr<str> {\n    let out: Var<str> = Var::new(\"out\");\n    let mut parts: Stmts = ``;\n    for a in args {\n        a.ty.require(Show, \"join shows each argument\");\n        parts += `$out = $out + Show::show(&$a);`;\n    }\n    `{ let mut $out = \"\"; $parts $out }`\n}\n\nfn f() -> Static<str> { join!(1u32, true) }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "join shows each argument"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

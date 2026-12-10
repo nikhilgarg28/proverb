@@ -1,0 +1,18 @@
+{
+  "question": "Can an argument refer to a variable the template declares?",
+  "spec": [
+    "macro.value.identity"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, concat};\nmacro fn with_tmp(e: Expr<i64>) -> Expr<i64> { `{ let tmp = 1; $e }` }\n\nfn f() -> i64 { with_tmp!(tmp + 1) }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "tmp is not in scope"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

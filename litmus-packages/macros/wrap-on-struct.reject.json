@@ -1,0 +1,18 @@
+{
+  "question": "May wrap be written on a struct?",
+  "spec": [
+    "macro.use.attribute"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, concat};\nmacro fn traced(f: &mut Fn) { f.body = `{ $(f.body) }`; }\n\n#[wrap(traced)]\nstruct P { x: u32 }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "wrap applies to a function"
+  }
+}

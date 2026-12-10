@@ -1,0 +1,18 @@
+{
+  "question": "May a macro's result be an expression whose type it does not name?",
+  "spec": [
+    "macro.use.call"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, concat};\nmacro fn pick(n: u32) -> Expr { if n == 0u32 { `true` } else { `1u32` } }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "the result of pick must name its type"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

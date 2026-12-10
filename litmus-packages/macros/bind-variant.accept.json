@@ -1,0 +1,15 @@
+{
+  "question": "Does bind give a pattern and one expression per field of a variant?",
+  "spec": [
+    "macro.value.decl",
+    "macro.template.fragment"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, concat};\nmacro fn first_fields<S>(e: Enum<S>) -> Impl<S> {\n    let mut arms: Arms = ``;\n    for v in e.variants {\n        let b = v.bind();\n        if b.fields.is_empty() { arms += `$(b.pat) => 0usize,`; } else { arms += `$(b.pat) => 1usize,`; }\n    }\n    `impl S { fn has_data(&self) -> usize { match self { $arms } } }`\n}\n\n#[derive(first_fields)]\nenum Shape { Dot, Circle(u32) }\n\nfn f(s: &Shape) -> usize { s.has_data() }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

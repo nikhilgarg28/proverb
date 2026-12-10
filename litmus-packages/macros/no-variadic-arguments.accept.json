@@ -1,0 +1,14 @@
+{
+  "question": "May a variadic parameter take no arguments?",
+  "spec": [
+    "macro.use.variadic"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, concat};\nmacro fn vec<T>(..elems: ConstArray<Expr<T>>) -> Expr<Vec<T>> {\n    let v: Var<Vec<T>> = Var::new(\"v\");\n    let mut pushes: Stmts = ``;\n    for e in elems { pushes += `$v.push($e);`; }\n    `{ let mut $v = Vec::new(); $pushes $v }`\n}\n\nfn f() -> Vec<u8> { vec!() }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

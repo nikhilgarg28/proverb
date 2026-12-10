@@ -1,0 +1,14 @@
+{
+  "question": "Is a computed constant placed as a literal?",
+  "spec": [
+    "macro.template.splice"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, concat};\nmacro fn field_count<S>(s: Struct<S>) -> Impl<S> { `impl S { fn count() -> usize { $(s.fields.len()) } }` }\n\n#[derive(field_count)]\nstruct P { x: u32, y: u32 }\n\nfn f() -> usize { P::count() }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

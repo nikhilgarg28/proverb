@@ -1,0 +1,14 @@
+{
+  "question": "May a macro call an ordinary function to compute a name?",
+  "spec": [
+    "macro.fn.code"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, concat};\nfn setter(field: Static<str>) -> Static<str> { concat(\"with_\", field) }\n\nmacro fn setters<S>(s: Struct<S>) -> Impl<S> {\n    let mut fs: Items = ``;\n    for f in s.fields { fs += `fn $(setter(f.name))(mut self, v: $(f.ty)) -> Self { self.$f = v; self }`; }\n    `impl S { $fs }`\n}\n\n#[derive(setters)]\nstruct P { x: u32 }\n\nfn f(p: P) -> P { p.with_x(1u32) }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

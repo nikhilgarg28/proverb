@@ -1,0 +1,18 @@
+{
+  "question": "May a derive macro be declared outside the trait's package?",
+  "spec": [
+    "macro.derive"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, concat};\nuse std::clone::Clone;\n\nmacro fn my_clone<S>(s: Struct<S>) -> TraitImpl<S, Clone> {\n    let me: Var<S> = Var::receiver();\n    let mut inits: Inits = ``;\n    for f in s.fields { inits += `$f: $me.$f.clone(),`; }\n    `impl Clone for S { fn clone(&$me) -> Self { S { $inits } } }`\n}\n\nderive Clone using my_clone;\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "derive Clone is written in the package that declares Clone"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

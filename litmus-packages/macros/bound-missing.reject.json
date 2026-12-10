@@ -1,0 +1,18 @@
+{
+  "question": "Is a requirement on a field of parameter type unmet without a bound?",
+  "spec": [
+    "macro.require.bounds"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, concat};\ntrait Same { fn same(&self, other: &Self) -> bool; }\n\nmacro fn same<S>(s: Struct<S>) -> TraitImpl<S, Same> {\n    let me: Var<S> = Var::receiver();\n    let other: Var<S> = Var::new(\"other\");\n    let mut gens: Generics = ``;\n    for g in s.generics { gens += `$g,`; }\n    let mut body: Stmts = ``;\n    for f in s.fields {\n        f.ty.require(Same);\n        body += `if !$me.$f.same(&$other.$f) { return false; }`;\n    }\n    `impl<$gens> Same for S { fn same(&$me, $other: &Self) -> bool { $body true } }`\n}\n\nderive Same using same;\n\n#[derive(Same)]\nstruct Wrap<T> { inner: T }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "T does not implement Same"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}
