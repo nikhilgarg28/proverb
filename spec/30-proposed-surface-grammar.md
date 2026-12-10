@@ -37,6 +37,11 @@ separates tokens and is otherwise ignored. A comment runs from `//` to the
 end of its line and is white space; there is no other comment. A file may
 begin with a byte-order mark, a `#!` line and a frontmatter under
 `pkg.script.frontmatter`. A character that begins no token is an error.
+*(change, RFC 0016)* A backquote opens a template, and the next backquote
+that is not inside the parentheses of a splice closes it, so a template
+holds another only inside a splice. `$` is a token only inside a template;
+`$(` with nothing between the two begins a splice of code. A template
+still open where the file ends is an error, reported where it opens.
 
 r[syntax.lex.names]
 A name starts with a letter or `_` and continues with letters, digits and
@@ -64,6 +69,8 @@ a path or in a visibility. Elsewhere each is an ordinary name.
 *(change, RFC 0051)* `spec` is a word only where a declaration starts and
 `mod` and a name follow it, and `mod` is a word after `spec` and after
 `impl` when a name follows it.
+*(change, RFC 0016)* `macro` is a word only where a declaration starts
+and `fn` follows it.
 
 r[syntax.lex.numbers]
 A number is decimal, or hexadecimal, octal or binary after `0x`, `0o` or
@@ -101,7 +108,7 @@ module, a trait or an `impl`:
 ```
 file        = item*
 item        = attr* vis? ( use | mod | spec-mod | impl-mod
-                         | function | struct | enum | union
+                         | function | macro | struct | enum | union
                          | trait | impl | type | const | static
                          | prop | perm )
 vis         = `pub` ( `(` ( `crate` | `self` | `super`
@@ -114,6 +121,7 @@ part        = name | `self` | `crate` | `super`
 mod         = `mod` name ( `;` | `{` item* `}` )        -- mod.module, mod.path
 spec-mod    = `spec` `mod` name ( `;` | `{` item* `}` )  -- mod.spec.syntax
 impl-mod    = `impl` `mod` name ( `;` | `{` item* `}` )  -- mod.spec.syntax
+macro       = `macro` function                          -- macro.fn
 type        = `type` name generics? (`:` bounds)? (`=` type)? `;`
 const       = `const` name `:` type `=` expr `;`
 static      = `static` `mut`? name `:` type `=` expr `;`
@@ -364,6 +372,11 @@ atom        = literal | `_` | path | format
             | `continue`
             | `prove` `!`? `(` expr `)` (`by` expr)?
             | name `!` `(` .. `)`                        -- syntax.expr.builtin
+            | path `!` `(` list(expr) `)`                -- a use of a macro, macro.use.call
+            | template | splice
+template    = `` ` `` template-code `` ` ``              -- macro.template
+template-code = expr | (token | splice | template)*
+splice      = `$` name | `$(` expr `)`                   -- macro.template.splice
 match       = `match` head `{` ( attr* (name `:`)? pattern (`if` expr)? `=>` expr `,`? )* `}`
                                              -- `name :` names the arm's proof, ops.match.named
 while       = `while` head block
@@ -373,6 +386,14 @@ using       = `using` pattern `=` head block
 path        = `::`? (name | `self` | `Self` | `crate` | `super`) generic-args?
               (`::` (name | `Self`) generic-args?)*
 ```
+
+*(change, RFC 0016)* A name before `!` that is not a form of chapter 20
+is the name of a macro. What a template holds is read from the type
+written where the template stands, by that type's name as written
+(`macro.template`): in the result position of a macro whose result is
+written `Expr<..>` it is one `expr`. Elsewhere, and for a type name the
+parser does not know, it is kept as its tokens, splices and templates. A
+splice stands only inside a template.
 
 A `return`, a `break` and a closure's body take everything to their right.
 The postfix `@` binds as a call does, tightest, and takes a name, `_`, or
