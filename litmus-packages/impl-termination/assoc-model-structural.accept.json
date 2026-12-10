@@ -8,6 +8,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "struct Wrap<T> { v: T }\nlogic fn first<T>(w: ModelOf<Wrap<T>>) -> ModelOf<T> { w.v }\n"
+    "app/src/lib.prvb": "use std::logical::{Model, ModelOf};\nstruct Wrap<T> { v: T }\nlogic fn first<T>(w: ModelOf<Wrap<T>>) -> ModelOf<T> { w.v }\n"
   }
 }
