@@ -578,6 +578,13 @@ impl Selector<'_> {
                         Ok(include) => selected &= include,
                         Err(error) => self.error(attr_span, error),
                     }
+                    // `#[decreases(e)]` keeps its measure as the parser
+                    // read it, an expression over the parameters
+                    // (`logic.fn.total`)
+                    if self.elems.len() > start && crate::decreases_measure(child).is_some() {
+                        self.elems.truncate(start);
+                        self.node(child, selected, Some(node.kind()), parent);
+                    }
                 } else if child.kind() == Kind::Comma && removed_child {
                     removed_child = false;
                 } else {
