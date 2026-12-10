@@ -350,3 +350,12 @@ pub(crate) fn layouts(
     all.sort_unstable();
     hash(&(2u8, all))
 }
+
+/// The stored form of the key lists of one text (RFC 0056).
+pub fn encode_lists(lists: &[Vec<Key>]) -> Option<Vec<u8>> {
+    postcard::to_allocvec(lists).ok()
+}
+
+pub fn decode_lists(bytes: &[u8]) -> Option<Vec<Vec<Key>>> {
+    postcard::from_bytes(bytes).ok()
+}

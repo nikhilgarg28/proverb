@@ -1240,7 +1240,7 @@ fn run(
             let tables = tables?;
             let typed_keys = checked.body_keys(id)?;
             let identities = &sigs.identities;
-            let content = current.content(f.file, decl);
+            let content = checked.content(id)?;
             // functions declared inside the body, which lowering names
             let in_file = local_fns
                 .get(&f.file)
@@ -1267,7 +1267,7 @@ fn run(
         if let Some((cache, current, tables, _, content, nested, archive, slot)) = &cached {
             lists = cache
                 .read("lowered-body", *archive, *slot, replay::lists_at(*content))
-                .and_then(|wire| serde_json::from_slice(&wire).ok())
+                .and_then(|wire| proverb_types::keys::decode_lists(&wire))
                 .unwrap_or_default();
             for list in &lists {
                 let Some(revision) =
@@ -1316,7 +1316,7 @@ fn run(
             {
                 if !lists.contains(&keys) {
                     lists.push(keys);
-                    if let Ok(bytes) = serde_json::to_vec(&lists) {
+                    if let Some(bytes) = proverb_types::keys::encode_lists(&lists) {
                         cache.write(
                             "lowered-body",
                             *archive,
