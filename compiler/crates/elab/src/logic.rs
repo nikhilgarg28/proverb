@@ -2479,11 +2479,7 @@ pub(crate) fn elaborate(
         }
         let cached = task.function.and_then(|function| {
             let cache = cache.as_deref()?;
-            let revision = checked
-                .revisions
-                .get(function.0 as usize)
-                .copied()
-                .flatten()?;
+            let revision = cache.source(checked, resolved, function)?;
             let stage = match part {
                 Body(_) => "logical-body",
                 Predicate(_) => "logical-predicate",
