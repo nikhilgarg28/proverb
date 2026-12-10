@@ -606,11 +606,48 @@ impl<'r> Reader<'r> {
         &self.resolved.world.file(file).parsed.tree
     }
 
-    /// A node of a file, recorded as a read of the declaration that holds
-    /// it. A node reaches only what is under it.
-    pub fn node(&self, file: FileId, node: u32) -> proverb_syntax::Node<'r> {
-        crate::record::record(crate::record::Dep::At(file, node));
-        self.resolved.world.file(file).parsed.tree.node(node)
+    /// Whether `at` is in a spec outside every function body, where
+    /// `mod.spec.closed` applies (RFC 0051). It reads only the file.
+    pub fn in_spec_signature(&self, file: FileId, at: Span) -> bool {
+        // Most files hold no spec: answer them without recording, since a
+        // body's check depends on its own file already.
+        if self.resolved.world.spec_blocks.is_empty() || !self.resolved.world.is_spec_block(file) {
+            return false;
+        }
+        crate::record::record(crate::record::Dep::File(file));
+        self.resolved.in_spec_signature(file, at)
+    }
+
+    /// For a field of an open struct of a spec, whether the spec lists it;
+    /// `None` for any other struct (`mod.spec.fields`). It reads the
+    /// struct and the spec's file.
+    pub fn listed_in_spec(&self, item: ItemId, field: &str) -> Option<bool> {
+        crate::record::record(crate::record::Dep::Item(item));
+        let &(spec, _) = self.resolved.world.spec_declarations.get(&item)?;
+        crate::record::record(crate::record::Dep::File(spec));
+        self.resolved.listed_in_spec(item, field)
+    }
+
+    /// Whether a file is written inside an implementation (`mod.spec`).
+    /// The answer follows the chain of files that declare it, which a
+    /// change of the file's own module declaration changes.
+    pub fn inside_implementation(&self, file: FileId) -> bool {
+        crate::record::record(crate::record::Dep::File(file));
+        self.resolved.inside_implementation(file)
+    }
+
+    /// Whether a trait is out of reach of the spec of a file's module
+    /// (`mod.spec.closed`): declared inside an implementation, or brought
+    /// into scope only by imports written inside one. The answer depends
+    /// on the imports of every file of the module, and on the trait.
+    pub fn implementation_trait(&self, file: FileId, trait_id: ItemId) -> Option<&'static str> {
+        let world = &self.resolved.world;
+        let module = world.file(file).module;
+        for &f in &world.module(module).files {
+            crate::record::record(crate::record::Dep::File(f));
+        }
+        crate::record::record(crate::record::Dep::Item(trait_id));
+        self.resolved.implementation_trait(module, trait_id)
     }
 
     /// What the name at a token refers to.
@@ -2116,7 +2153,15 @@ fn generics_of(reader: &Reader<'_>, id: ItemId) -> Vec<Generic> {
 /// `Logical`; and where the class is written.
 pub(crate) fn declared_class(reader: &Reader<'_>, id: ItemId) -> (bool, bool, bool, Option<Span>) {
     let item = reader.resolved().world.item(id);
-    let decl = reader.node(item.file, item.node);
+    // An open struct of a spec has its classes where the spec writes them
+    // (`mod.spec.fields`, RFC 0051).
+    let specs = &reader.unrecorded().world.spec_declarations;
+    let (file, node) = if specs.is_empty() {
+        (item.file, item.node)
+    } else {
+        specs.get(&id).copied().unwrap_or((item.file, item.node))
+    };
+    let decl = reader.tree(file).node(node);
     // A permission record is logical without saying so.
     let (mut copy, mut not_discard, mut logical) =
         (false, false, proverb_resolve::package::is_perm_record(decl));
