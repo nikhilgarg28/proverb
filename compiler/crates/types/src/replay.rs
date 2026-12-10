@@ -3,29 +3,32 @@
 //! observable even when the function's text is identical.
 
 use crate::check::{Body, BodyCall, BodyLocal, FnResult, Lending};
+use crate::identity::{Identities, Identity};
 use crate::ty::{FastMap, Interner, Ty, Types, View, import_type};
-use crate::{FnId, FnSig, Mode, Sigs};
+use crate::{FnId, FnSig, ImplId, Mode, Sigs};
 use blake3::Hasher;
-use proverb_resolve::{Def, ItemId, ItemKind, Resolved, Use};
+use proverb_resolve::{Def, FileId, ItemId, ItemKind, Resolved, Use, World};
 use proverb_syntax::{Kind, Node, Span};
 use serde::{Deserialize, Serialize};
 
 pub type Revision = [u8; 32];
 
 /// Storage belongs to the build driver. A missing or invalid entry is a miss.
+/// Entries are filed by identities (RFC 0056): the archive by its file's
+/// identity, the slot by its item's, never by a number.
 pub trait SourceCache: Sync {
     fn read(
         &self,
         stage: &'static str,
-        module: usize,
-        slot: usize,
+        archive: Identity,
+        slot: Identity,
         revision: Revision,
     ) -> Option<Vec<u8>>;
     fn write(
         &self,
         stage: &'static str,
-        module: usize,
-        slot: usize,
+        archive: Identity,
+        slot: Identity,
         revision: Revision,
         bytes: Vec<u8>,
     );
@@ -50,6 +53,7 @@ pub(crate) struct Revisions {
     standard: Vec<bool>,
     modules: Vec<(Revision, Vec<ItemId>)>,
     function_headers: Vec<Option<Revision>>,
+    pub(crate) identities: Identities,
 }
 
 fn write(hash: &mut Hasher, value: &impl Serialize) {
@@ -275,6 +279,7 @@ impl Revisions {
             standard,
             modules,
             function_headers,
+            identities: Identities::new(world),
         }
     }
 
@@ -362,8 +367,57 @@ type EncodedCall = (
     Vec<(u32, Ty)>,
 );
 
+/// The declarations a stored result names, by identity (RFC 0056). In the
+/// stored result, an `ItemId`, `FnId` or `ImplId` is a position in this
+/// table, and an associated type's member token is counted from its
+/// trait's declaration.
+#[derive(Default)]
+struct Naming {
+    table: Vec<Identity>,
+    at: FastMap<Identity, u32>,
+}
+
+impl Naming {
+    fn name(&mut self, identity: Option<Identity>) -> Option<u32> {
+        let identity = identity?;
+        Some(*self.at.entry(identity).or_insert_with(|| {
+            self.table.push(identity);
+            self.table.len() as u32 - 1
+        }))
+    }
+}
+
+/// The functions and implementations of this build by where they are
+/// declared. A place that declares more than one (none today) names
+/// none of them, so a stored result that refers to it is a miss.
+pub(crate) struct Lookup {
+    fns: FastMap<(FileId, u32), Option<FnId>>,
+    impls: FastMap<(FileId, u32), Option<ImplId>>,
+}
+
+impl Lookup {
+    pub(crate) fn new(sigs: &Sigs) -> Self {
+        let mut fns = FastMap::default();
+        for (i, f) in sigs.fns.iter().enumerate() {
+            fns.entry((f.file, f.node))
+                .and_modify(|at: &mut Option<FnId>| *at = None)
+                .or_insert(Some(FnId(i as u32)));
+        }
+        let mut impls = FastMap::default();
+        for (i, d) in sigs.impls.iter().enumerate() {
+            impls
+                .entry((d.file, d.node))
+                .and_modify(|at: &mut Option<ImplId>| *at = None)
+                .or_insert(Some(ImplId(i as u32)));
+        }
+        Self { fns, impls }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct CheckedBody {
+    /// the declarations named, by identity
+    names: Vec<Identity>,
     arena: Interner,
     exprs: Vec<(u32, Ty)>,
     pats: Vec<(u32, Ty)>,
@@ -402,7 +456,21 @@ fn shift(d: &proverb_syntax::Diagnostic, by: i64) -> Option<proverb_syntax::Diag
     Some(d)
 }
 
-pub(crate) fn encode_body(sigs: &Sigs, decl: Node<'_>, checked: &FnResult) -> Option<Vec<u8>> {
+/// A table's entries in the order of their nodes, so that the same
+/// result always encodes to the same bytes (`--verify-incremental`).
+fn sorted<V>(table: &FastMap<u32, V>) -> Vec<(&u32, &V)> {
+    let mut entries: Vec<_> = table.iter().collect();
+    entries.sort_unstable_by_key(|(node, _)| **node);
+    entries
+}
+
+pub(crate) fn encode_body(
+    sigs: &Sigs,
+    world: &World,
+    identities: &Identities,
+    decl: Node<'_>,
+    checked: &FnResult,
+) -> Option<Vec<u8>> {
     if checked.diags.iter().any(|(_, d)| !d.is_warning()) {
         return None;
     }
@@ -419,14 +487,12 @@ pub(crate) fn encode_body(sigs: &Sigs, decl: Node<'_>, checked: &FnResult) -> Op
             .then(|| index - decl.index())
     };
     let mut ty = |ty| import_type(&mut arena, from, ty, &mut memo);
-    let exprs = body
-        .exprs
-        .iter()
+    let exprs = sorted(&body.exprs)
+        .into_iter()
         .map(|(&index, &value)| Some((node(index)?, ty(value))))
         .collect::<Option<_>>()?;
-    let pats = body
-        .pats
-        .iter()
+    let pats = sorted(&body.pats)
+        .into_iter()
         .map(|(&index, &value)| Some((node(index)?, ty(value))))
         .collect::<Option<_>>()?;
     let props = body
@@ -444,9 +510,8 @@ pub(crate) fn encode_body(sigs: &Sigs, decl: Node<'_>, checked: &FnResult) -> Op
         .iter()
         .map(|&index| node(index))
         .collect::<Option<Vec<_>>>()?;
-    let locals = body
-        .locals
-        .iter()
+    let locals = sorted(&body.locals)
+        .into_iter()
         .map(|(&index, value)| {
             Some((
                 node(index)?,
@@ -457,9 +522,8 @@ pub(crate) fn encode_body(sigs: &Sigs, decl: Node<'_>, checked: &FnResult) -> Op
             ))
         })
         .collect::<Option<_>>()?;
-    let calls = body
-        .calls
-        .iter()
+    let calls: Vec<EncodedCall> = sorted(&body.calls)
+        .into_iter()
         .map(|(&index, call)| {
             let impls = match &call.impls {
                 Some(impls) => Some(
@@ -475,19 +539,24 @@ pub(crate) fn encode_body(sigs: &Sigs, decl: Node<'_>, checked: &FnResult) -> Op
                 call.function,
                 call.arguments.iter().copied().map(&mut ty).collect(),
                 impls,
-                call.contract.iter().map(|&(n, t)| (n, ty(t))).collect(),
+                // an entry's node is counted from its callee's declaration
+                call.contract
+                    .iter()
+                    .map(|&(n, t)| {
+                        let at = sigs.fns.unrecorded().get(call.function.0 as usize)?.node;
+                        Some((n.checked_sub(at)?, ty(t)))
+                    })
+                    .collect::<Option<Vec<_>>>()?,
             ))
         })
         .collect::<Option<_>>()?;
     let start = decl.span().start;
-    let call_input_indices = body
-        .call_input_indices
-        .iter()
+    let call_input_indices = sorted(&body.call_input_indices)
+        .into_iter()
         .map(|(&index, inputs)| Some((node(index)?, inputs.clone())))
         .collect::<Option<_>>()?;
-    let lends = body
-        .lends
-        .iter()
+    let lends = sorted(&body.lends)
+        .into_iter()
         .map(|(&index, lending)| Some((node(index)?, node(lending.place)?, lending.mode)))
         .collect::<Option<_>>()?;
     let summaries = checked
@@ -501,13 +570,61 @@ pub(crate) fn encode_body(sigs: &Sigs, decl: Node<'_>, checked: &FnResult) -> Op
             ))
         })
         .collect::<Option<_>>()?;
+    let naming = std::cell::RefCell::new(Naming::default());
+    let item = |id: ItemId| {
+        naming
+            .borrow_mut()
+            .name(identities.item(world, id))
+            .map(ItemId)
+    };
+    let fn_name = |id: FnId| {
+        let f = sigs.fns.get(id.0 as usize)?;
+        naming
+            .borrow_mut()
+            .name(identities.of(f.file, f.node))
+            .map(FnId)
+    };
+    let impl_name = |id: ImplId| {
+        let d = sigs.impls.get(id.0 as usize)?;
+        naming
+            .borrow_mut()
+            .name(identities.of(d.file, d.node))
+            .map(ImplId)
+    };
+    arena.map_items(&mut |id, token| {
+        if let Some(token) = token {
+            *token = token.checked_sub(world.items.get(id.0 as usize)?.node)?;
+        }
+        item(id)
+    })?;
+    let calls: Vec<EncodedCall> = calls
+        .into_iter()
+        .map(|(node, function, arguments, impls, contract)| {
+            let impls = match impls {
+                Some(impls) => Some(
+                    impls
+                        .iter()
+                        .map(|c| c.map_names(&mut |id| item(id), &mut |id| impl_name(id)))
+                        .collect::<Option<Vec<_>>>()?,
+                ),
+                None => None,
+            };
+            Some((node, fn_name(function)?, arguments, impls, contract))
+        })
+        .collect::<Option<_>>()?;
+    let implementations = body
+        .implementations
+        .iter()
+        .map(|&id| impl_name(id))
+        .collect::<Option<_>>()?;
     postcard::to_allocvec(&CheckedBody {
+        names: naming.into_inner().table,
         arena,
         exprs,
         pats,
         locals,
         calls,
-        implementations: body.implementations.clone(),
+        implementations,
         call_input_indices,
         lends,
         props,
@@ -525,12 +642,16 @@ pub(crate) fn encode_body(sigs: &Sigs, decl: Node<'_>, checked: &FnResult) -> Op
 
 pub(crate) fn decode_body(
     sigs: &Sigs,
-    file: proverb_resolve::FileId,
+    world: &World,
+    identities: &Identities,
+    lookup: &Lookup,
+    file: FileId,
     decl: Node<'_>,
     wire: &[u8],
 ) -> Option<FnResult> {
     let CheckedBody {
-        arena,
+        names,
+        mut arena,
         exprs,
         pats,
         locals,
@@ -544,13 +665,25 @@ pub(crate) fn decode_body(
         implementations,
         warnings,
     } = postcard::from_bytes(wire).ok()?;
-    if !arena.standalone()
-        || implementations
-            .iter()
-            .any(|id| id.0 as usize >= sigs.impls.len())
-    {
+    if !arena.standalone() {
         return None;
     }
+    // every name must still be declared, as the same kind of declaration
+    let place = |k: u32| identities.locate(names.get(k as usize)?);
+    let item = |id: ItemId| identities.item_of(names.get(id.0 as usize)?);
+    let fn_of = |id: FnId| *lookup.fns.get(&place(id.0)?)?;
+    let impl_of = |id: ImplId| *lookup.impls.get(&place(id.0)?)?;
+    arena.map_items(&mut |id, token| {
+        let current = item(id)?;
+        if let Some(token) = token {
+            *token = token.checked_add(world.items[current.0 as usize].node)?;
+        }
+        Some(current)
+    })?;
+    let implementations = implementations
+        .into_iter()
+        .map(impl_of)
+        .collect::<Option<Vec<_>>>()?;
     let from = View {
         global: &arena,
         local: &arena,
@@ -596,10 +729,16 @@ pub(crate) fn decode_body(
     let calls: FastMap<u32, BodyCall> = calls
         .into_iter()
         .map(|(index, function, arguments, impls, contract)| {
-            sigs.fns.get(function.0 as usize)?;
-            if !crate::check::call_impls_in_range(&impls, sigs.impls.len()) {
-                return None;
-            }
+            let function = fn_of(function)?;
+            let impls = match impls {
+                Some(impls) => Some(
+                    impls
+                        .iter()
+                        .map(|c| c.map_names(&mut |id| item(id), &mut |id| impl_of(id)))
+                        .collect::<Option<Vec<_>>>()?,
+                ),
+                None => None,
+            };
             let arguments = arguments.into_iter().map(&mut ty).collect::<Option<_>>()?;
             let impls = match impls {
                 Some(impls) => Some(
@@ -617,7 +756,10 @@ pub(crate) fn decode_body(
                     arguments,
                     contract: contract
                         .into_iter()
-                        .map(|(n, t)| Some((n, ty(t)?)))
+                        .map(|(n, t)| {
+                            let at = sigs.fns.unrecorded()[function.0 as usize].node;
+                            Some((n.checked_add(at)?, ty(t)?))
+                        })
                         .collect::<Option<_>>()?,
                     impls,
                 },

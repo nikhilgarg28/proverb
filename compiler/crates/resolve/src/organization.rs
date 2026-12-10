@@ -225,6 +225,7 @@ impl Loader<'_> {
                 vec![]
             },
             comments: vec![],
+            ordinals: parsed.ordinals.clone(),
         });
         let entry = self.out.modules.len();
         let declared_in = self.declaring.take();
@@ -432,9 +433,9 @@ impl Loader<'_> {
             .files
             .push((file.display().to_string(), text.into()));
         self.out.parsed.push(Parsed {
-            tree: proverb_syntax::parse_module("").tree,
             diags: vec![],
             comments: vec![],
+            ..proverb_syntax::parse_module("")
         });
         let declared_in = block.as_ref().map(|b| (b.declared_in, b.name_at));
         self.out.modules.push(ModuleInput {

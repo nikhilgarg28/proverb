@@ -141,6 +141,25 @@ inductive Added where
   | specMod (name : String)
   deriving BEq, Repr, FromJson, ToJson, Inhabited
 
+/-- A member of an `impl`: open (`;`) or with its body. -/
+structure Member where
+  name : String
+  isOpen : Bool := false
+  sig : Option Sig := none
+  deriving BEq, Repr, FromJson, ToJson, Inhabited
+
+/-- An `impl` the spec declares, and the block of the implementation that
+restates it, if one is written (`mod.spec.restate`). -/
+structure DeclaredImpl where
+  head : String
+  isTrait : Bool := true
+  members : List Member := []
+  /-- the members the restating block writes; none: no such block -/
+  restated : Option (List Member) := none
+  /-- associated types the restating block writes -/
+  restatedTypes : List String := []
+  deriving BEq, Repr, FromJson, ToJson, Inhabited
+
 /-- One module that has a `spec mod`, as the two blocks write it. -/
 structure Module where
   name : String
@@ -160,6 +179,7 @@ structure Module where
   unfolds : List Unfold := []
   added : List Added := []
   definitions : List Definition := []
+  declaredImpls : List DeclaredImpl := []
   deriving Repr, FromJson, ToJson, Inhabited
 
 /-- A broken rule, at a declaration or a name. -/
@@ -267,6 +287,26 @@ def violations (m : Module) : List Violation := Id.run do
           if !prefixOk || !i.attributes.isEmpty then
             out := out ++ [v "mod.spec.fields" i.name]
         | _, _, _ => pure ()
+  -- declared `impl`s and the blocks that restate them
+  for d in m.declaredImpls do
+    let written := d.restated.getD []
+    for w in written do
+      match d.members.find? (·.name == w.name) with
+      | none =>
+        -- a trait member the declared `impl` leaves to the default
+        if d.isTrait then out := out ++ [v "mod.spec.restate" w.name]
+      | some s =>
+        if !s.isOpen then out := out ++ [v "mod.spec.final" w.name]
+        else match s.sig, w.sig with
+          | some a, some b =>
+            if !restates m.definitions a b then out := out ++ [v "mod.spec.restate" w.name]
+          | _, _ => pure ()
+    for t in d.restatedTypes do
+      out := out ++ [v "mod.spec.restate" t]
+    if m.impls > 0 then
+      for s in d.members do
+        if s.isOpen && !written.any (·.name == s.name) then
+          out := out ++ [v "mod.spec.complete" s.name]
   -- mod.spec.private
   for a in m.added do
     match a with
@@ -293,7 +333,9 @@ def violations (m : Module) : List Violation := Id.run do
 /-- A module whose spec has an open item and which has no implementation is
 incomplete: checking succeeds and reports it (`mod.spec.complete`). -/
 def incomplete (m : Module) : Bool :=
-  m.impls == 0 && m.specs > 0 && m.items.any (fun i => i.block == .spec && !i.complete)
+  m.impls == 0 && m.specs > 0 &&
+    (m.items.any (fun i => i.block == .spec && !i.complete) ||
+      m.declaredImpls.any (·.members.any (·.isOpen)))
 
 /-! ## Examples, from `litmus-packages/module-specs` -/
 
@@ -381,6 +423,29 @@ private def ring (implFields : List Field) (attrs : List String := []) : Module 
 #guard violations { name := "m", impls := 0, items := [
   { name := "Header", kind := .struct, block := .spec, ext := true, complete := false }] } ==
   [⟨"mod.spec.items", "Header"⟩]
+
+-- declared impls: items.accept, unlisted-default-supplied.reject,
+-- restating-block-associated-type.reject, complete-member-written-again.reject,
+-- open-member-missing.reject, inherent-impl.accept
+private def area : Sig := { params := [⟨"self", "&", .decl "Self"⟩], results := [⟨"r", "", u32⟩] }
+private def shapes (restated : Option (List Member)) (types : List String := [])
+    (isTrait : Bool := true) : Module :=
+  let d : DeclaredImpl :=
+    { head := "impl Area for Square", isTrait := isTrait,
+      members := [⟨"area", true, some area⟩, ⟨"half", false, some area⟩],
+      restated := restated, restatedTypes := types }
+  { name := "shapes", declaredImpls := [d] }
+#guard violations (shapes (some [⟨"area", false, some area⟩])) == []
+#guard violations (shapes (some [⟨"area", false, some area⟩, ⟨"double", false, some area⟩])) ==
+  [⟨"mod.spec.restate", "double"⟩]
+#guard violations (shapes (some [⟨"area", false, some area⟩, ⟨"double", false, some area⟩]) [] false) == []
+#guard violations (shapes (some [⟨"area", false, some area⟩]) ["Out"]) == [⟨"mod.spec.restate", "Out"⟩]
+#guard violations (shapes (some [⟨"area", false, some area⟩, ⟨"half", false, some area⟩])) ==
+  [⟨"mod.spec.final", "half"⟩]
+#guard violations (shapes none) == [⟨"mod.spec.complete", "area"⟩]
+#guard violations (shapes (some [⟨"area", false, some { area with results := [⟨"r", "", .decl "u64"⟩] }⟩])) ==
+  [⟨"mod.spec.restate", "area"⟩]
+#guard incomplete { (shapes none) with impls := 0 }
 
 /-! ## The differential test's query -/
 

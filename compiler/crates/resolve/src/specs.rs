@@ -815,6 +815,89 @@ fn private(world: &World, inside: &HashSet<FileId>, file: FileId, out: &mut Repo
 /// spec, and every nested spec that has one; a spec with an open item and
 /// no implementation is an incomplete module, reported once, at the
 /// outermost such module.
+/// The open members of the `impl`s a spec declares that no `impl` block of
+/// the implementation restates (`mod.spec.complete`), and each member a
+/// restating block writes again that the declared `impl` has complete
+/// (`mod.spec.final`), reported.
+fn open_members(world: &World, spec: FileId, out: &mut Report) -> Vec<(Span, String)> {
+    let f = world.file(spec);
+    fn members(n: Node<'_>) -> Vec<Node<'_>> {
+        n.child(Kind::ItemList)
+            .into_iter()
+            .flat_map(|l| l.children())
+            .filter(|m| m.kind() == Kind::FnItem)
+            .collect()
+    }
+    // what the implementation's restating blocks write, by the declared
+    // `impl`'s node: (file, member name, where)
+    let mut written: HashMap<u32, Vec<(FileId, String, Span)>> = HashMap::new();
+    for &file in &world.module(f.module).files {
+        if world
+            .spec_blocks
+            .get(&file)
+            .is_none_or(|b| b.kind != BlockKind::Implementation)
+        {
+            continue;
+        }
+        let g = world.file(file);
+        for n in g.parsed.tree.root().children() {
+            if n.kind() != Kind::ImplItem {
+                continue;
+            }
+            let Some((declared_file, declared)) = declared_impl(world, file, n) else {
+                continue;
+            };
+            if declared_file != spec {
+                continue;
+            }
+            for m in members(n) {
+                if let Some(name) = m.child(Kind::Ident) {
+                    written.entry(declared).or_default().push((
+                        file,
+                        name.text(&g.text).to_string(),
+                        name.span(),
+                    ));
+                }
+            }
+        }
+    }
+    let mut open = Vec::new();
+    for n in f.parsed.tree.root().children() {
+        if n.kind() != Kind::ImplItem {
+            continue;
+        }
+        let restated = written.get(&n.index());
+        for m in members(n) {
+            let Some(name) = m.child(Kind::Ident) else {
+                continue;
+            };
+            let text = name.text(&f.text);
+            let again: Vec<_> = restated
+                .into_iter()
+                .flatten()
+                .filter(|(_, w, _)| w == text)
+                .collect();
+            if m.child(Kind::Block).is_some() {
+                for &&(file, _, at) in &again {
+                    out.push(
+                        file,
+                        Diagnostic::new(
+                            codes::SPEC_FINAL,
+                            format!("`{text}` is complete in the spec"),
+                            at,
+                            "written again here",
+                        )
+                        .note("a member the declared `impl` writes with its body is written once, in the spec"),
+                    );
+                }
+            } else if again.is_empty() {
+                open.push((name.span(), text.to_string()));
+            }
+        }
+    }
+    open
+}
+
 fn completeness(world: &World, specs: &[FileId], out: &mut Report) {
     let implemented = |module: ModuleId| {
         world.module(module).files.iter().any(|f| {
@@ -833,7 +916,7 @@ fn completeness(world: &World, specs: &[FileId], out: &mut Report) {
             .filter(|(file, _)| *file == spec)
             .map(|(_, node)| *node)
             .collect();
-        let open: Vec<(Span, String)> = f
+        let mut open: Vec<(Span, String)> = f
             .parsed
             .tree
             .root()
@@ -844,6 +927,7 @@ fn completeness(world: &World, specs: &[FileId], out: &mut Report) {
                     .map(|i| (i.span(), i.text(&f.text).to_string()))
             })
             .collect();
+        open.extend(open_members(world, spec, out));
         if implemented(module) {
             for (at, name) in open {
                 out.push(

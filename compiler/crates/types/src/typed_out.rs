@@ -1537,9 +1537,7 @@ impl<'a> Emit<'a> {
 
     /// The value of a constant a pattern names (`ops.pat.const`).
     fn constant(&mut self, at: Node<'a>, id: ItemId) -> R<t::Lit> {
-        let reader = crate::items::Reader {
-            resolved: self.resolved,
-        };
+        let reader = crate::items::Reader::new(self.resolved);
         Ok(match crate::check::const_value(&reader, id) {
             Some(ConstValue::Int(v)) => t::Lit::Int(v.to_string()),
             Some(ConstValue::Char(c)) => t::Lit::Char(c as u32),

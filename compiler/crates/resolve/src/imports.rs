@@ -1227,10 +1227,18 @@ impl ImportIndex {
                         .get(leaf)
                         .is_some_and(|&f| crate::specs::inside_implementation(world, f))
                 };
-                let hidden: HashSet<ItemId> = bound
-                    .iter()
-                    .filter(|(_, t)| bound.iter().all(|(l, u)| u != t || inside(*l)))
-                    .map(|(_, t)| *t)
+                // per trait: how many bindings bind it, and how many of
+                // those are written inside an implementation
+                let mut counts: HashMap<ItemId, (usize, usize)> = HashMap::new();
+                for &(leaf, t) in &bound {
+                    let c = counts.entry(t).or_default();
+                    c.0 += 1;
+                    c.1 += usize::from(inside(leaf));
+                }
+                let hidden: HashSet<ItemId> = counts
+                    .into_iter()
+                    .filter(|(_, (all, inside))| all == inside)
+                    .map(|(t, _)| t)
                     .collect();
                 if !hidden.is_empty() {
                     self.implementation_traits.insert(module, hidden);

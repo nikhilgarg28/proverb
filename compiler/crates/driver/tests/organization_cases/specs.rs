@@ -54,6 +54,24 @@ fn sig(x: &str, r: &str, needs: Vec<Value>, gives: Vec<Value>, trusted: Option<&
     })
 }
 
+/// A signature that stands for any one signature written the same way on
+/// both sides.
+fn same_sig() -> Value {
+    sig("x", "r", vec![], vec![], None)
+}
+
+/// `fn<T>(a: T) -> T`, with or without `T: Copy`.
+fn generic_sig(t: &str, copy: bool) -> Value {
+    let bounds = if copy { vec![decl("Copy")] } else { vec![] };
+    json!({
+        "kind": "fn", "trusted": null, "ext": false,
+        "generics": [{"name": t, "bounds": bounds}],
+        "params": [{"name": "a", "mode": "", "ty": bound(t)}],
+        "results": [{"name": "", "mode": "", "ty": bound(t)}],
+        "needs": [], "gives": [], "wheres": [],
+    })
+}
+
 fn item(name: &str, kind: &str, block: &str) -> Value {
     json!({
         "name": name, "kind": kind, "block": block, "visibility": false, "sig": null,
@@ -116,6 +134,23 @@ fn variations() -> Vec<Variation> {
     };
     let refs = |name: &str, target: &str, via_import: bool| json!({"refs": [{"name": name, "target": target, "traitImportedInImpl": via_import}]});
     let added = |a: Value| json!({"added": [a]});
+    // a declared `impl`: its members (name, open), and the members and
+    // associated types the restating block writes; every member has one
+    // signature, so only what is written where is compared
+    let declared = |head: &str,
+                    is_trait: bool,
+                    members: &[(&str, bool)],
+                    restated: Option<&[&str]>,
+                    types: &[&str]| {
+        let member =
+            |name: &str, open: bool| json!({"name": name, "isOpen": open, "sig": same_sig()});
+        json!({"declaredImpls": [{
+            "head": head, "isTrait": is_trait,
+            "members": members.iter().map(|(n, o)| member(n, *o)).collect::<Vec<_>>(),
+            "restated": restated.map(|r| r.iter().map(|n| member(n, false)).collect::<Vec<_>>()),
+            "restatedTypes": types,
+        }]})
+    };
     let trait_impl = |t: &str, trait_origin: &str, head_origin: &str| {
         json!({"traitImpl": {"trait": t, "traitOrigin": trait_origin,
             "headOrigin": head_origin, "declared": false}})
@@ -247,6 +282,138 @@ fn variations() -> Vec<Variation> {
             added(json!({"pubExtern": {"name": "Pkt"}})),
         ),
         variation(
+            "a declared trait impl with an open member, restated",
+            "pub trait Area1 { fn area(&self) -> u32; } pub struct Sq1 { pub side: u32 } \
+             impl Area1 for Sq1 { fn area(&self) -> u32; }",
+            "impl Area1 for Sq1 { fn area(&self) -> u32 { self.side } }",
+            declared(
+                "impl Area1 for Sq1",
+                true,
+                &[("area", true)],
+                Some(&["area"]),
+                &[],
+            ),
+        ),
+        variation(
+            "a restating block supplying a member the declared impl leaves to the default",
+            "pub trait Area2 { fn area(&self) -> u32; fn double(&self) -> u32 { 0 } } \
+             pub struct Sq2 { pub side: u32 } impl Area2 for Sq2 { fn area(&self) -> u32; }",
+            "impl Area2 for Sq2 { fn area(&self) -> u32 { self.side } fn double(&self) -> u32 { 1 } }",
+            declared(
+                "impl Area2 for Sq2",
+                true,
+                &[("area", true)],
+                Some(&["area", "double"]),
+                &[],
+            ),
+        ),
+        variation(
+            "a restating block writing the associated type again",
+            "pub trait Shape3 { type Out; fn area(&self) -> u32; } pub struct Sq3 { pub side: u32 } \
+             impl Shape3 for Sq3 { type Out = u32; fn area(&self) -> u32; }",
+            "impl Shape3 for Sq3 { type Out = u32; fn area(&self) -> u32 { self.side } }",
+            declared(
+                "impl Shape3 for Sq3",
+                true,
+                &[("area", true)],
+                Some(&["area"]),
+                &["Out"],
+            ),
+        ),
+        variation(
+            "a restating block writing a complete member again",
+            "pub trait Area4 { fn area(&self) -> u32; fn half(&self) -> u32; } \
+             pub struct Sq4 { pub side: u32 } \
+             impl Area4 for Sq4 { fn area(&self) -> u32; fn half(&self) -> u32 { 1 } }",
+            "impl Area4 for Sq4 { fn area(&self) -> u32 { self.side } fn half(&self) -> u32 { 2 } }",
+            declared(
+                "impl Area4 for Sq4",
+                true,
+                &[("area", true), ("half", false)],
+                Some(&["area", "half"]),
+                &[],
+            ),
+        ),
+        variation(
+            "an open member of a declared impl not restated",
+            "pub trait Area5 { fn area(&self) -> u32; fn half(&self) -> u32; } \
+             pub struct Sq5 { pub side: u32 } \
+             impl Area5 for Sq5 { fn area(&self) -> u32; fn half(&self) -> u32; }",
+            "impl Area5 for Sq5 { fn area(&self) -> u32 { self.side } }",
+            declared(
+                "impl Area5 for Sq5",
+                true,
+                &[("area", true), ("half", true)],
+                Some(&["area"]),
+                &[],
+            ),
+        ),
+        variation(
+            "a declared inherent impl restated with a private extra member",
+            "pub struct Sq6 { pub side: u32 } impl Sq6 { pub fn get(&self) -> u32; }",
+            "impl Sq6 { fn get(&self) -> u32 { self.side } fn extra(&self) -> u32 { 0 } }",
+            declared(
+                "impl Sq6",
+                false,
+                &[("get", true)],
+                Some(&["get", "extra"]),
+                &[],
+            ),
+        ),
+        variation(
+            "restated with the body an unfold! opens written out",
+            "pub logic fn tiny(n: Nat) -> Prop { n < 50 } \
+             pub fn step(x: u32) -> (r: u32) needs(@(unfold!(tiny(x)))) gives(@(r === x + 1));",
+            "fn step(y: u32) -> (s: u32) needs(@(y < 50)) gives(@(s === y + 1)) { y + 1 }",
+            json!({
+                "items": [item("tiny", "function", "spec"),
+                    open_fn("step", sig("x", "r",
+                        vec![json!({"unfold": {"fn": "tiny", "args": [bound("x")]}})],
+                        vec![plus1("r", "x")], None)),
+                    impl_fn("step", sig("y", "s",
+                        vec![app("<", vec![bound("y"), lit("50")])],
+                        vec![plus1("s", "y")], None))],
+                "definitions": [{"name": "tiny", "params": ["n"],
+                    "body": app("<", vec![bound("n"), lit("50")])}],
+                "unfolds": [{"fn": "tiny", "inRuntimeBody": false, "body": "spec",
+                    "bodyNamesImpl": false}],
+            }),
+        ),
+        variation(
+            "restated with a generic parameter renamed",
+            "pub fn pick<T: Copy>(a: T) -> T;",
+            "fn pick<U: Copy>(a: U) -> U { a }",
+            json!({"items": [open_fn("pick", generic_sig("T", true)),
+                             impl_fn("pick", generic_sig("U", true))]}),
+        ),
+        variation(
+            "restated without a class of a generic parameter",
+            "pub fn keep<T: Copy>(a: T) -> T;",
+            "fn keep<T>(a: T) -> T { a }",
+            json!({"items": [open_fn("keep", generic_sig("T", true)),
+                             impl_fn("keep", generic_sig("T", false))]}),
+        ),
+        variation(
+            "a spec contract selecting a field the spec does not list",
+            "pub struct Ring9 { .. } pub fn len9(r: &Ring9) -> (n: u32) gives(@(n === r.k));",
+            "struct Ring9 { k: u32 } fn len9(r: &Ring9) -> (n: u32) gives(@(n === r.k)) { r.k }",
+            json!({
+                "items": [with(item("Ring9", "struct", "spec"), "complete", json!(false)),
+                    with(item("Ring9", "struct", "impl"), "fields", json!([field("k", "u32")])),
+                    open_fn("len9", same_sig()), impl_fn("len9", same_sig())],
+                "refs": [{"name": "k", "target": "impl", "traitImportedInImpl": false}],
+            }),
+        ),
+        variation(
+            "a spec contract selecting a method through a trait only the implementation imports",
+            "pub fn f10(x: u32) -> (r: u32) needs(@(x.rank10() < 3));",
+            "use crate::t10::Rank10 as _; fn f10(x: u32) -> (r: u32) needs(@(x.rank10() < 3)) { x }",
+            json!({
+                "items": [open_fn("f10", same_sig()), impl_fn("f10", same_sig())],
+                "refs": [{"name": "rank10", "target": "outside", "traitImportedInImpl": true}],
+            }),
+        ),
+        variation(
             "a spec mod inside the implementation",
             "",
             "spec mod cache { pub(super) fn get(k: u32) -> u32 { k } }",
@@ -258,6 +425,11 @@ fn variations() -> Vec<Variation> {
         if x.implementation.contains("crate::other::Widget") {
             x.outside = "pub mod other { pub struct Widget { pub n: u32 } }".into();
         }
+        if x.implementation.contains("crate::t10::Rank10") {
+            x.outside = "pub mod t10 { pub trait Rank10 { logic fn rank10(self) -> Nat; } \
+                         impl Rank10 for u32 { logic fn rank10(self) -> Nat { 1 } } }"
+                .into();
+        }
     }
     v
 }
@@ -266,7 +438,7 @@ fn empty_module() -> Value {
     json!({
         "name": "m", "specs": 1, "impls": 1, "implVisibility": false, "sameFile": false,
         "plainChildInSpec": false, "items": [], "nestedMissing": [], "refs": [],
-        "unfolds": [], "added": [], "definitions": [],
+        "unfolds": [], "added": [], "definitions": [], "declaredImpls": [],
     })
 }
 
@@ -322,6 +494,10 @@ fn case(parts: &[&Variation], with_implementation: bool) -> Case {
         for key in ["added", "unfolds", "refs"] {
             model[key] = json!([]);
         }
+        for d in model["declaredImpls"].as_array_mut().unwrap() {
+            d["restated"] = Value::Null;
+            d["restatedTypes"] = json!([]);
+        }
     }
     source.push_str(&outside);
     let label = parts.iter().map(|p| p.label).collect::<Vec<_>>().join("; ");
@@ -351,6 +527,12 @@ fn cases() -> Vec<Case> {
     // without an implementation only the spec's own rules apply
     out.push(case(&[&all[0]], false));
     out.push(case(&[&all[7]], false));
+    // a declared impl's open member makes the module incomplete too
+    let declared = all
+        .iter()
+        .find(|v| v.label.starts_with("a declared trait impl"))
+        .unwrap();
+    out.push(case(&[declared], false));
     out
 }
 

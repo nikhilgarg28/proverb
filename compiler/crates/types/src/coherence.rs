@@ -147,7 +147,7 @@ pub(crate) fn receiver_may_match(sigs: &Sigs, store: &impl Store, head: Ty, actu
 /// Manifest crates use normalized type heads so an alias cannot give an
 /// implementation ownership of a foreign declaration.
 fn orphan(reader: &Reader<'_>, sigs: &Sigs, imp: &ImplSig, trait_id: ItemId) -> Option<Diagnostic> {
-    let world = &reader.resolved.world;
+    let world = &reader.resolved().world;
     let module = world.file(imp.file).module;
     let owning_crate = world.module(module).package;
     let trait_item = world.item(trait_id);
@@ -288,7 +288,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
             d = if old.file == imp.file {
                 d.also(old_span, "the earlier implementation")
             } else {
-                let file = reader.resolved.world.file(old.file);
+                let file = reader.resolved().world.file(old.file);
                 d.related(
                     &Source::new(&file.path, &file.text),
                     old_span,

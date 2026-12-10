@@ -1,0 +1,12 @@
+{
+  "question": "Does a class written on an open struct in the spec apply to the whole struct?",
+  "spec": [
+    "mod.spec.fields"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod ring {\n    #[derive(Copy)]\n    pub struct Stats { pub pushes: u64, .. }\n    pub fn fresh() -> Stats;\n}\nimpl mod ring {\n    struct Stats { pushes: u64, dropped: u64 }\n    fn fresh() -> Stats { Stats { pushes: 0, dropped: 0 } }\n}\npub fn two() -> u64 { let s = ring::fresh(); let t = s; s.pushes + t.pushes }\n"
+  }
+}

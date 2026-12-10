@@ -2163,6 +2163,51 @@ fn reuse_counts(output: &Output, stage: &str) -> (usize, usize) {
         .unwrap_or_else(|| panic!("missing {stage} in {log}"))
 }
 
+/// A check and a build select the same sources, so the build reuses every
+/// body the check stored: whether a build needs an entry is not part of the
+/// shared store's key (RFC 0056).
+#[test]
+fn a_build_after_a_check_reuses_its_bodies() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"shared\"\n");
+    w.write(
+        "src/main.prvb",
+        "fn value() -> u32 { 17u32 }\nfn main() -> u32 { if value() == 17u32 { 0u32 } else { 1u32 } }",
+    );
+    let check = success(w.run(&["check", "--timings"]));
+    let (_, typed) = reuse_counts(&check, "typed-body");
+    let build = success(w.run(&["build", "--backend", "c", "--timings", "-o", "app"]));
+    assert_reuse(&build, "typed-body", typed, 0);
+}
+
+/// `--verify-incremental` checks every reused body again and finds it
+/// the same (RFC 0056).
+#[test]
+fn verified_reuse_agrees_with_a_fresh_check() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"verified\"\n");
+    w.write(
+        "src/other.prvb",
+        "pub struct P { pub x: u32 }\npub fn value(p: P) -> u32 { p.x }",
+    );
+    let main = |value: &str| {
+        w.write(
+            "src/main.prvb",
+            format!(
+                "mod other;\nfn main() -> u32 {{ if other::value(other::P {{ x: {value} }}) == 17u32 {{ 0u32 }} else {{ 1u32 }} }}"
+            ),
+        )
+    };
+    let check = || w.run(&["check", "--verify-incremental", "--timings"]);
+    main("17u32");
+    let cold = success(check());
+    let (_, typed) = reuse_counts(&cold, "typed-body");
+    main("(17u32)");
+    assert_reuse(&success(check()), "typed-body", typed - 1, 1);
+}
+
 #[test]
 fn warm_source_replay_keeps_shifted_functions_and_other_module_signatures() {
     let w = Workspace::new();

@@ -1147,25 +1147,28 @@ fn run(
         };
         let cached = cache.zip(local_names).and_then(|(cache, local_names)| {
             let revision = checked.revisions.get(i).copied().flatten()?;
+            let identities = checked.identities.as_ref()?;
             Some((
                 cache,
                 replay::lowered_key(revision, local_names, id, body, &names),
+                identities.file(f.file),
+                identities.of(f.file, f.node)?,
             ))
         });
         let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
-        if let Some((cache, key)) = cached
-            && let Some(wire) = cache.read("lowered-body", f.file.0 as usize, i, key)
+        if let Some((cache, key, archive, slot)) = cached
+            && let Some(wire) = cache.read("lowered-body", archive, slot, key)
             && let Some((previous_typed, lowered)) = replay::decode_lowered(&wire, decl)
             && previous_typed == typed
         {
             return (Some(Ok(lowered)), Some(true));
         }
         let lowered = lower::function(resolved, checked, &names, id, f, body, typed);
-        if let Some((cache, key)) = cached
+        if let Some((cache, key, archive, slot)) = cached
             && let Ok(lowered) = &lowered
             && let Some(wire) = replay::encode_lowered(typed, lowered, decl)
         {
-            cache.write("lowered-body", f.file.0 as usize, i, key, wire);
+            cache.write("lowered-body", archive, slot, key, wire);
         }
         (Some(lowered), cached.map(|_| false))
     });

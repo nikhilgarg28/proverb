@@ -723,6 +723,9 @@ impl Selector<'_> {
 /// Produce a selected CST with source spans referring to the original text.
 /// Parser diagnostics remain visible even for forms that selection removes.
 pub fn select(parsed: Parsed, text: &str, configuration: &Configuration) -> Parsed {
+    let ordinals = parsed
+        .ordinals
+        .unwrap_or_else(|| crate::identity::ordinals(&parsed.tree, text));
     let mut selector = Selector {
         text,
         configuration,
@@ -739,6 +742,7 @@ pub fn select(parsed: Parsed, text: &str, configuration: &Configuration) -> Pars
         },
         diags: selector.diags,
         comments: parsed.comments,
+        ordinals: Some(ordinals),
     }
 }
 
