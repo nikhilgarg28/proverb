@@ -1,3 +1,9 @@
+def pow: (_: Nat) -> (_: Nat) -> Nat := @73c2ce17
+
+def pow.zero: (_: Nat) -> Eq.{1} Nat (pow #0 0) 1 := fun _: Nat => Eq.refl.{1} Nat 1
+
+def pow.succ: @e6a0fc35 := @68c2faea
+
 linear perm Token;
 
 perm record Box(x: Asset Bool) { tag: Bool; d: Deed(Bool, @1c38616e, x, Bool.true) }
@@ -34,16 +40,22 @@ fn pair_get(x: &Pair) -> (result: val bool) {
 #[intrinsic(shl wrapping)]
 fn op(a0: u8, a1: u8) -> (result: val u8);
 
-fn sum(a0: u8, a1: u8, a2: u8; pf: Eq.{1} Nat (PSigma.fst.{1, 0} Nat u8.fits a2) (Nat.mod (Nat.mul (PSigma.fst.{1, 0} Nat u8.fits a0) (pow2 (PSigma.fst.{1, 0} Nat u8.fits a1))) 256)) -> (result: val u8);
+fn sum(a0: u8, a1: u8, a2: u8; pf: Eq.{1} Nat (PSigma.fst.{1, 0} Nat u8.fits a2) (Nat.mod (Nat.mul (PSigma.fst.{1, 0} Nat u8.fits a0) (pow 2 (PSigma.fst.{1, 0} Nat u8.fits a1))) 256)) -> (result: val u8);
 
 fn main(x: u8, y: u8) -> (result: val u8) {
     var r: u8;
     r := op(copy x, copy y);
     var s: u8;
-    s := sum(copy x, copy y, copy r; Eq.refl.{1} Nat (Nat.mod (Nat.mul (PSigma.fst.{1, 0} Nat u8.fits x) (pow2 (PSigma.fst.{1, 0} Nat u8.fits y))) 256));
+    s := sum(copy x, copy y, copy r; Eq.refl.{1} Nat (Nat.mod (Nat.mul (PSigma.fst.{1, 0} Nat u8.fits x) (pow 2 (PSigma.fst.{1, 0} Nat u8.fits y))) 256));
     return (copy s)
 }
 
+@42008694 := Nat.rec.{1} (fun _: Nat => Nat) 1 (fun _: Nat => fun _: Nat => Nat.mul #3 #0) #0
+@68a62eca := fun _: Nat => @42008694
+@73c2ce17 := fun _: Nat => @68a62eca
+@43ae9d0d := (_: Nat) -> Eq.{1} Nat (pow #1 (Nat.succ #0)) (Nat.mul #1 (pow #1 #0))
+@e6a0fc35 := (_: Nat) -> @43ae9d0d
+@68c2faea := fun _: Nat => fun _: Nat => Eq.refl.{1} Nat (Nat.mul #1 (pow #1 #0))
 @ce3899f3 := (_: Bool) -> Eq.{1} Bool (#6 (#6 #2 #1) #0) (#6 #2 (#6 #1 #0))
 @c02c4db2 := (_: Bool) -> @ce3899f3
 @298cafb4 := (_: Bool) -> @c02c4db2
