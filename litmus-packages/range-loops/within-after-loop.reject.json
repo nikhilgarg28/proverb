@@ -1,0 +1,20 @@
+{
+  "question": "Is the `within` proof out of scope after the loop?",
+  "spec": [
+    "gen.std.iter.within"
+  ],
+  "rfc": "0041",
+  "issue": "issues/range-loops.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f() {\n    for i # (st, w) in 0u32..4u32 {\n    }\n    let q = w;\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "nothing named `w` is in scope"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "a loop's `# (..)` names are not read by the parser yet (RFC 0040)"
+  }
+}
