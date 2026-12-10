@@ -274,7 +274,7 @@ theorem toNat_subNatNat_add (a b : Nat) (h0 : intLe (Int.ofNat 0) (subNatNat a b
   exact sub_add_cancel' a b h
 
 /-! Congruence of equality over types in `Sort 1`, for the equation of a
-logic fn lowered to fuel recursion (`elab.logic.fuel`): its body over two
+logic fn lowered to fuel recursion (`logic.fn.total`): its body over two
 equal recursive results is equal. -/
 
 theorem congrArg' (α β : Type) (f : α → β) (a b : α) (h : a = b) : f a = f b :=
