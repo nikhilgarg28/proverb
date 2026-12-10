@@ -80,8 +80,8 @@ shared cloud machine and are indicative only.
    much as macros.
 5. **`let` in the Rust kernel is slow.** Binding each partial result once
    with `let` makes the term linear in size, but the Rust kernel then
-   takes 21 ms at 64 fields where the written-out tree extrapolates to
-   about 5 ms. Lean's kernel does not show this. Worth an issue against
+   takes 21 ms at 64 fields, where the written-out tree would take about
+   6 ms (extrapolated from 16 fields, not measured). Lean's kernel does not show this. Worth an issue against
    the kernel; the assembler should not rely on `let` until it is fixed.
 6. **The kernel's eta rules are used and both kernels have them**: for
    pairs, functions and the unit type (the marker at the end of a
