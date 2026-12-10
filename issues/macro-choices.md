@@ -11,8 +11,8 @@
 compiler runs, with templates checked once. These are the choices it
 leaves to the owner. M1 to M24 are the first draft's and are decided or
 superseded as the log records; section N lists the second draft's
-choices, of which N1 to N3 and R1 to R5 are decided. Open now: N6 to
-N11 in the RFC's Unresolved questions.
+choices, of which N1 to N3, R1 to R5 and N6 to N11 are decided, and N4
+and N5 deferred. Nothing is open.
 
 ### M1. Does the structural shape remain?
 
@@ -993,3 +993,22 @@ Passing whole attributes through, and attribute values that name
 functions and types (what serde needs), are a follow-on RFC. Prior art
 read: derive_builder, strum's `EnumDiscriminants`, serde's container and
 field attributes.
+
+### 2026-12-10, owner on N7 to N11
+
+Put to the owner one at a time, each with an example.
+
+- N7: yes. A `Type` macro is of the declaring kind.
+- N8: yes. An expression macro's template declares no implementation.
+- N9: yes. `e.require(X)` on an `Expr` whose type the macro cannot name.
+- N10: yes. A macro may compare an argument's `source` text, with the
+  text pinned from the first token to the last.
+- N11: the author proposed an operation on the subject that requires the
+  derived model. The owner asked for a trait that means it, and then
+  whether a hand-written model that is field by field in nature could
+  satisfy it. Settled: the class `DerivedModel`, given by the compiler
+  with `#[derive(Model)]` and not implementable by hand
+  (`macro.model.derived`). A trait with a law that a hand-written model
+  could prove is deferred: its statement differs per type, so it needs a
+  generated obligation or a conversion to the derived model type, and
+  the second brings back the shape types this RFC withdraws.

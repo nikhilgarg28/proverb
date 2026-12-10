@@ -1,0 +1,18 @@
+{
+  "question": "Is a derive that requires `DerivedModel` rejected on a type whose model is written by hand?",
+  "spec": [
+    "macro.model.derived"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Meters does not have the derived model"
+  },
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\ntrait Same: Model {\n    fn same(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other));\n}\n\nlogic fn same_nil() -> @(true <==> true) { .. }\nlogic fn same_step(r: bool, rest: bool, p: Prop, q: Prop, hp: @(r <==> p), hq: @(rest <==> q))\n    -> @((r && rest) <==> (p && q)) { .. }\n\nmacro fn same<S>(s: Struct<S>) -> TraitImpl<S, Same> {\n    s.ty.require(DerivedModel);\n    let me: Var<S> = Var::receiver();\n    let other: Var<S> = Var::new(\"other\");\n    let mut calls: Stmts = ``;\n    let mut result: Expr<bool> = `true`;\n    let mut claim: Expr<Prop> = `true`;\n    let mut law: Expr = `same_nil()`;\n    for f in s.fields.rev() {\n        f.ty.require(Same);\n        let r: Var<bool> = Var::new(concat(\"r_\", f.name));\n        let fields_same: Expr<Prop> = `$me.$f == $other.$f`;\n        calls += `let $r = $me.$f.same(&$other.$f);`;\n        law = `same_step($r, $result, $fields_same, $claim, prove!($r <==> $fields_same), $law)`;\n        result = `$r && $result`;\n        claim = `$fields_same && $claim`;\n    }\n    `impl Same for S {\n        fn same(&$me, $other: &Self) -> (r: bool) gives(@(r <==> $me == $other)) {\n            $calls\n            prove($result <==> unfold!($me == $other)) by $law;\n            $result\n        }\n    }`\n}\n\nderive Same using same;\n\n#[derive(Same)]\nstruct Meters { raw: u32 }\n\nimpl Model for Meters {\n    type M = Nat;\n    logic fn model(self) -> Nat { self.raw as Nat * 1000 }\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

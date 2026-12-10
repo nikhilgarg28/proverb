@@ -485,7 +485,7 @@ examples are package cases under `litmus-packages/macros/`, paper source.
 | `macro.fn.no-macro` | `litmus-packages/macros/macro-in-function.reject.json`, `litmus-packages/macros/macro-in-template.reject.json`, `litmus-packages/macros/plain-fn-in-template.accept.json` |
 | `macro.fn.tier` | `litmus-packages/macros/declaring-template-uses-macro.reject.json`, `litmus-packages/macros/expression-macro-names-generated.accept.json`, `litmus-packages/macros/expression-template-impl.reject.json`, `litmus-packages/macros/needs-each-other.reject.json`, `litmus-packages/macros/needs-generated-name.reject.json`, `litmus-packages/macros/needs-own-output.reject.json`, `litmus-packages/macros/order-of-items.accept.json`, `litmus-packages/macros/same-package.accept.json` |
 | `macro.value.decl` | `litmus-packages/macros/bind-variant.accept.json`, `litmus-packages/macros/param-mode.accept.json`, `litmus-packages/macros/read-declaration.accept.json`, `litmus-packages/macros/write-declaration.reject.json` |
-| `macro.value.code` | `litmus-packages/macros/expr-source.accept.json`, `litmus-packages/macros/expr-structure.reject.json`, `litmus-packages/macros/expr-type-read.reject.json`, `litmus-packages/macros/proposition-argument.accept.json` |
+| `macro.value.code` | `litmus-packages/macros/expr-source.accept.json`, `litmus-packages/macros/source-compared.accept.json`, `litmus-packages/macros/expr-structure.reject.json`, `litmus-packages/macros/expr-type-read.reject.json`, `litmus-packages/macros/proposition-argument.accept.json` |
 | `macro.value.any` | `litmus-packages/macros/assume-index.reject.json`, `litmus-packages/macros/convert-back.reject.json`, `litmus-packages/macros/forget-index.accept.json` |
 | `macro.value.identity` | `litmus-packages/macros/argument-break.accept.json`, `litmus-packages/macros/argument-names-template-local.reject.json`, `litmus-packages/macros/definition-site-name.accept.json`, `litmus-packages/macros/field-of-other-type.reject.json`, `litmus-packages/macros/local-does-not-capture.accept.json`, `litmus-packages/macros/unshared-name.reject.json` |
 | `macro.value.var` | `litmus-packages/macros/hidden-var.reject.json`, `litmus-packages/macros/shared-var.accept.json`, `litmus-packages/macros/unshared-name.reject.json`, `litmus-packages/macros/var-never-declared.reject.json`, `litmus-packages/macros/var-wrong-type.reject.json` |
@@ -515,13 +515,14 @@ examples are package cases under `litmus-packages/macros/`, paper source.
 | `macro.error` | `litmus-packages/macros/composed-error-propagated.reject.json`, `litmus-packages/macros/err-without-result.reject.json`, `litmus-packages/macros/error-at-field.reject.json`, `litmus-packages/macros/error-not-returned.accept.json`, `litmus-packages/macros/error-returned.reject.json`, `litmus-packages/macros/helper-error-handled.accept.json`, `litmus-packages/macros/template-ok-result.accept.json` |
 | `macro.error.atomic` | `litmus-packages/macros/failed-use-adds-nothing.reject.json`, `litmus-packages/macros/successful-use-changes-body.accept.json` |
 | `macro.collision` | `litmus-packages/macros/collides-with-written.reject.json`, `litmus-packages/macros/generated-names-distinct.accept.json`, `litmus-packages/macros/members-collide.reject.json`, `litmus-packages/macros/two-macros-one-name.reject.json` |
+| `macro.model.derived` | `litmus-packages/macros/derived-model-required.accept.json`, `litmus-packages/macros/derived-model-written.reject.json`, `litmus-packages/macros/derived-model-not-required.reject.json`, `litmus-packages/macros/derived-model-by-hand.reject.json` |
 | `gen.derive` | `litmus-packages/macros/derive-by-macro.accept.json`, `litmus-packages/macros/derive-list.accept.json`, `litmus-packages/macros/no-way-to-derive.reject.json` |
 | `gen.derive.impl` | `litmus-packages/macros/derive-impl-retired.reject.json` |
 
 The existing rules this RFC would revise (`gen.derive`, `gen.derive.impl`,
 the three `gen.derive.shape` rules, `types.class.derive.compiler`,
 `logic.forms`, `overview.non-goals`, `builtin.syntax`, `cfg.helpers` and,
-in proposed RFC 0052, `types.static.form`) are listed with their
+in RFC 0052, `types.static.form`) are listed with their
 revisions at the end of chapter 21. `builtin.syntax` today says that
 user definitions in the `!` namespace are rejected and that there is no
 general macro facility; that sentence goes. The accepted record
@@ -672,26 +673,36 @@ R4, text introduces a name and never looks one up
 (`macro.template.splice`); R5, where `wrap` may be written
 (`macro.use.subject-mut`).
 
-Written by the author in answer to the review and not yet put to the
-owner one by one; each is a restriction that can be lifted later:
+Written by the author in answer to the review, then put to the owner
+one by one and decided on 2026-12-10:
 
-- **N6.** Decided 2026-12-10, differently from the author's first
-  answer: a generated type may carry derives, fixed by the template or
-  chosen by the user with a nested `derive(..)`, run inside the same
-  use; a duplicate is an error. Still excluded: `name!(..)` of a macro
-  inside a declaring macro's template.
+- **N6.** Decided differently from the author's first answer: a
+  generated type may carry derives, fixed by the template or chosen by
+  the user with a nested `derive(..)`, run inside the same use; a
+  duplicate is an error. Still excluded: `name!(..)` of a macro inside a
+  declaring macro's template.
 - **N7.** A `Type` macro is of the declaring kind, because a type can
-  stand in a signature.
-- **N8.** An expression macro's template declares no implementation.
+  stand in a signature. It names only written declarations; a generated
+  type is named directly where it is used.
+- **N8.** An expression macro's template declares no implementation and
+  carries no `derive` or `wrap`. An implementation is global even inside
+  a block, and expression macros run while bodies are being checked.
 - **N9.** `e.require(X)` on an untyped `Expr`, for variadic macros over
   arguments of different types.
 - **N10.** A macro may branch on an argument's `source` text, since
-  `Static<str>` is comparable. Kept: the text is for messages, and
-  nothing about types leaks through it.
-- **N11.** Deriving `PartialEq` on a type with a hand-written model is
-  reported at the use as a fault of the macro; a macro has no way yet to
-  require the structural model. A class for "has the structural model"
-  would let it; `Structural` of RFC 0052 is stronger than needed.
+  `Static<str>` is comparable. The text is pinned: first token to last,
+  what is between them as written, nothing at the ends
+  (`macro.value.code`). Nothing about types leaks through it.
+- **N11.** The class `DerivedModel` (`macro.model.derived`): the
+  compiler gives it with `#[derive(Model)]`, a derive macro whose proofs
+  open the subject's model requires it, and a use on a type with a
+  hand-written model is an unmet requirement at the derive entry. The
+  owner asked for a trait in place of a special operation, and then
+  whether a hand-written model that is field by field in nature could
+  have it. Deferred: that needs either a per-type obligation or a
+  conversion to the derived model type with round-trip laws, which
+  brings back the shape types; `DerivedModel` can later imply such a
+  trait without changing a macro that requires it.
 
 A fresh-session adversarial review was done on 2026-12-10. Its findings
 and what was done about each are in the issue's log. The reviewer ran

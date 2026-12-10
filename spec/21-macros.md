@@ -137,9 +137,12 @@ type `T`, and `Type<T>` the type `T`. A proposition is an `Expr<Prop>`. A
 proof a macro writes is an `Expr` placed where a proof is expected; what
 it proves is checked where it is placed (`macro.template.proof`). Each
 can be placed in a template (`macro.template.splice`). An `Expr` that is
-an argument of a use gives its `source` text, the text between its first
-and last token as written. Nothing else about code can be read: not its
-structure, and not its type.
+an argument of a use gives its `source` text: the text from the start of
+its first token to the end of its last, with the white space and comments
+between tokens as written and none before or after. The text is a
+`Static<str>` and can be compared as any is, so a macro can tell two
+spellings of one expression apart. Nothing else about code can be read:
+not its structure, and not its type.
 
 r[macro.value.any]
 The index `Any` on a value means its type is one the compiler knows and
@@ -279,6 +282,34 @@ again and no expression of one is typed again; the use checks the stated
 requirements, the arguments (`macro.use.call`) and the assembled code
 (`macro.use.expansion`). A written proof is the one exception: it is
 checked where it is placed (`macro.template.proof`).
+
+r[macro.model.derived]
+`DerivedModel` is a class in `std::class`. A type has it exactly when
+its implementation of `Model` is the one `#[derive(Model)]` generates,
+so that the model of a value is built from the models of its fields, or
+of the fields of its variant. The compiler gives the class with that
+implementation. It has no members and proves nothing more; an
+implementation of it written in a program is rejected, and a type whose
+`Model` is written by hand does not have it. A template may open the
+model of a value of an opaque type into the models of its fields
+(`unfold!` of its model or of a relation on it) only after the macro has
+required `DerivedModel` of that type; without the requirement the
+template is rejected where the macro is declared. A derive macro whose
+proofs speak of the subject's model field by field therefore states
+`s.ty.require(DerivedModel)`, and a use on a type with a hand-written
+model is rejected at the derive entry as an unmet requirement
+(`macro.require`).
+
+```
+macro fn same<S>(s: Struct<S>) -> TraitImpl<S, Same> {
+    s.ty.require(DerivedModel);
+    ..  // templates may now write `unfold!($me == $other)`
+}
+
+#[derive(Same)]          // reject: `Meters` does not have the derived model
+struct Meters { raw: u32 }
+impl Model for Meters { .. }
+```
 
 ```
 for f in s.fields {

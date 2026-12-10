@@ -1,0 +1,18 @@
+{
+  "question": "Is a written implementation of `DerivedModel` rejected?",
+  "spec": [
+    "macro.model.derived"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "DerivedModel"
+  },
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nstruct Meters { raw: u32 }\n\nimpl Model for Meters {\n    type M = Nat;\n    logic fn model(self) -> Nat { self.raw as Nat * 1000 }\n}\n\nimpl DerivedModel for Meters {}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}
