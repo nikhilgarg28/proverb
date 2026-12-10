@@ -1,0 +1,12 @@
+//~ exit 0
+// A default member returning the negation of another member's result:
+// the search splits on the Bool and uses the member's `gives`.
+pub trait PEq {
+    fn eq(&self, other: &Self) -> (r: bool)
+        gives(@(r <==> self == other));
+    fn ne(&self, other: &Self) -> (r: bool)
+        gives(@(r <==> !(self == other)))
+    { !self.eq(&other) }
+}
+
+fn main() -> u32 { 0 }
