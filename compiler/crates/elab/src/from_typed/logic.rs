@@ -1008,7 +1008,7 @@ impl Types<'_> {
         iface: &super::Interface,
         callee: &t::Callee,
         interface: Option<&str>,
-    ) -> R<c::Tm> {
+    ) -> R<(c::Tm, Option<c::Tm>)> {
         if callee.types.len() != m.trait_arity {
             return unsupported(node, "a logical member with type parameters of its own");
         }
@@ -1026,7 +1026,7 @@ impl Types<'_> {
                     .get(self.d.path_of(*path))
                     .and_then(|ms| ms.get(&m.name));
                 match f {
-                    Some(f) => Ok(k::c(f, &[])),
+                    Some(f) => Ok((k::c(f, &[]), self.env.logic_types.get(f).cloned())),
                     None => unsupported(node, "an implementation without this logical member"),
                 }
             }
@@ -1037,15 +1037,30 @@ impl Types<'_> {
                     .iter()
                     .map(|(n, _)| iface.laws.contains(n))
                     .collect();
-                Ok(project_field(
-                    &iface.name,
-                    &iface.params,
-                    &iface.members,
-                    &laws,
-                    &args,
-                    at,
-                    dict,
-                ))
+                let field = |j| {
+                    project_field(
+                        &iface.name,
+                        &iface.params,
+                        &iface.members,
+                        &laws,
+                        &args,
+                        j,
+                        dict.clone(),
+                    )
+                };
+                // its type: the interface's at the arguments, the members
+                // before it projected from the same witness
+                let mut inst: Vec<(String, c::Tm)> = iface
+                    .params
+                    .iter()
+                    .cloned()
+                    .zip(args.iter().cloned())
+                    .collect();
+                for (j, (n, _)) in iface.members[..at].iter().enumerate() {
+                    inst.push((field_var(n), field(j)));
+                }
+                let ty = super::holes::subst_under(&iface.members[at].1, &inst);
+                Ok((field(at), Some(ty)))
             }
             _ => unsupported(node, "a logical member met by a built-in implementation"),
         }
@@ -1291,8 +1306,8 @@ impl Types<'_> {
     /// so the interface's fields depend on the ones before them.
     pub(super) fn member_type(&self, f: &t::FnDecl, r#trait: &str) -> R<c::Tm> {
         let node = self.d.node;
-        if !f.gives.is_empty() || !f.generic.is_empty() {
-            return unsupported(node, "a logical member with `gives` or logical parameters");
+        if !f.gives.is_empty() {
+            return unsupported(node, "a logical member with `gives`");
         }
         let names = super::local_names(f);
         Ok(self.logic_fn_parts(f, &names, false, Some(r#trait))?.ty)
@@ -1675,6 +1690,8 @@ impl Types<'_> {
                     }
                 }
             }
+            // A read of a model is that model: logic moves nothing.
+            K::Use { place, .. } if matches!(place.kind, K::Model(_)) => self.term(place, s),
             // A read of a logical local is the local.
             K::Use { place, .. }
                 if matches!(&place.kind, K::Local(x)
@@ -1799,9 +1816,18 @@ impl Types<'_> {
     /// it is, if any.
     fn hole(&self, node: t::NodeId, goal: c::Tm, callee: &str, s: &mut Scope) -> R<c::Tm> {
         let Some(holes) = &mut s.holes else {
+            // In a run-time body, a proof outside any binder of the logic
+            // is a hole the checker's fill pass gives the search, with the
+            // term it stands in (`elab.hole`).
+            if let Some(id) = s.next_id
+                && s.binders.is_empty()
+            {
+                s.next_id = Some(id + 1);
+                return Ok(super::holes::written(goal, id));
+            }
             return unsupported(
                 node,
-                "a proof left to find for a logic fn's `needs` outside a logic fn",
+                "a proof left to find under a binder outside a logic fn",
             );
         };
         let id = holes.len() as u32;
@@ -2094,6 +2120,111 @@ impl Types<'_> {
         Ok(pi(domain, body))
     }
 
+    /// The arguments of a call of a logic fn or logical member of type
+    /// `ty` (when known), after `generic`: the logical arguments written,
+    /// each one left out found from the types of the arguments after it by
+    /// matching (`logic.fn`), then the arguments.
+    fn logical_args(
+        &self,
+        e: &t::Expr,
+        ty: Option<c::Tm>,
+        generic: &[c::Tm],
+        callee: &t::Callee,
+        args: &[t::Expr],
+        s: &mut Scope,
+    ) -> R<(Vec<c::Tm>, Option<c::Tm>)> {
+        let mut lowered = generic.to_vec();
+        // The callee's type at the arguments so far: each binder's domain
+        // is in the caller's terms.
+        let mut ty = ty;
+        let next = |ty: Option<c::Tm>, v: &c::Tm| match ty {
+            Some(c::Tm::Pi { body, .. }) => Some(super::holes::instantiate(&body, v)),
+            _ => None,
+        };
+        for g in lowered.clone() {
+            ty = next(ty, &g);
+        }
+        // A logical argument written is taken; one left out is found from
+        // the types of the arguments after it, by matching (`logic.fn`).
+        let mut solved: Vec<(String, Option<c::Tm>)> = vec![];
+        for (i, l) in callee.logical.iter().enumerate() {
+            let v = match &l.kind {
+                t::ExprKind::Hole => {
+                    let x = format!("?logical{i}");
+                    solved.push((x.clone(), None));
+                    c::Tm::Var { x }
+                }
+                _ => self.term(l, s)?,
+            };
+            ty = next(ty, &v);
+            lowered.push(v);
+        }
+        for a in args {
+            // A proof left to find is due at the callee's parameter.
+            let mut t = match (&a.kind, &ty) {
+                (t::ExprKind::Hole, Some(c::Tm::Pi { domain, .. })) => {
+                    self.hole(a.node, (**domain).clone(), "", s)?
+                }
+                _ => self.term(a, s)?,
+            };
+            if let Some(c::Tm::Pi { domain, .. }) = &ty {
+                // A `Nat` where the callee takes an `Int` is that `Int`.
+                if **domain == k::c("Int", &[]) && self.sort(a.node, a.ty)? == Sort::Nat {
+                    t = k::int_of_nat(t);
+                }
+                if !solved.is_empty() {
+                    let given = self.arg_type(a, &t, s)?;
+                    first_order_match(domain, &given, &mut solved);
+                }
+            }
+            ty = next(ty, &t);
+            lowered.push(t);
+        }
+        let mut found = vec![];
+        let mut open = false;
+        for (x, v) in solved {
+            let v = match v {
+                Some(v) => v,
+                // In a run-time body, one left open is a hole that the
+                // type wanted where the call stands determines: the call
+                // is written at its type, for the search to match
+                // (`elab.hole`).
+                None if s.holes.is_none()
+                    && let Some(id) = s.next_id
+                    && ty.is_some() =>
+                {
+                    s.next_id = Some(id + 1);
+                    open = true;
+                    c::Tm::Hole { id }
+                }
+                None => {
+                    return unsupported(
+                        e.node,
+                        "a logical argument its arguments do not determine",
+                    );
+                }
+            };
+            found.push((x, v));
+        }
+        let at = |t: c::Tm| if found.is_empty() { t } else { t.subst(&found) };
+        let result = ty.filter(|_| open).map(&at);
+        Ok((lowered.into_iter().map(at).collect(), result))
+    }
+
+    /// A call of `f` at `args`; one with logical arguments left open is
+    /// written at its type `result` (see [`Self::logical_args`]).
+    fn call_at(f: c::Tm, args: Vec<c::Tm>, result: Option<c::Tm>) -> c::Tm {
+        let call = k::apps(f, args);
+        match result {
+            Some(ty) => c::Tm::LetE {
+                ty: Box::new(ty),
+                value: Box::new(call),
+                body: Box::new(c::Tm::Bound { i: 0 }),
+            },
+            None => call,
+        }
+    }
+
     /// A call of a logic fn: the application of its definition, named by
     /// its path (`logic.fn`).
     fn logic_call(
@@ -2110,32 +2241,31 @@ impl Types<'_> {
             && let Some(t::ImplRef::Bound(_, ty)) = callee.impls.first()
             && self.bound_param(*ty) == Some("Self")
         {
-            if !needs.is_empty() || !callee.logical.is_empty() {
-                return unsupported(e.node, "a logical member with `needs` or logical arguments");
+            if !needs.is_empty() {
+                return unsupported(e.node, "a logical member with `needs`");
             }
-            let args = args
-                .iter()
-                .map(|a| self.term(a, s))
-                .collect::<R<Vec<_>>>()?;
-            return Ok(k::apps(
-                c::Tm::Var {
-                    x: field_var(&m.name),
-                },
-                args,
-            ));
+            let f = c::Tm::Var {
+                x: field_var(&m.name),
+            };
+            // its type: the interface's, over the trait's own variables
+            let ty = self
+                .env
+                .interfaces
+                .get(&m.r#trait)
+                .and_then(|i| i.members.iter().find(|(n, _)| *n == m.name))
+                .map(|(_, t)| t.clone());
+            let (args, result) = self.logical_args(e, ty, &[], callee, args, s)?;
+            return Ok(Self::call_at(f, args, result));
         }
         if let Some(m) = self.env.members.get(path)
             && let Some(iface) = self.env.interfaces.get(&m.r#trait)
         {
-            if !needs.is_empty() || !callee.logical.is_empty() {
-                return unsupported(e.node, "a logical member with `needs` or logical arguments");
+            if !needs.is_empty() {
+                return unsupported(e.node, "a logical member with `needs`");
             }
-            let f = self.member_at(e.node, m, iface, callee, s.interface.as_deref())?;
-            let args = args
-                .iter()
-                .map(|a| self.term(a, s))
-                .collect::<R<Vec<_>>>()?;
-            return Ok(k::apps(f, args));
+            let (f, ty) = self.member_at(e.node, m, iface, callee, s.interface.as_deref())?;
+            let (args, result) = self.logical_args(e, ty, &[], callee, args, s)?;
+            return Ok(Self::call_at(f, args, result));
         }
         let path = self.d.path_of(callee.item);
         if let Some(this) = &s.this
@@ -2166,60 +2296,13 @@ impl Types<'_> {
             }) => v.clone(),
             _ => k::c(path, &[]),
         };
-        let mut lowered = generic;
-        // The callee's type at the arguments so far: each binder's domain
-        // is in the caller's terms.
-        let mut ty = self.env.logic_types.get(path).cloned();
-        let next = |ty: Option<c::Tm>, v: &c::Tm| match ty {
-            Some(c::Tm::Pi { body, .. }) => Some(super::holes::instantiate(&body, v)),
-            _ => None,
-        };
-        for g in lowered.clone() {
-            ty = next(ty, &g);
-        }
-        // A logical argument written is taken; one left out is found from
-        // the types of the arguments after it, by matching (`logic.fn`).
-        let mut solved: Vec<(String, Option<c::Tm>)> = vec![];
-        for (i, l) in callee.logical.iter().enumerate() {
-            let v = match &l.kind {
-                t::ExprKind::Hole => {
-                    let x = format!("?logical{i}");
-                    solved.push((x.clone(), None));
-                    c::Tm::Var { x }
-                }
-                _ => self.term(l, s)?,
-            };
-            ty = next(ty, &v);
-            lowered.push(v);
-        }
-        for a in args {
-            let mut t = self.term(a, s)?;
-            if let Some(c::Tm::Pi { domain, .. }) = &ty {
-                // A `Nat` where the callee takes an `Int` is that `Int`.
-                if **domain == k::c("Int", &[]) && self.sort(a.node, a.ty)? == Sort::Nat {
-                    t = k::int_of_nat(t);
-                }
-                if !solved.is_empty() {
-                    let given = self.arg_type(a, &t, s)?;
-                    first_order_match(domain, &given, &mut solved);
-                }
-            }
-            ty = next(ty, &t);
-            lowered.push(t);
-        }
-        let mut found = vec![];
-        for (x, v) in solved {
-            let Some(v) = v else {
-                return unsupported(e.node, "a logical argument its arguments do not determine");
-            };
-            found.push((x, v));
-        }
-        let args: Vec<c::Tm> = lowered
-            .into_iter()
-            .map(|t| if found.is_empty() { t } else { t.subst(&found) })
-            .collect();
+        let ty = self.env.logic_types.get(path).cloned();
+        let (args, result) = self.logical_args(e, ty, &generic, callee, args, s)?;
         if needs.is_empty() {
-            return Ok(k::apps(f, args));
+            return Ok(Self::call_at(f, args, result));
+        }
+        if result.is_some() {
+            return unsupported(e.node, "a logical argument its arguments do not determine");
         }
         let proofs = self.needs_at(e, path, &args, needs, s)?;
         Ok(k::apps(f, args.into_iter().chain(proofs)))
