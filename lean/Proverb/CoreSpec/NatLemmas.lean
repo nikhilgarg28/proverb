@@ -494,9 +494,44 @@ theorem div_mod_eq (n m : Nat) : n = Nat.add (Nat.mul (natDiv n m) m) (natMod n 
     show n = Nat.add (Nat.mul (divGo (Nat.succ n) n (Nat.succ j)) (Nat.succ j)) (modGo (Nat.succ n) n (Nat.succ j))
     exact divmod_eq _ _ _ (succ_le_succ' 0 j (zero_le' j)) (le_add _ _)
 
+/-! ## Two's complement
+
+`ofBits h r` is the signed value whose bits are `r`, at a width whose sign
+bit is worth `h` (`h = 2^(W-1)`): `r` itself below `h`, else `r - 2h`,
+written `negSucc (2h - 1 - r)`. It is the prelude's `Int.ofBits`. -/
+
+noncomputable def ofBits (h r : Nat) : Int :=
+  Bool.rec (motive := fun _ => Int) (Int.negSucc (Nat.sub (Nat.pred (Nat.add h h)) r)) (Int.ofNat r)
+    (Nat.ble (Nat.succ r) h)
+
+theorem sub_pred' (a b : Nat) : Nat.sub (Nat.pred a) b = Nat.pred (Nat.sub a b) := by
+  induction b with
+  | zero => rfl
+  | succ k ih =>
+    show Nat.pred (Nat.sub (Nat.pred a) k) = Nat.pred (Nat.pred (Nat.sub a k))
+    rw [ih]
+
+theorem sub_le_sub_left' (a b c : Nat) (h : Nat.le b c) : Nat.le (Nat.sub a c) (Nat.sub a b) := by
+  induction h with
+  | refl => exact Nat.le.refl
+  | step _ ih => exact le_trans _ _ _ (pred_le _) ih
+
+/-- Every `ofBits h r` fits a signed snapshot of that width: its magnitude
+(`n` for `ofNat n` and `negSucc n`) is at most `h - 1`. -/
+theorem ofBits_fits (h r : Nat) :
+    Nat.le (Int.rec (motive := fun _ => Nat) (fun n => n) (fun n => n) (ofBits h r)) (Nat.pred h) := by
+  unfold ofBits
+  cases hb : Nat.ble (Nat.succ r) h with
+  | true => exact pred_le_pred' _ _ (ble_true_le _ _ hb)
+  | false =>
+    have k : Nat.le h r := le_of_succ_le_succ' _ _ (ble_false_lt _ _ hb)
+    show Nat.le (Nat.sub (Nat.pred (Nat.add h h)) r) (Nat.pred h)
+    have e : Nat.sub (Nat.pred (Nat.add h h)) h = Nat.pred h := by
+      rw [sub_pred', add_sub_cancel_left']
+    exact le_trans _ _ _ (sub_le_sub_left' _ _ _ k) (le_of_eq' _ _ e)
 
 #export_definitions exported [
-  "Nat.mod_lt", mod_lt; "Nat.div_mod_eq", div_mod_eq;
+  "Nat.mod_lt", mod_lt; "Nat.div_mod_eq", div_mod_eq; "Int.ofBits_fits", ofBits_fits;
 
   "Int.subNatNat_nonneg", subNatNat_nonneg; "Int.mul_ofNat_nonneg", mul_ofNat_nonneg;
   "Int.tmod_nonneg", tmod_nonneg;

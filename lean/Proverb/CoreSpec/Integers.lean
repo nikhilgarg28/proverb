@@ -554,10 +554,25 @@ def natDiv : ProofKernel.Definition :=
   defn "Nat.div" natFn2 <| .lam "n" nat <| .lam "m" nat <|
     bnat (ap (.c "Nat.divGo") [succ (.v "n"), .v "n", .v "m"]) (.nat 0) (ap (.c "Nat.beq") [.v "m", .nat 0])
 
+/-- Two's complement (`ops.int.wrapping`): `Int.toBits m x` is the
+unsigned value below `m = 2^W` with the bits of `x`, and `Int.ofBits h r`
+the signed value with the bits `r`, `h = 2^(W-1)` (`NatLemmas.ofBits`). -/
+def toBits : ProofKernel.Definition :=
+  defn "Int.toBits" (.pi "_" nat (.pi "_" int nat)) <|
+    .lam "m" nat <| .lam "x" int <|
+      casesInt nat (.v "x") "n" (.v "n") (ap (.c "Nat.sub") [.app (.c "Nat.pred") (.v "m"), .v "n"])
+
+def ofBits : ProofKernel.Definition :=
+  defn "Int.ofBits" (.pi "_" nat (.pi "_" nat int)) <|
+    .lam "h" nat <| .lam "r" nat <|
+      casesBool int (nble (succ (.v "r")) (.v "h"))
+        (negSucc (ap (.c "Nat.sub") [.app (.c "Nat.pred") (ap (.c "Nat.add") [.v "h", .v "h"]), .v "r"]))
+        (ofNat (.v "r"))
+
 /-- The definitions, each after those it names. -/
 def definitions : List ProofKernel.Definition :=
   [modGo, divGo, natMod, natDiv, order false, order true, negOfNat, subNatNat, neg, add, sub, mul, tdiv, tmod, pow2, toNat, shl, shr,
-   intLand, intLor, intXor, intLnot, intShl, intShr,
+   intLand, intLor, intXor, intLnot, intShl, intShr, toBits,
    boolNot, boolAnd, boolOr, intBeq, intOrder false, intOrder true,
    beqSound, zeroLe, succLeSucc, bleSound, intBeqSound, intOrderSound false, intOrderSound true,
    natRefl "Nat.beq", natRefl "Nat.ble", beqComplete, bleStep, bleComplete, intBeqComplete,
@@ -565,7 +580,7 @@ def definitions : List ProofKernel.Definition :=
    refute "Nat.beq" nat (eqT nat), refute "Nat.ble" nat natLe, refute "Int.beq" int (eqT int),
    refute "Int.ble" int (fun a b => ap (.c "Int.le") [a, b]),
    refute "Int.blt" int (fun a b => ap (.c "Int.lt") [a, b]), notEq true, notEq false,
-   eqNe true, eqNe false] ++
+   eqNe true, eqNe false, ofBits] ++
    Exported.merge NatLemmas.definitions LinLemmas.definitions
 
 /-- A program with integer order and arithmetic. -/
