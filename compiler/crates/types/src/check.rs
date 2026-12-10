@@ -5882,9 +5882,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let receiver = if place {
             let value = self.check(first_expr(head)?, None);
             self.absorb(value);
-            if head.child(K::Mut).is_none() {
-                return None;
-            }
+            head.child(K::Mut)?;
             value
         } else {
             let value = self.check(head, None);
