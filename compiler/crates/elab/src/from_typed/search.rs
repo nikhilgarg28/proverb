@@ -41,18 +41,33 @@ fn fact(
     l: &[(String, c::LogicalTy)],
     a: &c::LogicalTy,
 ) -> Option<c::Tm> {
-    if let Some((x, _)) = l
-        .iter()
-        .rev()
-        .find(|(_, b)| matches!(b, c::LogicalTy::Ty { .. }) && k.conv(l, b, a))
-    {
-        return Some(c::Tm::Var { x: x.clone() });
-    }
-    facts(l)
+    let c::LogicalTy::Ty { r#type: goal } = a else {
+        return l
+            .iter()
+            .rev()
+            .find(|(_, b)| matches!(b, c::LogicalTy::Ty { .. }) && k.conv(l, b, a))
+            .map(|(x, _)| c::Tm::Var { x: x.clone() });
+    };
+    // The facts in scope, newest first, then the parts of conjunctions,
+    // compared with the goal in one pass of the kernel.
+    let parts: Vec<(c::Tm, c::Tm)> = facts(l)
         .into_iter()
         .filter(|(p, _)| !matches!(p, c::Tm::Var { .. }))
-        .find(|(_, b)| k.conv(l, &c::LogicalTy::Ty { r#type: b.clone() }, a))
-        .map(|(p, _)| p)
+        .collect();
+    let mut proofs: Vec<c::Tm> = vec![];
+    let mut props: Vec<&c::Tm> = vec![];
+    for (x, b) in l.iter().rev() {
+        if let c::LogicalTy::Ty { r#type } = b {
+            proofs.push(c::Tm::Var { x: x.clone() });
+            props.push(r#type);
+        }
+    }
+    for (p, b) in &parts {
+        proofs.push(p.clone());
+        props.push(b);
+    }
+    let i = k.first_same(l, goal, &props)?;
+    Some(proofs.swap_remove(i))
 }
 
 /// [`facts`], for the `linear` procedure.
