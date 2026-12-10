@@ -1,0 +1,10 @@
+//~ exit 7
+// A tuple result's named parts read where the tuple is written out: the
+// search takes a field of a record value as that value (iota).
+fn split(x: u32) -> (r: u32, o: bool) gives(@(r === x && (o <==> 256 <= x))) {
+    (x, 256 <= x)
+}
+fn main() -> u32 {
+    let (r, o) = split(7);
+    if o { 0 } else { r }
+}
