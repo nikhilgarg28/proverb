@@ -185,7 +185,7 @@ fn run(
             return (check::check_fn(&cx, id), Some((key, None)));
         }
         if let Some(wire) = cache.read("typed-body", signature.file.0 as usize, i, key)
-            && let Some(body) = replay::decode_body(&sigs, decl, &wire)
+            && let Some(body) = replay::decode_body(&sigs, signature.file, decl, &wire)
         {
             return (body, Some((key, Some(true))));
         }
