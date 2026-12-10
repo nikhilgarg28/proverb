@@ -90,14 +90,18 @@ associated types with known definitions are replaced.
 r[core.any.open]
 
 ```
-G(p) = t  or  G(p) = lent(M) over t      p : Any<|S: I.., a: A..| T>
+G(p) = t  or  G(p) = lent(M) over t      p : U      U = Any<|S: I.., a: A..| T>
 m = the access of p here
 p not used against a hold in force; no hold in force on a part of p
 S.., a.. not bound in D, G, L, an enclosing open, or the function's parameters
 D; J; G[p -> open(m, t) { any -> e }]; L, a: A.. |- s : R      S.. bounded by I.., e fresh
 ----------------------------------------------
-D; J; G; L |- open p as <S.., a..> { s } : R
+D; J; G; L |- open p: U as <S.., a..> { s } : R
 ```
+
+The statement writes the type `U` of the place it opens, and is rejected
+when `U` is not the type of `p`. The opened names and their bounds can then
+be read from the statement alone, before the body is checked.
 
 The open place `p` has one component, the payload place `p@any`, of type `T`
 with the binders replaced by the names `S.., a..`. Its content `e` is a new

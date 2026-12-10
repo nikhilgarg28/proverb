@@ -22,6 +22,11 @@ only the current rules; the history lives here.
   `core.dyn.erasure` and `core.dyn.steps` gain the new forms.
 - `gen.any.type`: a binder's bound names each trait at most once. Before:
   repeats with different arguments were allowed.
+- `core.any.open`, after acceptance and by the owner's decision: the
+  statement writes the type of the place it opens, `open p: U as <S..> { s }`,
+  and is rejected when `U` is not the place's type. Before: `open p as
+  <S..> { s }`. Found while building the Lean model: with the type written,
+  the opened names and their bounds are known before the body is checked.
 
 ### Trait values amended (RFC 0053)
 

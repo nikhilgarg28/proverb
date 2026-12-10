@@ -115,7 +115,7 @@ s ::= var x: T; s                             declare a place, uninitialized
     | destruct p; s                           open and consume the enclosing struct obligation
     | pack p using (t..); s                   close it; t.. prove the dependent fields' index equalities;
                                               or close an open trait value place (core.any.close)
-    | open p as <S.., a..> { s }              open a trait value place for a block (core.any.open)
+    | open p: T as <S.., a..> { s }           open a trait value place of type T for a block (core.any.open)
     | case o of { V(x..) => s | .. }          branch on an enum tag or a bool, by value
     | case M p of { V => s | .. }             branch on the tag of a place; payload is p@V in each arm
     | select p as V using t; s                fix the variant of a union place; t proves it
@@ -815,7 +815,7 @@ The remaining forms step as follows.
 | A checked primitive | Compute; on overflow, go to the abort state |
 | `abort` | Go to the abort state |
 | `Any<..>[C..; t..](o)` | Evaluate `o`; store the witness cell holding `C..` (frame substituted), then its cells |
-| `open p as <..> { s }` | Bind the opened type names to the types in the witness cell at `p`; continue with `s` |
+| `open p: T as <..> { s }` | Bind the opened type names to the types in the witness cell at `p`; continue with `s` |
 
 r[core.dyn.stuck]
 A state is *stuck* when no step applies and it is neither a return from the
