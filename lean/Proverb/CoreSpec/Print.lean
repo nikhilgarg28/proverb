@@ -149,6 +149,19 @@ partial def ty : CTy KTm KTy → String
   | .never => "!"
   | .param n => n
   | .logical A => kty A
+  -- `Any<|S: I.., a: A..| T>`, binders printed by their position names
+  -- (`core.any.type`): `%any0.i` for a type binder, `%anyl0.j` for a logical
+  -- one, counted from this trait value outward.
+  | .any bs ls body =>
+      let tys := bs.mapIdx fun i (bounds, maybeLinear) =>
+        let bs' := (if maybeLinear then ["?Discard"] else [])
+          ++ bounds.map fun (I, args) => if args.isEmpty then I else I ++ "<" ++ commas (args.map ty) ++ ">"
+        anyBinder 0 i ++ (if bs'.isEmpty then "" else ": " ++ " + ".intercalate bs')
+      let logicals := ls.mapIdx fun j A => anyLogical 0 j ++ ": " ++ kty A
+      let binders := match logicals with
+        | [] => commas tys
+        | _ => commas tys ++ "; " ++ commas logicals
+      "Any<|" ++ binders ++ "| " ++ ty body ++ ">"
 
 def const : CoreSpec.Const → String
   | .int v w s z => toString v ++ (if s then "i" else "u") ++ (if z then "size" else toString w)
@@ -165,6 +178,7 @@ partial def place : Place KTm KTy → String
   | .elem p o t => place p ++ "[" ++ operand o ++ "; " ++ term t ++ "]"
   | .range p lo hi t => place p ++ "[" ++ operand lo ++ ".." ++ operand hi ++ "; " ++ term t ++ "]"
   | .payload p v => place p ++ "@" ++ v
+  | .anyPayload p => place p ++ "@any"
 partial def operand : Operand KTm KTy → String
   | .copy p => "copy " ++ place p
   | .move p => "move " ++ place p
@@ -223,6 +237,7 @@ def rval : RVal KTm KTy → String
   | .array t os => "array<" ++ ty t ++ ">[" ++ commas (os.map operand) ++ "]"
   | .repeated o n => "[" ++ operand o ++ "; " ++ toString n ++ "]"
   | .len p => "len(&" ++ place p ++ ")"
+  | .anyMk t Cs ts o => ty t ++ "[" ++ commas (Cs.map ty) ++ "; " ++ commas (ts.map term) ++ "](" ++ operand o ++ ")"
 
 /-- `[x -> v, ..]`, nothing when nothing is listed. -/
 def listed : List (String × String) → String
@@ -254,6 +269,9 @@ partial def stmt (d : Nat) : Stmt KTm KTy → String
       indent d ++ "case " ++ (if x then "&mut " else "&") ++ place p ++ " as " ++ h ++ " of {\n"
         ++ String.join (arms.map fun (v, s) => arm v s)
         ++ indent d ++ "}\n"
+  | .openAny p t xs ls body =>
+      indent d ++ "open " ++ place p ++ ": " ++ ty t ++ " as <" ++ commas (xs ++ ls) ++ "> {\n"
+        ++ stmt (d + 1) body ++ indent d ++ "}\n"
   | .select p v t s => line ("select " ++ place p ++ " as " ++ v ++ " using " ++ term t ++ ";") s
   | .join j ls ps body s =>
       indent d ++ "join " ++ j ++ listed ls ++ params ps ++ " = {\n" ++ stmt (d + 1) body

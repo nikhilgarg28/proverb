@@ -46,6 +46,8 @@ structure Oracle (Tm LT : Type) where
   implements : CTy Tm LT → Bound Tm LT → Bool
   copy : CTy Tm LT → Bool
   plain : CTy Tm LT → Bool
+  /-- `Decls.anyType`. -/
+  anyType : CTy Tm LT → Bool := fun _ => true
   droppable : CTy Tm LT → Bool
   dependedOn : CTy Tm LT → String → Bool
   destructible : CTy Tm LT → Bool
@@ -161,6 +163,7 @@ def exclusive (S : State Tm LT) (p : RPlace Tm) : Bool :=
     match S.lookup x with
     | none => false
     | some l =>
+      !l.content.sharedOpenOn p.path &&
       match l.access with
       | .owned => true
       | .lent e => e
@@ -215,6 +218,7 @@ def through : CTy Tm LT → List (RProj Tm) → Bool
     match payloadOf D T v with
     | some Us => through (.tuple Us) π
     | none => false
+  | _, .any :: _ => false
 
 /-- `Replace`. -/
 def replace : CTy Tm LT → Content Tm LT → List (RProj Tm) → Content Tm LT →
@@ -226,6 +230,9 @@ def replace : CTy Tm LT → Content Tm LT → List (RProj Tm) → Content Tm LT 
       let c1 ← replace U c π c'
       pure (.opened (fs.map fun e => if e.1 = f then (f, U, c1) else e) ob)
     | none => throw (err "core.syntax.places" s!"the open place has no field {f}")
+  | _, .anyOpen m t U c, .any :: π, c' => do
+    let c1 ← replace U c π c'
+    pure (.anyOpen m t U c1)
   | T, .whole t, j :: π, .whole v =>
     if through D O T (j :: π) then pure (.whole (K.withPath t (j :: π) v))
     else throw (err "core.check.call.part" "the path leaves the value or goes through a field a sibling's type mentions")
@@ -487,6 +494,7 @@ def place (S : State Tm LT) : Place Tm LT → M Tm (RPlace Tm × CTy Tm LT × Co
         | none => throw (err "core.syntax.places" s!"no field {f}")
       | none => throw (err "core.syntax.places" s!"a field {f} of a type that has no fields")
     | .moved => throw (err "core.check.unpack" s!"the field {f} of a moved-out place")
+    | .anyOpen .. => throw (err "core.any.open" s!"the field {f} of an open trait value; its payload is p@any")
   | .elem p o pr => do
     let (rp, T, c) ← place S p
     let .whole t := c | throw (err "core.check.element" "an element of a place that is not whole")
@@ -517,6 +525,10 @@ def place (S : State Tm LT) : Place Tm LT → M Tm (RPlace Tm × CTy Tm LT × Co
     need (S.known.contains (rp, v)) (err "core.check.select" s!"the variant {v} is not known here")
     let some Us := payloadOf D T v | throw (err "core.check.case" s!"no variant {v}")
     pure (rp.push (.payload v), .tuple Us, .whole (S.payloadTerm K rp v t))
+  | .anyPayload p => do
+    let (rp, _, c) ← place S p
+    let .anyOpen _ _ U c := c | throw (err "core.any.open" "p@any of a place that is not an open trait value")
+    pure (rp.push .any, U, c)
 
 /-- `OperandOk`. -/
 def operand (S : State Tm LT) : Operand Tm LT → M Tm (CTy Tm LT × Tm × State Tm LT)
@@ -868,7 +880,37 @@ def enters (base : State Tm LT) (listed : List (String × String)) (params : Lis
       payloads := base.payloads.filter fun e =>
         match e.1.root with
         | .loc x => x ∉ listed.map Prod.fst
-        | .stat _ => true }
+        | .stat _ => true
+      opened := base.opened
+      openParams := base.openParams
+      closedVars := base.closedVars }
+
+/-! ## Trait values (chapter 25) -/
+
+/-- The open names (`State.openName`). -/
+def openNames (S : State Tm LT) : List String :=
+  S.openParams ++ S.opened.map Prod.fst ++
+    (S.logic.map Prod.fst).filter (!S.closedVars.contains ·)
+
+def mentionsName (T : CTy Tm LT) (x : String) : Bool :=
+  T.mentions x (K.occursTm x) (K.occurs x)
+
+/-- `TypeWitnessOk`. -/
+def typeWitnessOk (S : State Tm LT) (T C : CTy Tm LT) : Bool :=
+  let opened := S.opened.map Prod.fst
+  (match C with
+    | .param a =>
+      match S.opened.lookup a with
+      | some U => (openNames S).all fun x =>
+          opened.contains x || !mentionsName K U x || mentionsName K T x
+      | none => false
+    | _ => false) ||
+  (((S.openParams ++ opened).all fun a => !mentionsName K C a) &&
+    (openNames S).all fun x => !mentionsName K C x || mentionsName K T x)
+
+/-- `LogicWitnessOk`. -/
+def logicWitnessOk (S : State Tm LT) (t : Tm) : Bool :=
+  (S.opened.any fun e => t == K.var e.1) || (openNames S).all fun x => !K.occursTm x t
 
 /-! ## Right-hand sides -/
 
@@ -963,6 +1005,28 @@ def rval (S : State Tm LT) : RVal Tm LT → M Tm (CTy Tm LT × Tm × State Tm LT
     need T.unsized (err "core.check.len" "not a slice or text")
     need (canRead K S rp) (err "core.check.hold" "the place is held by &mut")
     pure (.int D.usize false true, K.len t, S)
+  | .anyMk T Cs ts o => do
+    let .any binders ls body := T | throw (err "core.any.construct" "the type built is not a trait value type")
+    need (O.anyType T) (err "core.any.type"
+      "a binder names a trait twice or out of declaration order, or the body holds a hidden type inline")
+    need (Cs.length == binders.length && ts.length == ls.length)
+      (err "core.any.construct" "the witnesses differ in number from the binders")
+    let (U, _, S1) ← operand K D O S o
+    need (O.convTy S.logic [] U (anyAt K Cs ts body))
+      (err "core.any.construct" "the value is not of the body's type at the witnesses")
+    need ((binders.zip Cs).all fun e => (boundsAt K Cs ts e.1.1).all fun b => O.implements e.2 b)
+      (err "core.any.construct" "a witness does not meet its binder's bound")
+    need ((binders.zip Cs).all fun e => e.1.2 || !O.linear e.2)
+      (err "core.any.construct" "a linear witness for a binder whose bound is not ?Discard")
+    let σ : Inst Tm LT := { terms := ts.mapIdx fun j t => (anyLogical 0 j, t) }
+    need ((ls.zip ts).all fun e => O.hasType S.logic e.2 (K.subst σ e.1))
+      (err "core.any.construct" "a logical witness does not have its binder's type")
+    need (Cs.all (typeWitnessOk K S T)) (err "core.any.witness"
+      "a witness mentions a name that is not closed and that the trait value type does not mention")
+    need (ts.all (logicWitnessOk K S))
+      (err "core.any.witness" "a logical witness mentions a name that is not closed")
+    let x ← fresh S1
+    pure (T, K.var x, S1.addLogic [(x, K.snap T)])
 
 /-! ## Holds -/
 
@@ -973,7 +1037,7 @@ def yieldedWhole : Content Tm LT → Chk (List Tm)
     match e.2.2 with
     | .whole t => pure t
     | _ => throw (err "core.check.release" "a yielded component is not whole")
-  | .moved => throw (err "core.check.release" "the yielded place is not whole")
+  | .moved | .anyOpen .. => throw (err "core.check.release" "the yielded place is not whole")
 
 /-- `Releases`. The names `zs` are given for the hold of an accessor call. -/
 def releases (S : State Tm LT) (x : String) (zs : List String) : Chk (State Tm LT) := do
@@ -1058,6 +1122,7 @@ def discardable (T : CTy Tm LT) (c : Content Tm LT) : Bool :=
   match c with
   | .moved => true
   | .whole _ => O.plain T
+  | .anyOpen .. => false
   | .opened fs ob =>
     O.plain T || (!ob && fs.attach.all fun e =>
       have : sizeOf e.1.2.2 < 1 + sizeOf fs + 1 := by
@@ -1083,7 +1148,7 @@ def dropSelf (sig : FnSig Tm LT) (S : State Tm LT) : Bool :=
           match e.2.2 with
           | .moved => true
           | .whole _ => O.plain e.2.1 || O.droppable e.2.1
-          | .opened _ _ => false
+          | .opened _ _ | .anyOpen .. => false
       | _ => false
 
 /-- The end of a function: what `return` and `return places` share
@@ -1169,6 +1234,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
       let S1 ← writes K D O S rp (.opened (fs.map fun e => (e.1, e.2, .moved)) false)
       inRest <| checkStmt sig J S1 s
     | .opened _ _ => throw (err "core.check.unpack" "the place is already open")
+    | .anyOpen .. => throw (err "core.check.unpack" "the place is an open trait value")
   | .destruct p s => do
     let (rp, T, c) ← place K D O S p
     let .whole t := c | throw (err "core.check.destruct" "the place is not whole")
@@ -1185,22 +1251,60 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     inRest <| checkStmt sig J S1 s
   | .pack p proofs s => do
     let (rp, T, c) ← place K D O S p
-    let .opened cs _ := c | throw (err "core.check.pack" "the place is not open")
-    let some fs := D.fieldsOf T | throw (err "core.check.pack" "not a struct")
-    need (cs.map Prod.fst == fs.map Prod.fst) (err "core.check.pack" "the open fields are not the struct's")
-    let ts ← cs.mapM fun e =>
-      match e.2.2 with
-      | .whole t => pure t
-      | _ => throw (err "core.check.pack" s!"the field {e.1} is not whole")
-    let σ : Inst Tm LT := { terms := (cs.map Prod.fst).zip ts }
-    need (cs.all fun e =>
-        match fs.lookup e.1 with
-        | some U => O.convTy S.logic proofs e.2.1 (K.substTy σ U)
-        | none => true)
-      (err "core.check.pack" "a field's type is not its declared type at the fields' values")
-    need (canWrite K S rp) (err "core.check.hold" "the place is held, or is not exclusive")
-    let S1 ← writes K D O S rp (.whole (K.struct T ((cs.map Prod.fst).zip ts)))
-    inRest <| checkStmt sig J S1 s
+    if let .anyOpen m t _ pc := c then
+      -- `core.any.close`
+      need proofs.isEmpty (err "core.any.close" "pack of a trait value takes no proofs")
+      let .whole _ := pc | throw (err "core.any.close" "the payload is not whole")
+      need (S.held.all fun e => !(rp.push .any).prefixOf e.1)
+        (err "core.any.close" "a hold on the payload is in force")
+      let x ← fresh S
+      let t' := if m == .shr then t else K.var x
+      let S1 ← writes K D O S rp (.whole t')
+      inRest <| checkStmt sig J (S1.addLogic [(x, K.snap T)]) s
+    else do
+      let .opened cs _ := c | throw (err "core.check.pack" "the place is not open")
+      let some fs := D.fieldsOf T | throw (err "core.check.pack" "not a struct")
+      need (cs.map Prod.fst == fs.map Prod.fst) (err "core.check.pack" "the open fields are not the struct's")
+      let ts ← cs.mapM fun e =>
+        match e.2.2 with
+        | .whole t => pure t
+        | _ => throw (err "core.check.pack" s!"the field {e.1} is not whole")
+      let σ : Inst Tm LT := { terms := (cs.map Prod.fst).zip ts }
+      need (cs.all fun e =>
+          match fs.lookup e.1 with
+          | some U => O.convTy S.logic proofs e.2.1 (K.substTy σ U)
+          | none => true)
+        (err "core.check.pack" "a field's type is not its declared type at the fields' values")
+      need (canWrite K S rp) (err "core.check.hold" "the place is held, or is not exclusive")
+      let S1 ← writes K D O S rp (.whole (K.struct T ((cs.map Prod.fst).zip ts)))
+      inRest <| checkStmt sig J S1 s
+  | .openAny p T names lnames body => do
+    let (rp, T', c) ← place K D O S p
+    let .whole t := c | throw (err "core.any.open" "the place is not whole")
+    need (O.convTy S.logic [] T' T) (err "core.any.open" "the place is not of the type the open writes")
+    let .any binders ls bodyTy := T | throw (err "core.any.open" "the place is not a trait value")
+    need ((rp.root matches .loc _) && rp.path.all fun j => j matches .any || j matches .field _)
+      (err "core.any.open" "an element, a range, a payload of a variant or a static is not opened; hold it by & first")
+    need (names.length == binders.length && lnames.length == ls.length)
+      (err "core.any.open" "the names differ in number from the binders")
+    let e ← fresh S
+    need (decide (e :: names ++ lnames).Nodup && (names ++ lnames).all fun y =>
+        decide (y ∉ S.names) && !S.openParams.contains y && !(S.opened.map Prod.fst).contains y)
+      (err "core.any.open" "the names an open binds are not fresh")
+    let isOwned : Bool := match rp.root with
+      | .loc x => (S.lookup x).any fun l => l.access == .owned
+      | .stat _ => false
+    let m : Mode ←
+      if canWrite K S rp then pure (if isOwned then .val else .mut)
+      else if canRead K S rp then pure .shr
+      else throw (err "core.check.hold" "the place is held by &mut")
+    let Cs := names.map CTy.param
+    let ts := lnames.map K.var
+    need ((names.zip binders).all fun q => (boundsAt K Cs ts q.2.1).all fun b => O.implements (.param q.1) b)
+      (err "core.any.open" "the declarations do not give an opened type its binder's bounds")
+    let U := anyAt K Cs ts bodyTy
+    let S1 ← writes K D O S rp (.anyOpen m t U (.whole (K.var e)))
+    inChild 0 <| checkStmt sig J (openedState K (S1.addLogic [(e, K.snap U)]) T binders ls names lnames) body
   | .case o h arms => do
     let (T, t, S1) ← operand K D O S o
     let some vs := D.variants T | throw (err "core.check.case" "not an enum or a bool")
@@ -1307,6 +1411,8 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let .owned R := sig.ret | throw (err "core.check.return" "an accessor returns places")
     let (T, t, S1) ← operand K D O S o
     need (O.convTy S1.logic [] T R) (err "core.check.return" "the result has another type")
+    need (S1.locals.all fun e => !e.2.content.hasAnyOpen)
+      (err "core.any.exit" "a trait value is still open at a return; pack it first")
     need (S1.locals.all fun e => e.2.access != .owned || discardable O e.2.ty e.2.content)
       (err "core.check.return" "a local is neither moved-out nor plain")
     need (dropSelf O sig S1) (err "core.check.drop-def" "self is neither whole nor open with droppable fields")
@@ -1317,6 +1423,8 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let (ts, rps, hs) ← yields K D O sig S ps cs
     need (S.holds.all fun h => hs.contains h.name)
       (err "core.check.hold.exit" "a hold is in force that the yielded places are not rooted in")
+    need (S.locals.all fun e => !e.2.content.hasAnyOpen)
+      (err "core.any.exit" "a trait value is still open at a return; pack it first")
     need (S.locals.all fun e => e.2.access != .owned || discardable O e.2.ty e.2.content)
       (err "core.check.return" "a local is neither moved-out nor plain")
     let fvs ← freshNames K S cs.length
@@ -1439,6 +1547,7 @@ def erasedRVal : RVal Tm LT → Chk Unit
   | .variant _ _ os _ | .tuple os | .array _ os => noStatic (os.all (·.noStatic))
   | .repeated o _ => noStatic o.noStatic
   | .len p => noStatic p.noStatic
+  | .anyMk .. => throw (err "fn.erase.body" "a trait value is not built in an erased body yet")
 
 /-- `ErasedBody`. -/
 partial def erasedBody : Stmt Tm LT → Chk Unit
@@ -1461,6 +1570,7 @@ partial def erasedBody : Stmt Tm LT → Chk Unit
   | .retPlaces .. => throw (err "fn.erase.signature" "an erased function yields no places")
   | .holdCall .. => throw (err "fn.erase.body" "an accessor call in an erased body")
   | .enter .. => throw (err "fn.erase.body" "enter in an erased body")
+  | .openAny .. => throw (err "fn.erase.body" "a trait value is not opened in an erased body yet")
 
 /-- The state a function body is checked from (`FnChecks`). -/
 def entryState (sig : FnSig Tm LT) : State Tm LT :=
@@ -1473,6 +1583,9 @@ def entryState (sig : FnSig Tm LT) : State Tm LT :=
                 content := .whole (K.var q.1) })
       logic := sig.generic ++ sig.params.map (fun q => (q.1, K.snap q.2.2)) ++
         sig.needs.map fun q => (q.name, if q.perm then K.permSnap q.ty else q.ty)
+      openParams := (sig.typeParams.map TyParam.name ++ sig.generic.map Prod.fst).filter
+        (· ∉ sig.closed)
+      closedVars := sig.closed
       perms := sig.needs.filterMap fun q =>
         if q.perm then
           some (q.name, { ty := q.ty, snap := K.var q.name

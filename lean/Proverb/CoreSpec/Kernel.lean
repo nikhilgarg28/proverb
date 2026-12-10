@@ -848,6 +848,7 @@ partial def normTy (P : Program) : Ty → Ty
   | .named n ts is => .named n (ts.map (normTy P)) is
   | .fnPtr ms ps r => .fnPtr ms (ps.map (normTy P)) (normTy P r)
   | .externFn ps r => .externFn (ps.map (normTy P)) (normTy P r)
+  | .any bs ls body => .any bs ls (normTy P body)
   | .assoc I N ts is =>
     let ts := ts.map (normTy P)
     match ts with
@@ -1312,6 +1313,9 @@ def logic (P : Program) : Logic KTm KTy where
   subst σ A := A.subst (typeModelTerms P (image P) σ.types σ.params ++ σ.terms)
   substTm σ t := t.subst (typeModelTerms P (image P) σ.types σ.params ++ σ.terms)
   mentionsFinal A := A.anyVar isFinal
+  occurs x A := A.anyVar (· == x)
+  occursTm x t := t.anyVar (· == x)
+  typeVarContext v bounds := scopeContext { P with scope := [{ name := v, bounds }] }
   conv L _ A B := accepted (convertible P L A B) = true
   convTy _ _ T U := normTy P T == normTy P U
   const
@@ -1333,6 +1337,7 @@ def logic (P : Program) : Logic KTm KTy where
       | some ps => if v == w then .record ps ys else .unrepresented "the payload of another variant"
       | none => .unrepresented "the payload of a variant"
     | _, .payload _ => .unrepresented "the payload of a value whose variant no case has bound"
+    | _, .any => .unrepresented "the payload of a trait value"
   withPart
     | t, .field f, v => .setField t f v
     | _, _, _ => .unrepresented "a sequence or a variant with a part replaced"
@@ -1376,6 +1381,14 @@ def logic (P : Program) : Logic KTm KTy where
   outside i lo hi := .ty (apps (c "Or") [natLt i lo, natLe hi i])
   rangesApart lo1 hi1 lo2 hi2 := .ty (apps (c "Or") [natLe hi1 lo2, natLe hi2 lo1])
 
+/-- The program inside the body of a trait value type with these binders:
+each binder a type parameter so bounded (`gen.any.class`), the names of
+enclosing binders one level further out. -/
+def Program.inAny (P : Program) (bs : List (List (String × List Ty) × Bool)) : Program :=
+  { P with scope := P.scope.map (fun p => { p with name := anyBinderIn p.name }) ++
+      bs.mapIdx fun i (bounds, maybeLinear) =>
+        { name := anyBinder 0 i, bounds := bounds.map fun (I, args) => { trait := I, args }, maybeLinear } }
+
 /-- A value of the type may be copied (`core.check.copy`): a primitive, a
 pointer or a function pointer; a tuple or array of Copy types; a type
 parameter bounded `Copy` (`core.check.generic`); or a struct or enum
@@ -1389,6 +1402,7 @@ def isCopyF (P : Program) : Nat → Ty → Bool
     | .bool | .int _ _ _ | .char | .float _ | .ptr _ | .fnPtr .. | .externFn .. => true
     | .tuple ts => ts.all (isCopyF P n)
     | .array e _ => isCopyF P n e
+    | .any bs _ body => isCopyF (P.inAny bs) n body
     | .param x => (P.scope.find? (·.name == x)).any (·.copy)
     | .named nm args _ =>
       match P.structs.find? (·.name == nm), P.enums.find? (·.name == nm) with
@@ -1417,6 +1431,7 @@ def isPlainF (P : Program) : Nat → Ty → Bool
     | .bool | .int _ _ _ | .char | .float _ | .ptr _ | .fnPtr .. | .externFn .. | .never => true
     | .tuple ts => ts.all (isPlainF P n)
     | .array e _ => isPlainF P n e
+    | .any bs _ body => isPlainF (P.inAny bs) n body
     | .logical (.perm ..) => false
     | .logical _ => true
     | .param x => (P.scope.find? (·.name == x)).any (·.copy)
@@ -1442,6 +1457,7 @@ def isDiscardF (P : Program) : Nat → Ty → Bool
     match normTy P t with
     | .tuple ts => ts.all (isDiscardF P n)
     | .array e _ => isDiscardF P n e
+    | .any bs _ body => isDiscardF (P.inAny bs) n body
     | .logical (.perm k _) =>
       !(match P.records.find? (·.name == k) with
         | some r => r.linear
@@ -1523,6 +1539,74 @@ def memberSig (P : Program) (I : String) (ts : List Ty) (m : String) : Option (F
     guard ((i.members.lookup m).isSome || (t.defaults.lookup m).isSome)
   some (substSig P (("Self", recv) :: t.params.zip args) (t.lead) sig)
 
+/-- What a type holds inline (`types.decl.finite`): declarations by name,
+associated types as `I|N`, and type parameters; a declaration holds the
+arguments for the parameters it holds inline (`held`), an associated type
+every part of its receiver and arguments. -/
+partial def holdsInline (held : List (String × List Bool)) : Ty → List String × List String
+  | .param a => ([], [a])
+  | .tuple Ts => all held Ts
+  | .array T _ | .slice T => holdsInline held T
+  | .named n Ts _ =>
+    match held.lookup n with
+    | none => ([], [])
+    | some hs =>
+      let (ns, ps) := all held ((Ts.zip hs).filterMap fun (T, h) => if h then some T else none)
+      (n :: ns, ps)
+  | .assoc I N Ts _ =>
+    let (ns, ps) := all held Ts
+    ((I ++ "|" ++ N) :: ns, ps)
+  -- A trait value holds its body inline after the witness cell; the
+  -- body's own binders are not names here.
+  | .any _ _ body =>
+    let (ns, ps) := holdsInline held body
+    (ns, ps.filterMap anyBinderOut)
+  | _ => ([], [])
+where
+  all (held : List (String × List Bool)) (Ts : List Ty) : List String × List String :=
+    Ts.foldl (fun (ns, ps) T => let (n, p) := holdsInline held T; (ns ++ n, ps ++ p)) ([], [])
+
+def Program.inlineDecls (P : Program) : List (String × List String × List Ty) :=
+  P.structs.map (fun d => (d.name, d.typeParams.map (·.name), d.fields.map (·.2)))
+    ++ P.enums.map (fun d => (d.name, d.typeParams.map (·.name), d.variants.flatMap (·.2)))
+
+/-- For each struct and enum, which of its parameters it holds inline
+(`types.decl.finite`), to a fixed point. -/
+def Program.heldParams (P : Program) : List (String × List Bool) := Id.run do
+  let decls := P.inlineDecls
+  let mut held : List (String × List Bool) := decls.map fun (n, ps, _) => (n, ps.map fun _ => false)
+  -- each round adds a parameter or ends
+  for _ in [:(decls.map (·.2.1.length)).sum + 1] do
+    let next := decls.map fun (n, ps, Ts) =>
+      let inline := Ts.flatMap fun T => (holdsInline held T).2
+      (n, ps.map inline.contains)
+    if next == held then break
+    held := next
+  held
+
+/-- `core.any.type`: each binder of the trait value type names a declared
+trait at most once, its bounds in the order of the traits' declarations,
+and a run-time body holds none of the type binders inline, so its layout
+does not depend on the witnesses (`gen.any.layout`, by the relation of
+`types.decl.finite`). -/
+def anyTypeOk (P : Program) : Ty → Bool
+  | .any binders _ body =>
+    let index (I : String) : Option Nat := P.traits.findIdx? (·.name == I)
+    let ordered := binders.all fun (bounds, _) =>
+      let is := bounds.map fun b => index b.1
+      is.all Option.isSome && sorted (is.filterMap id)
+    let layout := match body with
+      | .logical _ => true
+      | _ => (holdsInline P.heldParams body).2.all fun x =>
+          (List.range binders.length).all fun i => x != anyBinder 0 i
+    ordered && layout
+  | _ => false
+where
+  /-- Strictly increasing: in order, and no trait twice. -/
+  sorted : List Nat → Bool
+    | a :: b :: rest => a < b && sorted (b :: rest)
+    | _ => true
+
 def decls (P : Program) : Decls KTm KTy where
   sig
     | .fn f => P.sigs.lookup f
@@ -1530,6 +1614,7 @@ def decls (P : Program) : Decls KTm KTy where
   implements T b := implementsTy P T b.trait b.args = true
   copy T := isCopy P T = true
   plain T := isPlain P T = true
+  anyType T := anyTypeOk P T = true
   droppable T := isDroppable P T = true
   fields := fieldsOf P
   dependedOn _ _ := False
@@ -1557,6 +1642,7 @@ def oracle (P : Program) : Oracle KTm KTy where
   implements T b := implementsTy P T b.trait b.args
   copy := isCopy P
   plain := isPlain P
+  anyType := anyTypeOk P
   droppable := isDroppable P
   dependedOn _ _ := false
   destructible _ := true
@@ -1576,7 +1662,7 @@ def oracle (P : Program) : Oracle KTm KTy where
 
 /-- `FnChecks` for a function of the program, decided. -/
 def checkFn (P : Program) (sig : FnSig KTm KTy) (body : Stmt KTm KTy) : Chk Unit :=
-  let P := { P with scope := sig.typeParams }
+  let P := { P with scope := sig.typeParams ++ body.openedScope (logic P) }
   CoreSpec.checkFn (logic P) (decls P) (oracle P) sig body
 
 /-- The erased functions with bodies call each other with no cycle
@@ -1758,45 +1844,13 @@ def Program.foundedOk (P : Program) : Chk Unit := do
         unless goalBelow g head do
           bad "core.check.impl.founded.assoc" s!"{N} names an associated type of a type not below the implemented type"
 
-/-- What a type holds inline (`types.decl.finite`): declarations by name,
-associated types as `I|N`, and type parameters; a declaration holds the
-arguments for the parameters it holds inline (`held`), an associated type
-every part of its receiver and arguments. -/
-partial def holdsInline (held : List (String × List Bool)) : Ty → List String × List String
-  | .param a => ([], [a])
-  | .tuple Ts => all held Ts
-  | .array T _ | .slice T => holdsInline held T
-  | .named n Ts _ =>
-    match held.lookup n with
-    | none => ([], [])
-    | some hs =>
-      let (ns, ps) := all held ((Ts.zip hs).filterMap fun (T, h) => if h then some T else none)
-      (n :: ns, ps)
-  | .assoc I N Ts _ =>
-    let (ns, ps) := all held Ts
-    ((I ++ "|" ++ N) :: ns, ps)
-  | _ => ([], [])
-where
-  all (held : List (String × List Bool)) (Ts : List Ty) : List String × List String :=
-    Ts.foldl (fun (ns, ps) T => let (n, p) := holdsInline held T; (ns ++ n, ps ++ p)) ([], [])
-
 /-- No struct or enum holds a value of its own type inline
 (`types.decl.finite`): followed from a declaration, what it holds inline
 never leads back to it. An associated type holds what each
 implementation gives for it. -/
 def Program.finiteOk (P : Program) : Chk Unit := do
-  let decls : List (String × List String × List Ty) :=
-    P.structs.map (fun d => (d.name, d.typeParams.map (·.name), d.fields.map (·.2)))
-      ++ P.enums.map (fun d => (d.name, d.typeParams.map (·.name), d.variants.flatMap (·.2)))
-  -- which parameters each holds inline, to a fixed point
-  let mut held : List (String × List Bool) := decls.map fun (n, ps, _) => (n, ps.map fun _ => false)
-  -- each round adds a parameter or ends
-  for _ in [:(decls.map (·.2.1.length)).sum + 1] do
-    let next := decls.map fun (n, ps, Ts) =>
-      let inline := Ts.flatMap fun T => (holdsInline held T).2
-      (n, ps.map inline.contains)
-    if next == held then break
-    held := next
+  let decls := P.inlineDecls
+  let held := P.heldParams
   let assocEdges (node : String) : List String :=
     match node.splitOn "|" with
     | [I, N] => P.impls.filter (·.trait == I) |>.flatMap fun i =>
@@ -1914,7 +1968,7 @@ def Program.implsOk (P : Program) : Chk Unit := do
 
 /-- Fill in the holes and current values of a body (`elab.hole`). -/
 def fillFn (P : Program) (sig : FnSig KTm KTy) (body : Stmt KTm KTy) : Chk (List (Nat × KTm)) :=
-  let P := { P with scope := sig.typeParams }
+  let P := { P with scope := sig.typeParams ++ body.openedScope (logic P) }
   CoreSpec.fillFn (logic P) (decls P) (oracle P) sig body
 
 /-- What each hole and current value of each body resolves to, by function

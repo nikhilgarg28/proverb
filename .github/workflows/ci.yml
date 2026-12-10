@@ -82,6 +82,9 @@ jobs:
       - name: The chapter 13 checker over the proof kernel
         working-directory: ${{ steps.validation.outputs.root }}/lean
         run: lake env lean --run CoreSpecKernelTests.lean
+      - name: Trait values in the core, checked and run by the model
+        working-directory: ${{ steps.validation.outputs.root }}/lean
+        run: lake env lean --run TraitValueTests.lean
       - name: Exported programs are up to date
         working-directory: ${{ steps.validation.outputs.root }}/lean
         run: |
