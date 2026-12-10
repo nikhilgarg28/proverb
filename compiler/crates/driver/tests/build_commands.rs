@@ -782,7 +782,7 @@ fn configurations_share_the_items_they_select_alike() {
 fn cli_diagnostic_pages_are_executable_examples() {
     let w = Workspace::new();
     for page in [
-        "P0023", "P0113", "P0120", "P0121", "P0122", "P0123", "P0124", "P0126", "P0127", "P0128",
+        "P0023", "P0113", "P0121", "P0122", "P0123", "P0124", "P0125", "P0126", "P0127", "P0128",
         "P0251", "P0252", "P0253", "W0001", "W0002", "W0003", "W0004", "W0005", "W0006", "P0902",
         "P0903", "P0904", "P0905",
     ] {
