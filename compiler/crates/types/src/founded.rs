@@ -144,7 +144,7 @@ fn below(
 
 /// The span of an implementation's header, from `impl` to its body.
 fn header(reader: &Reader<'_>, file: FileId, node: u32) -> Span {
-    let decl = reader.tree(file).node(node);
+    let decl = reader.node(file, node);
     let span = decl.span();
     match decl.child(K::ItemList) {
         Some(body) => Span::new(span.start, body.span().start.max(span.start)),
@@ -237,7 +237,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
         // a binding `N = U` of a bound names no associated type, and only
         // parameters the implemented type and trait name
         for e in &imp.equalities {
-            let binding = reader.tree(e.file).node(e.node);
+            let binding = reader.node(e.file, e.node);
             let written = binding.text(reader.text(e.file));
             if names_associated(store, e.value) {
                 out.push((
@@ -307,7 +307,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
             let at = if default {
                 at
             } else {
-                let decl = reader.tree(imp.file).node(node);
+                let decl = reader.node(imp.file, node);
                 decl.children()
                     .find(|n| crate::items::is_type_node(n.kind()))
                     .map_or(decl.span(), |n| n.span())
@@ -490,7 +490,7 @@ fn acyclic(reader: &Reader<'_>, sigs: &Sigs) -> (Vec<(FileId, Diagnostic)>, Hash
         cyclic.insert(*id);
         let tr = &sigs.traits[id];
         let name = |k: usize| reader.resolved().world.item(ids[k]).name.clone();
-        let decl = reader.tree(tr.file).node(tr.node);
+        let decl = reader.node(tr.file, tr.node);
         let at = decl.child(K::Ident).map_or(decl.span(), |n| n.span());
         let chain = path
             .iter()
@@ -684,7 +684,7 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
             }
             let trait_name = &reader.resolved().world.item(app.interface).name;
             let show = |t| crate::show_in(reader, &store, &imp.generics, t);
-            let binding = reader.tree(e.file).node(e.node);
+            let binding = reader.node(e.file, e.node);
             let written = binding.text(reader.text(e.file));
             let message = if matches!(store.kind(is), Kind::Associated(..)) {
                 format!(

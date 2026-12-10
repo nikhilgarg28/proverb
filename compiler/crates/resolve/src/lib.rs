@@ -388,6 +388,11 @@ impl Resolved {
         }
     }
 
+    /// The traits a module's own imports bring into scope for methods.
+    pub fn module_traits(&self, module: ModuleId) -> Option<&HashSet<ItemId>> {
+        self.world.imports.method_traits.get(&module)
+    }
+
     pub fn trait_in_scope(&self, file: FileId, at: Span, trait_id: ItemId) -> bool {
         let world = &self.world;
         let module = world.file(file).module;

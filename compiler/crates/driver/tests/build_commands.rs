@@ -2207,6 +2207,76 @@ fn verified_reuse_agrees_with_a_fresh_check() {
     assert_reuse(&success(check()), "typed-body", typed - 1, 1);
 }
 
+/// A body is checked again only when something it read changed: a header
+/// edited elsewhere, even in a module it calls, leaves every body that did
+/// not read that header reused (RFC 0056).
+#[test]
+fn an_edited_header_rechecks_only_its_readers() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"readers\"\n");
+    let other = |text: &str| w.write("src/other.prvb", text);
+    w.write(
+        "src/main.prvb",
+        "mod other;\nfn a() -> u32 { other::value(1u32) }\nfn b() -> u32 { 2u32 }\n\
+         fn main() -> u32 { if a() == 17u32 && b() == 2u32 { 0u32 } else { 1u32 } }",
+    );
+    let check = || w.run(&["check", "--verify-incremental", "--timings"]);
+    let value = "pub fn value(x: u32) -> u32 { x + 16u32 }\n";
+    other(&format!("{value}pub fn unrelated() -> u32 {{ 1u32 }}"));
+    let cold = success(check());
+    let (_, typed) = reuse_counts(&cold, "typed-body");
+    // its own header changed: only `unrelated` is checked again
+    other(&format!("{value}pub fn unrelated(x: u32) -> u32 {{ x }}"));
+    assert_reuse(&success(check()), "typed-body", typed - 1, 1);
+    // new declarations are checked; nothing else is
+    other(&format!(
+        "{value}pub fn unrelated(x: u32) -> u32 {{ x }}\npub fn added() -> u32 {{ 3u32 }}"
+    ));
+    assert_reuse(&success(check()), "typed-body", typed, 1);
+    // `value`'s header changed: it and its reader `a` are checked again
+    other(
+        "pub fn value(y: u32) -> u32 { y + 16u32 }\n\
+         pub fn unrelated(x: u32) -> u32 { x }\npub fn added() -> u32 { 3u32 }",
+    );
+    assert_reuse(&success(check()), "typed-body", typed - 1, 2);
+}
+
+/// A test build adds its test module's items. Bodies outside the module
+/// read none of them and are reused, and a later dev build reuses its own
+/// entries: one identity keeps both (RFC 0056).
+#[test]
+fn a_test_build_reuses_every_body_outside_its_tests() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"tested\"\n");
+    let lib = |twice: &str| {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "pub fn parse(x: u32) -> u32 {{ x + 1u32 }}\n\
+                 pub fn twice(x: u32) -> u32 {{ {twice} }}\n\
+                 #[cfg(test)] mod tests {{ use crate::parse;\n\
+                 #[test] fn one() {{ assert(parse(1u32) == 2u32); }} }}\n"
+            ),
+        )
+    };
+    lib("parse(parse(x))");
+    let dev = success(w.run(&["check", "--timings"]));
+    let (_, typed) = reuse_counts(&dev, "typed-body");
+    // the test and the function that runs it are checked, nothing else
+    let test = success(w.run(&["test", "--no-run", "--timings"]));
+    assert_reuse(&test, "typed-body", typed, 2);
+    // the dev build's entries are still there
+    lib("parse((parse(x)))");
+    assert_reuse(
+        &success(w.run(&["check", "--timings"])),
+        "typed-body",
+        typed - 1,
+        1,
+    );
+}
+
 #[test]
 fn warm_source_replay_keeps_shifted_functions_and_other_module_signatures() {
     let w = Workspace::new();
