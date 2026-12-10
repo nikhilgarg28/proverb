@@ -1,0 +1,3 @@
+# Proverb has no GitHub grammar yet; highlight its sources as Rust.
+*.prvb linguist-language=Rust
+std/**/*.template linguist-language=Rust
