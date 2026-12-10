@@ -3801,7 +3801,7 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
     };
     // The value `e` of a `W`-bit unsigned result, from `pf : e + 1 <= 2^W`.
     let fitting = |w: u32, e: Tm, pf: Tm| -> Option<Tm> {
-        let (domain, range) = crate::runtime_model::integer_snapshot(w, false).ok()?;
+        let (domain, range) = super::kernel::int_parts(w, false).ok()?;
         let lim = pow2(w);
         // `2^W - 1`, the largest value of the type.
         let below = nat(u128::MAX >> (128 - w.min(128)));
@@ -3848,7 +3848,7 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
     };
     // `f x y`, at most `x` by `lemma x y`, so below `2^W` as `x` is.
     let under = |w: u32, a: &str, f: &str, lemma: &str, y: Tm| -> Option<Tm> {
-        let (domain, range) = crate::runtime_model::integer_snapshot(w, false).ok()?;
+        let (domain, range) = super::kernel::int_parts(w, false).ok()?;
         let x = int_model(w, false, a);
         let e = apps(c(f, &[]), [x.clone(), y.clone()]);
         let fits = apps(
@@ -3872,7 +3872,7 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
     // The snapshot of a signed `e` from `pf : -2^(W-1) <= e && e < 2^(W-1)`
     // (`Int.fits_of_bounds`).
     let signed_exact = |w: u32, e: Tm, pf: &str| -> Option<Tm> {
-        let (domain, range) = crate::runtime_model::integer_snapshot(w, true).ok()?;
+        let (domain, range) = super::kernel::int_parts(w, true).ok()?;
         let half = pow2(w - 1);
         let lo = apps(c("Int.le", &[]), [int_min(w), e.clone()]);
         let hi = apps(c("Int.lt", &[]), [e.clone(), int_of_nat(half.clone())]);
@@ -3993,7 +3993,7 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
             ),
             _ => return None,
         };
-        let (domain, range) = crate::runtime_model::integer_snapshot(w, true).ok()?;
+        let (domain, range) = super::kernel::int_parts(w, true).ok()?;
         let r = apps(c("Nat.mod", &[]), [s, lim.clone()]);
         let value = apps(
             c("PSigma.mk", &[1, 0]),
@@ -4050,7 +4050,7 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
             A::Or => ("Nat.lor", "Nat.lor_lt"),
             _ => ("Nat.xor", "Nat.xor_lt"),
         };
-        let (domain, range) = crate::runtime_model::integer_snapshot(w, false).ok()?;
+        let (domain, range) = super::kernel::int_parts(w, false).ok()?;
         let below = |v: &str| {
             let m = int_model(w, false, v);
             apps(
@@ -4088,7 +4088,7 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
     {
         let w = unsigned(ta)?;
         let wn = unsigned(tn)?;
-        let (domain, range) = crate::runtime_model::integer_snapshot(w, false).ok()?;
+        let (domain, range) = super::kernel::int_parts(w, false).ok()?;
         let x = int_model(w, false, a);
         let p = app(c("pow2", &[]), int_model(wn, false, n));
         let e = apps(c("Nat.div", &[]), [x.clone(), p.clone()]);

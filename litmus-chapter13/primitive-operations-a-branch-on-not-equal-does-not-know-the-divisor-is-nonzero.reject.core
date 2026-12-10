@@ -35,7 +35,7 @@ fn pair_get(x: &Pair) -> (result: val bool) {
 fn cmp(a0: u8, a1: u8) -> (result: val bool);
 
 #[intrinsic(div proved)]
-fn op(a0: u8, a1: u8; pf: (_: Eq.{1} Nat (PSigma.fst.{1, 0} Nat (fun _: Nat => Nat.le #0 255) a1) 0) -> False) -> (result: val u8);
+fn op(a0: u8, a1: u8; pf: (_: Eq.{1} Nat (PSigma.fst.{1, 0} Nat u8.fits a1) 0) -> False) -> (result: val u8);
 
 fn main(x: u8, y: u8) -> (result: val u8) {
     var c: bool;
@@ -43,7 +43,7 @@ fn main(x: u8, y: u8) -> (result: val u8) {
     case copy c as h of {
         true => {
             var r: u8;
-            r := op(copy x, copy y; Nat.beq.refute (PSigma.fst.{1, 0} Nat (fun _: Nat => Nat.le #0 255) x) (PSigma.fst.{1, 0} Nat (fun _: Nat => Nat.le #0 255) y) (Bool.not.true (Nat.beq (PSigma.fst.{1, 0} Nat (fun _: Nat => Nat.le #0 255) x) (PSigma.fst.{1, 0} Nat (fun _: Nat => Nat.le #0 255) y)) h));
+            r := op(copy x, copy y; Nat.beq.refute (PSigma.fst.{1, 0} Nat u8.fits x) (PSigma.fst.{1, 0} Nat u8.fits y) (Bool.not.true (Nat.beq (PSigma.fst.{1, 0} Nat u8.fits x) (PSigma.fst.{1, 0} Nat u8.fits y)) h));
             return (copy r)
         }
         false => {

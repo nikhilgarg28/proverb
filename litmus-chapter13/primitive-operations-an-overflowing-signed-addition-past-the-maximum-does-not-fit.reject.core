@@ -34,7 +34,7 @@ fn pair_get(x: &Pair) -> (result: val bool) {
 #[intrinsic(add overflowing)]
 fn op(a0: i8, a1: i8) -> (result: val (i8, bool));
 
-fn is(a0: i8, a1: bool; pf: Eq.{1} Int (PSigma.fst.{1, 0} Int @c098437b a0) (Int.negSucc 55), po: Eq.{1} Bool a1 Bool.false) -> (result: val i8);
+fn is(a0: i8, a1: bool; pf: Eq.{1} Int (PSigma.fst.{1, 0} Int i8.fits a0) (Int.negSucc 55), po: Eq.{1} Bool a1 Bool.false) -> (result: val i8);
 
 fn main() -> (result: val i8) {
     var r: (i8, bool);
@@ -213,6 +213,3 @@ fn main() -> (result: val i8) {
 @b36fb64a := PSigma.mk.{1, 1} Bool @19b4388e Bool.false @85b720f5
 @9e8ea419 := PSigma.mk.{1, 1} ((_: Bool) -> Sort 0) @e6a075d4 (fun _: Bool => Eq.{1} Bool #0 #0) @b36fb64a
 @1c38616e := PSigma.mk.{1, 1} ((_: Bool) -> (_: Bool) -> Bool) @523b1d0e @ae177031 @9e8ea419
-@c666469e := Int.rec.{1} (fun _: Int => Nat) (fun _: Nat => #0) (fun _: Nat => #0) #0
-@6398a9f0 := Nat.le @c666469e 127
-@c098437b := fun _: Int => @6398a9f0
