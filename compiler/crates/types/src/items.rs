@@ -618,6 +618,11 @@ impl<'r> Reader<'r> {
     /// Whether `at` is in a spec outside every function body, where
     /// `mod.spec.closed` applies (RFC 0051). It reads only the file.
     pub fn in_spec_signature(&self, file: FileId, at: Span) -> bool {
+        // Most files hold no spec: answer them without recording, since a
+        // body's check depends on its own file already.
+        if self.resolved.world.spec_blocks.is_empty() || !self.resolved.world.is_spec_block(file) {
+            return false;
+        }
         crate::record::record(crate::record::Dep::File(file));
         self.resolved.in_spec_signature(file, at)
     }
@@ -2162,13 +2167,12 @@ pub(crate) fn declared_class(reader: &Reader<'_>, id: ItemId) -> (bool, bool, bo
     let item = reader.resolved().world.item(id);
     // An open struct of a spec has its classes where the spec writes them
     // (`mod.spec.fields`, RFC 0051).
-    let (file, node) = reader
-        .unrecorded()
-        .world
-        .spec_declarations
-        .get(&id)
-        .copied()
-        .unwrap_or((item.file, item.node));
+    let specs = &reader.unrecorded().world.spec_declarations;
+    let (file, node) = if specs.is_empty() {
+        (item.file, item.node)
+    } else {
+        specs.get(&id).copied().unwrap_or((item.file, item.node))
+    };
     let decl = reader.tree(file).node(node);
     // A permission record is logical without saying so.
     let (mut copy, mut not_discard, mut logical) =
