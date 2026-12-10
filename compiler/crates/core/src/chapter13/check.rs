@@ -3315,53 +3315,66 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
     // parameters, then the member's own, with the member's signature.
     for t in &p.traits {
         for (m, f) in &t.defaults {
-            let Some(msig) = lookup(&t.members, m.as_str()) else {
-                fail!(
-                    Rule::CheckTrait,
-                    "{} has a default for {m}, which is not a member",
-                    t.name
-                )
-            };
-            let Some(fs) = k.sig(&super::Callee::Fn { g: f.clone() }) else {
-                fail!(Rule::CheckTrait, "no function {f}")
-            };
-            let lead = super::kernel::lead(t);
-            let params = |s: &FnSig| -> Vec<(Mode, Ty)> {
-                s.params
-                    .iter()
-                    .map(|(_, (m, t))| (*m, k.norm_ty(t)))
-                    .collect()
-            };
-            let ret = |s: &FnSig| match &s.ret {
-                FnResult::Owned { ty } => Some(k.norm_ty(ty)),
-                _ => None,
-            };
-            let ok = fs.type_params.len() == lead.len() + msig.type_params.len()
-                && fs.type_params[..lead.len()] == lead[..]
-                && params(&fs) == params(msig)
-                && ret(&fs).is_some()
-                && ret(&fs) == ret(msig)
-                && fs.erased == msig.erased;
-            if !ok {
-                fail!(
-                    Rule::CheckTrait,
-                    "{f} does not have the signature of {}::{m} over Self",
-                    t.name
-                )
-            }
+            (|| -> Chk<()> {
+                let Some(msig) = lookup(&t.members, m.as_str()) else {
+                    fail!(
+                        Rule::CheckTrait,
+                        "{} has a default for {m}, which is not a member",
+                        t.name
+                    )
+                };
+                let Some(fs) = k.sig(&super::Callee::Fn { g: f.clone() }) else {
+                    fail!(Rule::CheckTrait, "no function {f}")
+                };
+                let lead = super::kernel::lead(t);
+                let params = |s: &FnSig| -> Vec<(Mode, Ty)> {
+                    s.params
+                        .iter()
+                        .map(|(_, (m, t))| (*m, k.norm_ty(t)))
+                        .collect()
+                };
+                let ret = |s: &FnSig| match &s.ret {
+                    FnResult::Owned { ty } => Some(k.norm_ty(ty)),
+                    _ => None,
+                };
+                let ok = fs.type_params.len() == lead.len() + msig.type_params.len()
+                    && fs.type_params[..lead.len()] == lead[..]
+                    && params(&fs) == params(msig)
+                    && ret(&fs).is_some()
+                    && ret(&fs) == ret(msig)
+                    && fs.erased == msig.erased;
+                if !ok {
+                    fail!(
+                        Rule::CheckTrait,
+                        "{f} does not have the signature of {}::{m} over Self",
+                        t.name
+                    )
+                }
+                Ok(())
+            })()
+            .map_err(|e| e.or_decl(f))?;
         }
     }
     for t in &p.traits {
-        for s in &t.supers {
-            if !p.traits.iter().any(|u| u.name == s.r#trait) {
-                fail!(Rule::CheckTrait, "no trait {s}, a supertrait of {}", t.name)
+        (|| -> Chk<()> {
+            for s in &t.supers {
+                if !p.traits.iter().any(|u| u.name == s.r#trait) {
+                    fail!(Rule::CheckTrait, "no trait {s}, a supertrait of {}", t.name)
+                }
+                if k.bound_closure(&s.r#trait).contains(&t.name) {
+                    fail!(Rule::CheckTrait, "{} is its own supertrait", t.name)
+                }
             }
-            if k.bound_closure(&s.r#trait).contains(&t.name) {
-                fail!(Rule::CheckTrait, "{} is its own supertrait", t.name)
-            }
-        }
+            Ok(())
+        })()
+        .map_err(|e| e.or_decl(&t.name))?;
     }
     for i in &p.impls {
+        let owner = i
+            .members
+            .first()
+            .map_or(i.r#trait.as_str(), |(_, f)| f.as_str());
+        (|| -> Chk<()> {
         let Some(t) = p.traits.iter().find(|t| t.name == i.r#trait) else {
             fail!(Rule::CheckTrait, "no trait {}", i.r#trait)
         };
@@ -3463,6 +3476,7 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
                     i.r#trait
                 )
             };
+            (|| -> Chk<()> {
             let Some(mut fs) = k.sig(&super::Callee::Fn { g: f.clone() }) else {
                 fail!(Rule::CheckTrait, "no function {f}")
             };
@@ -3514,7 +3528,13 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
                     i.r#trait
                 )
             }
+            Ok(())
+            })()
+            .map_err(|e| e.or_decl(f))?;
         }
+        Ok(())
+        })()
+        .map_err(|e| e.or_decl(owner))?;
     }
     Ok(())
 }
