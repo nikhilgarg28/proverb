@@ -3886,7 +3886,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn check(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
         let result = self.result;
         let t = self.check_inner(n, exp);
-        let t = self.resolved_type(t);
+        let mut t = self.resolved_type(t);
+        // in logical code, `unreachable(p)` is a value of the type expected
+        // where it stands (`logic.unreachable.logic`)
+        if self.logic
+            && let Some(exp) = exp
+            && matches!(self.kind(t), Kind::Never)
+            && self.calls_unreachable(n)
+        {
+            t = exp.ty;
+        }
         if result
             && self.f.ret_mode != Mode::Val
             && matches!(
@@ -3917,6 +3926,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.by_types.push((n.index(), t));
         }
         t
+    }
+
+    /// Whether `n` is a call of std's `unreachable`.
+    fn calls_unreachable(&self, n: Node<'r>) -> bool {
+        n.kind() == K::CallExpr
+            && self.cx.sigs.unreachable.is_some_and(|id| {
+                let fid = self.cx.sigs.fn_of_item.get(&id);
+                self.calls
+                    .iter()
+                    .rev()
+                    .find(|(at, ..)| *at == n.index())
+                    .is_some_and(|(_, f, _)| Some(f) == fid)
+            })
     }
 
     fn check_inner(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {

@@ -365,6 +365,24 @@ r[logic.unreachable]
 empty match on `p`. Its argument must be a checked proof, which may be a
 hole. It may be called from runtime code, where it compiles to nothing.
 
+r[logic.unreachable.logic]
+In logical code, a call `unreachable(p)` of the same function is a value of
+whatever type is expected where it stands: the empty match on `p`. Its
+argument may be a hole, which the facts in scope must fill with a proof of
+`False`, so the call marks a path that those facts rule out. When they do
+not prove `False`, the program is rejected as for any hole.
+
+```proverb
+pub logic fn get<T>(l: List<T>, i: Nat) -> T
+    needs(@(i < len(l)))
+{
+    match l {
+        List::Nil => unreachable(_),    // i < len(Nil), so i < 0
+        List::Cons(x, rest) => if i === 0 { x } else { get(rest, i - 1) },
+    }
+}
+```
+
 ## Capture and versions
 
 r[logic.capture]

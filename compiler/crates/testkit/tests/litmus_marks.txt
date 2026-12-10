@@ -55,6 +55,7 @@ logic-hole/linear-omega-shadow.reject.prvb:8 P0312: reported
 logic-hole/linear-or-fact.reject.prvb:5 P0312: reported
 logic-kept/kept-fact-not-reassigned.reject.prvb:10 P0313: not yet: this runtime body in a typed postcondition
 logic-prop/witness-leaves-proof.reject.prvb:11 P0232: not yet: arguments on this logical type or value
+logic-unreachable/reachable-arm.reject.prvb:12 P0312: not yet: a payload of a type the core cannot hold yet
 mem-alloc/free-interior.reject.prvb:9 P0224: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 mem-alloc/free-with-empty-block.reject.prvb:12 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 mem-alloc/free-with-wrong-allocator.reject.prvb:10 P0225: not yet: a function with const or logical generic parameters
