@@ -13,6 +13,6 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "`Self` is not `Prebuilt`"
+    "contains": "`Self` is not `Closed`"
   }
 }
