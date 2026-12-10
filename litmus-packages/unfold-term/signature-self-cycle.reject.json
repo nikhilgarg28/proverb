@@ -1,5 +1,5 @@
 {
- "question": "Is a signature rejected when its `unfold!` opens its own declaration?",
+ "question": "Is a signature rejected when the body it opens uses that signature's declaration?",
  "spec": [
   "logic.unfold.signature",
   "logic.unfold.checked"
@@ -9,7 +9,7 @@
  "entry": "app",
  "files": {
   "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-  "app/src/lib.prvb": "pub struct S {}\n\nimpl S {\n    logic fn p(n: Nat, h: @(unfold!(Self::p(n, _)))) -> Prop { n === n }\n}\n"
+  "app/src/lib.prvb": "pub struct S {}\n\nimpl S {\n    logic fn p() -> Prop { let h = Self::law(); 0 === 0 }\n    logic fn law() -> @(unfold!(Self::p())) { _ }\n}\n"
  },
  "error": {
   "path": "app/src/lib.prvb",

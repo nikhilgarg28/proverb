@@ -1,0 +1,8 @@
+//~ question: Does an `unfold!` inside a logic fn's body become part of the body a later `unfold!` of that fn shows?
+//~ spec: logic.unfold.application
+//~ rfc: 0046
+
+logic fn h(n: Nat) -> Nat { n + 1 }
+logic fn g(n: Nat) -> Nat { unfold!(h(n)) + 1 }
+
+logic fn law(n: Nat) -> @(unfold!(g(n)) === n + 2) { _ }    // the goal is (n + 1) + 1 === n + 2

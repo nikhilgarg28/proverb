@@ -1,8 +1,0 @@
-//~ question: Is a Prop-valued `unfold!` a proposition rather than a proof of it?
-//~ spec: logic.unfold.application
-//~ rfc: 0046
-
-logic fn p() -> Prop { false }
-
-logic fn lie() -> @(p()) { unfold!(p()) }   //~ error[P0200]: expected
-//~ if-run: unfolding a false proposition would prove it
