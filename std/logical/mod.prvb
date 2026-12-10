@@ -209,7 +209,7 @@ pub logic fn get<T>(l: List<T>, i: Nat) -> T
     needs(@(i < len(l)))
 {
     match l {
-        List::Nil => unreachable!(),
+        List::Nil => unreachable(_),
         List::Cons(x, rest) => {
             // one layer of `len`: `len(l) === len(rest) + 1`, so `i - 1 < len(rest)`
             let e = prove!(len(List::Cons(x, rest)) === unfold!(len(List::Cons(x, rest))));
