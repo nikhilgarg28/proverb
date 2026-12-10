@@ -1,9 +1,9 @@
 # Amendments to trait values after the language review
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
 - **Blocks:** acceptance of RFC 0053; revising the draft RFC 0022; the build of trait values on the chapter 13 pipeline
-- **Rules:** `gen.any.layout`, `gen.any.layout.marker`, `gen.any.prebuilt`, `gen.any.keys`, `gen.any.construct`, `gen.any.held`, `gen.any.compile`
+- **Rules:** `gen.any.layout`, `gen.any.closed`, `gen.any.keys`, `gen.any.construct`, `gen.any.held`, `gen.any.compile`
 
 ## Question
 
@@ -132,3 +132,11 @@ had a second fresh review.
 
 "prebuilt as name isn't resonating with me even now. What else can we
 call it? Closed?" and, after the candidates were listed, "let's do closed."
+
+### 2026-12-10, owner, project thread (acceptance)
+
+"Yes I accept it - please start building it now." RFC 0053 is accepted.
+Chapter 23 carries the revised rules, `gen.any.prebuilt` is renamed
+`gen.any.closed`, `gen.any.layout.marker` is removed, and the decided cases
+listed in the RFC are changed. The points under "Left open by RFC 0053"
+remain for the build.

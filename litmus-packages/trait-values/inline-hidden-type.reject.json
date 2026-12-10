@@ -13,6 +13,6 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "layout depends on `S`"
+    "contains": "holds `S` inline"
   }
 }

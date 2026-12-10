@@ -31,3 +31,9 @@ programs.
 ### 2026-12-07, deferred
 - Recorded when the owner chose specialization per witness for the first
   implementation, with dictionaries later.
+
+### 2026-12-10, RFC 0053
+RFC 0053 (accepted) adopts member tables read from the trait value as the
+compilation of trait values (`gen.any.compile`), on the shared bodies built
+for generic functions. What this issue planned is now the accepted rule;
+its remaining detail is the table and record layout, left to the build.

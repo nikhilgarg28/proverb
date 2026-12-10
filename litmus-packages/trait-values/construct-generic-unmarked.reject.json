@@ -1,7 +1,7 @@
 {
-  "question": "Is wrapping a value of a type parameter rejected when the parameter is not bounded by `Prebuilt`?",
+  "question": "Is wrapping a value of a type parameter rejected when the parameter is not bounded by `Closed`?",
   "spec": [
-    "gen.any.prebuilt"
+    "gen.any.closed"
   ],
   "rfc": "0012",
   "entry": "app",
@@ -13,6 +13,6 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "`C` is not `Prebuilt`"
+    "contains": "`C` is not `Closed`"
   }
 }

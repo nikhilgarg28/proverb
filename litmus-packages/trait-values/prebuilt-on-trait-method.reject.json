@@ -1,7 +1,7 @@
 {
   "question": "Is `Closed` rejected in the bound of a trait method's own type parameter?",
   "spec": [
-    "gen.any.prebuilt"
+    "gen.any.closed"
   ],
   "rfc": "0053",
   "entry": "app",

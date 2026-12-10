@@ -13,6 +13,6 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "mentions a key the trait value type does not"
+    "contains": "mentions `k`, which the trait value type does not"
   }
 }

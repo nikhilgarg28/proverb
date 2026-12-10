@@ -1,7 +1,7 @@
 {
   "question": "May a generic function hide a logical parameter that is bounded `Closed`?",
   "spec": [
-    "gen.any.prebuilt",
+    "gen.any.closed",
     "gen.any.keys"
   ],
   "rfc": "0053",
