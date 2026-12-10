@@ -167,6 +167,103 @@ fn facts(l: &[(String, c::LogicalTy)]) -> Vec<(c::Tm, c::Tm)> {
     out
 }
 
+/// A logical `if` goal, `Bool.rec M F T d (Eq.refl d)` (the condition
+/// `d`, each branch under its proof of `d = v`), by cases on `d`: with
+/// the motive `fun x => (e: d = x) -> Bool.rec M F T x e`, each case is
+/// its branch under the fact `d = v` (the recursor at a constructor
+/// reduces), or, where the facts refute `d = v`, by `False.elim`.
+fn if_split(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::Tm,
+) -> Option<c::Tm> {
+    use super::holes::shift;
+    let Some(("Bool.rec", [1], args)) = spine(goal) else {
+        return None;
+    };
+    let [m, f, t, d, e] = args.as_slice() else {
+        return None;
+    };
+    let refl = apps(
+        c::kernel::c("Eq.refl", &[1]),
+        [c::kernel::bool_ty(), (*d).clone()],
+    );
+    if **e != refl || closed_bool(d) {
+        return None;
+    }
+    let bool_ty = c::kernel::bool_ty;
+    let rec = |m: c::Tm, f: c::Tm, t: c::Tm, x: c::Tm, e: c::Tm| {
+        apps(c::kernel::c("Bool.rec", &[1]), [m, f, t, x, e])
+    };
+    // `fun x: Bool => (e: d = x) -> Bool.rec M F T x e`
+    let motive = c::Tm::Lam {
+        domain: Box::new(bool_ty()),
+        body: Box::new(c::Tm::Pi {
+            domain: Box::new(c::kernel::eq(bool_ty(), shift(d, 1), c::Tm::Bound { i: 0 })),
+            body: Box::new(rec(
+                shift(m, 2),
+                shift(f, 2),
+                shift(t, 2),
+                c::Tm::Bound { i: 1 },
+                c::Tm::Bound { i: 0 },
+            )),
+        }),
+    };
+    let case = |v: bool| -> Option<c::Tm> {
+        let is = c::kernel::eq(bool_ty(), (*d).clone(), bool_const(v));
+        // `(e: d = v) -> Bool.rec M F T v e`
+        let branch = c::Tm::Pi {
+            domain: Box::new(is.clone()),
+            body: Box::new(rec(
+                shift(m, 1),
+                shift(f, 1),
+                shift(t, 1),
+                bool_const(v),
+                c::Tm::Bound { i: 0 },
+            )),
+        };
+        let refuted = || {
+            let no = c::Tm::Pi {
+                domain: Box::new(is.clone()),
+                body: Box::new(konst("False")),
+            };
+            let p = solve(k, l, &c::LogicalTy::Ty { r#type: no })?;
+            let c::Tm::Pi { body, .. } = &branch else {
+                unreachable!()
+            };
+            Some(c::Tm::Lam {
+                domain: Box::new(is.clone()),
+                body: Box::new(apps(
+                    c::kernel::c("False.elim", &[0]),
+                    [
+                        (**body).clone(),
+                        c::kernel::app(shift(&p, 1), c::Tm::Bound { i: 0 }),
+                    ],
+                )),
+            })
+        };
+        refuted().or_else(|| {
+            solve(
+                k,
+                l,
+                &c::LogicalTy::Ty {
+                    r#type: branch.clone(),
+                },
+            )
+        })
+    };
+    let (no, yes) = (case(false)?, case(true)?);
+    Some(apps(
+        c::kernel::c("Bool.rec", &[0]),
+        [motive, no, yes, (*d).clone(), refl],
+    ))
+}
+
+/// `Bool.true` or `Bool.false`.
+fn closed_bool(t: &c::Tm) -> bool {
+    *t == bool_const(true) || *t == bool_const(false)
+}
+
 /// `False` from a decided fact `t = b` on `Bool` whose opposite `t = !b`
 /// the search proves without it, by the prelude's `Bool.eq_true.ne` or
 /// `Bool.eq_false.ne`: an `if`'s else under a condition the arm's facts
@@ -389,6 +486,7 @@ pub(super) fn derive(
         .or_else(|| intro(k, l, goal))
         .or_else(|| cases(k, l, goal))
         .or_else(|| bool_split(k, l, goal))
+        .or_else(|| if_split(k, l, goal))
     {
         return Some(t);
     }
