@@ -25,7 +25,7 @@ is written to:
 | S9 | Whether the address of static data can be observed | Equality never observes it, so data with the same representation may be kept once. Amended after the review: see S10 |
 | S10 | Whether a handle gives its address | Yes, `as_ptr`, with the `StaticAt` fact; two equal handles may or may not give the same address. The accepted strings design needs it for `CStr` |
 | S11 | What a `static mut` requires of its type | `Discard`, as today. Only a `static` requires `Literal`, and a `static mut` never has a handle |
-| S12 | What `Structural` requires beyond the fields | Derived `PartialEq` and `Eq`, the structural model, and the model's relations derived. `Structural` implies `Eq` |
+| S12 | What `Structural` requires beyond the fields | The structural model with its relations derived, and an implementation of `Eq`, derived or written. `Structural` implies `Eq`. A hand-written model is excluded |
 | S13 | When the expected type forms a handle | Only when `T` in `Static<T>` is known before the expression is looked at; a handle may sit inside a constant expression; a static cannot name itself |
 | S14 | Whether `#[derive(Structural)]` alone asks for `Model`, `PartialEq`, `Eq` and the model's relations | Open. The RFC writes all of them out |
 
@@ -73,3 +73,15 @@ only. Findings and what was done:
 Not done: whether a bound that fails in a field's type should have its
 own diagnostic code is left to the build. S10 to S13 change what the
 owner agreed to on S9 and S6 and await the owner; S14 is new and open.
+
+### 2026-12-10, owner on S10 to S12
+
+Walked through one at a time. S10 (`as_ptr`): yes, after asking whether
+it adds a soundness risk (no permission comes with the pointer, so
+checked code cannot write through it; a C import that writes has a false
+trusted declaration, as any import can) and whether it touches stack
+addresses (no: a handle is never formed from a local). S11 (`static mut`
+keeps `Discard`): yes. S12: the owner asked whether a hand-written `eq`
+could be allowed with a proof that it is structural. It can with no new
+proof: `PartialEq`'s contract over a structural model already says so.
+The rule now excludes a hand-written model and not a hand-written `eq`.
