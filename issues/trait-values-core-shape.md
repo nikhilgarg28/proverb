@@ -104,3 +104,11 @@ trait as the workaround for repeats ("Sounds good let's lock it in").
 On a decision card the owner chose "Core carries types, erasure makes
 tables": a core trait value holds its witnesses, `open` binds them in the
 frame like type arguments, and tables appear only in erasure ("Let's do A").
+
+### 2026-12-10, owner, project thread (borrow into the payload)
+
+On a decision card the owner chose "Allow it, closed when the borrow ends":
+an accessor may return a borrow into a trait value's payload whose type
+mentions no opened name, and the open is closed when the caller releases it
+("yep", after asking for the downside: one more kind of pending restoration
+in the accessor rules and the Lean model).
