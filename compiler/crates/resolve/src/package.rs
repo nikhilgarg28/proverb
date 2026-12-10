@@ -15,10 +15,105 @@ use std::collections::{HashMap, HashSet};
 pub struct PackageId(pub u32);
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ModuleId(pub u32);
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct FileId(pub u32);
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct ItemId(pub u32);
+
+/// How files and items are written while a [`codec::Codec`] is set:
+/// by an index into a table the codec keeps, such as one of identities,
+/// so that a stored value does not depend on this build's numbering
+/// (RFC 0056). Without one, by number.
+pub mod codec {
+    use super::{FileId, ItemId};
+    use std::cell::RefCell;
+
+    pub trait Codec {
+        fn into_any(self: Box<Self>) -> Box<dyn std::any::Any>;
+        fn write_file(&mut self, file: FileId) -> Option<u32>;
+        fn write_item(&mut self, item: ItemId) -> Option<u32>;
+        fn read_file(&mut self, index: u32) -> Option<FileId>;
+        fn read_item(&mut self, index: u32) -> Option<ItemId>;
+    }
+
+    thread_local! {
+        static CODEC: RefCell<Option<Box<dyn Codec>>> = const { RefCell::new(None) };
+    }
+
+    /// Run `f` with `codec` translating every file and item it writes or
+    /// reads on this thread; the codec is given back with the result.
+    pub fn with<C: Codec + 'static, R>(codec: C, f: impl FnOnce() -> R) -> (R, C) {
+        let previous = CODEC.with(|c| c.borrow_mut().replace(Box::new(codec)));
+        let result = f();
+        let codec = CODEC
+            .with(|c| std::mem::replace(&mut *c.borrow_mut(), previous))
+            .expect("the codec is still set");
+        let codec = codec
+            .into_any()
+            .downcast::<C>()
+            .expect("the codec set is the one given");
+        (result, *codec)
+    }
+
+    pub(super) fn write(file: Option<FileId>, item: Option<ItemId>) -> Result<Option<u32>, ()> {
+        CODEC.with(|c| match c.borrow_mut().as_mut() {
+            None => Ok(None),
+            Some(codec) => match (file, item) {
+                (Some(file), _) => codec.write_file(file).map(Some).ok_or(()),
+                (_, Some(item)) => codec.write_item(item).map(Some).ok_or(()),
+                _ => Err(()),
+            },
+        })
+    }
+
+    pub(super) fn read(index: u32, file: bool) -> Result<u32, ()> {
+        CODEC.with(|c| match c.borrow_mut().as_mut() {
+            None => Ok(index),
+            Some(codec) => if file {
+                codec.read_file(index).map(|f| f.0)
+            } else {
+                codec.read_item(index).map(|i| i.0)
+            }
+            .ok_or(()),
+        })
+    }
+}
+
+impl serde::Serialize for FileId {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match codec::write(Some(*self), None) {
+            Ok(index) => s.serialize_u32(index.unwrap_or(self.0)),
+            Err(()) => Err(serde::ser::Error::custom("a file with no identity")),
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for FileId {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let index = u32::deserialize(d)?;
+        codec::read(index, true)
+            .map(FileId)
+            .map_err(|()| serde::de::Error::custom("a file that is gone"))
+    }
+}
+
+impl serde::Serialize for ItemId {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match codec::write(None, Some(*self)) {
+            Ok(index) => s.serialize_u32(index.unwrap_or(self.0)),
+            Err(()) => Err(serde::ser::Error::custom("an item with no identity")),
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for ItemId {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let index = u32::deserialize(d)?;
+        codec::read(index, false)
+            .map(ItemId)
+            .map_err(|()| serde::de::Error::custom("an item that is gone"))
+    }
+}
 
 /// Where a declaration can be used from (`mod.vis`), narrowest first.
 #[derive(

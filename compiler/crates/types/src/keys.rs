@@ -118,7 +118,12 @@ impl<'a> Current<'a> {
         self.identities().item_of(identity)
     }
 
-    fn identities(&self) -> &'a Identities {
+    /// The identities of this build, shared.
+    pub(crate) fn shared_identities(&self) -> std::sync::Arc<Identities> {
+        self.revisions.identities.clone()
+    }
+
+    pub(crate) fn identities(&self) -> &'a Identities {
         &self.revisions.identities
     }
 
@@ -176,7 +181,46 @@ impl<'a> Current<'a> {
             Place::Body(file, function) => {
                 keys.push(Key::Body(self.identities().of(file, function)?));
             }
+            // in a spec or its implementation, what a declaration is
+            // depends on its counterpart in the other (`mod.spec`), which
+            // its own declaration's revision holds
+            Place::Unit(unit) if self.resolved.world.spec_blocks.contains_key(&file) => {
+                keys.push(Key::Item(self.revisions.units.identity[unit as usize]?));
+            }
             _ => {}
+        }
+        keys.sort_unstable();
+        keys.dedup();
+        Some(keys)
+    }
+
+    /// The keys of what collecting a file's signatures read: reads of the
+    /// file itself are covered by its text. None if it read something
+    /// only signatures answer (sets of implementations, derived sets, the
+    /// whole program), which this stage cannot revise before it runs.
+    pub(crate) fn file_keys(&self, deps: &[Dep], file: FileId) -> Option<Vec<Key>> {
+        let world = &self.resolved.world;
+        let mut keys = Vec::with_capacity(deps.len());
+        for &dep in deps {
+            match dep {
+                Dep::At(at, _) | Dep::File(at) | Dep::Imports(at) if at == file => continue,
+                Dep::Item(id) if world.item(id).file == file => continue,
+                // collecting a file fills its own tables, whose functions
+                // and implementations are numbered within the file
+                Dep::Fn(_) | Dep::Impl(_) => continue,
+                Dep::Item(_) | Dep::At(..) | Dep::File(_) | Dep::Imports(_) | Dep::Std => {
+                    keys.push(self.key(dep)?)
+                }
+                _ => return None,
+            }
+        }
+        // which declarations a spec or implementation file holds depends
+        // on what completes what (`mod.spec`): its declarations' revisions
+        // hold their counterparts
+        if world.spec_blocks.contains_key(&file) {
+            for unit in self.revisions.units_of(file) {
+                keys.push(Key::Item(self.revisions.units.identity[unit]?));
+            }
         }
         keys.sort_unstable();
         keys.dedup();

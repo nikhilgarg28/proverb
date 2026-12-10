@@ -322,17 +322,37 @@ impl MapKey for StdKey {
     }
 }
 
-/// A map of declarations that records what is read of it.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// A map of declarations that records what is read of it. It is written
+/// in key order, so that equal maps have equal encodings whatever order
+/// they were filled in (`--verify-incremental` compares encodings).
+#[derive(Clone, Debug, Deserialize)]
 #[serde(
     transparent,
-    bound(
-        serialize = "D::Key: Serialize, T: Serialize",
-        deserialize = "D::Key: Deserialize<'de>, T: Deserialize<'de>"
-    )
+    bound(deserialize = "D::Key: Deserialize<'de>, T: Deserialize<'de>")
 )]
 pub struct Map<D: MapKey, T> {
     entries: FastMap<D::Key, T>,
+}
+
+impl<D: MapKey, T: Serialize> Serialize for Map<D, T>
+where
+    D::Key: Serialize + Ord,
+{
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut entries: Vec<_> = self.entries.iter().collect();
+        entries.sort_unstable_by(|a, b| a.0.cmp(b.0));
+        serializer.collect_map(entries)
+    }
+}
+
+/// A set written in order, for the same reason as [`Map`].
+pub fn sorted_set<S: serde::Serializer, K: Serialize + Ord>(
+    set: &std::collections::HashSet<K>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    let mut keys: Vec<_> = set.iter().collect();
+    keys.sort_unstable();
+    serializer.collect_seq(keys)
 }
 
 /// The declarations of items, by item.
