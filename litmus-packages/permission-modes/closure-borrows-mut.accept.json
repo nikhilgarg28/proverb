@@ -1,0 +1,12 @@
+{
+  "question": "May a move closure borrow a permission mutably?",
+  "spec": [
+    "gen.trait.perm.modes"
+  ],
+  "rfc": "0049",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::perm::Fungible;\n#[derive(Logical)]\nstruct Journal;\nimpl Fungible for Journal { logic fn same(a: &Self, b: &Self) -> @(snap(a) === snap(b)) { _ } }\nfn note() needs(&mut Journal) {}\npub fn client(j: Journal) { let mut j = j; let f = move |x: u32| { note(); x }; f(1); f(2); }\n"
+  }
+}

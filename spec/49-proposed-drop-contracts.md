@@ -1,10 +1,52 @@
-# 49. Proposed: `drop` with a contract (RFC 0049)
+# 49. Proposed: borrowed permissions in two modes, and `drop` with a contract (RFC 0049)
 
 **Every rule in this chapter is proposed by
 [RFC 0049](../design/rfcs/0049-drop-contracts.md). None is accepted and
-none is implemented.** If the RFC is accepted, these rules move to
-chapter 3, and the existing rules listed at the end of this chapter are
-revised as it says.
+none is implemented.** If the RFC is accepted, `perm.tuple.parts` moves
+to chapter 8, `gen.trait.perm.modes` to chapter 7 and the `values.drop.`
+rules to chapter 3, and the existing rules listed at the end of this
+chapter are revised as it says.
+
+## Borrowed permissions in two modes
+
+r[perm.tuple.parts]
+A `needs` entry `&mut (A, B)` whose components are permission types is
+discharged component by component. Each component is found by its type
+as a `&mut` entry written at that place would be
+([fn.contract.find](18-proposed-fungible-contracts.md)), a component that
+is itself a tuple in the same way, and `()` needs nothing. The components
+are discharged by distinct permissions: one permission never serves two
+components, and none serves a component here and another entry of the
+same call. The entry stays one entry of the block and one position of a
+positional `#` list, where its argument is a parenthesized group of
+places, one for each component, or one place of the tuple type. In the
+body of the function the components are separate permissions. Where a
+component's type is not known, because it is an associated type of a
+type parameter, it is discharged only by a permission of that same type
+that the enclosing function holds.
+
+r[gen.trait.perm.modes]
+A trait whose method borrows permissions that each implementation chooses
+declares two associated permission types, `Needs` and `NeedsMut`, and the
+method has `needs(&Needs, &mut NeedsMut)`. An implementation defines
+both, writing `()` for one it does not use, and its method may leave out
+an entry whose type is `()`. The standard traits that state borrowed
+permissions are declared so: `Iterator`, the traits closures implement,
+`Allocator` and `Drop`.
+
+```
+trait Iterator {
+    type Item;
+    type Needs: ?Discard + Fungible;
+    type NeedsMut: ?Discard + Fungible;
+    fn next(&mut self) -> Option<Item> needs(&Needs, &mut NeedsMut);
+}
+```
+
+A type that holds two parts combines theirs as tuples:
+`type Needs = (I::Needs, F::Needs); type NeedsMut = (I::NeedsMut, F::NeedsMut);`.
+By `perm.tuple.parts` such a type cannot be used where both parts borrow
+one permission mutably, or one shared and the other mutably.
 
 ## `drop` with a contract
 
@@ -22,11 +64,8 @@ trait Drop {
 ```
 
 An implementation defines all three, writing `()` for one it does not
-use. Its `drop` restates the contract as any implementation's method does
-([gen.trait.perm](07-generics.md)), and may leave out an entry whose type
-is `()`. `Needs` may be a tuple of permissions
-([perm.tuple](08-permissions.md)). `NeedsMut` is borrowed as one place
-([perm.tuple.mut](18-proposed-fungible-contracts.md)). `drop` is not
+use, as `gen.trait.perm.modes` says, and may leave `gives` out of its
+`drop` when `Gives` is `()`. `drop` is not
 called by name. `std::mem::drop` takes a value and lets it go:
 `fn drop<T: ?Discard + Drop>(x: T) needs(&T::Needs, &mut T::NeedsMut) gives(T::Gives) {}`.
 
@@ -87,15 +126,15 @@ as today.
 
 r[values.drop.derive]
 `#[derive(Drop)]` on a struct or enum writes the implementation whose
-`drop` has an empty body. Its `Needs` is the tuple of its fields' `Needs`,
-in declaration order, a variant's fields following the previous variant's.
-Its `NeedsMut` and `Gives` are `()`. Each type parameter marked `?Discard`
-that is the type of a field gains the bound
-`Drop<NeedsMut = (), Gives = ()>` in that implementation. The
-implementation is checked as written code is: it is rejected where a
-field is linear, where a field's `drop` borrows mutably, or where what a
-field's `drop` gives is linear. What a field's `drop` gives that is
-`Discard` goes unused.
+`drop` has an empty body. Its `Needs` is the tuple of its fields' `Needs`
+and its `NeedsMut` the tuple of its fields' `NeedsMut`, each taken over
+the distinct types of its fields in order of first appearance, a
+variant's fields following the previous variant's. Its `Gives` is `()`.
+Each type parameter marked `?Discard` that is the type of a field gains
+the bound `Drop<Gives = ()>` in that implementation. The implementation
+is checked as written code is: it is rejected where a field is linear, or
+where what a field's `drop` gives is linear. What a field's `drop` gives
+that is `Discard` goes unused.
 
 r[values.drop.param]
 A type parameter or associated type marked `?Discard` and bounded by
@@ -124,4 +163,11 @@ until the owner decides the RFC.
 | `types.class.discard.param` | Its test of a field's type is `Discard` as `values.drop.discard` defines it. A tuple or an array is linear when a component is not `Discard`. The standard `Option` and `Result` derive `Drop` |
 | `gen.impl.no-blanket` | The implementation of `Drop` that the compiler supplies for a `Discard` type (`values.drop.discard`) is a second exception. A written implementation takes its place |
 | The drop row of `elab.table` | A drop of a value whose type is a parameter marked `?Discard` and bounded by `Drop` is a call of the drop function passed for it, with its needs (`values.drop.param`). It is an error for a marked parameter without that bound |
+| `perm.tuple.mut` | Replaced by `perm.tuple.parts`. A place of the tuple type may still be lent whole |
+| `perm.tuple` | "A tuple of permissions is needed shared only" is removed |
+| `gen.trait.perm` | Its example and text follow `gen.trait.perm.modes`: `type Needs` and `type NeedsMut`, and `fn total<I: Iterator<Item = u32>>(it: I) -> u32 needs(&I::Needs, &mut I::NeedsMut)` |
+| `gen.std.iter` | `Iterator` is declared as in `gen.trait.perm.modes` |
+| `ops.for.iter` | The call of `next` in the expansion borrows the iterator's `Needs` and `NeedsMut` |
+| `fn.closure.move.needs` | The trait's method has `needs(&N, &mut M)`. A `move` closure's `N` is the tuple of the permissions its body borrows shared and its `M` the tuple of those it borrows mutably. "Shared only" is removed. A function that keeps a closure beyond the scope of any permission requires both to be `()` |
+| `mem.alloc.heap` | `Allocator` declares `NeedsMut` beside `Needs`, and `alloc` has `needs(&Needs, &mut NeedsMut)`. `System` defines `Needs = Heap` and `NeedsMut = ()` |
 | `types.param.discard`, `gen.assoc.discard` | A marked parameter or associated type bounded by `Drop` may be let go where its needs are in scope (`values.drop.param`) |

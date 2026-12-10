@@ -1,0 +1,12 @@
+{
+  "question": "Does a derived Drop borrow mutably what its field's drop borrows mutably?",
+  "spec": [
+    "values.drop.derive"
+  ],
+  "rfc": "0049",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::perm::Fungible;\n#[derive(Logical)]\nstruct Journal;\nimpl Fungible for Journal { logic fn same(a: &Self, b: &Self) -> @(snap(a) === snap(b)) { _ } }\nstruct Entry { n: u32 }\nimpl Drop for Entry {\n    type Needs = ();\n    type NeedsMut = Journal;\n    type Gives = ();\n    fn drop(&mut self) needs(&mut Journal) {}\n}\n#[derive(Drop)]\nstruct Page { e: Entry }\npub fn turn(p: Page) needs(&mut Journal) {}\n"
+  }
+}

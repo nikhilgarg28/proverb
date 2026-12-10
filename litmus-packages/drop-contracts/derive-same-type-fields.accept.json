@@ -1,0 +1,12 @@
+{
+  "question": "Do two fields of one type make a derived Drop need their permission once?",
+  "spec": [
+    "values.drop.derive"
+  ],
+  "rfc": "0049",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::perm::Fungible;\n#[derive(Logical)]\nstruct Journal;\nimpl Fungible for Journal { logic fn same(a: &Self, b: &Self) -> @(snap(a) === snap(b)) { _ } }\nstruct Entry { n: u32 }\nimpl Drop for Entry {\n    type Needs = ();\n    type NeedsMut = Journal;\n    type Gives = ();\n    fn drop(&mut self) needs(&mut Journal) {}\n}\n#[derive(Drop)]\nstruct Spread { left: Entry, right: Entry }\npub fn close(s: Spread) needs(&mut Journal) {}\n"
+  }
+}

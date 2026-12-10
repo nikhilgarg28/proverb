@@ -1,4 +1,4 @@
-# RFC 0049: `drop` with a contract
+# RFC 0049: Borrowed permissions in two modes, and `drop` with a contract
 
 - **Status:** draft
 - **Issue:** issues/drop-needs-and-gives.md
@@ -6,18 +6,27 @@
 
 ## Summary
 
-`Drop::drop` gets a contract. `Drop` gains three associated permission
-types: `Needs`, borrowed shared; `NeedsMut`, borrowed mutably; and
-`Gives`, what `drop` gives. An implicit drop is checked as the call it
-is, so a value is dropped only where its `drop`'s needs are in scope.
+Three changes, the first two in service of the third.
+
+1. A `&mut` tuple of permissions in a `needs` block may be satisfied from
+   separate permissions, one for each component. Today it must be one
+   place of the tuple type.
+2. A trait whose method borrows permissions chosen by the implementation
+   states them in two associated types, `Needs` borrowed shared and
+   `NeedsMut` borrowed mutably. `Iterator`, the closure traits and
+   `Allocator`, which have only `Needs` today, gain `NeedsMut`.
+3. `Drop::drop` gets a contract in that form, with a third type `Gives`
+   for what `drop` gives. An implicit drop is checked as the call it is,
+   so a value is dropped only where its `drop`'s needs are in scope.
 
 Accepting it would change the meaning of `Discard` (a type that implements
 `Drop` is no longer `Discard` unless its `drop` needs and gives nothing),
 replace `types.class.discard.fields` with a three-way rule, and allow
-`Drop` in a derive list. It adds no new kind of declaration: an
-associated permission type borrowed by a method is `gen.trait.perm`, as
-`Iterator` and `Allocator` use it today. It keeps RFC 0003's decision
-that no container implements `Drop`.
+`Drop` in a derive list, replace `perm.tuple.mut`, and revise the rules
+that declare `Iterator`, closures and `Allocator`. It adds no new kind of
+declaration: an associated permission type borrowed by a method is
+`gen.trait.perm`. It keeps RFC 0003's decision that no container
+implements `Drop`.
 
 An earlier draft of this RFC also proposed *needs lists*, a new trait
 member that named a list of borrowed permissions with mixed modes. The
@@ -26,7 +35,8 @@ recorded under Alternatives with what it would have bought.
 
 This is a specification proposal. Nothing here has been run: every
 example is a paper example. It depends on RFC 0003 (accepted) for
-`Fungible`, lookup by type and roots.
+`Fungible`, lookup by type and roots. In the core, lending several places
+as one argument depends on RFC 0024's tuples of places (proposed).
 
 ## Motivation
 
@@ -56,7 +66,74 @@ A guard. Releasing a lock should give back the permission the lock
 protects. A `drop` that gives nothing cannot. The owner also plans an
 asynchronous drop, whose `drop` must borrow the permission to suspend.
 
+Stating that takes two modes. `Iterator`, closures and `Allocator` state
+borrowed permissions today with one associated type borrowed shared, so
+none of them can mutate a permission it is lent, and each would grow its
+own answer. And a second type borrowed `&mut` is of little use while
+`perm.tuple.mut` stands, because an adapter's `(I::NeedsMut, F::NeedsMut)`
+could only be satisfied by a place of exactly that tuple type.
+
 ## Design
+
+### A `&mut` tuple from its parts
+
+```
+fn both() needs(&mut (Journal, Cache)) { .. }
+
+fn main() {
+    let mut j = Journal::new();
+    let mut c = Cache::new();
+    both();                        // finds &mut j and &mut c, each by its type
+}
+```
+
+`perm.tuple.mut` required one place of type `(Journal, Cache)`. That was
+not a soundness limit: the core had no way to lend two places as one
+argument and write both back. RFC 0024 gives it one. The rule now: each
+component is found by its type, by a distinct permission, and the entry
+stays one argument. `&mut (Journal, Journal)` therefore needs two
+journals. One permission cannot serve two components, because the callee
+may use both at once.
+
+### Two types for two modes
+
+```
+trait Iterator {
+    type Item;
+    type Needs: ?Discard + Fungible;
+    type NeedsMut: ?Discard + Fungible;
+    fn next(&mut self) -> Option<Item> needs(&Needs, &mut NeedsMut);
+}
+
+impl<I: Iterator, F: FnMut1<I::Item>> Iterator for Map<I, F> {
+    type Item = F::Output;
+    type Needs = (I::Needs, F::Needs);
+    type NeedsMut = (I::NeedsMut, F::NeedsMut);
+    ..
+}
+
+fn total<I: Iterator<Item = u32>>(it: I) -> u32 needs(&I::Needs, &mut I::NeedsMut) { .. }
+```
+
+A mode is not part of a type in Proverb, so one associated type cannot
+say "this shared, that mutably". Two can. The same shape is used by every
+trait that leaves borrowed permissions to its implementations:
+`Iterator`, the traits closures implement, `Allocator` and `Drop`. A
+closure may now borrow a permission mutably; it is passed at each call,
+not captured, so the closure's own receiver mode does not matter.
+
+Costs, stated plainly:
+
+- Every implementation writes both types, usually `type NeedsMut = ();`.
+  The language has no defaults for associated types (N4).
+- Every generic function over such a trait writes both entries.
+- A combination whose parts borrow one permission mutably, or one shared
+  and the other mutably, cannot be called: the tuple asks for two
+  permissions, or for `&` and `&mut` of one at once. Generic code cannot
+  merge them, because it does not know they collide. The user writes the
+  loop by hand. This is what needs lists (Alternatives) would have fixed.
+
+### `drop` with a contract
 
 ```
 trait Drop {
@@ -82,13 +159,6 @@ fn save(path: &str, bytes: &[u8]) -> Result<(), IoError> needs(&Fs, &Abort) {
 fn sneaky(f: File) {}             // rejected: f is dropped here and its drop needs &Fs
 ```
 
-- **Two modes, two types.** A mode is not part of a type in Proverb, so
-  one associated type cannot say "this shared, that mutably". `Needs` is
-  borrowed `&` and may be a tuple, which `perm.tuple` lets a caller
-  satisfy from separate permissions. `NeedsMut` is borrowed `&mut` as one
-  place (`perm.tuple.mut`), so in practice it is one permission or `()`.
-  Whether a `&mut` tuple of permissions may be assembled from its parts
-  is decision N3; this RFC does not need it.
 - **An implicit drop is a call.** Elaboration already inserts a drop at the
   end of a scope, on overwrite, for a temporary and on each early exit.
   Each is checked as a call written there. In the core it is an ordinary
@@ -127,16 +197,18 @@ fn sneaky(f: File) {}             // rejected: f is dropped here and its drop ne
   ```
   #[derive(Drop)]
   enum Option<T: ?Discard> { Some(T), None }
-  // impl<T: ?Discard + Drop<NeedsMut = (), Gives = ()>> Drop for Option<T> {
-  //     type Needs = T::Needs; type NeedsMut = (); type Gives = (); ..
+  // impl<T: ?Discard + Drop<Gives = ()>> Drop for Option<T> {
+  //     type Needs = T::Needs; type NeedsMut = T::NeedsMut; type Gives = (); ..
   // }
   ```
 
   So adding a private `File` field to a type cannot silently change what
-  dropping it needs. A derived `drop` borrows nothing mutably and gives
-  nothing, so a field whose drop does either rejects the derive; such a
-  type writes its `drop`. The reason is `perm.tuple.mut`: two fields'
-  `NeedsMut` cannot be combined into one borrow (N3).
+  dropping it needs. The derive takes each distinct field type once, so
+  two `File` fields need `&Fs` once and two `Entry` fields need one
+  `&mut Journal`, since the fields are dropped one after the other. Two
+  parameters that are instantiated alike still count twice. A derived
+  `drop` gives nothing, so a field whose drop gives a linear permission
+  rejects the derive; such a type writes its `drop`.
 - **A written `drop` covers its fields.** Fields left at the end of the
   body are dropped there, each as a call, from what the body holds. An
   implementation that does not borrow what a field's drop needs is
@@ -156,36 +228,43 @@ fn sneaky(f: File) {}             // rejected: f is dropped here and its drop ne
 - **Containers.** `mem.alloc.heap` (RFC 0003) says no container implements
   `Drop`: it is ended by a call that takes the allocator. An allocator is
   a runtime value, and `drop` takes none, so this RFC does not change
-  that (N1).
+  that (N1). The owner raised the route by which a container could get
+  one: let `needs` carry a runtime value found by type, so that the
+  compiler passes `&mut arena` to `drop`. With the allocator's type
+  indexed by its identity the lookup is unambiguous. It changes the rule
+  that contracts erase and gives drop functions hidden runtime arguments,
+  so it is left to the container design.
 
 ## Rules
 
 The proposed text is [chapter 49](../../spec/49-proposed-drop-contracts.md).
-All 21 cases are paper examples. 17 parse today and 4 await an associated-type equality in a bound (`Drop<Gives = ()>`), and none has been checked for its verdict.
+All 29 cases are paper examples. 25 parse today and 4 await an associated-type equality in a bound (`Drop<Gives = ()>`), and none has been checked for its verdict.
 `values.drop.before-gives` only permits, so it has no rejected case of its own.
 
 | Rule | Examples |
 |---|---|
+| `perm.tuple.parts` | `litmus-packages/permission-modes/mut-tuple-from-parts.accept.json`, `litmus-packages/permission-modes/mut-tuple-one-for-two.reject.json`, `litmus-packages/permission-modes/mut-tuple-abstract-forwarded.accept.json` |
+| `gen.trait.perm.modes` | `litmus-packages/permission-modes/iterator-mutates.accept.json`, `litmus-packages/permission-modes/closure-borrows-mut.accept.json`, `litmus-packages/permission-modes/generic-omits-mut.reject.json`, `litmus-packages/permission-modes/adapter-parts-collide.reject.json` |
 | `values.drop.contract` | `litmus-packages/drop-contracts/file-dropped.accept.json`, `litmus-packages/drop-contracts/mut-need-held.accept.json`, `litmus-packages/drop-contracts/impl-omits-gives.reject.json` |
 | `values.drop.call` | `litmus-packages/drop-contracts/file-dropped.accept.json`, `litmus-packages/drop-contracts/mut-need-held.accept.json`, `litmus-packages/drop-contracts/guard-gives.accept.json`, `litmus-packages/drop-contracts/need-not-held.reject.json`, `litmus-packages/drop-contracts/mut-need-shared-held.reject.json`, `litmus-packages/drop-contracts/lifetime-ended.reject.json`, `litmus-packages/drop-contracts/generic-gives-abandoned.reject.json` |
 | `values.drop.before-gives` | `litmus-packages/drop-contracts/guard-gives.accept.json` |
 | `values.drop.discard` | `litmus-packages/drop-contracts/empty-drop-is-discard.accept.json`, `litmus-packages/drop-contracts/discard-meets-drop-bound.accept.json`, `litmus-packages/drop-contracts/file-as-discard-argument.reject.json`, `litmus-packages/drop-contracts/tuple-of-file.reject.json` |
 | `values.drop.fields` | `litmus-packages/drop-contracts/written-drop-covers-field.accept.json`, `litmus-packages/drop-contracts/field-not-declared.reject.json`, `litmus-packages/drop-contracts/written-drop-misses-field.reject.json` |
-| `values.drop.derive` | `litmus-packages/drop-contracts/derived-option.accept.json`, `litmus-packages/drop-contracts/derive-linear-gives.reject.json`, `litmus-packages/drop-contracts/derive-field-needs-mut.reject.json` |
+| `values.drop.derive` | `litmus-packages/drop-contracts/derived-option.accept.json`, `litmus-packages/drop-contracts/derive-forwards-mut.accept.json`, `litmus-packages/drop-contracts/derive-same-type-fields.accept.json`, `litmus-packages/drop-contracts/derive-linear-gives.reject.json` |
 | `values.drop.param` | `litmus-packages/drop-contracts/generic-drop-bound.accept.json`, `litmus-packages/drop-contracts/generic-without-needs.reject.json`, `litmus-packages/drop-contracts/conditional-impl-linear.reject.json` |
 
 ## Interactions
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | `Drop` gains three associated types. `Discard` is redefined by `values.drop.discard`. `Drop` may be derived. The compiler supplies `Drop` for every `Discard` type that writes none, a second exception to `gen.impl.no-blanket`. A trait value (RFC 0012, not accepted) hides its type, so its type would have to bound what the hidden type's `drop` needs; that belongs to RFC 0012's review |
+| Types and interfaces | `Iterator`, the closure traits and `Allocator` gain `NeedsMut`; every implementation and every generic use of them changes, which the build does as expectation changes this RFC authorizes. `Drop` gains three associated types. `Discard` is redefined by `values.drop.discard`. `Drop` may be derived. The compiler supplies `Drop` for every `Discard` type that writes none, a second exception to `gen.impl.no-blanket`. A trait value (RFC 0012, not accepted) hides its type, so its type would have to bound what the hidden type's `drop` needs; that belongs to RFC 0012's review |
 | Contracts, logic and proofs | None new. A drop's needs are found by type as RFC 0003 finds any entry. What an implicit drop gives is in scope unnamed; naming it takes an explicit `drop` call, so every fact stays nameable |
-| Ownership and permissions | `perm.tuple` and `perm.tuple.mut` are unchanged |
+| Ownership and permissions | `perm.tuple.mut` is replaced by `perm.tuple.parts`: a `&mut` tuple of permissions is found part by part, by distinct permissions. A whole place of the tuple type may still be lent |
 | Erasure and runtime behavior | None at run time. The three types are permissions and erase. A drop is the call it was |
 | Modules, compilation and caching | The three types are part of an implementation's signature. The lookup at an inserted drop is the lookup at a call |
 | C interoperability | None directly. An `extern fn` definition still has no `needs` block, so a value whose drop needs something cannot go out of scope in one |
 | Diagnostics | One new error: a value is dropped where a need of its `drop` is not in scope. It names the value, the drop point and the need, and where the permission was given away if it was. It is raised by elaboration, where drops are inserted |
-| Trust model and Lean model | No new trust. The Lean model gains the three-way `Discard` rule; `drop` is checked as a call with the judgement it has |
+| Trust model and Lean model | No new trust. The Lean model gains the three-way `Discard` rule; `drop` is checked as a call with the judgement it has. Lending a tuple of places as one `&mut` argument uses RFC 0024's place tuples, and that the parts are distinct is checked where the call is elaborated; this is to be confirmed against the model before the build |
 
 ## Alternatives
 
@@ -202,12 +281,15 @@ All 21 cases are paper examples. 17 parse today and 4 await an associated-type e
   called. It cost a new member kind, a new item kind, eight rules and a
   notion of list equality, and it could hold nothing by value. The owner
   judged that not worth it. The third point is the reason to return to
-  it: with two types, `type NeedsMut = (A::NeedsMut, B::NeedsMut)` cannot
-  be satisfied at all (N3), and even with N3 it asks for two permissions
-  where both are the same.
-- **One `Needs`, shared only.** The form `Iterator` has. A `drop` that
-  must mutate a permission, such as one that appends to a journal or
+  it: with two types, `type NeedsMut = (A::NeedsMut, B::NeedsMut)` asks
+  for two permissions where both parts name the same one.
+- **One `Needs`, shared only.** The form `Iterator` has today. A `drop`
+  that must mutate a permission, such as one that appends to a journal or
   suspends, could not be written.
+- **`NeedsMut` on `Drop` alone**, leaving `perm.tuple.mut` and the other
+  traits as they are. Smaller, but `derive(Drop)` could not forward a
+  field's `NeedsMut`, and the language would state borrowed permissions
+  in two shapes. The owner chose one shape.
 - **A structural `Drop` whose needs are the union of the fields'.** Less
   to write, but a private field would change a type's public requirements
   with no declaration saying so. The owner chose the explicit form.
@@ -230,9 +312,9 @@ All 21 cases are paper examples. 17 parse today and 4 await an associated-type e
 
 The owner's choices are in
 [drop-needs-and-gives](../../issues/drop-needs-and-gives.md): N1
-(containers stay as RFC 0003 left them), N2 (the relaxed bound rule), N3
-(assembling a `&mut` tuple of permissions, deferred) and N4 (defaults for
-associated types, deferred). Each says what it blocks.
+(containers stay as RFC 0003 left them, decided), N2 (the relaxed bound
+rule), N3 (a `&mut` tuple from its parts, decided: yes) and N4 (defaults
+for associated types, deferred). Each says what it blocks.
 
 Not decided by this RFC, and to be settled before it is accepted or
 listed as out of scope by the owner:
@@ -254,8 +336,10 @@ listed as out of scope by the owner:
   call nobody wrote. A lint is possible.
 
 Implementation sequence after acceptance, each step in the Lean model
-first: `Drop`'s contract and the check at inserted drops; the three-way
-`Discard` rule; `derive(Drop)`. Verification is by the package cases
+first: `perm.tuple.parts`; `NeedsMut` on `Iterator`, the closure traits
+and `Allocator`, with the migration of the library and of the decided
+examples that spell their contracts; `Drop`'s contract and the check at
+inserted drops; the three-way `Discard` rule; `derive(Drop)`. Verification is by the package cases
 here, by differential tests of the model against the compiler, and by
 weakening each rule to see its rejected case pass.
 
@@ -263,6 +347,7 @@ An adversarial review was done on 2026-12-10 by a separate agent, on the
 earlier draft that included needs lists. It reported fifteen findings;
 the issue's log lists them and what was done with each. Its findings on
 `drop` are answered in this text. This rewrite, which replaces the list
-by two associated types, has not been reviewed afresh, so the RFC is
+by two associated types and adds `perm.tuple.parts`, has not been
+reviewed afresh, so the RFC is
 `draft` again until it has. The review was a
 reading, with no model and no implementation behind it.

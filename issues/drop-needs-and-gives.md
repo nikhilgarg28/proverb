@@ -3,22 +3,24 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** acceptance of RFC 0049; `Drop` for types whose cleanup touches a root or a lifetime; handles in the Rust bridge (RFC 0016 draft); the owner's planned asynchronous drop
-- **Rules:** `values.drop.contract`, `values.drop.call`, `values.drop.before-gives`, `values.drop.discard`, `values.drop.fields`, `values.drop.derive`, `values.drop.param`, `values.drop.trait`, `values.drop.discharges`, `types.class.discard`, `types.class.discard.fields`
+- **Rules:** `perm.tuple.parts`, `gen.trait.perm.modes`, `perm.tuple.mut`, `gen.trait.perm`, `gen.std.iter`, `fn.closure.move.needs`, `mem.alloc.heap`, `values.drop.contract`, `values.drop.call`, `values.drop.before-gives`, `values.drop.discard`, `values.drop.fields`, `values.drop.derive`, `values.drop.param`, `values.drop.trait`, `values.drop.discharges`, `types.class.discard`, `types.class.discard.fields`
 
 ## Question
 
 Should `Drop::drop` have a contract, stated with three associated
-permission types, as
+permission types, and should every trait that leaves borrowed
+permissions to its implementations state them as `Needs` and `NeedsMut`,
+as
 [RFC 0049](../design/rfcs/0049-drop-contracts.md) proposes? The table has
 the choices that remain. The log has what the owner already decided in
 conversation.
 
 | # | Question | Options | Recommended |
 |---|---|---|---|
-| N1 | Does a container get a `Drop`? Blocks how `Vec` is ended | (a) No, as `mem.alloc.heap` says: it is ended by a call that takes the allocator, since an allocator is a runtime value and `drop` takes none. (b) Revisit with RFC 0020, by storing in the container what freeing needs, or by a logical permission that stands for the allocator | (a) for this RFC; (b) is a separate decision |
+| N1 | Does a container get a `Drop`? Blocks how `Vec` is ended | (a) No, as `mem.alloc.heap` says: it is ended by a call that takes the allocator, since an allocator is a runtime value and `drop` takes none. (b) Revisit with RFC 0020, by storing in the container what freeing needs, or by a logical permission that stands for the allocator | **Decided 2026-12-10: (a).** (b) is a separate decision, with the container design |
 | N2 | May a `Drop` implementation bound by `Drop` a parameter the type marks `?Discard`? Blocks `values.drop.param`, `Box`, `Option` and every derive on a generic type | (a) Yes, that one addition to the bounds the type declares. (b) No: keep the core-conformance check (R1g of `witness-table-dictionaries`) exact, and declare such types with `T: ?Discard + Drop`, so they cannot hold a linear value | (a) |
-| N3 | May a `&mut` tuple of fungible permissions in a `needs` block be discharged from separate permissions, relaxing `perm.tuple.mut`? Blocks a `NeedsMut` of more than one permission, and a derived `Drop` over fields whose drops borrow mutably | (a) Defer: `NeedsMut` is one permission or `()`, and `derive(Drop)` requires its fields' `NeedsMut` to be `()`. (b) Relax it in this RFC | (a). It is a change to RFC 0003's rule with its own soundness question, and a drop that mutates two permissions is rare |
-| N4 | Should associated types have defaults, so an implementation of `Drop` writes only the types it uses? Blocks nothing | (a) Defer to its own proposal. (b) Add here | (a) |
+| N3 | May a `&mut` tuple of fungible permissions in a `needs` block be discharged from separate permissions, relaxing `perm.tuple.mut`? Blocks a `NeedsMut` of more than one permission, and a derived `Drop` over fields whose drops borrow mutably | (a) Defer: `NeedsMut` is one permission or `()`, and `derive(Drop)` requires its fields' `NeedsMut` to be `()`. (b) Relax it in this RFC | **Decided 2026-12-10: (b)**, as `perm.tuple.parts`, and with it `NeedsMut` on `Iterator`, the closure traits and `Allocator` (`gen.trait.perm.modes`) |
+| N4 | Should associated types have defaults, so an implementation of `Drop` writes only the types it uses? Blocks nothing, but every implementation of `Iterator`, a closure trait, `Allocator` or `Drop` writes `type NeedsMut = ();` without it | (a) Defer to its own proposal. (b) Add here | (a), soon |
 
 ## Log
 
@@ -84,3 +86,22 @@ The former N8 was not a choice: it is `gen.assoc.discard` applied to
 
 Nothing changes for `Iterator`, closures or `Allocator`, which keep
 `type Needs` borrowed shared.
+
+### 2026-12-10, one shape for borrowed permissions
+
+The owner asked what stops a `&mut` tuple being assembled from parts and
+whether `Iterator`, closures and `Allocator` should have `NeedsMut` as
+`Drop` does. Decided, and written into the RFC:
+
+- N3: a `&mut` tuple of permissions is found part by part, by distinct
+  permissions (`perm.tuple.parts`, replacing `perm.tuple.mut`).
+- `Iterator`, the closure traits and `Allocator` declare `Needs` and
+  `NeedsMut` (`gen.trait.perm.modes`). A closure may borrow a permission
+  mutably. This revises accepted rules of RFC 0003, RFC 0041 and the
+  closure rules; the migration is expectation changes for the build.
+- N1: containers keep no `Drop` in this RFC. The owner's idea for a
+  later one, `needs` carrying a runtime value found by type, is recorded
+  in the RFC.
+
+Accepted by the owner as a known gap: parts that borrow one permission
+mutably, or one shared and one mutably, cannot be combined.
