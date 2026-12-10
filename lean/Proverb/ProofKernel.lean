@@ -62,7 +62,7 @@ structure Request where
 /-- Only the fixed logical prelude and checked request definitions may be named.
 A source spelling cannot grant access to an arbitrary constant in Lean's import. -/
 def primitives : List String := [
-  "Nat", "Nat.zero", "Nat.succ", "Nat.pred", "Nat.rec", "Nat.add", "Nat.mul", "Nat.sub", "Nat.land", "Nat.lor", "Nat.xor", "Nat.beq", "Nat.ble",
+  "Nat", "Nat.zero", "Nat.succ", "Nat.pred", "Nat.rec", "Nat.add", "Nat.mul", "Nat.sub", "Nat.beq", "Nat.ble",
   "Int", "Int.ofNat", "Int.negSucc", "Int.rec",
   "Bool", "Bool.false", "Bool.true", "Bool.rec",
   "PUnit", "PUnit.unit", "PUnit.rec",

@@ -386,6 +386,16 @@ def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (proofs : Lis
     let positive := apps (c "Nat.ble.sound")
       [.nat 1, lim, apps (c "Eq.refl" [1]) [c "Bool", c "Bool.true"]]
     fitting w (apps (c "Nat.mod") [s, lim]) (apps (c "Nat.mod_lt") [s, lim, positive])
+  -- `f x y` for a bit operation `f`, below `2^W` by `lemma` as `x` and `y` are.
+  let bitwise (w : Nat) (f lemma a b : String) : KTm :=
+    let lim := 2 ^ w
+    let below (v : String) : KTm :=
+      let (domain, range) := intParts w false
+      apps (c "Nat.ble.sound") [.app (c "Nat.succ") (intModel w false v), .nat lim,
+        apps (c "Nat.ble.complete") [intModel w false v, .nat (lim - 1),
+          apps (c "PSigma.snd" [1, 0]) [embed domain, embed range, .var v]]]
+    let (x, y) := (intModel w false a, intModel w false b)
+    fitting w (apps (c f) [x, y]) (apps (c lemma) [.nat w, x, y, below a, below b])
   match i, ins, proofs with
   | .arith .add .proved, [(a, .int w false _), (b, .int w' false _)], [pf] =>
     if w != w' then none else
@@ -395,6 +405,24 @@ def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (proofs : Lis
     some (exactly w (apps (c "Nat.mul") [intModel w false a, intModel w false b]) pf)
   | .arith .shl .proved, [(a, .int w false _), (n, .int wn false _)], [pf] =>
     some (exactly w (apps (c "Nat.mul") [intModel w false a, .app (c "pow2") (intModel wn false n)]) pf)
+  -- `x & y`, `x | y` and `x ^ y` are `Nat.land`, `Nat.lor` and `Nat.xor`
+  -- of the operands, below `2^W` as both operands are (`Nat.land_lt` and
+  -- the rest).
+  | .arith .and .wrapping, [(a, .int w false _), (b, .int w' false _)], _ =>
+    if w != w' then none else some (bitwise w "Nat.land" "Nat.land_lt" a b)
+  | .arith .or .wrapping, [(a, .int w false _), (b, .int w' false _)], _ =>
+    if w != w' then none else some (bitwise w "Nat.lor" "Nat.lor_lt" a b)
+  | .arith .xor .wrapping, [(a, .int w false _), (b, .int w' false _)], _ =>
+    if w != w' then none else some (bitwise w "Nat.xor" "Nat.xor_lt" a b)
+  -- `x >> n` is `x / 2^n`, which fits as `x` does (`Nat.div_le`).
+  | .arith .shr .wrapping, [(a, .int w false _), (n, .int wn false _)], _ =>
+    let (domain, range) := intParts w false
+    let x := intModel w false a
+    let e := apps (c "Nat.div") [x, .app (c "pow2") (intModel wn false n)]
+    let fits := apps (c "Nat.le_trans") [e, x, .nat (2 ^ w - 1),
+      apps (c "Nat.div_le") [x, .app (c "pow2") (intModel wn false n)],
+      apps (c "PSigma.snd" [1, 0]) [embed domain, embed range, .var a]]
+    some (apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, e, fits])
   -- A wrapping operation's result is the mathematical one modulo `2^W`
   -- (`x - y` is `(x + 2^W) - y`, as `y < 2^W`); an overflowing one's is
   -- that with whether it differs from the mathematical one.
@@ -417,6 +445,37 @@ def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (proofs : Lis
       let value := wrapped w s
       if mode == .wrapping then value else
       .record (.record "()" (.ofList [("0", .scalar (intTy w false)), ("1", .scalar boolTy)]))
+        (.ofList [value, over])
+  -- Signed, the bits are those of the unsigned operation on the operands'
+  -- bits (`Int.toBits`), read back as a signed value (`Int.ofBits`, which
+  -- fits by `Int.ofBits_fits`); it overflows when the mathematical result
+  -- is outside the type.
+  | .arith op mode, [(a, .int w true _), (b, .int w' sb _)], _ =>
+    if mode == .proved || w == 0 then none else
+    let lim : KTm := .nat (2 ^ w)
+    let half : KTm := .nat (2 ^ (w - 1))
+    let bits (x : KTm) : KTm := apps (c "Int.toBits") [lim, x]
+    let (x, y) := (intModel w true a, intModel w' sb b)
+    let parts : Option (KTm × KTm) := match op, sb with
+      | .add, true => if w != w' then none else
+        some (apps (c "Nat.add") [bits x, bits y], apps (c "Int.add") [x, y])
+      | .sub, true => if w != w' then none else
+        some (apps (c "Nat.sub") [apps (c "Nat.add") [bits x, lim], bits y], apps (c "Int.sub") [x, y])
+      | .mul, true => if w != w' then none else
+        some (apps (c "Nat.mul") [bits x, bits y], apps (c "Int.mul") [x, y])
+      | .shl, false =>
+        some (apps (c "Nat.mul") [bits x, .app (c "pow2") y],
+          apps (c "Int.mul") [x, .app (c "Int.ofNat") (.app (c "pow2") y)])
+      | _, _ => none
+    parts.map fun (s, exact) =>
+      let (domain, range) := intParts w true
+      let r := apps (c "Nat.mod") [s, lim]
+      let value := apps (c "PSigma.mk" [1, 0]) [embed domain, embed range,
+        apps (c "Int.ofBits") [half, r], apps (c "Int.ofBits_fits") [half, r]]
+      if mode == .wrapping then value else
+      let over := apps (c "Bool.or")
+        [apps (c "Int.blt") [exact, intLit (-(2 ^ (w - 1) : Int))], apps (c "Int.ble") [.app (c "Int.ofNat") half, exact]]
+      .record (.record "()" (.ofList [("0", .scalar (intTy w true)), ("1", .scalar boolTy)]))
         (.ofList [value, over])
   | _, _, _ =>
   match i, ins with

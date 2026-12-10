@@ -80,15 +80,36 @@ struct Id(usize);
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 struct ContextId(usize);
 
+/// The binders a term is checked under, innermost last: each one's type,
+/// and its value when it is a `let` (a local definition, unfolded where
+/// reduction reaches it, as Lean's kernel does), with the identity of the
+/// context it ends.
 #[derive(Default)]
-struct Context(Vec<(Id, ContextId)>);
+struct Context {
+    entries: Vec<(Id, Option<Id>, ContextId)>,
+    /// How many entries are `let`s: with none, a term's normal form does
+    /// not depend on the context unless the term is contextual.
+    lets: usize,
+}
 
 impl Context {
     fn id(&self) -> ContextId {
-        self.0.last().map_or(ContextId::default(), |&(_, id)| id)
+        self.entries
+            .last()
+            .map_or(ContextId::default(), |&(.., id)| id)
     }
     fn pop(&mut self) {
-        self.0.pop();
+        if let Some((_, Some(_), _)) = self.entries.pop() {
+            self.lets -= 1;
+        }
+    }
+    /// The type and value of the binder of index `i`, as written there.
+    fn entry(&self, i: u32) -> Option<(Id, Option<Id>)> {
+        self.entries
+            .iter()
+            .rev()
+            .nth(i as usize)
+            .map(|&(t, v, _)| (t, v))
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -132,7 +153,7 @@ struct Kernel {
     primitive_types: HashMap<(String, Vec<u32>), Id>,
     // Successful inference only, under the full binder telescope and reduction
     // mode. Definition environments extend immutably; admitted names never change.
-    contexts: HashMap<(ContextId, Id), ContextId>,
+    contexts: HashMap<(ContextId, Id, Option<Id>), ContextId>,
     inferred: HashMap<(ContextId, Id, bool), Id>,
     normalized: HashMap<(ContextId, Id), Id>,
     // Source comparison computes primitives/beta/let while preserving the
@@ -148,9 +169,22 @@ struct Kernel {
 }
 impl Kernel {
     fn bind(&mut self, context: &mut Context, domain: Id) {
+        self.bind_entry(context, domain, None);
+    }
+    /// Enter the body of `let x: ty = value`: `x` stands for `value`.
+    fn bind_let(&mut self, context: &mut Context, ty: Id, value: Id) {
+        self.bind_entry(context, ty, Some(value));
+    }
+    fn bind_entry(&mut self, context: &mut Context, ty: Id, value: Option<Id>) {
         let next = ContextId(self.contexts.len() + 1);
-        let id = *self.contexts.entry((context.id(), domain)).or_insert(next);
-        context.0.push((domain, id));
+        let id = *self
+            .contexts
+            .entry((context.id(), ty, value))
+            .or_insert(next);
+        context.entries.push((ty, value, id));
+        if value.is_some() {
+            context.lets += 1;
+        }
     }
 
     fn node(&self, id: Id) -> &Node {
@@ -336,6 +370,71 @@ impl Kernel {
         self.substituted.insert((e, value, depth), out);
         Ok(out)
     }
+    /// `e`, under the bodies of a chain of lets binding `values` (outermost
+    /// first, each under the ones before it), with every bound name
+    /// replaced by its value, in one pass over `e` and over each value.
+    fn instantiate_lets(&mut self, e: Id, values: &[Id]) -> Result<Id> {
+        let k = u32::try_from(values.len()).map_err(|_| "binder index overflow")?;
+        // Each value with the names before it put in.
+        let mut expanded: Vec<Id> = Vec::with_capacity(values.len());
+        for &v in values {
+            let mut memo = HashMap::default();
+            let n = u32::try_from(expanded.len()).map_err(|_| "binder index overflow")?;
+            let x = self.put_values(v, &expanded, n, 0, &mut memo)?;
+            expanded.push(x);
+        }
+        let mut memo = HashMap::default();
+        self.put_values(e, &expanded, k, 0, &mut memo)
+    }
+    /// `e` at `depth` binders below the innermost of `k` lets whose values,
+    /// outermost first, are `values` (free of those lets): each name
+    /// replaced by its value, outer indices lowered by `k`.
+    fn put_values(
+        &mut self,
+        e: Id,
+        values: &[Id],
+        k: u32,
+        depth: u32,
+        memo: &mut HashMap<(Id, u32), Id>,
+    ) -> Result<Id> {
+        if k == 0 || u64::from(depth) >= self.required_binders[e.0] {
+            return Ok(e);
+        }
+        if let Some(&v) = memo.get(&(e, depth)) {
+            return Ok(v);
+        }
+        let node = match self.node(e).clone() {
+            Node::Bound(i) if i < depth => return Ok(e),
+            Node::Bound(i) if i - depth < k => {
+                let j = (k - 1 - (i - depth)) as usize;
+                let v = self.shift(values[j], depth, 0)?;
+                memo.insert((e, depth), v);
+                return Ok(v);
+            }
+            Node::Bound(i) => Node::Bound(i - k),
+            Node::App(f, a) => Node::App(
+                self.put_values(f, values, k, depth, memo)?,
+                self.put_values(a, values, k, depth, memo)?,
+            ),
+            Node::Lam(a, b) => Node::Lam(
+                self.put_values(a, values, k, depth, memo)?,
+                self.put_values(b, values, k, depth + 1, memo)?,
+            ),
+            Node::Pi(a, b) => Node::Pi(
+                self.put_values(a, values, k, depth, memo)?,
+                self.put_values(b, values, k, depth + 1, memo)?,
+            ),
+            Node::Let(t, v, b) => Node::Let(
+                self.put_values(t, values, k, depth, memo)?,
+                self.put_values(v, values, k, depth, memo)?,
+                self.put_values(b, values, k, depth + 1, memo)?,
+            ),
+            other => other,
+        };
+        let out = self.intern(node);
+        memo.insert((e, depth), out);
+        Ok(out)
+    }
     fn constant(&mut self, name: &str) -> Id {
         self.intern(Node::Constant(name.into(), vec![]))
     }
@@ -358,7 +457,10 @@ impl Kernel {
         (e, args)
     }
     fn whnf(&mut self, context: &mut Context, e: Id) -> Result<Id> {
-        let scope = if self.contextual[e.0] {
+        // Under a `let`, a term that mentions a binder may reduce by
+        // unfolding it.
+        let scope = if self.contextual[e.0] || (context.lets > 0 && self.required_binders[e.0] > 0)
+        {
             context.id()
         } else {
             ContextId::default()
@@ -376,6 +478,10 @@ impl Kernel {
         loop {
             let next = match self.node(value).clone() {
                 Node::Let(_, v, b) => Some(self.subst(b, v, 0)?),
+                Node::Bound(i) => match context.entry(i) {
+                    Some((_, Some(v))) => Some(self.shift(v, i + 1, 0)?),
+                    _ => None,
+                },
                 Node::Constant(n, _) if n == "Nat.zero" => {
                     Some(self.intern(Node::Nat(BigUint::zero())))
                 }
@@ -391,9 +497,7 @@ impl Kernel {
                     }
                 }
                 Node::App(..) => self.whnf_app(context, value)?,
-                Node::Sort(_) | Node::Bound(_) | Node::Lam(..) | Node::Pi(..) | Node::Nat(_) => {
-                    None
-                }
+                Node::Sort(_) | Node::Lam(..) | Node::Pi(..) | Node::Nat(_) => None,
             };
             match next {
                 Some(n) if n != value => value = n,
@@ -408,17 +512,20 @@ impl Kernel {
         cache.insert(key, value);
         Ok(value)
     }
-    /// `Nat.div` or `Nat.mod` of two numerals, computed natively, when the
-    /// admitted definition is the prelude's (`Admitted::native`): the same
-    /// value its unfolding reaches, in one step. `n / 0` is `0` and
-    /// `n % 0` is `n`.
+    /// `Nat.div`, `Nat.mod`, `Nat.land`, `Nat.lor` or `Nat.xor` of two
+    /// numerals, computed natively, when the admitted definition is the
+    /// prelude's (`Admitted::native`): the same value its unfolding reaches,
+    /// in one step. `n / 0` is `0` and `n % 0` is `n`.
     fn native_quotient(&mut self, context: &mut Context, e: Id) -> Result<Option<Id>> {
         let (head, args) = self.spine(e);
         let Node::Constant(name, _) = self.node(head).clone() else {
             return Ok(None);
         };
         if args.len() != 2
-            || !matches!(name.as_str(), "Nat.div" | "Nat.mod")
+            || !matches!(
+                name.as_str(),
+                "Nat.div" | "Nat.mod" | "Nat.land" | "Nat.lor" | "Nat.xor"
+            )
             || !self.definitions.get(&name).is_some_and(|d| d.native)
         {
             return Ok(None);
@@ -429,6 +536,9 @@ impl Kernel {
             return Ok(None);
         };
         let v = match (name.as_str(), b.is_zero()) {
+            ("Nat.land", _) => a & b,
+            ("Nat.lor", _) => a | b,
+            ("Nat.xor", _) => a ^ b,
             ("Nat.div", true) => BigUint::zero(),
             ("Nat.div", false) => a / b,
             (_, true) => a.clone(),
@@ -596,7 +706,14 @@ impl Kernel {
                     args[0]
                 }));
             }
-            let a = self.whnf(context, args[0])?;
+            // Both rules recurse on the second operand, so the first is
+            // reduced only to compute two numerals: when the second is
+            // stuck, nothing applies, whatever the first is.
+            let a = if matches!(self.node(b), Node::Nat(_)) {
+                self.whnf(context, args[0])?
+            } else {
+                args[0]
+            };
             if let (Node::Nat(a), Node::Nat(b)) = (self.node(a), self.node(b)) {
                 let v = match name.as_str() {
                     "Nat.add" => a + b,
@@ -624,20 +741,6 @@ impl Kernel {
                     self.app(pred, recursive)
                 };
                 return Ok(Some(value));
-            }
-        }
-        // The bit operations compute on numerals only, as Lean's kernel
-        // does on literals.
-        if matches!(name.as_str(), "Nat.land" | "Nat.lor" | "Nat.xor") && args.len() == 2 {
-            let a = self.whnf(context, args[0])?;
-            let b = self.whnf(context, args[1])?;
-            if let (Node::Nat(a), Node::Nat(b)) = (self.node(a), self.node(b)) {
-                let v = match name.as_str() {
-                    "Nat.land" => a & b,
-                    "Nat.lor" => a | b,
-                    _ => a ^ b,
-                };
-                return Ok(Some(self.intern(Node::Nat(v))));
             }
         }
         // The deciders of equality and order: on numerals they compute, as
@@ -794,12 +897,7 @@ impl Kernel {
                 u.checked_add(1).ok_or("universe level overflow")?,
             )),
             Node::Bound(i) => {
-                let (ty, _) = *context
-                    .0
-                    .iter()
-                    .rev()
-                    .nth(i as usize)
-                    .ok_or("unbound logical variable")?;
+                let (ty, _) = context.entry(i).ok_or("unbound logical variable")?;
                 self.shift(ty, i.checked_add(1).ok_or("binder index overflow")?, 0)?
             }
             Node::Constant(n, us) => {
@@ -838,17 +936,39 @@ impl Kernel {
                 context.pop();
                 self.intern(Node::Sort(if v == 0 { 0 } else { u.max(v) }))
             }
-            Node::Let(ty, value, body) => {
-                self.sort_of(context, ty)?;
-                let vt = self.infer(context, value)?;
-                if !self.equal(context, vt, ty)? {
-                    return Err("let value does not have its annotated type".into());
-                }
+            Node::Let(..) => {
                 // A let is a definition, not an arbitrary value with this
-                // type. Instantiate its checked value before checking uses
-                // in dependent annotations inside the body.
-                let instantiated = self.subst(body, value, 0)?;
-                self.infer(context, instantiated)?
+                // type: the body is checked with the bound name standing
+                // for its checked value (unfolded where reduction reaches
+                // it), and its type has the values put in, all at once.
+                // Not substituting into the body keeps a chain of lets
+                // linear: each value is checked once, where it is bound.
+                let mut values = vec![];
+                let mut e = e;
+                let body = loop {
+                    let Node::Let(ty, value, body) = *self.node(e) else {
+                        break Ok(e);
+                    };
+                    let checked = self.sort_of(context, ty).and_then(|_| {
+                        let vt = self.infer(context, value)?;
+                        if self.equal(context, vt, ty)? {
+                            Ok(())
+                        } else {
+                            Err("let value does not have its annotated type".into())
+                        }
+                    });
+                    if let Err(m) = checked {
+                        break Err(m);
+                    }
+                    self.bind_let(context, ty, value);
+                    values.push(value);
+                    e = body;
+                };
+                let bt = body.and_then(|b| self.infer(context, b));
+                for _ in &values {
+                    context.pop();
+                }
+                self.instantiate_lets(bt?, &values)?
             }
         };
         Ok(out)
@@ -890,6 +1010,36 @@ impl Kernel {
             let a = self.sub_numeral(t, j - &m);
             let b = self.sub_numeral(u, k - &m);
             return self.equal(context, a, b);
+        }
+        // A name bound by a `let` stands for its value: unfold it alone,
+        // before reducing the other side.
+        for (x, y) in [(a, b), (b, a)] {
+            if let Node::Bound(i) = *self.node(x)
+                && let Some((_, Some(v))) = context.entry(i)
+            {
+                let v = self.shift(v, i + 1, 0)?;
+                return self.equal(context, v, y);
+            }
+        }
+        // The same constant applied to equal arguments is equal, without
+        // unfolding it (Lean's lazy delta reduction tries this first).
+        let (fa, xs) = self.spine(a);
+        let (fb, ys) = self.spine(b);
+        if !xs.is_empty()
+            && fa == fb
+            && xs.len() == ys.len()
+            && matches!(self.node(fa), Node::Constant(..))
+        {
+            let mut same = true;
+            for (x, y) in xs.iter().zip(&ys) {
+                if !self.equal(context, *x, *y)? {
+                    same = false;
+                    break;
+                }
+            }
+            if same {
+                return Ok(true);
+            }
         }
         let a = self.whnf(context, a)?;
         let b = self.whnf(context, b)?;
@@ -1012,6 +1162,10 @@ impl Kernel {
             && match d.name.as_str() {
                 "Nat.mod" => self.definitions.get("Nat.modGo").is_some_and(|g| g.native),
                 "Nat.div" => self.definitions.get("Nat.divGo").is_some_and(|g| g.native),
+                "Nat.land" | "Nat.lor" | "Nat.xor" => self
+                    .definitions
+                    .get("Nat.bitwiseGo")
+                    .is_some_and(|g| g.native),
                 _ => true,
             };
         self.definitions.insert(
@@ -1336,7 +1490,10 @@ impl CheckedLogicEnv {
         domains: impl IntoIterator<Item = &'a Term>,
     ) -> Result<Context> {
         let domains = domains.into_iter();
-        let mut context = Context(Vec::with_capacity(domains.size_hint().0));
+        let mut context = Context {
+            entries: Vec::with_capacity(domains.size_hint().0),
+            lets: 0,
+        };
         for domain in domains {
             let domain = self.kernel.input(domain)?;
             self.kernel.sort_of(&mut context, domain)?;
@@ -1434,7 +1591,16 @@ mod quotient_tests {
             native.admit(&d).unwrap();
             unfolded.admit(&d).unwrap();
         }
-        for name in ["Nat.mod", "Nat.div", "Nat.modGo", "Nat.divGo"] {
+        for name in [
+            "Nat.mod",
+            "Nat.div",
+            "Nat.modGo",
+            "Nat.divGo",
+            "Nat.bitwiseGo",
+            "Nat.land",
+            "Nat.lor",
+            "Nat.xor",
+        ] {
             assert!(native.definitions[name].native, "{name}");
         }
         let mut cases: Vec<(String, String)> = vec![];
@@ -1454,7 +1620,7 @@ mod quotient_tests {
             cases.push((a.into(), b.into()));
         }
         for (a, b) in &cases {
-            for name in ["Nat.mod", "Nat.div"] {
+            for name in ["Nat.mod", "Nat.div", "Nat.land", "Nat.lor", "Nat.xor"] {
                 let fast = quotient(&mut native, name, a, b);
                 let slow = quotient(&mut unfolded, name, a, b);
                 assert_eq!(fast, slow, "{name} {a} {b}");
@@ -1496,13 +1662,57 @@ mod quotient_tests {
         assert!(k.equal(&mut context, one, other).unwrap());
     }
 
+    /// A bit operation of an open value and a wide mask, compared with a
+    /// different term, stays within an ordinary thread's stack.
+    #[test]
+    fn a_wide_mask_of_an_open_value_compares_shallowly() {
+        let mut k = Kernel::default();
+        for d in prelude::quotient_definitions() {
+            k.admit(&d).unwrap();
+        }
+        let nat = k
+            .input(&Term::Constant {
+                name: "Nat".into(),
+                levels: vec![],
+            })
+            .unwrap();
+        let mut context = Context::default();
+        k.bind(&mut context, nat);
+        let op = |name: &str, a: Term, b: Term| Term::App {
+            r#fn: Box::new(Term::App {
+                r#fn: Box::new(Term::Constant {
+                    name: name.into(),
+                    levels: vec![],
+                }),
+                arg: Box::new(a),
+            }),
+            arg: Box::new(b),
+        };
+        let x = Term::Bound { index: 0 };
+        for (name, mask) in ["Nat.land", "Nat.lor", "Nat.xor"]
+            .into_iter()
+            .flat_map(|name| {
+                [
+                    "340282366920938463463374607431768211455",
+                    "170141183460469231731687303715884105728",
+                ]
+                .map(|m| (name, Term::Nat { value: m.into() }))
+            })
+        {
+            let one = k.input(&op(name, x.clone(), mask.clone())).unwrap();
+            let other = k.input(&op(name, mask.clone(), x.clone())).unwrap();
+            let _ = k.equal(&mut context, one, other).unwrap();
+            let zero = k.input(&Term::Nat { value: "0".into() }).unwrap();
+            let _ = k.equal(&mut context, one, zero).unwrap();
+        }
+    }
+
     /// A definition that is not the prelude's gets no fast path.
     #[test]
     fn a_different_definition_is_not_native() {
         let mut k = Kernel::default();
         let mut ds = prelude::quotient_definitions();
-        let last = ds.last_mut().unwrap();
-        assert_eq!(last.name, "Nat.div");
+        let last = ds.iter_mut().find(|d| d.name == "Nat.div").unwrap();
         last.value = Term::Lam {
             domain: Box::new(Term::Constant {
                 name: "Nat".into(),
@@ -1587,5 +1797,79 @@ mod context_tests {
                 "{domains:?} |- {term:?} : {ty:?}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod let_tests {
+    use super::*;
+    fn c(name: &str) -> Term {
+        Term::Constant {
+            name: name.into(),
+            levels: vec![],
+        }
+    }
+    fn b(index: u32) -> Term {
+        Term::Bound { index }
+    }
+    fn let_(ty: Term, value: Term, body: Term) -> Term {
+        Term::LetE {
+            r#type: Box::new(ty),
+            value: Box::new(value),
+            body: Box::new(body),
+        }
+    }
+
+    /// `let T: Type = Nat; let x: T = 5; x`: the value of `T` is unfolded
+    /// to check `5 : T`, and the chain's type is `Nat`.
+    #[test]
+    fn a_let_bound_name_stands_for_its_value() {
+        let term = let_(
+            Term::Sort { level: 1 },
+            c("Nat"),
+            let_(b(0), Term::Nat { value: "5".into() }, b(0)),
+        );
+        let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+        assert!(env.check(term.clone(), c("Nat")).is_ok());
+        assert!(env.check(term, c("Bool")).is_err());
+        // A value that does not have its annotation's type is refused.
+        let wrong = let_(
+            Term::Sort { level: 1 },
+            c("Bool"),
+            let_(b(0), Term::Nat { value: "5".into() }, b(0)),
+        );
+        assert!(env.check(wrong, c("Nat")).is_err());
+    }
+
+    /// A chain of lets, each bound once, checks in time linear in its
+    /// length: each value is checked where it is bound, not again in the
+    /// body.
+    #[test]
+    fn a_long_let_chain_checks_once_per_binding() {
+        let n = 2_000;
+        let mut term = b(0);
+        for _ in 0..n {
+            term = let_(
+                c("Nat"),
+                Term::App {
+                    r#fn: Box::new(c("Nat.succ")),
+                    arg: Box::new(b(0)),
+                },
+                term,
+            );
+        }
+        term = let_(c("Nat"), Term::Nat { value: "0".into() }, term);
+        // Reading a term is recursive in its depth.
+        std::thread::Builder::new()
+            .stack_size(256 << 20)
+            .spawn(move || {
+                let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+                let start = std::time::Instant::now();
+                assert!(env.check(term, c("Nat")).is_ok());
+                assert!(start.elapsed() < std::time::Duration::from_secs(5));
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 }
