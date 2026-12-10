@@ -35,17 +35,19 @@ fn receiver_snapshot_uses_selected_pointer_width() {
             PackageSource::from_example(&spelled_wide),
             target,
         ));
+        // the snapshot of a pointer-sized integer is the bounded integer
+        // of the target's width: type checking decides
         let checked = proverb_types::check_for_target(&resolved, 1, true, target);
-        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-        let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
         if bits == 64 {
+            assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+            let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
             assert!(
                 elaborated.diags.is_empty(),
                 "{}",
                 elaborated.render(&resolved)
             );
         } else {
-            assert!(elaborated.render(&resolved).contains("P0200"));
+            assert!(checked.render(&resolved).contains("P0200"));
         }
     }
 }
