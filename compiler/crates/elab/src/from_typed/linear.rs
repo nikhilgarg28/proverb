@@ -1008,9 +1008,7 @@ fn nat_facts(
 ) {
     if let Some(("PSigma.fst", args)) = spine(a)
         && let [ty, fam, r] = args.as_slice()
-        && let c::Tm::Lam { body, .. } = fam
-        && let Some(("Nat.le", le_args)) = spine(body)
-        && let [c::Tm::Bound { i: 0 }, bound @ c::Tm::Nat { .. }] = le_args.as_slice()
+        && let Some(bound) = unsigned_range_bound(fam)
         && let c::Tm::App { f, .. } = a
         && let Some(levels) = head_levels(f)
     {
@@ -1018,7 +1016,7 @@ fn nat_facts(
             c::kernel::c("PSigma.snd", &levels),
             [(*ty).clone(), (*fam).clone(), (*r).clone()],
         );
-        taken.push(Fact::Le(a.clone(), (*bound).clone(), snd));
+        taken.push(Fact::Le(a.clone(), bound, snd));
     }
     if let Some(("Int.toNat", args)) = spine(a)
         && let [d, h0] = args.as_slice()
@@ -1103,13 +1101,7 @@ fn int_facts(x: &c::Tm, out: &mut Vec<Fact>) {
         Some(("PSigma.fst", args))
             if args.len() == 3
                 && is_int(args[0])
-                && let c::Tm::Lam { body, .. } = args[1]
-                && let Some(("Nat.le", le_args)) = spine(body)
-                && let [mag, bound @ c::Tm::Nat { .. }] = le_args.as_slice()
-                && let Some(("Int.rec", rec_args)) = spine(mag)
-                && let [_, on, neg, c::Tm::Bound { i: 0 }] = rec_args.as_slice()
-                && is_identity(on)
-                && is_identity(neg)
+                && let Some(bound) = signed_range_bound(args[1])
                 && let c::Tm::App { f, .. } = x
                 && let Some(levels) = head_levels(f) =>
         {
@@ -1117,7 +1109,6 @@ fn int_facts(x: &c::Tm, out: &mut Vec<Fact>) {
                 c::kernel::c("PSigma.snd", &levels),
                 [args[0].clone(), args[1].clone(), args[2].clone()],
             );
-            let bound = (*bound).clone();
             out.push(Fact::Le(
                 px,
                 bound.clone(),
@@ -1139,6 +1130,56 @@ fn int_facts(x: &c::Tm, out: &mut Vec<Fact>) {
 /// `fun n => n`.
 fn is_identity(t: &c::Tm) -> bool {
     matches!(t, c::Tm::Lam { body, .. } if **body == c::Tm::Bound { i: 0 })
+}
+
+/// The bound `max` of an unsigned snapshot's range: the prelude's
+/// `uW.fits` (`c::kernel::fits_name`), `max = 2^W - 1`, or the range
+/// written out, `fun v => v <= max`.
+fn unsigned_range_bound(fam: &c::Tm) -> Option<c::Tm> {
+    match fam {
+        c::Tm::Const { name, .. } => [8u32, 16, 32, 64, 128]
+            .into_iter()
+            .find(|w| *name == c::kernel::fits_name(*w, false))
+            .map(|w| c::Tm::Nat {
+                n: (u128::MAX >> (128 - w)).to_string(),
+            }),
+        c::Tm::Lam { body, .. } => match spine(body) {
+            Some(("Nat.le", le_args)) => match le_args.as_slice() {
+                [c::Tm::Bound { i: 0 }, bound @ c::Tm::Nat { .. }] => Some((*bound).clone()),
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The bound `max` of a signed snapshot's range, on the magnitude: the
+/// prelude's `iW.fits`, `max = 2^(W-1) - 1`, or the range written out,
+/// `fun v => Int.rec (fun n => n) (fun n => n) v <= max`.
+fn signed_range_bound(fam: &c::Tm) -> Option<c::Tm> {
+    match fam {
+        c::Tm::Const { name, .. } => [8u32, 16, 32, 64, 128]
+            .into_iter()
+            .find(|w| *name == c::kernel::fits_name(*w, true))
+            .map(|w| c::Tm::Nat {
+                n: (u128::MAX >> (129 - w)).to_string(),
+            }),
+        c::Tm::Lam { body, .. } => {
+            let (_, le_args) = spine(body).filter(|(h, _)| *h == "Nat.le")?;
+            let [mag, bound @ c::Tm::Nat { .. }] = le_args.as_slice() else {
+                return None;
+            };
+            let (_, rec_args) = spine(mag).filter(|(h, _)| *h == "Int.rec")?;
+            match rec_args.as_slice() {
+                [_, on, neg, c::Tm::Bound { i: 0 }] if is_identity(on) && is_identity(neg) => {
+                    Some((*bound).clone())
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
 }
 
 fn head_levels(t: &c::Tm) -> Option<Vec<u32>> {

@@ -216,6 +216,14 @@ def intShr : ProofKernel.Definition :=
     .lam "a" int <| .lam "n" nat <|
       casesInt int (.v "a") "m" (ofNat (ap (.c "shr") [.v "m", .v "n"])) (negSucc (ap (.c "shr") [.v "m", .v "n"]))
 
+/-- The floor of `a / p` for an `Int` `a` and a `Nat` `p`: `a >> n` is
+`Int.fdivNat a 2^n`. A negative `-(m + 1)` gives `-(m / p + 1)`. -/
+def intFdivNat : ProofKernel.Definition :=
+  defn "Int.fdivNat" (.pi "_" int (.pi "_" nat int)) <|
+    .lam "a" int <| .lam "p" nat <|
+      casesInt int (.v "a") "m" (ofNat (ap (.c "Nat.div") [.v "m", .v "p"]))
+        (negSucc (ap (.c "Nat.div") [.v "m", .v "p"]))
+
 def bool : N := .c "Bool"
 def no : N := .c "Bool.false"
 def yes : N := .c "Bool.true"
@@ -602,10 +610,23 @@ def ofBits : ProofKernel.Definition :=
         (negSucc (ap (.c "Nat.sub") [.app (.c "Nat.pred") (ap (.c "Nat.add") [.v "h", .v "h"]), .v "r"]))
         (ofNat (.v "r"))
 
+/-- The range of an integer type (`Kernel.fitsName`): `v <= 2^W - 1`, or
+for a signed type its magnitude (`n` of `ofNat n` and `negSucc n`) at most
+`2^(W-1) - 1`. Snapshot types name it rather than restate it. -/
+def fits (width : Nat) (signed : Bool) : ProofKernel.Definition :=
+  let max : N := .nat (2 ^ (if signed then width - 1 else width) - 1)
+  let domain := if signed then int else nat
+  let magnitude : N := if signed then casesInt nat (.v "v") "n" (.v "n") (.v "n") else .v "v"
+  defn (fitsName width signed) (.pi "_" domain prop) <|
+    .lam "v" domain (ap (.c "Nat.le") [magnitude, max])
+
+def fitsAll : List ProofKernel.Definition :=
+  [8, 16, 32, 64, 128].flatMap fun w => [fits w false, fits w true]
+
 /-- The definitions, each after those it names. -/
 def definitions : List ProofKernel.Definition :=
-  [modGo, divGo, natMod, natDiv, bitwiseGo, natLand, natLor, natXor, order false, order true, negOfNat, subNatNat, neg, add, sub, mul, tdiv, tmod, pow2, toNat, shl, shr,
-   intLand, intLor, intXor, intLnot, intShl, intShr, toBits,
+  fitsAll ++ [modGo, divGo, natMod, natDiv, bitwiseGo, natLand, natLor, natXor, order false, order true, negOfNat, subNatNat, neg, add, sub, mul, tdiv, tmod, pow2, toNat, shl, shr,
+   intLand, intLor, intXor, intLnot, intShl, intShr, intFdivNat, toBits,
    boolNot, boolAnd, boolOr, intBeq, intOrder false, intOrder true,
    beqSound, zeroLe, succLeSucc, bleSound, intBeqSound, intOrderSound false, intOrderSound true,
    natRefl "Nat.beq", natRefl "Nat.ble", beqComplete, bleStep, bleComplete, intBeqComplete,

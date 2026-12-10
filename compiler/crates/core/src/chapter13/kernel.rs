@@ -211,9 +211,25 @@ fn knat(n: impl ToString) -> Term {
     }
 }
 
+/// The prelude's name for the range of an integer type, `u8.fits` to
+/// `i128.fits` (`Kernel.fitsName`): `v <= 2^W - 1`, or the magnitude of
+/// `v` at most `2^(W-1) - 1` when signed.
+pub fn fits_name(width: u32, signed: bool) -> String {
+    format!("{}{width}.fits", if signed { "i" } else { "u" })
+}
+
+/// The snapshot type of an integer type as its domain and range: the range
+/// is the prelude's named predicate (`Kernel.intParts`), which unfolds to
+/// [`runtime_model::integer_snapshot`]'s, so that a proof does not restate
+/// it at every projection.
+pub fn int_parts(width: u32, signed: bool) -> Result<(Term, Term), String> {
+    let (domain, _) = runtime_model::integer_snapshot(width, signed)?;
+    Ok((domain, kc(&fits_name(width, signed), &[])))
+}
+
 /// The snapshot type of an integer type, as a term.
 pub fn int_ty(width: u32, signed: bool) -> Tm {
-    match runtime_model::integer_snapshot(width, signed) {
+    match int_parts(width, signed) {
         Ok((domain, range)) => embed(&kapps(kc("PSigma", &[1, 0]), [domain, range])),
         Err(e) => Tm::Unrepresented { what: e },
     }
@@ -259,7 +275,7 @@ fn numeral_le(value: u128, max: u128) -> Term {
 /// The snapshot of an integer constant. A value out of range gives a term the
 /// kernel rejects.
 pub fn int_const(value: Integer, width: u32, signed: bool) -> Tm {
-    let (domain, range) = match runtime_model::integer_snapshot(width, signed) {
+    let (domain, range) = match int_parts(width, signed) {
         Ok(parts) => parts,
         Err(e) => return Tm::Unrepresented { what: e },
     };
@@ -300,7 +316,7 @@ pub fn int_model(width: u32, signed: bool, x: &str) -> Tm {
 
 /// The model of an integer snapshot `t`: its value.
 pub fn int_model_of(width: u32, signed: bool, t: Tm) -> Tm {
-    match runtime_model::integer_snapshot(width, signed) {
+    match int_parts(width, signed) {
         Ok((domain, range)) => apps(c("PSigma.fst", &[1, 0]), [embed(&domain), embed(&range), t]),
         Err(e) => Tm::Unrepresented { what: e },
     }
@@ -379,9 +395,9 @@ pub fn int_of_nat(n: Tm) -> Tm {
     app(c("Int.ofNat", &[]), n)
 }
 
-/// `pow2 n`, the prelude's power of two of a `Nat` term.
-pub fn pow2_of(n: Tm) -> Tm {
-    app(c("pow2", &[]), n)
+/// `pow 2 n`, with `pow` the power the program names (`Lang.pow`).
+pub fn pow2_of(pow: &str, n: Tm) -> Tm {
+    apps(c(pow, &[]), [nat(2), n])
 }
 
 /// `-2^(W-1) <= r && r < 2^(W-1)`: `r` fits the signed type of width `w`,

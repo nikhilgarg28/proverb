@@ -996,6 +996,36 @@ pub struct Program {
     pub bodies: Vec<(String, Stmt)>,
     #[serde(default)]
     pub statics: Vec<StaticDecl>,
+    /// The standard library definitions the core states facts with.
+    #[serde(default)]
+    pub lang: Lang,
+}
+
+/// The definitions the core states facts with, which the program names
+/// (`Kernel.Lang`, `core.check.prim`): elaboration sets them from the
+/// standard library's language items.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Lang {
+    #[serde(default)]
+    pub pow: Option<LangPow>,
+}
+
+/// The standard library's `pow`, which states shifts (`Kernel.LangPow`): the
+/// definition and two theorems, its recursion equations `pow b 0 = 1` and
+/// `pow b (e + 1) = b * pow b e`. The equations determine it, so the shift
+/// facts stated with it hold whatever its body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LangPow {
+    pub name: String,
+    pub zero: String,
+    pub succ: String,
+}
+
+impl Lang {
+    /// The power's name, where the program names one.
+    pub fn pow_name(&self) -> Option<&str> {
+        self.pow.as_ref().map(|p| p.name.as_str())
+    }
 }
 
 /// `static X: T = c` or `static mut X: T = c` (`core.syntax.programs`): its
@@ -1056,6 +1086,10 @@ impl Program {
             erased_fns: join(&prelude.erased_fns, self.erased_fns),
             bodies: join(&prelude.bodies, self.bodies),
             statics: join(&prelude.statics, self.statics),
+            // A program's own language items, else those of what it follows.
+            lang: Lang {
+                pow: self.lang.pow.or_else(|| prelude.lang.pow.clone()),
+            },
         }
     }
 }

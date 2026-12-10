@@ -15,8 +15,8 @@ fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
 
 fn takes_true<; p: True>() -> (result: val bool);
 
-fn main() -> (result: val i128; pf: Eq.{1} @64778252 result @968e97a7) {
-    return (-170141183460469231731687303715884105728i128; @adcc7ba4)
+fn main() -> (result: val i128; pf: Eq.{1} (PSigma.{1, 0} Int i128.fits) result @4cb93dc9) {
+    return (-170141183460469231731687303715884105728i128; @d9c1cf0c)
 }
 
 @ce3899f3 := (_: Bool) -> Eq.{1} Bool (#6 (#6 #2 #1) #0) (#6 #2 (#6 #1 #0))
@@ -188,15 +188,11 @@ fn main() -> (result: val i128; pf: Eq.{1} @64778252 result @968e97a7) {
 @b36fb64a := PSigma.mk.{1, 1} Bool @19b4388e Bool.false @85b720f5
 @9e8ea419 := PSigma.mk.{1, 1} ((_: Bool) -> Sort 0) @e6a075d4 (fun _: Bool => Eq.{1} Bool #0 #0) @b36fb64a
 @1c38616e := PSigma.mk.{1, 1} ((_: Bool) -> (_: Bool) -> Bool) @523b1d0e @ae177031 @9e8ea419
-@c666469e := Int.rec.{1} (fun _: Int => Nat) (fun _: Nat => #0) (fun _: Nat => #0) #0
-@1ed088e4 := Nat.le @c666469e 170141183460469231731687303715884105727
-@e4cd636a := fun _: Int => @1ed088e4
-@64778252 := PSigma.{1, 0} Int @e4cd636a
 @953ee09b := Nat.le 170141183460469231731687303715884105727 (Nat.add 170141183460469231731687303715884105727 #0)
 @4e642dbb := fun _: Nat => @953ee09b
 @097a76a7 := Nat.le.step 170141183460469231731687303715884105727 (Nat.add 170141183460469231731687303715884105727 #1) #0
 @da280f48 := fun _: @953ee09b => @097a76a7
 @9c2fc2c4 := fun _: Nat => @da280f48
 @13094e21 := Nat.rec.{0} @4e642dbb (Nat.le.refl 170141183460469231731687303715884105727) @9c2fc2c4 0
-@968e97a7 := PSigma.mk.{1, 0} Int @e4cd636a (Int.negSucc 170141183460469231731687303715884105727) @13094e21
-@adcc7ba4 := Eq.refl.{1} @64778252 @968e97a7
+@4cb93dc9 := PSigma.mk.{1, 0} Int i128.fits (Int.negSucc 170141183460469231731687303715884105727) @13094e21
+@d9c1cf0c := Eq.refl.{1} (PSigma.{1, 0} Int i128.fits) @4cb93dc9
