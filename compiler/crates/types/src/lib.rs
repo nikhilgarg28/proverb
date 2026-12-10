@@ -326,6 +326,44 @@ impl Checked {
     }
 }
 
+/// What `Snap<arg>` is when it is not a type of its own
+/// (`types.logical.snapshot`): a logical type, `bool` and a snapshot are
+/// their own snapshots, and a deed's is the unit value
+/// (`types.logical.snapshot.perm`). `None`: an opaque snapshot type (an
+/// integer's bounded type, a run-time struct's or enum's, a parameter's
+/// that is not `Logical`), or one not known yet.
+pub(crate) fn snap_reduce<S: ty::Store>(
+    store: &mut S,
+    logical_adt: impl Fn(ItemId) -> bool,
+    generics: &[items::Generic],
+    arg: Ty,
+) -> Option<Ty> {
+    match store.kind(arg) {
+        k if k.logical() => Some(arg),
+        Kind::Bool | Kind::Unknown | Kind::Error => Some(arg),
+        Kind::Std(Std::Deed, _) => Some(store.unit()),
+        Kind::Adt(id, _) if logical_adt(id) => Some(arg),
+        Kind::Param(i) if generics.get(i as usize).is_some_and(|g| g.logical) => Some(arg),
+        _ => None,
+    }
+}
+
+/// `Snap<arg>`, reduced where it is not a type of its own.
+pub(crate) fn snap_of<S: ty::Store>(
+    store: &mut S,
+    logical_adt: impl Fn(ItemId) -> bool,
+    generics: &[items::Generic],
+    arg: Ty,
+) -> Ty {
+    match snap_reduce(store, logical_adt, generics, arg) {
+        Some(t) => t,
+        None => {
+            let l = store.mk_list(&[arg]);
+            store.mk(Kind::Std(Std::Snap, l))
+        }
+    }
+}
+
 /// Whether values of a type may be used by value any number of times.
 /// `None`: not known here.
 fn copy(sigs: &Sigs, generics: &[items::Generic], t: Ty) -> Option<bool> {

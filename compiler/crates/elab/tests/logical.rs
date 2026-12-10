@@ -8036,16 +8036,18 @@ fn pointer_snapshots_use_the_selected_target_width() {
                     pointer_width: proverb_target::PointerWidth::from_bits(width).unwrap(),
                     ..proverb_target::Target::host()
                 };
+                // the snapshot of a pointer-sized integer is the bounded
+                // integer of the target's width: type checking decides
                 let checked = proverb_types::check_for_target(&resolved, 1, true, target);
-                assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-                let core = proverb_elab::elaborate(&resolved, &checked, 1);
                 assert_eq!(
-                    core.diags.is_empty(),
+                    checked.errors() == 0,
                     width == fixed,
                     "{}",
-                    core.render(&resolved)
+                    checked.render(&resolved)
                 );
                 if width == fixed {
+                    let core = proverb_elab::elaborate(&resolved, &checked, 1);
+                    assert!(core.diags.is_empty(), "{}", core.render(&resolved));
                     proverb_core::check_program(&core.program).unwrap();
                 }
             }
