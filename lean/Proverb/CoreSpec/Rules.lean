@@ -470,10 +470,19 @@ inductive Releases : State Tm LT → String → List String → State Tm LT → 
       GivesOk K S1 (σ.bind (finalName res) (resultTerm K l.ty ts)) zs finals S2 σ' →
       Releases S x zs S2
 
-/-- Every hold in force is released, innermost first. -/
+/-- Every hold in force is released, innermost first. A trait value place
+left open under a returned borrow is closed, as `pack` closes it, once its
+payload is whole and no hold is on it (`core.any.exit`). Owned access does
+not occur there. -/
 inductive Unwinds : State Tm LT → State Tm LT → Prop
   | done {S} : S.holds = [] → Unwinds S S
   | step {S S1 S2 x zs} : Releases K D S x zs S1 → Unwinds S1 S2 → Unwinds S S2
+  | close {S S1 S2 p rp T m t U u t' x} :
+      PlaceOk K D S p rp T (.anyOpen m t U (.whole u)) → m ≠ .val →
+      (∀ h ∈ S.held, ¬ (rp.push .any).prefixOf h.1) →
+      t' = (if m = .shr then t else K.var x) → S.fresh x →
+      Writes K D S rp (.whole t') S1 →
+      Unwinds (S1.addLogic [(x, K.snap T)]) S2 → Unwinds S S2
 
 /-- The name a hold of an accessor call binds: the one place it yields, or
 a tuple place whose components have the signature's modes, each with a
@@ -644,12 +653,18 @@ inductive RootedAll : State Tm LT → List (RPlace Tm × Mode) → List String �
 end
 
 /-- The places `return places` yields against the declared components: each
-is whole, of the declared type, and rooted for its mode. -/
+is whole, of the declared type, and rooted for its mode. A place in the
+payload of an open trait value has a type that mentions no opened name, and
+is yielded by `&mut` only when the open has `&mut` access
+(`core.any.exit`). -/
 inductive Yields : State Tm LT → List (Place Tm LT) → List (Bool × CTy Tm LT) → List Tm →
     List (RPlace Tm × Bool) → List String → Prop
   | nil {S} : Yields S [] [] [] [] []
   | cons {S p rp T U t ex ps cs ts rps hs1 hs} :
       PlaceOk K D S p rp T (.whole t) → K.convTy S.logic [] T U → Rooted sig S rp ex hs1 →
+      (∀ a ∈ S.opened, ¬ tyMentions K T a.1) →
+      (ex = true → ∀ x l, rp.root = .loc x → S.lookup x = some l →
+        l.content.sharedOpenOn rp.path = false) →
       Yields S ps cs ts rps hs →
       Yields S (p :: ps) ((ex, U) :: cs) (t :: ts) ((rp, ex) :: rps) (hs1 ++ hs)
 
@@ -958,14 +973,16 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   /-- `core.check.return` for an accessor, `core.check.accessor-def`,
   `core.check.accessor.pass`. Each yielded place is rooted for its mode, and
   the only holds in force are those the roots go through; they pass to the
-  caller. The `gives` arguments are checked at the final contents: each
+  caller. A trait value place may be left open under a returned borrow
+  (`core.any.exit`): the release closes it, and none is open after it. The `gives` arguments are checked at the final contents: each
   `&mut` component gets a fresh variable, the holds are released as the
   caller will release them, and `final x` is then the content of `x`. -/
   | retPlaces {J S S1 S2 S3 ps cs ts rps hs fvs gives σ} :
       sig.ret = .places cs → Yields K D sig S ps cs ts rps hs →
       (∀ h ∈ S.holds, h.name ∈ hs) →
       (∀ e ∈ S.locals, e.2.access = .owned → Discardable D e.2.ty e.2.content) →
-      (∀ e ∈ S.locals, e.2.content.hasAnyOpen = false) →
+      (∀ e ∈ S.locals, e.2.access = .owned → e.2.content.hasAnyOpen = false) →
+      (∀ e ∈ S2.locals, e.2.content.hasAnyOpen = false) →
       fvs.length = cs.length → fvs.Nodup → (∀ v ∈ fvs, S.fresh v) →
       WritesAll K D (S.addLogic ((fvs.zip cs).map fun e => (e.1, K.snap e.2.2)))
         ((rps.zip fvs).filterMap fun e => if e.1.2 then some (e.1.1, K.var e.2) else none) S1 →
