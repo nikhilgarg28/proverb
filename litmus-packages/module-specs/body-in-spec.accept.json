@@ -2,6 +2,7 @@
   "question": "May a function have its body in the spec and call a helper the implementation declares?",
   "spec": [
     "mod.spec.final",
+    "mod.spec.closed",
     "mod.spec.private"
   ],
   "rfc": "0051",

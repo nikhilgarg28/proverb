@@ -1,5 +1,5 @@
 {
-  "question": "Is size_of of a struct with hidden fields that of the whole struct?",
+  "question": "May a client constant use size_of of a struct with hidden fields, as of any struct with private fields?",
   "spec": [
     "mod.spec.fields"
   ],

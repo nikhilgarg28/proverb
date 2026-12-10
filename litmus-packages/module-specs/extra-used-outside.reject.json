@@ -7,7 +7,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "[package]\nname = \"app\"\n",
-    "app/src/lib.prvb": "pub spec mod arith {\n    pub fn next(x: u32) -> (r: u32)\n        needs(@(x < 100))\n        gives(@(r === x + 1));\n}\nimpl mod arith {\n    fn one() -> u32 { 1 }\n    fn next(x: u32) -> (r: u32)\n        needs(@(x < 100))\n        gives(@(r === x + 1))\n    { x + one() }\n}\npub fn leak() -> u32 { arith::one() }\n"
+    "app/src/lib.prvb": "pub spec mod arith {\n    pub fn next(x: u32) -> (r: u32)\n        needs(@(x < 100))\n        gives(@(r === x + 1));\n}\nimpl mod arith {\n    fn one() -> (r: u32) gives(@(r === 1)) { 1 }\n    fn next(x: u32) -> (r: u32)\n        needs(@(x < 100))\n        gives(@(r === x + 1))\n    { x + one() }\n}\npub fn leak() -> u32 { arith::one() }\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

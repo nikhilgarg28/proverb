@@ -1,0 +1,20 @@
+{
+  "question": "Is a use of size_of of an open struct rejected while the module has no implementation?",
+  "spec": [
+    "mod.spec.complete",
+    "mod.spec.fields"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod ring {\n    pub struct Ring { .. }\n}\npub const BYTES: usize = size_of<ring::Ring>();\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`ring` has no implementation"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0051 spec mod / impl mod syntax awaits implementation; paper source."
+  }
+}

@@ -8,7 +8,7 @@
   "files": {
     "app/Proverb.toml": "[package]\nname = \"app\"\n",
     "app/src/lib.prvb": "pub spec mod arith;\nimpl mod arith;\n",
-    "app/src/arith.prvb": "pub fn next(x: u32) -> (r: u32);\n"
+    "app/src/arith.prvb": ""
   },
   "error": {
     "path": "app/src/lib.prvb",

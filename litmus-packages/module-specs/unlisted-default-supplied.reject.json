@@ -1,0 +1,19 @@
+{
+  "question": "Is an implementation rejected when it supplies a trait member the declared impl leaves to the default?",
+  "spec": [
+    "mod.spec.restate"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    pub trait Area {\n        fn area(&self) -> u32;\n        fn double(&self) -> u32 { self.area() + self.area() }\n    }\n    pub struct Square { pub side: u32 }\n    impl Area for Square { fn area(&self) -> u32; }\n}\nimpl mod m {\n    impl Area for Square {\n        fn area(&self) -> u32 { self.side }\n        fn double(&self) -> u32 { 0 }\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`double` is not listed in the spec's `impl Area for Square`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0051 spec mod / impl mod syntax awaits implementation; paper source."
+  }
+}

@@ -1,5 +1,5 @@
 {
-  "question": "May a client compare whole models of a struct with hidden fields?",
+  "question": "May a client hold and compare whole models of a struct with hidden fields?",
   "spec": [
     "mod.spec.fields"
   ],

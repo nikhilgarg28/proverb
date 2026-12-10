@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "[package]\nname = \"app\"\n",
-    "app/src/lib.prvb": "pub spec mod m {\n    pub struct Id { pub n: u32 }\n}\nmod extras {\n    impl Clone for crate::m::Id { fn clone(&self) -> crate::m::Id { crate::m::Id { n: self.n } } }\n}\n"
+    "app/src/lib.prvb": "pub spec mod m {\n    pub trait Tag { fn tag(&self) -> u32; }\n    pub struct Id { pub n: u32 }\n}\nmod extras {\n    impl crate::m::Tag for crate::m::Id { fn tag(&self) -> u32 { self.n } }\n}\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0051 spec mod / impl mod syntax awaits implementation; paper source."
