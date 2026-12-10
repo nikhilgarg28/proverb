@@ -2045,6 +2045,33 @@ impl<'p> Kernel<'p> {
         self.convertible(l, a, b).is_ok()
     }
 
+    /// The first of `candidates` the kernel converts to `t`, under `l`
+    /// lowered and checked once ([`Kernel::same`] for each, in one pass).
+    pub fn first_same(
+        &self,
+        l: &[(String, LogicalTy)],
+        t: &Tm,
+        candidates: &[&Tm],
+    ) -> Option<usize> {
+        if let Some(i) = candidates.iter().position(|u| *u == t) {
+            return Some(i);
+        }
+        let l = [self.scope_context(), l.to_vec()].concat();
+        let (names, types) = telescope(&self.program.inductives, &l);
+        let lowered = |t| lower(&self.program.inductives, &l, &names, &[], t);
+        let t = lowered(t).ok()?;
+        // a candidate the kernel does not represent is left out, by index
+        let (index, us): (Vec<usize>, Vec<Term>) = candidates
+            .iter()
+            .enumerate()
+            .filter_map(|(i, u)| Some((i, lowered(u).ok()?)))
+            .unzip();
+        let j = self
+            .with_env(|env| env.first_equal_in_context(&types, &t, &us))
+            .ok()??;
+        Some(index[j])
+    }
+
     /// Two logical terms the kernel converts to each other.
     pub fn same(&self, l: &[(String, LogicalTy)], t: &Tm, u: &Tm) -> bool {
         if t == u {
