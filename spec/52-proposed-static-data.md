@@ -42,41 +42,42 @@ struct Cursor { at: Ptr<u8> }       // reject: types.class.literal
 ```
 
 r[types.class.structural]
-`Structural` is the class of types whose equality is the equality of
-their parts, all the way down: two values are equal exactly when they
-have the same variant and their fields are equal, and that is also when
-their models are the same. A `Structural` type implements `Eq`, and so
-`PartialEq`: the bound `T: Structural` allows `==` on `T`. These types
-have it:
+`Structural` is the trait of types for which three things coincide:
+`==` when the program runs, `==` of the models, and `===` of the
+snapshots. Two values are equal exactly when they are the same value,
+part for part. `PartialEq` already ties the first to the second
+(`r <==> self == other`); `Structural` adds the third as a law
+([gen.trait.laws](07-generics.md)):
 
-- the integer types, `bool`, `char` and `()`;
-- a tuple or an array whose element types have it;
-- `str`, and `[T]` when `T` has it;
-- `Static<T>` when `T` has it;
-- a struct or enum that declares it with `#[derive(Structural)]`.
+```
+trait Structural: Eq {
+    logic fn identical(a: Snap<Self>, b: Snap<Self>, h: @(model!(a) == model!(b)))
+        -> @(a === b);
+}
+```
 
-A struct or enum may declare it only if
+The other direction is the reflexivity `Eq` has. An implementation
+proves the law once, where it is written; nothing is proved where the
+type is used. The standard library implements `Structural` for the
+integer types, `bool`, `char` and `()`; for a tuple or an array whose
+element types implement it; for `str`, and `[T]` when `T` implements
+it; and for `Static<T>` when `T` does
+([types.static](#the-type-static)).
 
-- the type of every field has it or is a type parameter of the
-  declaration;
-- its model is the structural model
-  ([types.logical.model.structural](02-types.md)), with the model's own
-  relations derived by `#[model(derive(PartialEquiv, Equiv))]`
-  ([gen.derive.model.relations](07-generics.md)); and
-- it implements `Eq`, by a derive or by a written implementation.
-
-No further proof is asked for. `PartialEq::eq` gives
-`r <==> self == other`, where `==` is equality of the models, and
-equality of structural models is equality of the parts; so an `eq` that
-meets its contract, however it is written, is equality of the parts. A
-type whose model is written by hand cannot declare `Structural`: such a
-model may leave a part out.
-
-A generic type that declares it has it for exactly the instantiations in
-which the type of every field does. No other type has it: not a float type, `Ptr<T>`, a function
-pointer or a closure. `Structural` is derived by the compiler and may be
-written as a bound. It is independent of `Literal`: neither implies the
-other.
+`#[derive(Structural)]` on a struct or enum writes the implementation
+and its proof from the laws of the fields. It applies when the type
+implements `Eq`, the type of every field implements `Structural` or is
+a type parameter of the declaration, and the type's model is the
+structural model ([types.logical.model.structural](02-types.md)) with
+its relations derived ([gen.derive.model.relations](07-generics.md)).
+For a generic type the derived implementation is bounded by
+`Structural` on each parameter used in a field. A type the derive does
+not apply to, such as one with a hand-written model, may implement
+`Structural` by writing the proof. The law cannot be proved for a type
+whose model leaves a part out, nor for a float type, where `0.0 == -0.0`
+and the snapshots differ. A function pointer and a closure have no
+`Eq`. `Structural` may be written as a bound. It is independent of
+`Literal`: neither implies the other.
 
 ```
 #[derive(Model, PartialEq, Eq, Literal, Structural)]
@@ -103,7 +104,13 @@ the value it refers to. It is declared in `std::mem` and is in the
 prelude; its fields are not visible.
 
 `==`, ordering and hashing on `Static<T>` are those of `T`, applied to
-the values referred to; the addresses are not compared. The compiler may
+the values referred to; the addresses are not compared. The snapshot of
+a `Static<T>` is the snapshot of the value it refers to, and the address
+is no part of it: no permission is stated about that address and no rule
+reasons about it, so the logic identifies the handle with the value.
+That is what lets `Static<T>` meet the law of `Structural`. The address
+`as_ptr` returns ([types.static.read](#the-type-static)) is known to the
+logic only through the `StaticAt` fact it comes with. The compiler may
 keep two values with the same representation once, so whether two
 handles formed from different expressions share an address is not
 specified. A cyclic structure cannot be built: the initializer of a
@@ -209,7 +216,7 @@ fn name_of(f: Field) -> &str { f.name.get() }       // accept: the place outlive
 | `text.lit.trait` | The trait is renamed `FromStatic`, since `Literal` now names the class, and its method takes the handle: `fn from_static(s: Static<str>) -> Self`. A string literal may stand where a type that implements `FromStatic` is expected; the compiler forms the `Static<str>` by `types.static.form` and calls `from_static`. An implementation that needs the address, as `CStr` does, calls `s.as_ptr()`. `StaticStr` is removed: it is `Static<str>` |
 | `builtin.assert` | The optional message is "an f-literal or an expression expected to have type `Static<str>`". The two programs of `litmus-packages/code-organization` that import `std::text::StaticStr` (`assert-borrow.reject`, `assert-evaluation.accept`) write `Static<str>` instead, with the same outcomes. They are edited by the build that removes `StaticStr`, under the expectation-change label, not in this PR |
 | `text.str`, `types.slice` | "`str` is used as `&str` and `&mut str`" and "`[T]` exists only behind a borrow" gain "or as the argument of `Static`" |
-| `types.class.derive.compiler` | The list of classes the compiler derives gains `Literal` and `Structural` |
+| `types.class.derive.compiler` | The list of classes the compiler derives gains `Literal`. `Structural` is a trait with a law, not a class; its derive is provided with it |
 | `mod.prelude`, `mod.std.builtin` | The prelude gains `Static`, `Literal` and `Structural`; `Static` is declared in `std::mem` and is known to the compiler for `types.static.form` |
 | `fn.accessor.origin`, `core.check.accessor-def` | The list of roots gains "the value a `Static<T>` refers to" |
 | `core.ctx.unsized` | A place of type `[T]` or `str` may also be the place `Static<T>::get` yields |

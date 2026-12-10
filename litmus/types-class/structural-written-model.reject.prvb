@@ -1,9 +1,9 @@
-//~ question: Is `Structural` rejected for a type whose model is written by hand?
+//~ question: Does `#[derive(Structural)]` apply to a type whose model is written by hand?
 //~ spec: types.class.structural
 //~ rfc: 0052
 
 #[derive(PartialEq, Eq, Structural)]
-struct Tag { id: u32, note: u32 } //~ error[P0261]: the model of `Tag` is written by hand
+struct Tag { id: u32, note: u32 } //~ error[P0261]: the model of `Tag` is written by hand; implement `Structural` and prove its law
 
 impl Model for Tag {
     type M = Nat;
