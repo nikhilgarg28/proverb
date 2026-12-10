@@ -198,7 +198,12 @@ traits, each with its members' declarations; implementations, each
 naming the trait, the type and the function or term for each member;
 and statics. The kernel admits the logical types and definitions in
 order before anything else is checked, so a program with one it does not
-admit is rejected at that declaration.
+admit is rejected at that declaration. Each function body is checked on its
+own against `D`, so the bodies of a library already checked with its own
+declarations (the standard library, checked when the compiler is built)
+are not checked again in a program that adds declarations to it; the
+program's own bodies, its implementations against every implementation in
+`D`, and the admission of every logical declaration still are.
 
 ```
 trait I<a..>: I' + .. { type N; fn m..; logic fn l..; }
