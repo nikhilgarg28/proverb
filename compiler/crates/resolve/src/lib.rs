@@ -56,6 +56,9 @@ pub struct FileNames {
     pub uses: Vec<Use>,
     /// the file's errors, syntax errors included, in the order of the text
     pub diags: Vec<Diagnostic>,
+    /// the names a glob of the module would have supplied, by glob: they
+    /// are named in the glob's error
+    glob_names: Vec<(usize, String)>,
 }
 
 pub struct Resolved {
@@ -189,6 +192,21 @@ fn resolve_world(mut world: World, threads: usize) -> Resolved {
     }
     for (file, d) in across {
         files[file.0 as usize].diags.push(d);
+    }
+    // each glob is one error, offering the named import of what its
+    // module uses from there (`mod.use.glob`)
+    for (i, glob) in world.imports.globs.iter().enumerate() {
+        let mut used: Vec<String> = Vec::new();
+        for &f in &world.module(glob.module).files {
+            for (g, name) in &files[f.0 as usize].glob_names {
+                if *g == i && !used.contains(name) {
+                    used.push(name.clone());
+                }
+            }
+        }
+        let used: Vec<&str> = used.iter().map(String::as_str).collect();
+        let d = glob.error(&used);
+        files[glob.file.0 as usize].diags.push(d);
     }
     exposure::report(&world, &mut files);
     for (names, file) in files.iter_mut().zip(&world.files) {

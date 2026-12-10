@@ -242,14 +242,14 @@ def inherentMethod : MethodCandidate := ⟨"inherent", none, true⟩
 #guard flattenImports [] (.group ["crate", "a"]
   [.leaf .selfName (some "alias"), .group ["b"] [.leaf (.name ["Y"]) (some "Z")],
     .leaf (.name ["T"]) (some "_"), .leaf (.glob ["b"])]) ==
-  [⟨["crate", "a"], some "alias", true, false⟩,
-   ⟨["crate", "a", "b", "Y"], some "Z", false, false⟩,
-   ⟨["crate", "a", "T"], some "_", false, false⟩,
-   ⟨["crate", "a", "b"], none, false, true⟩]
+  [⟨["crate", "a"], some "alias", true⟩,
+   ⟨["crate", "a", "b", "Y"], some "Z", false⟩,
+   ⟨["crate", "a", "T"], some "_", false⟩]
+#guard hasGlob (.group ["crate"] [.leaf (.name ["a"]), .group ["b"] [.leaf (.glob [])]])
+#guard !hasGlob (.group ["crate"] [.leaf (.name ["a"]), .leaf .selfName])
 
 def x : Binding := ⟨a, "x", .value, "real-x", .everywhere⟩
 def hidden : Binding := ⟨a, "hidden", .value, "hidden", .within a⟩
-def globs : List Glob := [⟨a, b, .everywhere⟩, ⟨b, a, .everywhere⟩, ⟨b, app, .everywhere⟩]
 
 #guard lookupAt a child "hidden" .value [hidden] == ["hidden"]
 #guard lookupAt a b "hidden" .value [hidden] == []
@@ -257,21 +257,13 @@ def globs : List Glob := [⟨a, b, .everywhere⟩, ⟨b, a, .everywhere⟩, ⟨b
 
 #guard (namedReexport child "exposed" .everywhere hidden).isNone
 #guard (namedReexport b "renamed" .everywhere x).map (·.identity) == some "real-x"
-#guard lookup app "x" .value (globClosure [x, hidden] globs) == ["real-x"]
-#guard lookup app "hidden" .value (globClosure [x, hidden] globs) == []
-#guard lookup b "x" .value (globClosure [] globs) == []
-#guard lookup app "x" .value (globClosure [x, { x with scope := app, identity := "override" }] globs)
-  == ["override"]
-#guard lookup b "x" .value (globClosure [x, { x with scope := app, identity := "other" }]
-  (⟨app, b, .everywhere⟩ :: globs)) == ["other", "real-x"] ||
-  lookup b "x" .value (globClosure [x, { x with scope := app, identity := "other" }]
-  (⟨app, b, .everywhere⟩ :: globs)) == ["real-x", "other"]
 def anonymousLocal : Binding := ⟨app, "_", .type, "local-trait", .everywhere⟩
 def anonymousForwarded : Binding := ⟨b, "_", .type, "foreign-trait", .everywhere⟩
 def anonymousValue : Binding := ⟨b, "_", .value, "hidden-value", .everywhere⟩
-#guard exportedBindings app ["local-trait", "foreign-trait"]
-  (globClosure [anonymousLocal, anonymousForwarded, anonymousValue] [⟨b, app, .everywhere⟩])
-  == ["local-trait", "foreign-trait"]
+#guard exportedBindings app ["local-trait"]
+  [anonymousLocal, anonymousForwarded, anonymousValue] == ["local-trait"]
+#guard exportedBindings b ["foreign-trait"]
+  [anonymousLocal, anonymousForwarded, anonymousValue] == ["foreign-trait"]
 #guard chooseFile false [] [] "x" none [] [] [] matches .ok none
 #guard chooseFile true [] [] "x" none [["x.prvb"], ["x", "mod.prvb"]] [] []
   matches .error .ambiguous
