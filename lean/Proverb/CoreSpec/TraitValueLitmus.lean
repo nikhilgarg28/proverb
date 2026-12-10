@@ -1,0 +1,204 @@
+import Proverb.CoreSpec.GenericRunLitmus
+import Proverb.CoreSpec.Run
+
+/-!
+# Trait values in the core (chapter 25)
+
+Programs that build trait values and open them (`core.any.*`), each with
+the rule that rejects it or `"ok"`, and for an accepted one the value its
+`main` returns when run (`core.any.dyn`). The hidden types are chosen at
+run time by the witness each construction stores, so one `open` runs the
+member of whichever implementation the value was built with.
+
+`TraitValueTests.lean` checks each by the executable checker and runs the
+accepted ones. They are not yet exported to `litmus-chapter13/`: the
+compiler's chapter 13 checker does not read trait values yet.
+-/
+namespace Proverb.CoreSpec.Kernel.TraitValueLitmus
+open Proverb.CoreSpec Proverb.CoreSpec.Kernel
+open Proverb.CoreSpec.Kernel.KernelLitmus (S loc)
+open Proverb.CoreSpec.Kernel.GenericRunLitmus (u8 u32 u64 int call withGenerics guard)
+
+abbrev Sg := FnSig KTm KTy
+
+/-- `trait Named { fn id() -> u32; }`: a member with no receiver, so only
+the type witness says which implementation runs. -/
+def namedTrait : TraitDecl :=
+  { name := "Named", interface := .lam (.sort 1) boolTy
+    members := [("id", { params := [], ret := .owned u32 })] }
+
+/-- `trait Other { fn other() -> u32; }`, declared after `Named`. -/
+def otherTrait : TraitDecl :=
+  { name := "Other", interface := .lam (.sort 1) boolTy
+    members := [("other", { params := [], ret := .owned u32 })] }
+
+def constFn (n : Int) : Sg × S := ({ params := [], ret := .owned u32 }, .ret (int n 32 false) [])
+
+/-- `impl Named for u8 { fn id() -> u32 { 10 } }`, `impl Named for u64
+{ .. 20 }`, `impl Other for u8 { .. 30 }`. -/
+def impls : List Impl :=
+  [{ ty := u8, trait := "Named", witness := KernelLitmus.star, members := [("id", "u8_id")] },
+   { ty := u64, trait := "Named", witness := KernelLitmus.star, members := [("id", "u64_id")] },
+   { ty := u8, trait := "Other", witness := KernelLitmus.star, members := [("other", "u8_other")] }]
+
+def withTraitValues (P : Program) : Program :=
+  let P := withGenerics P
+  { P with
+    traits := P.traits ++ [namedTrait, otherTrait]
+    impls := P.impls ++ impls
+    fns := P.fns ++ [("u8_id", (constFn 10).1), ("u64_id", (constFn 20).1), ("u8_other", (constFn 30).1)]
+    bodies := P.bodies ++ [("u8_id", (constFn 10).2), ("u64_id", (constFn 20).2), ("u8_other", (constFn 30).2)] }
+
+/-- The type binder `i` of the innermost trait value type. -/
+def B (i : Nat) : Ty := .param (anyBinder 0 i)
+
+/-- `Any<|S: <bounds>| <body>>` with one type binder. -/
+def any1 (bounds : List String) (body : Ty) : Ty := .any [(bounds.map (·, []), false)] [] body
+
+/-- `Any<|S: Named| u32>` -/
+def named : Ty := any1 ["Named"] u32
+
+/-- `var x: T; x := T[C](n);` -/
+def build (x : String) (T : Ty) (C : Ty) (n : Int) (rest : S) : S :=
+  .var x T (.assign (loc x) (.anyMk T [C] [] (int n 32 false)) rest)
+
+/-- `var a: u32; a := I::m<S>();` -/
+def member (a I m : String) (recv : Ty) (rest : S) : S :=
+  .var a u32 (.assign (loc a) (.call { callee := .member I [recv] m } [] [] [] []) rest)
+
+/-- `var r: u32; r := add(a, b);` -/
+def add (r a b : String) (rest : S) : S :=
+  .var r u32 (.assign (loc r) (call "add" [] [.val (.copy (loc a)), .val (.copy (loc b))]) rest)
+
+def ret (x : String) : S := .ret (.copy (loc x)) []
+
+/-- `drop(x);` for a trait value. -/
+def dropV (x : String) (T : Ty) (rest : S) : S :=
+  .var (x ++ "_d") (.tuple []) (.assign (loc (x ++ "_d")) (call "drop" [T] [.val (.move (loc x))]) rest)
+
+structure Case where
+  name : String
+  body : S
+  /-- The rule that rejects it, or `"ok"`. -/
+  expect : String
+  /-- What `main` returns when run, for an accepted case. -/
+  result : Option Int := none
+
+/-- `Any<|S: Named| Guard>`: its body has cleanup, so it does too. -/
+def guarded : Ty := any1 ["Named"] guard
+
+/-- `Any<|S: Named| Any<|R: Named| u32>>`, a trait value holding one. -/
+def nested : Ty := any1 ["Named"] named
+
+def cases : List Case := [
+  { name := "two trait values built at u8 and u64, each opened, each calls its own implementation"
+    body :=
+      build "v" named u8 1 <| build "w" named u64 2 <|
+      .openAny (loc "v") named ["S"] [] <|
+        member "a" "Named" "id" (.param "S") <|
+        .var "n" u32 <| .assign (loc "n") (.use (.copy (.anyPayload (loc "v")))) <|
+        .pack (loc "v") [] <|
+      .openAny (loc "w") named ["R"] [] <|
+        member "b" "Named" "id" (.param "R") <|
+        .pack (loc "w") [] <|
+      add "c" "a" "b" <| add "r" "c" "n" <|
+      ret "r"
+    expect := "ok", result := some 31 },
+  { name := "a trait value whose body is Copy is Copy, and is opened where it is copied"
+    body :=
+      build "v" named u64 4 <|
+      .var "w" named <| .assign (loc "w") (.use (.copy (loc "v"))) <|
+      .openAny (loc "w") named ["S"] [] <|
+        member "a" "Named" "id" (.param "S") <|
+        .pack (loc "w") [] <|
+      ret "a"
+    expect := "ok", result := some 20 },
+  { name := "an opened type hidden again under its own bound"
+    body :=
+      build "v" named u8 1 <|
+      .openAny (loc "v") named ["S"] [] <|
+        .var "w" named <| .assign (loc "w") (.anyMk named [.param "S"] [] (int 5 32 false)) <|
+        .pack (loc "v") [] <|
+      .openAny (loc "w") named ["R"] [] <|
+        member "a" "Named" "id" (.param "R") <|
+        .pack (loc "w") [] <|
+      ret "a"
+    expect := "ok", result := some 10 },
+  { name := "a trait value whose body has cleanup, dropped"
+    body :=
+      .var "g" guard <| .assign (loc "g") (.struct guard [("n", int 3 32 false)] []) <|
+      .var "v" guarded <| .assign (loc "v") (.anyMk guarded [u64] [] (.move (loc "g"))) <|
+      .openAny (loc "v") guarded ["S"] [] <|
+        member "a" "Named" "id" (.param "S") <|
+        .pack (loc "v") [] <|
+      dropV "v" guarded <| ret "a"
+    expect := "ok", result := some 20 },
+  { name := "a trait value whose body has cleanup, left at a return"
+    body :=
+      .var "g" guard <| .assign (loc "g") (.struct guard [("n", int 3 32 false)] []) <|
+      .var "v" guarded <| .assign (loc "v") (.anyMk guarded [u64] [] (.move (loc "g"))) <|
+      .ret (int 0 32 false) []
+    expect := "core.check.return" },
+  { name := "a trait value inside another, both opened"
+    body :=
+      build "i" named u64 7 <|
+      .var "v" nested <| .assign (loc "v") (.anyMk nested [u8] [] (.copy (loc "i"))) <|
+      .openAny (loc "v") nested ["S"] [] <|
+        .openAny (.anyPayload (loc "v")) named ["R"] [] <|
+          member "a" "Named" "id" (.param "S") <|
+          member "b" "Named" "id" (.param "R") <|
+          .var "n" u32 <| .assign (loc "n") (.use (.copy (.anyPayload (.anyPayload (loc "v"))))) <|
+          .pack (.anyPayload (loc "v")) [] <|
+        .pack (loc "v") [] <|
+      add "c" "a" "b" <| add "r" "c" "n" <| ret "r"
+    expect := "ok", result := some 37 },
+  { name := "a pack of the outer trait value while the inner one is open"
+    body :=
+      build "i" named u64 7 <|
+      .var "v" nested <| .assign (loc "v") (.anyMk nested [u8] [] (.copy (loc "i"))) <|
+      .openAny (loc "v") nested ["S"] [] <|
+        .openAny (.anyPayload (loc "v")) named ["R"] [] <|
+          .pack (loc "v") [] <| .ret (int 0 32 false) []
+    expect := "core.any.close" },
+  { name := "an opened type hidden again under a trait its bound does not give"
+    body :=
+      build "v" named u8 1 <|
+      .openAny (loc "v") named ["S"] [] <|
+        .var "w" (any1 ["Other"] u32) <|
+        .assign (loc "w") (.anyMk (any1 ["Other"] u32) [.param "S"] [] (int 5 32 false)) <|
+        .pack (loc "v") [] <| ret "w"
+    expect := "core.any.construct" },
+  { name := "a witness that does not implement the bound"
+    body := build "v" named .bool 1 <| .ret (int 0 32 false) []
+    expect := "core.any.construct" },
+  { name := "a payload of the wrong type"
+    body := .var "v" named <| .assign (loc "v") (.anyMk named [u8] [] (.const (.bool true))) <|
+      .ret (int 0 32 false) []
+    expect := "core.any.construct" },
+  { name := "a binder that names a trait twice"
+    body := build "v" (any1 ["Named", "Named"] u32) u8 1 <| .ret (int 0 32 false) []
+    expect := "core.any.type" },
+  { name := "a binder whose bounds are out of declaration order"
+    body := build "v" (any1 ["Other", "Named"] u32) u8 1 <| .ret (int 0 32 false) []
+    expect := "core.any.type" },
+  { name := "a body that holds the hidden type inline"
+    body := .var "v" (any1 ["Named"] (B 0)) <|
+      .assign (loc "v") (.anyMk (any1 ["Named"] (B 0)) [u8] [] (int 1 8 false)) <|
+      .ret (int 0 32 false) []
+    expect := "core.any.type" },
+  { name := "a return while a trait value is open"
+    body := build "v" named u8 1 <|
+      .openAny (loc "v") named ["S"] [] <| member "a" "Named" "id" (.param "S") <| ret "a"
+    expect := "core.any.exit" },
+  { name := "a member of a trait the opened bound does not give"
+    body := build "v" named u8 1 <|
+      .openAny (loc "v") named ["S"] [] <| member "a" "Other" "other" (.param "S") <|
+        .pack (loc "v") [] <| ret "a"
+    expect := "core.check.trait" }]
+
+/-- Each case as a program whose `main` returns `u32`. -/
+def program (P : Program) (t : Case) : Program :=
+  let P := withTraitValues P
+  { P with fns := P.fns ++ [("main", { params := [], ret := .owned u32 })], bodies := P.bodies ++ [("main", t.body)] }
+
+end Proverb.CoreSpec.Kernel.TraitValueLitmus
