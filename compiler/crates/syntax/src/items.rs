@@ -811,7 +811,10 @@ impl P<'_> {
             if !self.eat(Question) {
                 self.eat(Bang);
             }
+            // the trait of a bound may fix its associated types
+            self.bound_args = self.at_any(&[Ident, SelfUpper, ColonColon]);
             self.ty_no_arrow();
+            self.bound_args = false;
             self.close(b, Bound);
             if !self.eat(Plus) {
                 break;

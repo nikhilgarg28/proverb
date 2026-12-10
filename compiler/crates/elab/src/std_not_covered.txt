@@ -2,7 +2,7 @@ type std::lifetime::Lifetime	elaboration: a logical value of this type is not su
 type std::lifetime::Ref	typed trees: a declaration with a logical or const parameter
 type std::lifetime::RefMut	typed trees: a declaration with a logical or const parameter
 type std::perm::Asset	typed trees: a declaration with bounds on its parameters
-trait std::ops::Assurance	uses: it uses `std::ops::Assurance::weaken`, which is not covered
+trait std::ops::Assurance	uses: it uses `std::ops::Assurance::fail`, which is not covered
 trait std::ops::Index	uses: it uses `std::ops::Index::index`, which is not covered
 trait std::ops::IndexMut	uses: it uses `std::ops::Index`, which is not covered
 impl std::lifetime::Ref	typed trees: a declaration with a logical or const parameter
@@ -127,8 +127,8 @@ fn std::logical::impl#22::shift_left	elaboration: a logic fn without a body is n
 fn std::logical::impl#23::shift_right	elaboration: a logic fn without a body is not supported yet
 fn std::logical::impl#24::complement	elaboration: a logic fn without a body is not supported yet
 fn std::logical::get	typed trees: a type this stage does not check yet
-fn std::ops::Assurance::weaken	typed trees: this expression (PathType)
-fn std::ops::Assurance::fail	typed trees: this expression (PathType)
+fn std::ops::Assurance::weaken	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::ops::Assurance::fail	elaboration: an associated type with index terms is not supported yet
 fn std::ops::Index::in_bounds	uses: it uses `std::ops::Index`, which is not covered
 fn std::ops::Index::index_value	uses: it uses `std::ops::Index`, which is not covered
 fn std::ops::Index::index	typed trees: an accessor

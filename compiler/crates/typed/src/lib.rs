@@ -103,6 +103,10 @@ pub struct TyParam {
 pub struct TraitRef {
     pub r#trait: PathId,
     pub args: Vec<TyId>,
+    /// `Trait<.., N = U>`: each associated type the bound fixes, by name,
+    /// in the order written.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bindings: Vec<(String, TyId)>,
 }
 
 /// A `where` predicate whose receiver is not a type parameter,

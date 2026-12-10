@@ -331,6 +331,9 @@ pub(crate) struct Cx<'r> {
     /// keep the types found: of each local, to be shown, and of each
     /// expression, for the stages after this one
     pub locals: bool,
+    /// some implementation's bound fixes an associated type,
+    /// `impl<I: Tr<N = U>> ..`, which each use of it must meet
+    pub impl_equalities: bool,
 }
 
 /// An explicit parameter of a call, with the default it takes if the
@@ -696,6 +699,7 @@ pub(crate) fn check_associated(cx: &Cx<'_>, id: ImplId, k: usize) -> FnResult {
         self_ty: Some(imp.self_ty),
         trait_owner: None,
         bounds: imp.bounds.clone(),
+        equalities: imp.equalities.clone(),
         filled: Vec::new(),
     };
     let mut fcx = Fcx::new(cx, &scope);
@@ -797,6 +801,7 @@ pub(crate) fn check_struct(cx: &Cx<'_>, item: ItemId) -> FnResult {
         self_ty: None,
         trait_owner: None,
         bounds: adt.bounds.clone(),
+        equalities: Vec::new(),
         filled: Vec::new(),
     };
     let mut fcx = Fcx::new(cx, &scope);
@@ -1086,9 +1091,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if let Some(result) = self.normalizations.get(&t) {
             return *result;
         }
+        let written = t;
+        // what a bound in scope fixes, `T: Tr<N = U>`, first
+        let t = self.equalities_applied(t);
         match crate::queries::normalize(&self.cx.reader, self.cx.sigs, &mut self.tys, self.f, t) {
             Ok(result) => {
-                self.normalizations.insert(t, result);
+                let result = self.equalities_applied(result);
+                self.normalizations.insert(written, result);
                 result
             }
             // the trait solver cannot represent every projection (a
@@ -1098,10 +1107,47 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Err(_) => {
                 let result =
                     crate::projection::direct(self.cx.sigs, &mut self.tys, self.f.owner, t);
-                self.normalizations.insert(t, result);
+                self.normalizations.insert(written, result);
                 result
             }
         }
+    }
+
+    /// `t` with each projection a bound in scope fixes, `T: Tr<N = U>`,
+    /// replaced by what it is fixed to.
+    fn equalities_applied(&mut self, t: Ty) -> Ty {
+        if self.f.equalities.is_empty() {
+            return t;
+        }
+        let t = self.shallow(t);
+        if let Some(e) = self.f.equalities.iter().find(|e| e.projection == t) {
+            let value = e.value;
+            return self.equalities_applied(value);
+        }
+        let each = |s: &mut Self, l: List| {
+            let parts: Vec<Ty> = s.tys.list(l).to_vec();
+            let parts: Vec<Ty> = parts.into_iter().map(|p| s.equalities_applied(p)).collect();
+            s.tys.mk_list(&parts)
+        };
+        let k = match self.tys.kind(t) {
+            Kind::Associated(i, m, l) => Kind::Associated(i, m, each(self, l)),
+            Kind::Tuple(l) => Kind::Tuple(each(self, l)),
+            Kind::Adt(i, l) => Kind::Adt(i, each(self, l)),
+            Kind::Std(s, l) => Kind::Std(s, each(self, l)),
+            Kind::Array(e, n) => Kind::Array(self.equalities_applied(e), n),
+            Kind::Slice(e) => Kind::Slice(self.equalities_applied(e)),
+            Kind::Arrow(a, b) => {
+                let a = self.equalities_applied(a);
+                Kind::Arrow(a, self.equalities_applied(b))
+            }
+            _ => return t,
+        };
+        let out = self.mk(k);
+        // a projection whose parts were fixed may be fixed itself
+        if out != t && matches!(k, Kind::Associated(..)) {
+            return self.equalities_applied(out);
+        }
+        out
     }
 
     fn final_type(&mut self, t: Ty) -> Ty {
@@ -2659,9 +2705,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Ok(crate::queries::CallEvidence::Missing(missing)) => {
                     self.missing_requirement(span, callee, arguments, &required, missing)
                 }
-                Ok(crate::queries::CallEvidence::Satisfied(selected, picked)) if self.cx.locals => {
-                    retain_implementations(&mut implementations, selected);
-                    *call_impls.last_mut().unwrap() = self.call_impls(&required, &picked, 0);
+                Ok(crate::queries::CallEvidence::Satisfied(selected, picked))
+                    if self.cx.locals || self.cx.impl_equalities =>
+                {
+                    let found = self.call_impls(&required, &picked, 0);
+                    if let Some(found) = &found
+                        && self.cx.impl_equalities
+                    {
+                        self.impl_equalities(span, found);
+                    }
+                    if self.cx.locals {
+                        retain_implementations(&mut implementations, selected);
+                        *call_impls.last_mut().unwrap() = found;
+                    }
                 }
                 // what the solver cannot represent may still be met
                 // directly: by the caller's own requirements, or by the
@@ -2680,6 +2736,53 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     }
                 }
                 _ => {}
+            }
+            // what the callee's bounds fix, `T: Tr<N = U>`, holds here
+            for e in &callee.equalities {
+                let written_projection = self.tys.subst(e.projection, arguments);
+                let projection = self.resolved_type(written_projection);
+                let value = self.tys.subst(e.value, arguments);
+                let value = self.resolved_type(value);
+                if self.unify(projection, value) {
+                    continue;
+                }
+                let binding = self.cx.reader.tree(e.file).node(e.node);
+                let written = binding.text(self.cx.reader.text(e.file)).to_string();
+                let (named, is, wanted) = (
+                    self.show(written_projection),
+                    self.show(projection),
+                    self.show(value),
+                );
+                let abstract_projection = matches!(self.kind(projection), Kind::Associated(..));
+                let (message, label, help) = if abstract_projection {
+                    (
+                        format!(
+                            "`{}` requires `{named}` to be `{wanted}`, which is not known here",
+                            callee.name
+                        ),
+                        format!("`{named}` is not known to be `{wanted}`"),
+                        format!("fix it in the caller's bound too: `{written}`"),
+                    )
+                } else {
+                    (
+                        format!(
+                            "`{named}` is `{is}`, and `{}` requires `{wanted}`",
+                            callee.name
+                        ),
+                        format!("this is `{is}`"),
+                        "use a type whose associated type is the one required".to_string(),
+                    )
+                };
+                let d = Diagnostic::new(codes::GENERIC_REQUIREMENT, message, span, label);
+                let d = self
+                    .point(
+                        d,
+                        e.file,
+                        binding.span(),
+                        format!("the signature requires `{written}`"),
+                    )
+                    .help(help);
+                self.report(d);
             }
         }
         // Operator applications were checked above, using the component
@@ -2992,6 +3095,53 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.call_impls(&required, &picked, 0)
             }
             _ => None,
+        }
+    }
+
+    /// What the bounds of each implementation a call uses fix,
+    /// `impl<I: Tr<N = U>> ..`, holds at the arguments it is used at.
+    fn impl_equalities(&mut self, span: Span, found: &[CallImpl]) {
+        for c in found {
+            let CallImpl::Impl { id, args, nested } = c else {
+                continue;
+            };
+            self.impl_equalities(span, nested);
+            let imp = &self.cx.sigs.impls[id.0 as usize];
+            for e in &imp.equalities {
+                let written_projection = self.tys.subst(e.projection, args);
+                let projection = self.resolved_type(written_projection);
+                let value = self.tys.subst(e.value, args);
+                let value = self.resolved_type(value);
+                if self.unify(projection, value) {
+                    continue;
+                }
+                let binding = self.cx.reader.tree(e.file).node(e.node);
+                let written = binding.text(self.cx.reader.text(e.file)).to_string();
+                let (named, is, wanted) = (
+                    self.show(written_projection),
+                    self.show(projection),
+                    self.show(value),
+                );
+                let implemented = self.tys.subst(imp.self_ty, args);
+                let implemented = self.show(implemented);
+                let d = Diagnostic::new(
+                    codes::GENERIC_REQUIREMENT,
+                    format!(
+                        "`{named}` is `{is}`, and the implementation used for `{implemented}` requires `{wanted}`"
+                    ),
+                    span,
+                    format!("uses the implementation for `{implemented}`"),
+                );
+                let d = self
+                    .point(
+                        d,
+                        e.file,
+                        binding.span(),
+                        format!("the implementation requires `{written}`"),
+                    )
+                    .help("use a type whose associated type is the one required");
+                self.report(d);
+            }
         }
     }
 
@@ -3517,6 +3667,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             expanding: Vec::new(),
             short_queries: vec![],
             filled: Some(&mut self.filled),
+            equalities: Vec::new(),
         }
     }
 
