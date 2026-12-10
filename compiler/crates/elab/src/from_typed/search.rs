@@ -31,7 +31,7 @@ impl c::check::Search for FactSearch {
         l: &[(String, c::LogicalTy)],
         a: &c::LogicalTy,
     ) -> Option<c::Tm> {
-        derive(k, l, a)
+        solve(k, l, a)
     }
 }
 
@@ -284,12 +284,17 @@ fn opening(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm
     k.has_type(l, &proof, &a).then_some(proof)
 }
 
-pub(super) fn derive(
+/// A proof of `a` from the facts `l`: the steps, then once more with the
+/// facts one forward step adds. The forward step is taken where the facts
+/// grow (here, under an [`intro`], in a case of [`bool_split`]), never in
+/// another subgoal, so that a failing search does not repeat every step
+/// at each level.
+pub(super) fn solve(
     k: &c::kernel::Kernel<'_>,
     l: &[(String, c::LogicalTy)],
     a: &c::LogicalTy,
 ) -> Option<c::Tm> {
-    derive_here(k, l, a).or_else(|| forward_step(k, l, a))
+    derive(k, l, a).or_else(|| forward_step(k, l, a))
 }
 
 /// The name of a fact [`forward_step`] adds.
@@ -298,16 +303,13 @@ const FORWARD: &str = "$forward";
 /// The goal with the facts that one modus ponens step adds: for each fact
 /// `h : p -> q` in scope (a conjunction's part included) and a fact
 /// `a : p` there, the fact `q`, as `(fun (x: q) => ..) (h a)`. Once per
-/// search, and only where the facts are syntactically the premise, so it
-/// costs a scan where the other steps have failed.
+/// search ([`solve`]), and only where the facts are syntactically the
+/// premise.
 fn forward_step(
     k: &c::kernel::Kernel<'_>,
     l: &[(String, c::LogicalTy)],
     a: &c::LogicalTy,
 ) -> Option<c::Tm> {
-    if l.iter().any(|(x, _)| x.starts_with(FORWARD)) {
-        return None;
-    }
     let known = facts(l);
     let mut added: Vec<(c::Tm, c::Tm)> = vec![];
     for (h, t) in &known {
@@ -336,7 +338,7 @@ fn forward_step(
     for (x, (_, q)) in names.iter().zip(&added) {
         wider.push((x.clone(), c::LogicalTy::Ty { r#type: q.clone() }));
     }
-    let mut t = derive_here(k, &wider, a)?;
+    let mut t = derive(k, &wider, a)?;
     // each added fact bound to its proof, innermost last
     for (x, (proof, q)) in names.iter().zip(&added).rev() {
         let body = abstract_var(&t, x, 0)?;
@@ -351,7 +353,7 @@ fn forward_step(
     Some(t)
 }
 
-fn derive_here(
+pub(super) fn derive(
     k: &c::kernel::Kernel<'_>,
     l: &[(String, c::LogicalTy)],
     a: &c::LogicalTy,
@@ -707,7 +709,8 @@ fn intro(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm) 
     ));
     // The body may use the hypothesis (`a && b` with `b` needing `a`).
     let body = super::holes::instantiate(body, &c::Tm::Var { x: h.clone() });
-    let proof = derive(k, &inner, &c::LogicalTy::Ty { r#type: body })?;
+    // a new fact, so the forward step is taken again
+    let proof = solve(k, &inner, &c::LogicalTy::Ty { r#type: body })?;
     Some(c::Tm::Lam {
         domain: domain.clone(),
         body: Box::new(abstract_var(&proof, &h, 0)?),
@@ -1424,7 +1427,8 @@ fn bool_split(
         let h = format!("$split{}", l.len());
         let mut inner = l.to_vec();
         inner.push((h.clone(), c::LogicalTy::Ty { r#type: is(b, v) }));
-        let p = derive(
+        // a case adds a fact, so the forward step is taken again
+        let p = solve(
             k,
             &inner,
             &c::LogicalTy::Ty {
