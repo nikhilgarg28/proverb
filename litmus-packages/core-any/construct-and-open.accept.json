@@ -9,7 +9,8 @@
     "core.syntax.statements",
     "core.syntax.none",
     "core.dyn.erasure",
-    "core.dyn.steps"
+    "core.dyn.steps",
+    "core.dyn.state"
   ],
   "rfc": "0022",
   "entry": "app",

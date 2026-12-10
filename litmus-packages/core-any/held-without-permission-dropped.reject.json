@@ -2,7 +2,8 @@
   "question": "Is a logical trait value whose body holds no permission but whose class is linear (its body holds a linear value) still linear, so dropping it unused is rejected?",
   "spec": [
     "core.any.held",
-    "gen.any.class"
+    "gen.any.class",
+    "core.check.put"
   ],
   "rfc": "0022",
   "entry": "app",
