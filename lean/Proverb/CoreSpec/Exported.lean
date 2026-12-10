@@ -48,7 +48,8 @@ check when the prelude is admitted. -/
 private def aliases : Std.HashMap Name String :=
   [(`Proverb.CoreSpec.NatLemmas.modGo, "Nat.modGo"), (`Proverb.CoreSpec.NatLemmas.divGo, "Nat.divGo"),
    (`Proverb.CoreSpec.NatLemmas.natMod, "Nat.mod"), (`Proverb.CoreSpec.NatLemmas.natDiv, "Nat.div"),
-   (`Nat.mod, "Nat.mod"), (`Nat.div, "Nat.div")].foldl (fun m (n, s) => m.insert n s) {}
+   (`Nat.mod, "Nat.mod"), (`Nat.div, "Nat.div"),
+   (`Proverb.CoreSpec.NatLemmas.ofBits, "Int.ofBits")].foldl (fun m (n, s) => m.insert n s) {}
 
 private def levelNat (l : Level) : M Nat := do
   match l.normalize.toNat with

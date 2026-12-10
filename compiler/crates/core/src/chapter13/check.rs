@@ -3756,7 +3756,7 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
 /// result `e`, whose fit `e <= 2^W - 1` comes from the proof parameter
 /// through `Nat.ble.complete` and `Nat.ble.sound`.
 pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> Option<Tm> {
-    use super::kernel::{app, apps, c, embed, int_model, nat, pow2};
+    use super::kernel::{app, apps, c, embed, int_min, int_model, int_of_nat, nat, pow2};
     use super::{
         ArithOp as A, CmpOp as C, Intrinsic as I, OpMode::Overflowing, OpMode::Proved,
         OpMode::Wrapping,
@@ -3817,6 +3817,93 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
             A::Shl => exactly(w, apps(c("Nat.mul", &[]), [x, app(c("pow2", &[]), y)]), pf),
             _ => None,
         };
+    }
+    // Signed, the bits are those of the unsigned operation on the operands'
+    // bits (`Int.toBits`), read back as a signed value (`Int.ofBits`, which
+    // fits by `Int.ofBits_fits`); it overflows when the mathematical result
+    // is outside the type.
+    if let (
+        I::Arith {
+            op,
+            mode: mode @ (Wrapping | Overflowing),
+        },
+        [(a, Ty::Int { width: w, signed: true }), (b, tb)],
+    ) = (i, ins)
+    {
+        let w = *w;
+        if w == 0 {
+            return None;
+        }
+        let (wb, sb) = int_of(tb)?;
+        let lim = pow2(w);
+        let half = pow2(w - 1);
+        let bits = |x: Tm| apps(c("Int.toBits", &[]), [lim.clone(), x]);
+        let (x, y) = (int_model(w, true, a), int_model(wb, sb, b));
+        let same = wb == w && sb;
+        let (s, exact) = match op {
+            A::Add if same => (
+                apps(c("Nat.add", &[]), [bits(x.clone()), bits(y.clone())]),
+                apps(c("Int.add", &[]), [x, y]),
+            ),
+            A::Sub if same => (
+                apps(
+                    c("Nat.sub", &[]),
+                    [
+                        apps(c("Nat.add", &[]), [bits(x.clone()), lim.clone()]),
+                        bits(y.clone()),
+                    ],
+                ),
+                apps(c("Int.sub", &[]), [x, y]),
+            ),
+            A::Mul if same => (
+                apps(c("Nat.mul", &[]), [bits(x.clone()), bits(y.clone())]),
+                apps(c("Int.mul", &[]), [x, y]),
+            ),
+            A::Shl if !sb => (
+                apps(
+                    c("Nat.mul", &[]),
+                    [bits(x.clone()), app(c("pow2", &[]), y.clone())],
+                ),
+                apps(c("Int.mul", &[]), [x, int_of_nat(app(c("pow2", &[]), y))]),
+            ),
+            _ => return None,
+        };
+        let (domain, range) = crate::runtime_model::integer_snapshot(w, true).ok()?;
+        let r = apps(c("Nat.mod", &[]), [s, lim.clone()]);
+        let value = apps(
+            c("PSigma.mk", &[1, 0]),
+            [
+                embed(&domain),
+                embed(&range),
+                apps(c("Int.ofBits", &[]), [half.clone(), r.clone()]),
+                apps(c("Int.ofBits_fits", &[]), [half.clone(), r]),
+            ],
+        );
+        if mode == Wrapping {
+            return Some(value);
+        }
+        let over = apps(
+            c("Bool.or", &[]),
+            [
+                apps(c("Int.blt", &[]), [exact.clone(), int_min(w)]),
+                apps(c("Int.ble", &[]), [int_of_nat(half), exact]),
+            ],
+        );
+        let shape = super::kernel::positional(
+            "()",
+            vec![
+                super::Shape::Scalar {
+                    r#type: Box::new(super::kernel::int_ty(w, true)),
+                },
+                super::Shape::Scalar {
+                    r#type: Box::new(super::kernel::bool_ty()),
+                },
+            ],
+        );
+        return Some(Tm::Record {
+            s: shape,
+            values: vec![value, over],
+        });
     }
     // A wrapping operation's result is the mathematical one modulo `2^W`;
     // an overflowing one's is that with whether it differs from the

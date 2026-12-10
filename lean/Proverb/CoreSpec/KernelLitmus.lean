@@ -805,7 +805,83 @@ def primCases : List TraitCase :=
       expect }
   let add (a b : KTm) := apps (c "Nat.add") [a, b]
   let past (a b : KTm) := apps (c "Nat.ble") [.nat 256, add a b]
-  [ exact "a proved addition's result is the exact sum"
+  let i8 : Ty := .int 8 true
+  -- `fn main() -> i8 { r := op(a, b); s := is(copy r; Eq.refl v); return copy s }`:
+  -- a signed wrapping operation on constants computes its two's-complement
+  -- result (`core.check.prim`); `n` is the right operand's type.
+  let signed (name : String) (op : ArithOp) (a b : Int) (n : Ty) (value : Int) (expect : String) :
+      TraitCase :=
+    let bConst : Const := match n with
+      | .int w s => .int b w s
+      | _ => .int b 8 true
+    let isSig : Sig :=
+      { params := [("a0", .val, i8)], ret := .owned i8,
+        needs := [{ name := "pf", ty := .ty (eq (c "Int") (intModel 8 true "a0") (intLit value)) }] }
+    { name, fns := [("pair_get", pairGetSig), ("op", primSig (.arith op .wrapping) [i8, n] i8), ("is", isSig)],
+      bodies := [("pair_get", pairGetBody)],
+      sig := { params := [], ret := .owned i8 },
+      body := .var "r" i8 (.assign (loc "r")
+        (.call { callee := .fn "op" } [.val (.const (.int a 8 true)), .val (.const bConst)] [] [] [])
+        (.var "s" i8 (.assign (loc "s")
+          (.call { callee := .fn "is" } [.val (.copy (loc "r"))]
+            [.term (apps (c "Eq.refl" [1]) [c "Int", intLit value])] [] [])
+          (.ret (.copy (loc "s")) [])))),
+      expect }
+  -- The same for an overflowing operation, whose flag is `over`.
+  let signedOver (name : String) (op : ArithOp) (a b value : Int) (over : Bool) (expect : String) :
+      TraitCase :=
+    let flag := c (if over then "Bool.true" else "Bool.false")
+    let isSig : Sig :=
+      { params := [("a0", .val, i8), ("a1", .val, .bool)], ret := .owned i8,
+        needs := [{ name := "pf", ty := .ty (eq (c "Int") (intModel 8 true "a0") (intLit value)) },
+                  { name := "po", ty := .ty (eq boolTy (v "a1") flag) }] }
+    { name, fns := [("pair_get", pairGetSig),
+        ("op", primSig (.arith op .overflowing) [i8, i8] (.tuple [i8, .bool])), ("is", isSig)],
+      bodies := [("pair_get", pairGetBody)],
+      sig := { params := [], ret := .owned i8 },
+      body := .var "r" (.tuple [i8, .bool]) (.assign (loc "r")
+        (.call { callee := .fn "op" } [.val (.const (.int a 8 true)), .val (.const (.int b 8 true))] [] [] [])
+        (.var "s" i8 (.assign (loc "s")
+          (.call { callee := .fn "is" } [.val (.copy (.field (loc "r") "0")), .val (.copy (.field (loc "r") "1"))]
+            [.term (apps (c "Eq.refl" [1]) [c "Int", intLit value]),
+             .term (apps (c "Eq.refl" [1]) [boolTy, flag])] [] [])
+          (.ret (.copy (loc "s")) [])))),
+      expect }
+  -- `fn main(x: i8, y: i8) -> i8 { r := op(copy x, copy y); s := is(copy x, copy y,
+  -- copy r; Eq.refl (x + y)); return copy s }`: a signed wrapping result is not the
+  -- exact sum.
+  let signedNotExact : TraitCase :=
+    let m (x : String) := intModel 8 true x
+    let isSig : Sig :=
+      { params := [("a0", .val, i8), ("a1", .val, i8), ("a2", .val, i8)], ret := .owned i8,
+        needs := [{ name := "pf", ty := .ty (eq (c "Int") (m "a2") (apps (c "Int.add") [m "a0", m "a1"])) }] }
+    { name := "a signed wrapping addition's result is not known to be the exact sum",
+      fns := [("pair_get", pairGetSig), ("op", primSig (.arith .add .wrapping) [i8, i8] i8), ("is", isSig)],
+      bodies := [("pair_get", pairGetBody)],
+      sig := { params := [("x", .val, i8), ("y", .val, i8)], ret := .owned i8 },
+      body := .var "r" i8 (.assign (loc "r")
+        (.call { callee := .fn "op" } [.val (.copy (loc "x")), .val (.copy (loc "y"))] [] [] [])
+        (.var "s" i8 (.assign (loc "s")
+          (.call { callee := .fn "is" } [.val (.copy (loc "x")), .val (.copy (loc "y")), .val (.copy (loc "r"))]
+            [.term (apps (c "Eq.refl" [1]) [c "Int", apps (c "Int.add") [m "x", m "y"]])] [] [])
+          (.ret (.copy (loc "s")) [])))),
+      expect := "core.check.call" }
+  [ signed "a signed wrapping addition past the maximum wraps to the minimum" .add 127 1 i8 (-128) "ok",
+    signed "a signed wrapping addition past the maximum is not the exact sum" .add 127 1 i8 128 "core.check.call",
+    signed "a signed wrapping addition of negative values" .add (-3) (-5) i8 (-8) "ok",
+    signed "a signed wrapping subtraction below the minimum wraps to the maximum" .sub (-128) 1 i8 127 "ok",
+    signed "a signed wrapping multiplication of the minimum by -1 is the minimum" .mul (-128) (-1) i8 (-128) "ok",
+    signed "a signed wrapping multiplication of negative values" .mul (-7) 6 i8 (-42) "ok",
+    signed "a signed wrapping shift into the sign bit is negative" .shl 1 7 u8 (-128) "ok",
+    signed "a signed wrapping shift of a negative value" .shl (-1) 3 u8 (-8) "ok",
+    signedOver "an overflowing signed addition past the maximum" .add 100 100 (-56) true "ok",
+    signedOver "an overflowing signed addition that fits" .add 100 (-100) 0 false "ok",
+    signedOver "an overflowing signed addition past the maximum does not fit" .add 100 100 (-56) false
+      "core.check.call",
+    signedOver "an overflowing signed subtraction below the minimum" .sub (-128) 1 127 true "ok",
+    signedOver "an overflowing signed multiplication of the minimum by -1" .mul (-128) (-1) (-128) true "ok",
+    signedNotExact,
+    exact "a proved addition's result is the exact sum"
       (primSig (.arith .add .proved) [u8, u8] u8 (proofOf sumFits)) "ok",
     overflowing "an overflowing addition's result is the wrapped sum and whether it overflowed"
       .add add past "ok",
