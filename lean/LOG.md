@@ -1544,11 +1544,11 @@ trait value whose payload is moved out counts as moved-out
 logical trait value type, so `move` and `:=` reject it. Six more programs
 (28 in all).
 
-To raise with the owner: chapter 25 gives a logical trait value's
-snapshot the opaque kernel type of `core.any.kernel`; here it is the unit
-type, as the snapshot of every permission without a record is in this
-model. The difference is observable only in that two such snapshots are
-provably equal.
+A logical trait value's snapshot has the unit type, as the snapshot of
+every permission without a record has. Chapter 25 as accepted gave it the
+opaque kernel type; the owner chose the unit type on a decision card
+(2026-12-10, "Unit, like every permission"), and `core.any.held` and
+`core.any.kernel` are amended on the design branch.
 
 Not yet: these forms in an erased function's body, a logical trait value
 put in a field of an open struct at the field's declared type, and jumps
