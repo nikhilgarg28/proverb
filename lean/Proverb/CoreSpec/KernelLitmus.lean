@@ -777,8 +777,43 @@ def primCases : List TraitCase :=
             [.term (apps (c "Eq.refl" [1]) [c "Nat", result (intModel 8 false "x") (intModel 8 false "y")])] [] [])
           (.ret (.copy (loc "s")) [])))),
       expect }
+  -- `fn main(x: u8, y: u8) -> u8 { r := op(copy x, copy y); s := parts(copy x,
+  -- copy y, copy r.0, copy r.1; Eq.refl ((x + y) % 2^8), Eq.refl (2^8 <= x + y));
+  -- return copy s }`: an overflowing result is the wrapped value with
+  -- whether it differs from the mathematical one (`core.check.prim`).
+  let overflowing (name : String) (op : ArithOp) (s over : KTm → KTm → KTm) (expect : String) :
+      TraitCase :=
+    let m (x : String) := intModel 8 false x
+    let partsSig : Sig :=
+      { params := [("a0", .val, u8), ("a1", .val, u8), ("a2", .val, u8), ("a3", .val, .bool)],
+        ret := .owned u8,
+        needs := [{ name := "pf", ty := .ty (eq (c "Nat") (m "a2")
+                      (apps (c "Nat.mod") [s (m "a0") (m "a1"), .nat 256])) },
+                  { name := "po", ty := .ty (eq boolTy (v "a3") (over (m "a0") (m "a1"))) }] }
+    { name, fns := [("pair_get", pairGetSig), ("op", primSig (.arith op .overflowing) [u8, u8] (.tuple [u8, .bool])),
+        ("parts", partsSig)],
+      bodies := [("pair_get", pairGetBody)],
+      sig := { params := [("x", .val, u8), ("y", .val, u8)], ret := .owned u8 },
+      body := .var "r" (.tuple [u8, .bool]) (.assign (loc "r")
+        (.call { callee := .fn "op" } [.val (.copy (loc "x")), .val (.copy (loc "y"))] [] [] [])
+        (.var "s" u8 (.assign (loc "s")
+          (.call { callee := .fn "parts" } [.val (.copy (loc "x")), .val (.copy (loc "y")),
+              .val (.copy (.field (loc "r") "0")), .val (.copy (.field (loc "r") "1"))]
+            [.term (apps (c "Eq.refl" [1]) [c "Nat", apps (c "Nat.mod") [s (m "x") (m "y"), .nat 256]]),
+             .term (apps (c "Eq.refl" [1]) [boolTy, over (m "x") (m "y")])] [] [])
+          (.ret (.copy (loc "s")) [])))),
+      expect }
+  let add (a b : KTm) := apps (c "Nat.add") [a, b]
+  let past (a b : KTm) := apps (c "Nat.ble") [.nat 256, add a b]
   [ exact "a proved addition's result is the exact sum"
       (primSig (.arith .add .proved) [u8, u8] u8 (proofOf sumFits)) "ok",
+    overflowing "an overflowing addition's result is the wrapped sum and whether it overflowed"
+      .add add past "ok",
+    overflowing "an overflowing subtraction's result says whether the subtrahend is larger"
+      .sub (fun a b => apps (c "Nat.sub") [add (.nat 256) a, b])
+      (fun a b => apps (c "Nat.ble") [.app (c "Nat.succ") a, b]) "ok",
+    overflowing "an overflowing addition's flag is not the sum's own order"
+      .add add (fun a b => apps (c "Nat.ble") [.nat 255, add a b]) "core.check.call",
     exact "a wrapping addition's result is not known to be the exact sum"
       (primSig (.arith .add .wrapping) [u8, u8] u8) "core.check.call",
     exact "a wrapping addition's result is the sum modulo 2^8"

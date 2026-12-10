@@ -387,17 +387,6 @@ def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (proofs : Lis
       [.nat 1, lim, apps (c "Eq.refl" [1]) [c "Bool", c "Bool.true"]]
     fitting w (apps (c "Nat.mod") [s, lim]) (apps (c "Nat.mod_lt") [s, lim, positive])
   match i, ins, proofs with
-  -- A wrapping operation's result is the mathematical one modulo `2^W`;
-  -- `x - y` is `(2^W + x) - y`, as `y < 2^W`.
-  | .arith op .wrapping, [(a, .int w false), (b, .int w' false)], _ =>
-    let (x, y) := (intModel w false a, intModel w' false b)
-    match op with
-    | .add => if w != w' then none else some (wrapped w (apps (c "Nat.add") [x, y]))
-    | .sub => if w != w' then none else
-      some (wrapped w (apps (c "Nat.sub") [apps (c "Nat.add") [.nat (2 ^ w), x], y]))
-    | .mul => if w != w' then none else some (wrapped w (apps (c "Nat.mul") [x, y]))
-    | .shl => some (wrapped w (apps (c "Nat.mul") [x, .app (c "pow2") y]))
-    | _ => none
   | .arith .add .proved, [(a, .int w false), (b, .int w' false)], [pf] =>
     if w != w' then none else
     some (exactly w (apps (c "Nat.add") [intModel w false a, intModel w false b]) pf)
@@ -406,6 +395,29 @@ def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (proofs : Lis
     some (exactly w (apps (c "Nat.mul") [intModel w false a, intModel w false b]) pf)
   | .arith .shl .proved, [(a, .int w false), (n, .int wn false)], [pf] =>
     some (exactly w (apps (c "Nat.mul") [intModel w false a, .app (c "pow2") (intModel wn false n)]) pf)
+  -- A wrapping operation's result is the mathematical one modulo `2^W`
+  -- (`x - y` is `(2^W + x) - y`, as `y < 2^W`); an overflowing one's is
+  -- that with whether it differs from the mathematical one.
+  | .arith op mode, [(a, .int w false), (b, .int w' false)], _ =>
+    if mode == .proved then none else
+    let (x, y) := (intModel w false a, intModel w' false b)
+    let lim : KTm := .nat (2 ^ w)
+    let past (s : KTm) := apps (c "Nat.ble") [lim, s]
+    let parts : Option (KTm × KTm) := match op with
+      | .add => if w != w' then none else
+        let s := apps (c "Nat.add") [x, y]; some (s, past s)
+      | .sub => if w != w' then none else
+        some (apps (c "Nat.sub") [apps (c "Nat.add") [lim, x], y],
+          apps (c "Nat.ble") [.app (c "Nat.succ") x, y])
+      | .mul => if w != w' then none else
+        let s := apps (c "Nat.mul") [x, y]; some (s, past s)
+      | .shl => let s := apps (c "Nat.mul") [x, .app (c "pow2") y]; some (s, past s)
+      | _ => none
+    parts.map fun (s, over) =>
+      let value := wrapped w s
+      if mode == .wrapping then value else
+      .record (.record "()" (.ofList [("0", .scalar (intTy w false)), ("1", .scalar boolTy)]))
+        (.ofList [value, over])
   | _, _, _ =>
   match i, ins with
   | .cmp op, [(a, .int w s), (b, .int w' s')] =>
