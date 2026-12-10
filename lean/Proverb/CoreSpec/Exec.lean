@@ -99,6 +99,8 @@ def next (e : CoreError) : CoreError :=
 def child (i : Nat) (e : CoreError) : CoreError := { e with path := 0 :: i :: e.path }
 /-- The error as one of the function `f`'s. -/
 def inDecl (f : String) (e : CoreError) : CoreError := { e with decl := f }
+/-- The error as the declaration `d`'s, unless a declaration already owns it. -/
+def orDecl (d : String) (e : CoreError) : CoreError := if e.decl.isEmpty then { e with decl := d } else e
 /-- An error raised by a statement itself. -/
 def here (e : CoreError) : CoreError := if e.path.isEmpty then { e with path := [0] } else e
 end CoreError

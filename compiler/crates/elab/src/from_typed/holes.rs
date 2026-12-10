@@ -29,7 +29,7 @@ pub(super) fn written(goal: c::Tm, id: u32) -> c::Tm {
 
 /// `t` with each index `i` free at binder depth `d` (`i >= d`) replaced
 /// by `f(i - d, d)`.
-fn map_free(t: &c::Tm, d: u32, f: &dyn Fn(u32, u32) -> c::Tm) -> c::Tm {
+pub(super) fn map_free(t: &c::Tm, d: u32, f: &dyn Fn(u32, u32) -> c::Tm) -> c::Tm {
     let go = |t: &c::Tm| Box::new(map_free(t, d, f));
     let under = |t: &c::Tm| Box::new(map_free(t, d + 1, f));
     let all = |ts: &[c::Tm]| ts.iter().map(|t| map_free(t, d, f)).collect();
@@ -82,9 +82,63 @@ fn map_free(t: &c::Tm, d: u32, f: &dyn Fn(u32, u32) -> c::Tm) -> c::Tm {
     }
 }
 
+/// `t` with its variables replaced by `s`'s terms, each moved under the
+/// binders it lands beneath (terms may have loose binders).
+pub(super) fn subst_under(t: &c::Tm, s: &[(String, c::Tm)]) -> c::Tm {
+    fn go(t: &c::Tm, s: &[(String, c::Tm)], d: u32) -> c::Tm {
+        let b = |u: &c::Tm| Box::new(go(u, s, d));
+        let u = |v: &c::Tm| Box::new(go(v, s, d + 1));
+        match t {
+            c::Tm::Var { x } => match s.iter().find(|(y, _)| y == x) {
+                Some((_, v)) => shift(v, d),
+                None => t.clone(),
+            },
+            c::Tm::App { f, a } => c::Tm::App { f: b(f), a: b(a) },
+            c::Tm::Lam { domain, body } => c::Tm::Lam {
+                domain: b(domain),
+                body: u(body),
+            },
+            c::Tm::Pi { domain, body } => c::Tm::Pi {
+                domain: b(domain),
+                body: u(body),
+            },
+            c::Tm::LetE { ty, value, body } => c::Tm::LetE {
+                ty: b(ty),
+                value: b(value),
+                body: u(body),
+            },
+            // The other forms bind nothing themselves.
+            _ => {
+                let at: Vec<(String, c::Tm)> =
+                    s.iter().map(|(x, v)| (x.clone(), shift(v, d))).collect();
+                t.subst(&at)
+            }
+        }
+    }
+    if s.is_empty() {
+        return t.clone();
+    }
+    go(t, s, 0)
+}
+
 /// `t` moved under `by` more binders.
 pub(super) fn shift(t: &c::Tm, by: u32) -> c::Tm {
     map_free(t, 0, &|j, d| c::Tm::Bound { i: j + by + d })
+}
+
+/// `t`, found under `by` binders, outside them: none where it names one
+/// of them.
+pub(super) fn unshift(t: &c::Tm, by: u32) -> Option<c::Tm> {
+    let inner = std::cell::Cell::new(false);
+    let out = map_free(t, 0, &|j, d| {
+        if j < by {
+            inner.set(true);
+        }
+        c::Tm::Bound {
+            i: j.saturating_sub(by) + d,
+        }
+    });
+    (!inner.get()).then_some(out)
 }
 
 /// The body `t` of a binder with its variable replaced by `v`.
@@ -106,9 +160,18 @@ pub(super) enum Unfilled {
 /// The value `t` of a definition with its holes filled by the search,
 /// each proposition read with the binders around it as named locals.
 pub(super) fn fill(k: &c::kernel::Kernel<'_>, t: &c::Tm) -> Result<c::Tm, Unfilled> {
+    fill_in(k, &[], t)
+}
+
+/// [`fill`] in the logical context `l`.
+pub(super) fn fill_in(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    t: &c::Tm,
+) -> Result<c::Tm, Unfilled> {
     Walk {
         k,
-        l: vec![],
+        l: l.to_vec(),
         fresh: 0,
     }
     .term(t)

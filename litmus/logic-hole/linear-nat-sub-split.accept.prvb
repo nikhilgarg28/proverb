@@ -1,0 +1,9 @@
+//~ question: Is a `Nat` subtraction split into its two cases?
+//~ spec: logic.hole.linear.split
+//~ rfc: 0045
+
+logic fn back(a: Nat, b: Nat, h: @(b <= a)) -> @((a - b) + b === a) { _ }
+
+logic fn small(a: Nat, b: Nat) -> @(a - b <= a) { _ }
+
+fn main() {}

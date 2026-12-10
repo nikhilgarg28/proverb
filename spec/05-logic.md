@@ -271,9 +271,86 @@ at that point, up to evaluation; the procedure `compute`; the procedure
 `linear`.
 
 r[logic.hole.linear]
-`linear` decides linear arithmetic over `Int` and `Nat` with the
-propositional connectives, treating every other subterm as an atom. Facts
-that contradict each other prove anything.
+`linear` proves a comparison from the comparisons in scope by linear
+arithmetic over `Nat` and `Int`. Its terms are numerals, atoms, sums, `-`,
+and products in which one side is a numeral. Every other subterm is an
+atom: a call such as `len(x)` or `pow2(n)`, `x * y` with neither side a
+numeral, `n % m`, `n / m`, a field read. Two atoms are the same atom when
+they are written the same once numerals are evaluated; an atom is never
+opened. On `Nat`, `a - b` is an atom whose cases are split
+([logic.hole.linear.split]).
+
+r[logic.hole.linear.goal]
+The goal is `a <= b`, `a < b`, `a >= b`, `a > b`, `a === b`, `!(a === b)`
+or `False`, over `Nat` or `Int`. `linear` assumes the goal's negation and
+refutes it; `a === b` is refuted as `a < b` and as `a > b`, and
+`!(a === b)` by assuming `a === b`.
+
+r[logic.hole.linear.facts]
+The facts considered are reached from the goal: each atom of the goal is
+reached; a fact in scope that is a comparison of the forms above and
+mentions a reached atom is taken, and its atoms are reached in turn, until
+nothing new is reached. A conjunction in scope is read as its parts, a
+comparison decided by its decider (`Nat.ble x y === true`) as the
+comparison, and a negated comparison as its opposite. No other connective
+is read. Each `Nat` atom also has the fact `0 <= x`. At most 32 facts and
+32 atoms are considered; a problem past either limit is not proved.
+
+r[logic.hole.linear.split]
+Two forms split a problem into cases, each of which must be refuted: a fact
+`!(a === b)`, into `a < b` and `b < a`; and an atom `a - b` on `Nat`, into
+`b <= a && (a - b) + b === a` and `a < b && a - b === 0`. At most 3 splits
+are made, so at most 8 cases.
+
+r[logic.hole.linear.method]
+Each case is refuted over the integers, as the omega test does without its
+shadows. Equalities are solved first: an equality whose atom coefficients
+share a factor that does not divide its constant refutes the case; an
+equality with an atom of coefficient `1` or `-1` eliminates that atom by
+substitution everywhere; any other equality is two inequalities. The
+inequalities are then refuted by Fourier–Motzkin elimination: an atom is
+eliminated by combining each of its upper bounds with each of its lower
+bounds with positive multipliers. An inequality whose atom coefficients
+share a factor `k > 1` is divided by `k`, its constant rounded toward the
+bound (tightening), after each step. A case is refuted when
+an inequality between numerals is false. At most 256 inequalities are kept
+after each elimination; past that the case is not refuted. The procedure
+is complete for refutations over the rationals with tightening; a
+refutation that needs a case distinction on an atom's value (the omega
+test's shadows) is not found: `27 <= 11 * x + 13 * y <= 45` and
+`-10 <= 7 * x - 9 * y <= 4` have no solution in the integers, but
+`linear` does not show it.
+
+r[logic.hole.linear.certificate]
+The proof `linear` writes is a certificate that the kernel checks; the
+procedure itself is not trusted. Each fact is restated over `Nat` as
+`c0 * x0 + .. + a <= d0 * x0 + .. + b` with numeral coefficients by the
+prelude's normal-form lemmas; numeral multipliers combine the restated
+facts; a tightening gives the divided coefficients, which the kernel checks
+against the divided inequality; and the last inequality has every `ci` at
+least `di` and `a` greater than `b`, which the prelude lemma `Lin.farkas`
+refutes since every atom is at least `0`.
+
+r[logic.hole.linear.never]
+`linear` never opens a definition, applies a library lemma, instantiates a
+quantifier, multiplies two atoms, or reads `||`, `==>` or a quantified
+fact.
+
+r[logic.hole.linear.fail]
+When `linear` does not prove a goal, the error names the goal, lists the
+facts it considered, says why it stopped, and suggests stating the step
+with `by` or a named fact. The reason is one of these, the first that
+applies:
+- a cap was reached, naming it (facts, atoms, splits or rows) and its
+  value;
+- the goal or a fact has a product, quotient or remainder of non-numeral
+  terms, naming each such term `linear` read as an atom;
+- an elimination was inexact, so refuting the case would need the omega
+  test's integer case splits, which `linear` does not make;
+- otherwise the facts do not imply the goal: every elimination was exact,
+  so the remaining case has a solution.
+The caps are set well above what ordinary code needs; reaching one is a
+sign that the step should be split or stated.
 
 r[logic.hole.narrow]
 The list of procedures is closed. A hole never calls a lemma and never

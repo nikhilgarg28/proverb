@@ -96,6 +96,39 @@ fn facts(l: &[(String, c::LogicalTy)]) -> Vec<(c::Tm, c::Tm)> {
                 out.push((sound, prop));
             }
         }
+        // A comparison decided `false` is its negation, by the decider's
+        // `refute` lemma (which is read on as a fact itself); `x != 0` is
+        // also `1 <= x` on `Nat`.
+        if let c::Tm::IsBool { t: d, value: false } = &t
+            && let Some((name, _, args)) = spine(d)
+            && let &[x, y] = args.as_slice()
+        {
+            let prop = match name {
+                "Nat.ble" => Some(apps(konst("Nat.le"), [x.clone(), y.clone()])),
+                "Int.ble" => Some(apps(konst("Int.le"), [x.clone(), y.clone()])),
+                "Int.blt" => Some(apps(konst("Int.lt"), [x.clone(), y.clone()])),
+                "Nat.beq" => Some(c::kernel::eq(konst("Nat"), x.clone(), y.clone())),
+                "Int.beq" => Some(c::kernel::eq(konst("Int"), x.clone(), y.clone())),
+                _ => None,
+            };
+            if let Some(prop) = prop {
+                let ne = apps(
+                    konst(&format!("{name}.refute")),
+                    [x.clone(), y.clone(), p.clone()],
+                );
+                if name == "Nat.beq" && matches!(y, c::Tm::Nat { n } if n == "0") {
+                    out.push((
+                        apps(konst("Nat.pos_of_ne_zero'"), [x.clone(), ne.clone()]),
+                        apps(konst("Nat.le"), [c::Tm::Nat { n: "1".into() }, x.clone()]),
+                    ));
+                }
+                let not = c::Tm::Pi {
+                    domain: Box::new(prop),
+                    body: Box::new(konst("False")),
+                };
+                split(ne, not, depth, out);
+            }
+        }
         // `!(b < a)`, the fact `!a` of `a || b`, is also `a <= b`.
         if let Some(d) = negation(&t)
             && let Some(("Nat.le", _, args)) = spine(d)
@@ -229,12 +262,16 @@ pub(super) fn derive(
         .or_else(|| reflect(k, l, goal))
         .or_else(|| bool_branch(k, l, goal))
         .or_else(|| double_negation(k, l, goal))
+        .or_else(|| unfolded(k, l, goal))
+        .or_else(|| modus_ponens(k, l, goal))
         .or_else(|| rewrite(k, l, goal))
         .or_else(|| congruence(k, l, goal))
         .or_else(|| refine(k, l, goal))
         .or_else(|| contradiction(k, l, goal))
+        .or_else(|| absurd(k, l, goal))
         .or_else(|| complete(k, l, goal))
         .or_else(|| intro(k, l, goal))
+        .or_else(|| cases(k, l, goal))
     {
         return Some(t);
     }
@@ -246,7 +283,8 @@ pub(super) fn derive(
     let (head, _, args) = spine(goal)?;
     match (head, args.as_slice()) {
         ("Eq", _) => reflexivity(k, l, goal),
-        ("Nat.le", [x, y]) => order(k, l, x, y, ORDER_DEPTH),
+        ("Int.le", [zero, e]) if is_int_zero(zero) => int_nonneg(k, l, e),
+        ("Nat.le", [x, y]) => order(k, l, x, y, ORDER_DEPTH).or_else(|| linear_le(k, l, x, y)),
         ("And", [p, q]) => {
             let part = |t: &c::Tm| derive(k, l, &c::LogicalTy::Ty { r#type: t.clone() });
             Some(apps(
@@ -273,6 +311,93 @@ pub(super) fn derive(
     }
 }
 
+/// The goal `q` from a fact `h : p -> q` and a proof of `p`, found without
+/// `h`, so a search never applies one implication through itself: `h(a)`.
+fn modus_ponens(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::Tm,
+) -> Option<c::Tm> {
+    l.iter().enumerate().rev().find_map(|(i, (x, b))| {
+        let c::LogicalTy::Ty {
+            r#type: c::Tm::Pi { domain, body },
+        } = b
+        else {
+            return None;
+        };
+        let q = super::holes::unshift(body, 1)?;
+        if !k.same(l, &q, goal) {
+            return None;
+        }
+        let rest: Vec<_> = l[..i].iter().chain(&l[i + 1..]).cloned().collect();
+        let a = derive(
+            k,
+            &rest,
+            &c::LogicalTy::Ty {
+                r#type: (**domain).clone(),
+            },
+        )?;
+        Some(c::Tm::App {
+            f: Box::new(c::Tm::Var { x: x.clone() }),
+            a: Box::new(a),
+        })
+    })
+}
+
+/// `0` as an `Int`.
+fn is_int_zero(t: &c::Tm) -> bool {
+    matches!(spine(t), Some(("Int.ofNat", _, args))
+        if matches!(args.as_slice(), [c::Tm::Nat { n }] if n == "0"))
+}
+
+/// `0 <= e` on `Int` (`logic.int`): for `Int.ofNat x` by `0 <= x` on
+/// `Nat`; for the normal form `Int.subNatNat p n` of a sum or difference
+/// of `Nat` operands by the prelude's `Int.subNatNat_nonneg` from `n <= p`
+/// on `Nat`; for `c * x` with a natural `c`, and for `x % y`, from
+/// `0 <= x`.
+fn int_nonneg(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], e: &c::Tm) -> Option<c::Tm> {
+    let goal = c::LogicalTy::Ty {
+        r#type: apps(konst("Int.le"), [int_zero(), e.clone()]),
+    };
+    let proof = match spine(e)? {
+        ("Int.ofNat", _, args) => {
+            let [x] = args.as_slice() else { return None };
+            apps(konst("Nat.zero_le'"), [(*x).clone()])
+        }
+        ("Int.subNatNat", _, args) => {
+            let [p, n] = args.as_slice() else { return None };
+            let h = derive(k, l, &nat_le(n, p))?;
+            apps(
+                konst("Int.subNatNat_nonneg"),
+                [(*p).clone(), (*n).clone(), h],
+            )
+        }
+        ("Int.mul", _, args) => {
+            let [c, x] = args.as_slice() else { return None };
+            let ("Int.ofNat", _, cs) = spine(c)? else {
+                return None;
+            };
+            let [c] = cs.as_slice() else { return None };
+            let h = int_nonneg(k, l, x)?;
+            apps(
+                konst("Int.mul_ofNat_nonneg"),
+                [(*c).clone(), (*x).clone(), h],
+            )
+        }
+        ("Int.tmod", _, args) => {
+            let [x, y] = args.as_slice() else { return None };
+            let h = int_nonneg(k, l, x)?;
+            apps(konst("Int.tmod_nonneg"), [(*x).clone(), (*y).clone(), h])
+        }
+        _ => return None,
+    };
+    k.has_type(l, &proof, &goal).then_some(proof)
+}
+
+fn int_zero() -> c::Tm {
+    apps(konst("Int.ofNat"), [c::Tm::Nat { n: "0".into() }])
+}
+
 /// How many facts `order` chains through.
 const ORDER_DEPTH: u32 = 3;
 
@@ -286,7 +411,8 @@ fn nat_le(x: &c::Tm, y: &c::Tm) -> c::LogicalTy {
 /// `Nat.le_trans`, `Nat.sub_le`, `Nat.le_add`) and the facts in scope:
 /// reflexivity, `x - b <= x`, `x <= x + b`, a fact `x <= y` or `x < y`,
 /// or a fact `x <= m` (or `x < m`) followed by `m <= y`, through at most
-/// `depth` facts. Each candidate's type is converted to the goal before it
+/// `depth` facts; facts include the parts of conjunctions, and a sum
+/// `a + b` is also tried as `b + a` (`Nat.le_add_comm`). Each candidate's type is converted to the goal before it
 /// is proposed; the checker checks the term again where the hole stands.
 fn order(
     k: &c::kernel::Kernel<'_>,
@@ -314,23 +440,21 @@ fn order(
     }
     // Facts `x <= m` and `x < m`, newest first, as a proof of `x <= m`.
     let mut steps = vec![];
-    for (h, t) in l.iter().rev() {
-        let c::LogicalTy::Ty { r#type } = t else {
+    for (h, r#type) in facts(l).into_iter().rev() {
+        let Some(("Nat.le", _, args)) = spine(&r#type) else {
             continue;
         };
-        let Some(("Nat.le", _, args)) = spine(r#type) else {
+        let [_, m] = args.as_slice() else {
             continue;
         };
-        let [lo, m] = args.as_slice() else {
-            continue;
+        let t = c::LogicalTy::Ty {
+            r#type: r#type.clone(),
         };
-        let h = c::Tm::Var { x: h.clone() };
-        if k.conv(l, t, &nat_le(x, m)) {
+        if k.conv(l, &t, &nat_le(x, m)) {
             steps.push(((*m).clone(), h));
-        } else if let Some(("Nat.succ", _, s)) = spine(lo)
-            && let [lo] = s.as_slice()
-            && k.conv(l, &nat_le(lo, m), &nat_le(x, m))
-        {
+        } else if k.conv(l, &t, &nat_le(&apps(konst("Nat.succ"), [x.clone()]), m)) {
+            // `x < m`, written so or by computation (`len(Cons(_, r))`
+            // is `len(r) + 1`)
             steps.push((
                 (*m).clone(),
                 apps(konst("Nat.lt_le"), [x.clone(), (*m).clone(), h]),
@@ -344,6 +468,18 @@ fn order(
     }
     if depth == 0 {
         return None;
+    }
+    // `a + b <= y` from `b + a <= y` (`Nat.le_add_comm`): a fact names a
+    // sum in the order it was written, the normal form in its own.
+    if let Some(("Nat.add", _, args)) = spine(x)
+        && let [a, b] = args.as_slice()
+        && let swapped = apps(konst("Nat.add"), [(*b).clone(), (*a).clone()])
+        && let Some(h) = order(k, l, &swapped, y, depth - 1)
+    {
+        return Some(apps(
+            konst("Nat.le_add_comm"),
+            [(*a).clone(), (*b).clone(), y.clone(), h],
+        ));
     }
     for (m, h) in steps {
         if let Some(rest) = order(k, l, &m, y, depth - 1) {
@@ -429,7 +565,7 @@ fn intro(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm) 
         return None;
     };
     // A closed negation is the deciders' (`complete`).
-    if (**body == konst("False") && closed(goal)) || loose_bound(body, 0) {
+    if **body == konst("False") && closed(goal) {
         return None;
     }
     let h = format!("$intro{}", l.len());
@@ -440,13 +576,9 @@ fn intro(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm) 
             r#type: (**domain).clone(),
         },
     ));
-    let proof = derive(
-        k,
-        &inner,
-        &c::LogicalTy::Ty {
-            r#type: (**body).clone(),
-        },
-    )?;
+    // The body may use the hypothesis (`a && b` with `b` needing `a`).
+    let body = super::holes::instantiate(body, &c::Tm::Var { x: h.clone() });
+    let proof = derive(k, &inner, &c::LogicalTy::Ty { r#type: body })?;
     Some(c::Tm::Lam {
         domain: domain.clone(),
         body: Box::new(abstract_var(&proof, &h, 0)?),
@@ -545,6 +677,60 @@ fn rewrite(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm
         return Some(transport(ty, t, v, &h, body, p));
     }
     None
+}
+
+/// The goal from an equation of propositions in scope, `h : P = Q` with
+/// `P` the goal up to conversion, and a derivation of `Q`: what `unfold!`
+/// of a call of a logic fn to `Prop` states (`logic.unfold`).
+fn unfolded(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::Tm,
+) -> Option<c::Tm> {
+    for (h, b) in facts(l) {
+        let Some(("Eq", levels, args)) = spine(&b) else {
+            continue;
+        };
+        let [ty, p, q] = args.as_slice() else {
+            continue;
+        };
+        if levels != [1] || !matches!(ty, c::Tm::Sort { u: 0 }) || !k.same(l, p, goal) {
+            continue;
+        }
+        let q = beta_head((*q).clone());
+        // The equation is used once: its right side is derived without it.
+        let c::Tm::Var { x } = &h else {
+            continue;
+        };
+        let rest: Vec<_> = l.iter().filter(|(y, _)| y != x).cloned().collect();
+        let Some(proof) = derive(k, &rest, &c::LogicalTy::Ty { r#type: q.clone() }) else {
+            continue;
+        };
+        // The motive's body is the proposition itself.
+        let body = c::Tm::Bound { i: 1 };
+        return Some(transport(ty, p, &q, &h, body, proof));
+    }
+    None
+}
+
+/// `(fun x => b) a ..` with its head redexes reduced.
+fn beta_head(t: c::Tm) -> c::Tm {
+    let mut t = t;
+    loop {
+        let c::Tm::App { f, a } = &t else {
+            return t;
+        };
+        let f = beta_head((**f).clone());
+        match f {
+            c::Tm::Lam { body, .. } => t = super::holes::instantiate(&body, a),
+            f => {
+                return c::Tm::App {
+                    f: Box::new(f),
+                    a: a.clone(),
+                };
+            }
+        }
+    }
 }
 
 /// `t` occurs in `u`.
@@ -966,4 +1152,369 @@ fn compute(goal: &c::Tm) -> Option<c::Tm> {
         )),
         _ => None,
     }
+}
+
+/// How many atoms the linear search ([`linear_le`]) considers: past this
+/// it gives up, so a goal in a large context costs a bounded amount.
+const LINEAR_ATOMS: usize = 48;
+
+/// `t` as an offset `atom + n` (`logic.int`): a numeral is the atom `0`
+/// at its value, `x + 1` written `Nat.succ x` or `x + n` with a numeral
+/// `n` is `x` at that offset, anything else an atom at offset `0`.
+fn offset_form(t: &c::Tm) -> (c::Tm, u128) {
+    if let c::Tm::Nat { n } = t
+        && let Ok(v) = n.parse::<u128>()
+    {
+        return (c::Tm::Nat { n: "0".into() }, v);
+    }
+    match spine(t) {
+        Some(("Nat.succ", _, args)) if args.len() == 1 => {
+            let (a, o) = offset_form(args[0]);
+            match o.checked_add(1) {
+                Some(o) => (a, o),
+                None => (t.clone(), 0),
+            }
+        }
+        Some(("Nat.add", _, args))
+            if args.len() == 2
+                && let c::Tm::Nat { n } = args[1]
+                && let Ok(v) = n.parse::<u128>() =>
+        {
+            let (a, o) = offset_form(args[0]);
+            match o.checked_add(v) {
+                Some(o) => (a, o),
+                None => (t.clone(), 0),
+            }
+        }
+        _ => (t.clone(), 0),
+    }
+}
+
+fn numeral(n: u128) -> c::Tm {
+    c::Tm::Nat { n: n.to_string() }
+}
+
+/// A fact `from + a <= to + b` and its proof, atoms by index.
+struct Offset {
+    from: usize,
+    to: usize,
+    a: u128,
+    b: u128,
+    proof: c::Tm,
+}
+
+/// `x <= y` on `Nat` by offset (difference) constraints (`logic.int`):
+/// each fact `s <= t` or `s = t` in scope, each atom's bound from its
+/// snapshot type (`PSigma.snd`) and `0 <= x` is an edge between the atoms
+/// of its sides, weighted by their offsets; a shortest path from `x`'s
+/// atom to `y`'s that is short enough proves the goal, composed by the
+/// prelude's `Nat.le_chain` and moved to the goal's offsets by
+/// `Nat.le_shift`. The proof is checked before it is proposed.
+fn linear_le(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    x: &c::Tm,
+    y: &c::Tm,
+) -> Option<c::Tm> {
+    let (gx, p) = offset_form(x);
+    let (gz, q) = offset_form(y);
+    let mut atoms: Vec<c::Tm> = vec![c::Tm::Nat { n: "0".into() }];
+    fn atom(t: c::Tm, atoms: &mut Vec<c::Tm>) -> Option<usize> {
+        if let Some(i) = atoms.iter().position(|a| *a == t) {
+            return Some(i);
+        }
+        if atoms.len() >= LINEAR_ATOMS {
+            return None;
+        }
+        atoms.push(t);
+        Some(atoms.len() - 1)
+    }
+    let src = atom(gx.clone(), &mut atoms)?;
+    let dst = atom(gz.clone(), &mut atoms)?;
+    let mut edges: Vec<Offset> = vec![];
+    fn add(edges: &mut Vec<Offset>, s: &c::Tm, t: &c::Tm, proof: c::Tm, atoms: &mut Vec<c::Tm>) {
+        let ((u, a), (v, b)) = (offset_form(s), offset_form(t));
+        if let (Some(from), Some(to)) = (atom(u, atoms), atom(v, atoms)) {
+            edges.push(Offset {
+                from,
+                to,
+                a,
+                b,
+                proof,
+            });
+        }
+    }
+    for (h, prop) in facts(l) {
+        match spine(&prop) {
+            Some(("Nat.le", _, args)) if args.len() == 2 => {
+                add(&mut edges, args[0], args[1], h.clone(), &mut atoms);
+            }
+            Some(("Eq", _, args)) if args.len() == 3 && *args[0] == konst("Nat") => {
+                let (s, t) = (args[1].clone(), args[2].clone());
+                let le = apps(konst("Nat.le_of_eq'"), [s.clone(), t.clone(), h.clone()]);
+                let ge = apps(konst("Nat.ge_of_eq'"), [s.clone(), t.clone(), h]);
+                add(&mut edges, &s, &t, le, &mut atoms);
+                add(&mut edges, &t, &s, ge, &mut atoms);
+            }
+            _ => {}
+        }
+    }
+    // Each atom is at least `0`, and an integer snapshot's value is at most
+    // its bound (`PSigma.snd`).
+    let mut i = 1;
+    while i < atoms.len() {
+        let a = atoms[i].clone();
+        edges.push(Offset {
+            from: 0,
+            to: i,
+            a: 0,
+            b: 0,
+            proof: apps(konst("Nat.zero_le'"), [a.clone()]),
+        });
+        if let Some(("PSigma.fst", levels, args)) = spine(&a)
+            && let [ty, fam, r] = args.as_slice()
+            && let c::Tm::Lam { body, .. } = fam
+            && let Some(("Nat.le", _, le)) = spine(body)
+            && let [c::Tm::Bound { i: 0 }, c::Tm::Nat { n }] = le.as_slice()
+            && let Ok(bound) = n.parse::<u128>()
+        {
+            let snd = apps(
+                c::kernel::c("PSigma.snd", levels),
+                [(*ty).clone(), (*fam).clone(), (*r).clone()],
+            );
+            edges.push(Offset {
+                from: i,
+                to: 0,
+                a: 0,
+                b: bound,
+                proof: snd,
+            });
+        }
+        // `to_nat(a - b) + b = a` where `b <= a`
+        // (`Int.toNat_subNatNat_add`).
+        if let Some(("Int.toNat", _, args)) = spine(&a)
+            && let [d, h0] = args.as_slice()
+            && let Some(("Int.subNatNat", _, ab)) = spine(d)
+            && let [m, s] = ab.as_slice()
+            && let Some(h) = order(k, l, s, m, ORDER_DEPTH)
+        {
+            let sum = apps(konst("Nat.add"), [a.clone(), (*s).clone()]);
+            let eq = apps(
+                konst("Int.toNat_subNatNat_add"),
+                [(*m).clone(), (*s).clone(), (*h0).clone(), h],
+            );
+            let le = apps(
+                konst("Nat.le_of_eq'"),
+                [sum.clone(), (*m).clone(), eq.clone()],
+            );
+            let ge = apps(konst("Nat.ge_of_eq'"), [sum.clone(), (*m).clone(), eq]);
+            add(&mut edges, &sum, m, le, &mut atoms);
+            add(&mut edges, m, &sum, ge, &mut atoms);
+        }
+        i += 1;
+    }
+    // Bellman-Ford from `src`: `dist[v]` the least `b - a` of a path.
+    let n = atoms.len();
+    let mut dist: Vec<Option<i128>> = vec![None; n];
+    let mut pred: Vec<Option<usize>> = vec![None; n];
+    dist[src] = Some(0);
+    for _ in 0..n {
+        let mut changed = false;
+        for (j, e) in edges.iter().enumerate() {
+            let Some(d) = dist[e.from] else { continue };
+            let w = e.b as i128 - e.a as i128;
+            if dist[e.to].is_none_or(|old| d + w < old) && e.to != src {
+                dist[e.to] = Some(d + w);
+                pred[e.to] = Some(j);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let goal = c::LogicalTy::Ty {
+        r#type: apps(konst("Nat.le"), [x.clone(), y.clone()]),
+    };
+    // The path's edges, `src` to `dst`.
+    let mut path = vec![];
+    let mut at = dst;
+    while at != src {
+        let j = pred[at]?;
+        path.push(j);
+        at = edges[j].from;
+        if path.len() > n {
+            return None;
+        }
+    }
+    path.reverse();
+    let d = dist[dst]?;
+    if d > q as i128 - p as i128 {
+        return None;
+    }
+    // `src + a <= cur + b`, composed edge by edge.
+    let mut acc: Option<(u128, u128, c::Tm)> = None;
+    let mut cur = src;
+    for j in path {
+        let e = &edges[j];
+        if let Some((a, b, proof)) = acc {
+            let proof = apps(
+                konst("Nat.le_chain"),
+                [
+                    gx.clone(),
+                    atoms[cur].clone(),
+                    atoms[e.to].clone(),
+                    numeral(a),
+                    numeral(b),
+                    numeral(e.a),
+                    numeral(e.b),
+                    proof,
+                    e.proof.clone(),
+                ],
+            );
+            acc = Some((a.checked_add(e.a)?, e.b.checked_add(b)?, proof));
+        } else {
+            acc = Some((e.a, e.b, e.proof.clone()));
+        }
+        cur = e.to;
+    }
+    let (a, b, proof) = acc.unwrap_or((0, 0, apps(konst("Nat.le.refl"), [gx.clone()])));
+    let side = apps(
+        konst("Nat.le"),
+        [numeral(p.checked_add(b)?), numeral(a.checked_add(q)?)],
+    );
+    let side = compute(&side)?;
+    let proof = apps(
+        konst("Nat.le_shift"),
+        [
+            gx,
+            gz,
+            numeral(a),
+            numeral(b),
+            numeral(p),
+            numeral(q),
+            proof,
+            side,
+        ],
+    );
+    k.has_type(l, &proof, &goal).then_some(proof)
+}
+
+/// The goal by cases on a fact that is a logical `if` (`logic.if`): the
+/// fact `h : Bool.rec M F T c (refl c)` (the `if` on the decider `c`,
+/// each branch under the decision) gives, in each case of `c`, that
+/// branch's proposition and the decision, and the goal is derived in both
+/// without `h`, so a search splits on each such fact at most once.
+fn cases(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm) -> Option<c::Tm> {
+    use super::holes::shift;
+    for (h, b) in l.iter().rev() {
+        let c::LogicalTy::Ty { r#type } = b else {
+            continue;
+        };
+        let Some(("Bool.rec", [1], args)) = spine(r#type) else {
+            continue;
+        };
+        let [m, f, t, d, e] = args.as_slice() else {
+            continue;
+        };
+        let rest: Vec<_> = l.iter().filter(|(y, _)| y != h).cloned().collect();
+        // The case of `d` at `b`, from its branch `fun e: d = b => P`.
+        let branch = |minor: &c::Tm| -> Option<c::Tm> {
+            let c::Tm::Lam { domain, body } = minor else {
+                return None;
+            };
+            let (x, y) = (format!("$case{}", l.len()), format!("$fact{}", l.len()));
+            let fact = super::holes::instantiate(body, &c::Tm::Var { x: x.clone() });
+            let mut inner = rest.clone();
+            inner.push((
+                x.clone(),
+                c::LogicalTy::Ty {
+                    r#type: (**domain).clone(),
+                },
+            ));
+            inner.push((
+                y.clone(),
+                c::LogicalTy::Ty {
+                    r#type: fact.clone(),
+                },
+            ));
+            let p = derive(
+                k,
+                &inner,
+                &c::LogicalTy::Ty {
+                    r#type: goal.clone(),
+                },
+            )?;
+            let under = c::Tm::Lam {
+                domain: Box::new(fact),
+                body: Box::new(abstract_var(&p, &y, 0)?),
+            };
+            Some(c::Tm::Lam {
+                domain: domain.clone(),
+                body: Box::new(abstract_var(&under, &x, 0)?),
+            })
+        };
+        let (Some(no), Some(yes)) = (branch(f), branch(t)) else {
+            continue;
+        };
+        // `fun x: Bool => (e: d = x) -> Bool.rec M F T x e -> goal`
+        let motive = c::Tm::Lam {
+            domain: Box::new(c::kernel::bool_ty()),
+            body: Box::new(c::Tm::Pi {
+                domain: Box::new(c::kernel::eq(
+                    c::kernel::bool_ty(),
+                    shift(d, 1),
+                    c::Tm::Bound { i: 0 },
+                )),
+                body: Box::new(c::Tm::Pi {
+                    domain: Box::new(apps(
+                        c::kernel::c("Bool.rec", &[1]),
+                        [
+                            shift(m, 2),
+                            shift(f, 2),
+                            shift(t, 2),
+                            c::Tm::Bound { i: 1 },
+                            c::Tm::Bound { i: 0 },
+                        ],
+                    )),
+                    body: Box::new(shift(goal, 3)),
+                }),
+            }),
+        };
+        let proof = apps(
+            c::kernel::c("Bool.rec", &[0]),
+            [
+                motive,
+                no,
+                yes,
+                (*d).clone(),
+                (*e).clone(),
+                c::Tm::Var { x: h.clone() },
+            ],
+        );
+        return Some(proof);
+    }
+    None
+}
+
+/// Any goal from facts `n : P -> False` and `p : P` both in scope (the
+/// negation of a comparison its decider refuted, and the comparison).
+fn absurd(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm) -> Option<c::Tm> {
+    for (n, b) in facts(l) {
+        let Some(p) = negation(&b) else {
+            continue;
+        };
+        let Some(proof) = fact(k, l, &c::LogicalTy::Ty { r#type: p.clone() }) else {
+            continue;
+        };
+        let falsity = c::kernel::app(n, proof);
+        if *goal == konst("False") {
+            return Some(falsity);
+        }
+        return Some(apps(
+            c::kernel::c("False.elim", &[0]),
+            [goal.clone(), falsity],
+        ));
+    }
+    None
 }
