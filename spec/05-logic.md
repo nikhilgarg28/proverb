@@ -270,6 +270,22 @@ tries exactly three things, in order, and nothing else: a fact already known
 at that point, up to evaluation; the procedure `compute`; the procedure
 `linear`.
 
+r[logic.hole.fact]
+A fact is known when it follows from the facts in scope by their logical
+form: a part of a `&&` fact; a side of a `||` goal; the conclusion of a
+`==>` fact whose premise is known; and a goal that holds in each case of a
+`||` fact, or in each value of a `bool` atom that a fact mentions, each
+case with the facts it decides (a `bool` equation and a `||` goal included).
+Each case is searched like the hole itself. Reading a fact this way never
+opens a definition.
+
+```proverb
+logic fn either(p: bool, q: bool, r: bool,
+                h: @(p || q), hp: @(p ==> r), hq: @(q ==> r)) -> @(r) { _ }
+
+logic fn range(x: Nat, h: @(x === 1 || x === 2)) -> @(x <= 2) { _ }
+```
+
 r[logic.hole.linear]
 `linear` proves a comparison from the comparisons in scope by linear
 arithmetic over `Nat` and `Int`. Its terms are numerals, atoms, sums, `-`,
