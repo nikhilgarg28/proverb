@@ -715,6 +715,12 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             if f.body.is_some() {
                 return unsupported(d.node, "a logical member with a default body");
             }
+            // A trait without an interface: its member says why, if it is
+            // the one that does not lower.
+            let m = &env.members[&name];
+            if !env.interfaces.contains_key(&m.r#trait) {
+                tys.member_type(f, &m.r#trait)?;
+            }
             Ok(Elaborated::Nothing)
         }
         t::DeclKind::LogicFn(f) => {
@@ -1815,7 +1821,13 @@ impl Types<'_> {
                 },
             },
             t::Ty::Proof(_) => return unsupported(node, "a proof in this position"),
-            t::Ty::Snap(_) => return unsupported(node, "a snapshot"),
+            // a snapshot in a run-time position: a logical value of the
+            // snapshot type (`types.logical.snapshot`)
+            t::Ty::Snap(u) => c::Ty::Logical {
+                ty: c::LogicalTy::Ty {
+                    r#type: self.snapshot_type(node, *u)?,
+                },
+            },
         })
     }
 
@@ -4119,6 +4131,13 @@ enum ArmExit {
 
 impl<'a> Body<'a> {
     fn match_(&mut self, scrutinee: &t::Expr, arms: &[t::Arm], dest: Dest) -> R<()> {
+        // `match p {}` on a proof of `False` ends the path
+        // (`core.check.absurd`, `logic.unreachable`).
+        if arms.is_empty() && matches!(self.tys.d.ty(scrutinee.ty), t::Ty::Proof(_)) {
+            let t = self.logic_term(scrutinee)?;
+            self.end_with(c::Stmt::Absurd { t }, vec![]);
+            return Ok(());
+        }
         let (place, by_value) = self.matched(scrutinee)?;
         if self.ended() {
             return Ok(());

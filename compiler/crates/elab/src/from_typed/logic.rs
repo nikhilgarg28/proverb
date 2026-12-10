@@ -301,7 +301,8 @@ impl Types<'_> {
             t::Ty::IntLogic => Sort::Int,
             t::Ty::Bool => Sort::Bool,
             t::Ty::Prop => Sort::Prop,
-            t::Ty::Param(_) => Sort::Other(ty),
+            t::Ty::Param(_) | t::Ty::Snap(_) => Sort::Other(ty),
+            t::Ty::Tuple(ts) if ts.is_empty() => Sort::Other(ty),
             t::Ty::Assoc { args, .. }
                 if matches!(args.first().map(|a| self.d.ty(*a)), Some(t::Ty::Param(_)))
                     || args.first().is_some_and(|a| self.bound_param(*a).is_some()) =>
@@ -331,6 +332,8 @@ impl Types<'_> {
             t::Ty::Param(n) => Ok(c::Tm::Var {
                 x: self.model_var(n),
             }),
+            t::Ty::Tuple(ts) if ts.is_empty() => Ok(k::unit_ty()),
+            t::Ty::Snap(u) => self.snapshot_type(node, *u),
             // `<a as I<..>>::N`: the variable Core gives the bound `a: I`
             // for it (`core.ty.assoc`).
             t::Ty::Assoc {
@@ -1315,6 +1318,7 @@ impl Types<'_> {
                 unsupported(e.node, "a run-time value in logic outside `Model`")
             }
             K::Model(inner) => self.model(inner, s),
+            K::Snap(inner) => self.snap(e, inner, s),
             K::LogicOp { op, args } => self.logic_op(e, *op, args, s),
             K::Quant {
                 quantifier: t::Quantifier::Forall,
@@ -1555,6 +1559,41 @@ impl Types<'_> {
         }
         let at = self.snapshot(e, s)?;
         self.model_of(e.node, e.ty, at)
+    }
+
+    /// The snapshot type of a run-time type (`types.logical.snapshot`), as
+    /// Core images it (`Kernel::image`): a bounded integer, `Bool`, the
+    /// unit, a type parameter's snapshot type, which Core names by the
+    /// parameter itself.
+    pub(super) fn snapshot_type(&self, node: t::NodeId, ty: t::TyId) -> R<c::Tm> {
+        match self.d.ty(ty) {
+            t::Ty::Int(i) => {
+                let (width, signed) = self.int(*i);
+                Ok(k::int_ty(width, signed))
+            }
+            t::Ty::Bool => Ok(k::bool_ty()),
+            t::Ty::Tuple(ts) if ts.is_empty() => Ok(k::unit_ty()),
+            t::Ty::Param(a) => Ok(c::Tm::Var { x: a.clone() }),
+            _ => unsupported(node, "the snapshot type of this type"),
+        }
+    }
+
+    /// `snap!(x)` (`types.logical.snapshot`): the snapshot of a run-time
+    /// place the contract names. A binder of the logic (a logic fn's
+    /// parameter) holds a model: that is its snapshot where the typer has
+    /// found the type its own snapshot (a logical type, a `Logical`
+    /// parameter), which logic reads as that model, or where the two types
+    /// are one.
+    fn snap(&self, e: &t::Expr, inner: &t::Expr, s: &mut Scope) -> R<c::Tm> {
+        if self.rooted_in_binder(inner, s) {
+            if let t::Ty::Snap(u) = self.d.ty(e.ty)
+                && self.snapshot_type(e.node, *u)? != self.model_type(e.node, *u)?
+            {
+                return unsupported(e.node, "the snapshot of a logic fn's parameter");
+            }
+            return self.model(inner, s);
+        }
+        self.snapshot(inner, s)
     }
 
     /// The place `e` is a field path from a binder of the logic, whose

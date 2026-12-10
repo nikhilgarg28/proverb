@@ -1648,6 +1648,30 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     }
 }
 
+/// Whether trait `id` has `Logical` among its supertraits, directly or
+/// through another trait: its `Self` and a parameter it bounds are then
+/// `Logical` (`types.logical.snapshot`).
+pub(crate) fn trait_logical(reader: &Reader<'_>, id: ItemId, seen: &mut Vec<ItemId>) -> bool {
+    let item = reader.resolved.world.item(id);
+    if item.kind != ItemKind::Interface || seen.contains(&id) {
+        return false;
+    }
+    seen.push(id);
+    let decl = reader.tree(item.file).node(item.node);
+    let Some(bounds) = decl.child(K::Bounds) else {
+        return false;
+    };
+    bounds
+        .children()
+        .filter(|b| b.kind() == K::Bound && b.child(K::Bang).is_none())
+        .filter_map(|b| b.child(K::PathType).and_then(last_segment))
+        .filter_map(|t| reader.def(item.file, t.index()))
+        .any(|d| match d {
+            Def::Item(t) => trait_logical(reader, t, seen),
+            d => std_name(Some(d)).is_some_and(|(name, _, _)| name == "Logical"),
+        })
+}
+
 fn logical_bound(reader: &Reader<'_>, mut def: Def) -> bool {
     let mut seen = Vec::new();
     loop {
@@ -1860,6 +1884,9 @@ pub(crate) fn read_generics(
                         } else if std == "Logical" {
                             generic.logical = true;
                         }
+                    }
+                    Some(Def::Item(t)) if trait_logical(reader, t, &mut Vec::new()) => {
+                        generic.logical = true;
                     }
                     Some(d) if logical_bound(reader, d) => {
                         generic.kind = GenericKind::Logical;
@@ -2425,7 +2452,7 @@ fn collect_file(
             opaque_index: None,
             maybe_linear: true,
             copy: false,
-            logical: false,
+            logical: trait_logical(&reader, id, &mut Vec::new()),
             bound_nodes: vec![],
             default: None,
             in_contract: false,
