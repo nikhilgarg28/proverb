@@ -3,29 +3,15 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
-## 2026-12-09
+## 2026-12-10
 
-### Proof slots on proved operations ([RFC 0036](design/rfcs/0036-proof-slots.md))
+### Recorded dependencies for item caches (RFC 0056)
 
-- Accepted, not yet in force: every Core primitive operation that has an
-  obligation (integer arithmetic, negation, shifts, division, narrowing
-  `as`, array and slice indexing and ranges) and `prove!` can be given its
-  proof explicitly with `e by p`. Without `by` the obligation is found in
-  scope, as before. `by` ends an expression; anything after it is P0021.
-  `by` where nothing is owed, or on a library member, is P0323; a proof
-  whose operands are calls is P0324.
-
-## 2026-12-08
-
-### Recursive and nested logical types ([RFC 0031](design/rfcs/0031-recursive-logical-types.md))
-
-- Accepted, not yet in force: a logical struct or enum may mention itself,
-  directly or nested through another logical type's parameter (a `Tree`
-  with `Seq<Tree>` children). Every logical type becomes an inductive
-  declaration of the kernel, with positivity checked and nested
-  occurrences turned into auxiliary mutual types. Logic fns over nested
-  types recurse by a measure (`size_by`); permissions, runtime fields and
-  recursive `perm` records stay out.
+- No rule changes. Per-item caches (module signatures, typed bodies,
+  lowered bodies, proof results, Core memos) are filed by path identity
+  and reused only when the item's text and the declarations it consulted
+  are unchanged, gated by `--verify-incremental` and a randomized edit
+  test.
 
 ## 2026-12-05
 
