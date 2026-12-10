@@ -933,6 +933,80 @@ position. -/
 def positional (name : String) (shapes : List Shape) : Shape :=
   .record name (.ofList (shapes.mapIdx fun i s => (toString i, s)))
 
+/-! ### The kernel type of a trait value type (`core.any.kernel`) -/
+
+/-- The type mentions a type binder of one of the `k` trait value types it
+stands in (`lvl` more were entered inside it). -/
+partial def mentionsAnyBinder (k : Nat) (lvl : Nat) : Ty → Bool
+  | .param n => (anyBinderDepth? n).any fun d => d ≥ lvl && d < lvl + k
+  | .ptr t | .slice t | .array t _ => mentionsAnyBinder k lvl t
+  | .tuple ts | .named _ ts _ | .assoc _ _ ts _ => ts.any (mentionsAnyBinder k lvl)
+  | .fnPtr _ ps r | .externFn ps r => ps.any (mentionsAnyBinder k lvl) || mentionsAnyBinder k lvl r
+  | .any bs _ body =>
+    (bs.any fun b => b.1.any fun e => e.2.any (mentionsAnyBinder k (lvl + 1)))
+      || mentionsAnyBinder k (lvl + 1) body
+  | _ => false
+
+/-- The skeleton of a part of a trait value type, `k` trait value types
+in: every largest part that mentions no binder is a hole, collected in
+order; the rest is written out. None where a part that mentions a binder
+has a form not given a kernel type yet: a logical binder, an index term, a
+logical type, or an array length that is a parameter. -/
+partial def anySkeletonAt (k : Nat) (T : Ty) : StateT (List Ty) Option String := do
+  if !mentionsAnyBinder k 0 T then
+    let holes ← get
+    set (holes ++ [T])
+    return s!"_{holes.length}"
+  let list (ts : List Ty) : StateT (List Ty) Option String :=
+    return ", ".intercalate (← ts.mapM (anySkeletonAt k))
+  match T with
+  | .param n => pure n
+  | .ptr t => return s!"Ptr<{← anySkeletonAt k t}>"
+  | .slice t => return s!"[{← anySkeletonAt k t}]"
+  | .array t (.lit n) => return s!"[{← anySkeletonAt k t}; {n}]"
+  | .tuple ts => return s!"({← list ts})"
+  | .named n ts [] => return s!"{n}<{← list ts}>"
+  | .assoc I N ts [] => return s!"{I}::{N}<{← list ts}>"
+  | .fnPtr ms ps r =>
+    let m (x : Mode) : String := match x with
+      | .val => ""
+      | .shr => "&"
+      | .mut => "&mut "
+    return s!"fn({", ".intercalate ((ms.zip (← ps.mapM (anySkeletonAt k))).map fun e => m e.1 ++ e.2)}) -> {← anySkeletonAt k r}"
+  | .externFn ps r => return s!"extern fn({← list ps}) -> {← anySkeletonAt k r}"
+  | .any bs [] body => anySkeletonAny k bs body
+  | _ => failure
+where
+  anySkeletonAny (k : Nat) (bs : List (List (String × List Ty) × Bool)) (body : Ty) :
+      StateT (List Ty) Option String := do
+    let binders ← bs.mapM fun (bounds, maybeLinear) => do
+      let bounds ← bounds.mapM fun (I, args) =>
+        return s!"{I}<{", ".intercalate (← args.mapM (anySkeletonAt (k + 1)))}>"
+      return (if maybeLinear then "?Discard + " else "") ++ " + ".intercalate bounds
+    return s!"Any<|{", ".intercalate binders}| {← anySkeletonAt (k + 1) body}>"
+
+/-- The skeleton of a trait value type and the parts it abstracts, in
+order (`core.any.kernel`). -/
+def anySkeleton : Ty → Option (String × List Ty)
+  | .any bs [] body => (anySkeletonAt.anySkeletonAny 0 bs body).run []
+  | _ => none
+
+/-- The name of the kernel's constant for a skeleton. -/
+def anyConst (skeleton : String) : String := "Any#" ++ skeleton
+
+/-- The kernel's opaque type for a skeleton that abstracts `n` types
+(`core.any.kernel`): a definition whose body the kernel does not unfold,
+so nothing is known of its values but equality. It is a definition, not an
+axiom: its body is `PUnit`. -/
+def anyDefinition (skeleton : String) (n : Nat) : ProofKernel.Definition :=
+  let rec tele (mk : KTerm → KTerm → KTerm) (body : KTerm) : Nat → KTerm
+    | 0 => body
+    | n + 1 => mk (.sort 1) (tele mk body n)
+  { name := anyConst skeleton
+    type := tele .pi (.sort 1) n
+    value := tele .lam (.constant "PUnit" [1]) n
+    opaqueBody := true }
+
 /-- The snapshot type of a runtime type, where it is represented. The fuel
 bounds the nesting of structs; a recursive struct has no snapshot type
 here. -/
@@ -965,6 +1039,11 @@ def shapeOfTy (P : Program) : Nat → Ty → Option Shape
       if implementsTy P (.param a) I args then some (.scalar (.var (assocName a I N))) else none
     | .assoc .. => none
     | T => shapeOfTy P fuel T
+  -- `core.any.kernel`: the opaque constant of the skeleton, applied to the
+  -- snapshot types of the parts it abstracts.
+  | fuel + 1, T@(.any ..) => do
+    let (skeleton, holes) ← anySkeleton (normTy P T)
+    some (.scalar (apps (c (anyConst skeleton)) (holes.map fun H => Shape.asType (shapeOfTy P fuel H))))
   | _, _ => none
 
 def fuel : Nat := 64
@@ -1979,9 +2058,71 @@ def Program.fill (P : Program) : Chk (List (String × List (Nat × KTm))) :=
     let fs ← (fillFn P sig body).mapError (·.inDecl name)
     pure (if fs.isEmpty then none else some (name, fs))
 
+/-! ### The kernel's constants for the trait value types of a program -/
+
+/-- Every trait value type inside a type, itself included. -/
+partial def anyNodes : Ty → List Ty
+  | .ptr t | .slice t | .array t _ => anyNodes t
+  | .tuple ts | .named _ ts _ | .assoc _ _ ts _ => ts.flatMap anyNodes
+  | .fnPtr _ ps r | .externFn ps r => ps.flatMap anyNodes ++ anyNodes r
+  | T@(.any bs _ body) =>
+    T :: (bs.flatMap fun b => b.1.flatMap fun e => e.2.flatMap anyNodes) ++ anyNodes body
+  | _ => []
+
+def targetTys (f : Target KTm KTy) : List Ty :=
+  f.types ++ match f.callee with
+    | .member _ args _ => args
+    | .fn _ => []
+
+def rvalTys : RVal KTm KTy → List Ty
+  | .use (.fnAddr _ ts _) => ts
+  | .call f .. => targetTys f
+  | .struct T .. | .variant T .. | .array T _ => [T]
+  | .anyMk T Cs .. => T :: Cs
+  | _ => []
+
+/-- The types a body writes. -/
+partial def stmtTys : Stmt KTm KTy → List Ty
+  | .var _ T s => T :: stmtTys s
+  | .assign _ r s => rvalTys r ++ stmtTys s
+  | .letE _ _ _ s | .take _ _ s | .put _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s
+  | .select _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s | .release _ _ s => stmtTys s
+  | .holdCall _ f _ _ _ _ s | .enter _ f _ _ _ s => targetTys f ++ stmtTys s
+  | .case _ _ arms => arms.flatMap fun a => stmtTys a.2.2
+  | .casePlace _ _ _ arms => arms.flatMap fun a => stmtTys a.2
+  | .join _ _ _ b s | .loop _ _ _ _ _ _ b s => stmtTys b ++ stmtTys s
+  | .openAny _ T _ _ b => T :: stmtTys b
+  | _ => []
+
+def sigTys (sig : FnSig KTm KTy) : List Ty :=
+  sig.params.map (·.2.2) ++ match sig.ret with
+    | .owned R => [R]
+    | .places cs => cs.map (·.2)
+
+/-- The program with the kernel's constant for each trait value type it
+writes (`core.any.kernel`), one per skeleton. A skeleton does not change
+under substitution, so the types a program writes give every constant its
+checking needs. -/
+def Program.withAnyTypes (P : Program) : Program :=
+  let tys := P.sigs.flatMap (fun f => sigTys f.2)
+    ++ P.structs.flatMap (fun d => d.fields.map (·.2))
+    ++ P.enums.flatMap (fun d => d.variants.flatMap (·.2))
+    ++ P.traits.flatMap (fun t => t.members.flatMap fun m => sigTys m.2)
+    ++ P.impls.map (·.ty) ++ P.statics.map (·.ty)
+    ++ P.bodies.flatMap (fun b => stmtTys b.2)
+    ++ P.erasedFns.flatMap (fun e => (e.2.2.map stmtTys).getD [])
+  let defs := (tys.flatMap anyNodes).foldl (init := ([] : List ProofKernel.Definition)) fun acc T =>
+    match anySkeleton (normTy P T) with
+    | some (skeleton, holes) =>
+      if acc.any (·.name == anyConst skeleton) || P.definitions.any (·.name == anyConst skeleton) then acc
+      else acc ++ [anyDefinition skeleton holes.length]
+    | none => acc
+  { P with definitions := P.definitions ++ defs }
+
 /-- Every erased function has a body unless it is trusted, the erased
 functions call each other with no cycle, and every body checks. -/
 def Program.check (P : Program) : Chk Unit := do
+  let P := P.withAnyTypes
   -- Every logical declaration is admitted before anything uses it.
   if let .error e := ProofKernel.admits P.env P.inductives P.definitions then
     throw { decl := "", rule := "core.syntax.decls", detail := e }

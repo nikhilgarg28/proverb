@@ -80,6 +80,14 @@ def anyBinder (d i : Nat) : String := s!"%any{d}.{i}"
 types out. -/
 def anyLogical (d j : Nat) : String := s!"%anyl{d}.{j}"
 
+/-- How many trait value types out the type binder a name writes is bound;
+none for any other name. -/
+def anyBinderDepth? (x : String) : Option Nat :=
+  if x.startsWith "%anyl" || !x.startsWith "%any" then none
+  else match ((x.drop 4).toString.splitOn ".") with
+    | [d, i] => if i.toNat?.isSome then d.toNat? else none
+    | _ => none
+
 /-- The name of type binder `i` of the trait value type `d` levels out, as
 seen from one level further in: `anyBinder (d + 1) i`; any other name
 unchanged. -/

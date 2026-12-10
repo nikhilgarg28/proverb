@@ -103,7 +103,29 @@ def wrapBody : S := build "v" named (.param "T") 1 <| ret "v"
 def outerBody : S :=
   .var "v" named <| .assign (loc "v") (call "wrap" [.param "T"] []) <| ret "v"
 
+/-- The kernel's type of `Any<|S: Named| u32>` (`core.any.kernel`): the
+constant of its skeleton at `u32`'s snapshot type. -/
+def namedK : KTm :=
+  match anySkeleton named with
+  | some (skeleton, _) => .app (c (anyConst skeleton)) (intTy 32 false)
+  | none => unitTy
+
+/-- `fn same(v: Any<|S: Named| u32>) -> (Any<..>; pf: @(result = <rhs>))`
+returning `v` with the proof given. -/
+def sameSig (rhs : KTm) : Sg :=
+  { params := [("v", .val, named)], ret := .owned named
+    gives := [("pf", .ty (eq namedK (.var "result") rhs))] }
+def sameBody (proof : KTm) : S := .ret (.copy (loc "v")) [.term proof]
+
 def cases : List Case := [
+  { name := "a trait value's snapshot is a value of the kernel's opaque type, equal to itself"
+    fns := [("same", sameSig (.var "v"), sameBody (refl namedK (.var "v")))]
+    body := .ret (int 0 32 false) []
+    expect := "ok", result := some 0 },
+  { name := "nothing is known of a trait value's snapshot: it is not the unit value"
+    fns := [("same", sameSig (c "PUnit.unit" [1]), sameBody (refl unitTy (c "PUnit.unit" [1])))]
+    body := .ret (int 0 32 false) []
+    expect := "core.check.join" },
   { name := "a Closed type parameter hidden as a witness, the function called at a closed type"
     fns := [("wrap", wrapSig true, wrapBody)]
     body :=
