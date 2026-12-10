@@ -11,10 +11,10 @@ Adopt [RFC 0051](../design/rfcs/0051-module-specs.md): a module written as
 `spec mod m` and `impl mod m`, meaning the regular module obtained by
 merging them?
 
-S1 to S8 record what the owner said in the review thread on 2026-12-10.
-They are part of the proposal and are not an acceptance of it. S9 to S15
-are open: S9 and S10 were put to the owner before the adversarial review,
-and S11 to S15 come from it.
+S1 to S15 record what the owner agreed to in the review thread on
+2026-12-10. They are part of the proposal and are not an acceptance of
+it. S9 and S10 were put to him before the adversarial review, and S11 to
+S15 come from it.
 
 | Decision | Proposal | Alternative |
 |---|---|---|
@@ -117,3 +117,9 @@ A fresh reviewer read commit `a73daaab`. Findings and answers:
     module name; `..` not last; `impl mod` for a type named `mod`.
 
 The revised text has not been re-reviewed. Nothing has been run.
+
+### 2026-12-10, review thread, after the adversarial review
+
+S9 to S15 were put to the owner with the recommendations in the table. He
+answered "I agree". RFC 0051 is marked proposed. Its acceptance is still
+open.

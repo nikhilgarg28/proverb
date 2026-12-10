@@ -1,6 +1,6 @@
 # RFC 0051: Module specs
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/module-specs.md
 - **Supersedes:** none
 
@@ -435,9 +435,10 @@ Written from memory; the sources were not re-read for this draft.
 ## Unresolved questions
 
 The owner's decisions are queued in
-[module-specs](../../issues/module-specs.md). S9 to S15 are recommended
-and not yet confirmed. S9 and S10 were put to the owner before the review;
-S11 to S15 come from the review.
+[module-specs](../../issues/module-specs.md). The owner agreed to S1 to
+S15 as recommended in the review thread on 2026-12-10. That agreement
+shaped the proposal; acceptance of the RFC is still his separate
+decision.
 
 Not settled by this RFC, and blocking only themselves: hidden type
 members, hidden constants, trait associated constants, pairing across
@@ -482,5 +483,4 @@ answered in the issue log. In short:
 Limits of the review: nothing was parsed or run; the reviewer did not read
 RFC 0050, RFC 0018 or the full records of RFC 0028 and RFC 0041; expected
 error texts were not compared with the compiler's wording. The revised
-text has not been re-reviewed, and the RFC stays `draft` until the owner
-has answered S9 to S15.
+text has not had a second review.
