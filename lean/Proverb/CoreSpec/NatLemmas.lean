@@ -273,6 +273,22 @@ theorem toNat_subNatNat_add (a b : Nat) (h0 : intLe (Int.ofNat 0) (subNatNat a b
   rw [sub_eq_zero_of_le' b a h]
   exact sub_add_cancel' a b h
 
+/-! Congruence of equality over types in `Sort 1`, for the equation of a
+logic fn lowered to fuel recursion (`elab.logic.fuel`): its body over two
+equal recursive results is equal. -/
+
+theorem congrArg' (α β : Type) (f : α → β) (a b : α) (h : a = b) : f a = f b :=
+  Eq.rec (motive := fun y _ => f a = f y) (Eq.refl (f a)) h
+
+theorem congrFun' (α β : Type) (f g : α → β) (h : f = g) (a : α) : f a = g a :=
+  Eq.rec (motive := fun k _ => f a = k a) (Eq.refl (f a)) h
+
+theorem congrFunP' (α : Prop) (β : Type) (f g : α → β) (h : f = g) (a : α) : f a = g a :=
+  Eq.rec (motive := fun k _ => f a = k a) (Eq.refl (f a)) h
+
+theorem congr' (α β : Type) (f g : α → β) (a b : α) (h : f = g) (k : a = b) : f a = g b :=
+  Eq.trans (congrFun' α β f g h a) (congrArg' α β g a b k)
+
 /-- `n != 0 -> 1 <= n`. -/
 theorem pos_of_ne_zero' (n : Nat) (h : n = 0 → False) : Nat.le 1 n := by
   cases n with
@@ -286,7 +302,9 @@ theorem pos_of_ne_zero' (n : Nat) (h : n = 0 → False) : Nat.le 1 n := by
   "Nat.zero_le'", zero_le'; "Nat.le_add_comm", le_add_comm;
   "Nat.le_chain", le_chain; "Nat.le_shift", le_shift; "Nat.le_of_eq'", le_of_eq'; "Nat.ge_of_eq'", ge_of_eq';
   "Nat.le_antisymm'", le_antisymm'; "Int.toNat_subNatNat_add", toNat_subNatNat_add;
-  "Nat.pos_of_ne_zero'", pos_of_ne_zero'; "Nat.succ_le_succ'", succ_le_succ'; "Nat.le_of_not_lt", le_of_not_lt]
+  "Nat.pos_of_ne_zero'", pos_of_ne_zero'; "Nat.succ_le_succ'", succ_le_succ'; "Nat.le_of_not_lt", le_of_not_lt;
+  "Nat.not_succ_le_zero'", not_succ_le_zero'; "Nat.le_of_succ_le_succ'", le_of_succ_le_succ';
+  "Eq.congrArg'", congrArg'; "Eq.congrFun'", congrFun'; "Eq.congrFunP'", congrFunP'; "Eq.congr'", congr']
 
 /-- The exported lemmas, each after the library constants it uses. -/
 def definitions : List ProofKernel.Definition := Exported.parse exported
