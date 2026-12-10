@@ -134,40 +134,42 @@ fn core_checks_covered(
     decls: &mut [(String, Covered)],
     supers: &std::collections::BTreeMap<String, Vec<String>>,
     pointer_width: u32,
-) -> Result<(), String> {
-    loop {
-        let trees: Vec<_> = decls
+) -> Vec<(String, Covered)> {
+    let mut out = std_declarations(resolved, checked, pointer_width);
+    let named = typed_out::emit_std_named(resolved, checked);
+    let supers = supertrait_impls(&named);
+    // Each round leaves out at least one more declaration, or stops; a
+    // round leaves out every body the checker rejects.
+    for _ in 0..out.len() {
+        let trees: Vec<_> = out
             .iter()
             .filter_map(|(_, o)| o.as_ref().ok())
             .cloned()
             .collect();
         let env = Env::of(pointer_width, &trees);
-        let (program, origins) = elaborate_program_with_origins(&env, &trees)
-            .map_err(|e| format!("the covered declarations do not elaborate together: {e}"))?;
-        let joined = program.after(c::prelude());
-        let Err(e) = c::check::check_program_with(&joined, Some(&crate::from_typed::FactSearch))
-        else {
-            return Ok(());
+        let Ok((program, _)) = elaborate_program_with_origins(&env, &trees) else {
+            break;
         };
-        let by_origin = origins.iter().find(|o| o.name == e.decl).and_then(|o| {
-            decls.iter().position(|(_, d)| {
-                d.as_ref()
-                    .is_ok_and(|d| d.file == o.file && d.node == o.decl)
-            })
-        });
-        let by_path = || {
-            decls.iter().position(|(k, d)| {
-                d.is_ok()
-                    && ["fn ", "type ", "trait "]
-                        .iter()
-                        .any(|p| k.strip_prefix(p) == Some(e.decl.as_str()))
-            })
-        };
-        let Some(i) = by_origin.or_else(by_path) else {
-            return Err(format!("the chapter 13 checker rejects them: {e}"));
-        };
-        decls[i].1 = Err(("the chapter 13 checker", e.detail.clone()));
-        uses_only_covered(decls, supers);
+        let program = program.after(c::prelude());
+        // Every rejected body in one pass; a rejection outside a body ends
+        // the pass at that declaration.
+        let rejected =
+            match c::check::check_program_each(&program, Some(&crate::from_typed::FactSearch)) {
+                Ok((_, failed)) => failed,
+                Err(e) => vec![e],
+            };
+        let mut left_out = false;
+        for e in rejected {
+            let key = format!("fn {}", e.decl);
+            if let Some((_, outcome)) = out.iter_mut().find(|(k, o)| *k == key && o.is_ok()) {
+                *outcome = Err(("check", e.to_string()));
+                left_out = true;
+            }
+        }
+        if !left_out {
+            break;
+        }
+        uses_only_covered(&mut out, &supers);
     }
 }
 
