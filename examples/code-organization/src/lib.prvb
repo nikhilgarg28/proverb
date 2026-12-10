@@ -4,7 +4,7 @@ pub use self::counter::Counter;
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::Counter;
     use std::test::{TestResult, expect};
 
     #[test]
