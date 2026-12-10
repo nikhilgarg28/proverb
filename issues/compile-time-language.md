@@ -31,7 +31,7 @@ the items of draft RFC 0014 that are still live.
 
 | Decision | Recommendation | Alternative / consequence |
 |---|---|---|
-| U1: unused imports | An error, per import leaf; re-exports count as used; an import used only by gated code carries the gate | A warning: dependency edges that nothing uses stay in the recorded dependencies |
+| U1: unused imports | A warning, per import leaf; re-exports count as used; a requirement on the compiler's diagnostics, not a rule | An error: every recorded edge is used, but a build stops when code is commented out and test-only imports need a gate |
 | U2: unused parameters, `needs` entries, locals | Warnings unless named with `_`; a requirement on the compiler's diagnostics, not a rule of the specification | Nothing: an unused `needs` entry costs every caller an obligation |
 | U2a: named facts | A name given to a fact (`if h: c`, a loop's names, an operand name) is a local name and is warned about like one | Only `let` and pattern bindings |
 
@@ -59,3 +59,12 @@ unused parameters, `needs` entries and locals unless named with `_`)".
 C1′a and U2a are new with this RFC and await the owner. RFC 0014's proof
 search items are not carried: the owner's decisions of 2026-12-09 and
 2026-12-10 and RFC 0047 replaced them.
+
+### 2026-12-10, the owner's review
+
+The owner said G1 and U2 are clear and chose to make U1 a warning instead
+of an error. The rule `mod.use.unused` and its examples are withdrawn from
+the RFC; U1 is specified with U2 as a diagnostic. The owner asked what
+C1′ changes from RFC 0014; the answer is the RFC's list under section 2
+(gates supplied through `when`, literal and pattern fields, trait
+members). C1′ and C1′a await the owner.

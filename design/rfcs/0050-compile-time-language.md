@@ -20,7 +20,7 @@ language as it stands. The owner chose each of them on 2026-12-05 and
 - **C1′. Nothing inside a signature is gated by configuration.** `cfg`
   decides whether a declaration exists, never what its parameters, fields,
   variants, bounds, contract or trait members are.
-- **U1. An unused import is an error.** A re-export counts as used.
+- **U1. An unused import is warned about.** A re-export counts as used.
 - **U2. Unused parameters, `needs` entries and local names are warned
   about**, unless the name begins with `_`.
 
@@ -29,10 +29,9 @@ keeps its identifier and now rejects what it used to define. It removes
 the sentences of `mod.names.collision`, `mod.names.lookup` and
 `mod.vis.local` that deferred to it, and states in `mod.use.forms` that
 enum variants are imported by name. C1′ changes `cfg.placement`, also from
-RFC 0006. U1 adds `mod.use.unused`. U2 adds no rule: it is a requirement
-on the compiler's warnings. Six decided package examples of RFC 0006
-change outcome or program, and eleven more carry an import that U1 would
-reject; all are listed under
+RFC 0006. U1 and U2 add no rule: they are requirements on the compiler's
+warnings. Six decided package examples of RFC 0006 change outcome or
+program; they are listed under
 [Examples that change](#5-examples-that-change).
 
 RFC 0014's other half, proof search (H1 to H9), is not here. The owner's
@@ -40,7 +39,7 @@ later decisions and RFCs 0036 and 0047 replaced it; see
 [What is not carried over](#6-what-is-not-carried-over-from-rfc-0014).
 
 Nothing here is implemented. The compiler still accepts globs and gated
-fields and does not report unused imports. The package examples are paper
+fields and reports no unused name. The package examples are paper
 examples and have not been run.
 
 ## Motivation
@@ -345,39 +344,38 @@ error is always this one.
 The stronger rule C2, one public surface in every configuration, stays
 deferred as the owner chose on 2026-12-06.
 
-### 3. An unused import is an error (U1)
+### 3. An unused import warns (U1)
 
-`mod.use.unused`:
-
-> Every name an import binds is used in the import's scope, or the import
-> is an error. A use is a path or a name that resolves through the
-> binding, in a body, a signature, a contract, a proof or another import.
-> An import of a trait, named or anonymous, is also used when a method
-> call resolves through that trait under mod.method.outside. An import
-> with a visibility modifier is a re-export and counts as used. Each entry
-> of a brace list is judged on its own. Configuration is applied first
-> (cfg.selection): a binding used only in code that configuration removes
-> is unused, so its import carries the same gate as that code.
+A warning for each name an import binds that nothing in the import's scope
+uses:
 
 ```
-use crate::math::add;       // reject if nothing in this module uses `add`
-pub use crate::math::sub;   // accept: a re-export
-
-#[cfg(test)]
-use crate::math::mul;       // accept: gated with its only use
-#[test]
-fn doubles() { assert(mul(2u32, 2u32) == 4u32); }
+use crate::math::add;       // warning if nothing in this module uses `add`
+pub use crate::math::sub;   // no warning: a re-export
+use crate::math::{mul, neg}; // each entry is judged on its own
 ```
+
+- A use is a path or a name that resolves through the binding, in a body,
+  a signature, a contract, a proof or another import (`use a::b; use
+  b::c;`).
+- An import of a trait, named or anonymous, is also used when a method
+  call resolves through that trait (`mod.method.outside`).
+- An import with a visibility modifier is a re-export and counts as used.
+- Configuration is applied first (`cfg.selection`), so an import that only
+  test code uses is reported in a build without tests. The warning then
+  offers `#[cfg(test)]` on the import instead of deleting it.
 
 With G1 every import is a list of leaves, so "unused" is a property of one
-leaf and the fix is deleting it. The error names the leaf and offers the
-deletion as an edit a tool can apply; for a use that only test code makes,
-it offers the gate instead.
+leaf and the fix is deleting it. The warning names the leaf and offers the
+deletion as an edit a tool can apply.
 
-Changes from RFC 0014's text: a use inside another import's path counts
-(`use a::b; use b::c;`), a named trait import counts when a method
-resolves through it, and each brace-list entry is judged on its own. All
-three were implied.
+RFC 0014 made this an error, as Go and Zig do. On 2026-12-10 the owner
+chose a warning. The compile time at stake is small: an unused import
+costs one resolved path and one edge in the module's recorded lookups. An
+error would stop a build whenever code is commented out, and would force a
+gate on every import that only tests use. As a warning it is the same kind
+of diagnostic as U2 and is specified the same way: no rule in the
+specification, and a code, a page and a rendered-text test in the build.
 
 The cost to the compiler is one bit per import leaf, set during
 resolution, which resolves every name anyway. The check is per module and
@@ -438,24 +436,6 @@ For C1′:
 |---|---|---|
 | `cfg-structural.accept.json` | Accepted: an inactive field, literal field and statement disappear | Still accepted, with an inactive item and statement. The gated field and literal field are `gated-field.reject.json` and `gated-literal-field.reject.json` |
 
-For U1, these accepted examples of earlier RFCs carry an import that
-nothing in the example uses. They were found by a text search, not by a
-compiler, so the list may be incomplete. Their outcomes do not change in
-this pull request. When the owner accepts U1, the unused import is deleted
-from each in the pull request that records acceptance:
-
-- `litmus-packages/code-organization/`: `process-isolation`,
-  `target-failure-scheduling`, `test-entry-needs`, `test-inclusion`,
-  `test-signature`, `workflow` (each imports `expect_eq`) and `use-tree`
-  (`Z`), all `.accept.json`;
-- `litmus-packages/try-blocks/`: `inner-using-cleanup.accept.json`
-  (`LendMut`), `success-fact.accept.json` (`Try`, `TryView`);
-- `litmus/gen-instance/`: `same-key-meets-bound.accept.prvb`,
-  `two-keys-one-instance.accept.prvb` (`Alive`).
-
-`std/prim/` on `main` imports `shl` and `shr` in six files that do not use
-them; std on the build branch is checked when U1 is built.
-
 `examples/code-organization/src/lib.prvb` used `use super::*;` in its test
 module and now names `Counter`. No file under `std/`, `litmus/` or
 `examples/` on `main` or on the build branches uses a glob otherwise.
@@ -490,7 +470,6 @@ module and now names `Counter`. No file under `std/`, `litmus/` or
 | `mod.names.collision` | `litmus-packages/code-organization/namespaces.accept.json`, `litmus-packages/code-organization/namespaces.reject.json` |
 | `mod.vis.local` | `litmus-packages/code-organization/named-for-glob.accept.json`, `litmus-packages/code-organization/named-reexport-cycle.reject.json` |
 | `cfg.placement` | `litmus-packages/configuration-signatures/whole-items.accept.json`, `litmus-packages/configuration-signatures/gated-types.accept.json`, `litmus-packages/configuration-signatures/gated-parameter.reject.json`, `litmus-packages/configuration-signatures/gated-field.reject.json`, `litmus-packages/configuration-signatures/gated-variant.reject.json`, `litmus-packages/configuration-signatures/gated-trait-member.reject.json`, `litmus-packages/configuration-signatures/gated-literal-field.reject.json`, `litmus-packages/code-organization/cfg-structural.accept.json` |
-| `mod.use.unused` | `litmus-packages/unused-imports/used.accept.json`, `litmus-packages/unused-imports/re-export.accept.json`, `litmus-packages/unused-imports/gated-with-its-use.accept.json`, `litmus-packages/unused-imports/unused.reject.json`, `litmus-packages/unused-imports/unused-entry.reject.json`, `litmus-packages/unused-imports/used-only-in-tests.reject.json`, `litmus-packages/unused-imports/unused-trait.reject.json` |
 
 `mod.names.collision`, `mod.names.lookup` and `mod.vis.local` each lose
 only the sentence that deferred to the old `mod.use.glob`. With globs gone,
@@ -505,9 +484,9 @@ a cycle of named re-exports is the only import cycle, and
 | Contracts, logic and proofs | A contract is the same in every configuration. U2 reports a `needs` entry no proof or use in the body refers to. |
 | Ownership and permissions | None. |
 | Erasure and runtime behavior | None. |
-| Modules, compilation and caching | A module's bindings are determined by its own declarations and the leaves of its own use trees. The import index needs no fixpoint. An unqualified name depends on the current module, the primitive types and the prelude table, and on no other module's contents. Package metadata no longer records glob candidates or ambiguity. The module spec RFC under review can treat imports in a `spec mod` and an `impl mod` as plain lists of names. With C1′, two configurations that both contain a declaration agree on its signature, so its dependents can be shared between them once items are keyed by what they read. With U1, the recorded import edges are exactly the ones the code uses. |
+| Modules, compilation and caching | A module's bindings are determined by its own declarations and the leaves of its own use trees. The import index needs no fixpoint. An unqualified name depends on the current module, the primitive types and the prelude table, and on no other module's contents. Package metadata no longer records glob candidates or ambiguity. The module spec RFC under review can treat imports in a `spec mod` and an `impl mod` as plain lists of names. With C1′, two configurations that both contain a declaration agree on its signature, so its dependents can be shared between them once items are keyed by what they read. U1 points at import edges the code does not use. |
 | C interoperability | None. `use "header.h" { .. }` already lists its names (`mod.use.c`). |
-| Diagnostics | Three new errors (a glob, a gate inside a signature, an unused import) and three warnings (U2). The old errors for glob ambiguity and self globs go. |
+| Diagnostics | Two new errors (a glob, a gate inside a signature) and four warnings (U1, U2). The old errors for glob ambiguity and self globs go. |
 | Trust model and Lean model | No trust change. The Lean organization model loses its glob cases. |
 
 ## Alternatives
@@ -534,8 +513,10 @@ a cycle of named re-exports is the only import cycle, and
   this, and a `cargo test` after a `cargo build` rechecks the crate.
 - **C1′: gate only what is private.** A private gated field still changes
   the type's layout and model, which dependents read.
-- **U1 as a warning.** Rust's choice. The edge stays in the build until
-  someone acts on the warning. Go and Zig make it an error.
+- **U1 as an error.** RFC 0014's choice, and Go's and Zig's. Every
+  recorded import edge is then one the code uses. It stops a build when
+  code is commented out and needs a gate on every test-only import. The
+  owner chose a warning on 2026-12-10.
 - **U2 as errors.** Zig's choice for locals. Code under construction then
   does not build; the owner chose warnings.
 
@@ -562,8 +543,9 @@ a cycle of named re-exports is the only import cycle, and
 
 ## Unresolved questions
 
-The decisions are in `issues/compile-time-language.md`. G1, C1′, U1 and
-U2 were chosen by the owner in December 2026 as RFC 0014 stated them. What
+The decisions are in `issues/compile-time-language.md`. G1, C1′ and U2
+were chosen by the owner in December 2026 as RFC 0014 stated them, and U1
+as a warning on 2026-12-10. What
 this RFC adds or changes in them is listed there as recommendations
 awaiting the owner: G2 to G4, C1′'s literal and pattern fields, and U2's
 named facts. Each blocks only the build below.
@@ -573,13 +555,12 @@ request and is measured with `cargo xtask bench --record` before and
 after.
 
 1. Design: record acceptance and the changelog entry; delete `*` from
-   `use-tree` in chapter 30 on the branch that carries it; delete the
-   unused imports from the examples listed in section 5.
+   `use-tree` in chapter 30 on the branch that carries it.
 2. G1. Lean organization model: remove glob cases; named re-export cycles
    stay. Parser: no `*` node, the error and recovery. Resolver: named
    imports resolved by following paths, per module, with no rounds; the
    error's suggested import. Glob tests removed.
-3. U1. Resolver: a used bit per import leaf; the error with its edit.
+3. U1. Resolver: a used bit per import leaf; the warning with its edit.
 4. C1′. Parser or selection: the error at a gate inside a signature.
    Then `issues/configuration-in-every-key.md`, which is where the
    compile time is gained.
