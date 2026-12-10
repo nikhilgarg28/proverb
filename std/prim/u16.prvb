@@ -3,7 +3,7 @@
 // The methods of `u16`, a 16-bit integer (`types.primitive`). `u16` itself
 // is declared by `mod.std.builtin`.
 
-use std::logical::{pow2, shl, shr, count_finite, widen};
+use std::logical::{pow, pow_int, pow2, shl, shr, count_finite, widen};
 use std::ops::{Assurance, Add, Sub, Mul, Div, Rem, Shl, Shr, BitAnd, BitOr, BitXor, Neg, Not,
     AddAssign, SubAssign, MulAssign, DivAssign, RemAssign, ShlAssign, ShrAssign,
     BitAndAssign, BitOrAssign, BitXorAssign};
@@ -51,6 +51,24 @@ impl u16 {
         gives(@(r === (self * b) % pow2(16) && (o <==> self * b >= pow2(16))));
     pub fn saturating_mul(self, b: u16) -> (r: u16)
         gives(@((self * b < pow2(16) ==> r === self * b) && (self * b >= pow2(16) ==> r === 65535)))
+    { .. }
+
+    // Powers (`ops.int.variants`): `pow` needs the result to fit, like `*`.
+    pub fn pow(self, exp: u32) -> (r: u16)
+        needs(@(pow(self, exp) < pow2(16)))
+        gives(@(r === pow(self, exp)))
+    { .. }
+    pub fn wrapping_pow(self, exp: u32) -> (r: u16)
+        gives(@(r === pow(self, exp) % pow2(16)))
+    { .. }
+    pub fn checked_pow(self, exp: u32) -> (r: Option<u16>)
+        gives(@(match r { Some(v) => v === pow(self, exp), None => pow(self, exp) >= pow2(16) }))
+    { .. }
+    pub fn overflowing_pow(self, exp: u32) -> (r: u16, o: bool)
+        gives(@(r === pow(self, exp) % pow2(16) && (o <==> pow(self, exp) >= pow2(16))))
+    { .. }
+    pub fn saturating_pow(self, exp: u32) -> (r: u16)
+        gives(@((pow(self, exp) < pow2(16) ==> r === pow(self, exp)) && (pow(self, exp) >= pow2(16) ==> r === 65535)))
     { .. }
 
     pub fn wrapping_neg(self) -> (r: u16)

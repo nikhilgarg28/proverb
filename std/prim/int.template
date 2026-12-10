@@ -8,7 +8,7 @@
 // The methods of `{T}`, a {W}-bit integer (`types.primitive`). `{T}` itself
 // is declared by `mod.std.builtin`.
 
-use std::logical::{pow2, shl, shr, count_finite, widen};
+use std::logical::{pow, pow_int, pow2, shl, shr, count_finite, widen};
 use std::ops::{Assurance, Add, Sub, Mul, Div, Rem, Shl, Shr, BitAnd, BitOr, BitXor, Neg, Not,
     AddAssign, SubAssign, MulAssign, DivAssign, RemAssign, ShlAssign, ShrAssign,
     BitAndAssign, BitOrAssign, BitXorAssign};
@@ -57,6 +57,24 @@ impl {T} {
         gives(@(r === (self * b) % pow2({W}) && (o <==> self * b >= pow2({W}))));
     pub fn saturating_mul(self, b: {T}) -> (r: {T})
         gives(@((self * b < pow2({W}) ==> r === self * b) && (self * b >= pow2({W}) ==> r === {MAX})))
+    { .. }
+
+    // Powers (`ops.int.variants`): `pow` needs the result to fit, like `*`.
+    pub fn pow(self, exp: u32) -> (r: {T})
+        needs(@(pow(self, exp) < pow2({W})))
+        gives(@(r === pow(self, exp)))
+    { .. }
+    pub fn wrapping_pow(self, exp: u32) -> (r: {T})
+        gives(@(r === pow(self, exp) % pow2({W})))
+    { .. }
+    pub fn checked_pow(self, exp: u32) -> (r: Option<{T}>)
+        gives(@(match r { Some(v) => v === pow(self, exp), None => pow(self, exp) >= pow2({W}) }))
+    { .. }
+    pub fn overflowing_pow(self, exp: u32) -> (r: {T}, o: bool)
+        gives(@(r === pow(self, exp) % pow2({W}) && (o <==> pow(self, exp) >= pow2({W}))))
+    { .. }
+    pub fn saturating_pow(self, exp: u32) -> (r: {T})
+        gives(@((pow(self, exp) < pow2({W}) ==> r === pow(self, exp)) && (pow(self, exp) >= pow2({W}) ==> r === {MAX})))
     { .. }
 
     pub fn wrapping_neg(self) -> (r: {T})
@@ -128,6 +146,30 @@ impl {T} {
         gives(@((self * b < 0 - pow2({W1}) ==> r === {MIN})
             && (self * b >= pow2({W1}) ==> r === {MAX})
             && (0 - pow2({W1}) <= self * b && self * b < pow2({W1}) ==> r === self * b)))
+    { .. }
+
+    // Powers (`ops.int.variants`): `pow` needs the result to fit, like `*`.
+    pub fn pow(self, exp: u32) -> (r: {T})
+        needs(@(0 - pow2({W1}) <= pow_int(self, exp) && pow_int(self, exp) < pow2({W1})))
+        gives(@(r === pow_int(self, exp)))
+    { .. }
+    pub fn wrapping_pow(self, exp: u32) -> (r: {T})
+        gives(@(r === ((pow_int(self, exp) + pow2({W1})) % pow2({W}) + pow2({W})) % pow2({W}) - pow2({W1})))
+    { .. }
+    pub fn checked_pow(self, exp: u32) -> (r: Option<{T}>)
+        gives(@(match r {
+            Some(v) => v === pow_int(self, exp),
+            None => pow_int(self, exp) < 0 - pow2({W1}) || pow_int(self, exp) >= pow2({W1}),
+        }))
+    { .. }
+    pub fn overflowing_pow(self, exp: u32) -> (r: {T}, o: bool)
+        gives(@(r === ((pow_int(self, exp) + pow2({W1})) % pow2({W}) + pow2({W})) % pow2({W}) - pow2({W1})
+            && (o <==> pow_int(self, exp) < 0 - pow2({W1}) || pow_int(self, exp) >= pow2({W1}))))
+    { .. }
+    pub fn saturating_pow(self, exp: u32) -> (r: {T})
+        gives(@((pow_int(self, exp) < 0 - pow2({W1}) ==> r === {MIN})
+            && (pow_int(self, exp) >= pow2({W1}) ==> r === {MAX})
+            && (0 - pow2({W1}) <= pow_int(self, exp) && pow_int(self, exp) < pow2({W1}) ==> r === pow_int(self, exp))))
     { .. }
 
     pub fn wrapping_neg(self) -> (r: {T})
