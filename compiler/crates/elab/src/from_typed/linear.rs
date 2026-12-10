@@ -99,11 +99,20 @@ fn spine(t: &c::Tm) -> Option<(&str, Vec<&c::Tm>)> {
     }
 }
 
+/// The value of a numeral: a literal, or the value of an integer
+/// constant's snapshot, `PSigma.fst (PSigma.mk n p)`, which is `n` by a
+/// projection of a constructor (the kernel converts the two).
 fn numeral(t: &c::Tm) -> Option<u128> {
     match t {
         c::Tm::Nat { n } => n.parse().ok(),
         c::Tm::Const { name, .. } if name == "Nat.zero" => Some(0),
-        _ => None,
+        _ => match spine(t)? {
+            ("PSigma.fst", args) if args.len() == 3 => match spine(args[2])? {
+                ("PSigma.mk", inner) if inner.len() == 4 => numeral(inner[2]),
+                _ => None,
+            },
+            _ => None,
+        },
     }
 }
 

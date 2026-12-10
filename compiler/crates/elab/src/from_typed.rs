@@ -2186,18 +2186,44 @@ fn arms(e: &t::Expr) -> bool {
     )
 }
 
-/// The result's name and the `gives` of `sig`, where a join can carry
-/// them: an owned result, and propositions about it and the parameters
-/// alone, no `final` value and nothing left to fill.
-fn result_gives(sig: &c::FnSig) -> Option<(String, Vec<(String, c::LogicalTy)>)> {
+/// The `gives` of `sig` where a join can carry them: an owned result, and
+/// propositions about it, the parameters and the `final` values of the
+/// `&mut` parameters (not of a lent permission), with nothing left to
+/// fill. Each name a return gives a value is paired with the local whose
+/// content that value is: the result with its temporary (left empty
+/// here), a `final x` with `x`.
+fn result_gives(sig: &c::FnSig) -> Option<ResultGives> {
+    let params = if sig.drop_def {
+        sig.params.get(1..).unwrap_or(&[])
+    } else {
+        &sig.params[..]
+    };
+    let finals: Vec<(String, String)> = params
+        .iter()
+        .filter(|q| q.1.0 == c::Mode::Mut)
+        .map(|q| (c::kernel::final_name(&q.0), q.0.clone()))
+        .collect();
     let ok = matches!(sig.ret, c::FnResult::Owned { .. })
         && !sig.gives.is_empty()
         && sig.gives.iter().all(|(_, a)| {
             matches!(a, c::LogicalTy::Ty { .. })
                 && a.holes().is_empty()
-                && !a.any_var(&|x| x.starts_with("final "))
+                && !a.any_var(&|x| x.starts_with("final ") && !finals.iter().any(|(f, _)| f == x))
         });
-    ok.then(|| (sig.result.clone(), sig.gives.clone()))
+    let mut values = vec![(sig.result.clone(), String::new())];
+    values.extend(finals);
+    ok.then(|| ResultGives {
+        values,
+        gives: sig.gives.clone(),
+    })
+}
+
+/// What a join that carries a function's `gives` needs ([`result_gives`]).
+#[derive(Clone)]
+struct ResultGives {
+    /// The result's name, then each `final x` with `x`.
+    values: Vec<(String, String)>,
+    gives: Vec<(String, c::LogicalTy)>,
 }
 
 fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
@@ -2372,7 +2398,7 @@ struct Body<'a> {
     /// The result's name in `gives` and the propositions, where they are
     /// about the result and the parameters alone (no `final` value): a
     /// join that carries the result to the return carries them too.
-    result_gives: Option<(String, Vec<(String, c::LogicalTy)>)>,
+    result_gives: Option<ResultGives>,
     /// The temporary that holds the body's tail value, which it returns.
     result_temp: Option<String>,
     /// For a join point the result reaches the return through, its
@@ -2430,7 +2456,7 @@ impl<'a> Body<'a> {
         scope: Vec<c::TyParam>,
         at: t::NodeId,
         drop_def: bool,
-        result_gives: Option<(String, Vec<(String, c::LogicalTy)>)>,
+        result_gives: Option<ResultGives>,
     ) -> R<Body<'a>> {
         if f.gives
             .iter()
@@ -3775,7 +3801,7 @@ impl<'a> Body<'a> {
     /// Where `dest` is the body's result, make the join point `j` carry
     /// the `gives` at the result's value there.
     fn result_join(&mut self, j: &str, dest: &Dest) {
-        let (Dest::Place(c::Place::Loc { x }, _), Some(r), Some((result, gives))) =
+        let (Dest::Place(c::Place::Loc { x }, _), Some(r), Some(rg)) =
             (dest, &self.result_temp, &self.result_gives)
         else {
             return;
@@ -3783,24 +3809,24 @@ impl<'a> Body<'a> {
         if x != r {
             return;
         }
-        let (result, gives) = (result.clone(), gives.clone());
-        let mut subst = vec![(
-            result,
-            c::Tm::Now {
-                id: 0,
-                x: x.clone(),
-            },
-        )];
+        let ResultGives { values, gives } = rg.clone();
         let mut params = vec![];
+        let mut named = vec![];
         for (g, a) in gives {
-            subst[0].1 = c::Tm::Now {
-                id: self.next_id,
-                x: x.clone(),
-            };
-            self.next_id += 1;
+            // each value is the content of its local at the jump
+            let mut subst: Vec<(String, c::Tm)> = values
+                .iter()
+                .map(|(v, local)| {
+                    let id = self.next_id;
+                    self.next_id += 1;
+                    let x = if local.is_empty() { x } else { local };
+                    (v.clone(), c::Tm::Now { id, x: x.clone() })
+                })
+                .collect();
+            subst.extend(named.iter().cloned());
             let y = self.fresh("gives");
             params.push((y.clone(), a.subst(&subst)));
-            subst.push((g, c::Tm::Var { x: y }));
+            named.push((g, c::Tm::Var { x: y }));
         }
         self.join_proofs.insert(j.to_string(), params);
     }
