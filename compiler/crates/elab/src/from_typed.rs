@@ -119,6 +119,9 @@ pub struct Interface {
     /// parameters.
     pub assocs: Vec<String>,
     pub members: Vec<(String, c::Tm)>,
+    /// The members that are laws, whose values are proofs: their fields
+    /// are eliminated into `Prop` (`core.check.trait`).
+    pub laws: BTreeSet<String>,
 }
 
 impl Interface {
@@ -311,6 +314,7 @@ impl Env {
             };
             let path = d.path_of(d.path).to_string();
             let mut members = vec![];
+            let mut laws = BTreeSet::new();
             let mut lowered = true;
             for (m, p) in &tr.members {
                 let Some(md) = by_path.get(d.path_of(*p)) else {
@@ -319,8 +323,13 @@ impl Env {
                 let t::DeclKind::LogicFn(f) = &md.kind else {
                     continue;
                 };
-                match (Types { env: &env, d: md }).member_type(f) {
-                    Ok(ty) => members.push((m.clone(), ty)),
+                match (Types { env: &env, d: md }).member_type(f, &path) {
+                    Ok(ty) => {
+                        if matches!(md.ty(f.ret), t::Ty::Proof(_)) {
+                            laws.insert(m.clone());
+                        }
+                        members.push((m.clone(), ty))
+                    }
                     Err(_) => lowered = false,
                 }
             }
@@ -347,6 +356,7 @@ impl Env {
                     params,
                     assocs,
                     members,
+                    laws,
                 },
             );
         }
