@@ -8,7 +8,7 @@ struct Pair { a: u32, b: u32 }
 
 impl Pair {
     logic fn ordered(p: ModelOf<Pair>) -> Prop { p.a <= p.b }
-    pub logic fn ordered_eq(p: ModelOf<Pair>) -> @(Self::ordered(p) === unfold!(Self::ordered(p))) { _ }
+    logic fn ordered_eq(p: ModelOf<Pair>) -> @(Self::ordered(p) === unfold!(Self::ordered(p))) { _ }
 }
 
 fn gap(p: Pair, h: @(Pair::ordered(p))) -> u32 {
