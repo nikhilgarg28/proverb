@@ -126,3 +126,14 @@ opaque type ("sure").
 The owner accepted RFC 0022 ("yep to both macro and dyn question", answering
 whether to accept it). Its rules are chapter 25; its revisions to chapters
 13 and 23 are applied. This issue is closed.
+
+### 2026-12-10, owner, project thread (the open statement writes its type)
+
+Found in the Lean build (PR 172): the model's `open` carries the type of the
+place it opens, so the opened names and their bounds are in scope before the
+body is checked, with no second pass. Asked whether this is core only and
+what it costs (one interned type per `open`, one equality check, one more
+field for the Lean and Rust checkers to agree on), the owner agreed to keep
+it and to amend chapter 25's syntax ("sounds good"). `core.any.open` and the
+core's syntax now write `open p: U as <S.., a..> { s }`. RFC 0022's text is
+left as accepted; this entry and the changelog record the change.
