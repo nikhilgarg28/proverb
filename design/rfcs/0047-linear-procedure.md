@@ -1,4 +1,4 @@
-# RFC 0045: The `linear` procedure
+# RFC 0047: The `linear` procedure
 
 - **Status:** accepted
 - **Issue:** issues/linear-procedure.md
