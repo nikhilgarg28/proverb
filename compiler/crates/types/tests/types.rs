@@ -82,7 +82,11 @@ fn packages_check_as_recorded() {
     // The module spec rules apply only in packages organized in modules:
     // their pages' examples show them
     // (`cli_diagnostic_pages_are_executable_examples`).
-    let organized = [codes::SPEC_RESTATE, codes::SPEC_FIELDS];
+    let organized = [
+        codes::SPEC_RESTATE,
+        codes::SPEC_FIELDS,
+        codes::SPEC_INCOMPLETE,
+    ];
     for code in codes::ALL.iter().filter(|c| !organized.contains(c)) {
         assert!(seen.contains(code), "no case in tests/ui produces {code}");
     }

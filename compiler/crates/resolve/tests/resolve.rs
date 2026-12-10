@@ -78,6 +78,7 @@ fn packages_resolve_as_recorded() {
         codes::SPEC_RESTATE,
         codes::SPEC_PRIVATE,
         codes::SPEC_COMPLETE,
+        codes::INCOMPLETE_CRATE,
         codes::INCOMPLETE_MODULE,
     ];
     for code in codes::ALL.iter().filter(|c| !organized.contains(c)) {
