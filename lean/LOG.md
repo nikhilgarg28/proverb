@@ -1472,3 +1472,21 @@ permissions (`core.any.held`), a returned borrow into the payload
 for now), the opaque kernel type of `core.any.kernel` (a trait value has
 no snapshot shape yet), erasure with member tables, and the Rust
 checker.
+
+## 2026-12-10: `Closed` in the core (RFC 0022 slice 2, first part)
+
+`core.any.witness`'s "checked wherever a bound is": `ClosedArgs` (the type
+argument and the logical index for a parameter listed in `FnSig.closed`
+mention no open name) is a premise of `Passes`, of `enter` and of a
+function address; a `needs` term for a `Closed` logical parameter is
+closed; the names a call binds to results its callee declares `Closed`
+join `State.closedVars` (`State.close`, `closedBinds`); and `return`
+requires the term given for a `Closed` result to be closed
+(`ClosedGives`). `Exec.lean` follows. Five more programs in
+`TraitValueLitmus` (20 in all).
+
+Not yet: `Closed` at an application of a struct, enum or trait that
+declares the parameter and where an impl with one is selected (the
+declarations carry no `closed` list yet), the `Closed` results of an
+accessor's `gives`, and the rule that a trait member's own parameters are
+not `Closed`.
