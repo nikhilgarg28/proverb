@@ -1,0 +1,16 @@
+{
+  "question": "May configuration remove one parameter of a function?",
+  "spec": [
+    "cfg.placement"
+  ],
+  "rfc": "0050",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\nversion=\"1.0.0\"\n",
+    "app/src/lib.prvb": "pub fn f(x: u32, #[cfg(debug_assertions)] trace: bool) -> u32 { x }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "configuration cannot change a signature"
+  }
+}

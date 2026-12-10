@@ -1,0 +1,16 @@
+{
+  "question": "Is one unused entry of a brace list rejected although the other entry is used?",
+  "spec": [
+    "mod.use.unused"
+  ],
+  "rfc": "0050",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\nversion=\"1.0.0\"\n",
+    "app/src/lib.prvb": "mod math {\n    pub fn add(a: u32, b: u32) -> u32 { a }\n    pub fn sub(a: u32, b: u32) -> u32 { a }\n    pub struct Pair { pub a: u32 }\n}\nuse crate::math::{add, sub};\n\nfn f() -> u32 { add(1u32, 2u32) }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "unused import"
+  }
+}
