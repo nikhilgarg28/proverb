@@ -41,7 +41,9 @@ inductive Len where
 to types and to logical indices, which are terms. `logical` is a logical
 type in a field or parameter position. -/
 inductive CTy (Tm LT : Type) where
-  | int (width : Nat) (signed : Bool)
+  /-- `size` marks `usize`/`isize`: the target's width, a type of its own
+  (source identities are retained, `core.syntax.types`). -/
+  | int (width : Nat) (signed : Bool) (size : Bool)
   | bool
   | char
   | float (width : Nat)
@@ -64,7 +66,7 @@ inductive CTy (Tm LT : Type) where
 /-- A constant operand (`core.syntax.places`, `core.check.literal`). An
 integer constant carries its mathematical value and its resolved type. -/
 inductive Const where
-  | int (value : Int) (width : Nat) (signed : Bool)
+  | int (value : Int) (width : Nat) (signed : Bool) (size : Bool)
   | bool (value : Bool)
   | char (scalar : Nat)
   /-- `()`, the value of the empty tuple: what a function with no runtime

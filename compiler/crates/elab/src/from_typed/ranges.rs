@@ -18,7 +18,7 @@ impl Values {
     /// Every value of type `ty`, when it is an integer or `char`.
     pub(super) fn of(ty: &c::Ty) -> Option<Values> {
         Some(Values(match ty {
-            c::Ty::Int { width, signed } => {
+            c::Ty::Int { width, signed, .. } => {
                 let w = (*width).min(128);
                 if *signed {
                     let half = 1u128 << (w - 1);
@@ -105,7 +105,11 @@ pub(super) fn encode(ty: &c::Ty, lit: &t::Lit) -> Option<u128> {
 /// The constant of type `ty` that `v` encodes.
 pub(super) fn decode(ty: &c::Ty, v: u128) -> Option<c::Const> {
     match ty {
-        c::Ty::Int { width, signed } => {
+        c::Ty::Int {
+            width,
+            signed,
+            size,
+        } => {
             let digits = match signed {
                 false => v.to_string(),
                 true if v >= OFFSET => (v - OFFSET).to_string(),
@@ -115,6 +119,7 @@ pub(super) fn decode(ty: &c::Ty, v: u128) -> Option<c::Const> {
                 value: digits.parse().ok()?,
                 width: *width,
                 signed: *signed,
+                size: *size,
             })
         }
         c::Ty::Char => Some(c::Const::Char {
@@ -158,6 +163,7 @@ mod tests {
         let i8 = c::Ty::Int {
             width: 8,
             signed: true,
+            size: false,
         };
         let all = Values::of(&i8).unwrap();
         let min = encode(&i8, &t::Lit::Int("-128".into())).unwrap();
@@ -169,7 +175,8 @@ mod tests {
             Some(c::Const::Int {
                 value: "-128".parse().unwrap(),
                 width: 8,
-                signed: true
+                signed: true,
+                size: false
             })
         );
     }
@@ -179,6 +186,7 @@ mod tests {
         let u8 = c::Ty::Int {
             width: 8,
             signed: false,
+            size: false,
         };
         let all = Values::of(&u8).unwrap();
         let out = all.outside(10, 20);

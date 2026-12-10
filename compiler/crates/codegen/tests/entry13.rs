@@ -15,6 +15,7 @@ fn program(needs: Vec<c::NeedsParam>) -> Program {
             ty: c::Ty::Int {
                 width: 32,
                 signed: false,
+                size: false,
             },
         },
         result: "result".into(),
@@ -32,6 +33,7 @@ fn program(needs: Vec<c::NeedsParam>) -> Program {
                 value: 0i128.into(),
                 width: 32,
                 signed: false,
+                size: false,
             },
         },
         gives: vec![],

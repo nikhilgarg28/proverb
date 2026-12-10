@@ -174,7 +174,7 @@ def asNat : List Cell → M Nat
   | _ => stuck "an index that is not an integer"
 
 def constCells : Const → List Cell
-  | .int v _ _ => [.int v]
+  | .int v _ _ _ => [.int v]
   | .bool b => [.bool b]
   | .char c => [.char c]
   | .unit => []
@@ -256,7 +256,7 @@ partial def place (P : Kernel.Program) (fr : Frame) : Place KTm KTy → M Bindin
     let (U, n) ← match T, len with
       | .array U (.lit n), _ => pure (U, n)
       | .slice U, some n => pure (U, n)
-      | .str, some n => pure (.int 8 false, n)
+      | .str, some n => pure (.int 8 false false, n)
       | _, _ => stuck "an element of a value P that is not an array"
     if i ≥ n then stuck "an element out of bounds"
     let s ← sizeM P U
@@ -268,7 +268,7 @@ partial def place (P : Kernel.Program) (fr : Frame) : Place KTm KTy → M Bindin
     let (U, n, slice) ← match T, len with
       | .array U (.lit n), _ => pure (U, n, CTy.slice U)
       | .slice U, some n => pure (U, n, CTy.slice U)
-      | .str, some n => pure (.int 8 false, n, CTy.str)
+      | .str, some n => pure (.int 8 false false, n, CTy.str)
       | _, _ => stuck "a range of a value P that is not an array"
     if a > b || b > n then stuck "a range out of bounds"
     let s ← sizeM P U
@@ -318,13 +318,13 @@ partial def prim (i : Intrinsic) (R : Kernel.Ty) (ins : List Kernel.Ty) (operand
     M (List Cell) := do
   -- The total operations on bits and bytes, by the operand's type.
   match i, ins, operands with
-  | .bits op, .int w s :: _, [.int a] :: rest =>
+  | .bits op, .int w s _ :: _, [.int a] :: rest =>
     let n := match rest with | [[.int n]] => n | _ => 0
     return [.int (Prim.bitsOp op w s a n)]
-  | .bytes .toLe, [.int w _], [[.int a]] => return (Prim.toLeBytes w a).map .int
-  | .bytes .toBe, [.int w _], [[.int a]] => return (Prim.toLeBytes w a).reverse.map .int
+  | .bytes .toLe, [.int w _ _], [[.int a]] => return (Prim.toLeBytes w a).map .int
+  | .bytes .toBe, [.int w _ _], [[.int a]] => return (Prim.toLeBytes w a).reverse.map .int
   | .bytes .fromLe, _, [bs] | .bytes .fromBe, _, [bs] =>
-    let .int w s := R | stuck "bytes to a value that is not an integer"
+    let .int w s _ := R | stuck "bytes to a value that is not an integer"
     let bs ← bs.mapM fun | .int b => pure b | _ => stuck "a byte that is not an integer"
     let bs := if i == .bytes .fromBe then bs.reverse else bs
     return [.int (Prim.fromLeBytes w s bs)]
@@ -336,15 +336,15 @@ partial def prim (i : Intrinsic) (R : Kernel.Ty) (ins : List Kernel.Ty) (operand
     | .convert .overflowing, .tuple [v, _] => (v, true)
     | _, _ => (R, false)
   let one (flag : Bool) : M Prim.Result := match i, R, operands with
-    | .arith op mode, .int w s, [[.int a], [.int b]] => pure (Prim.arith op (mode.mode flag) w s a b)
+    | .arith op mode, .int w s _, [[.int a], [.int b]] => pure (Prim.arith op (mode.mode flag) w s a b)
     | .cmp op, _, [[.int a], [.int b]] => pure (.bool (Prim.cmp op a b))
     | .cmp op, _, [[.bool a], [.bool b]] =>
       pure (.bool (Prim.cmp op (if a then 1 else 0) (if b then 1 else 0)))
     | .cmp op, _, [[.char a], [.char b]] => pure (.bool (Prim.cmp op a b))
-    | .not, .int w s, [[.int a]] => pure (.int (Prim.not w s a))
+    | .not, .int w s _, [[.int a]] => pure (.int (Prim.not w s a))
     | .not, _, [[.bool a]] => pure (.bool !a)
-    | .neg mode, .int w s, [[.int a]] => pure (Prim.neg (mode.mode flag) w s a)
-    | .convert mode, .int w s, [[.int a]] => pure (Prim.convert (mode.mode flag) w s a)
+    | .neg mode, .int w s _, [[.int a]] => pure (Prim.neg (mode.mode flag) w s a)
+    | .convert mode, .int w s _, [[.int a]] => pure (Prim.convert (mode.mode flag) w s a)
     | _, _, _ => stuck "a primitive operation on operands of another type"
   let value ← ofPrim (← one false)
   if overflowing then pure (value ++ (← ofPrim (← one true))) else pure value

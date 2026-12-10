@@ -361,7 +361,7 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   /-- `core.check.len`. -/
   | len {S p rp T t} :
       PlaceOk K D S p rp T (.whole t) → T.unsized = true → S.canRead K rp →
-      RValOk S (.len p) (.int D.usize false) (K.len t) S
+      RValOk S (.len p) (.int D.usize false true) (K.len t) S
 
 /-! ## Holds -/
 
