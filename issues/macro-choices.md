@@ -972,3 +972,24 @@ Not done: a wrong-chain reject case for `macro.template.proof` beyond
 `proof-left-to-search.reject`; the lemma bodies in `written-proof.accept`
 are still elided. Both wait for the proof forms of RFCs 0036 and 0046 to
 be on main.
+
+### 2026-12-10, owner on derives for generated types (N6)
+
+The author's first answer to the review forbade any macro use in a
+declaring macro's template, so a generated type could carry no derive.
+The owner: deriving on a generated type is an important use (serde; the
+language's own model types), including derives the user chooses, and
+one bounded extra round would be worth paying for it.
+
+Settled: a template may write `#[derive(..)]` on a type it declares, run
+inside the same use on the value just built, so no round is needed. The
+user chooses further derives with a nested `derive(A, B)` among the
+macro's arguments, which fills a parameter of type `ConstArray<Trait>`;
+`Trait` is a new opaque value like `Type`. The owner chose this spelling
+over `derive = [A, B]`, and asked that a duplicate of a derive the
+template fixes be an error, as duplicate implementations are, not a
+warning. Errors for a chosen derive are reported at the user's entry.
+Passing whole attributes through, and attribute values that name
+functions and types (what serde needs), are a follow-on RFC. Prior art
+read: derive_builder, strum's `EnumDiscriminants`, serde's container and
+field attributes.

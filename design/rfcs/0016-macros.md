@@ -236,9 +236,10 @@ A constant argument, an option and an attribute's value contain no
 `size_of` or `align_of` and name no generated declaration
 (`macro.use.const`). Options run no code of the program
 (`macro.use.options`). And a template of a declaring macro contains no
-macro use, so no generated declaration carries a `derive` of its own; an
-expression macro's template declares no implementation, so nothing
-global appears after the merge. A `Type` macro is of the declaring kind
+`name!(..)` use, and a `derive` it writes on a type it generates is run
+inside the same use (see Derives on a generated type); an expression
+macro's template declares no implementation, so nothing global appears
+after the merge. A `Type` macro is of the declaring kind
 because a type can stand in a signature. The requirements are checked
 after the merge, against written and generated implementations
 together, so two types whose derived implementations need each other
@@ -308,6 +309,69 @@ proposition is met by a fact in scope only when the two are the same
 expression after the macro's values are placed, up to bound names. The
 proof is the one part of a template that is not checked where the macro
 is declared.
+
+### Derives on a generated type
+
+A macro that generates a type usually wants derives on it, and so does
+its user: `serde` on a builder, equality on a model. Both are written as
+derives always are.
+
+```
+macro fn builder<S>(s: Struct<S>, derive: ConstArray<Trait>) -> Items {
+    ..
+    let b: Struct = `
+        #[derive(Clone, $derive)]                   // `Clone` fixed by the author
+        struct $(concat(s.name, "Builder")) { $fields }
+    `;
+    `$b impl $(b.ty) { $setters }`
+}
+
+#[derive(builder(derive(PartialEq, Serialize)))]    // the rest chosen by the user
+struct Request { url: u32, retries: u32 }
+```
+
+A derive written in the template is the ordinary derive macro of that
+trait, run on the struct value the template just produced, inside the
+same use (`macro.derive.generated`). A derive macro reads only the
+syntax of the type it is given, and the outer macro holds that syntax,
+so nothing is looked up across uses: there is no second pass over the
+package, and uses stay independent and parallel. The cost is what
+`#[derive(Clone)]` costs on a written struct of that shape.
+
+The user's choice travels as `Trait` values (`macro.value.trait`). A
+`Trait` is to a trait what `Type` is to a type: opaque, placed where a
+trait is written, passed to `require`. The nested `derive(..)` is the
+spelling the language already has once, for the model type
+(`#[model(derive(..))]`); it becomes the general form.
+
+Consequences, each chosen with the owner on 2026-12-10:
+
+- The template may use the members of a derive it fixed (`.clone()` on
+  the builder above) and not those of a chosen one, which it does not
+  know. It cannot ask which traits were chosen.
+- A chosen derive that the generated type cannot support is an error at
+  the user's entry, naming the generating macro. One case is worth
+  knowing: a chosen `PartialEq` needs a model with derived relations on
+  the generated type, which only the macro's author can add.
+- A chosen derive that the template already fixes is an error, as two
+  implementations of one trait are. Adding a fixed derive to a template
+  is therefore a breaking change for the macro's users.
+- "Has a derive macro for this kind of item" is checked where the macro
+  is declared for a fixed derive and at the use for a chosen one; it is
+  one lookup.
+
+derive_builder (`#[builder(derive(..))]`) and strum
+(`strum_discriminants(derive(..))`) arrived at the same spelling. Both
+later needed to pass whole attributes through to the generated type and
+its fields, and serde's attributes name functions, modules, types and
+bounds, as strings. Those are left to a follow-on RFC: attribute values
+that refer to functions and types, and placing a field's data attributes
+on a generated field. Proverb's attributes are typed values, so
+forwarding all of them is safe where those crates need a whitelist.
+
+The owner also said that one bounded extra round of expansion would be
+acceptable for a real use that this cannot serve. None is known, and the
+design has none.
 
 ### Wrapping a function
 
@@ -427,6 +491,7 @@ examples are package cases under `litmus-packages/macros/`, paper source.
 | `macro.value.var` | `litmus-packages/macros/hidden-var.reject.json`, `litmus-packages/macros/shared-var.accept.json`, `litmus-packages/macros/unshared-name.reject.json`, `litmus-packages/macros/var-never-declared.reject.json`, `litmus-packages/macros/var-wrong-type.reject.json` |
 | `macro.value.generated` | `litmus-packages/macros/builder.accept.json`, `litmus-packages/macros/generated-not-returned.reject.json` |
 | `macro.value.type` | `litmus-packages/macros/requirement-met.accept.json`, `litmus-packages/macros/type-compared.reject.json`, `litmus-packages/macros/type-decides-member.reject.json` |
+| `macro.value.trait` | `litmus-packages/macros/chosen-trait-member.reject.json`, `litmus-packages/macros/generated-type-chosen-derive.accept.json` |
 | `macro.value.array` | `litmus-packages/macros/array-at-run-time.reject.json`, `litmus-packages/macros/array-operations.accept.json` |
 | `macro.template` | `litmus-packages/macros/plain-fn-in-template.accept.json`, `litmus-packages/macros/template-category.reject.json`, `litmus-packages/macros/template-ok-result.accept.json`, `litmus-packages/macros/template-with-type.accept.json`, `litmus-packages/macros/template-without-type.reject.json` |
 | `macro.template.splice` | `litmus-packages/macros/constant-as-literal.accept.json`, `litmus-packages/macros/literal-placed.accept.json`, `litmus-packages/macros/name-not-identifier.reject.json`, `litmus-packages/macros/sequence-in-wrong-position.reject.json`, `litmus-packages/macros/shorthand-is-identifier-only.accept.json`, `litmus-packages/macros/text-looks-up-member.reject.json`, `litmus-packages/macros/type-as-expression.reject.json` |
@@ -443,6 +508,7 @@ examples are package cases under `litmus-packages/macros/`, paper source.
 | `macro.use.const` | `litmus-packages/macros/option-constant.accept.json`, `litmus-packages/macros/option-with-size.reject.json` |
 | `macro.use.expansion` | `litmus-packages/macros/argument-returns.accept.json`, `litmus-packages/macros/bound-once.accept.json`, `litmus-packages/macros/held-across-argument.reject.json`, `litmus-packages/macros/held-then-unrelated.accept.json`, `litmus-packages/macros/new-body-type.reject.json`, `litmus-packages/macros/placed-twice.reject.json` |
 | `macro.derive` | `litmus-packages/macros/derive-by-macro.accept.json`, `litmus-packages/macros/derive-macro-by-name.accept.json`, `litmus-packages/macros/derive-macro-elsewhere.reject.json`, `litmus-packages/macros/derive-macro-wrong-result.reject.json`, `litmus-packages/macros/derive-wrong-subject.reject.json`, `litmus-packages/macros/no-way-to-derive.reject.json`, `litmus-packages/macros/requirement-met.accept.json`, `litmus-packages/macros/shared-var.accept.json`, `litmus-packages/macros/two-derive-macros.reject.json`, `litmus-packages/macros/written-proof.accept.json` |
+| `macro.derive.generated` | `litmus-packages/macros/chosen-derive-duplicate.reject.json`, `litmus-packages/macros/chosen-derive-no-parameter.reject.json`, `litmus-packages/macros/chosen-derive-unmet.reject.json`, `litmus-packages/macros/generated-type-chosen-derive.accept.json`, `litmus-packages/macros/generated-type-fixed-derive.accept.json` |
 | `macro.attr` | `litmus-packages/macros/attribute-not-structural.reject.json`, `litmus-packages/macros/attribute-twice.reject.json`, `litmus-packages/macros/attribute-value.accept.json`, `litmus-packages/macros/conditional-member.accept.json`, `litmus-packages/macros/error-at-field.reject.json`, `litmus-packages/macros/macro-on-field.reject.json`, `litmus-packages/macros/names-from-attributes.accept.json`, `litmus-packages/macros/skipped-member-absent.reject.json` |
 | `macro.require` | `litmus-packages/macros/composed-requirement-unmet.reject.json`, `litmus-packages/macros/requirement-as-test.reject.json`, `litmus-packages/macros/requirement-message.reject.json`, `litmus-packages/macros/requirement-met.accept.json`, `litmus-packages/macros/requirement-unmet.reject.json`, `litmus-packages/macros/requirements-in-a-cycle.accept.json` |
 | `macro.require.bounds` | `litmus-packages/macros/bound-missing.reject.json`, `litmus-packages/macros/bound-written.accept.json` |
@@ -516,6 +582,7 @@ withdrawn, and the case records that the form is rejected.
 | Scala 3 quotes and splices | Typed `Expr[T]`, quotes with splices, checked at the definition | Full reflection over expression trees; cannot add visible members to a type in its stable form |
 | Swift macros | Attached and freestanding roles | Works on syntax in a separate process; each expansion is type-checked |
 | Rust | `#[derive]`, attribute and call forms | Tokens in and out; no type information; checked at each use |
+| derive_builder, strum (Rust) | `builder(derive(..))`, `strum_discriminants(derive(..))`: the user chooses derives for a generated type | Tokens; attributes copied by whitelist because they are untyped |
 | Zig `comptime` | The meta language is the language | Types are values; checked at each instantiation |
 | Haxe build macros | Add members to a type during typing | A macro may read other types, so results depend on an unspecified order |
 
@@ -608,9 +675,11 @@ R4, text introduces a name and never looks one up
 Written by the author in answer to the review and not yet put to the
 owner one by one; each is a restriction that can be lifted later:
 
-- **N6.** A template of a declaring macro contains no macro use, so a
-  generated type cannot carry a `derive`. Lifting it brings back an
-  order between declaring uses.
+- **N6.** Decided 2026-12-10, differently from the author's first
+  answer: a generated type may carry derives, fixed by the template or
+  chosen by the user with a nested `derive(..)`, run inside the same
+  use; a duplicate is an error. Still excluded: `name!(..)` of a macro
+  inside a declaring macro's template.
 - **N7.** A `Type` macro is of the declaring kind, because a type can
   stand in a signature.
 - **N8.** An expression macro's template declares no implementation.

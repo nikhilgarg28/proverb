@@ -78,9 +78,12 @@ program and declarations of other packages. They may not name a
 declaration a macro generates in the same package, nor rely on an
 implementation one generates, nor name a written declaration whose
 signature names one. An expression macro may name any declaration. A
-template of a declaring macro contains no use of a macro. A template of
-an expression macro may contain `name!(..)` uses of expression macros; it
-contains no `derive` or `wrap` attribute and declares no implementation.
+template of a declaring macro contains no `name!(..)` use of a macro. It
+may write `#[derive(..)]` on a type it declares
+(`macro.derive.generated`) and `#[wrap(..)]` on a function it declares.
+A template of an expression macro may contain `name!(..)` uses of
+expression macros; it contains no `derive` or `wrap` attribute and
+declares no implementation.
 
 A package is compiled in this order:
 
@@ -199,6 +202,15 @@ A `Type` is placed in a template and passed to `require`
 asked for its size, and it gives no declaration. So nothing a macro
 generates depends on what a type is.
 
+r[macro.value.trait]
+A `Trait` refers to a trait or a class. It is placed in a template where
+a trait is written, in a derive list or a bound, and it is passed to
+`require`. Like a `Type` it is opaque: it cannot be compared, a macro
+cannot ask what it contains, and it gives a template no members.
+Members come only from a trait the macro names itself
+(`macro.template.opaque`). A `ConstArray<Trait>` placed in a derive list
+gives its entries there in order.
+
 r[macro.value.array]
 `ConstArray<T>` is the sequence of macro code: immutable, with value
 semantics, of values of this chapter or of a type that is `Literal` and
@@ -309,7 +321,9 @@ would be for the same code written there.
 r[macro.use.params]
 Each parameter of a macro that has a use form, after its subject, has as
 its type `Expr<T>`, a type that is `Literal` and `Structural`, or a
-`ConstArray` of either. A type parameter of a macro may carry bounds;
+`ConstArray` of either. A macro with a subject may also have one
+parameter of type `ConstArray<Trait>`, filled as
+`macro.derive.generated` says. A type parameter of a macro may carry bounds;
 they are requirements of each use (`macro.require`). The
 last parameter may instead be the options of `macro.use.options`. A macro
 with another parameter type is rejected where it is declared.
@@ -428,6 +442,45 @@ not traits with derive macros and are unaffected. Which macro derives a
 trait is known from declarations alone. There is no other way to make a
 trait derivable.
 
+r[macro.derive.generated]
+A template of a declaring macro may write `#[derive(..)]` on a struct or
+enum it declares. The entries are traits, classes and macros the macro
+names, and `ConstArray<Trait>` values. When the template gives its
+declaration value, each entry that has a derive macro is used on that
+value, as part of the same use: its result is returned with the
+declaration, the requirements it states are obligations of the use, and
+no other use is consulted. Where the macro is declared, an entry the
+macro names is checked to have a derive macro for that kind of item, and
+the generated type is known to implement it, so the template may use its
+members on values of that type.
+
+The user of a macro chooses further derives with a nested `derive(..)`
+among the macro's arguments: `#[derive(m(derive(A, B), k = v))]`. Each
+entry is a path to a trait or class, resolved where the use is written,
+and the list fills the macro's parameter of type `ConstArray<Trait>`,
+which is empty when no `derive(..)` is given. A macro with no such
+parameter is rejected for a use that gives one. `Model` with
+`#[model(derive(..))]` is this form for the model type the compiler
+generates.
+
+A chosen entry that has no derive macro for the kind of item, whose
+derive macro rejects the generated type, or whose requirement is not
+met, is an error at that entry in the use, naming the macro that
+generated the type. An entry that names a trait the generated type
+already derives is an error at that entry, as two implementations of one
+trait for one type are.
+
+```
+macro fn builder<S>(s: Struct<S>, derive: ConstArray<Trait>) -> Items {
+    ..
+    let b: Struct = `#[derive(Clone, $derive)] struct $(concat(s.name, "Builder")) { $fields }`;
+    ..
+}
+
+#[derive(builder(derive(Debug)))]  struct A { x: u32 }      // accept
+#[derive(builder(derive(Clone)))]  struct B { x: u32 }      // reject: `builder` already derives `Clone`
+```
+
 r[macro.attr]
 `#[attr(v)]` on a field, variant, parameter, static or function attaches
 the constant `v`, whose type is a declared struct or enum that is
@@ -439,7 +492,8 @@ most one value of a type. `attr` has no other effect.
 
 r[macro.require]
 `t.require(X)`, on a `Type` `t`, states that `t` implements the trait or
-belongs to the class `X`; `t.require(X, m)` adds the message `m` to the
+belongs to the class `X`, which is written as a name or is a `Trait`
+value; `t.require(X, m)` adds the message `m` to the
 error if it does not. `e.require(X)` on an `Expr` states it of the
 expression's type, which the macro cannot otherwise name. It gives no
 value. Where the macro is declared, a requirement makes the members of
