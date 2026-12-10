@@ -162,13 +162,9 @@ fn std::perm::impl#1::split	typed trees: a type of the standard library's permis
 fn std::perm::impl#1::join	typed trees: a type of the standard library's permissions
 fn std::perm::impl#1::update	typed trees: a type of the standard library's permissions
 fn std::perm::impl#1::validate_two	typed trees: a type of the standard library's permissions
-fn std::prim::impl#0::wrapping_add	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#0::overflowing_add	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#0::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#0::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#0::wrapping_mul	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#0::overflowing_mul	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#0::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#0::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#0::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#0::rotate_left	elaboration: no fact in scope proves what this needs
@@ -196,13 +192,9 @@ fn std::prim::impl#27::bitor_assign_ok_eq	uses: it uses `std::prim::impl#22`, wh
 fn std::prim::impl#27::bitxor_ok_eq	uses: it uses `std::prim::impl#23`, which is not covered
 fn std::prim::impl#27::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#24`, which is not covered
 fn std::prim::impl#27::not_value_eq	uses: it uses `std::prim::impl#26`, which is not covered
-fn std::prim::impl#28::wrapping_add	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#28::overflowing_add	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#28::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#28::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#28::wrapping_mul	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#28::overflowing_mul	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#28::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#28::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#28::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#28::rotate_left	elaboration: no fact in scope proves what this needs
@@ -230,13 +222,9 @@ fn std::prim::impl#55::bitor_assign_ok_eq	uses: it uses `std::prim::impl#50`, wh
 fn std::prim::impl#55::bitxor_ok_eq	uses: it uses `std::prim::impl#51`, which is not covered
 fn std::prim::impl#55::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#52`, which is not covered
 fn std::prim::impl#55::not_value_eq	uses: it uses `std::prim::impl#54`, which is not covered
-fn std::prim::impl#56::wrapping_add	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#56::overflowing_add	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#56::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#56::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#56::wrapping_mul	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#56::overflowing_mul	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#56::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#56::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#56::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#56::rotate_left	elaboration: no fact in scope proves what this needs
@@ -264,13 +252,9 @@ fn std::prim::impl#83::bitor_assign_ok_eq	uses: it uses `std::prim::impl#78`, wh
 fn std::prim::impl#83::bitxor_ok_eq	uses: it uses `std::prim::impl#79`, which is not covered
 fn std::prim::impl#83::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#80`, which is not covered
 fn std::prim::impl#83::not_value_eq	uses: it uses `std::prim::impl#82`, which is not covered
-fn std::prim::impl#84::wrapping_add	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#84::overflowing_add	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#84::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#84::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#84::wrapping_mul	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#84::overflowing_mul	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#84::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#84::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#84::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#84::rotate_left	elaboration: no fact in scope proves what this needs
@@ -298,13 +282,9 @@ fn std::prim::impl#111::bitor_assign_ok_eq	uses: it uses `std::prim::impl#106`, 
 fn std::prim::impl#111::bitxor_ok_eq	uses: it uses `std::prim::impl#107`, which is not covered
 fn std::prim::impl#111::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#108`, which is not covered
 fn std::prim::impl#111::not_value_eq	uses: it uses `std::prim::impl#110`, which is not covered
-fn std::prim::impl#112::wrapping_add	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#112::overflowing_add	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#112::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#112::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#112::wrapping_mul	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#112::overflowing_mul	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#112::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#112::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#112::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#112::rotate_left	elaboration: no fact in scope proves what this needs
@@ -332,13 +312,9 @@ fn std::prim::impl#139::bitor_assign_ok_eq	uses: it uses `std::prim::impl#134`, 
 fn std::prim::impl#139::bitxor_ok_eq	uses: it uses `std::prim::impl#135`, which is not covered
 fn std::prim::impl#139::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#136`, which is not covered
 fn std::prim::impl#139::not_value_eq	uses: it uses `std::prim::impl#138`, which is not covered
-fn std::prim::impl#140::wrapping_add	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#140::overflowing_add	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#140::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#140::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#140::wrapping_mul	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#140::overflowing_mul	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#140::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#140::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#140::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#140::rotate_left	elaboration: no fact in scope proves what this needs
