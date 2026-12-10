@@ -1,6 +1,6 @@
 # RFC 0044: Termination of implementations by their form
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/impl-termination.md
 - **Supersedes:** none
 
