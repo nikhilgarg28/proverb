@@ -136,7 +136,8 @@ pub fn std_declarations_checked(
     let mut out = std_declarations(resolved, checked, pointer_width);
     let named = typed_out::emit_std_named(resolved, checked);
     let supers = supertrait_impls(&named);
-    // Each round leaves out at least one more declaration, or stops.
+    // Each round leaves out at least one more declaration, or stops; a
+    // round leaves out every body the checker rejects.
     for _ in 0..out.len() {
         let trees: Vec<_> = out
             .iter()
@@ -148,15 +149,24 @@ pub fn std_declarations_checked(
             break;
         };
         let program = program.after(c::prelude());
-        let Err(e) = c::check::check_program_with(&program, Some(&crate::from_typed::FactSearch))
-        else {
+        // Every rejected body in one pass; a rejection outside a body ends
+        // the pass at that declaration.
+        let rejected =
+            match c::check::check_program_each(&program, Some(&crate::from_typed::FactSearch)) {
+                Ok((_, failed)) => failed,
+                Err(e) => vec![e],
+            };
+        let mut left_out = false;
+        for e in rejected {
+            let key = format!("fn {}", e.decl);
+            if let Some((_, outcome)) = out.iter_mut().find(|(k, o)| *k == key && o.is_ok()) {
+                *outcome = Err(("check", e.to_string()));
+                left_out = true;
+            }
+        }
+        if !left_out {
             break;
-        };
-        let key = format!("fn {}", e.decl);
-        let Some((_, outcome)) = out.iter_mut().find(|(k, o)| *k == key && o.is_ok()) else {
-            break;
-        };
-        *outcome = Err(("check", e.to_string()));
+        }
         uses_only_covered(&mut out, &supers);
     }
     out

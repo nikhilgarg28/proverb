@@ -20,6 +20,7 @@ use crate::proof_kernel::{CheckedLogicEnv, Definition, Inductive, Term};
 use crate::runtime_model;
 use crate::syntax::ModelOrigin;
 use std::cell::RefCell;
+use std::rc::Rc;
 
 /// Type and term arguments for the parameters of a signature.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -848,7 +849,9 @@ fn admit(program: &Program) -> Result<CheckedLogicEnv, String> {
 /// of the function being checked.
 pub struct Kernel<'p> {
     pub program: &'p Program,
-    env: RefCell<Result<CheckedLogicEnv, String>>,
+    /// Shared by the kernels [`Kernel::scoped`] makes: the program's
+    /// definitions are admitted once.
+    env: Rc<RefCell<Result<CheckedLogicEnv, String>>>,
     pub scope: Vec<TyParam>,
 }
 
@@ -1292,8 +1295,18 @@ impl<'p> Kernel<'p> {
     pub fn new(program: &'p Program) -> Kernel<'p> {
         Kernel {
             program,
-            env: RefCell::new(admit(program)),
+            env: Rc::new(RefCell::new(admit(program))),
             scope: vec![],
+        }
+    }
+
+    /// This kernel under the type parameters `scope`: the same admitted
+    /// environment, not admitted again.
+    pub fn scoped(&self, scope: Vec<TyParam>) -> Kernel<'p> {
+        Kernel {
+            program: self.program,
+            env: Rc::clone(&self.env),
+            scope,
         }
     }
 

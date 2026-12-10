@@ -3412,8 +3412,7 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
         // Every supertrait is implemented for the type, under the
         // implementation's own parameters and bounds.
         if !t.supers.is_empty() {
-            let mut under = Kernel::new(p);
-            under.scope = i.type_params.clone();
+            let under = k.scoped(i.type_params.clone());
             let mut sigma = vec![("Self".to_string(), i.ty.clone())];
             sigma.extend(t.params.iter().cloned().zip(i.args.iter().cloned()));
             for s in &t.supers {
@@ -3445,8 +3444,7 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
         // The witness has the trait's interface type at the implementation's
         // receiver, arguments and associated types, under its parameters.
         {
-            let mut under = Kernel::new(p);
-            under.scope = i.type_params.clone();
+            let under = k.scoped(i.type_params.clone());
             let assocs = t
                 .assocs
                 .iter()
@@ -3508,8 +3506,7 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
                         .collect(),
                 }
             };
-            let mut under = Kernel::new(p);
-            under.scope = [i.type_params.clone(), fs.type_params.clone()].concat();
+            let under = k.scoped([i.type_params.clone(), fs.type_params.clone()].concat());
             if !(tys(&fs) == tys(&exp)
                 && ret(&fs) == ret(&exp)
                 && fs.type_params.len() == exp.type_params.len()
@@ -4043,7 +4040,35 @@ pub fn check_program(p: &Program) -> Chk<()> {
 /// resolved to, by function and id, for elaboration to write in. The
 /// program with them written in is the one this pass checked.
 pub fn check_program_with(p: &Program, search: Option<&dyn Search>) -> Chk<super::Fills> {
+    check_program_bodies(p, search, None)
+}
+
+/// `check_program_with`, going on past a function body the checker
+/// rejects: the fills of the bodies it takes, and each rejection, by
+/// function. A rejection outside a body still ends the check.
+pub fn check_program_each(
+    p: &Program,
+    search: Option<&dyn Search>,
+) -> Chk<(super::Fills, Vec<CoreError>)> {
+    let mut failed = vec![];
+    let fills = check_program_bodies(p, search, Some(&mut failed))?;
+    Ok((fills, failed))
+}
+
+fn check_program_bodies(
+    p: &Program,
+    search: Option<&dyn Search>,
+    mut failed: Option<&mut Vec<CoreError>>,
+) -> Chk<super::Fills> {
     let mut out = vec![];
+    // A rejected body ends the check, or is recorded and the check goes on.
+    let mut reject = |e: CoreError| match failed.as_deref_mut() {
+        Some(v) => {
+            v.push(e);
+            Ok(())
+        }
+        None => Err(e),
+    };
     let mut k = Kernel::new(p);
     if let Some(e) = k.admission_error() {
         return Err(CoreError::new(Rule::SyntaxDecls, e));
@@ -4097,9 +4122,10 @@ pub fn check_program_with(p: &Program, search: Option<&dyn Search>) -> Chk<super
     for (name, (sig, body)) in &p.erased_fns {
         if let Some(body) = body {
             k.scope = sig.type_params.clone();
-            let fs = check_fn_with(&k, sig, body, search).map_err(|e| e.in_decl(name))?;
-            if !fs.is_empty() {
-                out.push((name.clone(), fs));
+            match check_fn_with(&k, sig, body, search) {
+                Ok(fs) if !fs.is_empty() => out.push((name.clone(), fs)),
+                Ok(_) => {}
+                Err(e) => reject(e.in_decl(name))?,
             }
         }
     }
@@ -4110,9 +4136,10 @@ pub fn check_program_with(p: &Program, search: Option<&dyn Search>) -> Chk<super
             );
         };
         k.scope = sig.type_params.clone();
-        let fs = check_fn_with(&k, sig, body, search).map_err(|e| e.in_decl(name))?;
-        if !fs.is_empty() {
-            out.push((name.clone(), fs));
+        match check_fn_with(&k, sig, body, search) {
+            Ok(fs) if !fs.is_empty() => out.push((name.clone(), fs)),
+            Ok(_) => {}
+            Err(e) => reject(e.in_decl(name))?,
         }
     }
     Ok(out)
