@@ -1674,7 +1674,7 @@ fn inline_modules_and_path_attributes_use_logical_identities() {
     w.write("Proverb.toml", "[package]\nname = \"paths\"\n");
     w.write(
         "src/lib.prvb",
-        "#[when(true, path = \"chosen.prvb\")]\nmod source;\n\
+        "#[cfg_attr(true, path = \"chosen.prvb\")]\nmod source;\n\
          mod inline {\n\
             mod child;\n\
             fn helper() -> u32 { crate::source::value() }\n\
@@ -1778,7 +1778,7 @@ fn cfg_selects_list_elements_and_validates_the_remaining_form() {
     w.write(
         "src/main.prvb",
         r#"
-#[when(all(), when(true, derive(Copy)))]
+#[cfg_attr(all(), cfg_attr(true, derive(Copy)))]
 struct Pair { #[cfg(false)] gone: Missing, kept: u32 }
 enum Shape { Value(#[cfg(false)] Missing, u32), #[cfg(false)] Hidden(Missing) }
 fn pick(#[cfg(false)] gone: Missing, x: u32) -> u32 { x }
@@ -1816,7 +1816,7 @@ fn main() {
             "unknown configuration option",
         ),
         (
-            "#[when(false, decreases(1))] fn main() {}",
+            "#[cfg_attr(false, decreases(1))] fn main() {}",
             "unsupported conditional attribute",
         ),
         (

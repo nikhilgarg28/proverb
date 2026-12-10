@@ -257,25 +257,7 @@ impl Selector<'_> {
             Span::new(span.start + t.start, span.start + t.end)
         };
         match name {
-            "cfg" | "when" | "cfg_attr" => {
-                if name == "cfg_attr" {
-                    let t = &tokens.tokens[begin];
-                    let text = tokens.text;
-                    let now = format!(
-                        "{}when{}",
-                        &text[..t.start as usize],
-                        &text[t.end as usize..]
-                    );
-                    self.diags.push(
-                        Diagnostic::new(
-                            OLD_SPELLING,
-                            "`cfg_attr` is now written `when`",
-                            name_span,
-                            "not written so",
-                        )
-                        .fix(format!("write `{now}`"), name_span, "when"),
-                    );
-                }
+            "cfg" | "cfg_attr" => {
                 tokens.require(Kind::LParen)?;
                 let p = tokens.predicate(0)?;
                 let selected = self.evaluate(&p, span);
@@ -376,7 +358,7 @@ impl Selector<'_> {
                     return Err(format!("unsupported conditional attribute `{name}`"));
                 }
                 // Consume the payload of an ordinary attribute. Preserve its token
-                // spans when `when` copies it into the selected tree.
+                // spans when `cfg_attr` copies it into the selected tree.
                 Self::skip_payload(tokens)?;
                 let payload = &tokens.tokens[begin + 1..tokens.at];
                 let string_value = |payload: &[Tok]| {
@@ -424,7 +406,7 @@ impl Selector<'_> {
                         "not an attribute of Proverb",
                     )
                     .note(
-                        "the attributes are `derive`, `cfg`, `when`, `test`, `path`, \
+                        "the attributes are `derive`, `cfg`, `cfg_attr`, `test`, `path`, \
                          `decreases` and `attr`",
                     ),
                 );
@@ -503,7 +485,7 @@ impl Selector<'_> {
         }
         let mut selected = parent_selected;
         let mut test_marker = None;
-        // a derive list seen so far, and whether a `when` supplied it; the
+        // a derive list seen so far, and whether a `cfg_attr` supplied it; the
         // parser reports a second list written directly
         let mut saw_derive: Option<bool> = None;
         if node.kind() == Kind::CfgExpr {
