@@ -16,6 +16,7 @@ pub const NAMED_STD: Code = Code(110);
 pub const BODY_TO_COME: Code = Code(111);
 
 pub const INTERFACE_MEMBER: Code = Code(112);
+pub const GLOB_IMPORT: Code = Code(113);
 
 pub const UNDECIDED_QUALIFIER: Code = Code(114);
 pub const TRUSTED_DECLARATION: Code = Code(115);
@@ -38,6 +39,7 @@ pub const ALL: &[Code] = &[
     NAMED_STD,
     BODY_TO_COME,
     INTERFACE_MEMBER,
+    GLOB_IMPORT,
     UNDECIDED_QUALIFIER,
     TRUSTED_DECLARATION,
     PATTERN_BINDINGS,

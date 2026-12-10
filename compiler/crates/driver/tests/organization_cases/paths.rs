@@ -171,26 +171,3 @@ fn module_files_agree_with_rustc() {
         );
     }
 }
-
-#[test]
-fn named_imports_take_precedence_over_globs_in_either_order() {
-    let scratch = Scratch::new();
-    for (index, imports) in [
-        "use crate::named::pick; use crate::wild::*;",
-        "use crate::wild::*; use crate::named::pick;",
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let directory = scratch.0.join(index.to_string());
-        let source = format!(
-            "mod named {{ pub fn pick() -> bool {{ true }} }}
-             mod wild {{ pub fn pick() -> u32 {{ 7u32 }} }}
-             {imports} fn probe() -> bool {{ pick() }}"
-        );
-        package(&directory, "fixture", "", &source);
-        write(&directory, "src/lib.rs", &source);
-        check(imports, "rustc", &rustc(&directory, "fixture", &[]), None);
-        check(imports, "Proverb", &proverb(&directory, &[]), None);
-    }
-}
