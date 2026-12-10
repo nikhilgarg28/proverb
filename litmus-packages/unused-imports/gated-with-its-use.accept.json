@@ -1,0 +1,13 @@
+{
+  "question": "Is an import used only by test code accepted when it carries the test gate?",
+  "spec": [
+    "mod.use.unused",
+    "cfg.selection"
+  ],
+  "rfc": "0050",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\nversion=\"1.0.0\"\n",
+    "app/src/lib.prvb": "mod math {\n    pub fn add(a: u32, b: u32) -> u32 { a }\n    pub fn sub(a: u32, b: u32) -> u32 { a }\n    pub struct Pair { pub a: u32 }\n}\n#[cfg(test)]\nuse crate::math::add;\n\n#[test]\nfn adds() { assert(add(1u32, 2u32) == 1u32); }\n"
+  }
+}

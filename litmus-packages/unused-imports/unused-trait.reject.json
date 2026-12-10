@@ -1,0 +1,17 @@
+{
+  "question": "Is an anonymous trait import rejected when no method call resolves through the trait?",
+  "spec": [
+    "mod.use.unused",
+    "mod.method.outside"
+  ],
+  "rfc": "0050",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\nversion=\"1.0.0\"\n",
+    "app/src/lib.prvb": "mod show { pub trait Show { fn show(&self) -> u32; } impl Show for u32 { fn show(&self) -> u32 { 0u32 } } }\nuse crate::show::Show as _;\n\nfn f(x: u32) -> u32 { x }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "unused import"
+  }
+}

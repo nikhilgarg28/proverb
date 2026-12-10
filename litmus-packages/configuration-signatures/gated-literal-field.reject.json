@@ -1,0 +1,16 @@
+{
+  "question": "May configuration remove one field of a struct literal, now that the struct's fields are the same in every configuration?",
+  "spec": [
+    "cfg.placement"
+  ],
+  "rfc": "0050",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\nversion=\"1.0.0\"\n",
+    "app/src/lib.prvb": "pub struct Stats { count: u32, calls: u32 }\npub fn zero() -> Stats { Stats { count: 0u32, #[cfg(debug_assertions)] calls: 0u32 } }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "configuration cannot change a signature"
+  }
+}
