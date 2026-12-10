@@ -307,10 +307,11 @@ def run : IO Unit := do
       [fnTree (some (ty "u32")) [stmt site]] ["P0200"]
     check "wrong runtime result after an assumption expression"
       [fnTree (some (ty "bool")) [letTree "h" site, stmt (lit "42u32")]] ["P0200"]
-  for kind in ["ProveExpr", "UnfoldExpr"] do
-    let proof := node kind [path "P"]
-    check "a proof expression cannot supply runtime data"
-      [fnTree (some (ty "bool")) [stmt proof]] ["P0200"]
+  check "a proof expression cannot supply runtime data"
+    [fnTree (some (ty "bool")) [stmt (node "ProveExpr" [path "P"])]] ["P0200"]
+  -- `unfold!` is a logical term, never run-time code (RFC 0046)
+  check "unfold! in run-time code"
+    [fnTree (some (ty "bool")) [stmt (node "UnfoldExpr" [path "P"])]] ["P0213"]
   let unsupportedBody := checkAll #[sourceFile [fnTree none [stmt (node "UnknownExpr" [])]]] false
   assertThat "body-only skip retains signature coverage"
     (unsupportedBody.1[0]!.uses.size == 1 && unsupportedBody.1[0]!.skipped.any (fun (_, _, _, _, _, root) => !root))

@@ -14,6 +14,15 @@ error[P0219]: more than one declared bound supplies the member `raw`
    = generic bodies use only their declared trait evidence
 help: write a fully qualified call naming the intended trait application
 
+error[P0247]: the trait `Growing` requires itself
+  --> app/main.prvb:12:7
+   |
+12 | trait Growing<A>: Growing<(A, A)> { fn leaf(n: u32) -> u32; }
+   |       ^^^^^^^ required again through its own requirements
+   |
+   = `Growing` requires `Growing`
+help: remove one of these supertraits or `where` bounds
+
 error[P0203]: no declared bound of `T` supplies the member `leaf`
   --> app/main.prvb:13:55
    |

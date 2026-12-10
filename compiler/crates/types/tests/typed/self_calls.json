@@ -1958,7 +1958,8 @@
   "path": 0,
   "paths": [
     "self_calls::impl#3::join",
-    "self_calls::E"
+    "self_calls::E",
+    "std::logical::Model"
   ],
   "file": 0,
   "node": 508,
@@ -1968,6 +1969,15 @@
         "path": 1,
         "args": [],
         "indices": []
+      }
+    },
+    {
+      "assoc": {
+        "trait": 2,
+        "name": "M",
+        "args": [
+          0
+        ]
       }
     }
   ],
@@ -2018,14 +2028,14 @@
         "stmts": [],
         "tail": {
           "node": 536,
-          "ty": 0,
+          "ty": 1,
           "role": "runtime",
           "kind": {
             "use": {
               "mode": "move",
               "place": {
                 "node": 536,
-                "ty": 0,
+                "ty": 1,
                 "role": "term",
                 "kind": {
                   "model": {
@@ -2548,7 +2558,8 @@
     "self_calls::E::left",
     "self_calls::E",
     "self_calls::Join::join",
-    "self_calls::impl#3"
+    "self_calls::impl#3",
+    "std::logical::Model"
   ],
   "file": 0,
   "node": 657,
@@ -2558,6 +2569,15 @@
         "path": 1,
         "args": [],
         "indices": []
+      }
+    },
+    {
+      "assoc": {
+        "trait": 4,
+        "name": "M",
+        "args": [
+          0
+        ]
       }
     },
     "prop",
@@ -2571,7 +2591,7 @@
   "terms": [
     {
       "node": 676,
-      "ty": 1,
+      "ty": 2,
       "role": "prop",
       "kind": {
         "logicOp": {
@@ -2635,12 +2655,19 @@
             },
             {
               "node": 698,
-              "ty": 0,
+              "ty": 1,
               "role": "term",
               "kind": {
-                "variant": {
-                  "variant": "A",
-                  "fields": []
+                "model": {
+                  "node": 698,
+                  "ty": 0,
+                  "role": "runtime",
+                  "kind": {
+                    "variant": {
+                      "variant": "A",
+                      "fields": []
+                    }
+                  }
                 }
               }
             }
@@ -2650,7 +2677,7 @@
     },
     {
       "node": 713,
-      "ty": 1,
+      "ty": 2,
       "role": "prop",
       "kind": {
         "logicOp": {
@@ -2714,12 +2741,19 @@
             },
             {
               "node": 735,
-              "ty": 0,
+              "ty": 1,
               "role": "term",
               "kind": {
-                "variant": {
-                  "variant": "A",
-                  "fields": []
+                "model": {
+                  "node": 735,
+                  "ty": 0,
+                  "role": "runtime",
+                  "kind": {
+                    "variant": {
+                      "variant": "A",
+                      "fields": []
+                    }
+                  }
                 }
               }
             }
@@ -2740,7 +2774,7 @@
         }
       ],
       "needs": [],
-      "ret": 2,
+      "ret": 3,
       "result": null,
       "gives": [],
       "attrs": {
@@ -2759,16 +2793,16 @@
       ],
       "body": {
         "node": 705,
-        "ty": 3,
+        "ty": 4,
         "stmts": [],
         "tail": {
           "node": 708,
-          "ty": 3,
+          "ty": 4,
           "role": "proof",
           "kind": {
             "prove": {
               "node": 713,
-              "ty": 1,
+              "ty": 2,
               "role": "prop",
               "kind": {
                 "logicOp": {
@@ -2832,12 +2866,19 @@
                     },
                     {
                       "node": 735,
-                      "ty": 0,
+                      "ty": 1,
                       "role": "term",
                       "kind": {
-                        "variant": {
-                          "variant": "A",
-                          "fields": []
+                        "model": {
+                          "node": 735,
+                          "ty": 0,
+                          "role": "runtime",
+                          "kind": {
+                            "variant": {
+                              "variant": "A",
+                              "fields": []
+                            }
+                          }
                         }
                       }
                     }

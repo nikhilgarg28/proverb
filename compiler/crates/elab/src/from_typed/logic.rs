@@ -88,6 +88,10 @@ struct This {
     domains: Vec<c::Tm>,
     /// How many of `locals` are logical parameters.
     logical: usize,
+    /// For a fn with a measure, `#[decreases(m)]`, the measure over
+    /// `locals`: a recursive call is a call of the recursion, the binder
+    /// after `locals` (`logic.fn.total`).
+    fuel: Option<c::Tm>,
 }
 
 impl This {
@@ -96,6 +100,11 @@ impl This {
     /// proofs, whose types may mention `p`, so a recursive call may pass
     /// any arguments for them. Empty when there are none.
     fn generalized(&self, p: t::LocalId) -> Vec<usize> {
+        // A fn with a measure recurses through its recursion, never a
+        // hypothesis, and the measure's bound is the fn's own binders.
+        if self.fuel.is_some() {
+            return vec![];
+        }
         (self.logical..self.locals.len())
             .filter(|&j| self.locals[j] != p)
             .collect()
@@ -1135,7 +1144,7 @@ impl Types<'_> {
             } => self.logic_if(e, cond, then, els.as_deref(), s),
             K::If { .. } => unsupported(e.node, "a named `if` in logical code"),
             K::Block(b) => self.logic_block(b, s),
-            K::Unfold { call } => Ok(self.unfold(call, s)?.1),
+            K::Unfold { call } => self.unfold(call, s),
             K::Final(x) => self.final_value(e, *x, s),
             K::Struct { fields, base: None } => {
                 let (_, adt, _) = self.adt_at(e.node, e.ty)?;
@@ -1240,7 +1249,9 @@ impl Types<'_> {
         let t::Ty::Proof(p) = self.d.ty(e.ty) else {
             return unsupported(e.node, "a proof of this type");
         };
-        if !matches!(self.d.term(*p).kind, t::ExprKind::Hole) {
+        let at_impl = matches!(&e.kind, t::ExprKind::Call { callee, .. }
+            if self.member_at_impl(self.d.path_of(callee.item), value));
+        if !at_impl && !matches!(self.d.term(*p).kind, t::ExprKind::Hole) {
             return self.term(self.d.term(*p), s);
         }
         match &e.kind {
@@ -1260,15 +1271,31 @@ impl Types<'_> {
 
     /// The type of `value`, a call of the logic fn `path`: the fn's type
     /// instantiated at the call's arguments, generic ones and proofs
-    /// included.
+    /// included. A call of a trait's member at a known implementation
+    /// names the implementation's fn, whose type (its own restated
+    /// contract) is the one instantiated.
+    pub(super) fn member_at_impl(&self, path: &str, value: &c::Tm) -> bool {
+        let mut head = value;
+        while let c::Tm::App { f, .. } = head {
+            head = f;
+        }
+        self.env.members.contains_key(path)
+            && matches!(head, c::Tm::Const { name, .. }
+                if name != path && self.env.logic_types.contains_key(name))
+    }
+
     pub(super) fn call_result(&self, path: &str, value: &c::Tm) -> Option<c::Tm> {
-        let mut ty = self.env.logic_types.get(path)?.clone();
         let mut spine = vec![];
         let mut head = value;
         while let c::Tm::App { f, a } = head {
             spine.push((**a).clone());
             head = f;
         }
+        let path = match head {
+            c::Tm::Const { name, .. } if self.env.logic_types.contains_key(name) => name,
+            _ => path,
+        };
+        let mut ty = self.env.logic_types.get(path)?.clone();
         for a in spine.iter().rev() {
             let c::Tm::Pi { body, .. } = ty else {
                 return None;
@@ -1385,11 +1412,13 @@ impl Types<'_> {
         })
     }
 
-    /// `unfold!(f(args))` (`logic.unfold`): the proposition that the call
-    /// is the callee's body at the arguments, and its proof, `Eq.refl` of
-    /// the call, which the kernel checks by unfolding `f` once. The body is
-    /// `f`'s definition applied to the arguments.
-    pub(super) fn unfold(&self, call: &t::Expr, s: &mut Scope) -> R<(c::Tm, c::Tm)> {
+    /// `unfold!(f(args))` (`logic.unfold.application`, RFC 0046): the
+    /// callee's body at the arguments, one layer (`opening::one_layer`).
+    /// It is the call's value by the kernel's conversion, which unfolds
+    /// `f` once, so a proof at the opened form is accepted at the call's
+    /// and back (`logic.unfold.open`); the type checker has already
+    /// checked that this declaration may open `f`.
+    pub(super) fn unfold(&self, call: &t::Expr, s: &mut Scope) -> R<c::Tm> {
         let t::ExprKind::Call { callee, args, .. } = &call.kind else {
             return unsupported(call.node, "`unfold!` of something other than a call");
         };
@@ -1405,12 +1434,30 @@ impl Types<'_> {
                 .map_or(path, |f| f.as_str()),
             _ => path,
         };
-        let Some(super::LogicDef { value, holes, .. }) = self.env.logic_fns.get(path) else {
+        let Some(super::LogicDef {
+            value, holes, fuel, ..
+        }) = self.env.logic_fns.get(path)
+        else {
             return unsupported(
                 call.node,
                 "`unfold!` of a logic fn whose definition does not lower",
             );
         };
+        // A fn with a measure opens to its functional at the call's
+        // arguments, its recursion the fn itself (`logic.fn.total`).
+        if let Some(shape) = fuel {
+            let lhs = self.term(call, s)?;
+            let mut spine = vec![];
+            let mut head = &lhs;
+            while let c::Tm::App { f, a } = head {
+                spine.push((**a).clone());
+                head = f;
+            }
+            spine.reverse();
+            let rec = super::fuel::rec_value(shape, path, &spine);
+            spine.push(rec);
+            return Ok(k::apps(k::c(&super::fuel::body_name(path), &[]), spine));
+        }
         if !matches!(value, c::Tm::Lam { .. }) {
             return unsupported(call.node, "`unfold!` of a logic fn without a body");
         }
@@ -1430,10 +1477,7 @@ impl Types<'_> {
             head = f;
         }
         spine.reverse();
-        let ty = self.logical_type(call.node, call.ty)?;
-        let rhs = super::opening::one_layer(self.env, head, value, spine);
-        let prop = k::eq(ty.clone(), lhs.clone(), rhs);
-        Ok((prop, k::apps(k::c("Eq.refl", &[1]), [ty, lhs])))
+        Ok(super::opening::one_layer(self.env, head, value, spine))
     }
 
     /// `final!(x)` in a signature (`fn.final`): the model of what the
@@ -1871,6 +1915,9 @@ impl Types<'_> {
         if args.len() != params.len() {
             return unsupported(e.node, "a recursive call with this many arguments");
         }
+        if let Some(measure) = this.fuel.clone() {
+            return self.fuel_call(e, args, needs, measure, s);
+        }
         let found = s.ih.iter().rev().find(|(field, _, p, general)| {
             named_local(&args[*p]) == Some(*field)
                 && (*general
@@ -1934,6 +1981,66 @@ impl Types<'_> {
             .filter(|&j| locals[j] != p_local)
             .map(|j| vals[j].clone());
         Ok(k::apps(ih, taken))
+    }
+
+    /// A recursive call of a fn with a measure: the recursion applied to
+    /// the fn's binders at the call and a proof, left to the search, that
+    /// the measure there is below the fn's own (`logic.fn.total`).
+    fn fuel_call(
+        &self,
+        e: &t::Expr,
+        args: &[t::Expr],
+        needs: &[t::Entry],
+        measure: c::Tm,
+        s: &mut Scope,
+    ) -> R<c::Tm> {
+        let (locals, domains, logical) = {
+            let this = s.this.as_ref().expect("in a logic fn");
+            (this.locals.clone(), this.domains.clone(), this.logical)
+        };
+        let n = locals.len();
+        // The recursion is the binder after the fn's own.
+        let rec = c::Tm::Bound {
+            i: (s.binders.len() - 1 - n) as u32,
+        };
+        let mut own = vec![];
+        for x in &locals {
+            match s.local_at(*x) {
+                Some(v) => own.push(v),
+                None => return unsupported(e.node, "a recursive call where a parameter is hidden"),
+            }
+        }
+        let mut vals: Vec<c::Tm> = own[..logical].to_vec();
+        for a in args {
+            let mut t = self.term(a, s)?;
+            let j = vals.len();
+            if domains[j] == k::c("Int", &[]) && self.sort(a.node, a.ty)? == Sort::Nat {
+                t = k::int_of_nat(t);
+            }
+            vals.push(t);
+        }
+        let callee = this_name(&s.this);
+        for need in needs {
+            let j = vals.len();
+            if j >= n {
+                return unsupported(e.node, "a recursive call with this many proofs");
+            }
+            let goal = rebase(&domains[j], j, &vals);
+            let proof = match need {
+                t::Entry::Given(p) => self.term(p, s)?,
+                t::Entry::Hole => self.hole(e.node, goal, &callee, s)?,
+                t::Entry::Perm { .. } => {
+                    return unsupported(e.node, "a permission passed to a logic fn");
+                }
+            };
+            vals.push(proof);
+        }
+        if vals.len() != n {
+            return unsupported(e.node, "a recursive call with this many proofs");
+        }
+        let smaller = k::nat_lt(rebase(&measure, n, &vals), rebase(&measure, n, &own));
+        let proof = self.hole(e.node, smaller, &callee, s)?;
+        Ok(k::apps(rec, vals.into_iter().chain([proof])))
     }
 
     /// `if c { a } else { b }` in logic, on a `bool` condition: `Bool.rec`
@@ -2093,19 +2200,13 @@ impl Types<'_> {
         else {
             return unsupported(tail.node, "this statement in logic");
         };
-        let (ty, value) = match &e.kind {
-            t::ExprKind::Unfold { call } => self.unfold(call, s)?,
-            _ => {
-                let value = self.term(e, s)?;
-                let ty = match self.d.ty(e.ty) {
-                    t::Ty::Proof(_) => self.proof_type(e, &value, s)?,
-                    _ => match self.entry_type(e.node, e.ty, s)? {
-                        (c::LogicalTy::Ty { r#type }, false) => r#type,
-                        _ => return unsupported(e.node, "a permission in logic"),
-                    },
-                };
-                (ty, value)
-            }
+        let value = self.term(e, s)?;
+        let ty = match self.d.ty(e.ty) {
+            t::Ty::Proof(_) => self.proof_type(e, &value, s)?,
+            _ => match self.entry_type(e.node, e.ty, s)? {
+                (c::LogicalTy::Ty { r#type }, false) => r#type,
+                _ => return unsupported(e.node, "a permission in logic"),
+            },
         };
         let expect = expect.map(|g| super::holes::shift(g, 1));
         let body = s.under(Some(*local), |s| {
@@ -2213,6 +2314,7 @@ impl Types<'_> {
             .rev()
             .fold(ret.clone(), |r, d| pi(d.clone(), r));
         let mut holes = vec![];
+        let mut fuel = None;
         let value = match (&f.body, &f.attrs.lang) {
             _ if !with_body => k::c("True", &[]),
             (None, Some(item)) => match logic_lang_item(item) {
@@ -2223,6 +2325,21 @@ impl Types<'_> {
             (Some(b), _) => {
                 let mut scope = Scope::new(&[], &[], names);
                 let params: Vec<_> = f.params.iter().map(|q| q.local).collect();
+                // A measure: the body is the functional, under one more
+                // binder, the recursion (`logic.fn.total`).
+                let measure = match &f.decreases {
+                    Some(m) if member.is_none() => {
+                        if !binders.is_empty() {
+                            return unsupported(node, "a generic logic fn with `#[decreases]`");
+                        }
+                        if self.sort(m.node, m.ty)? != Sort::Nat {
+                            return unsupported(m.node, "a measure that is not a `Nat`");
+                        }
+                        let mut s = new_scope();
+                        Some(self.under_all(&locals, &mut s, |s| self.term(m, s))?)
+                    }
+                    _ => None,
+                };
                 scope.this = Some(This {
                     path: self.d.path_of(self.d.path).to_string(),
                     params,
@@ -2230,13 +2347,18 @@ impl Types<'_> {
                     locals: locals.clone(),
                     domains: domains.clone(),
                     logical: f.generic.len(),
+                    fuel: measure.clone(),
                 });
                 scope.holes = Some(vec![]);
                 // A lemma's proof is due at its proposition.
                 let expect = matches!(self.d.ty(f.ret), t::Ty::Proof(_)).then_some(&ret);
-                let mut body = self.under_all(&locals, &mut scope, |s| match &b.tail {
+                let lower_body = |s: &mut Scope| match &b.tail {
                     Some(tail) => self.logic_stmts(&b.stmts, tail, expect, s),
                     None => self.logic_block(b, s),
+                };
+                let mut body = self.under_all(&locals, &mut scope, |s| match measure {
+                    Some(_) => s.under(None, lower_body),
+                    None => lower_body(s),
                 })?;
                 // A `Nat` body of a fn returning `Int` is that `Int`.
                 let body_ty = b.tail.as_ref().map(|t| t.ty).unwrap_or(b.ty);
@@ -2246,6 +2368,19 @@ impl Types<'_> {
                     body = k::int_of_nat(body);
                 }
                 holes = scope.holes.take().unwrap_or_default();
+                if let Some(measure) = measure {
+                    let shape = super::fuel::Fuel {
+                        domains: domains.clone(),
+                        ret: ret.clone(),
+                        measure,
+                        level: if expect.is_some() { 0 } else { 1 },
+                    };
+                    body = c::Tm::Lam {
+                        domain: Box::new(super::fuel::rec_domain(&shape)),
+                        body: Box::new(body),
+                    };
+                    fuel = Some(shape);
+                }
                 domains.iter().rev().fold(body, |b, d| c::Tm::Lam {
                     domain: Box::new(d.clone()),
                     body: Box::new(b),
@@ -2268,7 +2403,12 @@ impl Types<'_> {
                 body: Box::new(v),
             };
         }
-        Ok(super::LogicDef { ty, value, holes })
+        Ok(super::LogicDef {
+            ty,
+            value,
+            holes,
+            fuel,
+        })
     }
 
     fn under_all<T>(

@@ -14,7 +14,7 @@ core-semantics/incomplete-whole.reject.prvb: P0205
 core-semantics/integer-out-of-range.reject.prvb: P0207
 gen-assoc/abstract-in-generic.reject.prvb: P0200
 gen-assoc/definition-names-itself.reject.prvb: P0236
-gen-assoc/definitions-name-each-other.reject.prvb: P0236
+gen-assoc/definitions-name-each-other.reject.prvb: P0236 P0236
 gen-assoc/linear-item-undeclared.reject.prvb: P0225
 gen-assoc/two-bounds-two-types.reject.prvb: P0200
 gen-impl/overlapping.reject.prvb: P0235
@@ -55,6 +55,9 @@ type-numeric/tuple-accessor.reject.prvb: P0217 P0217
 type-numeric/tuple-arity.reject.prvb: P0206
 type-numeric/unsigned-negation.reject.prvb: P0206
 types-class/linear-field-undeclared.reject.prvb: P0216
+types-finite/direct.reject.prvb: P0248
+types-finite/through-argument.reject.prvb: P0248
+types-finite/through-associated.reject.prvb: P0248
 types-primitive/unfixed-number-out-of-i32.reject.prvb: P0207
 values-drop/not-discard-with-drop.reject.prvb: P0216
 values-second-class/ref-not-storable.reject.prvb: P0217

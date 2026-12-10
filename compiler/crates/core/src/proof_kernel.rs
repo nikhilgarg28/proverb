@@ -1177,6 +1177,44 @@ impl CheckedLogicEnv {
         self.kernel.preserve_definitions = old;
         result.map(|result| self.kernel.output(result))
     }
+    /// The type of an open term under a checked telescope, as the kernel
+    /// infers it (unreduced). A proof-building convenience: the candidate
+    /// built from it is checked again when admitted.
+    pub fn infer_in_context<'a>(
+        &mut self,
+        domains: impl IntoIterator<Item = &'a Term>,
+        term: &Term,
+    ) -> Result<Term> {
+        let mut context = self.checked_context(domains)?;
+        let term = self.kernel.input(term)?;
+        let ty = self.kernel.infer(&mut context, term)?;
+        Ok(self.kernel.output(ty))
+    }
+
+    /// The weak head normal form of an open term under a checked telescope.
+    pub fn whnf_in_context<'a>(
+        &mut self,
+        domains: impl IntoIterator<Item = &'a Term>,
+        term: &Term,
+    ) -> Result<Term> {
+        let mut context = self.checked_context(domains)?;
+        let term = self.kernel.input(term)?;
+        self.kernel.infer(&mut context, term)?;
+        let term = self.kernel.whnf(&mut context, term)?;
+        Ok(self.kernel.output(term))
+    }
+
+    /// The universe level of an open type under a checked telescope.
+    pub fn sort_in_context<'a>(
+        &mut self,
+        domains: impl IntoIterator<Item = &'a Term>,
+        ty: &Term,
+    ) -> Result<u32> {
+        let mut context = self.checked_context(domains)?;
+        let ty = self.kernel.input(ty)?;
+        self.kernel.sort_of(&mut context, ty)
+    }
+
     /// Expose the head of a checked type, including beneath its Pi telescope.
     /// This is a proof-search convenience, not a certificate: consumers must
     /// still check the candidate against the original obligation.

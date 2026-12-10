@@ -1087,7 +1087,11 @@ partial def lowerShape (inds : List ProofKernel.Inductive) (L : List (String × 
 /-- A shape with its kernel types, for `EnumModel.modelTerm`. -/
 partial def lowered (inds : List ProofKernel.Inductive) (L : List (String × KTy)) (names : List String) (bound : List (Option Shape)) :
     Shape → Except String EnumModel.Lowered
-  | s@(.scalar _) => return .scalar (← lowerShape inds L names bound s)
+  | s@(.scalar A) => do
+    let modelOf ← match A with
+      | .var x => if names.contains (modelFnName x) then some <$> lower inds L names bound (.var (modelFnName x)) else pure none
+      | _ => pure none
+    return .scalar (← lowerShape inds L names bound s) modelOf
   | s@(.record n fs) => do
     let fields ← fs.toList.mapM fun e => lowered inds L names bound e.2
     return .record (← lowerShape inds L names bound s) fields (RuntimeModel.marker { name := n }).1
@@ -1579,6 +1583,139 @@ def entriesConvert (P : Program) (sig other : FnSig KTm KTy) : Bool := Id.run do
     L := L ++ [entry g.1 g.2]
   return true
 
+/-! ## Termination by form (RFC 0044) and finite types (RFC 0045) -/
+
+/-- The size of a type (`core.check.impl.founded`): each name and type
+parameter written in it, each occurrence counted; pointers, arrays,
+slices, tuples and function types count as names; logical types and
+indices count nothing. -/
+partial def tySize : Ty → Nat
+  | .ptr T | .slice T | .array T _ => 1 + tySize T
+  | .tuple Ts | .named _ Ts _ | .assoc _ _ Ts _ => 1 + (Ts.map tySize).sum
+  | .fnPtr _ Ts R | .externFn Ts R => 1 + ((R :: Ts).map tySize).sum
+  | .logical _ => 0
+  | _ => 1
+
+/-- `goal` is smaller (`strict`) or not larger than `head`: its size is
+less (not more), and no type parameter occurs in it more often. -/
+def sizedBelow (strict : Bool) (goal head : List Ty) : Bool :=
+  let size (Ts : List Ty) := (Ts.map tySize).sum
+  let occ (Ts : List Ty) (a : String) := ((Ts.flatMap tyParamsOf).filter (· == a)).length
+  (if strict then size goal < size head else size goal ≤ size head) &&
+    (goal.flatMap tyParamsOf).all fun a => occ goal a ≤ occ head a
+
+/-- A goal `X, B..` is below the head `H, A..`: `X` is smaller than `H`, or
+not larger and the whole goal smaller (`core.check.impl.founded`). -/
+def goalBelow (goal head : List Ty) : Bool :=
+  match goal, head with
+  | X :: _, H :: _ => sizedBelow true [X] [H] || (sizedBelow false [X] [H] && sizedBelow true goal head)
+  | _, _ => false
+
+partial def namesAssoc : Ty → Bool
+  | .assoc .. => true
+  | .ptr T | .slice T | .array T _ => namesAssoc T
+  | .tuple Ts | .named _ Ts _ => Ts.any namesAssoc
+  | .fnPtr _ Ts R | .externFn Ts R => (R :: Ts).any namesAssoc
+  | _ => false
+
+/-- The goals (receiver first) of the projections a type names, outermost. -/
+partial def assocGoals : Ty → List (List Ty)
+  | .assoc _ _ Ts _ => [Ts]
+  | .ptr T | .slice T | .array T _ => assocGoals T
+  | .tuple Ts | .named _ Ts _ => Ts.flatMap assocGoals
+  | .fnPtr _ Ts R | .externFn Ts R => (R :: Ts).flatMap assocGoals
+  | _ => []
+
+/-- Each implementation's head names no associated type, each bound is
+below the head and names no associated type, its parameters in the head
+(`core.check.impl.founded`), and each associated type it gives names
+associated types only of goals below the head, not nested
+(`core.check.impl.founded.assoc`). Checked once per implementation; no
+other termination analysis runs. -/
+def Program.foundedOk (P : Program) : Chk Unit := do
+  for i in P.impls do
+    let head := i.ty :: i.args
+    let bad (rule detail : String) : Chk Unit :=
+      throw (err rule s!"the implementation of {i.trait}: {detail}")
+    if head.any namesAssoc then
+      bad "core.check.impl.founded" "its type or arguments name an associated type"
+    let inHead := head.flatMap tyParamsOf
+    for q in i.typeParams do
+      for b in q.bounds do
+        let goal := (CTy.param q.name : Ty) :: b.args
+        if b.args.any namesAssoc then
+          bad "core.check.impl.founded" s!"the bound {q.name}: {b.trait} names an associated type"
+        unless (goal.flatMap tyParamsOf).all inHead.contains do
+          bad "core.check.impl.founded" s!"the bound {q.name}: {b.trait} names a parameter not in its type or arguments"
+        unless goalBelow goal head do
+          bad "core.check.impl.founded" s!"the bound {q.name}: {b.trait} is not below the implemented type"
+    for (N, T) in i.assocTys do
+      for g in assocGoals T do
+        if g.any namesAssoc then
+          bad "core.check.impl.founded.assoc" s!"{N} names an associated type of an associated type"
+        unless goalBelow g head do
+          bad "core.check.impl.founded.assoc" s!"{N} names an associated type of a type not below the implemented type"
+
+/-- What a type holds inline (`types.decl.finite`): declarations by name,
+associated types as `I|N`, and type parameters; a declaration holds the
+arguments for the parameters it holds inline (`held`), an associated type
+every part of its receiver and arguments. -/
+partial def holdsInline (held : List (String × List Bool)) : Ty → List String × List String
+  | .param a => ([], [a])
+  | .tuple Ts => all held Ts
+  | .array T _ | .slice T => holdsInline held T
+  | .named n Ts _ =>
+    match held.lookup n with
+    | none => ([], [])
+    | some hs =>
+      let (ns, ps) := all held ((Ts.zip hs).filterMap fun (T, h) => if h then some T else none)
+      (n :: ns, ps)
+  | .assoc I N Ts _ =>
+    let (ns, ps) := all held Ts
+    ((I ++ "|" ++ N) :: ns, ps)
+  | _ => ([], [])
+where
+  all (held : List (String × List Bool)) (Ts : List Ty) : List String × List String :=
+    Ts.foldl (fun (ns, ps) T => let (n, p) := holdsInline held T; (ns ++ n, ps ++ p)) ([], [])
+
+/-- No struct or enum holds a value of its own type inline
+(`types.decl.finite`): followed from a declaration, what it holds inline
+never leads back to it. An associated type holds what each
+implementation gives for it. -/
+def Program.finiteOk (P : Program) : Chk Unit := do
+  let decls : List (String × List String × List Ty) :=
+    P.structs.map (fun d => (d.name, d.typeParams.map (·.name), d.fields.map (·.2)))
+      ++ P.enums.map (fun d => (d.name, d.typeParams.map (·.name), d.variants.flatMap (·.2)))
+  -- which parameters each holds inline, to a fixed point
+  let mut held : List (String × List Bool) := decls.map fun (n, ps, _) => (n, ps.map fun _ => false)
+  -- each round adds a parameter or ends
+  for _ in [:(decls.map (·.2.1.length)).sum + 1] do
+    let next := decls.map fun (n, ps, Ts) =>
+      let inline := Ts.flatMap fun T => (holdsInline held T).2
+      (n, ps.map inline.contains)
+    if next == held then break
+    held := next
+  let assocEdges (node : String) : List String :=
+    match node.splitOn "|" with
+    | [I, N] => P.impls.filter (·.trait == I) |>.flatMap fun i =>
+        ((i.assocTys.lookup N).map fun T => (holdsInline held T).1).getD []
+    | _ => []
+  let edges (node : String) : List String :=
+    match decls.find? (·.1 == node) with
+    | some (_, _, Ts) => Ts.flatMap fun T => (holdsInline held T).1
+    | none => assocEdges node
+  for (n, _, _) in decls do
+    let mut seen : List String := []
+    let mut next := edges n
+    let mut fuel := decls.length + P.impls.length + 2
+    while !next.isEmpty && !seen.contains n && fuel > 0 do
+      fuel := fuel - 1
+      let fresh := next.eraseDups.filter (!seen.contains ·)
+      seen := seen ++ fresh
+      next := fresh.flatMap edges
+    if seen.contains n then
+      throw { decl := n, rule := "types.decl.finite", detail := s!"{n} holds a value of its own type inline" }
+
 /-- Each implementation is the only one that applies to its type and trait
 arguments, gives every associated type, and names for each runtime member
 a function whose signature is the member's, with `Self` and the trait's
@@ -1692,6 +1829,9 @@ def Program.check (P : Program) : Chk Unit := do
   -- Every logical declaration is admitted before anything uses it.
   if let .error e := ProofKernel.admits P.env P.inductives P.definitions then
     throw { decl := "", rule := "core.syntax.decls", detail := e }
+  -- termination by form (RFC 0044) and finite types (RFC 0045)
+  P.foundedOk
+  P.finiteOk
   -- A Copy type has no cleanup: no `Drop`, not `!Discard` (`types.class.copy`).
   for d in P.structs do
     if d.copy && (!d.plain || d.linear) then

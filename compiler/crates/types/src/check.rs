@@ -400,7 +400,15 @@ struct Fcx<'c, 'r> {
     /// checking the operation before a `by`: each type is recorded, for
     /// what it owes (`ops.by.ops`)
     by_operands: bool,
+    /// The type a constructor about to be checked is expected to have,
+    /// where that is the structural model of a runtime struct or enum
+    /// (RFC 0044 T6): its arguments are found there, and its parts read
+    /// at their models.
+    model_expected: Option<Ty>,
     by_types: Vec<(u32, Ty)>,
+    /// each `unfold!` of the body, by its call's node, for the access
+    /// rules once the call's types are known (`logic.unfold.lookup`)
+    unfolds: Vec<(u32, Span)>,
 }
 
 /// The types made most often, made once.
@@ -603,7 +611,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             logic: false,
             logic_literals: Vec::new(),
             by_operands: false,
+            model_expected: None,
             by_types: Vec::new(),
+            unfolds: Vec::new(),
             common: Common {
                 unit: Ty::default(),
                 bool: Ty::default(),
@@ -1709,6 +1719,224 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    /// `unfold!(f(args))` (`logic.unfold.application`): the call is
+    /// logical code, and `f` a logic function with a body; the term has
+    /// the call's type. Where it is written decides nothing here: in a
+    /// signature or a body alike it is a term.
+    fn unfold(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
+        let Some(c) = exprs(n).first().copied() else {
+            return self.error_ty();
+        };
+        if !self.logic {
+            self.report(
+                Diagnostic::new(
+                    codes::LOGICAL_IN_RUNTIME,
+                    "`unfold!` is logical code, not run-time code",
+                    n.span(),
+                    "in run-time code",
+                )
+                .note("`unfold!` names a logical body; it is written in contracts and proofs")
+                .help("state what you need in a proof, as `prove!(f(x) === unfold!(f(x)))`"),
+            );
+            self.logical(|s| s.check(c, None));
+            return self.error_ty();
+        }
+        let t = self.logical(|s| s.check(c, exp));
+        if !matches!(c.kind(), K::CallExpr | K::MethodCall) {
+            self.report(
+                Diagnostic::new(
+                    codes::UNFOLD_NOT_OPENABLE,
+                    "`unfold!` opens a call of a logic function",
+                    c.span(),
+                    "not a call",
+                )
+                .help("write the call whose body to open: `unfold!(f(x))`"),
+            );
+            return self.error_ty();
+        }
+        let callee = self
+            .calls
+            .iter()
+            .rev()
+            .find(|(i, ..)| *i == c.index())
+            .map(|c| c.1);
+        self.unfolds.push((c.index(), c.span()));
+        if let Some(fid) = callee {
+            let sig = &self.cx.sigs.fns[fid.0 as usize];
+            // a trait member's body is its implementation's, chosen by the
+            // access rules (`logic.unfold.lookup`)
+            let has_body = sig.trait_owner.is_some()
+                || sig.logic
+                    && self
+                        .cx
+                        .reader
+                        .tree(sig.file)
+                        .node(sig.node)
+                        .child(K::Block)
+                        .is_some();
+            if !has_body {
+                let name = sig.name.clone();
+                let why = if sig.logic {
+                    "a logic function with no body has nothing to open"
+                } else {
+                    "only a logic function's body can be opened; a run-time function's cannot"
+                };
+                self.report(Diagnostic::new(
+                    codes::UNFOLD_NOT_OPENABLE,
+                    format!("`{name}` has no logical body to open"),
+                    c.span(),
+                    why,
+                ));
+                return self.error_ty();
+            }
+        }
+        t
+    }
+
+    /// Whether this declaration may open the body `unfold!` names at the
+    /// call `node` (`logic.unfold.lookup`, `logic.unfold.helpers`,
+    /// `logic.unfold.defaults`, `logic.unfold.generic`): a free logic
+    /// function from its module or a descendant; an implementation's
+    /// member only from a member of an implementation for the same type
+    /// constructor, in the implementation's module or a descendant, and
+    /// only where the implementation is known and supplies the member.
+    fn unfold_access(&mut self, node: u32, span: Span) {
+        let Some((fid, args)) = self
+            .calls
+            .iter()
+            .rev()
+            .find(|(i, ..)| *i == node)
+            .map(|(_, f, a)| (*f, a.clone()))
+        else {
+            return;
+        };
+        let sigs = self.cx.sigs;
+        let world = &self.cx.reader.resolved.world;
+        let callee = &sigs.fns[fid.0 as usize];
+        let module_of = |file: FileId| world.file(file).module;
+        let here = module_of(self.file);
+        let deny = |s: &mut Self, why: String, help: &str| {
+            s.report(
+                Diagnostic::new(
+                    codes::UNFOLD_ACCESS,
+                    format!(
+                        "this declaration may not open the body of `{}`",
+                        callee.name
+                    ),
+                    span,
+                    "opened here",
+                )
+                .note(why)
+                .help(help.to_string()),
+            );
+        };
+        // the implementation whose member is opened, if any
+        let imp_id = match (callee.owner, callee.trait_owner) {
+            (None, None) => {
+                if !world.is_descendant(module_of(callee.file), here) {
+                    deny(
+                        self,
+                        format!(
+                            "`{}` may be opened only in the module that declares it and the modules inside it",
+                            callee.name
+                        ),
+                        "state the fact you need as a lemma beside the function, and use the lemma here",
+                    );
+                }
+                return;
+            }
+            (Some(i), _) => i,
+            (None, Some(tr)) => {
+                // a trait member: the implementation the call selects
+                let receiver = callee
+                    .bounds
+                    .first()
+                    .map(|b| self.tys.subst(b.receiver, &args));
+                let receiver = receiver.map(|r| self.final_type(r));
+                let head = receiver.and_then(|r| self.head_of(r));
+                let Some(head) = head else {
+                    deny(
+                        self,
+                        "the call is resolved through a bound, so no implementation's body is known here".into(),
+                        "open the body where the implementation is known, or use the trait's declared contract",
+                    );
+                    return;
+                };
+                let found = sigs.impls.iter().enumerate().find(|(_, imp)| {
+                    matches!(&imp.interface, Some((Def::Item(t), _)) if *t == tr)
+                        && self.head_of(imp.self_ty) == Some(head)
+                });
+                let Some((i, imp)) = found else {
+                    return;
+                };
+                let supplied = imp
+                    .methods
+                    .iter()
+                    .any(|m| sigs.fns[m.0 as usize].name == callee.name);
+                if !supplied {
+                    deny(
+                        self,
+                        format!(
+                            "the implementation takes the trait's default for `{}`, which has no implementation's context",
+                            callee.name
+                        ),
+                        "supply the member in the implementation to open it",
+                    );
+                    return;
+                }
+                ImplId(i as u32)
+            }
+        };
+        let imp = &sigs.impls[imp_id.0 as usize];
+        let imp_head = self.head_of(imp.self_ty);
+        let mine = self.f.owner.map(|o| &sigs.impls[o.0 as usize]);
+        let same_type =
+            mine.is_some_and(|m| self.head_of(m.self_ty) == imp_head && imp_head.is_some());
+        if !same_type {
+            let why = if self.f.owner.is_none() && self.f.trait_owner.is_some() {
+                "a trait's default has no implementation's context".to_string()
+            } else {
+                "an implementation's member may be opened only by a member of an implementation for the same type".to_string()
+            };
+            deny(
+                self,
+                why,
+                "state the fact you need as a lemma in the implementation, and use the lemma here",
+            );
+            return;
+        }
+        if !world.is_descendant(module_of(imp.file), here) {
+            deny(
+                self,
+                "an implementation's member may be opened only in the implementation's module and the modules inside it".into(),
+                "state the fact you need as a lemma in the implementation, and use the lemma here",
+            );
+        }
+    }
+
+    /// A type's outermost constructor, as `logic.unfold.context` compares
+    /// them: a struct, enum or union, or a built-in type; none for a
+    /// parameter or a projection.
+    fn head_of(&mut self, t: Ty) -> Option<(u8, u64)> {
+        let t = self.shallow(t);
+        Some(match self.tys.kind(t) {
+            Kind::Adt(id, _) => (0, id.0 as u64),
+            Kind::Int(i) => (1, i as u64),
+            Kind::Float(w) => (2, w as u64),
+            Kind::Bool => (3, 0),
+            Kind::Char => (4, 0),
+            Kind::Str => (5, 0),
+            Kind::Tuple(l) => (6, self.tys.len(l) as u64),
+            Kind::Array(..) => (7, 0),
+            Kind::Slice(_) => (8, 0),
+            Kind::Std(s, _) => (9, s as u64),
+            Kind::Nat => (10, 0),
+            Kind::LogicInt => (11, 0),
+            Kind::Prop => (12, 0),
+            _ => return None,
+        })
+    }
+
     /// Check logical code.
     fn logical<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
         let was = std::mem::replace(&mut self.logic, true);
@@ -1833,6 +2061,48 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             _ => None,
         }
+    }
+
+    /// `<S<A..> as Model>::M` for a runtime struct or enum `S` whose model
+    /// is structural: the logical type of `S`'s parts at their models,
+    /// indexed by `S`'s own parameters (`types.logical.model.structural`,
+    /// RFC 0044 T6). Its declaration and arguments.
+    fn model_view(&mut self, t: Ty) -> Option<(ItemId, List)> {
+        let t = self.resolved_type(t);
+        let t = self.shallow(t);
+        let Kind::Associated(tr, _, l) = self.tys.kind(t) else {
+            return None;
+        };
+        if Some(tr) != self.cx.sigs.model_trait || self.tys.len(l) != 1 {
+            return None;
+        }
+        let receiver = self.shallow(self.tys.at(l, 0));
+        match self.tys.kind(receiver) {
+            Kind::Adt(id, args) if self.cx.sigs.adts.get(&id).is_some_and(|a| !a.logical) => {
+                Some((id, args))
+            }
+            _ => None,
+        }
+    }
+
+    /// The arguments of a struct or enum `id` built or matched where `ty`
+    /// is expected: those of its structural model if `ty` is one, with
+    /// `true`; fresh ones otherwise.
+    fn adt_arguments(&mut self, id: ItemId, ty: Option<Ty>) -> (Vec<Ty>, bool) {
+        if let Some(ty) = ty
+            && let Some((view, l)) = self.model_view(ty)
+            && view == id
+        {
+            return (self.tys.list(l).to_vec(), true);
+        }
+        let n = self.cx.sigs.adts[&id].generics.len();
+        (self.fresh_args(n), false)
+    }
+
+    /// A part of a struct or enum as read in its structural model: the
+    /// part's model.
+    fn part_model(&mut self, t: Ty) -> Ty {
+        self.model_projection(t).unwrap_or(t)
     }
 
     /// `<t as Model>::M`, as far as it is known here.
@@ -2232,6 +2502,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .help("use a signed type, or subtract from a larger value");
                 self.report(d);
             }
+        }
+        for (node, span) in std::mem::take(&mut self.unfolds) {
+            self.unfold_access(node, span);
         }
         let mut calls = std::mem::take(&mut self.calls);
         let mut call_impls: Vec<Option<Vec<CallImpl>>> = Vec::with_capacity(calls.len());
@@ -3400,6 +3673,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     fn check_inner(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
         let result = std::mem::take(&mut self.result);
+        if matches!(n.kind(), K::CallExpr | K::StructExpr | K::PathExpr) {
+            self.model_expected = match exp {
+                Some(e) if self.logic && self.model_view(e.ty).is_some() => Some(e.ty),
+                _ => None,
+            };
+        }
         match n.kind() {
             K::Block => {
                 self.result = result;
@@ -3475,7 +3754,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::Hole if exp.is_some_and(|e| self.kind(e.ty) == Kind::Proof) => {
                 exp.map_or_else(|| self.unknown(), |e| e.ty)
             }
-            K::ProveExpr | K::UnfoldExpr | K::AssumeExpr => {
+            // `unfold!(f(args))`: a logical term of `f`'s result type, one
+            // layer of `f`'s body at `args` (`logic.unfold.application`)
+            K::UnfoldExpr => self.unfold(n, exp),
+            K::ProveExpr | K::AssumeExpr => {
                 let prop = self.mk(Kind::Prop);
                 let proof = self.mk(Kind::Proof);
                 let parts = exprs(n);
@@ -3505,13 +3787,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             s.check(*p, Some(&exp));
                         }
                     }
-                    // `unfold!(f(args))`: the call is logical code; the
-                    // equation it proves is the proof stage's
-                    _ => {
-                        if let Some(c) = parts.first() {
-                            s.check(*c, None);
-                        }
-                    }
+                    _ => {}
                 });
                 // The logical checker verifies which proposition the proof
                 // inhabits. Concrete runtime contexts can already reject it.
@@ -3940,6 +4216,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// The type of what a path names, used as a value.
     fn path_value(&mut self, n: Node<'r>) -> Ty {
+        let expected = self.model_expected.take();
         let Some(last) = last_segment(n) else {
             return self.unknown();
         };
@@ -4011,6 +4288,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         );
                         self.not_a_value(last, msg);
                         return self.error_ty();
+                    }
+                    if let Some(t) = expected
+                        && self.adt_arguments(id, Some(t)).1
+                    {
+                        return t;
                     }
                     let args = self.fresh_args(adt.generics.len());
                     let l = self.tys.mk_list(&args);
@@ -4211,6 +4493,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     fn call(&mut self, n: Node<'r>) -> Ty {
+        let expected = self.model_expected.take();
         let Some(callee) = n.children().find(|c| is_expr(c.kind())) else {
             return self.unknown();
         };
@@ -4240,7 +4523,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     (ItemKind::Struct, _)
                         if self.cx.sigs.adts.get(&id).is_some_and(|a| a.tuple) =>
                     {
-                        self.tuple_struct_literal(n, id, &args)
+                        self.tuple_struct_literal(n, id, &args, expected)
                     }
                     (ItemKind::Struct | ItemKind::Enum | ItemKind::Union, _) => {
                         let noun = item.kind.noun();
@@ -4258,18 +4541,24 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let Some(adt) = self.cx.sigs.adts.get(&id) else {
                     return self.unchecked_args(&args);
                 };
-                let targs = self.fresh_args(adt.generics.len());
-                let payload: Vec<Ty> = adt.variants[i as usize]
+                let (targs, model) = self.adt_arguments(id, expected);
+                let mut payload: Vec<Ty> = adt.variants[i as usize]
                     .payload
                     .iter()
                     .map(|t| self.tys.subst(*t, &targs))
                     .collect();
+                if model {
+                    payload = payload.into_iter().map(|t| self.part_model(t)).collect();
+                }
                 let what = format!(
                     "the variant `{}::{}`",
                     adt.name, adt.variants[i as usize].name
                 );
                 let decl = Some((adt.file, adt.variants[i as usize].span));
                 self.payload_args(n, &args, &payload, &what, decl);
+                if model && let Some(t) = expected {
+                    return t;
+                }
                 let l = self.tys.mk_list(&targs);
                 self.mk(Kind::Adt(id, l))
             }
@@ -4807,10 +5096,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // a proof of a `forall` applied to values: a proof of its body at
         // them, whose proposition the kernel finds (`logic.prop.forall`)
         if self.tys.kind(t) == Kind::Proof {
+            // each argument is a term, its type as found: a number nothing
+            // fixes is a `Nat` (`types.logical`)
             let was = std::mem::replace(&mut self.logic, true);
             for a in args {
-                let t = self.check(*a, None);
-                self.absorb(t);
+                self.check(*a, None);
             }
             self.logic = was;
             return t;
@@ -5914,7 +6204,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         let name = name_tok.text(self.text).to_string();
         let shown = self.show(bty);
-        match self.kind(bty) {
+        // a field of a structural model is the field's model
+        let (bkind, model) = match self.model_view(bty) {
+            Some((id, l)) => (Kind::Adt(id, l), true),
+            None => (self.kind(bty), false),
+        };
+        match bkind {
             Kind::Adt(id, l) => {
                 let adt = &self.cx.sigs.adts[&id];
                 if adt.kind != AdtKind::Struct {
@@ -5943,6 +6238,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         }
                         let args = self.tys.list(l).to_vec();
                         let ty = self.tys.subst(adt.fields[i].ty, &args);
+                        if model {
+                            return self.part_model(ty);
+                        }
                         if let Kind::Param(j) = self.tys.kind(adt.fields[i].ty) {
                             self.note_default_field(n, bty, j as usize, ty);
                         }
@@ -6794,6 +7092,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     fn struct_expr(&mut self, n: Node<'r>) -> Ty {
+        let expected = self.model_expected.take();
         let Some(path) = n.child(K::PathExpr) else {
             return self.unknown();
         };
@@ -6843,7 +7142,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             return self.error_ty();
         }
-        let args = self.fresh_args(adt.generics.len());
+        let (args, model) = self.adt_arguments(id, expected);
+        let adt = &self.cx.sigs.adts[&id];
         let mut given: Vec<(String, Span)> = Vec::new();
         for init in &inits {
             let Some(name_tok) = init.child(K::Ident) else {
@@ -6880,7 +7180,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         self.field_init(*init, None);
                         continue;
                     }
-                    let ty = self.tys.subst(adt.fields[i].ty, &args);
+                    let mut ty = self.tys.subst(adt.fields[i].ty, &args);
+                    if model {
+                        ty = self.part_model(ty);
+                    }
                     let exp = Exp {
                         ty,
                         why: Some(Why {
@@ -6939,15 +7242,24 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 ),
             ));
         }
+        if model && let Some(t) = expected {
+            return t;
+        }
         let l = self.tys.mk_list(&args);
         self.mk(Kind::Adt(id, l))
     }
 
     /// `Name(e, ..)`: a tuple struct built by position
     /// (`types.struct.tuple.literal`).
-    fn tuple_struct_literal(&mut self, n: Node<'r>, id: ItemId, args: &[Node<'r>]) -> Ty {
+    fn tuple_struct_literal(
+        &mut self,
+        n: Node<'r>,
+        id: ItemId,
+        args: &[Node<'r>],
+        expected: Option<Ty>,
+    ) -> Ty {
+        let (targs, model) = self.adt_arguments(id, expected);
         let adt = &self.cx.sigs.adts[&id];
-        let targs = self.fresh_args(adt.generics.len());
         if args.len() != adt.fields.len() {
             let given = args.len();
             self.report(Diagnostic::new(
@@ -6977,7 +7289,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.absorb(t);
                 continue;
             }
-            let ty = self.tys.subst(field.ty, &targs);
+            let mut ty = self.tys.subst(field.ty, &targs);
+            if model {
+                ty = self.part_model(ty);
+            }
             let exp = Exp {
                 ty,
                 why: Some(Why {
@@ -6987,6 +7302,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }),
             };
             self.check(a, Some(&exp));
+        }
+        if model && let Some(t) = expected {
+            return t;
         }
         let l = self.tys.mk_list(&targs);
         self.mk(Kind::Adt(id, l))
@@ -7594,23 +7912,31 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let def = self.cx.reader.def(self.file, last.index());
         let (made, payload, what): (Ty, Vec<Ty>, String) = match def {
             Some(Def::Variant(id, i)) => {
-                let Some(adt) = self.cx.sigs.adts.get(&id) else {
+                if !self.cx.sigs.adts.contains_key(&id) {
                     return;
-                };
-                let args = self.fresh_args(adt.generics.len());
-                let payload: Vec<Ty> = adt.variants[i as usize]
+                }
+                // a variant of a structural model holds its parts' models
+                let (args, model) = self.adt_arguments(id, Some(ty));
+                let adt = &self.cx.sigs.adts[&id];
+                let mut payload: Vec<Ty> = adt.variants[i as usize]
                     .payload
                     .iter()
                     .map(|t| self.tys.subst(*t, &args))
                     .collect();
-                let l = self.tys.mk_list(&args);
                 let what = format!("`{}::{}`", adt.name, adt.variants[i as usize].name);
-                (self.mk(Kind::Adt(id, l)), payload, what)
+                let made = if model {
+                    payload = payload.into_iter().map(|t| self.part_model(t)).collect();
+                    ty
+                } else {
+                    let l = self.tys.mk_list(&args);
+                    self.mk(Kind::Adt(id, l))
+                };
+                (made, payload, what)
             }
             Some(Def::Item(id)) if self.cx.sigs.adts.get(&id).is_some_and(|a| a.tuple) => {
+                let (args, model) = self.adt_arguments(id, Some(ty));
                 let adt = &self.cx.sigs.adts[&id];
-                let args = self.fresh_args(adt.generics.len());
-                let fields: Vec<Ty> = adt
+                let mut fields: Vec<Ty> = adt
                     .fields
                     .iter()
                     .map(|f| {
@@ -7621,13 +7947,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         }
                     })
                     .collect();
+                if model {
+                    fields = fields.into_iter().map(|t| self.part_model(t)).collect();
+                }
                 for (i, f) in adt.fields.iter().enumerate() {
                     if p.kind() == K::TupleStructPat && !self.visible(f.vis, adt.file) {
                         self.field_not_visible(last, adt, i);
                     }
                 }
-                let l = self.tys.mk_list(&args);
-                (self.mk(Kind::Adt(id, l)), fields, format!("`{}`", adt.name))
+                let made = if model {
+                    ty
+                } else {
+                    let l = self.tys.mk_list(&args);
+                    self.mk(Kind::Adt(id, l))
+                };
+                (made, fields, format!("`{}`", adt.name))
             }
             Some(Def::Item(id)) => {
                 if let Some(&t) = self.cx.sigs.values.get(&id) {
@@ -7759,9 +8093,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             return;
         };
-        let args = self.fresh_args(adt.generics.len());
-        let l = self.tys.mk_list(&args);
-        let made = self.mk(Kind::Adt(adt.item, l));
+        let (args, model) = self.adt_arguments(adt.item, Some(ty));
+        let made = if model {
+            ty
+        } else {
+            let l = self.tys.mk_list(&args);
+            self.mk(Kind::Adt(adt.item, l))
+        };
         let exp = Exp { ty, why: None };
         self.expect(p, made, Some(&exp));
         let mut named = Vec::new();
@@ -7780,6 +8118,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         && !matches!(self.tys.kind(adt.fields[i].ty), Kind::Std(Std::Alive, _))
                     {
                         self.unknown()
+                    } else if model {
+                        let t = self.tys.subst(adt.fields[i].ty, &args);
+                        self.part_model(t)
                     } else {
                         self.tys.subst(adt.fields[i].ty, &args)
                     };

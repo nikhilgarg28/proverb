@@ -25,7 +25,9 @@ use std::mem;
 use proverb_core::chapter13 as c;
 use proverb_typed as t;
 
+mod fuel;
 mod holes;
+mod linear;
 mod logic;
 mod opening;
 mod ranges;
@@ -422,27 +424,42 @@ impl Env {
         }
         env.adts = adts;
         // A logic fn that does not lower keeps none, and its own
-        // elaboration reports why.
-        let mut logic_types = BTreeMap::new();
-        for d in decls {
-            if let t::DeclKind::LogicFn(f) = &d.kind {
+        // elaboration reports why. A logic fn is lowered after the logic
+        // fns its declaration names, so a call meets the callee's
+        // definition (a language item's prelude constant) and `unfold!`
+        // its body. What that order misses (a member opened at its
+        // implementation, a cycle) a later round retries: types and
+        // definitions are lowered in rounds, each taking those not
+        // lowered yet, until a round adds nothing.
+        let logic = logic_fns_in_dependency_order(decls);
+        loop {
+            let mut added = false;
+            for &(d, f) in &logic {
+                let path = d.path_of(d.path);
+                if env.logic_types.contains_key(path) {
+                    continue;
+                }
                 let tys = Types { env: &env, d };
                 if let Ok(ty) = tys.logic_fn_type(f, &local_names(f)) {
-                    logic_types.insert(d.path_of(d.path).to_string(), ty);
+                    env.logic_types.insert(path.to_string(), ty);
+                    added = true;
                 }
             }
-        }
-        env.logic_types = logic_types;
-        let mut logic_fns = BTreeMap::new();
-        for d in decls {
-            if let t::DeclKind::LogicFn(f) = &d.kind {
+            for &(d, f) in &logic {
+                let path = d.path_of(d.path);
+                if env.logic_fns.contains_key(path) || !env.logic_types.contains_key(path) {
+                    continue;
+                }
                 let tys = Types { env: &env, d };
                 if let Ok(v) = tys.logic_fn(f, &local_names(f)) {
-                    logic_fns.insert(d.path_of(d.path).to_string(), v);
+                    env.logic_fns.insert(path.to_string(), v);
+                    added = true;
                 }
             }
+            if !added {
+                break;
+            }
         }
-        env.logic_fns = logic_fns;
         env
     }
 
@@ -470,6 +487,48 @@ impl Env {
     }
 }
 
+/// The logic fns of `decls`, each after the logic fns its declaration
+/// names (depth first, a cycle broken where it closes).
+fn logic_fns_in_dependency_order(decls: &[t::TypedDecl]) -> Vec<(&t::TypedDecl, &t::FnDecl)> {
+    let index: BTreeMap<&str, usize> = decls
+        .iter()
+        .enumerate()
+        .filter(|(_, d)| matches!(d.kind, t::DeclKind::LogicFn(_)))
+        .map(|(i, d)| (d.path_of(d.path), i))
+        .collect();
+    let mut seen = vec![false; decls.len()];
+    let mut out = Vec::with_capacity(index.len());
+    for &root in index.values() {
+        if seen[root] {
+            continue;
+        }
+        seen[root] = true;
+        // (decl, next path of its table to visit)
+        let mut stack = vec![(root, 0usize)];
+        while let Some((i, next)) = stack.last_mut() {
+            let d = &decls[*i];
+            match d.paths.get(*next) {
+                Some(p) => {
+                    *next += 1;
+                    if let Some(&j) = index.get(p.as_str())
+                        && !seen[j]
+                    {
+                        seen[j] = true;
+                        stack.push((j, 0));
+                    }
+                }
+                None => {
+                    if let t::DeclKind::LogicFn(f) = &d.kind {
+                        out.push((d, f));
+                    }
+                    stack.pop();
+                }
+            }
+        }
+    }
+    out
+}
+
 /// A logic fn's definition in Core terms: its type, its value, and the
 /// holes its value leaves to the search (`elab.hole`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -477,6 +536,9 @@ pub struct LogicDef {
     pub ty: c::Tm,
     pub value: c::Tm,
     pub holes: Vec<holes::Hole>,
+    /// A fn with a measure: `value` is its functional, `f.body`
+    /// (`logic.fn.total`).
+    pub fuel: Option<fuel::Fuel>,
 }
 
 /// A form of the source this stage does not elaborate yet.
@@ -649,7 +711,7 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 Some(v) => v.clone(),
                 None => tys.logic_fn(f, &local_names(f))?,
             };
-            if !def.holes.is_empty() {
+            if !def.holes.is_empty() || def.fuel.is_some() {
                 return Ok(Elaborated::Pending(Box::new(Pending {
                     name,
                     file: d.file,
@@ -1136,6 +1198,53 @@ pub(crate) fn fill_definitions(
             c::kernel::lower_closed(t)
                 .or_else(|_| unsupported(node, "a logic fn the kernel does not represent"))
         };
+        if let Some(shape) = &def.fuel {
+            // `f.body`, `f.fuel`, `f`, then the equation `f.unfold`
+            // (`logic.fn.total`).
+            let functional = lower(&value)?;
+            let mut defs = vec![proverb_core::proof_kernel::Definition {
+                name: fuel::body_name(&name),
+                r#type: lower(&fuel::body_type(shape))?,
+                value: functional.clone(),
+                opaque_body: false,
+            }];
+            for f in fuel::definitions(&name, shape) {
+                defs.push(proverb_core::proof_kernel::Definition {
+                    name: f.name,
+                    r#type: lower(&f.ty)?,
+                    value: lower(&f.value)?,
+                    opaque_body: false,
+                });
+            }
+            let mut admitted = true;
+            for d in defs {
+                if admitted && k.admit_definition(d.clone()).is_err() {
+                    failed.push((name.clone(), not_admitted()));
+                    admitted = false;
+                }
+                p.definitions.push(d);
+            }
+            if admitted && shape.level == 1 {
+                let functional = c::kernel::embed(&functional);
+                // A body congruence does not pass leaves the fn without its
+                // equation: `unfold!` of it then finds no proof.
+                if let Ok(theorems) = fuel::equation(&k, &p.inductives, &name, shape, &functional) {
+                    for t in theorems {
+                        let d = proverb_core::proof_kernel::Definition {
+                            name: t.name,
+                            r#type: lower(&t.ty)?,
+                            value: lower(&t.value)?,
+                            opaque_body: false,
+                        };
+                        if k.admit_definition(d.clone()).is_err() {
+                            break;
+                        }
+                        p.definitions.push(d);
+                    }
+                }
+            }
+            continue;
+        }
         let d = proverb_core::proof_kernel::Definition {
             r#type: lower(&def.ty)?,
             value: lower(&value)?,
@@ -3765,12 +3874,6 @@ impl<'a> Body<'a> {
     /// proposition.
     fn fact(&mut self, x: String, e: &t::Expr) -> R<()> {
         let (prop, value) = match &e.kind {
-            t::ExprKind::Unfold { call } => {
-                let mut sc = logic::Scope::in_body(&self.contract, &self.names, self.next_id);
-                let r = self.tys.unfold(call, &mut sc)?;
-                self.next_id = sc.next_id.unwrap_or(self.next_id);
-                r
-            }
             t::ExprKind::Prove(p) => {
                 let prop = self.logic_term(p)?;
                 let id = self.next_id;
@@ -3783,9 +3886,14 @@ impl<'a> Body<'a> {
                 };
                 let value = self.logic_term(e)?;
                 // A lemma's call is typed with its proposition left open:
-                // the callee's result at the arguments.
-                let prop = match (&self.tys.d.term(*p).kind, &e.kind) {
-                    (t::ExprKind::Hole, t::ExprKind::Call { callee, .. }) => {
+                // the callee's result at the arguments. A trait member's
+                // call at a known implementation states the
+                // implementation's own restated contract (RFC 0041).
+                let at_impl = matches!(&e.kind, t::ExprKind::Call { callee, .. }
+                    if self.tys.member_at_impl(self.tys.d.path_of(callee.item), &value));
+                let open = matches!(self.tys.d.term(*p).kind, t::ExprKind::Hole);
+                let prop = match &e.kind {
+                    t::ExprKind::Call { callee, .. } if open || at_impl => {
                         let path = self.tys.d.path_of(callee.item);
                         match self.tys.call_result(path, &value) {
                             Some(prop) => prop,

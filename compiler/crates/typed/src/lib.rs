@@ -182,6 +182,11 @@ pub struct FnDecl {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub result_parts: Vec<LocalId>,
     pub gives: Vec<Give>,
+    /// A logic fn's measure, `#[decreases(e)]` (`logic.fn.total`): a
+    /// `Nat` or `Int` over its parameters that each recursive call makes
+    /// smaller.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decreases: Option<Expr>,
     pub attrs: FnAttrs,
     /// Every binding of the body, parameters first, in source order.
     pub locals: Vec<LocalDecl>,
@@ -631,9 +636,11 @@ pub enum ExprKind {
         body: Box<Expr>,
     },
     Prove(Box<Expr>),
-    /// `unfold!(f(args))`: a proof of `f(args) === ?`, the right side
-    /// a hole, the callee's body at the arguments. `call` is the logic
-    /// call term; the type is `Proof(t)`, `terms[t]` that equation.
+    /// `unfold!(f(args))` (RFC 0046): a term of the call's type, one
+    /// layer of the callee's body at the arguments (its role the call's).
+    /// `call` is the logic call term. Written in a declaration's body or
+    /// signature, it also licenses opening that application where a proof
+    /// is converted (`logic.unfold.open`).
     Unfold {
         call: Box<Expr>,
     },
@@ -887,6 +894,7 @@ mod tests {
                 result: None,
                 result_parts: Vec::new(),
                 gives: vec![],
+                decreases: None,
                 attrs: FnAttrs::default(),
                 locals: vec![],
                 body: Some(Block {

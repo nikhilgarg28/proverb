@@ -21,7 +21,7 @@ fn through<T:Copy>(x:T,again:bool)->(r:T) gives(@(same<ModelOf<T>>(x,r))) {
 }
 fn choose(x:Pair,y:Pair,b:bool)->Pair {
     let r=if b { keep<Pair>(x) } else { keep<Pair>(y) };
-    let h=unfold!(same<ModelOf<Pair>>(r,r));
+    let h=prove!(same<ModelOf<Pair>>(r,r) === unfold!(same<ModelOf<Pair>>(r,r)));
     rewrite same<ModelOf<Pair>>(r,r) => r === r using h;
     prove(same<ModelOf<Pair>>(r,r));
     r
