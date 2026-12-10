@@ -558,12 +558,6 @@ impl<'r> Reader<'r> {
         self.resolved.world.item(id)
     }
 
-    /// A file, its module and its parse.
-    pub fn file(&self, file: FileId) -> &'r proverb_resolve::File {
-        crate::record::record(crate::record::Dep::File(file));
-        self.resolved.world.file(file)
-    }
-
     /// What is known of the standard library: its language items, the
     /// prelude and which modules are std's.
     pub fn std(&self) -> &'r proverb_resolve::World {
@@ -573,13 +567,15 @@ impl<'r> Reader<'r> {
 
     /// Whether a trait is in scope at a place of a file.
     pub fn trait_in_scope(&self, file: FileId, at: Span, id: ItemId) -> bool {
-        crate::record::record(crate::record::Dep::File(file));
+        // the block imports around `at` are in the body's own text
+        crate::record::record(crate::record::Dep::Imports(file));
+        crate::record::record(crate::record::Dep::Item(id));
         self.resolved.trait_in_scope(file, at, id)
     }
 
     /// Whether a file's module is laid out as an organized package.
     pub fn organized(&self, file: FileId) -> bool {
-        crate::record::record(crate::record::Dep::File(file));
+        crate::record::record(crate::record::Dep::Imports(file));
         let world = &self.resolved.world;
         world
             .organized_modules
@@ -589,24 +585,34 @@ impl<'r> Reader<'r> {
     /// Whether a declaration with this visibility in `file` can be used in
     /// `here`.
     pub fn visibility_permits(&self, vis: Vis, file: FileId, here: FileId) -> bool {
-        crate::record::record(crate::record::Dep::File(file));
-        crate::record::record(crate::record::Dep::File(here));
+        // the visibility is read with its declaration's header, and the
+        // modules of both files are in their identities
         self.resolved.world.visibility_permits(vis, file, here)
     }
 
+    /// A file's text, for the text of its nodes: reading a node records
+    /// the declaration that holds it ([`Reader::node`]).
     pub fn text(&self, file: FileId) -> &'r str {
-        crate::record::record(crate::record::Dep::File(file));
         &self.resolved.world.file(file).text
     }
 
+    /// A file's whole tree: a read of every declaration in it. Prefer
+    /// [`Reader::node`].
     pub fn tree(&self, file: FileId) -> &'r proverb_syntax::Tree {
         crate::record::record(crate::record::Dep::File(file));
         &self.resolved.world.file(file).parsed.tree
     }
 
+    /// A node of a file, recorded as a read of the declaration that holds
+    /// it. A node reaches only what is under it.
+    pub fn node(&self, file: FileId, node: u32) -> proverb_syntax::Node<'r> {
+        crate::record::record(crate::record::Dep::At(file, node));
+        self.resolved.world.file(file).parsed.tree.node(node)
+    }
+
     /// What the name at a token refers to.
     pub fn def(&self, file: FileId, tok: u32) -> Option<Def> {
-        crate::record::record(crate::record::Dep::File(file));
+        crate::record::record(crate::record::Dep::At(file, tok));
         let uses = &self.resolved.files[file.0 as usize].uses;
         uses.binary_search_by_key(&tok, |u| u.at)
             .ok()
@@ -794,8 +800,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         let item = world.item(id);
         let member = self
             .reader
-            .tree(item.file)
-            .node(item.node)
+            .node(item.file, item.node)
             .child(K::ItemList)
             .into_iter()
             .flat_map(|l| l.children())
@@ -828,7 +833,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         let Some(name) = n.child(K::Ident) else {
             return self.unknown();
         };
-        let decl = self.reader.tree(item.file).node(item.node);
+        let decl = self.reader.node(item.file, item.node);
         let member = decl
             .child(K::ItemList)
             .into_iter()
@@ -929,7 +934,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 args.push(self.interner.mk(Kind::Unknown));
                 continue;
             };
-            let default = self.reader.tree(file).node(node);
+            let default = self.reader.node(file, node);
             // the default's own errors are reported at its declaration
             let mut scratch = Vec::new();
             let self_param = receiver.map(|_| self.interner.mk(Kind::Param(0)));
@@ -1074,7 +1079,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             && parameter.kind == GenericKind::Logical
             && parameter.opaque_index.is_none()
             && parameter.bound_nodes.iter().any(|&bound| {
-                let node = self.reader.tree(self.file).node(bound);
+                let node = self.reader.node(self.file, bound);
                 node.child(K::PathType)
                     .and_then(last_segment)
                     .and_then(|n| self.reader.def(self.file, n.index()))
@@ -1102,7 +1107,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     fn requirements(&mut self, receiver: Ty, nodes: &[u32]) -> Vec<TraitApplication> {
         let mut out = vec![];
         for &node in nodes {
-            let bound = self.reader.tree(self.file).node(node);
+            let bound = self.reader.node(self.file, node);
             let Some(path) = bound.child(K::PathType) else {
                 continue;
             };
@@ -1147,8 +1152,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         let item = self.reader.resolved().world.item(interface);
         let declared = self
             .reader
-            .tree(item.file)
-            .node(item.node)
+            .node(item.file, item.node)
             .child(K::ItemList)
             .into_iter()
             .flat_map(|l| l.children())
@@ -1308,7 +1312,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 .map(|b| b.index())
                 .collect::<Vec<_>>();
             for &node in &nodes {
-                let bound = self.reader.tree(self.file).node(node);
+                let bound = self.reader.node(self.file, node);
                 let class = bound
                     .child(K::PathType)
                     .and_then(last_segment)
@@ -1417,7 +1421,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             // Bound arguments are read in the same declaration scope.
             // Recursive short-path queries do not invent an identity.
             for node in nodes {
-                let bound = self.reader.tree(self.file).node(node);
+                let bound = self.reader.node(self.file, node);
                 let Some(written) = bound.child(K::PathType) else {
                     continue;
                 };
@@ -1490,7 +1494,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         let mut candidates = vec![];
         for app in applications {
             let item = self.reader.resolved().world.item(app.interface);
-            let declaration = self.reader.tree(item.file).node(item.node);
+            let declaration = self.reader.node(item.file, item.node);
             let member = declaration
                 .child(K::ItemList)
                 .into_iter()
@@ -1640,7 +1644,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 return self.unknown();
             };
             let item = self.reader.resolved().world.item(id);
-            let declaration = self.reader.tree(item.file).node(item.node);
+            let declaration = self.reader.node(item.file, item.node);
             let Some(indices) = declaration.child(K::Params) else {
                 return self.unknown();
             };
@@ -1786,7 +1790,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             return self.error(d);
         }
         let mut args = self.args(at);
-        let decl = self.reader.tree(file).node(node);
+        let decl = self.reader.node(file, node);
         let declared = read_generics(self.reader, file, decl, &[]);
         if args.len() < declared.len() {
             self.fill_defaults(id, &declared, &mut args, None);
@@ -1831,7 +1835,7 @@ pub(crate) fn trait_logical(reader: &Reader<'_>, id: ItemId, seen: &mut Vec<Item
         return false;
     }
     seen.push(id);
-    let decl = reader.tree(item.file).node(item.node);
+    let decl = reader.node(item.file, item.node);
     let Some(bounds) = decl.child(K::Bounds) else {
         return false;
     };
@@ -1867,8 +1871,7 @@ fn logical_bound(reader: &Reader<'_>, mut def: Def) -> bool {
                     return declared_class(reader, id).2;
                 }
                 let Some(target) = reader
-                    .tree(it.file)
-                    .node(it.node)
+                    .node(it.file, it.node)
                     .child(K::PathType)
                     .and_then(last_segment)
                     .and_then(|n| reader.def(it.file, n.index()))
@@ -1890,7 +1893,7 @@ fn opaque_index_type(reader: &Reader<'_>, mut def: Def) -> Option<ItemId> {
         }
         seen.push(id);
         let item = reader.resolved().world.item(id);
-        let decl = reader.tree(item.file).node(item.node);
+        let decl = reader.node(item.file, item.node);
         if decl.child(K::Generics).is_some() {
             return None;
         }
@@ -2102,7 +2105,7 @@ pub(crate) fn self_generic() -> Generic {
 
 fn generics_of(reader: &Reader<'_>, id: ItemId) -> Vec<Generic> {
     let item = reader.resolved().world.item(id);
-    let decl = reader.tree(item.file).node(item.node);
+    let decl = reader.node(item.file, item.node);
     read_generics(reader, item.file, decl, &[])
 }
 
@@ -2110,7 +2113,7 @@ fn generics_of(reader: &Reader<'_>, id: ItemId) -> Vec<Generic> {
 /// `Logical`; and where the class is written.
 pub(crate) fn declared_class(reader: &Reader<'_>, id: ItemId) -> (bool, bool, bool, Option<Span>) {
     let item = reader.resolved().world.item(id);
-    let decl = reader.tree(item.file).node(item.node);
+    let decl = reader.node(item.file, item.node);
     // A permission record is logical without saying so.
     let (mut copy, mut not_discard, mut logical) =
         (false, false, proverb_resolve::package::is_perm_record(decl));
@@ -2370,7 +2373,7 @@ pub(crate) fn collect_with_cache(
     ids.sort_by_key(|id| id.0);
     for id in ids {
         let (file, node) = sigs.aliases[&id];
-        let decl = reader.tree(file).node(node);
+        let decl = reader.node(file, node);
         if decl.child(K::Extern).is_none() || decl.child(K::Generics).is_some() {
             continue;
         }
@@ -2610,7 +2613,7 @@ fn collect_file(
         if item.kind != ItemKind::Interface {
             continue;
         }
-        let decl = reader.tree(item.file).node(item.node);
+        let decl = reader.node(item.file, item.node);
         let text = reader.text(item.file);
         let names = decl
             .child(K::ItemList)
@@ -2628,7 +2631,7 @@ fn collect_file(
         if item.kind != ItemKind::Interface {
             continue;
         }
-        let decl = reader.tree(item.file).node(item.node);
+        let decl = reader.node(item.file, item.node);
         let generics = read_generics(&reader, item.file, decl, &[]);
         let mut outer = vec![Generic {
             decl: u32::MAX,
@@ -2742,7 +2745,7 @@ fn collect_file(
         if !matches!(item.kind, ItemKind::Const | ItemKind::Static) {
             continue;
         }
-        let decl = reader.tree(item.file).node(item.node);
+        let decl = reader.node(item.file, item.node);
         let Some(tnode) = decl.children().find(|c| is_type_node(c.kind())) else {
             continue;
         };
@@ -2799,7 +2802,7 @@ fn collect_file(
     // Resolution already visits block-local declarations. Reuse its index
     // instead of walking every expression in every body a second time.
     for &node in &resolved.files[file_id.0 as usize].local_functions {
-        let decl = reader.tree(file_id).node(node);
+        let decl = reader.node(file_id, node);
         let f = function(&reader, sigs, aliases, file_id, decl, &[], None, None, None);
         if let Some(name) = decl.child(K::Ident) {
             sigs.local_fns.insert((file_id, name.index()), f);
@@ -3521,7 +3524,7 @@ fn function(
             if g.kind != GenericKind::Logical || g.opaque_index.is_some() {
                 return None;
             }
-            let bound = reader.tree(file).node(*g.bound_nodes.first()?);
+            let bound = reader.node(file, *g.bound_nodes.first()?);
             Some(lower.ty(bound.child(K::PathType)?))
         })
         .collect();

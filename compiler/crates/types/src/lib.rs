@@ -16,6 +16,7 @@ mod foreign;
 mod founded;
 pub mod identity;
 pub mod items;
+mod keys;
 mod members;
 mod projection;
 mod queries;
@@ -181,6 +182,9 @@ fn run(
         impl_equalities: sigs.impls.iter().any(|i| !i.equalities.is_empty()),
     };
     let lookup = incremental.map(|_| replay::Lookup::new(&sigs));
+    let current = incremental.map(|(_, revisions)| {
+        keys::Current::new(resolved, revisions, &sigs, &foreign, cx.impl_equalities)
+    });
     let results = in_parallel(sigs.fns.len(), threads, |i| {
         let id = FnId(i as u32);
         let Some((cache, revisions)) = incremental else {
@@ -192,62 +196,103 @@ fn run(
         if decl.child(proverb_syntax::Kind::Block).is_none() {
             return (check::check_fn(&cx, id), None);
         }
-        let key = revisions.body(resolved, signature, id);
+        let content = revisions.content(resolved, signature.file, decl);
+        // the key of the stages still keyed by numbering
+        let key = revisions.body(resolved, signature, id, content);
         if signature.logic {
             return (check::check_fn(&cx, id), Some((key, Outcome::Logical)));
         }
         let archive = revisions.identities.file(signature.file);
-        let Some(slot) = revisions.identities.of(signature.file, signature.node) else {
+        let (Some(slot), Some(current)) = (
+            revisions.identities.of(signature.file, signature.node),
+            current.as_ref(),
+        ) else {
             return (check::check_fn(&cx, id), None);
         };
-        if let Some(wire) = cache.read("typed-body", archive, slot, key)
-            && let Some(lookup) = &lookup
-            && let Some(body) = replay::decode_body(
-                &sigs,
-                &resolved.world,
-                &revisions.identities,
-                lookup,
-                signature.file,
-                decl,
-                &wire,
-            )
-        {
-            if verify {
-                // the same bytes as a fresh check, or a reported difference
-                let fresh = check::check_fn(&cx, id);
-                let same = replay::encode_body(
+        // RFC 0056: the dependency lists stored for this text, then the
+        // entry of the list whose revisions are those of this build
+        let mut lists: Vec<Vec<keys::Key>> = cache
+            .read("typed-body", archive, slot, replay::lists_at(content))
+            .and_then(|wire| postcard::from_bytes(&wire).ok())
+            .unwrap_or_default();
+        for list in &lists {
+            let Some(revision) = current.list(list) else {
+                continue;
+            };
+            if let Some(wire) = cache.read(
+                "typed-body",
+                archive,
+                slot,
+                replay::entry_at(content, revision),
+            ) && let Some(lookup) = &lookup
+                && let Some(body) = replay::decode_body(
                     &sigs,
                     &resolved.world,
                     &revisions.identities,
+                    lookup,
+                    signature.file,
                     decl,
-                    &fresh,
+                    &wire,
                 )
-                .is_some_and(|fresh| {
-                    replay::encode_body(&sigs, &resolved.world, &revisions.identities, decl, &body)
+            {
+                if verify {
+                    // the same bytes as a fresh check, or a reported difference
+                    let fresh = check::check_fn(&cx, id);
+                    let same = replay::encode_body(
+                        &sigs,
+                        &resolved.world,
+                        &revisions.identities,
+                        decl,
+                        &fresh,
+                    )
+                    .is_some_and(|fresh| {
+                        replay::encode_body(
+                            &sigs,
+                            &resolved.world,
+                            &revisions.identities,
+                            decl,
+                            &body,
+                        )
                         .is_some_and(|reused| reused == fresh)
-                });
-                if !same {
-                    return (fresh, Some((key, Outcome::Differs)));
+                    });
+                    if !same {
+                        return (fresh, Some((key, Outcome::Differs)));
+                    }
                 }
+                // a signature's logical code alone is not counted
+                let status = body.body.is_some().then_some((key, Outcome::Reused));
+                return (body, status);
             }
-            return (body, Some((key, Outcome::Reused)));
         }
-        // what the check consults: kept to measure how far reads are
-        // narrowed (RFC 0056 step 2); keys still cover the whole program
+        // what the check consults, by identity, is stored with the result
         let (body, deps) = record::scoped(|| {
-            // every body reads the standard library and its own file
+            // every body reads the standard library
             record::record(record::Dep::Std);
-            record::record(record::Dep::File(signature.file));
             check::check_fn(&cx, id)
         });
         if deps.contains(&record::Dep::Whole) {
             WHOLE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         let counted = body.body.is_some() || !body.diags.is_empty();
-        if let Some(wire) =
-            replay::encode_body(&sigs, &resolved.world, &revisions.identities, decl, &body)
+        if let Some(keys) = current.keys(&deps, signature.file, decl)
+            && let Some(wire) =
+                replay::encode_body(&sigs, &resolved.world, &revisions.identities, decl, &body)
+            && let Some(revision) = current.list(&keys)
         {
-            cache.write("typed-body", archive, slot, key, wire);
+            if !lists.contains(&keys) {
+                lists.push(keys);
+                if let Ok(bytes) = postcard::to_allocvec(&lists) {
+                    cache.write(
+                        "typed-body",
+                        archive,
+                        slot,
+                        replay::lists_at(content),
+                        bytes,
+                    );
+                }
+            }
+            let at = replay::entry_at(content, revision);
+            cache.write("typed-body", archive, slot, at, wire);
         }
         (body, counted.then_some((key, Outcome::Computed)))
     });
@@ -669,7 +714,7 @@ fn copy_parameters(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)
     seen.into_iter()
         .map(|(file, decl, name)| {
             let file = FileId(file);
-            let span = reader.tree(file).node(decl).span();
+            let span = reader.node(file, decl).span();
             (
                 file,
                 Diagnostic::new(
@@ -814,7 +859,7 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
             }
             (_, true, Some(i)) => {
                 let imp = &sigs.impls[i.0 as usize];
-                let at = reader.tree(imp.file).node(imp.node).span();
+                let at = reader.node(imp.file, imp.node).span();
                 let d = Diagnostic::new(
                     codes::LINEAR_FIELD,
                     format!("`{}` is declared `!Discard` and also implements `Drop`", adt.name),
@@ -892,7 +937,7 @@ fn associated_classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnost
                 span,
                 format!("`{shown}` {what}"),
             );
-            let at = reader.tree(tr.file).node(declared.node).span();
+            let at = reader.node(tr.file, declared.node).span();
             let d = if tr.file == imp.file {
                 d.also(at, "declared here")
             } else {
@@ -969,7 +1014,7 @@ fn name_span(reader: &Reader<'_>, adt: &AdtSig) -> Span {
 /// Where a class would be written: after the name and its generics.
 fn adt_name_end(reader: &Reader<'_>, adt: &AdtSig) -> u32 {
     let item = reader.resolved().world.item(adt.item);
-    let decl = reader.tree(item.file).node(item.node);
+    let decl = reader.node(item.file, item.node);
     decl.child(proverb_syntax::Kind::Generics)
         .map_or(item.name_span.end, |g| g.span().end)
 }
@@ -1028,10 +1073,7 @@ pub(crate) fn show_in(
             let parts = list(l);
             let world = &reader.resolved().world;
             let item = world.item(tr);
-            let name = reader
-                .tree(item.file)
-                .node(member)
-                .text(reader.text(item.file));
+            let name = reader.node(item.file, member).text(reader.text(item.file));
             let Some((receiver, args)) = parts.split_first() else {
                 return "_".to_string();
             };

@@ -553,11 +553,11 @@ pub(crate) fn elided(block: Node<'_>) -> bool {
 pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     let sigs = cx.sigs;
     let f = &sigs.fns[id.0 as usize];
-    let tree = cx.reader.tree(f.file);
-    let decl = tree.node(f.node);
+    let decl = cx.reader.node(f.file, f.node);
     let block = decl.child(K::Block);
-    // where the syntax is wrong, the tree may be the parser's guess
-    let file = cx.reader.file(f.file);
+    // where the syntax is wrong, the tree may be the parser's guess; a
+    // syntax error inside the declaration is in its own text
+    let file = cx.reader.unrecorded().world.file(f.file);
     let span = decl.span();
     if !file.parsed.diags.is_empty()
         && (decl.has_error()
@@ -679,8 +679,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
 pub(crate) fn check_associated(cx: &Cx<'_>, id: ImplId, k: usize) -> FnResult {
     let imp = &cx.sigs.impls[id.0 as usize];
     let a = &imp.associated[k];
-    let tree = cx.reader.tree(imp.file);
-    let member = tree.node(a.node);
+    let member = cx.reader.node(imp.file, a.node);
     let (true, Some(ret), Some(value)) = (
         a.indexed,
         a.value,
@@ -699,7 +698,7 @@ pub(crate) fn check_associated(cx: &Cx<'_>, id: ImplId, k: usize) -> FnResult {
         return FnResult::default();
     }
     // the implementation's scope; the member yields its value
-    let token = tree.node(a.token);
+    let token = cx.reader.node(imp.file, a.token);
     let scope = FnSig {
         name: a.name.clone(),
         file: imp.file,
@@ -738,7 +737,7 @@ pub(crate) fn check_associated(cx: &Cx<'_>, id: ImplId, k: usize) -> FnResult {
                 ty: index.ty,
                 mutable: false,
                 mode: Mode::Val,
-                span: tree.node(index.decl).span(),
+                span: cx.reader.node(imp.file, index.decl).span(),
                 deferred: false,
                 origin: Origin::Param,
             },
@@ -778,7 +777,7 @@ pub(crate) fn check_struct(cx: &Cx<'_>, item: ItemId) -> FnResult {
         return FnResult::default();
     }
     let node = cx.reader.resolved().world.item(item).node;
-    let decl = cx.reader.tree(adt.file).node(node);
+    let decl = cx.reader.node(adt.file, node);
     if decl.kind() != K::StructItem {
         return FnResult::default();
     }
@@ -1310,8 +1309,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let member = self
                     .cx
                     .reader
-                    .tree(tr.file)
-                    .node(member)
+                    .node(tr.file, member)
                     .text(self.cx.reader.text(tr.file));
                 let parts = list(self, l);
                 let trait_name = if parts.len() == 1 {
@@ -1616,7 +1614,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .written_receiver
                 .or(f.self_ty)
                 .unwrap_or_else(|| self.unknown());
-            let span = self.cx.reader.tree(self.file).node(tok).span();
+            let span = self.cx.reader.node(self.file, tok).span();
             self.locals.insert(
                 tok,
                 Local {
@@ -1631,7 +1629,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             );
         }
         for p in &f.params {
-            let span = self.cx.reader.tree(self.file).node(p.decl).span();
+            let span = self.cx.reader.node(self.file, p.decl).span();
             self.locals.insert(
                 p.decl,
                 Local {
@@ -1919,8 +1917,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     && self
                         .cx
                         .reader
-                        .tree(sig.file)
-                        .node(sig.node)
+                        .node(sig.file, sig.node)
                         .child(K::Block)
                         .is_some();
             if !has_body {
@@ -2686,7 +2683,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
             }
             call_contracts.push(contract);
-            let span = self.cx.reader.tree(self.file).node(*node).span();
+            let span = self.cx.reader.node(self.file, *node).span();
             if callee.bounds.is_empty() {
                 call_impls.push(Some(Vec::new()));
             } else {
@@ -2769,7 +2766,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 if self.unify(projection, value) {
                     continue;
                 }
-                let binding = self.cx.reader.tree(e.file).node(e.node);
+                let binding = self.cx.reader.node(e.file, e.node);
                 let written = binding.text(self.cx.reader.text(e.file)).to_string();
                 let (named, is, wanted) = (
                     self.show(written_projection),
@@ -3145,7 +3142,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 if self.unify(projection, value) {
                     continue;
                 }
-                let binding = self.cx.reader.tree(e.file).node(e.node);
+                let binding = self.cx.reader.node(e.file, e.node);
                 let written = binding.text(self.cx.reader.text(e.file)).to_string();
                 let (named, is, wanted) = (
                     self.show(written_projection),
@@ -3211,7 +3208,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     if p.decl == u32::MAX {
                         callee.name_span
                     } else {
-                        self.cx.reader.tree(callee.file).node(p.decl).span()
+                        self.cx.reader.node(callee.file, p.decl).span()
                     },
                 )
             }
@@ -3253,8 +3250,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     } else {
                         self.cx
                             .reader
-                            .tree(callee.file)
-                            .node(callee.generics[i].decl)
+                            .node(callee.file, callee.generics[i].decl)
                             .span()
                     },
                 )
@@ -3636,7 +3632,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if function.record_gives.is_empty() {
             return;
         }
-        let declaration = self.cx.reader.tree(function.file).node(function.node);
+        let declaration = self.cx.reader.node(function.file, function.node);
         let text = self.cx.reader.text(function.file);
         let bindings = if let Some(named) = list.child(K::NamedPerms) {
             let labels = crate::items::contract_entries(declaration, K::Gives)
@@ -4409,8 +4405,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             self.calls.last().filter(|c| c.0 == e.index())
                     {
                         let signature = &self.cx.sigs.fns[target.0 as usize];
-                        let tree = self.cx.reader.tree(signature.file);
-                        if crate::items::contract_entries(tree.node(signature.node), K::Needs)
+                        let declaration = self.cx.reader.node(signature.file, signature.node);
+                        if crate::items::contract_entries(declaration, K::Needs)
                             .next()
                             .is_some()
                         {
@@ -4555,12 +4551,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     // declared with, `p: Prop`
                     if let Some(g) = generic.filter(|g| g.kind == GenericKind::Logical)
                         && let Some(bound) = g.bound_nodes.first()
-                        && let Some(path) = self
-                            .cx
-                            .reader
-                            .tree(self.file)
-                            .node(*bound)
-                            .child(K::PathType)
+                        && let Some(path) =
+                            self.cx.reader.node(self.file, *bound).child(K::PathType)
                     {
                         return self.lower(path);
                     }
@@ -4693,7 +4685,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.call_defaults(n, f, &mut arguments, 0);
             return arguments;
         };
-        let declaration = self.cx.reader.tree(f.file).node(f.node);
+        let declaration = self.cx.reader.node(f.file, f.node);
         let own = declaration.child(K::Generics).map_or(0, |g| {
             g.children().filter(|p| p.child(K::Ident).is_some()).count()
         });
@@ -4758,7 +4750,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// `needs` or `gives` entry mentions takes its default now; the others
     /// take theirs if the body's inference leaves them unfixed.
     fn call_defaults(&mut self, n: Node<'r>, f: &FnSig, arguments: &mut [Ty], written: usize) {
-        let declaration = self.cx.reader.tree(f.file).node(f.node);
+        let declaration = self.cx.reader.node(f.file, f.node);
         let own = declaration.child(K::Generics).map_or(0, |g| {
             g.children().filter(|p| p.child(K::Ident).is_some()).count()
         });
@@ -5619,7 +5611,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             if f.written_receiver.is_some() {
                 let why = f.receiver.map(|(_, tok)| Why {
                     file: f.file,
-                    span: self.cx.reader.tree(f.file).node(tok).span(),
+                    span: self.cx.reader.node(f.file, tok).span(),
                     reason: Reason::Param("self"),
                 });
                 self.expect(rnode, rty, Some(&Exp { ty: formal, why }));
@@ -5637,7 +5629,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 (f.receiver, f.written_receiver.or(f.self_ty))
         {
             let self_ty = self.tys.subst(self_ty, &targs);
-            let span = self.cx.reader.tree(f.file).node(tok).span();
+            let span = self.cx.reader.node(f.file, tok).span();
             params.push(("self", mode, self_ty, span, f.file));
         }
         for p in &f.params {
@@ -5694,8 +5686,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     fn check_contract_arguments(&mut self, call: Node<'r>, target: FnId, types: &[Ty]) {
         let f = &self.cx.sigs.fns[target.0 as usize];
-        let tree = self.cx.reader.tree(f.file);
-        let entries = crate::items::contract_entries(tree.node(f.node), K::Needs);
+        let entries = crate::items::contract_entries(self.cx.reader.node(f.file, f.node), K::Needs);
         let declaration_text = self.cx.reader.text(f.file);
         let arguments = if let Some(list) = call.child(K::Args) {
             let expected = entries.count();
@@ -5743,7 +5734,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // a proof entry takes a proof; which proposition it proves is the
         // kernel's to check (`fn.contract`)
         for (entry, arg) in
-            crate::items::contract_entries(tree.node(f.node), K::Needs).zip(&arguments)
+            crate::items::contract_entries(self.cx.reader.node(f.file, f.node), K::Needs)
+                .zip(&arguments)
         {
             let Some(arg) = *arg else { continue };
             if entry.child(K::ProofType).is_none() {
@@ -5764,7 +5756,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let Some(arg) = arguments[need.position] else {
                 continue;
             };
-            let entry = tree.node(need.node);
+            let entry = self.cx.reader.node(f.file, need.node);
             let label = entry
                 .child(K::Ident)
                 .map(|n| n.text(declaration_text))
@@ -5779,7 +5771,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let Some(arg) = arguments[need.position] else {
                 continue;
             };
-            let entry = tree.node(need.node);
+            let entry = self.cx.reader.node(f.file, need.node);
             let label = entry
                 .child(K::Ident)
                 .map(|name| name.text(declaration_text))
@@ -7349,7 +7341,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     && let Some(Def::Local(local)) = last_segment(root)
                         .and_then(|token| self.cx.reader.def(self.file, token.index()))
                 {
-                    let destination = self.cx.reader.tree(self.file).node(local.decl).span().start;
+                    let destination = self.cx.reader.node(self.file, local.decl).span().start;
                     self.reject_escaping_index(assigned, destination, false, r.span());
                 }
             }
@@ -7989,7 +7981,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     Some(Def::Local(l)) => {
                         if let Some(first) = self.locals.get(&l.decl).map(|x| x.ty) {
                             let why = self.why(
-                                self.cx.reader.tree(self.file).node(l.decl).span(),
+                                self.cx.reader.node(self.file, l.decl).span(),
                                 Reason::Said("bound by the first alternative"),
                             );
                             let exp = Exp { ty: first, why };
