@@ -1264,6 +1264,14 @@ impl Types<'_> {
     /// generic parameter, and whether it is a permission: a proposition's
     /// proof has the proposition as its type; a root permission is the
     /// root Core declares (`perm.root`).
+    /// `ty` is a permission type the core knows: a declared or root one
+    /// (`entry_type` reads any other as a logical value).
+    pub(super) fn perm_ty(&self, ty: t::TyId) -> bool {
+        matches!(self.d.ty(ty), t::Ty::Adt { path, .. }
+            if self.env.perms.contains(self.d.path_of(*path))
+                || root_perm(self.d.path_of(*path)).is_some())
+    }
+
     pub(super) fn entry_type(
         &self,
         node: t::NodeId,
@@ -1408,6 +1416,21 @@ impl Types<'_> {
             K::Prove(p) => {
                 let goal = self.term(p, s)?;
                 self.hole(e.node, goal, "", s)
+            }
+            // In a run-time body, `_` whose proposition the typer left
+            // open is a hole at the type wanted where it stands, which the
+            // checker's fill pass knows (`elab.hole`).
+            K::Hole
+                if s.holes.is_none()
+                    && s.binders.is_empty()
+                    && matches!(self.d.ty(e.ty), t::Ty::Proof(p)
+                        if matches!(self.d.term(*p).kind, K::Hole)) =>
+            {
+                let Some(id) = s.next_id else {
+                    return unsupported(e.node, "a proof left to find here");
+                };
+                s.next_id = Some(id + 1);
+                Ok(c::Tm::Hole { id })
             }
             K::Hole => {
                 let (c::LogicalTy::Ty { r#type: goal }, false) =
@@ -1930,6 +1953,26 @@ impl Types<'_> {
         s: &mut Scope,
     ) -> R<c::Tm> {
         let path = self.d.path_of(callee.item);
+        // `unreachable(p)` in logic is the empty match on `p` at the type
+        // expected where it stands (`logic.unreachable.logic`).
+        if self.env.unreachable_fns.contains(path) {
+            let [p] = args else {
+                return unsupported(e.node, "an `unreachable` call without one proof");
+            };
+            // a proof left to find is one of `False`
+            let proof = match p.kind {
+                t::ExprKind::Hole => self.hole(p.node, k::c("False", &[]), "", s)?,
+                _ => self.term(p, s)?,
+            };
+            let (ty, level) = match self.d.ty(e.ty) {
+                t::Ty::Proof(_) => match self.entry_type(e.node, e.ty, s)? {
+                    (c::LogicalTy::Ty { r#type }, false) => (r#type, 0),
+                    _ => return unsupported(e.node, "an `unreachable` at this type"),
+                },
+                _ => (self.logical_type(e.node, e.ty)?, 1),
+            };
+            return Ok(k::apps(k::c("False.elim", &[level]), [ty, proof]));
+        }
         if let Some(m) = self.env.members.get(path)
             && s.interface.as_deref() == Some(m.r#trait.as_str())
             && let Some(t::ImplRef::Bound(_, ty)) = callee.impls.first()

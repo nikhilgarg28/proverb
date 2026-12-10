@@ -268,6 +268,8 @@ struct R<'w> {
     uses: Vec<Use>,
     diags: Vec<Diagnostic>,
     missing: Vec<Missing<'w>>,
+    /// the names a glob of the module would have supplied, by glob
+    glob_names: Vec<(usize, String)>,
     /// inside a declaration with a syntax error, where a name may be the
     /// parser's guess: nothing is reported there
     quiet: bool,
@@ -519,6 +521,7 @@ pub(crate) fn file(w: &World, id: FileId) -> FileNames {
         foreign_methods: r.foreign_methods,
         uses: r.uses,
         diags: r.diags,
+        glob_names: r.glob_names,
     }
 }
 
@@ -547,6 +550,7 @@ impl<'w> R<'w> {
             uses: Vec::new(),
             diags: Vec::new(),
             missing: Vec::new(),
+            glob_names: Vec::new(),
             quiet: false,
             signature: None,
             signature_owner: None,
@@ -1424,6 +1428,18 @@ impl<'w> R<'w> {
     /// One error for each name that was not found, at its first use.
     fn report_missing(&mut self) {
         for m in std::mem::take(&mut self.missing) {
+            // a name a glob of this module would have supplied is named
+            // in the glob's error instead (`mod.use.glob`)
+            if self.organized
+                && let Some(glob) = self.w.imports.globs.iter().position(|g| {
+                    g.module == self.f.module
+                        && g.target
+                            .is_some_and(|t| self.w.imports.in_target(self.w, t, m.name, g.file))
+                })
+            {
+                self.glob_names.push((glob, m.name.to_string()));
+                continue;
+            }
             if let Some(bound) = m.branch {
                 let mut d = Diagnostic::new(
                     codes::UNRESOLVED,

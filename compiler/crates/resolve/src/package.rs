@@ -7,6 +7,7 @@
 
 use crate::names;
 use crate::resolve::Def;
+use proverb_syntax::hash::FastMap;
 use proverb_syntax::{Kind, Node, Parsed, Span};
 use std::collections::HashMap;
 
@@ -180,8 +181,8 @@ pub struct Module {
     pub path: Vec<String>,
     pub files: Vec<FileId>,
     /// by name, in the order of the files and of the text
-    pub names: HashMap<String, Vec<ItemId>>,
-    pub children: HashMap<String, ModuleId>,
+    pub names: FastMap<String, Vec<ItemId>>,
+    pub children: FastMap<String, ModuleId>,
 }
 
 impl Module {
@@ -483,8 +484,8 @@ impl World {
             package,
             path,
             files: Vec::new(),
-            names: HashMap::new(),
-            children: HashMap::new(),
+            names: FastMap::default(),
+            children: FastMap::default(),
         });
         ModuleId(self.modules.len() as u32 - 1)
     }

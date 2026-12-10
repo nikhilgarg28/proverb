@@ -1,0 +1,55 @@
+error[P0225]: `<Bytes as Source>::Item` is `u8`, and `duplicate` requires `u32`
+  --> app/main.prvb:12:37
+   |
+10 | fn duplicate<S: Source<Item = u32>>(s: &S) -> (u32, u32) { let x = s.get(); (x, x) }
+   |                        ---------- the signature requires `Item = u32`
+...
+12 | fn wrong(b: &Bytes) -> (u32, u32) { duplicate(&b) }
+   |                                     ^^^^^^^^^^^^^ this is `u8`
+help: use a type whose associated type is the one required
+
+error[P0225]: `duplicate` requires `<T as Source>::Item` to be `u32`, which is not known here
+  --> app/main.prvb:14:44
+   |
+10 | fn duplicate<S: Source<Item = u32>>(s: &S) -> (u32, u32) { let x = s.get(); (x, x) }
+   |                        ---------- the signature requires `Item = u32`
+...
+14 | fn loose<T: Source>(t: &T) -> (u32, u32) { duplicate(&t) }
+   |                                            ^^^^^^^^^^^^^ `<T as Source>::Item` is not known to be `u32`
+help: fix it in the caller's bound too: `Item = u32`
+
+error[P0203]: `Source` has no associated type `Itm`
+  --> app/main.prvb:17:22
+   |
+17 | fn unknown<S: Source<Itm = u32>>(s: &S) {}
+   |                      ^^^ not an associated type of the trait
+   |
+   = `Source` declares `Item`
+
+error[P0201]: `Item` is fixed twice
+  --> app/main.prvb:18:32
+   |
+18 | fn twice<S: Source<Item = u32, Item = u8>>(s: &S) {}
+   |                    ---------- fixed here
+   |                                ^^^^^^^^^ fixed again
+help: fix each associated type once
+
+error[P0225]: `<Bytes as Source>::Item` is `u8`, and the implementation used for `Wrap<Bytes>` requires `u32`
+  --> app/main.prvb:26:32
+   |
+23 | impl<I: Source<Item = u32>> Pack for Wrap<I> {}
+   |                ---------- the implementation requires `Item = u32`
+...
+26 | fn unpacked(w: &Wrap<Bytes>) { need(&w) }
+   |                                ^^^^^^^^ uses the implementation for `Wrap<Bytes>`
+help: use a type whose associated type is the one required
+
+error[P0225]: this implementation of `Wide` needs `<Bytes as Source>::Item` to be `u32`, and it is `u8`
+  --> app/main.prvb:31:1
+   |
+31 | impl Wide for Bytes {}
+   | ^^^^^^^^^^^^^^^^^^^^ the requirement is not met here
+   |
+   = `Wide` requires `Item = u32` of every type that implements it
+help: define the associated type as the trait requires
+
