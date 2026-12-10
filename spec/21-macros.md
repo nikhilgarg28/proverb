@@ -58,7 +58,12 @@ written only as the index of a type of this chapter and inside
 templates: the ordinary code cannot ask its size, call a function of it
 or branch on it. Evaluation of one use is bounded at ten million steps,
 256 MiB of values and 512 nested calls; a use that exceeds a bound is
-rejected at that use, naming the bound.
+rejected at that use, naming the bound. A step is counted for each call
+entered, for each iteration of a loop, and for each scalar that an
+operation on a whole struct, enum or array touches: a copy of the value,
+a comparison of two, an array of one repeated value, or a `concat`. The
+bytes of values are the sizes of the local variables of the calls in
+progress. A call is nested while it has not returned.
 
 r[macro.fn.no-macro]
 A macro does not declare a macro. `macro fn` is not permitted inside a

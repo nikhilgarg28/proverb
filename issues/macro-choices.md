@@ -1026,3 +1026,16 @@ three points the text left open.
   applied the same to a `break` or `continue` that no loop of the
   template encloses.
 - B3: `Ok(`..`)` as a macro's result is open; see the RFC.
+
+### 2026-12-10, the build of step 2
+
+The build of the evaluator (PR #174, `compiler/crates/eval`, reference
+`lean/Proverb/CoreSpec/TreeRun.lean`) found that the bounds of
+`macro.fn.code` were numbers without units.
+
+- The owner chose values that are trees over bytes at addresses for the
+  evaluator: a pointer is a local and a path, and only code compiled for
+  its exact types is run.
+- B4: the owner chose what a step counts (`macro.fn.code`).
+- B5: the author defined the bytes of values as the sizes of the locals
+  of the calls in progress; the owner has not confirmed it.

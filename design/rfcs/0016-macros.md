@@ -674,6 +674,21 @@ Found by the build of step 1 (PR #174) and put to the owner:
   `Result<K, Error>`, which B1 as written rejects. The author recommends
   allowing exactly that form: `Ok(` template `)` in the result position
   of a macro whose result is written `Result<K, E>`.
+- **B4. What a step is.** Decided 2026-12-10: one step for each call
+  entered, each iteration of a loop, and each scalar that an operation on
+  a whole struct, enum or array touches (`macro.fn.code`). The count does
+  not depend on how the compiler lowers a statement, and it bounds the
+  time of a use: a loop that copies a large array each turn is charged
+  for the copies. Two alternatives were set aside: calls and iterations
+  alone, which do not bound time; and every lowered statement, which
+  would let a use near the bound pass on one compiler and fail on the
+  next.
+- **B5. What the 256 MiB count.** The author's definition, not yet
+  confirmed by the owner: the sizes of the local variables of the calls
+  in progress. Macro code has no other storage, since it cannot call a
+  `trusted` function and so cannot allocate. Storage nothing was written
+  to costs no step, so a call costs the same whatever the sizes of its
+  locals.
 
 Carried from the first draft and unchanged: M2's remaining half, proofs
 for enums and generic types, is build work under step 5 and is not shown
