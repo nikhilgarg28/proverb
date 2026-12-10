@@ -11,6 +11,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "[package]\nname=\"app\"\nversion=\"1.0.0\"\n",
-    "app/src/lib.prvb": "mod a { pub fn value() -> u32 { 1u32 } pub struct Thing {} fn hidden() {} }\nmod variants { pub enum Choice { Yes, No } }\nmod facade { pub use crate::a::{Thing, value}; pub use crate::variants; }\nuse crate::a::{Thing, value};\nuse crate::variants::Choice::{No, Yes};\nuse crate::a as m;\npub fn f() -> u32 { value() }\nfn g() -> u32 { m::value() }\nfn make() -> Thing { Thing {} }\nfn yes() -> variants::Choice { Yes }\nfn no() -> facade::variants::Choice { No }\nfn through() -> u32 { facade::value() }\nmod tests {\n    use super::f;\n    fn check() -> u32 { f() + super::g() }\n}\n"
+    "app/src/lib.prvb": "mod a { pub fn value() -> u32 { 1u32 } pub struct Thing {} fn hidden() {} }\npub mod variants { pub enum Choice { Yes, No } }\nmod facade { pub use crate::a::{Thing, value}; pub use crate::variants; }\nuse crate::a::{Thing, value};\nuse crate::variants::Choice::{No, Yes};\nuse crate::a as m;\npub fn f() -> u32 { value() }\nfn g() -> u32 { m::value() }\nfn make() -> Thing { Thing {} }\nfn yes() -> variants::Choice { Yes }\nfn no() -> facade::variants::Choice { No }\nfn through() -> u32 { facade::value() }\nmod tests {\n    use super::f;\n    fn check() -> u32 { f() + super::g() }\n}\n"
   }
 }

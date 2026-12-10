@@ -11,6 +11,6 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "import cycle"
+    "contains": "cannot resolve Thing"
   }
 }
