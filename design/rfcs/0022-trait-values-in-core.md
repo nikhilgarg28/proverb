@@ -102,7 +102,7 @@ s ::= ..
     | pack p using (); s                       close it again (core.any.close)
 
 g ::= ..                                       a permission step
-    | Any<|..| T>[C..; t..](k)                 construct a trait value whose body holds a permission
+    | Any<|..| T>[C..; t..](k)                 construct a trait value of a logical trait value
 ```
 
 `pack p using ()` is the existing statement; for an open trait value place
@@ -250,7 +250,7 @@ tables agree with the witnesses is proved in erasure, not in the core.
 | `core.any.open` | `litmus-packages/core-any/construct-and-open.accept.json`, `litmus-packages/core-any/logical-binder-open.accept.json`, `litmus-packages/core-any/open-enum-payload.accept.json`, `litmus-packages/core-any/write-through-shared-open.reject.json`, `litmus-packages/core-any/move-from-borrowed-field.reject.json` |
 | `core.any.close` | `litmus-packages/core-any/shared-open-keeps-content.accept.json`, `litmus-packages/core-any/exclusive-open-forgets-content.reject.json` |
 | `core.any.exit` | `litmus-packages/core-any/borrow-into-payload.accept.json`, `litmus-packages/core-any/consume-before-exit.accept.json`, `litmus-packages/core-any/linear-payload-leaks.reject.json`, `litmus-packages/core-any/hidden-type-leaves-open.reject.json`, `litmus-packages/core-any/held-linear-hidden.reject.json` |
-| `core.any.held` | `litmus-packages/core-any/held-open.accept.json`, `litmus-packages/core-any/held-without-permission-dropped.reject.json` |
+| `core.any.held` | `litmus-packages/core-any/held-open.accept.json`, `litmus-packages/core-any/held-discard-dropped.accept.json`, `litmus-packages/core-any/held-without-permission-dropped.reject.json` |
 | `core.any.kernel` | `litmus-packages/core-any/equal-snapshots-equal-models.accept.json`, `litmus-packages/core-any/held-without-permission-dropped.reject.json` |
 | `core.any.dyn` | `litmus-packages/core-any/construct-and-open.accept.json` |
 | `core.syntax.types` | `litmus-packages/core-any/construct-and-open.accept.json` |
@@ -369,6 +369,17 @@ value is always a linear variable of `L`, opaque to the kernel, even when
 its body holds no permission: one path through `put`, `open` and `take`,
 no existential in the kernel and no larger universe (`core.any.held`,
 `core.any.kernel`). With that, every question from the review is settled.
+
+A second fresh review (2026-12-10) of these four changes found eight
+problems, all fixed: the class of a logical trait value is the one
+`gen.any.class` gives, not "every bound `Discard`"; a returned borrow
+restores the content from the access recorded at the `open`, requires the
+payload whole except for the returned places, passes the holds it depends
+on, and closes the open innermost first on release; the core's machine
+gains a witness cell and type bindings in frames, with logical witnesses
+erased; `take`, `put` and the step list are revised for logical trait
+values; the kernel's opaque type is indexed so that substitution gives the
+same type as writing the closed type.
 
 Examples the review asked for and this draft does not yet have: re-hiding
 under a trait outside the original bound and under a supertrait; `Closed`
