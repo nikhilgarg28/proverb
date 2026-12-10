@@ -62,7 +62,7 @@ fn the_exported_corpus_reads_and_writes_back_unchanged() {
         );
         count += 1;
     }
-    assert_eq!(count, 557);
+    assert_eq!(count, 562);
 }
 
 /// The compiler's chapter 13 checker gives every program of the corpus the
@@ -193,7 +193,7 @@ fn the_printer_agrees_with_the_model_on_every_program() {
             ));
         }
     }
-    assert_eq!(paths.len(), 557);
+    assert_eq!(paths.len(), 562);
     assert!(
         differ.is_empty(),
         "{} of {} differ:\n{}",
@@ -242,6 +242,31 @@ fn an_exact_result_snapshot_checks() {
             };
             let v = prim_value(i, &[("x", &t), ("y", &t)], &["pf"]).expect("a value");
             assert_eq!(k.check(&l, &v, &k.snap(&t)), Ok(()), "width {w}");
+        }
+    }
+}
+
+/// A wrapping result's snapshot checks with no proof in scope: its value
+/// is the mathematical result modulo `2^W`, which fits by `Nat.mod_lt`.
+#[test]
+fn a_wrapping_result_snapshot_checks() {
+    use super::check::prim_value;
+    use super::kernel::Kernel;
+    use super::{ArithOp, Intrinsic, OpMode, Ty};
+    let k = Kernel::new(super::prelude());
+    for w in [8, 16, 32, 64, 128] {
+        let t = Ty::Int {
+            width: w,
+            signed: false,
+        };
+        let l = vec![("x".to_string(), k.snap(&t)), ("y".to_string(), k.snap(&t))];
+        for op in [ArithOp::Add, ArithOp::Sub, ArithOp::Mul, ArithOp::Shl] {
+            let i = Intrinsic::Arith {
+                op,
+                mode: OpMode::Wrapping,
+            };
+            let v = prim_value(i, &[("x", &t), ("y", &t)], &[]).expect("a value");
+            assert_eq!(k.check(&l, &v, &k.snap(&t)), Ok(()), "{op:?} width {w}");
         }
     }
 }
