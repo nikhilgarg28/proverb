@@ -49,10 +49,10 @@ life-lend/captured-model.reject.prvb:11 P0312: reported
 logic-facts/negated-condition-after-break.reject.prvb:8 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 logic-fn/create-is-not-a-term.reject.prvb:8 P0230: reported
 logic-hole/hole-does-not-instantiate.reject.prvb:9 P0312: not yet: this runtime snapshot type
+logic-hole/linear-implies-fact.reject.prvb:5 P0312: reported
 logic-hole/linear-no-unfold.reject.prvb:7 P0312: reported
 logic-hole/linear-nonlinear.reject.prvb:5 P0312: reported
 logic-hole/linear-omega-shadow.reject.prvb:8 P0312: reported
-logic-hole/linear-or-fact.reject.prvb:5 P0312: reported
 logic-kept/kept-fact-not-reassigned.reject.prvb:10 P0313: not yet: this runtime body in a typed postcondition
 logic-prop/witness-leaves-proof.reject.prvb:11 P0232: not yet: arguments on this logical type or value
 logic-unreachable/reachable-arm.reject.prvb:13 P0312: not yet: a payload of a type the core cannot hold yet
