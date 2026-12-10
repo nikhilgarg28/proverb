@@ -8,6 +8,6 @@
   "entry": "app",
   "files": {
     "app/proverb.toml": "[package]\nname = \"app\"\n",
-    "app/main.prvb": "logic fn next(n: Nat) -> Nat { n + 1 }\nlogic fn law(n: Nat) -> @(next(n) === n + 1) { rewrite next(n) => n + 1 using unfold!(next(n)); _ }\n"
+    "app/main.prvb": "logic fn next(n: Nat) -> Nat { n + 1 }\nlogic fn law(n: Nat) -> @(next(n) === n + 1) { rewrite next(n) => n + 1 using prove!(next(n) === unfold!(next(n))); _ }\n"
   }
 }

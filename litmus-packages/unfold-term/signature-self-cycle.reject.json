@@ -1,0 +1,18 @@
+{
+ "question": "Is a signature rejected when its `unfold!` opens its own declaration?",
+ "spec": [
+  "logic.unfold.signature",
+  "logic.unfold.checked"
+ ],
+ "rfc": "0046",
+ "issue": "issues/unfold-term.md",
+ "entry": "app",
+ "files": {
+  "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+  "app/src/lib.prvb": "pub struct S {}\n\nimpl S {\n    logic fn p(n: Nat, h: @(unfold!(Self::p(n, _)))) -> Prop { n === n }\n}\n"
+ },
+ "error": {
+  "path": "app/src/lib.prvb",
+  "contains": "cyclic proof dependency"
+ }
+}
