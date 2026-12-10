@@ -1,7 +1,8 @@
 # 23. Trait values
 
 These rules and the revisions of `gen.no-dyn` and `core.syntax.none` were
-accepted with [RFC 0012](../design/rfcs/0012-trait-values.md). They are not
+accepted with [RFC 0012](../design/rfcs/0012-trait-values.md) and amended by
+[RFC 0053](../design/rfcs/0053-trait-values-amendment.md). They are not
 yet implemented. Open questions about them are in
 [issues/trait-values.md](../issues/trait-values.md).
 
@@ -22,29 +23,20 @@ supertraits added, and their bodies are equal up to renaming the binders.
 `Box<dyn Show>` and `Box<Show>` are rejected.
 
 r[gen.any.layout]
-The body's runtime layout does not depend on any bound type name `S`. That
-holds when every occurrence of `S` in the body's runtime part is an argument
-in a position its type declares `LayoutIndependent`
-(`gen.any.layout.marker`). Proofs, permissions and logical values never
-count. A hidden type is sized. A trait value type whose body does not meet
-this is rejected.
-
-r[gen.any.layout.marker]
-A struct or enum declares that its runtime layout does not depend on a type
-parameter `P` with `#[derive(LayoutIndependent(P))]`. The declaration is
-checked against the type's own runtime fields: each field's type mentions `P`
-only where that type is itself `LayoutIndependent`. The built-in `Ptr` is
-`LayoutIndependent` in its parameter. The standard `Box`, `BoxIn`, `Ref`,
-`RefMut`, `Vec` and `VecIn` declare it for their element parameter. A
-parameter that occurs only in erased fields may be declared.
-
-```
-#[derive(LayoutIndependent(T))]
-struct Handle<a: AllocId, T> { at: Addr, tok: PointsTo<T>(at) }    // accept: one address at run time
-
-#[derive(LayoutIndependent(T))]
-struct Inline<T> { x: T }                                          // reject: gen.any.layout.marker
-```
+The body holds no bound type name inline, after each associated type that
+the bound fixes by an equality is replaced by its definition. "Holds
+inline" is the relation of the finite-types rule (`types.decl.finite`,
+RFC 0045): a type holds itself inline; a tuple, an array and a slice hold
+their parts inline; a struct, enum or union `S<A..>` holds inline the
+arguments for the parameters that the declaration `S` holds inline, which
+are computed to a fixed point over the declarations; `Ptr<T>`, function
+types and logical fields hold nothing inline; an associated type holds
+every part of its arguments inline. A trait value type holds inline what
+its body holds inline. The size, alignment and drop of a type depend only
+on the types it holds inline; a change to the language that made them
+depend on anything else would have to revise this rule. Proofs,
+permissions and logical values never count. A hidden type is sized. A
+trait value type whose body does not meet this is rejected.
 
 r[gen.any.class]
 A trait value type has exactly the classes its body has when each bound
@@ -67,8 +59,9 @@ value type `Any<|S: B| Held<Body>>`, with the same binders and bounds. The
 witnesses. In erased code the constructor and the destructuring pattern
 apply to it as to a trait value, with `gen.any.construct`, `gen.any.keys`,
 `gen.any.destructure`, `gen.any.destructure.fresh` and `gen.any.scope`.
-`gen.any.layout`, `gen.any.prebuilt` and `gen.any.compile` do not apply: it
-has no runtime representation. Its classes follow `gen.any.class`. So
+`gen.any.layout` and `gen.any.compile` do not apply: it has no runtime
+representation. `gen.any.closed` applies: what a logical trait value
+may hide is what a trait value may hide. Its classes follow `gen.any.class`. So
 `abandon` of a cell holding a trait value returns a value that erased code
 can take apart, and the `Held` of each hidden type is then discarded if its
 bound makes it `Discard`, or ended through its bound, for example by
@@ -98,29 +91,50 @@ replaced by a witness: a type `C` for a type binder, or a logical value for a
 logical binder, each found by matching occurrences outside projections. Each
 type witness must satisfy its bound where the constructor is written: its
 implementations, its associated-type equalities, and `Discard` unless the
-bound includes `?Discard`. The constructor takes `e` by value. It is the
+bound includes `?Discard`. A witness that is exactly a type introduced by a destructure satisfies a trait of the bound only when that trait is a trait of the bound it was destructured with, or a supertrait of one. The constructor takes `e` by value. It is the
 type's only constructor.
 
-r[gen.any.prebuilt]
-Each type witness `C` given to a constructor is one of: exactly a type
-introduced by a destructure; or a type that mentions no type introduced by a
-destructure and no type parameter except parameters whose bound includes
-`Prebuilt`. `Prebuilt` is a class: a type has it when it mentions no type
-introduced by a destructure, no `using` key and no type parameter whose
-bound does not include `Prebuilt`. It is checked where a generic declaration
-is instantiated. `Pair<T>` for a destructured `T` is not a witness, and
-neither is a `move` closure that captures a value of such a type. `Keep<k>`
-for a `using` key `k` is not `Prebuilt`.
+r[gen.any.closed]
+An *open name* is a type variable, a const parameter or a logical
+variable, other than a parameter whose bound includes `Closed` and a
+logical result that its function declares `Closed`. So a `using` key, a
+type or logical value introduced by a destructure, a parameter of a
+closure, a named logical result of a call, a name bound by a pattern or
+by matching a proof, a parameter of an enclosing function, implementation
+or trait, and the `Self` of a trait are open names. `Self` in an
+implementation stands for the implementing type. A named constant is not
+a variable.
+
+A type or a logical term *mentions* a name that occurs in it after type
+aliases are expanded and each associated type whose definition is known
+is replaced by it; no rewrite is applied first. A logical variable bound
+to a term mentions what the term mentions. A closure type mentions what
+its captures' types and its body mention. A type or logical value is
+*closed* when it mentions no open name.
+
+`Closed` is the class of closed types and closed values. The bound of a
+type parameter, a const parameter or a logical parameter may include it,
+and it is checked where the declaration is instantiated: the argument is
+closed. A function may declare a named logical result `Closed`; each
+value it returns for that result is then closed, and a trusted declaration
+that says so is trusted for it. The own parameters of a trait's method
+are not bounded `Closed`.
+
+Each type witness `C` given to a constructor is exactly a type introduced
+by a destructure, or mentions no open name that is a type variable or a
+const parameter. `Pair<T>` for a destructured `T` is not a witness, and
+neither is a `move` closure that captures a value of such a type.
 
 r[gen.any.keys]
-Every dependency of a witness must be mentioned by the trait value type
-being constructed, for example through an associated-type equality such as
-`Needs = Alive(k)`. The dependencies of a type are the `using` keys and the
-types introduced by a destructure that it mentions. When the witness is
-exactly a type introduced by a destructure, its dependencies are instead
-those of the trait value type it came from, so hiding it again is allowed
-while the keys it may carry stay visible. A `using` key cannot be the
-witness of a logical binder.
+Every open logical name (`gen.any.closed`) that a type witness mentions
+must be mentioned by the trait value type being constructed, for example
+through an associated-type equality such as `Needs = Alive(k)`. When a
+type witness is exactly a type introduced by a destructure, the open
+names it stands for are instead those of the trait value type it came
+from, so hiding it again is allowed while the names it may carry stay
+visible. The witness of a logical binder is exactly a logical value
+introduced by a destructure, which likewise stands for the open names of
+the trait value type it came from, or a closed logical value.
 
 ## Destructuring
 
@@ -170,13 +184,19 @@ value type. Its bound's methods are reached only by destructuring.
 ## Compilation
 
 r[gen.any.compile]
-A trait value is represented by the erased value of its body and the
-identity of its witnesses. How the identity is represented is
-implementation-defined. Each destructure is compiled once for each witness
-list that trait values of its type can hold in the program, in every build
-profile. A program constructs finitely many witness lists: each witness is
-exactly a destructured type, whose witness lists are already counted, or a
-`Prebuilt` type, which is closed once the program is specialized
-(`gen.any.prebuilt`). A generic function that constructs a trait value, or
-that is reached with a destructured type among its arguments, directly or
-through other generic functions, is specialized in every build profile.
+A trait value is represented by the erased value of its body and, for
+each type binder and each trait of its bound, the address of the witness's
+member table for that trait. From a member table the tables of the
+trait's supertraits and of the bounds on its associated types are
+reachable, and from the trait value the type record of each witness is
+reachable. The layout is otherwise implementation-defined. A destructure
+is compiled once: in its scope a hidden type is compiled as a type
+parameter of a shared body is
+([elab.dictionary](17-generic-declarations.md)), with its tables and record
+read from the trait value. Drop glue for a trait value passes them to the
+drop glue of its body. Every table and record a trait value refers to is
+a static. A generic declaration is compiled once for each list of
+arguments of its parameters whose bound includes `Closed`, in every
+build profile; those arguments are closed. Code whose type arguments
+mention a type introduced by a destructure is shared in those arguments,
+in every build profile.

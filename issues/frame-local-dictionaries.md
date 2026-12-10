@@ -2,7 +2,7 @@
 
 - **Kind:** design
 - **Status:** later
-- **Rules:** `gen.any.prebuilt`, `gen.any.keys`, `gen.any.compile`
+- **Rules:** `gen.any.closed`, `gen.any.keys`, `gen.any.compile`
 
 ## Scope
 

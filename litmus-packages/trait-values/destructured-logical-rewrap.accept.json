@@ -2,7 +2,7 @@
   "question": "May a destructured logical value and type be hidden again by constructing the same trait value type?",
   "spec": [
     "gen.any.keys",
-    "gen.any.prebuilt"
+    "gen.any.closed"
   ],
   "rfc": "0053",
   "entry": "app",

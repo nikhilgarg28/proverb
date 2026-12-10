@@ -1,6 +1,6 @@
 # RFC 0053: Trait values: tables, inferred layout, and what a value may hide
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/trait-values-amendment.md
 - **Supersedes:** none
 
@@ -35,9 +35,10 @@ accepted:
 The type, the pattern, the scope rule, the classes, the opaque model and
 the absence of implementations on trait value types are unchanged.
 
-Accepting this RFC authorizes the revisions in
-[chapter 53](../../spec/53-proposed-trait-values-amendment.md) and the
-changes to decided examples listed under "Changes to decided examples".
+Accepting this RFC authorized the revisions of
+[chapter 23](../../spec/23-trait-values.md) and the changes to decided
+examples listed under "Changes to decided examples". The owner accepted it
+on 2026-12-10; both were applied with the acceptance.
 The owner chose each direction on 2026-12-10 (the issue's log); this RFC
 makes them precise. A fresh adversarial review of the first draft found
 that its list of local names missed closure parameters and that three
@@ -143,9 +144,7 @@ that a variable a call returned is not equal to a key.
 
 `Closed` is RFC 0012's `Prebuilt` under a new name: the class of closed
 types and closed values. `Prebuilt` is no longer a name of the language.
-Until acceptance the rule keeps its accepted identifier,
-`gen.any.prebuilt`, in this RFC's tables and cases; on acceptance it is
-renamed `gen.any.closed`. A bound requests
+The rule `gen.any.prebuilt` is renamed `gen.any.closed`. A bound requests
 it on a type parameter, as in RFC 0012, or on a const or logical parameter.
 A function may also declare a named logical result `Closed`:
 
@@ -302,8 +301,7 @@ package constructs an `AnyHandler` from a new type.
 
 ### Changes to decided examples
 
-Acceptance changes these decided cases of RFC 0012. None is changed by this
-pull request.
+Acceptance changed these decided cases of RFC 0012.
 
 | Case | Change |
 |---|---|
@@ -325,7 +323,7 @@ The rule `gen.any.layout.marker` is removed. The standard library's
 | Rule | Examples |
 |---|---|
 | `gen.any.layout` | `litmus-packages/trait-values/holder-inferred.accept.json`, `litmus-packages/trait-values/holder-inline.reject.json`, `litmus-packages/trait-values/nested-trait-value-inline.reject.json` |
-| `gen.any.prebuilt` | `litmus-packages/trait-values/logical-parameter-prebuilt.accept.json`, `litmus-packages/trait-values/prebuilt-result.accept.json`, `litmus-packages/trait-values/logical-parameter-prebuilt-key.reject.json`, `litmus-packages/trait-values/self-in-trait.reject.json`, `litmus-packages/trait-values/prebuilt-on-trait-method.reject.json` |
+| `gen.any.closed` | `litmus-packages/trait-values/logical-parameter-prebuilt.accept.json`, `litmus-packages/trait-values/prebuilt-result.accept.json`, `litmus-packages/trait-values/logical-parameter-prebuilt-key.reject.json`, `litmus-packages/trait-values/self-in-trait.reject.json`, `litmus-packages/trait-values/prebuilt-on-trait-method.reject.json` |
 | `gen.any.keys` | `litmus-packages/trait-values/lifetime-parameter-in-type.accept.json`, `litmus-packages/trait-values/destructured-logical-rewrap.accept.json`, `litmus-packages/trait-values/key-through-lifetime-parameter.reject.json`, `litmus-packages/trait-values/logical-parameter-hidden.reject.json`, `litmus-packages/trait-values/closure-parameter-key.reject.json`, `litmus-packages/trait-values/closure-captures-key.reject.json`, `litmus-packages/trait-values/alias-ignores-parameter.reject.json` |
 | `gen.any.construct` | `litmus-packages/trait-values/upcast.accept.json`, `litmus-packages/trait-values/rewrap-blanket-impl.reject.json` |
 | `gen.any.held` | `litmus-packages/trait-values/held-release-show.accept.json`, `litmus-packages/trait-values/held-hides-parameter.reject.json` |

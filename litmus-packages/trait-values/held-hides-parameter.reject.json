@@ -2,7 +2,7 @@
   "question": "Is a logical trait value rejected when its witness is a type parameter that is not `Closed`?",
   "spec": [
     "gen.any.held",
-    "gen.any.prebuilt"
+    "gen.any.closed"
   ],
   "rfc": "0053",
   "entry": "app",

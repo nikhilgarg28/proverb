@@ -1,7 +1,7 @@
 {
   "question": "Is a trait's `Self` rejected as a witness in a default method?",
   "spec": [
-    "gen.any.prebuilt"
+    "gen.any.closed"
   ],
   "rfc": "0053",
   "entry": "app",
