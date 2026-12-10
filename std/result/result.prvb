@@ -61,6 +61,7 @@ impl<T: ?Discard + PartialOrd, E: ?Discard + PartialOrd> PartialOrd for Result<T
 
 impl<T: ?Discard + Ord, E: ?Discard + Ord> Ord for Result<T, E> {
     fn cmp(&self, other: &Self) -> (r: Ordering)
+        gives(@(match r { Ordering::Equal => self == other, _ => !(self == other) }))
     {
         match &self {
             Ok(a) => match &other { Ok(b) => a.cmp(&b), Err(_) => Ordering::Less },
