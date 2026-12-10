@@ -50,6 +50,14 @@ pub const TRAIT_REQUIRES_ITSELF: Code = Code(247);
 pub const INFINITE_SIZE: Code = Code(248);
 pub const UNFOLD_NOT_OPENABLE: Code = Code(249);
 pub const UNFOLD_ACCESS: Code = Code(250);
+/// a macro called as a function, or `name!(..)` of what is not a macro
+/// (`macro.use.call`, `macro.fn`)
+pub const MACRO_USE_FORM: Code = Code(270);
+/// a template, a splice or a type of `std::macros` outside a `macro fn`
+/// (`macro.fn`)
+pub const MACRO_CODE_OUTSIDE: Code = Code(271);
+/// a form of macro the compiler does not build yet
+pub const MACRO_NOT_BUILT: Code = Code(272);
 /// RFC 0050 U2: a parameter nothing uses
 pub const UNUSED_PARAMETER: Code = Code::warning(2);
 /// RFC 0050 U2: a local name nothing uses
@@ -101,6 +109,9 @@ pub const ALL: &[Code] = &[
     INFINITE_SIZE,
     UNFOLD_NOT_OPENABLE,
     UNFOLD_ACCESS,
+    MACRO_USE_FORM,
+    MACRO_CODE_OUTSIDE,
+    MACRO_NOT_BUILT,
     UNUSED_PARAMETER,
     UNUSED_LOCAL,
     BINDING_NAMED_AS_VARIANT,

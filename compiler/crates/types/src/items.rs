@@ -228,6 +228,11 @@ pub struct FnSig {
     /// where the result type is written
     pub ret_span: Option<Span>,
     pub logic: bool,
+    /// A `macro fn` (`macro.fn`). Its parameters and result are code:
+    /// `e: Expr<T>` is recorded with the type `T`, and the template that
+    /// is its body is checked as the body of a function of that signature.
+    #[serde(default)]
+    pub is_macro: bool,
     pub permission_step: bool,
     pub owner: Option<ImplId>,
     pub self_ty: Option<Ty>,
@@ -2699,7 +2704,7 @@ fn collect_file(
     let root = reader.tree(file_id).root();
     for top in root.children() {
         let decls: Vec<Node<'_>> = match top.kind() {
-            K::FnItem => vec![top],
+            K::FnItem | K::MacroItem => vec![top],
             K::ForeignBlock => top
                 .child(K::ItemList)
                 .map(|l| l.children().filter(|c| c.kind() == K::FnItem).collect())
@@ -3446,6 +3451,33 @@ fn function(
             Some(lower.ty(bound.child(K::PathType)?))
         })
         .collect();
+    let is_macro = n.kind() == K::MacroItem;
+    let mut ret = ret;
+    if is_macro {
+        // `Expr<T>` in a macro's signature is code of type `T`
+        let expr = reader.resolved.world.lang_item("macros.expr");
+        let mut code = |ty: Ty, span: Span, what: &str| match sigs.interner.global_kind(ty) {
+            Kind::Adt(id, args) if Some(id) == expr => sigs.interner.global_list(args)[0],
+            Kind::Unknown => ty,
+            _ => {
+                sigs.diags.push((
+                    file,
+                    Diagnostic::new(
+                        codes::MACRO_NOT_BUILT,
+                        format!("{what} of a macro is written `Expr<T>` for now"),
+                        span,
+                        "not `Expr<T>`",
+                    )
+                    .note("macros that take or give anything but an expression are not built yet"),
+                ));
+                sigs.interner.mk(Kind::Unknown)
+            }
+        };
+        for p in &mut params {
+            p.ty = code(p.ty, p.span, "a parameter");
+        }
+        ret = code(ret, ret_span.unwrap_or(n.span()), "the result");
+    }
     let id = FnId(sigs.fns.len() as u32);
     sigs.fns.push(FnSig {
         name: name.map_or_else(String::new, |n| n.text(text).to_string()),
@@ -3468,6 +3500,7 @@ fn function(
         ret_mode,
         ret_span,
         logic,
+        is_macro,
         permission_step,
         owner,
         self_ty,

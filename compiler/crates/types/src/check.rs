@@ -9,6 +9,7 @@
 use crate::codes;
 
 mod by;
+mod macros;
 pub(crate) mod chain;
 mod patterns;
 mod unused;
@@ -753,6 +754,7 @@ pub(crate) fn check_associated(cx: &Cx<'_>, id: ImplId, k: usize) -> FnResult {
         ret_mode: Mode::Val,
         ret_span: None,
         logic: true,
+        is_macro: false,
         permission_step: false,
         owner: Some(id),
         self_ty: Some(imp.self_ty),
@@ -855,6 +857,7 @@ pub(crate) fn check_struct(cx: &Cx<'_>, item: ItemId) -> FnResult {
         ret_mode: Mode::Val,
         ret_span: None,
         logic: true,
+        is_macro: false,
         permission_step: false,
         owner: None,
         self_ty: None,
@@ -4181,6 +4184,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 t
             }
+            K::TemplateExpr => self.template(n, exp),
+            K::Splice => self.splice(n, exp),
+            K::BangExpr => {
+                let t = self.macro_use(n, exp);
+                self.expect(n, t, exp);
+                t
+            }
             _ => {
                 let t = self.infer(n);
                 self.expect(n, t, exp);
@@ -5101,6 +5111,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 match (item.kind, self.cx.sigs.fn_of_item.get(&id)) {
                     (ItemKind::Fn, Some(&fid)) => self.call_fn(n, fid, last, &args, None),
                     (ItemKind::Fn, None) => self.unchecked_args(&args),
+                    (ItemKind::Macro, _) => self.macro_called(last, &args),
                     (ItemKind::Struct, _)
                         if self.cx.sigs.adts.get(&id).is_some_and(|a| a.tuple) =>
                     {
