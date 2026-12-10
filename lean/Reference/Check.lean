@@ -453,6 +453,41 @@ def logical {α : Type} (k : B α) : B α := do
   modify fun s => { s with logic := was }
   return a
 
+/-- A runtime value's model where an operand of logical code stands: an
+integer's or a `char`'s number; a parameter's or a projection's
+`<T as Model>::M` outside a logic function, whose own parameters are
+logical types already (`types.logical.model`). -/
+def scalarModel (t : Ty) : B Ty := do
+  let t ← shallow t
+  let w := (← read).w
+  let some model := w.lang.get? "model" | return t
+  let project := do return (← resolvedType (.assoc model "M" [t]))
+  match t with
+  | .int _ | .char => return (← number t).getD t
+  | .param _ => if (← read).sig.logic then return t else project
+  | .assoc key .. => if key == model then return t else project
+  | _ => return t
+
+/-- A call of the one member of the operator trait that is the language
+item `item`, on operands of these types, each its model
+(`ops.trait.logic`); none when the standard library does not declare the
+trait. -/
+def logicMember (n : Nat) (item : String) (operands : List Ty) : B (Option Ty) := do
+  let w := (← read).w
+  let some key := w.lang.get? item | return none
+  let some members := w.traitMembers[key]? | return none
+  let #[fid] := members | return none
+  let f := w.fns[fid]!
+  if f.params.size != operands.length then return none
+  let vs ← f.generics.mapM fun _ => fresh
+  for (i, t, p) in (List.range operands.length).zip (operands.zip f.params.toList) do
+    let t ← scalarModel t
+    -- `Self`, then the trait's parameters, `Rhs`
+    if let some v := vs[i]? then let _ ← unify v t
+    let _ ← unify (p.ty.subst vs) t
+  modify fun st => { st with lastCall := some (n, f), requirements := st.requirements.push (n, f, vs) }
+  return some (f.ret.subst vs)
+
 /-- Fresh variables for the generic parameters of a declaration. -/
 def instantiate (gens : Array Generic) : B (Array Ty) :=
   gens.mapM fun _ => fresh
@@ -2003,8 +2038,18 @@ partial def binary (n : Nat) (exp : Option Ty) : B Ty := do
       if lt' == .unknown || rt' == .unknown then
         expect n .unknown exp
         return .unknown
-      -- on a model not computed here, the operator is its trait's member
-      -- (`ops.trait.logic`), not checked yet
+      -- on any other logical type, the operator is its trait's member
+      -- (`ops.trait.logic`)
+      if (← numbers lt rt).isNone then
+        let item := match op with
+          | "+" => "logic.sum" | "-" => "logic.difference" | "*" => "logic.product"
+          | "/" => "logic.quotient" | "%" => "logic.remainder"
+          | "&" => "logic.intersection" | "|" => "logic.union"
+          | "^" => "logic.symmetric_difference"
+          | "<<" => "logic.shift_left" | _ => "logic.shift_right"
+        if let some t ← logicMember n item [lt, rt] then
+          expect n t exp
+          return t
       if (← modelPending lt') || (← modelPending rt') then
         expect n .unknown exp
         return .unknown
@@ -2148,6 +2193,14 @@ partial def prefixExpr (n : Nat) (exp : Option Ty) : B Ty := do
       if let .var _ ← shallow num then let _ ← unify num .logicInt
       expect n .logicInt exp
       return .logicInt
+    -- on any other logical type, its trait's member
+    let known := match ← shallow t with
+      | .prop | .bool | .var _ | .unknown | .error => false
+      | _ => true
+    if known then
+      if let some r ← logicMember n "logic.complement" [t] then
+        expect n r exp
+        return r
     if ← modelPending (← shallow t) then
       expect n .unknown exp
       return .unknown
@@ -2164,7 +2217,11 @@ partial def prefixExpr (n : Nat) (exp : Option Ty) : B Ty := do
     if t' == .unknown || t' == .error then
       expect n t exp
       return t
-    -- `Negation` on a model not computed here (`ops.trait.logic`)
+    -- on any other logical type, its trait's member (`ops.trait.logic`)
+    if (← number t).isNone then
+      if let some r ← logicMember n "logic.negation" [t] then
+        expect n r exp
+        return r
     if ← modelPending t' then
       expect n .unknown exp
       return .unknown
