@@ -239,6 +239,12 @@ pub struct FnSig {
     /// The references in the signature that took defaults.
     #[serde(default)]
     pub filled: Vec<Filled>,
+    /// For an open function of a spec, the implementation's copy that
+    /// completes it (`mod.spec.restate`, RFC 0051). Its signature is
+    /// compared with the copy's; it is neither checked as a body nor
+    /// emitted, and the module's item is the copy.
+    #[serde(default)]
+    pub restated_by: Option<FnId>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -2289,6 +2295,10 @@ pub(crate) fn collect_with_cache(
         |id| world.item(id).file,
     );
     sigs.short_heads = heads;
+    // module specs: restating `impl` blocks join their declared `impl`s
+    if crate::specs::fold(&mut sigs, resolved) {
+        index_impls(&mut sigs);
+    }
     let reader = Reader { resolved };
     let mut ids: Vec<_> = sigs.aliases.keys().copied().collect();
     ids.sort_by_key(|id| id.0);
@@ -2389,6 +2399,62 @@ fn check_class_arguments(sigs: &mut Sigs, reader: &Reader<'_>, file_id: FileId) 
             ));
         }
     }
+}
+
+/// The fields an open struct of a spec lists, with their types in the
+/// struct's scope (`mod.spec.fields`, RFC 0051): the struct's item is the
+/// implementation's copy, so the spec's declaration is read here.
+pub(crate) fn listed_fields(
+    reader: &Reader<'_>,
+    sigs: &mut Sigs,
+    id: ItemId,
+    file: FileId,
+    node: u32,
+) -> Vec<(String, Ty, Span)> {
+    let decl = reader.tree(file).node(node);
+    let text = reader.text(file);
+    let generics = read_generics(reader, file, decl, &[]);
+    let args: Vec<Ty> = (0..generics.len() as u32)
+        .map(|i| sigs.interner.mk(Kind::Param(i)))
+        .collect();
+    let l = sigs.interner.mk_list(&args);
+    let self_ty = sigs.interner.mk(Kind::Adt(id, l));
+    let heads = sigs.short_heads.clone();
+    let mut diags = Vec::new();
+    let mut lower = Lower {
+        heads: &heads,
+        reader,
+        interner: &mut sigs.interner,
+        file,
+        generics: &generics,
+        scoped_indices: None,
+        self_ty: Some(self_ty),
+        diags: &mut diags,
+        aliases: &sigs.aliases,
+        expanding: Vec::new(),
+        trait_context: None,
+        short_queries: vec![],
+        filled: None,
+        equalities: Vec::new(),
+    };
+    let mut out = Vec::new();
+    for f in decl
+        .child(K::FieldList)
+        .into_iter()
+        .flat_map(|c| c.children())
+        .filter(|f| f.kind() == K::Field)
+    {
+        let (Some(name), Some(tnode)) = (
+            f.child(K::Ident),
+            f.children().find(|x| is_type_node(x.kind())),
+        ) else {
+            continue;
+        };
+        out.push((name.text(text).to_string(), lower.ty(tnode), name.span()));
+    }
+    // the spec's declaration is lowered only here
+    sigs.diags.extend(diags);
+    out
 }
 
 /// Add the signatures of one file to `sigs`.
@@ -2939,6 +3005,19 @@ fn merge(
         }
         out.diags.extend(part.diags);
     }
+    index_impls(&mut out);
+    out.aliases = aliases;
+    out
+}
+
+/// What the `impl`s are found by: each trait's and each type's, and the
+/// methods of each type by name. Built once the `impl`s are all known, and
+/// again when module specs fold some together (RFC 0051).
+pub(crate) fn index_impls(out: &mut Sigs) {
+    out.impls_of_trait.clear();
+    out.impls_of.clear();
+    out.adt_methods.clear();
+    out.primitive_methods.clear();
     for (i, imp) in out.impls.iter().enumerate() {
         if let Some((Def::Item(trait_id), _)) = imp.interface.as_ref() {
             out.impls_of_trait
@@ -2998,8 +3077,6 @@ fn merge(
             }
         }
     }
-    out.aliases = aliases;
-    out
 }
 
 fn implementation(
@@ -3478,6 +3555,7 @@ fn function(
         bounds,
         equalities,
         filled,
+        restated_by: None,
     });
     id
 }

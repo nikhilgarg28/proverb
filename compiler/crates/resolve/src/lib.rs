@@ -393,6 +393,37 @@ impl Resolved {
         }
     }
 
+    /// Whether `at` is in a spec outside every function body, where
+    /// nothing may resolve to what an implementation declares or imports
+    /// (`mod.spec.closed`, RFC 0051).
+    pub fn in_spec_signature(&self, file: FileId, at: Span) -> bool {
+        specs::in_spec_signature(&self.world, file, at)
+    }
+
+    /// Whether a member a trait supplies is out of reach of a spec of the
+    /// module: the trait is `"declared"` inside an implementation, or
+    /// `"imported"` only by imports written inside one (`mod.spec.closed`).
+    pub fn implementation_trait(&self, module: ModuleId, trait_id: ItemId) -> Option<&'static str> {
+        specs::implementation_trait(&self.world, module, trait_id)
+    }
+
+    /// Whether a file is written inside an implementation (`mod.spec`).
+    pub fn inside_implementation(&self, file: FileId) -> bool {
+        specs::inside_implementation(&self.world, file)
+    }
+
+    /// For a field of an open struct of a spec: whether the spec lists it.
+    /// `None` for any other struct (`mod.spec.fields`).
+    pub fn listed_in_spec(&self, item: ItemId, field: &str) -> Option<bool> {
+        let &(file, node) = self.world.spec_declarations.get(&item)?;
+        let f = self.world.file(file);
+        Some(
+            package::fields_of(f.parsed.tree.node(node), &f.text)
+                .iter()
+                .any(|(name, _)| *name == field),
+        )
+    }
+
     pub fn trait_in_scope(&self, file: FileId, at: Span, trait_id: ItemId) -> bool {
         let world = &self.world;
         let module = world.file(file).module;

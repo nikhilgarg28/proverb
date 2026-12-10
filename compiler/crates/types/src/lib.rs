@@ -19,6 +19,7 @@ mod members;
 mod projection;
 mod queries;
 pub mod replay;
+mod specs;
 pub mod ty;
 pub mod typed_out;
 

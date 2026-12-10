@@ -717,6 +717,7 @@ pub(crate) fn check_associated(cx: &Cx<'_>, id: ImplId, k: usize) -> FnResult {
         bounds: imp.bounds.clone(),
         equalities: imp.equalities.clone(),
         filled: Vec::new(),
+        restated_by: None,
     };
     let mut fcx = Fcx::new(cx, &scope);
     for index in &a.indices {
@@ -819,6 +820,7 @@ pub(crate) fn check_struct(cx: &Cx<'_>, item: ItemId) -> FnResult {
         bounds: adt.bounds.clone(),
         equalities: Vec::new(),
         filled: Vec::new(),
+        restated_by: None,
     };
     let mut fcx = Fcx::new(cx, &scope);
     for ((name, _), field) in fields.iter().zip(&adt.fields) {
@@ -5533,7 +5535,48 @@ impl<'c, 'r> Fcx<'c, 'r> {
         args: &[Node<'r>],
         receiver: Option<(Ty, Node<'r>)>,
     ) -> Ty {
+        self.spec_closed_member(at, fid, owner);
         self.call_selected_on(n, fid, owner, at, args, receiver, None)
+    }
+
+    /// `mod.spec.closed` (RFC 0051): outside function bodies, a spec
+    /// selects no member that only an implementation declares or brings
+    /// into scope: a trait's member through a trait declared or imported
+    /// only inside one, or an inherent member written inside one that the
+    /// spec does not declare.
+    fn spec_closed_member(&mut self, at: Node<'r>, fid: FnId, owner: Option<ImplId>) {
+        let resolved = self.cx.reader.resolved;
+        if !resolved.in_spec_signature(self.file, at.span()) {
+            return;
+        }
+        let sigs = self.cx.sigs;
+        let f = &sigs.fns[fid.0 as usize];
+        let interface = owner
+            .and_then(|i| match &sigs.impls[i.0 as usize].interface {
+                Some((Def::Item(t), _)) => Some(*t),
+                _ => None,
+            })
+            .or(f.trait_owner);
+        let module = resolved.world.file(self.file).module;
+        let found = match interface {
+            Some(t) => resolved
+                .implementation_trait(module, t)
+                .map(|how| (resolved.world.item(t).name.clone(), how)),
+            None => (resolved.inside_implementation(f.file)
+                && !sigs.fns.iter().any(|s| s.restated_by == Some(fid)))
+            .then(|| (f.name.clone(), "declared")),
+        };
+        if let Some((name, how)) = found {
+            self.report(
+                Diagnostic::new(
+                    proverb_resolve::codes::SPEC_CLOSED,
+                    format!("`{name}` is {how} in the implementation"),
+                    at.span(),
+                    "selected in the spec",
+                )
+                .note("outside function bodies, a spec is checked without its implementation: it selects nothing that only the implementation declares or imports"),
+            );
+        }
     }
     #[allow(clippy::too_many_arguments)]
     fn call_selected_on(
@@ -6551,6 +6594,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     Some(i) => {
                         if !self.visible(adt.fields[i].vis, adt.file) {
                             self.field_not_visible(name_tok, adt, i);
+                        }
+                        // `mod.spec.closed`: a field the spec does not list
+                        // is declared in the implementation
+                        let resolved = self.cx.reader.resolved;
+                        if resolved.in_spec_signature(self.file, name_tok.span())
+                            && resolved.listed_in_spec(id, &name) == Some(false)
+                        {
+                            self.report(
+                                Diagnostic::new(
+                                    proverb_resolve::codes::SPEC_CLOSED,
+                                    format!("field `{name}` is declared in the implementation"),
+                                    name_tok.span(),
+                                    "selected in the spec",
+                                )
+                                .note("outside function bodies, a spec is checked without its implementation: it names only the fields it lists"),
+                            );
                         }
                         let args = self.tys.list(l).to_vec();
                         let ty = self.tys.subst(adt.fields[i].ty, &args);
