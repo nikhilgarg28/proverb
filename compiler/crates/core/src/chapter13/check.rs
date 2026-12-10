@@ -79,6 +79,7 @@ fn unsigned_width(t: &Ty) -> Option<u32> {
         Ty::Int {
             width,
             signed: false,
+            ..
         } => Some(*width),
         _ => None,
     }
@@ -95,6 +96,7 @@ fn const_ty(c: &Const) -> Chk<Ty> {
             value,
             width,
             signed,
+            size,
         } => {
             need!(
                 value.fits(*width, *signed),
@@ -104,6 +106,7 @@ fn const_ty(c: &Const) -> Chk<Ty> {
             Ok(Ty::Int {
                 width: *width,
                 signed: *signed,
+                size: *size,
             })
         }
         Const::Bool { .. } => Ok(Ty::Bool),
@@ -2023,6 +2026,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                     Ty::Int {
                         width: k.usize(),
                         signed: false,
+                        size: true,
                     },
                     k.len(&w),
                     s.clone(),
@@ -3649,7 +3653,7 @@ fn merge_payload(us: &[Ty], ts: Vec<Tm>, lts: &[Tm]) -> Vec<Tm> {
 /// The width and signedness of an integer type.
 fn int_of(t: &Ty) -> Option<(u32, bool)> {
     match t {
-        Ty::Int { width, signed } => Some((*width, *signed)),
+        Ty::Int { width, signed, .. } => Some((*width, *signed)),
         _ => None,
     }
 }
@@ -3675,6 +3679,9 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
         || !sig.needs.iter().all(|q| !q.perm && q.mode == Mode::Val)
         || sig.erased
         || !sig.generic.is_empty()
+        // what the operation gives is its result's content, not a trusted
+        // statement
+        || !sig.gives.is_empty()
     {
         return false;
     }
@@ -3749,6 +3756,7 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
             let u32t = Ty::Int {
                 width: 32,
                 signed: false,
+                size: false,
             };
             logicals == 0
                 && match (op, ins) {
@@ -3766,7 +3774,7 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
         (I::Bytes { op }, [a]) => {
             let bytes = |t: &Ty, w: u32| {
                 matches!(t, Ty::Array { elem, len: Len::Lit { n } }
-                    if **elem == Ty::Int { width: 8, signed: false } && u64::from(w / 8) == *n)
+                    if **elem == Ty::Int { width: 8, signed: false, size: false } && u64::from(w / 8) == *n)
             };
             logicals == 0
                 && match op {
@@ -3787,9 +3795,13 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
 /// result `e`, whose fit `e <= 2^W - 1` comes from the proof parameter
 /// through `Nat.ble.complete` and `Nat.ble.sound`.
 pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> Option<Tm> {
-    use super::kernel::{app, apps, c, embed, int_model, nat, pow2};
-    use super::{ArithOp as A, CmpOp as C, Intrinsic as I, OpMode::Proved};
-    let exactly = |w: u32, e: Tm, pf: &str| -> Option<Tm> {
+    use super::kernel::{app, apps, c, embed, int_min, int_model, int_of_nat, nat, pow2};
+    use super::{
+        ArithOp as A, CmpOp as C, Intrinsic as I, OpMode::Overflowing, OpMode::Proved,
+        OpMode::Wrapping,
+    };
+    // The value `e` of a `W`-bit unsigned result, from `pf : e + 1 <= 2^W`.
+    let fitting = |w: u32, e: Tm, pf: Tm| -> Option<Tm> {
         let (domain, range) = crate::runtime_model::integer_snapshot(w, false).ok()?;
         let lim = pow2(w);
         // `2^W - 1`, the largest value of the type.
@@ -3801,7 +3813,7 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
                 below,
                 apps(
                     c("Nat.ble.complete", &[]),
-                    [app(c("Nat.succ", &[]), e.clone()), lim, var(pf)],
+                    [app(c("Nat.succ", &[]), e.clone()), lim, pf],
                 ),
             ],
         );
@@ -3810,10 +3822,28 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
             [embed(&domain), embed(&range), e, fits],
         ))
     };
+    let exactly = |w: u32, e: Tm, pf: &str| fitting(w, e, var(pf));
+    // `s mod 2^W`, which fits by `Nat.mod_lt` at `1 <= 2^W`, decided.
+    let wrapped = |w: u32, s: Tm| -> Option<Tm> {
+        let lim = pow2(w);
+        let one = nat(1);
+        let positive = apps(
+            c("Nat.ble.sound", &[]),
+            [
+                one.clone(),
+                lim.clone(),
+                apps(c("Eq.refl", &[1]), [c("Bool", &[]), c("Bool.true", &[])]),
+            ],
+        );
+        let e = apps(c("Nat.mod", &[]), [s.clone(), lim.clone()]);
+        let pf = apps(c("Nat.mod_lt", &[]), [s, lim, positive]);
+        fitting(w, e, pf)
+    };
     let unsigned = |t: &Ty| match t {
         Ty::Int {
             width,
             signed: false,
+            ..
         } => Some(*width),
         _ => None,
     };
@@ -3827,6 +3857,249 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
             A::Shl => exactly(w, apps(c("Nat.mul", &[]), [x, app(c("pow2", &[]), y)]), pf),
             _ => None,
         };
+    }
+    // Signed, the bits are those of the unsigned operation on the operands'
+    // bits (`Int.toBits`), read back as a signed value (`Int.ofBits`, which
+    // fits by `Int.ofBits_fits`); it overflows when the mathematical result
+    // is outside the type.
+    if let (
+        I::Arith {
+            op,
+            mode: mode @ (Wrapping | Overflowing),
+        },
+        [
+            (
+                a,
+                Ty::Int {
+                    width: w,
+                    signed: true,
+                    ..
+                },
+            ),
+            (b, tb),
+        ],
+    ) = (i, ins)
+    {
+        let w = *w;
+        if w == 0 {
+            return None;
+        }
+        let (wb, sb) = int_of(tb)?;
+        let lim = pow2(w);
+        let half = pow2(w - 1);
+        let bits = |x: Tm| apps(c("Int.toBits", &[]), [lim.clone(), x]);
+        let (x, y) = (int_model(w, true, a), int_model(wb, sb, b));
+        let same = wb == w && sb;
+        let (s, exact) = match op {
+            A::Add if same => (
+                apps(c("Nat.add", &[]), [bits(x.clone()), bits(y.clone())]),
+                apps(c("Int.add", &[]), [x, y]),
+            ),
+            A::Sub if same => (
+                apps(
+                    c("Nat.sub", &[]),
+                    [
+                        apps(c("Nat.add", &[]), [bits(x.clone()), lim.clone()]),
+                        bits(y.clone()),
+                    ],
+                ),
+                apps(c("Int.sub", &[]), [x, y]),
+            ),
+            A::Mul if same => (
+                apps(c("Nat.mul", &[]), [bits(x.clone()), bits(y.clone())]),
+                apps(c("Int.mul", &[]), [x, y]),
+            ),
+            A::Shl if !sb => (
+                apps(
+                    c("Nat.mul", &[]),
+                    [bits(x.clone()), app(c("pow2", &[]), y.clone())],
+                ),
+                apps(c("Int.mul", &[]), [x, int_of_nat(app(c("pow2", &[]), y))]),
+            ),
+            _ => return None,
+        };
+        let (domain, range) = crate::runtime_model::integer_snapshot(w, true).ok()?;
+        let r = apps(c("Nat.mod", &[]), [s, lim.clone()]);
+        let value = apps(
+            c("PSigma.mk", &[1, 0]),
+            [
+                embed(&domain),
+                embed(&range),
+                apps(c("Int.ofBits", &[]), [half.clone(), r.clone()]),
+                apps(c("Int.ofBits_fits", &[]), [half.clone(), r]),
+            ],
+        );
+        if mode == Wrapping {
+            return Some(value);
+        }
+        let over = apps(
+            c("Bool.or", &[]),
+            [
+                apps(c("Int.blt", &[]), [exact.clone(), int_min(w)]),
+                apps(c("Int.ble", &[]), [int_of_nat(half), exact]),
+            ],
+        );
+        let shape = super::kernel::positional(
+            "()",
+            vec![
+                super::Shape::Scalar {
+                    r#type: Box::new(super::kernel::int_ty(w, true)),
+                },
+                super::Shape::Scalar {
+                    r#type: Box::new(super::kernel::bool_ty()),
+                },
+            ],
+        );
+        return Some(Tm::Record {
+            s: shape,
+            values: vec![value, over],
+        });
+    }
+    // `x & y`, `x | y` and `x ^ y` are `Nat.land`, `Nat.lor` and `Nat.xor`
+    // of the operands, below `2^W` as both operands are (`Nat.land_lt` and
+    // the rest).
+    if let (
+        I::Arith {
+            op: op @ (A::And | A::Or | A::Xor),
+            mode: Wrapping,
+        },
+        [(a, ta), (b, tb)],
+    ) = (i, ins)
+    {
+        let w = unsigned(ta)?;
+        if unsigned(tb)? != w {
+            return None;
+        }
+        let (f, lemma) = match op {
+            A::And => ("Nat.land", "Nat.land_lt"),
+            A::Or => ("Nat.lor", "Nat.lor_lt"),
+            _ => ("Nat.xor", "Nat.xor_lt"),
+        };
+        let (domain, range) = crate::runtime_model::integer_snapshot(w, false).ok()?;
+        let below = |v: &str| {
+            let m = int_model(w, false, v);
+            apps(
+                c("Nat.ble.sound", &[]),
+                [
+                    app(c("Nat.succ", &[]), m.clone()),
+                    pow2(w),
+                    apps(
+                        c("Nat.ble.complete", &[]),
+                        [
+                            m,
+                            nat(u128::MAX >> (128 - w.min(128))),
+                            apps(
+                                c("PSigma.snd", &[1, 0]),
+                                [embed(&domain), embed(&range), var(v)],
+                            ),
+                        ],
+                    ),
+                ],
+            )
+        };
+        let (x, y) = (int_model(w, false, a), int_model(w, false, b));
+        let e = apps(c(f, &[]), [x.clone(), y.clone()]);
+        let pf = apps(c(lemma, &[]), [nat(w as u128), x, y, below(a), below(b)]);
+        return fitting(w, e, pf);
+    }
+    // `x >> n` is `x / 2^n`, which fits as `x` does (`Nat.div_le`).
+    if let (
+        I::Arith {
+            op: A::Shr,
+            mode: Wrapping,
+        },
+        [(a, ta), (n, tn)],
+    ) = (i, ins)
+    {
+        let w = unsigned(ta)?;
+        let wn = unsigned(tn)?;
+        let (domain, range) = crate::runtime_model::integer_snapshot(w, false).ok()?;
+        let x = int_model(w, false, a);
+        let p = app(c("pow2", &[]), int_model(wn, false, n));
+        let e = apps(c("Nat.div", &[]), [x.clone(), p.clone()]);
+        let fits = apps(
+            c("Nat.le_trans", &[]),
+            [
+                e.clone(),
+                x.clone(),
+                nat(u128::MAX >> (128 - w.min(128))),
+                apps(c("Nat.div_le", &[]), [x, p]),
+                apps(
+                    c("PSigma.snd", &[1, 0]),
+                    [embed(&domain), embed(&range), var(a)],
+                ),
+            ],
+        );
+        return Some(apps(
+            c("PSigma.mk", &[1, 0]),
+            [embed(&domain), embed(&range), e, fits],
+        ));
+    }
+    // A wrapping operation's result is the mathematical one modulo `2^W`;
+    // an overflowing one's is that with whether it differs from the
+    // mathematical one.
+    if let (
+        I::Arith {
+            op,
+            mode: mode @ (Wrapping | Overflowing),
+        },
+        [(a, ta), (b, tb)],
+    ) = (i, ins)
+    {
+        let w = unsigned(ta)?;
+        let wb = unsigned(tb)?;
+        let (x, y) = (int_model(w, false, a), int_model(wb, false, b));
+        let lim = pow2(w);
+        let past = |s: &Tm| apps(c("Nat.ble", &[]), [lim.clone(), s.clone()]);
+        let (s, over) = match op {
+            A::Add if w == wb => {
+                let s = apps(c("Nat.add", &[]), [x, y]);
+                let over = past(&s);
+                (s, over)
+            }
+            // `x - y` modulo `2^W` is `(x + 2^W) - y`, as `y < 2^W`.
+            A::Sub if w == wb => {
+                let over = apps(
+                    c("Nat.ble", &[]),
+                    [app(c("Nat.succ", &[]), x.clone()), y.clone()],
+                );
+                let s = apps(
+                    c("Nat.sub", &[]),
+                    [apps(c("Nat.add", &[]), [x, lim.clone()]), y],
+                );
+                (s, over)
+            }
+            A::Mul if w == wb => {
+                let s = apps(c("Nat.mul", &[]), [x, y]);
+                let over = past(&s);
+                (s, over)
+            }
+            A::Shl => {
+                let s = apps(c("Nat.mul", &[]), [x, app(c("pow2", &[]), y)]);
+                let over = past(&s);
+                (s, over)
+            }
+            _ => return None,
+        };
+        let value = wrapped(w, s)?;
+        if mode == Wrapping {
+            return Some(value);
+        }
+        let shape = super::kernel::positional(
+            "()",
+            vec![
+                super::Shape::Scalar {
+                    r#type: Box::new(super::kernel::int_ty(w, false)),
+                },
+                super::Shape::Scalar {
+                    r#type: Box::new(super::kernel::bool_ty()),
+                },
+            ],
+        );
+        return Some(Tm::Record {
+            s: shape,
+            values: vec![value, over],
+        });
     }
     match (i, ins) {
         (I::Cmp { op }, [(a, ta), (b, tb)]) => {
@@ -4107,8 +4380,8 @@ fn check_program_bodies(
         None => Err(e),
     };
     let mut k = Kernel::new(p);
-    if let Some(e) = k.admission_error() {
-        return Err(CoreError::new(Rule::SyntaxDecls, e));
+    if let Some((decl, why)) = k.admission_error() {
+        return Err(CoreError::new(Rule::SyntaxDecls, why).in_decl(&decl));
     }
     // termination by form (RFC 0044) and finite types (RFC 0045)
     super::founded::founded_ok(p)?;

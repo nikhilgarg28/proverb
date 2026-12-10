@@ -169,27 +169,7 @@ error[P0244]: this arm's pattern cannot fail, so a name proves nothing
     |         ^ named here
     |            - matches every value
     |
-    = `h: p =>` names a proof that the scrutinee equals `p`, which needs a place, and one shape for `p`
-help: remove the name
-
-error[P0244]: an arm with a range cannot be named
-   --> app/main.prvb:143:9
-    |
-143 |         r: 0..=9 => 1,
-    |         ^ named here
-    |            ----- a range
-    |
-    = `h: p =>` names a proof that the scrutinee equals `p`, which needs a place, and one shape for `p`
-help: remove the name
-
-error[P0244]: an arm with alternatives cannot be named
-   --> app/main.prvb:144:9
-    |
-144 |         o: 10 | 11 => 2,
-    |         ^ named here
-    |            ------- alternatives
-    |
-    = `h: p =>` names a proof that the scrutinee equals `p`, which needs a place, and one shape for `p`
+    = `h: p =>` names a proof that the scrutinee has the shape `p`, which needs a place
 help: remove the name
 
 error[P0245]: `b` is linear, and the pattern would drop it

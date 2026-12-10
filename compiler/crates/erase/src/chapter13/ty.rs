@@ -178,7 +178,7 @@ impl Cx<'_> {
     pub(crate) fn rty(&self, t: &Ty) -> Result<RTy> {
         let all = |ts: &[Ty]| ts.iter().map(|t| self.rty(t)).collect::<Result<Vec<_>>>();
         Ok(match t {
-            Ty::Int { width, signed } => RTy::Int {
+            Ty::Int { width, signed, .. } => RTy::Int {
                 bits: *width,
                 signed: *signed,
             },

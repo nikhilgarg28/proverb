@@ -297,8 +297,12 @@ def atGenericArg : P Bool := do
 
 def atBlockLike : P Bool := atAny ["If", "Match", "While", "Loop", "For", "LBrace", "Using"]
 
+/-- `h: let`, a named `let .. else` (`ops.match.named.let`). -/
+def namedLet : P Bool := do
+  return (← at_ "Ident") && (← nth 1) == "Colon" && (← nth 2) == "Let"
+
 def atStmtStart : P Bool := do
-  return (← atAny ["Let", "Rewrite"]) || (← atItemInBlock) || (← atExprStart)
+  return (← atAny ["Let", "Rewrite"]) || (← namedLet) || (← atItemInBlock) || (← atExprStart)
 
 /-- Whether the current token cannot be inside a list closed by `c`. -/
 def givesUpList (c : String) : P Bool := do
@@ -377,19 +381,21 @@ def PREFIX := 29
 -- Built-in forms (`builtin.syntax`).
 
 /-- What a form takes in its parentheses: `none`, `exprs min max`, `format`
-or `predicate`. -/
+or `predicate`, or `matchArgs` (an expression, a pattern, a guard). -/
 inductive Args where
   | none
   | exprs (min max : Nat)
   | format
   | predicate
+  | matchArgs
 
 def forms : List (String × String × Args) :=
   [("snap", "SnapExpr", .exprs 1 1), ("model", "ModelExpr", .exprs 1 1),
    ("final", "FinalExpr", .exprs 1 1), ("held", "HeldExpr", .exprs 1 1),
    ("assume", "AssumeExpr", .exprs 1 1), ("cfg", "CfgExpr", .predicate),
    ("abort", "AbortExpr", .none), ("debug", "DebugExpr", .format),
-   ("assert", "AssertExpr", .exprs 1 2), ("assert_eq", "AssertEqExpr", .exprs 2 3)]
+   ("assert", "AssertExpr", .exprs 1 2), ("assert_eq", "AssertEqExpr", .exprs 2 3),
+   ("matches", "MatchesExpr", .matchArgs)]
 
 def isBuiltin (name : String) : Bool :=
   forms.any (·.1 == name) || name == "prove" || name == "unfold"
@@ -1278,6 +1284,8 @@ partial def letLink (link : Bool) : P Nat := do
   let m ← openN
   bump
   patTop
+  -- `let p # (st) = e` names the proofs its value's call gives
+  if ← eat "Hash" then entryNames
   expect "Eq"
   -- above `&&`, so that `&&` and `||` end the value
   discard <| exprBp 13
@@ -1421,7 +1429,13 @@ partial def prefixExpr : P Nat := do
     close m "ReturnExpr"
   else if k == "Break" then
     bump
-    if (← atExprStart) && !((← noStruct) && (← at_ "LBrace")) then expr
+    if (← at_ "Hash") && ["LParen", "LBrace"].contains (← nth 1) then
+      -- `break # (p)`: the loop's `gives` entries alone (`ops.loop.gives`)
+      let w ← openN
+      bump
+      if ← at_ "LBrace" then namedPermissions false else args "Args"
+      discard <| close w "WithPerms"
+    else if (← atExprStart) && !((← noStruct) && (← at_ "LBrace")) then expr
     close m "BreakExpr"
   else if (← atWord 0 "take") && (← nth 1) == "Ident" then
     -- `take K(..)`: the permission of that type, from the context
@@ -1536,7 +1550,12 @@ partial def atom : P Nat := do
     bump
     let ns ← enterBrackets
     let mut kind := "TupleExpr"
-    if !(← at_ "RParen") then
+    -- `(h: c)`, a named condition (`logic.facts.flow.named`)
+    if ((← nth 0) == "Ident" || (← nth 0) == "Underscore") && (← nth 1) == "Colon" then
+      bump; bump
+      expr
+      kind := "NamedCond"
+    else if !(← at_ "RParen") then
       expr
       kind := if ← at_ "Comma" then "TupleExpr" else "ParenExpr"
       while ← eat "Comma" do
@@ -1574,16 +1593,33 @@ partial def atom : P Nat := do
     close m "MatchExpr"
   | "While" =>
     bump
+    -- `while h: c` names the condition (`ops.loop.named`), `while h: let
+    -- p = e` the fact of its `let` (`ops.match.named.let`)
+    if (← at_ "Ident") && (← nth 1) == "Colon" then bumpN 2
     condition
+    loopGives
     body
+    loopElse
     close m "WhileExpr"
-  | "Loop" => bump; body; close m "LoopExpr"
+  | "Loop" =>
+    bump
+    loopGives
+    body
+    -- a `loop` ends only at a `break`
+    if ← at_ "Else" then
+      fail EXPECTED (← tok 0).start
+      loopElse
+    close m "LoopExpr"
   | "For" =>
     bump
     patTop
+    -- `for x # (st) in ..` names each step's proof (`ops.for.place`)
+    if ← eat "Hash" then entryNames
     expect "In"
     headExpr
+    loopGives
     body
+    loopElse
     close m "ForExpr"
   | "Using" =>
     usingHead
@@ -1625,6 +1661,18 @@ partial def bangForm : P String := do
     bump
     expect "RParen"
   | .predicate => cfgArgs
+  | .matchArgs =>
+    -- an expression, `,`, an arm's pattern and optional guard (`logic.matches`)
+    let o ← tok 0
+    bump
+    let ns ← enterBrackets
+    expr
+    expect "Comma"
+    patTop
+    if ← eat "If" then expr
+    discard <| eat "Comma"
+    leaveBrackets ns
+    if !(← eat "RParen") then unclosed o
   | .format =>
     let o ← tok 0
     bump
@@ -1708,18 +1756,35 @@ partial def usingHead : P Unit := do
   if ← eat "As" then discard pat
   modify fun s => { s with noStruct := before.noStruct, noCast := before.noCast }
 
+/-- After `#`: the names of the permissions and proofs a call, a loop or
+each step of one gives (`fn.contract.explicit`). -/
+partial def entryNames : P Unit := do
+  let b ← openN
+  if ← at_ "LBrace" then namedPermissions true
+  else if ← at_ "LParen" then listHere "RParen" (atAny ["Ident", "Underscore"]) bump
+  else if !(← eat "Ident") then
+    if !(← eat "Underscore") then expected
+  discard <| close b "PermBinds"
+
+/-- A loop's `gives(..)` before its body (`ops.loop.gives`). -/
+partial def loopGives : P Unit := do
+  if (← atWord 0 "gives") && (← nth 1) == "LParen" then contract
+
+/-- The `else` block of `while` or `for` (`ops.loop.gives`). -/
+partial def loopElse : P Unit := do
+  if ← eat "Else" then body
+
 partial def body : P Unit := do
   if ← at_ "LBrace" then discard block else expected
 
 /-- `if c { a } else { b }`, and `if h: c`, which names the proof of its
-test and takes no `let` (`ops.match.named`). -/
+test (`ops.match.named`, `ops.match.named.let`). -/
 partial def ifExpr : P Unit := do
   bump
   let named := (← at_ "Ident") && (← nth 1) == "Colon"
   let nameAt := (← tok 0).start
   if named then bumpN 2
   condition
-  if named && (← get).hadLet then fail EXPECTED nameAt
   body
   if ← eat "Else" then
     if ← at_ "If" then
@@ -1834,18 +1899,15 @@ partial def stmt : P Unit := do
     return
   let m ← openN
   attributes
+  -- `h: let p = e else { .. };` names the fact of the `let`
+  let named ← namedLet
+  let nameAt := (← tok 0).start
+  if named then bumpN 2
   match ← nth 0 with
   | "Let" =>
     bump
     patTop
-    if ← eat "Hash" then
-      -- the names of the permissions and proofs a call gives
-      let b ← openN
-      if ← at_ "LBrace" then namedPermissions true
-      else if ← at_ "LParen" then listHere "RParen" (atAny ["Ident", "Underscore"]) bump
-      else if !(← eat "Ident") then
-        if !(← eat "Underscore") then expected
-      discard <| close b "PermBinds"
+    if ← eat "Hash" then entryNames
     if ← eat "Colon" then ty
     if ← eat "Eq" then
       expr
@@ -1855,6 +1917,8 @@ partial def stmt : P Unit := do
         if (← tokBefore).kind == "RBrace" then fail EXPECTED (← tok 0).start
         bump
         body
+      else if named then fail EXPECTED nameAt
+    else if named then fail EXPECTED nameAt
     endOfStmt
     discard <| close m "LetStmt"
   | "Rewrite" =>

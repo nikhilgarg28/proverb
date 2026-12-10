@@ -554,10 +554,58 @@ def natDiv : ProofKernel.Definition :=
   defn "Nat.div" natFn2 <| .lam "n" nat <| .lam "m" nat <|
     bnat (ap (.c "Nat.divGo") [succ (.v "n"), .v "n", .v "m"]) (.nat 0) (ap (.c "Nat.beq") [.v "m", .nat 0])
 
+/-! ## Bit operations on `Nat`
+
+`Nat.land`, `Nat.lor` and `Nat.xor` are definitions too, so that their
+results' bounds are proved, not assumed (`NatLemmas.bitwise_lt`). Each is
+`Nat.bitwiseGo f` with its bit function `f` on `0` and `1`: the low bit is
+`f (a % 2) (b % 2)`, added last so that a sum with an unknown bit stays stuck
+without reducing the rest, and the rest is the operation on `a / 2` and `b / 2`,
+stopping when both are `0`, on a fuel `a + b + 1` that the halving never
+outruns. The Rust kernel computes them natively on two numerals, as it does
+`Nat.div` and `Nat.mod`, and its tests compare that with the unfolding. -/
+
+def bitwiseGo : ProofKernel.Definition :=
+  defn "Nat.bitwiseGo" (.pi "_" natFn2 (.pi "_" nat natFn2)) <|
+    .lam "f" natFn2 <| .lam "fuel" nat <|
+      ap (.c "Nat.rec" [1]) [.lam "_" nat natFn2, .lam "a" nat (.lam "b" nat (.nat 0)),
+        .lam "_" nat <| .lam "ih" natFn2 <| .lam "a" nat <| .lam "b" nat <|
+          bnat (ap (.c "Nat.add") [twice (ap (.v "ih") [ap (.c "Nat.div") [.v "a", .nat 2], ap (.c "Nat.div") [.v "b", .nat 2]]),
+                  ap (.v "f") [ap (.c "Nat.mod") [.v "a", .nat 2], ap (.c "Nat.mod") [.v "b", .nat 2]]])
+            (.nat 0) (ap (.c "Nat.beq") [ap (.c "Nat.add") [.v "a", .v "b"], .nat 0]),
+        .v "fuel"]
+
+/-- `Nat.land`, `Nat.lor` or `Nat.xor`, by its bit function. -/
+def bitwise (name : String) (bit : N → N → N) : ProofKernel.Definition :=
+  defn name natFn2 <| .lam "a" nat <| .lam "b" nat <|
+    ap (.c "Nat.bitwiseGo") [.lam "p" nat (.lam "q" nat (bit (.v "p") (.v "q"))),
+      succ (ap (.c "Nat.add") [.v "a", .v "b"]), .v "a", .v "b"]
+
+def natLand : ProofKernel.Definition := bitwise "Nat.land" fun p q => ap (.c "Nat.mul") [p, q]
+def natLor : ProofKernel.Definition :=
+  bitwise "Nat.lor" fun p q => ap (.c "Nat.sub") [ap (.c "Nat.add") [p, q], ap (.c "Nat.mul") [p, q]]
+def natXor : ProofKernel.Definition :=
+  bitwise "Nat.xor" fun p q => ap (.c "Nat.sub") [ap (.c "Nat.add") [p, q], twice (ap (.c "Nat.mul") [p, q])]
+
+/-- Two's complement (`ops.int.wrapping`): `Int.toBits m x` is the
+unsigned value below `m = 2^W` with the bits of `x`, and `Int.ofBits h r`
+the signed value with the bits `r`, `h = 2^(W-1)` (`NatLemmas.ofBits`). -/
+def toBits : ProofKernel.Definition :=
+  defn "Int.toBits" (.pi "_" nat (.pi "_" int nat)) <|
+    .lam "m" nat <| .lam "x" int <|
+      casesInt nat (.v "x") "n" (.v "n") (ap (.c "Nat.sub") [.app (.c "Nat.pred") (.v "m"), .v "n"])
+
+def ofBits : ProofKernel.Definition :=
+  defn "Int.ofBits" (.pi "_" nat (.pi "_" nat int)) <|
+    .lam "h" nat <| .lam "r" nat <|
+      casesBool int (nble (succ (.v "r")) (.v "h"))
+        (negSucc (ap (.c "Nat.sub") [.app (.c "Nat.pred") (ap (.c "Nat.add") [.v "h", .v "h"]), .v "r"]))
+        (ofNat (.v "r"))
+
 /-- The definitions, each after those it names. -/
 def definitions : List ProofKernel.Definition :=
-  [modGo, divGo, natMod, natDiv, order false, order true, negOfNat, subNatNat, neg, add, sub, mul, tdiv, tmod, pow2, toNat, shl, shr,
-   intLand, intLor, intXor, intLnot, intShl, intShr,
+  [modGo, divGo, natMod, natDiv, bitwiseGo, natLand, natLor, natXor, order false, order true, negOfNat, subNatNat, neg, add, sub, mul, tdiv, tmod, pow2, toNat, shl, shr,
+   intLand, intLor, intXor, intLnot, intShl, intShr, toBits,
    boolNot, boolAnd, boolOr, intBeq, intOrder false, intOrder true,
    beqSound, zeroLe, succLeSucc, bleSound, intBeqSound, intOrderSound false, intOrderSound true,
    natRefl "Nat.beq", natRefl "Nat.ble", beqComplete, bleStep, bleComplete, intBeqComplete,
@@ -565,7 +613,7 @@ def definitions : List ProofKernel.Definition :=
    refute "Nat.beq" nat (eqT nat), refute "Nat.ble" nat natLe, refute "Int.beq" int (eqT int),
    refute "Int.ble" int (fun a b => ap (.c "Int.le") [a, b]),
    refute "Int.blt" int (fun a b => ap (.c "Int.lt") [a, b]), notEq true, notEq false,
-   eqNe true, eqNe false] ++
+   eqNe true, eqNe false, ofBits] ++
    Exported.merge NatLemmas.definitions LinLemmas.definitions
 
 /-- A program with integer order and arithmetic. -/

@@ -72,8 +72,8 @@ pub(crate) fn link(cx: &Cx<'_>, policy: Specialization, threads: usize) -> Resul
                     Some(k) => k,
                     None => {
                         let mut entries = vec![];
-                        let r#trait = match table {
-                            Table::Members(r#trait) => r#trait,
+                        let bound = match table {
+                            Table::Members(b) => b,
                             Table::Record => {
                                 let inst = record_drop(cx, t, &key.1);
                                 let id = *ids.entry(inst.key.clone()).or_insert_with(|| {
@@ -85,12 +85,17 @@ pub(crate) fn link(cx: &Cx<'_>, policy: Specialization, threads: usize) -> Resul
                                 continue;
                             }
                         };
+                        let r#trait = &bound.r#trait;
+                        // The receiver, then the trait's arguments.
+                        let types: Vec<Ty> = std::iter::once(t.clone())
+                            .chain(bound.args.iter().cloned())
+                            .collect();
                         for (m, (name, _)) in runtime_members(cx, r#trait)?.into_iter().enumerate()
                         {
                             let inst = Instance {
-                                name: format!("{trait}.{name}"),
-                                types: vec![t.clone()],
-                                key: (format!("{trait}.{name}<thunk>"), vec![key.1.clone()]),
+                                name: format!("{bound}.{name}"),
+                                types: types.clone(),
+                                key: (format!("{bound}.{name}<thunk>"), vec![key.1.clone()]),
                                 kind: Kind::Thunk {
                                     r#trait: r#trait.clone(),
                                     member: m,
@@ -104,7 +109,7 @@ pub(crate) fn link(cx: &Cx<'_>, policy: Specialization, threads: usize) -> Resul
                         }
                         // The drop entry of each associated type's record.
                         for a in &trait_decl(cx, r#trait)?.assocs {
-                            let at = assoc_at(cx, r#trait, t, a);
+                            let at = assoc_at(cx, bound, t, a);
                             let inst = record_drop(cx, &at, &cx.rty(&at)?);
                             let id = *ids.entry(inst.key.clone()).or_insert_with(|| {
                                 instances.push(inst);
@@ -147,8 +152,8 @@ pub(crate) fn link(cx: &Cx<'_>, policy: Specialization, threads: usize) -> Resul
         });
     }
     for ((table, rt), t, entries) in &tables {
-        let r#trait = match table {
-            Table::Members(r#trait) => r#trait,
+        let bound = match table {
+            Table::Members(b) => b,
             Table::Record => {
                 // `{ size, align, drop }` (`RTy::Record(0)`).
                 let ty = types.runtime(&RTy::Record(0))?;
@@ -164,6 +169,7 @@ pub(crate) fn link(cx: &Cx<'_>, policy: Specialization, threads: usize) -> Resul
                 continue;
             }
         };
+        let r#trait = &bound.r#trait;
         let ty = types.runtime(&RTy::Table(r#trait.clone()))?;
         let assocs = &trait_decl(cx, r#trait)?.assocs;
         let members = entries.len() - assocs.len();
@@ -172,7 +178,7 @@ pub(crate) fn link(cx: &Cx<'_>, policy: Specialization, threads: usize) -> Resul
             .map(|&f| Operand::Function(f))
             .collect();
         for (a, &drop) in assocs.iter().zip(&entries[members..]) {
-            let at = assoc_at(cx, r#trait, t, a);
+            let at = assoc_at(cx, bound, t, a);
             let (size, align) = match types.id(&cx.rty(&at)?)? {
                 Some(id) => (Operand::SizeOf(id), Operand::AlignOf(id)),
                 None => (u64_operand(0), u64_operand(1)),
@@ -182,7 +188,7 @@ pub(crate) fn link(cx: &Cx<'_>, policy: Specialization, threads: usize) -> Resul
             init.push(Operand::Function(drop));
         }
         types.program.statics.push(Static {
-            name: format!("{trait} table for {rt}"),
+            name: format!("{bound} table for {rt}"),
             ty,
             init,
         });
@@ -211,12 +217,15 @@ fn record_drop(cx: &Cx<'_>, t: &Ty, rt: &RTy) -> Instance {
     }
 }
 
-/// The associated type `a` of `trait` at the concrete type `t`.
-fn assoc_at(cx: &Cx<'_>, r#trait: &str, t: &Ty, a: &str) -> Ty {
+/// The associated type `a` of the trait of `b`, at its arguments, at the
+/// concrete type `t`.
+fn assoc_at(cx: &Cx<'_>, b: &c::Bound, t: &Ty, a: &str) -> Ty {
     cx.close(
         &Ty::Assoc {
-            r#trait: r#trait.to_string(),
-            args: vec![t.clone()],
+            r#trait: b.r#trait.clone(),
+            args: std::iter::once(t.clone())
+                .chain(b.args.iter().cloned())
+                .collect(),
             name: a.to_string(),
             indices: vec![],
         },
@@ -247,6 +256,7 @@ fn to_ty(t: &RTy) -> Ty {
         RTy::Int { bits, signed } => Ty::Int {
             width: *bits,
             signed: *signed,
+            size: false,
         },
         RTy::Bool => Ty::Bool,
         RTy::Char => Ty::Char,

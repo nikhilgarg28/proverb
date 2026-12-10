@@ -48,6 +48,10 @@ pub(super) struct Scope<'s> {
     /// component of the result's snapshot.
     pub parts: Vec<(t::LocalId, c::Tm)>,
     binders: Vec<Option<t::LocalId>>,
+    /// `logic.match.refine`: in an arm of a `match` on a logical variable,
+    /// the variable, the depth of `binders` there and the arm's
+    /// constructor at that depth.
+    refined: Vec<(t::LocalId, usize, c::Tm)>,
     /// In a logic fn's body: the fn, for structural recursion
     /// (`logic.fn.total.nested`).
     this: Option<This>,
@@ -138,6 +142,7 @@ impl<'s> Scope<'s> {
             names,
             parts: vec![],
             binders: vec![],
+            refined: vec![],
             this: None,
             ih: vec![],
             next_id: None,
@@ -156,8 +161,15 @@ impl<'s> Scope<'s> {
 
     /// The binder of local `x` where a term stands.
     fn local_at(&self, x: t::LocalId) -> Option<c::Tm> {
-        let i = self.binders.iter().rev().position(|b| *b == Some(x))?;
-        Some(c::Tm::Bound { i: i as u32 })
+        let i = self.binders.iter().rev().position(|b| *b == Some(x));
+        // An arm's constructor stands for the variable it refines, unless
+        // a binder of the arm shadows it.
+        if let Some((_, depth, v)) = self.refined.iter().rev().find(|(y, _, _)| *y == x)
+            && i.is_none_or(|i| self.binders.len() - 1 - i < *depth)
+        {
+            return Some(super::holes::shift(v, (self.binders.len() - depth) as u32));
+        }
+        Some(c::Tm::Bound { i: i? as u32 })
     }
 
     fn under<T>(&mut self, b: Option<t::LocalId>, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
@@ -250,6 +262,85 @@ fn bool_eq(a: c::Tm, b: c::Tm) -> c::Tm {
     k::apps(k::c("Bool.rec", &[1]), [motive, not_b, b, a])
 }
 
+/// The `Nat` quotients `a / m` and `a % m` written in `t` that mention
+/// no variable bound inside `t`, as `(a, m)`, each pair once, in the order
+/// met. Each gives its facts where it is written (owner decision of
+/// 2026-12-10: `%` acts as a call whose `gives` carry them; no rule yet).
+pub(super) fn quotients(t: &c::Tm) -> Vec<(c::Tm, c::Tm)> {
+    fn closed(t: &c::Tm, depth: u32) -> bool {
+        match t {
+            c::Tm::Bound { i } => *i < depth,
+            c::Tm::Var { .. }
+            | c::Tm::Const { .. }
+            | c::Tm::Nat { .. }
+            | c::Tm::Sort { .. }
+            | c::Tm::Now { .. } => true,
+            c::Tm::App { f, a } => closed(f, depth) && closed(a, depth),
+            c::Tm::Lam { domain, body } | c::Tm::Pi { domain, body } => {
+                closed(domain, depth) && closed(body, depth + 1)
+            }
+            c::Tm::Field { t, .. } => closed(t, depth),
+            _ => false,
+        }
+    }
+    fn walk(t: &c::Tm, out: &mut Vec<(c::Tm, c::Tm)>) {
+        if let c::Tm::App { f, a: m } = t
+            && let c::Tm::App { f: head, a } = &**f
+            && let c::Tm::Const { name, .. } = &**head
+            && matches!(name.as_str(), "Nat.mod" | "Nat.div")
+            && closed(a, 0)
+            && closed(m, 0)
+        {
+            let pair = ((**a).clone(), (**m).clone());
+            if !out.contains(&pair) {
+                out.push(pair);
+            }
+        }
+        match t {
+            c::Tm::App { f, a } => {
+                walk(f, out);
+                walk(a, out);
+            }
+            c::Tm::Lam { domain, body } | c::Tm::Pi { domain, body } => {
+                walk(domain, out);
+                walk(body, out);
+            }
+            c::Tm::LetE { ty, value, body } => {
+                walk(ty, out);
+                walk(value, out);
+                walk(body, out);
+            }
+            c::Tm::Field { t, .. } | c::Tm::IsBool { t, .. } => walk(t, out),
+            _ => {}
+        }
+    }
+    let mut out = vec![];
+    walk(t, &mut out);
+    out
+}
+
+/// What `a % m` and `a / m` on `Nat` give, as `(proposition, proof)`: the
+/// remainder is below a positive divisor, and `a = (a / m) * m + a % m`,
+/// by the prelude's `Nat.mod_lt` and `Nat.div_mod_eq`.
+pub(super) fn quotient_gives(a: &c::Tm, m: &c::Tm) -> [(c::Tm, c::Tm); 2] {
+    let r = k::nat_op("Nat.mod", a.clone(), m.clone());
+    let q = k::nat_op("Nat.div", a.clone(), m.clone());
+    let below = pi(
+        k::nat_le(c::Tm::Nat { n: "1".into() }, m.clone()),
+        k::nat_lt(r.clone(), m.clone()),
+    );
+    let split = k::eq(
+        k::c("Nat", &[]),
+        a.clone(),
+        k::nat_op("Nat.add", k::nat_op("Nat.mul", q, m.clone()), r),
+    );
+    let lemma = |name: &str| k::apps(k::c(name, &[]), [a.clone(), m.clone()]);
+    [
+        (below, lemma("Nat.mod_lt")),
+        (split, lemma("Nat.div_mod_eq")),
+    ]
+}
+
 fn pi(domain: c::Tm, body: c::Tm) -> c::Tm {
     c::Tm::Pi {
         domain: Box::new(domain),
@@ -315,6 +406,16 @@ impl Types<'_> {
             }
             t::Ty::Adt { path, .. } if self.adt(self.d.path_of(*path)).is_some() => Sort::Other(ty),
             _ => return unsupported(node, "a logical value of this type"),
+        })
+    }
+
+    /// The sort of a value's model: a run-time integer's is `Nat` or `Int`,
+    /// a `bool`'s `Bool` (`logic.model`).
+    fn model_sort(&self, node: t::NodeId, ty: t::TyId) -> R<Sort> {
+        Ok(match self.d.ty(ty) {
+            t::Ty::Int(i) if self.int(*i).1 => Sort::Int,
+            t::Ty::Int(_) => Sort::Nat,
+            _ => self.sort(node, ty)?,
         })
     }
 
@@ -460,6 +561,8 @@ impl Types<'_> {
                 body: Box::new(result.clone()),
             },
         };
+        // A scrutinee that is a variable of the logic (`logic.match.refine`).
+        let refined = named_local(scrutinee).filter(|x| s.local_at(*x).is_some());
         let mut minors = vec![];
         for (ctor, fields) in &adt.ctors {
             // The first arm that covers the constructor.
@@ -567,18 +670,24 @@ impl Types<'_> {
                     r += 1;
                 }
             }
-            let body = match &arm.pat.kind {
+            // The constructor at the fields, under `extra` more binders.
+            let n = all.len() as u32;
+            let ctor_at = |extra: u32| {
+                k::apps(
+                    k::c(&format!("{path}.{ctor}"), &[]),
+                    args.iter()
+                        .cloned()
+                        .chain((0..fields.len() as u32).map(|j| c::Tm::Bound {
+                            i: n - 1 - j + extra,
+                        })),
+                )
+            };
+            let arm_body = |s: &mut Scope| match &arm.pat.kind {
                 t::PatKind::Bind {
                     local, sub: None, ..
                 } => {
                     // `x => body`: `x` is the constructor at the fields.
-                    let n = all.len() as u32;
-                    let value = k::apps(
-                        k::c(&format!("{path}.{ctor}"), &[]),
-                        args.iter()
-                            .cloned()
-                            .chain((0..fields.len() as u32).map(|j| c::Tm::Bound { i: n - 1 - j })),
-                    );
+                    let value = ctor_at(0);
                     let ty = whole.clone();
                     s.under(Some(*local), |s| self.term(&arm.body, s))
                         .map(|body| c::Tm::LetE {
@@ -589,6 +698,17 @@ impl Types<'_> {
                 }
                 _ => self.term(&arm.body, s),
             };
+            // `logic.match.refine`: a match on a logical variable checks
+            // each arm with the variable replaced by the arm's constructor,
+            // so a fact the arm states about it is stated at the
+            // constructor.
+            if let Some(x) = refined {
+                s.refined.push((x, s.binders.len(), ctor_at(0)));
+            }
+            let body = arm_body(s);
+            if refined.is_some() {
+                s.refined.pop();
+            }
             s.binders.truncate(s.binders.len() - all.len());
             s.ih.truncate(ihs);
             let mut minor = body?;
@@ -633,6 +753,35 @@ impl Types<'_> {
                 .chain([x])
                 .chain(rest),
         ))
+    }
+
+    /// `matches!(e, p if g)` in logic (`logic.matches`): the proposition
+    /// that `e`'s model has the shape `p` and `g` holds, `p`'s bindings
+    /// naming its parts. `e` is bound once; each constructor pattern is its
+    /// type's recursor into `Prop`, whose other cases are `False`.
+    fn matches_prop(
+        &self,
+        e: &t::Expr,
+        scrutinee: &t::Expr,
+        pat: &t::Pat,
+        guard: Option<&t::Expr>,
+        s: &mut Scope,
+    ) -> R<c::Tm> {
+        let ty = self.model_type(scrutinee.node, scrutinee.ty)?;
+        let value = self.term(scrutinee, s)?;
+        let prop = self.logical_type(e.node, e.ty)?;
+        let level = s.binders.len();
+        let body = s.under(None, |s| {
+            self.shape_prop(level, pat, &prop, s, &mut |s: &mut Scope<'_>| match guard {
+                Some(g) => self.term(g, s),
+                None => Ok(k::c("True", &[])),
+            })
+        })?;
+        Ok(c::Tm::LetE {
+            ty: Box::new(ty),
+            value: Box::new(value),
+            body: Box::new(body),
+        })
     }
 
     /// The motive of a `match` on parameter `p` of the fn being defined
@@ -682,6 +831,173 @@ impl Types<'_> {
             domain: Box::new(whole.clone()),
             body: Box::new(body),
         })
+    }
+
+    /// The proposition that the binder at `level` has the shape `p`, and
+    /// then `rest`, under `p`'s bindings.
+    fn shape_prop(
+        &self,
+        level: usize,
+        p: &t::Pat,
+        prop: &c::Tm,
+        s: &mut Scope,
+        rest: &mut dyn FnMut(&mut Scope) -> R<c::Tm>,
+    ) -> R<c::Tm> {
+        let at = |s: &Scope, level: usize| c::Tm::Bound {
+            i: (s.binders.len() - 1 - level) as u32,
+        };
+        let and = |a: c::Tm, b: c::Tm| k::apps(k::c("And", &[]), [a, b]);
+        match &p.kind {
+            t::PatKind::Wild => rest(s),
+            t::PatKind::Deref(inner) => self.shape_prop(level, inner, prop, s, rest),
+            t::PatKind::Bind { local, sub, .. } => {
+                let ty = self.model_type(p.node, p.ty)?;
+                let value = at(s, level);
+                let body = s.under(Some(*local), |s| match sub {
+                    None => rest(s),
+                    Some(sub) => self.shape_prop(level, sub, prop, s, rest),
+                })?;
+                Ok(c::Tm::LetE {
+                    ty: Box::new(ty),
+                    value: Box::new(value),
+                    body: Box::new(body),
+                })
+            }
+            t::PatKind::Lit(l) => {
+                let ty = match self.model_sort(p.node, p.ty)? {
+                    Sort::Other(_) => return unsupported(p.node, "this literal pattern in logic"),
+                    sort => sort_type(sort),
+                };
+                let eq = k::eq(ty, at(s, level), self.lit_at(p.node, p.ty, l)?);
+                Ok(and(eq, rest(s)?))
+            }
+            t::PatKind::Range { lo, hi, inclusive } => {
+                let sort = self.model_sort(p.node, p.ty)?;
+                let order = |strict: bool, a: c::Tm, b: c::Tm| -> R<c::Tm> {
+                    Ok(match (sort, strict) {
+                        (Sort::Nat, true) => k::nat_lt(a, b),
+                        (Sort::Nat, false) => k::nat_le(a, b),
+                        (Sort::Int, true) => k::nat_op("Int.lt", a, b),
+                        (Sort::Int, false) => k::nat_op("Int.le", a, b),
+                        _ => return unsupported(p.node, "a range of this type in logic"),
+                    })
+                };
+                let mut bounds = vec![];
+                if let Some(lo) = lo {
+                    bounds.push(order(false, self.lit_at(p.node, p.ty, lo)?, at(s, level))?);
+                }
+                if let Some(hi) = hi {
+                    bounds.push(order(
+                        !inclusive,
+                        at(s, level),
+                        self.lit_at(p.node, p.ty, hi)?,
+                    )?);
+                }
+                let mut whole = rest(s)?;
+                for b in bounds.into_iter().rev() {
+                    whole = and(b, whole);
+                }
+                Ok(whole)
+            }
+            t::PatKind::Or(alts) => {
+                let mut props = alts
+                    .iter()
+                    .map(|a| self.shape_prop(level, a, prop, s, rest))
+                    .collect::<R<Vec<_>>>()?;
+                let mut whole = props.pop().unwrap_or_else(|| k::c("False", &[]));
+                while let Some(q) = props.pop() {
+                    whole = k::apps(k::c("Or", &[]), [q, whole]);
+                }
+                Ok(whole)
+            }
+            t::PatKind::Variant { .. } | t::PatKind::Struct { .. } => {
+                let (path, adt, args) = self.adt_at(p.node, p.ty)?;
+                let inst: Vec<(String, c::Tm)> =
+                    adt.params.iter().cloned().zip(args.clone()).collect();
+                let whole_decl = k::apps(
+                    k::c(path, &[]),
+                    adt.params.iter().map(|q| c::Tm::Var { x: q.clone() }),
+                );
+                let whole = k::apps(k::c(path, &[]), args.clone());
+                let mut minors = vec![];
+                for (ctor, fields) in &adt.ctors {
+                    // the field patterns, in declaration order, or none
+                    // when this constructor is not the pattern's
+                    let parts: Option<Vec<Option<&t::Pat>>> = match &p.kind {
+                        t::PatKind::Variant {
+                            variant,
+                            fields: ps,
+                        } if variant == ctor => {
+                            if ps.len() != fields.len() {
+                                return unsupported(p.node, "this pattern in logic");
+                            }
+                            Some(ps.iter().map(Some).collect())
+                        }
+                        t::PatKind::Struct { fields: ps, .. } => Some(
+                            fields
+                                .iter()
+                                .map(|(f, _)| ps.iter().find(|(g, _)| g == f).map(|(_, q)| q))
+                                .collect(),
+                        ),
+                        _ => None,
+                    };
+                    let recursive = fields.iter().filter(|(_, ty)| *ty == whole_decl).count();
+                    let base = s.binders.len();
+                    s.binders
+                        .extend(std::iter::repeat_n(None, fields.len() + recursive));
+                    let body = match &parts {
+                        None => Ok(k::c("False", &[])),
+                        Some(parts) => self.fields_prop(base, parts, prop, s, rest),
+                    };
+                    s.binders.truncate(base);
+                    let mut minor = body?;
+                    for _ in 0..recursive {
+                        minor = c::Tm::Lam {
+                            domain: Box::new(prop.clone()),
+                            body: Box::new(minor),
+                        };
+                    }
+                    for (_, ty) in fields.iter().rev() {
+                        minor = c::Tm::Lam {
+                            domain: Box::new(ty.subst(&inst)),
+                            body: Box::new(minor),
+                        };
+                    }
+                    minors.push(minor);
+                }
+                let motive = c::Tm::Lam {
+                    domain: Box::new(whole),
+                    body: Box::new(prop.clone()),
+                };
+                let x = at(s, level);
+                Ok(k::apps(
+                    k::c(&format!("{path}.rec"), &[1]),
+                    args.into_iter().chain([motive]).chain(minors).chain([x]),
+                ))
+            }
+            t::PatKind::Tuple(_) | t::PatKind::Slice { .. } => {
+                unsupported(p.node, "this pattern in `matches!` in logic")
+            }
+        }
+    }
+
+    /// The fields from `base` on have the shapes `parts` (`None` is `_`),
+    /// then `rest`.
+    fn fields_prop(
+        &self,
+        base: usize,
+        parts: &[Option<&t::Pat>],
+        prop: &c::Tm,
+        s: &mut Scope,
+        rest: &mut dyn FnMut(&mut Scope) -> R<c::Tm>,
+    ) -> R<c::Tm> {
+        match parts.split_first() {
+            None => rest(s),
+            Some((None, more)) => self.fields_prop(base + 1, more, prop, s, rest),
+            Some((Some(q), more)) => self.shape_prop(base, q, prop, s, &mut |s: &mut Scope<'_>| {
+                self.fields_prop(base + 1, more, prop, s, rest)
+            }),
+        }
     }
 
     /// The binder a field's pattern gives: a binding, or none for `_`.
@@ -1356,8 +1672,8 @@ impl Types<'_> {
         match &e.kind {
             K::Lit(l) => self.lit(e, l),
             K::Local(x) => {
-                if let Some(i) = s.binders.iter().rev().position(|b| *b == Some(*x)) {
-                    return Ok(c::Tm::Bound { i: i as u32 });
+                if let Some(v) = s.local_at(*x) {
+                    return Ok(v);
                 }
                 if s.logical.contains(x) {
                     return Ok(c::Tm::Var {
@@ -1380,7 +1696,13 @@ impl Types<'_> {
                 args,
                 needs,
             } => self.logic_call(e, callee, args, needs, s),
-            K::If { cond, then, els } => self.logic_if(e, cond, then, els.as_deref(), s),
+            K::If {
+                cond,
+                then,
+                els,
+                name: None,
+            } => self.logic_if(e, cond, then, els.as_deref(), s),
+            K::If { .. } => unsupported(e.node, "a named `if` in logical code"),
             K::Block(b) => self.logic_block(b, s),
             K::Unfold { call } => self.unfold(call, s),
             K::Final(x) => self.final_value(e, *x, s),
@@ -1406,6 +1728,11 @@ impl Types<'_> {
                 self.construct(e, variant, values)
             }
             K::Match { scrutinee, arms } => self.logic_match(e, scrutinee, arms, s),
+            K::Matches {
+                scrutinee,
+                pat,
+                guard,
+            } => self.matches_prop(e, scrutinee, pat, guard.as_deref(), s),
             K::Field { base, field }
                 if matches!(self.sort(base.node, base.ty), Ok(Sort::Other(_))) =>
             {
@@ -1589,7 +1916,17 @@ impl Types<'_> {
     }
 
     fn lit(&self, e: &t::Expr, l: &t::Lit) -> R<c::Tm> {
-        Ok(match (l, self.sort(e.node, e.ty)?) {
+        self.lit_at(e.node, e.ty, l)
+    }
+
+    fn lit_at(&self, node: t::NodeId, ty: t::TyId, l: &t::Lit) -> R<c::Tm> {
+        let e = &t::Expr {
+            node,
+            ty,
+            role: t::Role::Term,
+            kind: t::ExprKind::Lit(l.clone()),
+        };
+        Ok(match (l, self.model_sort(e.node, e.ty)?) {
             (t::Lit::Int(n), Sort::Nat) if !n.starts_with('-') => c::Tm::Nat { n: n.clone() },
             // A negative numeral is `Int.negSucc (|n| - 1)`.
             (t::Lit::Int(n), Sort::Int) => match n.strip_prefix('-') {
@@ -1613,9 +1950,9 @@ impl Types<'_> {
             place = p;
         }
         if let t::ExprKind::Local(x) = &place.kind
-            && let Some(i) = s.binders.iter().rev().position(|b| *b == Some(*x))
+            && let Some(v) = s.local_at(*x)
         {
-            return Ok(c::Tm::Bound { i: i as u32 });
+            return Ok(v);
         }
         // a field of a model is the model's field: a logic fn's parameter
         // of a run-time struct type is that struct's model

@@ -191,12 +191,15 @@ logical bit functions operate on finite representations of runtime values;
 logical `Int` itself remains unbounded.
 
 r[ops.int.shift-methods]
-`checked_shl(n)` and `checked_shr(n)` return `Some` of the ordinary shift
-exactly when `n < W`, otherwise `None`. `wrapping_shl(n)` and
-`wrapping_shr(n)` shift by `n % W`. `overflowing_shl(n)` and
-`overflowing_shr(n)` return that wrapping result and the flag `n >= W`.
-Discarded bits do not set the flag or make a checked result `None`.
-All counts are `u32` and all returned integers have the input's type.
+The shift methods follow `ops.int.variants` with `x * 2^n` as the
+mathematical result of a left shift. `checked_shl(n)` returns `Some(x * 2^n)`
+exactly when it fits, otherwise `None`. `wrapping_shl(n)` returns
+`D_W(U_W(x * 2^n))`, which is `0` once `n >= W`. `overflowing_shl(n)`
+pairs that wrapping result with whether `x * 2^n` does not fit. A right
+shift always fits, so `checked_shr(n)` is `Some(x >> n)`, `wrapping_shr(n)`
+is `x >> n`, and `overflowing_shr(n)` is `(x >> n, false)`, for every
+count. All counts are `u32` and all returned integers have the input's
+type.
 
 r[ops.int.bit-methods]
 Every integer type has total `count_ones`, `count_zeros`, `leading_zeros`,

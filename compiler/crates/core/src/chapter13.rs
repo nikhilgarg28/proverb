@@ -201,6 +201,10 @@ pub enum Ty {
     Int {
         width: u32,
         signed: bool,
+        /// `usize`/`isize`: a type of its own, not the fixed-width
+        /// integer of the same width (`core.syntax.types`).
+        #[serde(default)]
+        size: bool,
     },
     Bool,
     Char,
@@ -259,6 +263,9 @@ pub enum Const {
         value: Integer,
         width: u32,
         signed: bool,
+        /// A constant of `usize`/`isize`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        size: bool,
     },
     Bool {
         value: bool,

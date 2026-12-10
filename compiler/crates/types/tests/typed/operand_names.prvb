@@ -1,0 +1,47 @@
+fn inverse(x: u32) -> u32 needs(@(!(x == 0))) { 100 / x }
+
+fn and(x: u32, b: bool) -> bool {
+    (h: x < 9) && b && x > 1
+}
+
+fn or(x: u32, y: u32) -> bool {
+    (h: x == 0) || y > 0 && inverse(x)#(h) > y
+}
+
+logic fn ratio(x: Nat, y: Nat) -> Nat needs(@(y > 0)) { x / y }
+
+logic fn bounded(x: Nat) -> Prop {
+    forall |y: Nat| (h: y > 0) ==> ratio(x, y)#(h) <= x
+}
+
+logic fn both(x: Nat, y: Nat) -> Prop {
+    (h: y > 0) && ratio(x, y)#(h) < 10
+}
+
+logic fn either(x: Nat, y: Nat) -> Prop {
+    (h: y === 0) || ratio(x, y)#(h) < 10
+}
+
+fn get(n: usize, i: usize) -> u32 needs(@(i < n)) { 0 }
+fn pair(n: usize, i: usize) -> u32 needs(@(i < n && n > 1)) { 0 }
+
+fn link(n: usize, m: Option<usize>) -> u32 {
+    if let Some(i) = m && (h: i < n) && get(n, i)#(h) > 0 { 1 } else { 0 }
+}
+
+fn guard(n: usize, m: Option<usize>) -> u32 {
+    match m { Some(i) if (h: i < n) && get(n, i)#(h) > 0 => 1, _ => 0 }
+}
+
+fn whole(n: usize, i: usize) -> u32 {
+    if g: (h: i < n) && get(n, i)#(h) > 0 { pair(n, i)#(g) } else { 0 }
+}
+
+fn slot(v: [u32; 4], i: usize) -> bool {
+    (h: i < 4) && (v[i] by h) > 0
+}
+
+fn mid(n: usize, i: usize) -> u32 needs(@(0 < i && i < n)) { 0 }
+fn compare(n: usize, i: usize) -> bool {
+    (h: 0 < i < n) && mid(n, i)#(h) > 0
+}

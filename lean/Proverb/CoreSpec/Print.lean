@@ -131,7 +131,7 @@ def mode : CoreSpec.Mode → String
   | .mut => "&mut "
 
 partial def ty : CTy KTm KTy → String
-  | .int w s => (if s then "i" else "u") ++ toString w
+  | .int w s z => (if s then "i" else "u") ++ (if z then "size" else toString w)
   | .bool => "bool"
   | .char => "char"
   | .float w => "f" ++ toString w
@@ -151,7 +151,7 @@ partial def ty : CTy KTm KTy → String
   | .logical A => kty A
 
 def const : CoreSpec.Const → String
-  | .int v w s => toString v ++ (if s then "i" else "u") ++ toString w
+  | .int v w s z => toString v ++ (if s then "i" else "u") ++ (if z then "size" else toString w)
   | .bool b => toString b
   | .char c => "char(" ++ toString c ++ ")"
   | .unit => "()"

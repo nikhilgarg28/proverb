@@ -16,7 +16,9 @@
 //! a dynamic value copies its bytes; a field of concrete type under a
 //! dynamic place is read through a typed pointer at its offset.
 
-use super::super::{Kind, RECORD_DROP_NONE, Table, bound_tables, runtime_members, trait_decl};
+use super::super::{
+    Kind, RECORD_DROP_NONE, Table, bound_at, bound_refs, bound_tables, runtime_members, trait_decl,
+};
 use super::*;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -601,17 +603,19 @@ impl Fx<'_, '_> {
 
     /// The member table of `trait` at `u` for a call: a type parameter's
     /// from its bound; a concrete type's static.
-    fn table_of(&mut self, r#trait: &str, u: &Ty) -> Result<Operand> {
+    fn table_of(&mut self, b: &c::Bound, u: &Ty) -> Result<Operand> {
         match u {
             Ty::Param { name } => {
                 let table = *self
                     .sh()
                     .tables
-                    .get(&(name.clone(), r#trait.to_string()))
+                    .get(&(name.clone(), b.r#trait.clone()))
                     .ok_or_else(|| unsupported("a bound the caller does not have"))?;
                 Ok(Operand::Read(Place::local(table)))
             }
-            _ if !mentions_param(u) => Ok(self.table_address(r#trait, u)),
+            _ if !mentions_param(u) && !b.args.iter().any(mentions_param) => {
+                Ok(self.table_address(b, u))
+            }
             _ => Err(unsupported(
                 "a bound at a type argument that is not a parameter",
             )),
@@ -687,7 +691,7 @@ impl Fx<'_, '_> {
                     .position(|(n, _)| n == m)
                     .ok_or_else(|| unsupported("a member its trait does not declare"))?;
                 let decl = members[k].1.clone();
-                let mut s: Subst = vec![("Self".to_string(), targs[0].clone())];
+                let mut s = trait_subst(self.cx, r#trait, &targs)?;
                 s.extend(bind(&decl.type_params, &types)?);
                 let closed = close_sig_in(self.cx, &decl, &s, &self.scope);
                 // The member's own type arguments: records, then tables.
@@ -697,8 +701,8 @@ impl Fx<'_, '_> {
                     out.push(Arg::Value(r));
                 }
                 for (p, u) in decl.type_params.iter().zip(&types) {
-                    for b in &bound_tables(self.cx, p) {
-                        let t = self.table_of(b, u)?;
+                    for b in &bound_refs(self.cx, p) {
+                        let t = self.table_of(&bound_at(self.cx, b, &s), u)?;
                         out.push(Arg::Value(t));
                     }
                 }
@@ -743,8 +747,8 @@ impl Fx<'_, '_> {
                     out.push(Arg::Value(r));
                 }
                 for (p, t) in sig.type_params.iter().zip(&types) {
-                    for b in &bound_tables(self.cx, p) {
-                        let table = self.table_of(b, t)?;
+                    for b in &bound_refs(self.cx, p) {
+                        let table = self.table_of(&bound_at(self.cx, b, &s), t)?;
                         out.push(Arg::Value(table));
                     }
                 }
@@ -1003,10 +1007,11 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
 }
 
 impl Fx<'_, '_> {
-    /// The address of the member table of `trait` at concrete type `t`.
-    fn table_address(&mut self, r#trait: &str, t: &Ty) -> Operand {
-        let rt = RTy::Table(r#trait.to_string());
-        let (s, _) = self.static_table(Table::Members(r#trait.to_string()), t, rt);
+    /// The address of the member table of the bound `b`, its arguments
+    /// concrete, at concrete type `t`.
+    fn table_address(&mut self, b: &c::Bound, t: &Ty) -> Operand {
+        let rt = RTy::Table(b.r#trait.clone());
+        let (s, _) = self.static_table(Table::Members(b.clone()), t, rt);
         s
     }
 
@@ -1110,9 +1115,15 @@ impl Fx<'_, '_> {
             }
             // After the records, the member tables of the bounds the type
             // declares on each parameter, which its shared glue needs.
-            for (p, u) in decl_params(self.cx, t).iter().zip(&args) {
-                for b in &bound_tables(self.cx, p) {
-                    recs.push(self.entry_table(b, u)?);
+            let ps = decl_params(self.cx, t);
+            let s: Subst = ps
+                .iter()
+                .map(|p| p.name.clone())
+                .zip(args.iter().cloned())
+                .collect();
+            for (p, u) in ps.iter().zip(&args) {
+                for b in &bound_refs(self.cx, p) {
+                    recs.push(self.entry_table(&bound_at(self.cx, b, &s), u)?);
                 }
             }
             let drop = self.record_drop_dyn(t)?;
@@ -1173,19 +1184,19 @@ impl Fx<'_, '_> {
 
     /// The member table of `trait` at `u`, as a byte pointer made on
     /// entry: a type parameter's from its bound; a concrete type's static.
-    fn entry_table(&mut self, r#trait: &str, u: &Ty) -> Result<Operand> {
-        let pointee = RTy::Table(r#trait.to_string());
+    fn entry_table(&mut self, b: &c::Bound, u: &Ty) -> Result<Operand> {
+        let pointee = RTy::Table(b.r#trait.clone());
         let v = match u {
             Ty::Param { name } => {
                 let l = *self
                     .sh()
                     .tables
-                    .get(&(name.clone(), r#trait.to_string()))
+                    .get(&(name.clone(), b.r#trait.clone()))
                     .ok_or_else(|| unsupported("a bound the caller does not have"))?;
                 Value::Use(Operand::Read(Place::local(l)))
             }
-            _ if !self.is_dyn(u) => {
-                let key = Table::Members(r#trait.to_string());
+            _ if !self.is_dyn(u) && !b.args.iter().any(|a| self.is_dyn(a)) => {
+                let key = Table::Members(b.clone());
                 let k = match self.tables.iter().position(|(r, w)| *r == key && w == u) {
                     Some(k) => k,
                     None => {
@@ -1452,7 +1463,7 @@ pub(crate) fn lower_adapter(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
     let s = bind(&sig.type_params, &inst.types)?;
     let closed = close_sig(cx, sig, &s);
-    let mut fx = Fx::new(cx, s);
+    let mut fx = Fx::new(cx, s.clone());
     let mut params = vec![];
     for (x, (mode, t)) in &closed.params {
         fx.param(x, *mode, t, &mut params)?;
@@ -1463,8 +1474,8 @@ pub(crate) fn lower_adapter(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         args.push(Arg::Value(r));
     }
     for (p, t) in sig.type_params.iter().zip(&inst.types) {
-        for b in &bound_tables(cx, p) {
-            let a = fx.table_address(b, t);
+        for b in &bound_refs(cx, p) {
+            let a = fx.table_address(&bound_at(cx, b, &s), t);
             args.push(Arg::Value(a));
         }
     }
@@ -1556,14 +1567,13 @@ pub(crate) fn lower_thunk(
     if !sig.type_params.is_empty() {
         return lower_generic_thunk(cx, inst, r#trait, m, sig);
     }
-    let self_ty = inst.types[0].clone();
-    let s: Subst = vec![("Self".to_string(), self_ty.clone())];
+    let s = trait_subst(cx, r#trait, &inst.types)?;
     let mut fx = Fx::new(cx, s.clone());
     let closed = close_sig(cx, sig, &s);
     let target = c::Target {
         callee: Callee::Member {
             r#trait: r#trait.to_string(),
-            args: vec![self_ty],
+            args: inst.types.clone(),
             m: m.clone(),
         },
         types: vec![],
@@ -1635,6 +1645,19 @@ pub(crate) fn lower_thunk(
     Ok(fx.finish(name, crate::Linkage::Internal, params, result, Some(body)))
 }
 
+/// The types a trait's `Self` and parameters take at a member table's or a
+/// member call's receiver and arguments, `ts` (receiver first).
+fn trait_subst(cx: &Cx<'_>, r#trait: &str, ts: &[Ty]) -> Result<Subst> {
+    let decl = trait_decl(cx, r#trait)?;
+    if ts.len() != 1 + decl.params.len() {
+        return Err(unsupported("a trait at the wrong number of arguments"));
+    }
+    Ok(std::iter::once("Self".to_string())
+        .chain(decl.params.iter().cloned())
+        .zip(ts.iter().cloned())
+        .collect())
+}
+
 /// The entry of a member table for a generic member: its own type
 /// parameters stay parameters, given by records and tables as in a shared
 /// body, and the implementation's function is called through its shared
@@ -1646,8 +1669,7 @@ fn lower_generic_thunk(
     m: &str,
     sig: &c::FnSig,
 ) -> Result<Lowered> {
-    let self_ty = inst.types[0].clone();
-    let s: Subst = vec![("Self".to_string(), self_ty.clone())];
+    let s = trait_subst(cx, r#trait, &inst.types)?;
     let mut fx = Fx::new(cx, s.clone());
     let closed = close_sig(cx, sig, &s);
     let mut params = vec![];
@@ -1748,7 +1770,7 @@ fn lower_generic_thunk(
     let target = c::Target {
         callee: Callee::Member {
             r#trait: r#trait.to_string(),
-            args: vec![self_ty],
+            args: inst.types.clone(),
             m: m.to_string(),
         },
         types: own,

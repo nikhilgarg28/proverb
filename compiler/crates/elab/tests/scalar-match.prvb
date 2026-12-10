@@ -2,7 +2,7 @@ use std::logical::False;
 
 fn choose(n: u32) -> u32 {
     match n {
-        before: 7 if { prove(n === 7) by before; false } => 1,
+        7 if { false } => 1,
         9 => 2,
         0x7 if n == 7 => 42,
         _ => 3
