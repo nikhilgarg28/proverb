@@ -373,13 +373,13 @@ pub struct Sigs {
     /// (`logic.unreachable.logic`)
     #[serde(skip)]
     pub unreachable: Option<ItemId>,
-    pub adts: FastMap<ItemId, AdtSig>,
-    pub fns: Vec<FnSig>,
-    pub traits: FastMap<ItemId, TraitSig>,
+    pub adts: crate::record::ItemTable<AdtSig>,
+    pub fns: crate::record::Table<FnSig, crate::record::FnKey>,
+    pub traits: crate::record::ItemTable<TraitSig>,
     pub fn_of_item: FastMap<ItemId, FnId>,
     #[serde(with = "local_functions")]
     pub local_fns: FastMap<(FileId, u32), FnId>,
-    pub impls: Vec<ImplSig>,
+    pub impls: crate::record::Table<ImplSig, crate::record::ImplKey>,
     /// Parameter kinds are declaration facts, read once per collection shard.
     #[serde(skip)]
     pub(crate) coherence_parameters: FastMap<ItemId, Vec<GenericKind>>,
