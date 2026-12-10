@@ -2278,6 +2278,42 @@ fn a_test_build_reuses_every_body_outside_its_tests() {
     );
 }
 
+/// The item store keeps every text's entry within its size budget, and
+/// over it removes the least recently used: an entry this build used is
+/// never removed (RFC 0056, R4).
+#[test]
+fn the_item_store_drops_its_least_recently_used_entries_over_budget() {
+    for (budget, removed) in [(None, 0), (Some("1"), 1)] {
+        let w = Workspace::new();
+        fs::create_dir(w.0.join("src")).unwrap();
+        w.write("Proverb.toml", "[package]\nname = \"budget\"\n");
+        let lib = |twice: &str| {
+            w.write(
+                "src/lib.prvb",
+                format!(
+                    "pub fn parse(x: u32) -> u32 {{ x + 1u32 }}\n\
+                     pub fn twice(x: u32) -> u32 {{ {twice} }}\n"
+                ),
+            )
+        };
+        let check = || {
+            let mut command = w.command(&["check", "--timings"]);
+            if let Some(budget) = budget {
+                command.env("PROVERB_CACHE_BUDGET", budget);
+            }
+            command.output().unwrap()
+        };
+        lib("parse(parse(x))");
+        let (_, typed) = reuse_counts(&success(check()), "typed-body");
+        lib("parse((parse(x)))");
+        assert_reuse(&success(check()), "typed-body", typed - 1, 1);
+        // the first text of `twice` is still stored, unless the budget
+        // removed it as the oldest entry
+        lib("parse(parse(x))");
+        assert_reuse(&success(check()), "typed-body", typed - removed, removed);
+    }
+}
+
 #[test]
 fn warm_source_replay_keeps_shifted_functions_and_other_module_signatures() {
     let w = Workspace::new();
