@@ -59,12 +59,18 @@ A struct or enum may declare it only if
 
 - the type of every field has it or is a type parameter of the
   declaration;
-- its `PartialEq` and `Eq` are derived in the same derive list, not
-  written by hand; and
 - its model is the structural model
   ([types.logical.model.structural](02-types.md)), with the model's own
   relations derived by `#[model(derive(PartialEquiv, Equiv))]`
-  ([gen.derive.model.relations](07-generics.md)).
+  ([gen.derive.model.relations](07-generics.md)); and
+- it implements `Eq`, by a derive or by a written implementation.
+
+No further proof is asked for. `PartialEq::eq` gives
+`r <==> self == other`, where `==` is equality of the models, and
+equality of structural models is equality of the parts; so an `eq` that
+meets its contract, however it is written, is equality of the parts. A
+type whose model is written by hand cannot declare `Structural`: such a
+model may leave a part out.
 
 A generic type that declares it has it for exactly the instantiations in
 which the type of every field does. No other type has it: not a float type, `Ptr<T>`, a function

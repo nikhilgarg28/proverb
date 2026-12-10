@@ -3,4 +3,4 @@
 //~ rfc: 0052
 
 #[derive(Model, Literal, Structural)]
-struct Pair { a: u8, b: u8 } //~ error[P0261]: `PartialEq` and `Eq` must be derived
+struct Pair { a: u8, b: u8 } //~ error[P0261]: the relations of the model of `Pair` are not derived
