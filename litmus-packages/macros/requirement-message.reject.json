@@ -6,7 +6,7 @@
   "rfc": "0016",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, concat};\ntrait Show { fn show(&self) -> Static<str>; }\nimpl Show for u32 { fn show(&self) -> Static<str> { \"n\" } }\n\nmacro fn join(..args: ConstArray<Expr>) -> Expr<str> {\n    let out: Var<str> = Var::new(\"out\");\n    let mut parts: Stmts = ``;\n    for a in args {\n        a.ty.require(Show, \"join shows each argument\");\n        parts += `$out = $out + Show::show(&$a);`;\n    }\n    `{ let mut $out = \"\"; $parts $out }`\n}\n\nfn f() -> Static<str> { join!(1u32, true) }\n"
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\ntrait Show { fn show(&self) -> Static<str>; }\nimpl Show for u32 { fn show(&self) -> Static<str> { \"n\" } }\n\nmacro fn join(..args: ConstArray<Expr>) -> Expr<usize> {\n    let out: Var<usize> = Var::new(\"out\");\n    let mut parts: Stmts = ``;\n    for a in args {\n        a.require(Show, \"join shows each argument\");\n        parts += `$out = $out + Show::show(&$a).len();`;\n    }\n    `{ let mut $out = 0usize; $parts $out }`\n}\n\nfn f() -> usize { join!(1u32, true) }\n"
   },
   "error": {
     "path": "app/main.prvb",

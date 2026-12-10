@@ -1,0 +1,14 @@
+{
+  "question": "May a use leave out an option whose field type is `Option`?",
+  "spec": [
+    "macro.use.options"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\n#[derive(Model, PartialEq, Eq, Literal, Structural)]\n#[model(derive(PartialEquiv, Equiv))]\nstruct Opts { prefix: Option<Static<str>>, upper: bool }\n\nmacro fn getters<S>(s: Struct<S>, o: Opts) -> Impl<S> {\n    let p = o.prefix.unwrap_or(\"get_\");\n    let mut gs: Items = ``;\n    for f in s.fields { gs += `fn $(concat(p, f.name))(&self) -> &$(f.ty) { &self.$f }`; }\n    `impl S { $gs }`\n}\n\n#[derive(getters(upper = true))]\nstruct P { x: u32 }\n\nfn f(p: &P) -> &u32 { p.get_x() }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

@@ -6,7 +6,7 @@
   "rfc": "0016",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, concat};\nmacro fn is_it(e: Expr<Option<u32>>, shape: Expr<Option<u32>>) -> Expr<bool> { `$e == $shape` }\n\nfn f(o: Option<u32>) -> bool { is_it!(o, Some(_)) }\n"
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nmacro fn is_it(e: Expr<Option<u32>>, shape: Expr<Option<u32>>) -> Expr<bool> { `$e == $shape` }\n\nfn f(o: Option<u32>) -> bool { is_it!(o, Some(_)) }\n"
   },
   "unparsed": {
     "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."

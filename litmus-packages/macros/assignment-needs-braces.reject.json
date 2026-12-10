@@ -6,7 +6,7 @@
   "rfc": "0016",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, concat};\nmacro fn run(e: Expr<()>) -> Expr<()> { `$e` }\n\nfn f() { let mut x = 0u32; run!(x = 1u32); }\n"
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nmacro fn run(..es: ConstArray<Expr<()>>) -> Expr<()> {\n    let mut ss: Stmts = ``;\n    for e in es { ss += `$e;`; }\n    `{ $ss }`\n}\n\nfn f() { let mut x = 0u32; run!(x = 1u32); }\n"
   },
   "error": {
     "path": "app/main.prvb",

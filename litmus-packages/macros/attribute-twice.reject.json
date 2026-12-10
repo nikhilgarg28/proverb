@@ -6,7 +6,7 @@
   "rfc": "0016",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, concat};\nstruct Rename { to: Static<str> }\n\nstruct User { #[attr(Rename { to: \"id\" })] #[attr(Rename { to: \"uid\" })] user_id: u64 }\n"
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\n#[derive(Model, PartialEq, Eq, Literal, Structural)]\n#[model(derive(PartialEquiv, Equiv))]\nstruct Rename { to: Static<str> }\n\nstruct User { #[attr(Rename { to: \"id\" })] #[attr(Rename { to: \"uid\" })] user_id: u64 }\n"
   },
   "error": {
     "path": "app/main.prvb",

@@ -5,7 +5,7 @@ only the current rules; the history lives here.
 
 ## 2026-12-10
 
-### Macros, second draft (draft RFC 0016)
+### Macros, second draft (proposed RFC 0016)
 
 - Propose macros as functions the compiler runs, with templates checked
   once: `#[derive(..)]` on types, `#[wrap(..)]` on functions and

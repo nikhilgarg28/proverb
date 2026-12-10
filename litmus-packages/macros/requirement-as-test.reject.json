@@ -6,7 +6,7 @@
   "rfc": "0016",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, concat};\ntrait Same { fn same(&self, other: &Self) -> bool; }\n\nmacro fn maybe<S>(s: Struct<S>) -> Impl<S> {\n    let mut gs: Items = ``;\n    for f in s.fields {\n        if f.ty.require(Same) { gs += `fn $(concat(\"same_\", f.name))(&self) {}`; }\n    }\n    `impl S { $gs }`\n}\n"
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\ntrait Same { fn same(&self, other: &Self) -> bool; }\n\nmacro fn maybe<S>(s: Struct<S>) -> Impl<S> {\n    let mut gs: Items = ``;\n    for f in s.fields {\n        if f.ty.require(Same) { gs += `fn $(concat(\"same_\", f.name))(&self) {}`; }\n    }\n    `impl S { $gs }`\n}\n"
   },
   "error": {
     "path": "app/main.prvb",

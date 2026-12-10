@@ -1,16 +1,16 @@
 {
-  "question": "Must every option be given when the struct has no Default?",
+  "question": "Must an option whose field type is not `Option` be given?",
   "spec": [
     "macro.use.options"
   ],
   "rfc": "0016",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, concat};\n#[derive(PartialEq, Eq, Literal, Structural)]\nstruct Table { name: Static<str>, schema: Static<str> }\n\nmacro fn table<S>(s: Struct<S>, t: Table) -> Impl<S> { `impl S {}` }\n\n#[derive(table(name = \"users\"))]\nstruct User { id: u64 }\n"
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\n#[derive(Model, PartialEq, Eq, Literal, Structural)]\n#[model(derive(PartialEquiv, Equiv))]\nstruct Opts { prefix: Option<Static<str>>, upper: bool }\n\nmacro fn getters<S>(s: Struct<S>, o: Opts) -> Impl<S> { `impl S {}` }\n\n#[derive(getters(prefix = \"get_\"))]\nstruct P { x: u32 }\n"
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "option schema of table must be given"
+    "contains": "option upper is not given"
   },
   "unparsed": {
     "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."

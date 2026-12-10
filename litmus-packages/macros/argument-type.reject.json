@@ -6,7 +6,7 @@
   "rfc": "0016",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, concat};\nmacro fn square(e: Expr<i64>) -> Expr<i64> { `{ let x = $e; x * x }` }\n\nfn f() -> i64 { square!(true) }\n"
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nmacro fn square(e: Expr<i64>) -> Expr<i64> { `{ let x = $e; x * x }` }\n\nfn f() -> i64 { square!(true) }\n"
   },
   "error": {
     "path": "app/main.prvb",

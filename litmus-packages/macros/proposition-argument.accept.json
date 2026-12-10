@@ -7,7 +7,7 @@
   "rfc": "0016",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, concat};\nmacro fn known(p: Expr<Prop>) -> Expr<()> { `{ prove!($p); }` }\n\nfn f(n: u32) needs(@(n > 2u32)) { known!(n > 1u32); }\n"
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nmacro fn known(p: Expr<Prop>) -> Expr<()> { `{ prove!($p); }` }\n\nfn f(n: u32) needs(@(n > 2u32)) { known!(n > 1u32); }\n"
   },
   "unparsed": {
     "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."

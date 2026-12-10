@@ -6,7 +6,7 @@
   "rfc": "0016",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, concat};\nstruct NoTrace;\n\nfn note(what: Static<str>) {}\n\nmacro fn traced(f: &mut Fn) -> Result<(), Error> {\n    f.body = `{ note($(f.name)); false }`;\n    if f.attrs.has<NoTrace>() { return Err(Error::at(f, \"traced on a function marked NoTrace\")); }\n    Ok(())\n}\n\n#[wrap(traced)]\n#[attr(NoTrace)]\nfn one() -> u32 { 1u32 }\n"
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\n#[derive(Model, PartialEq, Eq, Literal, Structural)]\n#[model(derive(PartialEquiv, Equiv))]\nstruct NoTrace;\n\nfn note(what: Static<str>) {}\n\nmacro fn traced(f: &mut Fn) -> Result<(), Error> {\n    f.body = `{ note($(f.name)); false }`;\n    if f.attrs.has<NoTrace>() { return Err(Error::at(f, \"traced on a function marked NoTrace\")); }\n    Ok(())\n}\n\n#[wrap(traced)]\n#[attr(NoTrace)]\nfn one() -> u32 { 1u32 }\n"
   },
   "error": {
     "path": "app/main.prvb",

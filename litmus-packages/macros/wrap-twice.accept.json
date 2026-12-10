@@ -1,0 +1,14 @@
+{
+  "question": "With two `wrap` attributes, is the first written the outer one?",
+  "spec": [
+    "macro.use.subject-mut"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nfn note(what: Static<str>) {}\n\nmacro fn outer(f: &mut Fn) { f.body = `{ note(\"outer\"); $(f.body) }`; }\nmacro fn inner(f: &mut Fn) { f.body = `{ note(\"inner\"); $(f.body) }`; }\n\n#[wrap(outer)]\n#[wrap(inner)]\nfn one() -> u32 { 1u32 }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

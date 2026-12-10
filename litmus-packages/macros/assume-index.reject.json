@@ -6,7 +6,7 @@
   "rfc": "0016",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, concat};\nmacro fn double(e: Expr<i64>) -> Expr<i64> { `$e + $e` }\n\nmacro fn twice(e: Expr) -> Expr<i64> { double(e) }\n\nfn f() -> i64 { twice!(3) }\n"
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nmacro fn double(e: Expr<i64>) -> Expr<i64> { `$e + $e` }\n\nmacro fn twice(e: Expr) -> Expr<i64> { double(e) }\n\nfn f() -> i64 { twice!(3) }\n"
   },
   "error": {
     "path": "app/main.prvb",

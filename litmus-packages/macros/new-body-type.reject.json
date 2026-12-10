@@ -7,7 +7,7 @@
   "rfc": "0016",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, concat};\nmacro fn zero(f: &mut Fn) { f.body = `false`; }\n\n#[wrap(zero)]\nfn one() -> u32 { 1u32 }\n"
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nmacro fn zero(f: &mut Fn) { f.body = `false`; }\n\n#[wrap(zero)]\nfn one() -> u32 { 1u32 }\n"
   },
   "error": {
     "path": "app/main.prvb",

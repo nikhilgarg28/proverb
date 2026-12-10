@@ -1,0 +1,18 @@
+{
+  "question": "Is `wrap` on a trait method with no body rejected?",
+  "spec": [
+    "macro.use.subject-mut"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nfn note(what: Static<str>) {}\n\nmacro fn traced(f: &mut Fn) { f.body = `{ note($(f.name)); $(f.body) }`; }\n\ntrait Step {\n    #[wrap(traced)]\n    fn step(&self) -> u32;\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "wrap needs a function with a body"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

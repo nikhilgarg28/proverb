@@ -3,13 +3,16 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** the rules and examples of RFC 0016, and any build of macros
-- **Rules:** `gen.derive`, `gen.derive.shape`, `gen.derive.checked`, `logic.forms`, `overview.non-goals`
+- **Rules:** `gen.derive`, `gen.derive.impl`, `gen.derive.shape`, `gen.derive.checked`, `types.class.derive.compiler`, `logic.forms`, `overview.non-goals`, `builtin.syntax`
 
 ## Question
 
 [RFC 0016](../design/rfcs/0016-macros.md) proposes macros as functions the
 compiler runs, with templates checked once. These are the choices it
-leaves to the owner. Each has a recommendation; none is decided.
+leaves to the owner. M1 to M24 are the first draft's and are decided or
+superseded as the log records; section N lists the second draft's
+choices, of which N1 to N3 and R1 to R5 are decided. Open now: N6 to
+N11 in the RFC's Unresolved questions.
 
 ### M1. Does the structural shape remain?
 
@@ -384,7 +387,8 @@ dictionaries and a release build specializing cannot differ.
 ### N. Choices of the second draft (2026-12-10)
 
 The second draft of the RFC records the owner's decisions of 2026-12-10
-(see the log) and leaves these open:
+(see the log). N1 to N3 are decided as recommended, N4 and N5 are
+deferred:
 
 | | Choice | Recommendation |
 |---|---|---|
@@ -398,7 +402,9 @@ Where the M entries above differ from the log entry of 2026-12-10, the
 log entry stands: M1 (the shape does not remain), M2 (proofs are written
 by the macro from lemmas), M17 (two kinds replace the fixed point), M18
 (a body's text is not readable), M20 (no two stages), M21 (no
-signatures).
+signatures), M6 (a result of bare `Expr` is rejected), M15 (the
+definition check is `macro.template.opaque`), M22 (no `Var::exposed`)
+and the part of M24 that kept the shape types.
 
 ## Where
 
@@ -916,3 +922,53 @@ Asked the three open choices of the second draft, the owner answered yes
 to each recommendation: `macro fn` (N1); `cfg_attr` in place of `when`,
 same meaning (N2); a derive macro may add a type with a computed name
 (N3). N4 and N5 stay deferred.
+
+### 2026-12-10, adversarial review in a fresh session; the owner on R1 to R5
+
+A reviewer with no part in the design read the second draft, chapter 21
+and the 124 cases. It ran `cargo xtask check` only; there is no macro
+grammar on main. Five findings were choices and went to the owner, one
+at a time:
+
+| | Question | Owner's answer |
+|---|---|---|
+| R1 | What a derive template may do with a field | Only what the macro required. A field's type is opaque, as an unbounded type parameter is; `require` gives its members. Moving, borrowing and storing need nothing. So a use resolves and types nothing of a template |
+| R2 | Which code may use templates, `concat` and `std::macros` | Only a `macro fn`. A helper that needs them is a `macro fn`, callable only from one |
+| R3 | How options get values when a use leaves one out | Only an `Option` field may be left out. No `Default`. Constant arguments have no `size_of` or `align_of` |
+| R4 | How a template refers to what the macro generates | Through the value that made it. Text introduces a name and never looks one up |
+| R5 | Where `wrap` may be written | Any function with a body that is not `trusted` and not a `logic fn`: free functions, methods of implementations, default methods of traits, defined `extern fn`s. First written is outer |
+
+The owner asked whether everything is then checked once. Answer given:
+names and types of template code, yes; per use there remain running the
+macro's code, the requirements, name collisions, the arguments of
+`name!(..)`, ownership and the core check of the assembled code, and the
+kernel check of a written proof.
+
+Other findings and what was done:
+
+| Finding | Done |
+|---|---|
+| `param-mode.accept` still declared a companion function | Rewritten as a `wrap`; `Mode` defined in `macro.value.decl` |
+| "Declaring macros run before type checking" was not true as written | `macro.fn.tier` states the order; `macro.use.const` limits constant arguments; options run no code; `==` on `Structural` values is the compiler's |
+| Compile-time-only code was not delimited; `concat` against `types.static.form` | R2; the revision of `types.static.form` is listed |
+| Text spliced where a name is used | R4; the builder cases rewritten |
+| "Typed once" had no rule for fields | R1, `macro.template.opaque` |
+| A macro's type parameters in ordinary code | Forbidden in `macro.fn.code` |
+| Expression templates adding implementations; macro uses inside templates; `Type` macros in signatures | N6 to N8 |
+| When requirements are checked; cycles | After the merge; `requirements-in-a-cycle.accept` |
+| `macro.template.scope` not decidable as written | Restated as a check at the use that a compiler may discharge at the declaration |
+| `macro.template.proof`: what "a fact in scope" matches | Defined; a hand-written model stays open as N11 |
+| `builtin.syntax`, `design/derivation.md`, `model` in the attribute set, RFC 0004 | Listed as revisions |
+| No `Default` trait | R3 |
+| Leftovers in cases: `str` by value, `+` on text, `.ty` on an `Expr`, attribute types without the classes, `generics` | Fixed; `e.require(X)` added (N9) |
+| No visibility or cross-package rule | Added to `macro.fn`; two two-package cases |
+| `wrap` on `trusted`, `logic`, `extern`; two wraps; attribute order | R5; cases added |
+| Hygiene for `break`, `continue`, `?`; `self` | `macro.value.identity`; `argument-break.accept` |
+| Reject cases with a second cause | Seven rewritten |
+| Withdrawn-rule table named rules that never existed on main | Removed from the chapter |
+| The compile-time table read as a result | Labelled as the target; nothing is measured |
+
+Not done: a wrong-chain reject case for `macro.template.proof` beyond
+`proof-left-to-search.reject`; the lemma bodies in `written-proof.accept`
+are still elided. Both wait for the proof forms of RFCs 0036 and 0046 to
+be on main.

@@ -7,7 +7,7 @@
   "rfc": "0016",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, concat};\nmacro fn eq_x<S>(s: Struct<S>) -> Impl<S> {\n    let mut body: Stmts = ``;\n    for f in s.fields { body += `if self.$f != other.$f { return false; }`; }\n    `impl S { fn eq_x(&self, other: &Self) -> bool { $body true } }`\n}\n\n#[derive(eq_x)]\nstruct P { x: u32 }\n"
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nmacro fn eq_x<S>(s: Struct<S>) -> Impl<S> {\n    let mut body: Stmts = ``;\n    for f in s.fields { body += `let _mine = &self.$f; let _theirs = &other.$f;`; }\n    `impl S { fn eq_x(&self, other: &Self) -> bool { $body true } }`\n}\n\n#[derive(eq_x)]\nstruct P { x: u32 }\n"
   },
   "error": {
     "path": "app/main.prvb",

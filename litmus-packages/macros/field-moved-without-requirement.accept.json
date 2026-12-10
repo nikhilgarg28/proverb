@@ -1,0 +1,14 @@
+{
+  "question": "May a template move and borrow a field with nothing required of its type?",
+  "spec": [
+    "macro.template.opaque"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nmacro fn into_pair<S>(s: Struct<S>) -> Impl<S> {\n    let me: Var<S> = Var::receiver();\n    let mut inits: Inits = ``;\n    for f in s.fields { inits += `$f: $me.$f,`; }\n    `impl S { fn rebuilt($me) -> Self { S { $inits } } }`\n}\n\nstruct Opaque { raw: u64 }\n\n#[derive(into_pair)]\nstruct P { x: u32, tag: Opaque }\n\nfn f(p: P) -> P { p.rebuilt() }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

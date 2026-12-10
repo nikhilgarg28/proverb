@@ -6,7 +6,7 @@
   "rfc": "0016",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, concat};\nmacro fn odd(..xs: ConstArray<Expr<u32>>, last: Expr<u32>) -> Expr<u32> { `$last` }\n"
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nmacro fn odd(..xs: ConstArray<Expr<u32>>, last: Expr<u32>) -> Expr<u32> { `$last` }\n"
   },
   "error": {
     "path": "app/main.prvb",

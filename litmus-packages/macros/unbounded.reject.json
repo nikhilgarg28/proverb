@@ -6,7 +6,7 @@
   "rfc": "0016",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, concat};\nfn spin(n: u64) -> u64 { spin(n + 1) }\n\nmacro fn forever() -> Expr<u64> { let n = spin(0); `$n` }\n\nfn f() -> u64 { forever!() }\n"
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nfn spin(n: u64) -> u64 { spin(n + 1) }\n\nmacro fn forever() -> Expr<u64> { let n = spin(0); `$n` }\n\nfn f() -> u64 { forever!() }\n"
   },
   "error": {
     "path": "app/main.prvb",

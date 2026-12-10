@@ -6,7 +6,7 @@
   "rfc": "0016",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, concat};\nmacro fn copy_view<S>(s: Struct<S>) -> Items {\n    let mut fields: Fields = ``;\n    let mut reads: Items = ``;\n    for f in s.fields {\n        fields += `$(f.name): $(f.ty),`;\n        reads += `fn $(concat(\"read_\", f.name))(v: &$(concat(s.name, \"View\"))) -> &$(f.ty) { &v.$f }`;\n    }\n    let b: Struct = `struct $(concat(s.name, \"View\")) { $fields }`;\n    `$b impl $(b.ty) { $reads }`\n}\n\n#[derive(copy_view)]\nstruct P { x: u32 }\n"
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nmacro fn copy_view<S>(s: Struct<S>) -> Items {\n    let mut fields: Fields = ``;\n    for f in s.fields { fields += `$(f.name): $(f.ty),`; }\n    let b: Struct = `struct $(concat(s.name, \"View\")) { $fields }`;\n    let mut reads: Items = ``;\n    for f in s.fields { reads += `fn $(concat(\"read_\", f.name))(v: &$(b.ty)) -> &$(f.ty) { &v.$f }`; }\n    `$b impl $(b.ty) { $reads }`\n}\n\n#[derive(copy_view)]\nstruct P { x: u32 }\n"
   },
   "error": {
     "path": "app/main.prvb",

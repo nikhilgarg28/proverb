@@ -6,7 +6,7 @@
   "rfc": "0016",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, concat};\nstruct Rename { to: Static<str> }\n\nmacro fn keys<S>(s: Struct<S>) -> Impl<S> {\n    let mut ks: Static<[Static<str>]> = ConstArray::new();\n    for f in s.fields { ks = ks.concat([f.attrs.get<Rename>().map(|r| r.to).unwrap_or(f.name)]); }\n    `impl S { fn keys() -> [str; $(ks.len())] { $ks } }`\n}\n\n#[derive(keys)]\nstruct User { #[attr(Rename { to: \"id\" })] user_id: u64, name: Static<str> }\n\nfn f() -> [str; 2] { User::keys() }\n"
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\n#[derive(Model, PartialEq, Eq, Literal, Structural)]\n#[model(derive(PartialEquiv, Equiv))]\nstruct Rename { to: Static<str> }\n\nmacro fn keys<S>(s: Struct<S>) -> Impl<S> {\n    let mut ks: Elems = ``;\n    for f in s.fields {\n        let k = f.attrs.get<Rename>().map(|r| r.to).unwrap_or(f.name);\n        ks += `$k,`;\n    }\n    `impl S { fn keys() -> [Static<str>; $(s.fields.len())] { [$ks] } }`\n}\n\n#[derive(keys)]\nstruct User { #[attr(Rename { to: \"id\" })] user_id: u64, name: Static<str> }\n\nfn f() -> [Static<str>; 2] { User::keys() }\n"
   },
   "unparsed": {
     "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."

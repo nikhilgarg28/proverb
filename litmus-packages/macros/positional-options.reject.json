@@ -6,7 +6,7 @@
   "rfc": "0016",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, concat};\n#[derive(PartialEq, Eq, Literal, Structural)]\nstruct Limits { lo: u32, hi: u32 }\n\nmacro fn limits<S>(s: Struct<S>, l: Limits) -> Impl<S> { `impl S {}` }\n\n#[derive(limits(Limits { lo: 1u32, hi: 9u32 }))]\nstruct P { x: u32 }\n"
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\n#[derive(Model, PartialEq, Eq, Literal, Structural)]\n#[model(derive(PartialEquiv, Equiv))]\nstruct Limits { lo: u32, hi: u32 }\n\nmacro fn limits<S>(s: Struct<S>, l: Limits) -> Impl<S> { `impl S {}` }\n\n#[derive(limits(Limits { lo: 1u32, hi: 9u32 }))]\nstruct P { x: u32 }\n"
   },
   "error": {
     "path": "app/main.prvb",

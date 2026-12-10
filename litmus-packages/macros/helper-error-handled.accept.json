@@ -6,7 +6,7 @@
   "rfc": "0016",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, concat};\nfn parse_width(s: Static<str>) -> Result<u32, str> { if s == \"wide\" { Ok(64u32) } else { Err(\"unknown width\") } }\n\nmacro fn width(name: Static<str>) -> Expr<u32> {\n    let w = match parse_width(name) { Ok(w) => w, Err(_) => 32u32 };\n    `$w`\n}\n\nfn f() -> u32 { width!(\"narrow\") }\n"
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nfn parse_width(s: Static<str>) -> Result<u32, Static<str>> { if s == \"wide\" { Ok(64u32) } else { Err(\"unknown width\") } }\n\nmacro fn width(name: Static<str>) -> Expr<u32> {\n    let w = match parse_width(name) { Ok(w) => w, Err(_) => 32u32 };\n    `$w`\n}\n\nfn f() -> u32 { width!(\"narrow\") }\n"
   },
   "unparsed": {
     "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."

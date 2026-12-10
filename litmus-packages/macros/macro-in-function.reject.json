@@ -1,0 +1,18 @@
+{
+  "question": "Is a `macro fn` inside a function body rejected?",
+  "spec": [
+    "macro.fn.no-macro"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nfn f() -> u32 {\n    macro fn one() -> Expr<u32> { `1u32` }\n    one!()\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "a macro is declared at the top level of a module"
+  }
+}
