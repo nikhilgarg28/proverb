@@ -3419,8 +3419,9 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
                 if !under.meets(&i.ty, &s.subst(&sigma)) {
                     fail!(
                         Rule::CheckTrait,
-                        "the implementation of {} has no implementation of its supertrait {s}",
-                        i.r#trait
+                        "the implementation of {} has no implementation of its supertrait {}",
+                        i.r#trait,
+                        s.r#trait
                     )
                 }
             }
