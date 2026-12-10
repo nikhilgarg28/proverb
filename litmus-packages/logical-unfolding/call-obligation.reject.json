@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/proverb.toml": "[package]\nname = \"app\"\n",
-    "app/main.prvb": "struct S {}\nimpl S { logic fn p(n: Nat, h: @(n === 0)) -> Prop { 0 === 0 } logic fn law() -> @(0 === 0) { let equation = prove!(Self::p(1, _) === unfold!(Self::p(1, _))); _ } }\n"
+    "app/main.prvb": "struct S {}\nimpl S { logic fn p(n: Nat, h: @(n === 0)) -> Prop { 0 === 0 } logic fn law() -> @(0 === 0) { let t: Prop = unfold!(Self::p(1, _)); _ } }\n"
   },
   "error": {
     "path": "app/main.prvb",

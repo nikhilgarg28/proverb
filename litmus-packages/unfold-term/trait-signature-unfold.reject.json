@@ -1,0 +1,18 @@
+{
+ "question": "Is an `unfold!` in a trait's own member signature rejected, since the trait has no implementation to open?",
+ "spec": [
+  "logic.unfold.signature",
+  "logic.unfold.defaults"
+ ],
+ "rfc": "0046",
+ "issue": "issues/unfold-term.md",
+ "entry": "app",
+ "files": {
+  "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+  "app/src/lib.prvb": "pub trait T {\n    logic fn p(n: Nat) -> Prop;\n    logic fn law(n: Nat) -> @(unfold!(Self::p(n)));\n}\n"
+ },
+ "error": {
+  "path": "app/src/lib.prvb",
+  "contains": "abstract trait evidence"
+ }
+}
