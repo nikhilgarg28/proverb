@@ -904,6 +904,24 @@ def primCases : List TraitCase :=
     exact "a wrapping shift's result is the product by a power of 2 modulo 2^8"
       (primSig (.arith .shl .wrapping) [u8, u8] u8) "ok"
       (fun a b => apps (c "Nat.mod") [apps (c "Nat.mul") [a, .app (c "pow2") b], .nat 256]),
+    exact "a bitwise and's result is the operands' Nat.land"
+      (primSig (.arith .and .wrapping) [u8, u8] u8) "ok"
+      (fun a b => apps (c "Nat.land") [a, b]),
+    exact "a bitwise or's result is the operands' Nat.lor"
+      (primSig (.arith .or .wrapping) [u8, u8] u8) "ok"
+      (fun a b => apps (c "Nat.lor") [a, b]),
+    exact "a bitwise xor's result is the operands' Nat.xor"
+      (primSig (.arith .xor .wrapping) [u8, u8] u8) "ok"
+      (fun a b => apps (c "Nat.xor") [a, b]),
+    exact "a bitwise or's result is not the operands' Nat.xor"
+      (primSig (.arith .or .wrapping) [u8, u8] u8) "core.check.call"
+      (fun a b => apps (c "Nat.xor") [a, b]),
+    exact "a right shift's result is the quotient by a power of 2"
+      (primSig (.arith .shr .wrapping) [u8, u8] u8) "ok"
+      (fun a b => apps (c "Nat.div") [a, .app (c "pow2") b]),
+    exact "a right shift's result is not the operand"
+      (primSig (.arith .shr .wrapping) [u8, u8] u8) "core.check.call"
+      (fun a _ => a),
     exact "a wrapping subtraction's result is not known to be the truncated difference"
       (primSig (.arith .sub .wrapping) [u8, u8] u8) "core.check.call"
       (fun a b => apps (c "Nat.sub") [a, b]),

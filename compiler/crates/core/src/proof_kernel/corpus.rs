@@ -500,14 +500,12 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         ("Nat.lor", 12, 10, 14),
         ("Nat.xor", 12, 10, 6),
     ] {
-        add(
-            &format!("numeral {operation} {a} {b2} computes"),
-            r(
-                refl(c("Nat"), n(value)),
-                eq(c("Nat"), apps(c(operation), [n(a), n(b2)]), n(value)),
-            ),
-            true,
+        let mut req = r(
+            refl(c("Nat"), n(value)),
+            eq(c("Nat"), apps(c(operation), [n(a), n(b2)]), n(value)),
         );
+        req.definitions = prelude::quotient_definitions();
+        add(&format!("numeral {operation} {a} {b2} computes"), req, true);
     }
     for (operation, a, b2, value) in [
         ("Nat.beq", 7, 7, true),
@@ -1249,9 +1247,6 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         "Nat.add",
         "Nat.mul",
         "Nat.sub",
-        "Nat.land",
-        "Nat.lor",
-        "Nat.xor",
         "Nat.beq",
         "Nat.ble",
         "Bool",

@@ -386,6 +386,16 @@ def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (proofs : Lis
     let positive := apps (c "Nat.ble.sound")
       [.nat 1, lim, apps (c "Eq.refl" [1]) [c "Bool", c "Bool.true"]]
     fitting w (apps (c "Nat.mod") [s, lim]) (apps (c "Nat.mod_lt") [s, lim, positive])
+  -- `f x y` for a bit operation `f`, below `2^W` by `lemma` as `x` and `y` are.
+  let bitwise (w : Nat) (f lemma a b : String) : KTm :=
+    let lim := 2 ^ w
+    let below (v : String) : KTm :=
+      let (domain, range) := intParts w false
+      apps (c "Nat.ble.sound") [.app (c "Nat.succ") (intModel w false v), .nat lim,
+        apps (c "Nat.ble.complete") [intModel w false v, .nat (lim - 1),
+          apps (c "PSigma.snd" [1, 0]) [embed domain, embed range, .var v]]]
+    let (x, y) := (intModel w false a, intModel w false b)
+    fitting w (apps (c f) [x, y]) (apps (c lemma) [.nat w, x, y, below a, below b])
   match i, ins, proofs with
   | .arith .add .proved, [(a, .int w false), (b, .int w' false)], [pf] =>
     if w != w' then none else
@@ -395,6 +405,24 @@ def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (proofs : Lis
     some (exactly w (apps (c "Nat.mul") [intModel w false a, intModel w false b]) pf)
   | .arith .shl .proved, [(a, .int w false), (n, .int wn false)], [pf] =>
     some (exactly w (apps (c "Nat.mul") [intModel w false a, .app (c "pow2") (intModel wn false n)]) pf)
+  -- `x & y`, `x | y` and `x ^ y` are `Nat.land`, `Nat.lor` and `Nat.xor`
+  -- of the operands, below `2^W` as both operands are (`Nat.land_lt` and
+  -- the rest).
+  | .arith .and .wrapping, [(a, .int w false), (b, .int w' false)], _ =>
+    if w != w' then none else some (bitwise w "Nat.land" "Nat.land_lt" a b)
+  | .arith .or .wrapping, [(a, .int w false), (b, .int w' false)], _ =>
+    if w != w' then none else some (bitwise w "Nat.lor" "Nat.lor_lt" a b)
+  | .arith .xor .wrapping, [(a, .int w false), (b, .int w' false)], _ =>
+    if w != w' then none else some (bitwise w "Nat.xor" "Nat.xor_lt" a b)
+  -- `x >> n` is `x / 2^n`, which fits as `x` does (`Nat.div_le`).
+  | .arith .shr .wrapping, [(a, .int w false), (n, .int wn false)], _ =>
+    let (domain, range) := intParts w false
+    let x := intModel w false a
+    let e := apps (c "Nat.div") [x, .app (c "pow2") (intModel wn false n)]
+    let fits := apps (c "Nat.le_trans") [e, x, .nat (2 ^ w - 1),
+      apps (c "Nat.div_le") [x, .app (c "pow2") (intModel wn false n)],
+      apps (c "PSigma.snd" [1, 0]) [embed domain, embed range, .var a]]
+    some (apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, e, fits])
   -- A wrapping operation's result is the mathematical one modulo `2^W`
   -- (`x - y` is `(x + 2^W) - y`, as `y < 2^W`); an overflowing one's is
   -- that with whether it differs from the mathematical one.
