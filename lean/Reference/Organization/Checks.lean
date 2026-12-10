@@ -27,10 +27,20 @@ def testing : Configuration := { normal with enabled := .flag "test" :: normal.e
 #guard evaluate normal (.any []) matches .ok false
 #guard evaluate normal (.any [.literal true, .atom (.flag "typo")]) matches .error (.unknown _)
 #guard evaluate normal (.atom (.value "feature" "typo")) matches .error (.unknown _)
-#guard selectAttributes normal .field [.when (.literal true) [.cfg (.literal false)]]
+#guard selectAttributes normal .literalField [.cfgAttr (.literal true) [.cfg (.literal false)]]
   matches .ok ⟨_, false⟩
+-- RFC 0050 C1′: a gate inside a signature, written or supplied, in every configuration
+#guard selectAttributes normal .field [.cfgAttr (.literal true) [.cfg (.literal false)]]
+  matches .error .signatureGate
+#guard selectAttributes normal .parameter [.cfgAttr (.literal false) [.cfg (.literal true)]]
+  matches .error .signatureGate
+#guard selectAttributes testing .typeElement [.cfg (.atom (.flag "test"))]
+  matches .error .signatureGate
+#guard selectAttributes normal .traitMember [.cfg (.atom (.flag "typo"))]
+  matches .error (.unknown _)
+#guard selectAttributes normal .item [.cfg (.literal false)] matches .ok ⟨_, false⟩
 #guard selectAttributes normal .contract [.cfg (.literal true)] matches .error .badPlacement
-#guard selectAttributes normal .module [.when (.literal false) [.cfg (.atom (.flag "typo"))]]
+#guard selectAttributes normal .module [.cfgAttr (.literal false) [.cfg (.atom (.flag "typo"))]]
   matches .error (.unknown _)
 #guard
   selectForm normal true (.form .module "inactive" [.cfg (.literal false)] {}
@@ -247,6 +257,14 @@ def inherentMethod : MethodCandidate := ⟨"inherent", none, true⟩
    ⟨["crate", "a", "T"], some "_", false⟩]
 #guard hasGlob (.group ["crate"] [.leaf (.name ["a"]), .group ["b"] [.leaf (.glob [])]])
 #guard !hasGlob (.group ["crate"] [.leaf (.name ["a"]), .leaf .selfName])
+
+-- RFC 0050 U1
+#guard unusedImports
+  [⟨"root", "f", ["f"], false⟩, ⟨"root", "_", ["U"], false⟩, ⟨"root", "g", ["g"], true⟩,
+   ⟨"probe", "h", ["f"], false⟩]
+  [⟨"root", some "f", "f"⟩, ⟨"root", none, "U"⟩] == ["h"]
+#guard unusedImports [⟨"root", "f", ["f"], false⟩] [⟨"probe", some "f", "f"⟩] == ["f"]
+#guard unusedImports [⟨"root", "T", ["T"], false⟩] [⟨"root", none, "T"⟩] == []
 
 def x : Binding := ⟨a, "x", .value, "real-x", .everywhere⟩
 def hidden : Binding := ⟨a, "hidden", .value, "hidden", .within a⟩

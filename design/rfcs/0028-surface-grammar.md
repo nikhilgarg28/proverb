@@ -143,7 +143,7 @@ of the tree is written against them in the build.
 | `syntax.expr.generic-args` | `litmus-packages/surface-grammar/generic-arguments-or-comparison.accept.json`, `litmus-packages/surface-grammar/turbofish.reject.json` |
 | `syntax.trait-impl` | `litmus-packages/surface-grammar/impl-without-body.reject.json`, `litmus-packages/surface-grammar/statement-in-trait.reject.json`, `litmus-packages/surface-grammar/traits-and-impls.accept.json` |
 | `gen.derive.args` | `litmus-packages/surface-grammar/derive-arguments-unknown.reject.json`, `litmus-packages/surface-grammar/derive-on-model.accept.json`, `litmus-packages/surface-grammar/model-attribute-gone.reject.json` |
-| `cfg.helpers` | `litmus-packages/surface-grammar/when-adds-attributes.accept.json`, `litmus-packages/surface-grammar/cfg-attr-gone.reject.json` |
+| `cfg.helpers` | `litmus-packages/surface-grammar/cfg-attr-adds-attributes.accept.json`, `litmus-packages/surface-grammar/when-unknown.reject.json` |
 | `test.selection` | `litmus-packages/surface-grammar/ignore-attribute-gone.reject.json`, `litmus-packages/surface-grammar/test-ignore.accept.json` |
 | `syntax.attr` | `litmus-packages/surface-grammar/known-attributes.accept.json`, `litmus-packages/surface-grammar/two-derive-lists.reject.json`, `litmus-packages/surface-grammar/unknown-attribute.reject.json` |
 | `syntax.stmt` | `litmus-packages/surface-grammar/missing-semicolon.reject.json`, `litmus-packages/surface-grammar/statements.accept.json` |

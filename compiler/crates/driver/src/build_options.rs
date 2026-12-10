@@ -40,6 +40,7 @@ the per-user cache (PROVERB_CACHE_DIR, or the platform's cache directory).
   --timings-json <path>        write a machine-readable compiler timing report
   --trust-report <path>        write assumptions from admitted Core as JSON
   --json                      render compiler diagnostics as JSON
+  --deny-warnings             fail the build when the source has warnings
   -h, --help                  show this help
 
 With no source path, search from the current directory for Proverb.toml.
@@ -142,6 +143,8 @@ pub struct Options {
     pub timings_json: Option<PathBuf>,
     pub trust_report: Option<PathBuf>,
     pub json: bool,
+    /// Warnings fail the build, for continuous integration (RFC 0050 W1).
+    pub deny_warnings: bool,
 }
 impl Options {
     pub fn parse(mode: Mode, raw: &[String]) -> Result<Self, String> {
@@ -192,6 +195,7 @@ impl Options {
             timings_json: None,
             trust_report: None,
             json: false,
+            deny_warnings: false,
         };
         let mut backend = None;
         let mut i = 0;
@@ -297,6 +301,7 @@ impl Options {
                 "--types" => result.types = true,
                 "--timings" => result.timings = true,
                 "--json" => result.json = true,
+                "--deny-warnings" => result.deny_warnings = true,
                 "--" if mode == Mode::Run && !result.paths.is_empty() => {
                     return Err("program arguments after `--` are not supported yet".into());
                 }

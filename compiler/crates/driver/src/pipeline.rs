@@ -440,10 +440,10 @@ pub fn load(
             let remembered: Option<Frontend> = timings.measure("frontend-cache-read", || {
                 target_cache.read_keyed("frontend.json", key)
             });
-            if let Some((program, locations, tests)) = remembered
+            if let Some((program, locations, tests, warnings)) = remembered
                 && let Some(locations) = source_locations(&sources, &parsed, locations)
             {
-                let files = sources
+                let files: Vec<SourceFile> = sources
                     .into_iter()
                     .flat_map(|source| {
                         source.files.into_iter().map(move |(path, text)| {
@@ -459,6 +459,9 @@ pub fn load(
                     })
                     .collect();
                 timings.reuse("frontend", 1, 0);
+                // a warning is stored with the result it is about, and
+                // reported again whenever the result is reused (RFC 0050 W1)
+                replay_warnings(&files, &warnings, options)?;
                 return Ok(Loaded {
                     core: Core::Legacy(program),
                     files,
@@ -527,8 +530,9 @@ pub fn load(
     };
     for (i, f) in resolved.files.iter().enumerate() {
         for d in &f.diags {
-            if let Some(failure) =
-                crate::testing::wrapper_failure(&report_wrappers, &resolved, i, d)
+            if !d.is_warning()
+                && let Some(failure) =
+                    crate::testing::wrapper_failure(&report_wrappers, &resolved, i, d)
             {
                 return Err(failure);
             }
@@ -559,15 +563,34 @@ pub fn load(
     }
     for (i, f) in checked.files.iter().enumerate() {
         for d in &f.diags {
-            if let Some(failure) =
-                crate::testing::wrapper_failure(&report_wrappers, &resolved, i, d)
+            if !d.is_warning()
+                && let Some(failure) =
+                    crate::testing::wrapper_failure(&report_wrappers, &resolved, i, d)
             {
                 return Err(failure);
             }
             report_source(&resolved, i, d, options.json);
         }
     }
+    // a warning is stored with the front end's result, so that a run that
+    // reuses it reports the warning again (RFC 0050 W1)
+    let warnings: Vec<(usize, Diagnostic)> = resolved
+        .files
+        .iter()
+        .zip(&checked.files)
+        .enumerate()
+        .flat_map(|(i, (a, b))| a.diags.iter().chain(&b.diags).map(move |d| (i, d)))
+        .filter(|(_, d)| d.is_warning())
+        .map(|(i, d)| (i, d.clone()))
+        .collect();
+    if !warnings.is_empty() && !options.json {
+        eprintln!("{}", crate::warning_count(warnings.len()));
+    }
     if checked.errors() > 0 {
+        return Err(Failure::reported());
+    }
+    if options.deny_warnings && !warnings.is_empty() {
+        eprintln!("{}", crate::denied_warnings(warnings.len()));
         return Err(Failure::reported());
     }
     source_entry(&resolved, &checked, options)?;
@@ -701,7 +724,7 @@ pub fn load(
             cache.write_keyed(
                 "frontend.json",
                 key,
-                &(&elaborated.program, origins, &tests),
+                &(&elaborated.program, origins, &tests, &warnings),
             );
         });
     }
@@ -760,7 +783,34 @@ type Frontend = (
     proverb_core::Program,
     Vec<(String, usize, u32)>,
     Vec<crate::testing::Test>,
+    Vec<(usize, Diagnostic)>,
 );
+
+/// Report the warnings of a reused front end, by the index of their file,
+/// as the run that computed it did.
+fn replay_warnings(
+    files: &[SourceFile],
+    warnings: &[(usize, Diagnostic)],
+    options: &Options,
+) -> Result<()> {
+    for (file, d) in warnings {
+        let f = files.get(*file).ok_or_else(Failure::reported)?;
+        let source = Source::new(&f.path, &f.text);
+        if options.json {
+            println!("{}", proverb_syntax::render_json(&source, d));
+        } else {
+            eprintln!("{}", proverb_syntax::render_text(&source, d));
+        }
+    }
+    if !warnings.is_empty() && !options.json {
+        eprintln!("{}", crate::warning_count(warnings.len()));
+    }
+    if options.deny_warnings && !warnings.is_empty() {
+        eprintln!("{}", crate::denied_warnings(warnings.len()));
+        return Err(Failure::reported());
+    }
+    Ok(())
+}
 
 fn selected_source_key(
     sources: &[proverb_resolve::PackageSource],

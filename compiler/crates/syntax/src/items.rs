@@ -601,7 +601,7 @@ impl P<'_> {
                 self.where_clause();
             } else if self.explicit_modules
                 && self.at_attribute()
-                && (self.at_word(2, "cfg") || self.at_word(2, "when"))
+                && (self.at_word(2, "cfg") || self.at_word(2, "cfg_attr"))
             {
                 let saved = self.save();
                 let start = self.tok(0).start;
