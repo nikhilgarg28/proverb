@@ -11,12 +11,6 @@ impl std::lifetime::State	uses: it uses `std::lifetime::State::cases`, which is 
 impl std::lifetime::impl#4	uses: it uses `std::lifetime::impl#4::comm`, which is not covered
 impl std::ops::impl#0	uses: it uses `std::ops::impl#0::fail`, which is not covered
 impl std::ops::impl#1	elaboration: a logical member at a type without a model is not supported yet
-impl std::ops::impl#8	uses: it uses `std::ops::impl#8::next`, which is not covered
-impl std::ops::impl#9	uses: it uses `std::ops::impl#9::next`, which is not covered
-impl std::ops::impl#10	uses: it uses `std::ops::impl#10::next`, which is not covered
-impl std::ops::impl#11	uses: it uses `std::ops::impl#11::next`, which is not covered
-impl std::ops::impl#12	uses: it uses `std::ops::impl#12::next`, which is not covered
-impl std::ops::impl#13	uses: it uses `std::ops::impl#13::next`, which is not covered
 impl std::option::Option	uses: it uses `std::option::Option::get`, which is not covered
 impl std::option::impl#1	uses: it uses `std::option::impl#1::eq`, which is not covered
 impl std::option::impl#2	uses: it needs `std::option::impl#1`, its type's implementation of a supertrait, which is not covered
@@ -159,12 +153,6 @@ fn std::ops::impl#0::weaken	uses: it uses `std::ops::impl#0`, which is not cover
 fn std::ops::impl#0::fail	the chapter 13 checker: std::ops::impl#0::fail does not have the signature of std::ops::Assurance::fail
 fn std::ops::impl#1::weaken	uses: it uses `std::ops::impl#1`, which is not covered
 fn std::ops::impl#1::fail	uses: it uses `std::ops::impl#1`, which is not covered
-fn std::ops::impl#8::next	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::ops::impl#9::next	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::ops::impl#10::next	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::ops::impl#11::next	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::ops::impl#12::next	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::ops::impl#13::next	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::option::Option::get	typed trees: an accessor
 fn std::option::impl#1::eq	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::option::impl#4::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
