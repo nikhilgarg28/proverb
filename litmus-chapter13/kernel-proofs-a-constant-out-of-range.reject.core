@@ -15,8 +15,8 @@ fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
 
 fn takes_true<; p: True>() -> (result: val bool);
 
-fn main() -> (result: val u8; pf: Eq.{1} (PSigma.{1, 0} Nat (fun _: Nat => Nat.le #0 255)) result @9763e2f7) {
-    return (300u8; @c3c06d66)
+fn main() -> (result: val u8; pf: Eq.{1} (PSigma.{1, 0} Nat u8.fits) result @2e5e1ca0) {
+    return (300u8; @c5c336aa)
 }
 
 @ce3899f3 := (_: Bool) -> Eq.{1} Bool (#6 (#6 #2 #1) #0) (#6 #2 (#6 #1 #0))
@@ -191,5 +191,5 @@ fn main() -> (result: val u8; pf: Eq.{1} (PSigma.{1, 0} Nat (fun _: Nat => Nat.l
 @4f0eaffa := fun _: Nat.le 5 (Nat.add 5 #0) => Nat.le.step 5 (Nat.add 5 #1) #0
 @dc30acfc := fun _: Nat => @4f0eaffa
 @24f0ed2a := Nat.rec.{0} (fun _: Nat => Nat.le 5 (Nat.add 5 #0)) (Nat.le.refl 5) @dc30acfc 250
-@9763e2f7 := PSigma.mk.{1, 0} Nat (fun _: Nat => Nat.le #0 255) 5 @24f0ed2a
-@c3c06d66 := Eq.refl.{1} (PSigma.{1, 0} Nat (fun _: Nat => Nat.le #0 255)) @9763e2f7
+@2e5e1ca0 := PSigma.mk.{1, 0} Nat u8.fits 5 @24f0ed2a
+@c5c336aa := Eq.refl.{1} (PSigma.{1, 0} Nat u8.fits) @2e5e1ca0

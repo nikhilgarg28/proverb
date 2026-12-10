@@ -264,16 +264,20 @@ fn build_chapter13(
     toolchain: Option<&Toolchain>,
 ) -> Result<Option<PathBuf>> {
     use proverb_erase::chapter13::{Checked13, erase_with};
-    let mut joined = source
-        .program
-        .clone()
-        .after(proverb_core::chapter13::prelude());
-    // One pass checks the program and fills the holes elaboration left,
-    // by elaboration's search, each proof checked where it stands
-    // (`elab.hole`).
+    // The program follows the toolchain's checked standard library and the
+    // prelude already.
+    let mut joined = source.program.clone();
+    // One pass checks the program's own bodies and fills the holes
+    // elaboration left, by elaboration's search, each proof checked where
+    // it stands (`elab.hole`); the library's are checked already
+    // (`core.syntax.decls`).
     let checked = timings
         .measure("chapter13-check", || {
-            Checked13::filling(&mut joined, &proverb_elab::from_typed::FactSearch)
+            Checked13::filling_after(
+                &mut joined,
+                &|n| source.checked.contains(n),
+                &proverb_elab::from_typed::FactSearch,
+            )
         })
         .map_err(|e| {
             let error = proverb_erase::Error {
@@ -287,6 +291,16 @@ fn build_chapter13(
                     312,
                     "no fact in scope proves what this needs",
                     "Establish the fact before this point with `needs` or an `assert`, or pass its proof.",
+                )
+            } else if e.rule == proverb_core::chapter13::error::Rule::CheckTrait
+                && e.detail.contains("does not have the signature of")
+            {
+                // Types match by then (`gen.trait.contract`), so what
+                // differs is the contract, which only the checker compares.
+                Failure::new(
+                    200,
+                    "this method's `needs` and `gives` are not the contract its trait declares",
+                    "State the trait's contract, or the same with its logic fns unfolded. A different guarantee belongs in a separate method.",
                 )
             } else {
                 Failure::new(

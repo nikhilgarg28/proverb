@@ -996,6 +996,36 @@ pub struct Program {
     pub bodies: Vec<(String, Stmt)>,
     #[serde(default)]
     pub statics: Vec<StaticDecl>,
+    /// The standard library definitions the core states facts with.
+    #[serde(default)]
+    pub lang: Lang,
+}
+
+/// The definitions the core states facts with, which the program names
+/// (`Kernel.Lang`, `core.check.prim`): elaboration sets them from the
+/// standard library's language items.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Lang {
+    #[serde(default)]
+    pub pow: Option<LangPow>,
+}
+
+/// The standard library's `pow`, which states shifts (`Kernel.LangPow`): the
+/// definition and two theorems, its recursion equations `pow b 0 = 1` and
+/// `pow b (e + 1) = b * pow b e`. The equations determine it, so the shift
+/// facts stated with it hold whatever its body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LangPow {
+    pub name: String,
+    pub zero: String,
+    pub succ: String,
+}
+
+impl Lang {
+    /// The power's name, where the program names one.
+    pub fn pow_name(&self) -> Option<&str> {
+        self.pow.as_ref().map(|p| p.name.as_str())
+    }
 }
 
 /// `static X: T = c` or `static mut X: T = c` (`core.syntax.programs`): its
@@ -1024,6 +1054,20 @@ impl Program {
     }
 
     /// The program's own declarations after those of a prelude.
+    /// This program after `library`, leaving out what the library already
+    /// declares under the same name: the primitive operations and model
+    /// types that elaboration declares in every program it makes.
+    pub fn linked_after(mut self, library: &Program) -> Program {
+        let fns: std::collections::HashSet<&str> =
+            library.fns.iter().map(|(n, _)| n.as_str()).collect();
+        let inductives: std::collections::HashSet<&str> =
+            library.inductives.iter().map(|i| i.name.as_str()).collect();
+        self.fns.retain(|(n, _)| !fns.contains(n.as_str()));
+        self.inductives
+            .retain(|i| !inductives.contains(i.name.as_str()));
+        self.after(library)
+    }
+
     pub fn after(self, prelude: &Program) -> Program {
         fn join<T: Clone>(first: &[T], rest: Vec<T>) -> Vec<T> {
             first.iter().cloned().chain(rest).collect()
@@ -1042,6 +1086,10 @@ impl Program {
             erased_fns: join(&prelude.erased_fns, self.erased_fns),
             bodies: join(&prelude.bodies, self.bodies),
             statics: join(&prelude.statics, self.statics),
+            // A program's own language items, else those of what it follows.
+            lang: Lang {
+                pow: self.lang.pow.or_else(|| prelude.lang.pow.clone()),
+            },
         }
     }
 }

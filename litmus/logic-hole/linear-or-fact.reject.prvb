@@ -1,7 +1,0 @@
-//~ question: Does `linear` read a disjunction in scope?
-//~ spec: logic.hole.linear.never
-//~ rfc: 0047
-
-logic fn either(x: Nat, h: @(x === 1 || x === 2)) -> @(x <= 2) { _ } //~ error[P0312]: no fact in scope proves
-
-fn main() {}

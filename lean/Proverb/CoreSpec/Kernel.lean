@@ -351,10 +351,18 @@ def refl (A a : KTm) : KTm := apps (c "Eq.refl" [1]) [A, a]
 private def kc (name : String) (levels : List Nat := []) : KTerm := .constant name levels
 private def kapps (f : KTerm) (xs : List KTerm) : KTerm := xs.foldl .app f
 
+/-- The prelude's name for the range of an integer type, `u8.fits` to
+`i128.fits` (`Integers.fits`): `v <= 2^W - 1`, or the magnitude of `v`
+at most `2^(W-1) - 1` when signed. -/
+def fitsName (width : Nat) (signed : Bool) : String :=
+  s!"{if signed then "i" else "u"}{width}.fits"
+
 /-- The snapshot type of an integer type: its value with the proof that it
-is in range (`RuntimeModel.integerSnapshot`). -/
+is in range. The range is the prelude's named predicate, which unfolds to
+`RuntimeModel.integerSnapshot`'s, so that a proof does not restate it at
+every projection. -/
 private def intParts (width : Nat) (signed : Bool) : KTerm × KTerm :=
-  RuntimeModel.integerSnapshot width signed
+  ((RuntimeModel.integerSnapshot width signed).1, kc (fitsName width signed))
 
 /-- A kernel term as a term of the logic. -/
 def embed : KTerm → KTm
@@ -440,9 +448,15 @@ A proved `+`, `*` or `<<` on unsigned operands, which owes that its exact
 result `e` is below `2^W`, gives the snapshot of `e` itself: its fit,
 `e <= 2^W - 1`, comes from the proof parameter `pf` through the prelude's
 `Nat.ble` lemmas (`Nat.ble (e + 1) 2^W` computes to `Nat.ble e (2^W - 1)`).
-Other operations' results stay fresh variables. -/
-def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (proofs : List String) :
-    Option KTm :=
+Other operations' results stay fresh variables.
+
+A shift is stated with the power the program names (`Lang.pow`, the
+standard library's `pow`, whose recursion equations `Program.check`
+checks), as `x * pow 2 n` and `x / pow 2 n`; with none named, a shift's
+result stays a fresh variable. -/
+def primValue (pow : Option String) (i : Intrinsic) (ins : List (String × CTy KTm KTy))
+    (proofs : List String) : Option KTm :=
+  let two (p : String) (n : KTm) : KTm := apps (c p) [.nat 2, n]
   -- The value `e` of a `W`-bit unsigned result, from `pf : e + 1 <= 2^W`.
   let fitting (w : Nat) (e : KTm) (pf : KTm) : KTm :=
     let (domain, range) := intParts w false
@@ -492,7 +506,7 @@ def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (proofs : Lis
     if w != w' then none else
     some (exactly w (apps (c "Nat.mul") [intModel w false a, intModel w false b]) pf)
   | .arith .shl .proved, [(a, .int w false _), (n, .int wn false _)], [pf] =>
-    some (exactly w (apps (c "Nat.mul") [intModel w false a, .app (c "pow2") (intModel wn false n)]) pf)
+    pow.map fun p => exactly w (apps (c "Nat.mul") [intModel w false a, two p (intModel wn false n)]) pf
   -- `x - y`, `x / y` and `x % y` are at most `x`, so they fit as `x` does
   -- (`Nat.sub_le`, `Nat.div_le`, `Nat.mod_le`).
   | .arith .sub .proved, [(a, .int w false _), (b, .int w' false _)], [_] =>
@@ -514,8 +528,8 @@ def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (proofs : Lis
     some (signedExact w (apps (c "Int.mul") [intModel w true a, intModel w true b]) pf)
   | .arith .shl .proved, [(a, .int w true _), (n, .int wn false _)], [pf] =>
     if w == 0 then none else
-    some (signedExact w (apps (c "Int.mul")
-      [intModel w true a, .app (c "Int.ofNat") (.app (c "pow2") (intModel wn false n))]) pf)
+    pow.map fun p => signedExact w (apps (c "Int.mul")
+      [intModel w true a, .app (c "Int.ofNat") (two p (intModel wn false n))]) pf
   -- `x & y`, `x | y` and `x ^ y` are `Nat.land`, `Nat.lor` and `Nat.xor`
   -- of the operands, below `2^W` as both operands are (`Nat.land_lt` and
   -- the rest).
@@ -527,13 +541,14 @@ def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (proofs : Lis
     if w != w' then none else some (bitwise w "Nat.xor" "Nat.xor_lt" a b)
   -- `x >> n` is `x / 2^n`, which fits as `x` does (`Nat.div_le`).
   | .arith .shr .wrapping, [(a, .int w false _), (n, .int wn false _)], _ =>
+    pow.map fun p =>
     let (domain, range) := intParts w false
     let x := intModel w false a
-    let e := apps (c "Nat.div") [x, .app (c "pow2") (intModel wn false n)]
+    let e := apps (c "Nat.div") [x, two p (intModel wn false n)]
     let fits := apps (c "Nat.le_trans") [e, x, .nat (2 ^ w - 1),
-      apps (c "Nat.div_le") [x, .app (c "pow2") (intModel wn false n)],
+      apps (c "Nat.div_le") [x, two p (intModel wn false n)],
       apps (c "PSigma.snd" [1, 0]) [embed domain, embed range, .var a]]
-    some (apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, e, fits])
+    apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, e, fits]
   -- A wrapping operation's result is the mathematical one modulo `2^W`
   -- (`x - y` is `(x + 2^W) - y`, as `y < 2^W`); an overflowing one's is
   -- that with whether it differs from the mathematical one.
@@ -550,39 +565,37 @@ def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (proofs : Lis
           apps (c "Nat.ble") [.app (c "Nat.succ") x, y])
       | .mul => if w != w' then none else
         let s := apps (c "Nat.mul") [x, y]; some (s, past s)
-      | .shl => let s := apps (c "Nat.mul") [x, .app (c "pow2") y]; some (s, past s)
+      | .shl => pow.map fun p => let s := apps (c "Nat.mul") [x, two p y]; (s, past s)
       | _ => none
     parts.map fun (s, over) =>
       let value := wrapped w s
       if mode == .wrapping then value else
       .record (.record "()" (.ofList [("0", .scalar (intTy w false)), ("1", .scalar boolTy)]))
         (.ofList [value, over])
-  -- Signed, the bits are those of the unsigned operation on the operands'
-  -- bits (`Int.toBits`), read back as a signed value (`Int.ofBits`, which
-  -- fits by `Int.ofBits_fits`); it overflows when the mathematical result
-  -- is outside the type.
+  -- Signed, the result is the mathematical one `e` wrapped into the type,
+  -- `((e + h) % 2h + 2h) % 2h - h` with `h = 2^(W-1)`, as the `ops.int`
+  -- wrapping rules state it, which fits by `Int.wrap_fits`; it overflows
+  -- when `e` is outside the type.
   | .arith op mode, [(a, .int w true _), (b, .int w' sb _)], _ =>
     if mode == .proved || w == 0 then none else
     let lim : KTm := .nat (2 ^ w)
     let half : KTm := .nat (2 ^ (w - 1))
-    let bits (x : KTm) : KTm := apps (c "Int.toBits") [lim, x]
     let (x, y) := (intModel w true a, intModel w' sb b)
-    let parts : Option (KTm × KTm) := match op, sb with
-      | .add, true => if w != w' then none else
-        some (apps (c "Nat.add") [bits x, bits y], apps (c "Int.add") [x, y])
-      | .sub, true => if w != w' then none else
-        some (apps (c "Nat.sub") [apps (c "Nat.add") [bits x, lim], bits y], apps (c "Int.sub") [x, y])
-      | .mul, true => if w != w' then none else
-        some (apps (c "Nat.mul") [bits x, bits y], apps (c "Int.mul") [x, y])
-      | .shl, false =>
-        some (apps (c "Nat.mul") [bits x, .app (c "pow2") y],
-          apps (c "Int.mul") [x, .app (c "Int.ofNat") (.app (c "pow2") y)])
+    let exact : Option KTm := match op, sb with
+      | .add, true => if w != w' then none else some (apps (c "Int.add") [x, y])
+      | .sub, true => if w != w' then none else some (apps (c "Int.sub") [x, y])
+      | .mul, true => if w != w' then none else some (apps (c "Int.mul") [x, y])
+      | .shl, false => pow.map fun p => apps (c "Int.mul") [x, .app (c "Int.ofNat") (two p y)]
       | _, _ => none
-    parts.map fun (s, exact) =>
+    exact.map fun exact =>
       let (domain, range) := intParts w true
-      let r := apps (c "Nat.mod") [s, lim]
-      let value := apps (c "PSigma.mk" [1, 0]) [embed domain, embed range,
-        apps (c "Int.ofBits") [half, r], apps (c "Int.ofBits_fits") [half, r]]
+      let z := apps (c "Int.add") [exact, .app (c "Int.ofNat") half]
+      let modM (t : KTm) := apps (c "Int.tmod") [t, .app (c "Int.ofNat") lim]
+      let wrapped := apps (c "Int.sub")
+        [modM (apps (c "Int.add") [modM z, .app (c "Int.ofNat") lim]), .app (c "Int.ofNat") half]
+      let one := apps (c "Nat.ble.sound") [.nat 1, half, apps (c "Eq.refl" [1]) [c "Bool", c "Bool.true"]]
+      let value := apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, wrapped,
+        apps (c "Int.wrap_fits") [half, lim, apps (c "Eq.refl" [1]) [c "Nat", lim], one, z]]
       if mode == .wrapping then value else
       let over := apps (c "Bool.or")
         [apps (c "Int.blt") [exact, intLit (-(2 ^ (w - 1) : Int))], apps (c "Int.ble") [.app (c "Int.ofNat") half, exact]]
@@ -610,17 +623,20 @@ def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (proofs : Lis
 /-- The proposition a proved primitive owes (`core.check.prim`), over its
 operands' models (`ops.by.prop`, RFC 0036), or `none` when it owes none:
 a conversion that cannot fail is not proved. `Int` order and arithmetic and
-`pow2` are the prelude's definitions (`CoreSpec.Integers`); a shift's
-amount is unsigned, and its model is a `Nat`. -/
-def primBound (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (ret : CTy KTm KTy) : Option KTm :=
+powers of two are the prelude's definitions (`CoreSpec.Integers`); a shift's
+amount is unsigned, and its model is a `Nat`. A shift is stated with the
+power the program names (`Lang.pow`), and owes nothing statable without
+one. -/
+def primBound (pow : Option String) (i : Intrinsic) (ins : List (String × CTy KTm KTy))
+    (ret : CTy KTm KTy) : Option KTm :=
   let pow2 (n : Nat) : KTm := .nat (2 ^ n)
-  let pow2Of (n : KTm) : KTm := .app (c "pow2") n
+  let pow2Of (p : String) (n : KTm) : KTm := apps (c p) [.nat 2, n]
   match i, ins, ret with
   | .arith .shl .proved, [(a, .int w false _), (n, .int wn false _)], _ =>
-    some (natLt (apps (c "Nat.mul") [intModel w false a, pow2Of (intModel wn false n)]) (pow2 w))
+    pow.map fun p => natLt (apps (c "Nat.mul") [intModel w false a, pow2Of p (intModel wn false n)]) (pow2 w)
   | .arith .shl .proved, [(a, .int w true _), (n, .int wn false _)], _ =>
-    some (signedFits w (apps (c "Int.mul")
-      [intModel w true a, .app (c "Int.ofNat") (pow2Of (intModel wn false n))]))
+    pow.map fun p => signedFits w (apps (c "Int.mul")
+      [intModel w true a, .app (c "Int.ofNat") (pow2Of p (intModel wn false n))])
   | .arith op .proved, [(a, .int w false _), (b, .int w' false _)], _ =>
     if w != w' then none else
     let (x, y) := (intModel w false a, intModel w false b)
@@ -800,9 +816,28 @@ structure PermRecord where
   values : List (String × KTm) := []
   fields : List (String × KTy) := []
 
+/-- The standard library's `pow` (`Lang.pow`), which states shifts: the
+definition and two theorems, its recursion equations `pow b 0 = 1` and
+`pow b (e + 1) = b * pow b e`. The equations determine it, so the shift
+facts stated with it hold whatever its body. -/
+structure LangPow where
+  name : String
+  zero : String
+  succ : String
+  deriving Repr, Inhabited, DecidableEq
+
+/-- The definitions the core states facts with, which the program names
+(`core.check.prim`): elaboration sets them from the standard library's
+language items. -/
+structure Lang where
+  pow : Option LangPow := none
+  deriving Repr, Inhabited, DecidableEq
+
 /-- The declarations of a program over the kernel logic. -/
 structure Program where
   env : Lean.Environment
+  /-- The standard library definitions the core states facts with. -/
+  lang : Lang := {}
   /-- The logical inductive types (RFC 0031), admitted before the
   definitions. -/
   inductives : List ProofKernel.Inductive := []
@@ -1547,7 +1582,7 @@ def logic (P : Program) : Logic KTm KTy where
       .ty (apps (.const "Eq" [1]) [.shapeTy (.enum n vs), t, .variant (.enum n vs) v (.ofList ys)])
     | _, _ => .none
   falseProp := .ty (c "False")
-  primValue := primValue
+  primValue := primValue (P.lang.pow.map LangPow.name)
   indexModel w t := apps (c "PSigma.fst" [1, 0]) [embed (intParts w false).1, embed (intParts w false).2, t]
   inBounds i n := .ty (natLt i n)
   rangeIn lo hi n := .ty (andProp (natLe lo hi) (natLe hi n))
@@ -2227,6 +2262,24 @@ def Program.withAnyTypes (P : Program) : Program :=
     | _, _ => acc
   { P with definitions := P.definitions ++ defs, perms := P.perms ++ held }
 
+/-- The power the program names has type `Nat -> Nat -> Nat`, and its two
+theorems are its recursion equations (`core.check.prim`). -/
+def Program.langOk (P : Program) : Chk Unit := do
+  let some pw := P.lang.pow | pure ()
+  let nat := kc "Nat"
+  let pow (b e : KTerm) := kapps (kc pw.name) [b, e]
+  let eqN (a b : KTerm) := kapps (kc "Eq" [1]) [nat, a, b]
+  let claims : List (String × KTerm) :=
+    [(pw.name, .pi nat (.pi nat nat)),
+     (pw.zero, .pi nat (eqN (pow (.bound 0) (.nat "0")) (.nat "1"))),
+     (pw.succ, .pi nat (.pi nat (eqN (pow (.bound 1) (.app (kc "Nat.succ") (.bound 0)))
+        (kapps (kc "Nat.mul") [.bound 1, pow (.bound 1) (.bound 0)]))))]
+  for (name, type) in claims do
+    if let .error _ := ProofKernel.check P.env
+        { inductives := P.inductives, definitions := P.definitions, term := kc name, type } then
+      throw { decl := name, rule := "core.check.prim",
+              detail := "it is not the power the program names for shifts, or not one of its recursion equations" }
+
 /-- Every erased function has a body unless it is trusted, the erased
 functions call each other with no cycle, and every body checks. -/
 def Program.check (P : Program) : Chk Unit := do
@@ -2237,6 +2290,7 @@ def Program.check (P : Program) : Chk Unit := do
   -- termination by form (RFC 0044) and finite types (RFC 0045)
   P.foundedOk
   P.finiteOk
+  P.langOk
   -- A Copy type has no cleanup: no `Drop`, not `!Discard` (`types.class.copy`).
   for d in P.structs do
     if d.copy && (!d.plain || d.linear) then
@@ -2279,10 +2333,12 @@ def Program.check (P : Program) : Chk Unit := do
       if i.proved then
         let ins := sig.params.map fun (x, _, T) => (x, T)
         let some B := (match sig.ret with
-            | .owned r => primBound i ins r
+            | .owned r => primBound (P.lang.pow.map LangPow.name) i ins r
             | _ => none)
           | throw { decl := name, rule := "core.check.prim",
-                    detail := "the operation owes nothing to prove, so it is not written proved" }
+                    detail := if i == .arith .shl .proved && P.lang.pow.isNone
+                      then "a shift's obligation is stated with the standard library's power, which the program does not name"
+                      else "the operation owes nothing to prove, so it is not written proved" }
         let L := sig.params.map fun (x, _, T) => (x, (logic P).snap T)
         for q in sig.needs do
           unless accepted (convertible P L q.ty (.ty B)) do

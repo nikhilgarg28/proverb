@@ -270,6 +270,22 @@ tries exactly three things, in order, and nothing else: a fact already known
 at that point, up to evaluation; the procedure `compute`; the procedure
 `linear`.
 
+r[logic.hole.fact]
+A fact is known when it follows from the facts in scope by their logical
+form: a part of a `&&` fact; a side of a `||` goal; the conclusion of a
+`==>` fact whose premise is known; and a goal that holds in each case of a
+`||` fact, or in each value of a `bool` atom that a fact mentions, each
+case with the facts it decides (a `bool` equation and a `||` goal included).
+Each case is searched like the hole itself. Reading a fact this way never
+opens a definition.
+
+```proverb
+logic fn either(p: bool, q: bool, r: bool,
+                h: @(p || q), hp: @(p ==> r), hq: @(q ==> r)) -> @(r) { _ }
+
+logic fn range(x: Nat, h: @(x === 1 || x === 2)) -> @(x <= 2) { _ }
+```
+
 r[logic.hole.linear]
 `linear` proves a comparison from the comparisons in scope by linear
 arithmetic over `Nat` and `Int`. Its terms are numerals, atoms, sums, `-`,
@@ -293,7 +309,11 @@ mentions a reached atom is taken, and its atoms are reached in turn, until
 nothing new is reached. A conjunction in scope is read as its parts, a
 comparison decided by its decider (`Nat.ble x y === true`) as the
 comparison, and a negated comparison as its opposite. No other connective
-is read. Each `Nat` atom also has the fact `0 <= x`. At most 32 facts and
+is read. Each `Nat` atom also has the fact `0 <= x`. A power of the
+standard library's `pow` (language item `logic.pow`) whose base and
+exponent are numerals stays an atom and also has its value as facts:
+`pow(2, 8)` has `pow(2, 8) <= 256` and `256 <= pow(2, 8)`, which the
+kernel checks by computing the power. No other call is computed. At most 32 facts and
 32 atoms are considered; a problem past either limit is not proved.
 
 r[logic.hole.linear.split]

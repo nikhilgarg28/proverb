@@ -162,14 +162,6 @@ fn std::perm::impl#1::split	typed trees: a type of the standard library's permis
 fn std::perm::impl#1::join	typed trees: a type of the standard library's permissions
 fn std::perm::impl#1::update	typed trees: a type of the standard library's permissions
 fn std::perm::impl#1::validate_two	typed trees: a type of the standard library's permissions
-fn std::prim::impl#0::wrapping_add	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#0::overflowing_add	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#0::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#0::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#0::wrapping_mul	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#0::overflowing_mul	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#0::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#0::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#0::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#0::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#0::from_le_bytes	elaboration: the model of a value of this type is not supported yet
@@ -196,14 +188,6 @@ fn std::prim::impl#27::bitor_assign_ok_eq	uses: it uses `std::prim::impl#22`, wh
 fn std::prim::impl#27::bitxor_ok_eq	uses: it uses `std::prim::impl#23`, which is not covered
 fn std::prim::impl#27::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#24`, which is not covered
 fn std::prim::impl#27::not_value_eq	uses: it uses `std::prim::impl#26`, which is not covered
-fn std::prim::impl#28::wrapping_add	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#28::overflowing_add	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#28::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#28::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#28::wrapping_mul	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#28::overflowing_mul	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#28::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#28::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#28::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#28::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#28::from_le_bytes	elaboration: the model of a value of this type is not supported yet
@@ -230,14 +214,6 @@ fn std::prim::impl#55::bitor_assign_ok_eq	uses: it uses `std::prim::impl#50`, wh
 fn std::prim::impl#55::bitxor_ok_eq	uses: it uses `std::prim::impl#51`, which is not covered
 fn std::prim::impl#55::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#52`, which is not covered
 fn std::prim::impl#55::not_value_eq	uses: it uses `std::prim::impl#54`, which is not covered
-fn std::prim::impl#56::wrapping_add	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#56::overflowing_add	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#56::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#56::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#56::wrapping_mul	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#56::overflowing_mul	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#56::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#56::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#56::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#56::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#56::from_le_bytes	elaboration: the model of a value of this type is not supported yet
@@ -264,14 +240,6 @@ fn std::prim::impl#83::bitor_assign_ok_eq	uses: it uses `std::prim::impl#78`, wh
 fn std::prim::impl#83::bitxor_ok_eq	uses: it uses `std::prim::impl#79`, which is not covered
 fn std::prim::impl#83::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#80`, which is not covered
 fn std::prim::impl#83::not_value_eq	uses: it uses `std::prim::impl#82`, which is not covered
-fn std::prim::impl#84::wrapping_add	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#84::overflowing_add	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#84::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#84::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#84::wrapping_mul	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#84::overflowing_mul	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#84::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#84::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#84::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#84::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#84::from_le_bytes	elaboration: the model of a value of this type is not supported yet
@@ -298,14 +266,6 @@ fn std::prim::impl#111::bitor_assign_ok_eq	uses: it uses `std::prim::impl#106`, 
 fn std::prim::impl#111::bitxor_ok_eq	uses: it uses `std::prim::impl#107`, which is not covered
 fn std::prim::impl#111::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#108`, which is not covered
 fn std::prim::impl#111::not_value_eq	uses: it uses `std::prim::impl#110`, which is not covered
-fn std::prim::impl#112::wrapping_add	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#112::overflowing_add	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#112::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#112::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#112::wrapping_mul	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#112::overflowing_mul	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#112::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#112::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#112::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#112::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#112::from_le_bytes	elaboration: the model of a value of this type is not supported yet
@@ -332,14 +292,6 @@ fn std::prim::impl#139::bitor_assign_ok_eq	uses: it uses `std::prim::impl#134`, 
 fn std::prim::impl#139::bitxor_ok_eq	uses: it uses `std::prim::impl#135`, which is not covered
 fn std::prim::impl#139::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#136`, which is not covered
 fn std::prim::impl#139::not_value_eq	uses: it uses `std::prim::impl#138`, which is not covered
-fn std::prim::impl#140::wrapping_add	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#140::overflowing_add	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#140::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#140::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#140::wrapping_mul	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#140::overflowing_mul	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#140::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#140::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#140::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#140::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#140::from_le_bytes	elaboration: the model of a value of this type is not supported yet
@@ -368,9 +320,6 @@ fn std::prim::impl#167::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#164`,
 fn std::prim::impl#167::not_value_eq	uses: it uses `std::prim::impl#166`, which is not covered
 fn std::prim::impl#168::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#168::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#168::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#168::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#168::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#168::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#168::from_le_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#168::from_be_bytes	elaboration: the model of a value of this type is not supported yet
@@ -382,9 +331,6 @@ fn std::prim::impl#193::not	the chapter 13 checker: no fact in scope proves what
 fn std::prim::impl#194::not_value_eq	uses: it uses `std::prim::impl#193`, which is not covered
 fn std::prim::impl#195::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#195::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#195::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#195::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#195::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#195::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#195::from_le_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#195::from_be_bytes	elaboration: the model of a value of this type is not supported yet
@@ -396,9 +342,6 @@ fn std::prim::impl#220::not	the chapter 13 checker: no fact in scope proves what
 fn std::prim::impl#221::not_value_eq	uses: it uses `std::prim::impl#220`, which is not covered
 fn std::prim::impl#222::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#222::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#222::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#222::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#222::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#222::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#222::from_le_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#222::from_be_bytes	elaboration: the model of a value of this type is not supported yet
@@ -410,9 +353,6 @@ fn std::prim::impl#247::not	the chapter 13 checker: no fact in scope proves what
 fn std::prim::impl#248::not_value_eq	uses: it uses `std::prim::impl#247`, which is not covered
 fn std::prim::impl#249::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#249::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#249::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#249::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#249::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#249::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#249::from_le_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#249::from_be_bytes	elaboration: the model of a value of this type is not supported yet
@@ -424,9 +364,6 @@ fn std::prim::impl#274::not	the chapter 13 checker: no fact in scope proves what
 fn std::prim::impl#275::not_value_eq	uses: it uses `std::prim::impl#274`, which is not covered
 fn std::prim::impl#276::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#276::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#276::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#276::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#276::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#276::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#276::from_le_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#276::from_be_bytes	elaboration: the model of a value of this type is not supported yet
@@ -438,9 +375,6 @@ fn std::prim::impl#301::not	the chapter 13 checker: no fact in scope proves what
 fn std::prim::impl#302::not_value_eq	uses: it uses `std::prim::impl#301`, which is not covered
 fn std::prim::impl#303::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#303::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#303::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#303::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#303::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#303::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#303::from_le_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#303::from_be_bytes	elaboration: the model of a value of this type is not supported yet
