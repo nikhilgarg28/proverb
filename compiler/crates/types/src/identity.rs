@@ -9,7 +9,7 @@
 
 use crate::ty::FastMap;
 use blake3::Hasher;
-use proverb_resolve::{FileId, World};
+use proverb_resolve::{FileId, ItemId, World};
 use proverb_syntax::Node;
 use proverb_syntax::identity::{head, is_declaration, ordinal, ordinals};
 
@@ -20,6 +20,10 @@ pub struct Identities {
     files: Vec<FastMap<u32, Identity>>,
     /// each file's own identity: its package, module path and path
     roots: Vec<Identity>,
+    /// where each identity is declared now
+    located: FastMap<Identity, (FileId, u32)>,
+    /// the item declared at a file's node
+    items: FastMap<(FileId, u32), ItemId>,
 }
 
 impl Identities {
@@ -51,7 +55,40 @@ impl Identities {
             files.push(map);
             roots.push(root);
         }
-        Self { files, roots }
+        let mut located = FastMap::default();
+        for (file, map) in files.iter().enumerate() {
+            for (&node, &identity) in map {
+                located.insert(identity, (FileId(file as u32), node));
+            }
+        }
+        let items = world
+            .items
+            .iter()
+            .enumerate()
+            .map(|(i, item)| ((item.file, item.node), ItemId(i as u32)))
+            .collect();
+        Self {
+            files,
+            roots,
+            located,
+            items,
+        }
+    }
+
+    /// Where the declaration with this identity is now, if it exists.
+    pub fn locate(&self, identity: &Identity) -> Option<(FileId, u32)> {
+        self.located.get(identity).copied()
+    }
+
+    /// The identity of an item.
+    pub fn item(&self, world: &World, id: ItemId) -> Option<Identity> {
+        let item = world.items.get(id.0 as usize)?;
+        self.of(item.file, item.node)
+    }
+
+    /// The item with this identity now.
+    pub fn item_of(&self, identity: &Identity) -> Option<ItemId> {
+        self.items.get(&self.locate(identity)?).copied()
     }
 
     /// The identity of the declaration at `node` of `file`.
