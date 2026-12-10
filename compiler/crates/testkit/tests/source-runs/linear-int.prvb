@@ -1,0 +1,23 @@
+// Linear arithmetic over signed integers: a step of a signed range, a
+// multiple and a negation inside the type's bounds, and comparisons
+// from comparisons.
+//~ exit 42
+fn bump(start: i128, end: i128) -> i128 {
+    if start < end { start + 1 } else { start }
+}
+fn down(x: i16) -> i16 needs(@(x > -5)) { x - 1 }
+fn twice(x: i64) -> i64 needs(@(x < 1000), @(x > -1000)) { x * 2 }
+fn flip(x: i32) -> i32 needs(@(x > -100)) { -x }
+fn order(a: i32, b: i32) -> bool needs(@(a < b)) {
+    prove!(a <= b);
+    prove!(!(b < a));
+    prove!(!(a === b));
+    true
+}
+fn main() -> u32 {
+    let x = bump(3i128, 5i128);
+    let d = down(-3i16);
+    let y = twice(-7i64);
+    let z = flip(5i32);
+    if x == 4i128 && d == -4i16 && y == -14i64 && z == -5i32 && order(1i32, 2i32) { 42u32 } else { 1u32 }
+}
