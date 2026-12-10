@@ -1,0 +1,16 @@
+{
+  "question": "Is a restated function whose type parameter has another default rejected?",
+  "spec": [
+    "mod.spec.restate"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub trait Tag { fn n() -> u32; }\nimpl Tag for u32 { fn n() -> u32 { 1 } }\nimpl Tag for bool { fn n() -> u32 { 2 } }\npub spec mod m { pub fn f<T: crate::Tag = u32>() -> u32; }\nimpl mod m { fn f<T: crate::Tag = bool>() -> u32 { T::n() } }\npub fn main() -> u32 { m::f() }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "the signature of `f` differs from the spec"
+  }
+}

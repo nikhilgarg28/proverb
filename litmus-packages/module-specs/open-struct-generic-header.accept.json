@@ -1,0 +1,12 @@
+{
+  "question": "Is an implementation's open struct with the spec's parameters, renamed, accepted?",
+  "spec": [
+    "mod.spec.fields"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m { pub struct S<T: Copy> { pub value: T, .. } }\nimpl mod m { struct S<U: Copy> { value: U, count: u32 } }\n"
+  }
+}

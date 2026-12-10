@@ -1,0 +1,17 @@
+{
+  "question": "Is a struct that holds an open struct of an incomplete module inline rejected?",
+  "spec": [
+    "mod.spec.complete",
+    "mod.spec.fields"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod ring {\n    pub struct Ring { pub len: u32, .. }\n}\npub struct Pair { left: ring::Ring, right: ring::Ring }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`ring` has no implementation"
+  }
+}

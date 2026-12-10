@@ -164,6 +164,7 @@ fn run(
     sigs.diags.extend(finite::check(&reader, &sigs));
     implied_equalities(&mut sigs);
     defaults::lower(&reader, &mut sigs);
+    specs::check(&reader, &mut sigs);
     let foreign = foreign::Values::new(&sigs);
     let reference = |name| {
         sigs.adts.iter().find_map(|(&id, declaration)| {

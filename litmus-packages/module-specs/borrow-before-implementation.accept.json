@@ -1,0 +1,13 @@
+{
+  "question": "Is a function that borrows an open struct of an incomplete module and reads a listed field accepted?",
+  "spec": [
+    "mod.spec.complete",
+    "mod.spec.fields"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod ring {\n    pub struct Ring { pub len: u32, .. }\n}\npub fn total(left: &ring::Ring, right: &ring::Ring) -> u32 { left.len + right.len }\n"
+  }
+}

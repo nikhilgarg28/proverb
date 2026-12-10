@@ -1,0 +1,12 @@
+{
+  "question": "Is an undeclared trait impl for an implementation's alias of an implementation's own struct accepted?",
+  "spec": [
+    "mod.spec.private"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    pub trait Tag { fn f() -> u32; }\n    pub fn get() -> u32;\n}\nimpl mod m {\n    struct Inner {}\n    type Hidden = Inner;\n    impl Tag for Hidden { fn f() -> u32 { 1 } }\n    fn get() -> u32 { <Inner as Tag>::f() }\n}\n"
+  }
+}

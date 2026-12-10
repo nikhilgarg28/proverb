@@ -1,0 +1,16 @@
+{
+  "question": "Is a nested spec whose only open item is a member of a declared impl, with no impl mod, rejected?",
+  "spec": [
+    "mod.spec.complete"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod outer {\n    pub spec mod inner {\n        pub struct S {}\n        impl S { pub fn f() -> u32; }\n    }\n}\nimpl mod outer {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`inner` is not completed by the implementation"
+  }
+}

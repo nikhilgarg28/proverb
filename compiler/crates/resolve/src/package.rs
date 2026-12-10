@@ -934,6 +934,44 @@ impl World {
         self.completed.contains(&(file, node))
     }
 
+    /// For an open struct of a module that has no active implementation (an
+    /// incomplete module, `mod.spec.complete`), the module: its hidden
+    /// fields are not known, and neither is any fact that depends on them.
+    pub fn incomplete_struct(&self, id: ItemId) -> Option<ModuleId> {
+        if self.spec_blocks.is_empty() {
+            return None;
+        }
+        let item = &self.items[id.0 as usize];
+        if item.kind != ItemKind::Struct
+            || self.spec_declarations.contains_key(&id)
+            || !self
+                .spec_blocks
+                .get(&item.file)
+                .is_some_and(|b| b.kind == crate::organization::BlockKind::Spec)
+            || !open_declaration(self.files[item.file.0 as usize].parsed.tree.node(item.node))
+        {
+            return None;
+        }
+        let module = self.files[item.file.0 as usize].module;
+        let implemented = self.modules[module.0 as usize].files.iter().any(|f| {
+            self.spec_blocks.get(f).is_some_and(|b| {
+                b.kind == crate::organization::BlockKind::Implementation && b.unloaded.is_none()
+            })
+        });
+        (!implemented).then_some(module)
+    }
+
+    /// The declaration that writes an item's classes and attributes: for an
+    /// open struct of a spec, the spec's (`mod.spec.fields`); otherwise the
+    /// item's own.
+    pub fn attributed(&self, id: ItemId) -> (FileId, u32) {
+        let item = &self.items[id.0 as usize];
+        self.spec_declarations
+            .get(&id)
+            .copied()
+            .unwrap_or((item.file, item.node))
+    }
+
     /// For an `impl` block written directly in an implementation, the
     /// `impl` the module's spec declares and the block restates
     /// (`mod.spec.restate`): the same trait, or none, and the same
