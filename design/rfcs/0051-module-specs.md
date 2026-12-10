@@ -1,6 +1,6 @@
 # RFC 0051: Module specs
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/module-specs.md
 - **Supersedes:** none
 
@@ -510,16 +510,21 @@ shaped the proposal; acceptance of the RFC is still his separate
 decision. S16 to S19 come from the third review; he agreed to them the
 same day.
 
-Two gaps are known. The owner chose to leave the first as it is for a
-regular module (S20); the second is open as S21. Both exist for the private
-items of any module, and only within one crate (one rooted module tree,
-[mod.package](../../spec/16-modules.md)). A private inherent
+Two gaps were found that exist for the private items of any module, and
+only within one crate (one rooted module tree,
+[mod.package](../../spec/16-modules.md)). First, a private inherent
 method that an implementation adds to a type clashes with a method of the
-same name that another module of the crate writes for it. And a hidden
-`impl Tag for Hidden` decides whether another module of the crate may
-write the one blanket implementation of `Tag`
-([gen.impl.no-blanket](../../spec/07-generics.md)); another crate,
-of the same package or not, cannot write it, by the orphan rule. What this RFC claims is therefore
+same name that another module of the crate writes for it. The owner chose
+to leave this as it is for a regular module (S20). Second, a hidden
+`impl Tag for Hidden` decided whether another module of the crate may
+write the one blanket implementation of `Tag`; another crate, of the same
+package or not, cannot write it, by the orphan rule. The owner chose to
+close this for every module (S21): the blanket implementation of a
+derived trait is written in the module that declares the trait
+([gen.impl.no-blanket](../../spec/07-generics.md), revised on
+acceptance). For a trait of a spec it is then declared in the spec, and a
+clash with a hidden impl is the module's own error. What this RFC claims
+is therefore
 that a spec is checked without its implementation, and that an
 implementation adds nothing other modules can name or select; it does not
 claim that no edit to an implementation can ever make another module of

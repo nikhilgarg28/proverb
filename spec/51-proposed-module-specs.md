@@ -248,6 +248,7 @@ of another crate.
 |---|---|
 | `mod.module` | A module has one definition, written as `mod`, or as a `spec mod` with at most one `impl mod` |
 | `mod.no-declaration`, `mod.path` | Apply to `spec mod name;` and `impl mod name;` as to `mod name;` |
+| `gen.impl.no-blanket` | The one blanket implementation of a derived trait is written in the module that declares the trait. This holds for every module, with or without a spec |
 | `mod.names.collision` | A `spec mod m` and its `impl mod m` do not collide |
 | `mod.signature`, `mod.declaration.complete` | For a module with a spec, the declaration signature is the spec, together with the fields of its open structs for the facts `mod.spec.fields` lists |
 | `mod.std.pending`, `mod.std.trusted` | Unchanged. In std, inside a spec, a function ending in `;` without `trusted` and a field list ending in `..` are open items, not parts still to be written |
