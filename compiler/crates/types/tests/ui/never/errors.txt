@@ -12,6 +12,15 @@ error[P0200]: expected `!`, found `u32`
    |                         - the function returns `!`
    |                             ^^^^^ this is `u32`
 
+warning[W0002]: the parameter `x` is never used
+  --> example/main.prvb:11:9
+   |
+11 | fn sink(x: !) {}
+   |         ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+11 | fn sink(_x: !) {}
+
 error[P0200]: expected `!`, found `()`
   --> example/main.prvb:12:25
    |
@@ -19,6 +28,15 @@ error[P0200]: expected `!`, found `()`
    |            - the parameter `x` is `!`
 12 | fn passes_unit() { sink(()); }
    |                         ^^ this is `()`
+
+warning[W0003]: `x` is never used
+  --> example/main.prvb:13:24
+   |
+13 | fn initializes() { let x: ! = (); }
+   |                        ^ unused name
+help: begin the name with `_`, or remove it
+   |
+13 | fn initializes() { let _x: ! = (); }
 
 error[P0200]: expected `!`, found `()`
   --> example/main.prvb:13:31

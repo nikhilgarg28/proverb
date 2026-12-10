@@ -1,0 +1,40 @@
+// RFC 0050 U2 and G5: warnings only; the program is accepted.
+enum Color { Red, Blue }
+
+// W0002: `factor` is never used; `_scale` is silenced
+fn scale(value: u32, factor: u32, _scale: u32) -> u32 { value }
+
+// a use in the contract counts
+fn bounded(n: u32, limit: u32) -> u32 needs(@(n < limit)) { n }
+
+// W0003: `half` is never used; `_spare` is silenced
+fn locals() -> u32 {
+    let half = 2u32;
+    let _spare = 3u32;
+    let whole = 4u32;
+    whole
+}
+
+// W0005: `Blue` binds, and does not match `Color::Blue`, used or not
+fn pick(c: Color) -> u32 {
+    match c {
+        Color::Red => 1u32,
+        Blue => 2u32,
+    }
+}
+
+// a proof parameter may be used by a proof that search finds
+fn proven(n: u32, h: @(n < 10)) -> u32 { n }
+
+trait Area { fn area(&self, unit: u32) -> u32; }
+struct Square { side: u32 }
+
+// a trait fixes its members' parameters: `unit` is not reported
+impl Area for Square {
+    fn area(&self, unit: u32) -> u32 { self.side * self.side }
+}
+
+// no body, nothing to report
+extern fn outside(code: u32);
+
+fn main() -> u32 { scale(1u32, 2u32, 3u32) + locals() + pick(Color::Red) }

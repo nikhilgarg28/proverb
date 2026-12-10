@@ -19,6 +19,15 @@ error[P0201]: `Bound` takes 1 generic argument, and 2 are given
 23 | fn two<A: Assurance>(x: u32) -> u32 needs(bound: A::Bound<{x < 10}, {x < 5}>) { x }
    |                                                          ^^^^^^^^^^^^^^^^^^^ 2 here
 
+warning[W0002]: the parameter `t` is never used
+  --> app/main.prvb:26:24
+   |
+26 | fn param<A: Assurance>(t: &A::Token<{true}>) {}
+   |                        ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+26 | fn param<A: Assurance>(_t: &A::Token<{true}>) {}
+
 error[P0201]: `Token` takes 0 generic arguments, and 1 is given
   --> app/main.prvb:26:36
    |
