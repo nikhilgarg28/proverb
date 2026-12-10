@@ -526,12 +526,18 @@ partial def item : P Unit := do
     | _ => expected
   discard <| close m kind
 
-/-- `#[...]`: its contents are kept as tokens. -/
+/-- `#[...]`: its contents are kept as tokens, but for the measure of
+`#[decreases(e)]`. -/
 partial def attr : P Unit := do
   let m ← openN
   bump
   let o ← tok 0
   bump
+  -- `#[decreases(e)]`: the measure is an expression (logic.fn.total).
+  if (← atWord 0 "decreases") && (← nth 1) == "LParen" then
+    bumpN 2
+    expr
+    expect "RParen"
   let mut depth := 1
   while depth > 0 do
     match ← nth 0 with
