@@ -1162,17 +1162,7 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 .supertraits
                 .iter()
                 .filter(|b| tys.path(b.r#trait) != MODEL)
-                .map(|b| {
-                    Ok(c::Bound {
-                        r#trait: tys.path(b.r#trait),
-                        args: b
-                            .args
-                            .iter()
-                            .map(|a| tys.ty(st, d.node, *a))
-                            .collect::<R<_>>()?,
-                        indices: tys.index_ids(st, d.node, &b.indices)?,
-                    })
-                })
+                .map(|b| tys.bound(d.node, b))
                 .collect::<R<Vec<_>>>()?;
             let iface = env.interfaces.get(&name);
             let inductive = match iface {
@@ -2582,20 +2572,27 @@ impl Types<'_> {
         }
     }
 
-    fn ty_params(&self, st: &mut Store, node: t::NodeId, ps: &[t::TyParam]) -> R<Vec<c::TyParam>> {
+    /// A bound with the associated types it fixes (`core.ty.assoc`).
+    fn bound(&self, node: t::NodeId, b: &t::TraitRef) -> R<c::Bound> {
+        Ok(c::Bound {
+            r#trait: self.path(b.r#trait),
+            args: b.args.iter().map(|a| self.ty(node, *a)).collect::<R<_>>()?,
+            bindings: b
+                .bindings
+                .iter()
+                .map(|(n, u)| Ok((n.clone(), self.ty(node, *u)?)))
+                .collect::<R<_>>()?,
+        })
+    }
+
+    fn ty_params(&self, node: t::NodeId, ps: &[t::TyParam]) -> R<Vec<c::TyParam>> {
         ps.iter()
             .map(|p| {
                 let bounds = p
                     .bounds
                     .iter()
                     .filter(|b| self.path(b.r#trait) != MODEL)
-                    .map(|b| {
-                        Ok(c::Bound {
-                            r#trait: self.path(b.r#trait),
-                            args: self.tys(st, node, &b.args)?,
-                            indices: self.index_ids(st, node, &b.indices)?,
-                        })
-                    })
+                    .map(|b| self.bound(node, b))
                     .collect::<R<Vec<_>>>()?;
                 Ok(c::TyParam {
                     name: p.name.clone(),

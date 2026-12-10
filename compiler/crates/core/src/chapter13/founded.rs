@@ -134,6 +134,27 @@ pub fn founded_ok(p: &Program) -> Chk<()> {
                         format!("the bound {shown} is not below the implemented type"),
                     );
                 }
+                // a binding `N = U` names no associated type, and only
+                // parameters of the head
+                for (n, u) in &b.bindings {
+                    if names_assoc(u) {
+                        return bad(
+                            Rule::CheckImplFounded,
+                            format!("the binding {n} of {shown} names an associated type"),
+                        );
+                    }
+                    if !params(std::slice::from_ref(u))
+                        .iter()
+                        .all(|a| in_head.contains(a))
+                    {
+                        return bad(
+                            Rule::CheckImplFounded,
+                            format!(
+                                "the binding {n} of {shown} names a parameter not in its type or arguments"
+                            ),
+                        );
+                    }
+                }
             }
         }
         for (n, t) in &i.assoc_tys {
