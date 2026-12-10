@@ -18,6 +18,7 @@ pub trait Model {
 // `b` to the power `e`. Ordinary logical code with a checked body, like
 // every library fn; the kernel unfolds it at closed arguments, and proofs
 // about a variable exponent open it with `unfold!`.
+#[attr(Lang { item: "logic.pow" })]
 #[decreases(e)]
 pub logic fn pow(b: Nat, e: Nat) -> Nat {
     if e === 0 { 1 } else { b * pow(b, e - 1) }
