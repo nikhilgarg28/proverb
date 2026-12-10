@@ -49,6 +49,13 @@ enum Operand<'a> {
     },
 }
 
+fn unsupported_at<T>(node: u32, what: impl Into<String>) -> R<T> {
+    Err(Unsupported {
+        node,
+        what: what.into(),
+    })
+}
+
 fn unsupported<T>(node: Node<'_>, what: impl Into<String>) -> R<T> {
     Err(Unsupported {
         node: node.index(),
@@ -76,7 +83,7 @@ pub fn fn_path(resolved: &Resolved, sigs: &Sigs, id: FnId) -> String {
         .iter()
         .find(|(_, g)| **g == id)
         .map(|(item, _)| *item)
-        .filter(|item| resolved.world.item(*item).kind == ItemKind::Fn)
+        .filter(|item| matches!(resolved.world.item(*item).kind, ItemKind::Fn | ItemKind::Macro))
         && f.owner.is_none()
         && f.trait_owner.is_none()
     {
@@ -1792,6 +1799,9 @@ impl<'a> Emit<'a> {
     /// An expression read for its value: a place is read by a move or a
     /// copy.
     fn value(&mut self, n: Node<'a>) -> R<t::Expr> {
+        if let Some(code) = Self::template_code(n) {
+            return self.value(code);
+        }
         // `v # (p)` ending a loop's `else` block: `v`, and the loop's
         // entries (`ops.loop.gives`)
         if let Some((at, gives)) = self.exit_tail
@@ -1865,7 +1875,39 @@ impl<'a> Emit<'a> {
         }
     }
 
+    /// The code a template or a splice stands for (`macro.template`): the
+    /// template of a macro is the body of the function it is checked as,
+    /// and a splice of a parameter is that parameter.
+    fn template_code(n: Node<'a>) -> Option<Node<'a>> {
+        matches!(n.kind(), K::TemplateExpr | K::Splice)
+            .then(|| n.children().find(|c| !c.is_token()))
+            .flatten()
+    }
+
+    /// `m!(a, b)`: a call of the function the macro is checked as. The
+    /// template takes its place in `emit_all`.
+    fn macro_use(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        let (sig, callee) = self.callee(n)?;
+        let written: Vec<Node<'a>> = n.children().filter(|c| !c.is_token()).skip(1).collect();
+        if written.len() != sig.params.len() {
+            return unsupported(n, "a use with a different number of arguments");
+        }
+        let args = written
+            .into_iter()
+            .map(|a| self.value(a))
+            .collect::<R<Vec<_>>>()?;
+        let needs = self.call_needs(n, sig, &callee.types)?;
+        Ok(t::ExprKind::Call {
+            callee,
+            args,
+            needs,
+        })
+    }
+
     fn expr(&mut self, n: Node<'a>) -> R<t::Expr> {
+        if let Some(code) = Self::template_code(n) {
+            return self.expr(code);
+        }
         if self.logic && !matches!(n.kind(), K::MatchExpr | K::IfExpr | K::Block) {
             return self.term(n);
         }
@@ -2105,6 +2147,7 @@ impl<'a> Emit<'a> {
                 return e;
             }
             K::CallExpr => self.call(n)?,
+            K::BangExpr => self.macro_use(n)?,
             K::MethodCall => self.method_call(n)?,
             K::StructExpr => self.struct_expr(n)?,
             K::CastExpr => {
@@ -3694,6 +3737,9 @@ fn is_expr(k: K) -> bool {
             | K::LetExpr
             | K::WithPerms
             | K::ByExpr
+            | K::BangExpr
+            | K::TemplateExpr
+            | K::Splice
     )
 }
 
@@ -3951,7 +3997,9 @@ fn emit_where(
     }
     let empty = Body::default();
     for (i, f) in sigs.fns.iter().enumerate() {
-        if !wanted(f.file) {
+        // a macro is no declaration of the program: its template is placed
+        // at each use, below
+        if !wanted(f.file) || f.is_macro {
             continue;
         }
         let id = FnId(i as u32);
@@ -3983,7 +4031,55 @@ fn emit_where(
             tree,
         ));
     }
+    place_macros(resolved, checked, &mut out);
     out
+}
+
+/// Put the typed template of each macro in place of its uses
+/// (`macro.use.expansion`). The templates are those of every package: a
+/// macro is used wherever it is visible.
+fn place_macros(
+    resolved: &Resolved,
+    checked: &crate::Checked,
+    out: &mut [(u32, String, R<t::TypedDecl>)],
+) {
+    let sigs = &checked.sigs;
+    let mut templates: std::collections::BTreeMap<String, R<t::TypedDecl>> = Default::default();
+    for (i, _) in sigs.fns.iter().enumerate().filter(|(_, f)| f.is_macro) {
+        let id = FnId(i as u32);
+        let tree = checked
+            .bodies
+            .get(i)
+            .and_then(|b| b.as_ref())
+            .map_or_else(
+                || unsupported_at(sigs.fns[i].node, "a macro whose template was not checked"),
+                |body| emit_fn(resolved, sigs, body, id),
+            );
+        templates.insert(fn_path(resolved, sigs, id), tree);
+    }
+    if templates.is_empty() {
+        return;
+    }
+    let find = |path: &str| templates.get(path).and_then(|t| t.as_ref().ok());
+    for (_, _, tree) in out.iter_mut() {
+        let Ok(decl) = tree else { continue };
+        if let Some(why) = decl.paths.iter().find_map(|p| match templates.get(p) {
+            Some(Err(why)) => Some(why),
+            _ => None,
+        }) {
+            *tree = Err(Unsupported {
+                node: decl.node.0,
+                what: format!("a use of a macro whose template has {}", why.what),
+            });
+            continue;
+        }
+        if let Err(not) = t::place::place_macros(decl, &find) {
+            *tree = Err(Unsupported {
+                node: not.node.0,
+                what: not.what,
+            });
+        }
+    }
 }
 
 /// Whether every part of `p` is named or a literal, so that it reads as a

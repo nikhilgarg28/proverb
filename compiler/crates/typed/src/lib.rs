@@ -19,6 +19,8 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod place;
+
 /// The index of a canonical item path in [`TypedDecl::paths`]: a path such
 /// as `std::option::Option`, `app::Point::norm`, or `std::ops::Add::add`
 /// for a trait member.
