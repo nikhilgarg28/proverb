@@ -3,7 +3,7 @@
 - **Kind:** task
 - **Status:** open
 - **Blocks:** nothing
-- **Rules:** `gen.no-dyn`, `core.syntax.none`, `gen.any.type`, `gen.any.layout`, `gen.any.layout.marker`, `gen.any.class`, `gen.any.model`, `gen.any.held`, `gen.any.construct`, `gen.any.prebuilt`, `gen.any.keys`, `gen.any.destructure`, `gen.any.destructure.fresh`, `gen.any.scope`, `gen.any.fn-address`, `gen.any.no-impl`, `gen.any.compile`
+- **Rules:** `gen.no-dyn`, `core.syntax.none`, `gen.any.type`, `gen.any.layout`, `gen.any.class`, `gen.any.model`, `gen.any.held`, `gen.any.construct`, `gen.any.closed`, `gen.any.keys`, `gen.any.destructure`, `gen.any.destructure.fresh`, `gen.any.scope`, `gen.any.fn-address`, `gen.any.no-impl`, `gen.any.compile`
 
 ## Goal
 
