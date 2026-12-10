@@ -64,9 +64,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// `return` or `?` in a macro: a template is checked once, where the
-    /// macro is declared, and so cannot leave the function of a use, which
-    /// it does not know. An argument is the user's code and may.
+    /// `return` or `?` in a macro, or a `break` or `continue` that no loop
+    /// of the template encloses (`macro.template.leave`): a template is
+    /// checked once, where the macro is declared, and so cannot leave the
+    /// function of a use, which it does not know. An argument is the
+    /// user's code and may.
     pub(super) fn template_leaves(&mut self, n: Node<'r>, word: &str) {
         if !self.f.is_macro {
             return;
@@ -76,7 +78,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 codes::MACRO_TEMPLATE_LEAVES,
                 format!("a template cannot hold `{word}`"),
                 n.span(),
-                "would leave the function that uses the macro",
+                if matches!(word, "break" | "continue") {
+                    "would leave a loop around the use of the macro"
+                } else {
+                    "would leave the function that uses the macro"
+                },
             )
             .note(
                 "a template is checked once, where the macro is declared, \

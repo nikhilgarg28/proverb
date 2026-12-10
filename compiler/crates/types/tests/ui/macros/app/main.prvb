@@ -39,3 +39,12 @@ fn user(a: u32) -> u32 {
 macro fn capped(a: Expr<u32>) -> Expr<u32> {
     `{ if $a > 100u32 { return 0u32; } $a }`
 }
+
+macro fn stop_if(c: Expr<bool>) -> Expr<()> {
+    `if $c { break; }`
+}
+
+// A loop the template wrote is the template's to leave.
+macro fn count_to(n: Expr<u32>) -> Expr<u32> {
+    `{ let mut i = 0u32; loop { if i >= $n { break; } i = i + 1u32; } i }`
+}

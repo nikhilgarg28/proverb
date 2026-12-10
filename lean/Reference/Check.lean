@@ -1662,7 +1662,9 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     if let some w := entries then exitEntries w (← get).loopGives.head?.join
     match (← get).loops with
     | [] =>
-      report "P0212" n
+      -- in a macro it is the template that would leave a loop of the use
+      -- (`macro.template.leave`), reported under a code of its own
+      if !(← read).sig.isMacro then report "P0212" n
       if let some p := value then let _ ← expr p none
     | some v :: _ =>
       modify fun s => { s with broke := true :: s.broke.tail }
@@ -1673,7 +1675,7 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       if let some p := value then let _ ← expr p none
     return .never
   | "ContinueExpr" =>
-    if (← get).loops.isEmpty then report "P0212" n
+    if (← get).loops.isEmpty && !(← read).sig.isMacro then report "P0212" n
     return .never
   | "ReturnExpr" =>
     let ret := (← read).sig.ret

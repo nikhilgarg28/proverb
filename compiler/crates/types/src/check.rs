@@ -4370,6 +4370,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.exit_entries(w, gives, "`break`");
                 }
                 match self.loops.last().map(|l| l.kind) {
+                    None if self.f.is_macro => self.template_leaves(n, "break"),
                     None => {
                         self.report(Diagnostic::new(
                             codes::OUTSIDE_LOOP,
@@ -4401,7 +4402,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.never()
             }
             K::ContinueExpr => {
-                if self.loops.is_empty() {
+                if self.loops.is_empty() && self.f.is_macro {
+                    self.template_leaves(n, "continue");
+                } else if self.loops.is_empty() {
                     self.report(Diagnostic::new(
                         codes::OUTSIDE_LOOP,
                         "`continue` outside a loop",
