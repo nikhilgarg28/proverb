@@ -1,13 +1,13 @@
 {
-  "question": "Is a logical trait value whose body holds no permission still linear, so dropping it unused is rejected when its bound is not `Discard`?",
+  "question": "Is a logical trait value whose body holds no permission but whose class is linear (its body holds a linear value) still linear, so dropping it unused is rejected?",
   "spec": [
     "core.any.held",
-    "core.any.kernel"
+    "gen.any.class"
   ],
   "rfc": "0022",
   "entry": "app",
   "files": {
-    "app/main.prvb": "trait Show: ?Discard { fn show(&self) -> u32; }\n\nlogic fn forget(h: Any<|S: Show| Held<Ptr<S>>>) {}\n"
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\n#[derive(!Discard)]\nstruct Ticket { n: u32 }\n\nlogic fn forget(h: Any<|S: Show| Held<(Ticket, Ptr<S>)>>) {}\n"
   },
   "unparsed": {
     "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern) is not implemented; this is paper source for RFC 0022's core rules. `Box`, `abandon` and `Held` are as RFC 0012 assumes."
