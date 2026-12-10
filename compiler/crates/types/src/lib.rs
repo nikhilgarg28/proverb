@@ -148,7 +148,7 @@ fn run(
         (items::collect(resolved, threads), replay::Reuse::default())
     };
     sigs.target = target;
-    let reader = Reader { resolved };
+    let reader = Reader::new(resolved);
     // termination by form (RFC 0044): no other analysis runs
     let founded = founded::check(&reader, &sigs);
     sigs.diags.extend(founded.diags);
@@ -361,6 +361,11 @@ static WHOLE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::n
 
 /// How many bodies computed so far read a whole table.
 pub fn whole_reads() -> usize {
+    if std::env::var_os("PROVERB_WIDE_READS").is_some() {
+        for (at, n) in record::wide_reads().iter().take(40) {
+            eprintln!("{n:8} {at}");
+        }
+    }
     WHOLE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
@@ -815,7 +820,7 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                 let d = if imp.file == adt.file {
                     d.also(at, "and `Drop` is implemented here")
                 } else {
-                    let f = reader.resolved.world.file(imp.file);
+                    let f = reader.resolved().world.file(imp.file);
                     d.related(
                         &Source::new(&f.path, &f.text),
                         at,
@@ -886,7 +891,7 @@ fn associated_classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnost
             let d = if tr.file == imp.file {
                 d.also(at, "declared here")
             } else {
-                let f = reader.resolved.world.file(tr.file);
+                let f = reader.resolved().world.file(tr.file);
                 d.related(&Source::new(&f.path, &f.text), at, "declared here")
             };
             out.push((imp.file, d));
@@ -899,7 +904,7 @@ fn associated_classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnost
 /// (`mod.method.clash`). A type's own methods are those of its `impl`
 /// blocks in the module that declares it, traits' included.
 fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
-    let world = &reader.resolved.world;
+    let world = &reader.resolved().world;
     let mut out = Vec::new();
     let mut adts: Vec<(&proverb_resolve::ItemId, &Vec<items::ImplId>)> =
         sigs.impls_of.iter().collect();
@@ -953,12 +958,12 @@ fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
 }
 
 fn name_span(reader: &Reader<'_>, adt: &AdtSig) -> Span {
-    reader.resolved.world.item(adt.item).name_span
+    reader.resolved().world.item(adt.item).name_span
 }
 
 /// Where a class would be written: after the name and its generics.
 fn adt_name_end(reader: &Reader<'_>, adt: &AdtSig) -> u32 {
-    let item = reader.resolved.world.item(adt.item);
+    let item = reader.resolved().world.item(adt.item);
     let decl = reader.tree(item.file).node(item.node);
     decl.child(proverb_syntax::Kind::Generics)
         .map_or(item.name_span.end, |g| g.span().end)
@@ -991,7 +996,7 @@ pub(crate) fn show_in(
         Kind::Array(e, None) => format!("[{}; _]", show_in(reader, i, generics, e)),
         Kind::Slice(e) => format!("[{}]", show_in(reader, i, generics, e)),
         Kind::Adt(id, l) => {
-            let name = &reader.resolved.world.item(id).name;
+            let name = &reader.resolved().world.item(id).name;
             let args = list(l);
             if args.is_empty() {
                 name.clone()
@@ -1016,7 +1021,7 @@ pub(crate) fn show_in(
         // `<X as Tr<B..>>::N`
         Kind::Associated(tr, member, l) => {
             let parts = list(l);
-            let world = &reader.resolved.world;
+            let world = &reader.resolved().world;
             let item = world.item(tr);
             let name = reader
                 .tree(item.file)

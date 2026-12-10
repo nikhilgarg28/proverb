@@ -557,7 +557,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     let decl = tree.node(f.node);
     let block = decl.child(K::Block);
     // where the syntax is wrong, the tree may be the parser's guess
-    let file = cx.reader.resolved.world.file(f.file);
+    let file = cx.reader.file(f.file);
     let span = decl.span();
     if !file.parsed.diags.is_empty()
         && (decl.has_error()
@@ -777,7 +777,7 @@ pub(crate) fn check_struct(cx: &Cx<'_>, item: ItemId) -> FnResult {
     if adt.kind != AdtKind::Struct {
         return FnResult::default();
     }
-    let node = cx.reader.resolved.world.item(item).node;
+    let node = cx.reader.resolved().world.item(item).node;
     let decl = cx.reader.tree(adt.file).node(node);
     if decl.kind() != K::StructItem {
         return FnResult::default();
@@ -1290,7 +1290,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Array(e, None) => format!("[{}; _]", self.show_zonked(e)),
             Kind::Slice(e) => format!("[{}]", self.show_zonked(e)),
             Kind::Adt(id, l) => {
-                let name = &self.cx.reader.resolved.world.item(id).name;
+                let name = &self.cx.reader.item(id).name;
                 let args = list(self, l);
                 if args.is_empty() {
                     name.clone()
@@ -1306,7 +1306,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Proof => "@(..)".to_string(),
             Kind::Arrow(a, b) => format!("{} -> {}", self.show_zonked(a), self.show_zonked(b)),
             Kind::Associated(id, member, l) => {
-                let tr = self.cx.reader.resolved.world.item(id);
+                let tr = self.cx.reader.resolved().world.item(id);
                 let member = self
                     .cx
                     .reader
@@ -1348,7 +1348,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     fn source_of(&self, file: FileId) -> Source<'r> {
-        let f = self.cx.reader.resolved.world.file(file);
+        let f = self.cx.reader.resolved().world.file(file);
         Source::new(&f.path, &f.text)
     }
 
@@ -1437,7 +1437,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let (kw, kg) = (self.kind(exp.ty), self.kind(found));
         let mismatched_items = match (&kw, &kg) {
             (Kind::Adt(want, _), Kind::Adt(got, _)) if want != got => {
-                let world = &self.cx.reader.resolved.world;
+                let world = &self.cx.reader.resolved().world;
                 let (want, got) = (world.item(*want), world.item(*got));
                 let differing_crates =
                     world.module(want.module).package != world.module(got.module).package;
@@ -1575,13 +1575,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if let Some(ety) = ety
             && self.logic
             && self.int_at_nat(found, ety)
-            && self
-                .cx
-                .reader
-                .resolved
-                .world
-                .lang_item("int.to_nat")
-                .is_some()
+            && self.cx.reader.std().lang_item("int.to_nat").is_some()
         {
             self.to_nat.push(n.index());
             return;
@@ -1676,8 +1670,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     .and_then(|token| self.cx.reader.def(self.file, token.index()))
                     .is_some_and(|def| {
                         matches!(def, Def::Item(id)
-                        if self.cx.reader.resolved.world.is_std_item(id, "lifetime", "Alive")
-                            || self.cx.reader.resolved.world.is_std_item(id, "perm", "Deed"))
+                        if self.cx.reader.resolved().world.is_std_item(id, "lifetime", "Alive")
+                            || self.cx.reader.resolved().world.is_std_item(id, "perm", "Deed"))
                     });
                 if !represented_permission {
                     continue;
@@ -1966,7 +1960,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return;
         };
         let sigs = self.cx.sigs;
-        let world = &self.cx.reader.resolved.world;
+        let world = &self.cx.reader.resolved().world;
         let callee = &sigs.fns[fid.0 as usize];
         let module_of = |file: FileId| world.file(file).module;
         let here = module_of(self.file);
@@ -2419,7 +2413,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// when the standard library does not declare the trait.
     fn logic_member(&mut self, n: Node<'r>, item: &str, operands: &[Ty]) -> Option<Ty> {
         let sigs = self.cx.sigs;
-        let interface = self.cx.reader.resolved.world.lang_item(item)?;
+        let interface = self.cx.reader.resolved().world.lang_item(item)?;
         let &[fid] = sigs.traits.get(&interface)?.methods.as_slice() else {
             return None;
         };
@@ -3222,7 +3216,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
             F::Bound(i) => {
                 let b = &required[i];
                 let ty = self.show(b.receiver);
-                let name = self.cx.reader.resolved.world.item(b.interface).name.clone();
+                let name = self
+                    .cx
+                    .reader
+                    .resolved()
+                    .world
+                    .item(b.interface)
+                    .name
+                    .clone();
                 let args = b
                     .arguments
                     .iter()
@@ -4565,7 +4566,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
             },
             Some(Def::Item(id)) => {
-                let item = self.cx.reader.resolved.world.item(id);
+                let item = self.cx.reader.resolved().world.item(id);
                 match item.kind {
                     ItemKind::Const | ItemKind::Static => self
                         .cx
@@ -4838,7 +4839,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.call_fn(n, fid, last, &args, None)
             }
             Some(Def::Item(id)) => {
-                let item = self.cx.reader.resolved.world.item(id);
+                let item = self.cx.reader.item(id);
                 match (item.kind, self.cx.sigs.fn_of_item.get(&id)) {
                     (ItemKind::Fn, Some(&fid)) => self.call_fn(n, fid, last, &args, None),
                     (ItemKind::Fn, None) => self.unchecked_args(&args),
@@ -5065,7 +5066,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     && self
                         .cx
                         .reader
-                        .resolved
+                        .resolved()
                         .world
                         .is_std_item(id, "perm", "Deed")
                 {
@@ -5338,7 +5339,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if !self
             .cx
             .reader
-            .resolved
+            .resolved()
             .world
             .is_std_item(trait_id, "perm", "Fungible")
         {
@@ -5895,11 +5896,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
     ) -> Method {
         let receiver = receiver.map(|t| self.zonk(t));
         let sigs = self.cx.sigs;
-        let resolved = self.cx.reader.resolved;
-        let organized = resolved
-            .world
-            .organized_modules
-            .contains_key(&resolved.world.file(self.file).module);
+        let reader = self.cx.reader;
+        let organized = reader.organized(self.file);
         let receiver_matches = |implementation: &crate::items::ImplSig| {
             receiver.is_none_or(|r| {
                 crate::coherence::receiver_may_match(sigs, &self.tys, implementation.self_ty, r)
@@ -5908,7 +5906,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let trait_hidden =
             |trait_id| {
                 organized
-                    && !resolved.trait_in_scope(self.file, at.span(), trait_id)
+                    && !reader.trait_in_scope(self.file, at.span(), trait_id)
                     && !self.f.bounds.iter().any(|bound| {
                         bound.interface == trait_id && receiver == Some(bound.receiver)
                     })
@@ -5980,7 +5978,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     })
                     .flatten();
                 if let Some(id) = missing_trait {
-                    let tr = resolved.world.item(id);
+                    let tr = reader.item(id);
                     let d = Diagnostic::new(
                         codes::NO_MEMBER,
                         format!("trait {} is not in scope for method `{name}`", tr.name),
@@ -6079,7 +6077,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             a.name,
                             self.cx
                                 .reader
-                                .resolved
+                                .resolved()
                                 .world
                                 .visibility_reach(f.vis, f.visibility_file)
                         ),
@@ -6094,7 +6092,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             many => {
                 // two own methods of one name are reported where the later
                 // is declared (`mod.method.clash`)
-                let world = &self.cx.reader.resolved.world;
+                let world = &self.cx.reader.resolved().world;
                 let module = world.item(adt).module;
                 let own = |(f, owner): &(FnId, Option<ImplId>)| {
                     if owner.is_some() {
@@ -6188,7 +6186,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     shown,
                     self.cx
                         .reader
-                        .resolved
+                        .resolved()
                         .world
                         .visibility_reach(f.vis, f.visibility_file)
                 ),
@@ -6477,8 +6475,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// Whether a declaration with this visibility, in this file, can be
     /// used here.
     fn visible(&self, vis: Vis, file: FileId) -> bool {
-        let w = &self.cx.reader.resolved.world;
-        w.visibility_permits(vis, file, self.file)
+        self.cx.reader.visibility_permits(vis, file, self.file)
     }
 
     fn field_not_visible(&mut self, at: Node<'r>, adt: &AdtSig, field: usize) {
@@ -6491,7 +6488,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 adt.name,
                 self.cx
                     .reader
-                    .resolved
+                    .resolved()
                     .world
                     .visibility_reach(f.vis, adt.file)
             ),
@@ -6503,10 +6500,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 if self
                     .cx
                     .reader
-                    .resolved
+                    .resolved()
                     .world
                     .organized_modules
-                    .contains_key(&self.cx.reader.resolved.world.file(adt.file).module) =>
+                    .contains_key(&self.cx.reader.resolved().world.file(adt.file).module) =>
             {
                 "declared private to its module and descendants".into()
             }
@@ -6664,7 +6661,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if self.logic && idx.kind() != K::RangeExpr {
             let elem = match self.kind(bty) {
                 Kind::Array(e, _) | Kind::Slice(e) => Some(e),
-                Kind::Adt(id, l) if self.cx.reader.resolved.world.is_lang(id, "list") => {
+                Kind::Adt(id, l) if self.cx.reader.resolved().world.is_lang(id, "list") => {
                     match self.tys.list(l) {
                         [e] => Some(*e),
                         _ => None,
@@ -6673,13 +6670,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 _ => None,
             };
             if let Some(e) = elem
-                && self
-                    .cx
-                    .reader
-                    .resolved
-                    .world
-                    .lang_item("list.get")
-                    .is_some()
+                && self.cx.reader.std().lang_item("list.get").is_some()
             {
                 let nat = self.mk(Kind::Nat);
                 let exp = Exp {
@@ -6768,7 +6759,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     ) -> Option<ImplId> {
         let actual = self.zonk(actual);
         let sigs = self.cx.sigs;
-        let world = &self.cx.reader.resolved.world;
+        let world = &self.cx.reader.resolved().world;
         sigs.impls_of
             .get(&adt)
             .into_iter()
@@ -6866,7 +6857,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         interfaces: &[&str],
         selected: &mut Vec<ImplId>,
     ) -> Option<ImplId> {
-        let world = &self.cx.reader.resolved.world;
+        let world = &self.cx.reader.resolved().world;
         let standard_aggregate =
             world.is_std_item(id, "option", "Option") || world.is_std_item(id, "result", "Result");
         if standard_aggregate
@@ -6911,7 +6902,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Std(_, _) => false,
             Kind::Param(_) | Kind::Associated(..) => {
                 let bounds = self.available_method_bounds(t);
-                let world = &self.cx.reader.resolved.world;
+                let world = &self.cx.reader.resolved().world;
                 bounds.iter().any(|b| {
                     interfaces
                         .iter()
@@ -6968,7 +6959,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if !self
             .cx
             .reader
-            .resolved
+            .resolved()
             .world
             .is_std_item(trait_id, "cmp", "PartialEq")
             || !header.interface_args.as_ref().is_some_and(Vec::is_empty)
@@ -6990,7 +6981,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if !matches!(self.kind(ty), Kind::Param(_) | Kind::Associated(..)) {
             return None;
         }
-        let world = &self.cx.reader.resolved.world;
+        let world = self.cx.reader.std();
         self.bound_methods(ty, "eq")
             .into_iter()
             .find(|(id, bound)| {
@@ -7019,7 +7010,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 "PartialOrd"
             };
             let name = &self.cx.sigs.adts[&id].name;
-            let world = &self.cx.reader.resolved.world;
+            let world = &self.cx.reader.resolved().world;
             if world.is_std_item(id, "option", "Option")
                 || world.is_std_item(id, "result", "Result")
             {

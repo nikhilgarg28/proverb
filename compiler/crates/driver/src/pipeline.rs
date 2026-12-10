@@ -558,6 +558,12 @@ pub fn load(
                 options.verify_incremental,
             )
         });
+        if std::env::var_os("PROVERB_WIDE_READS").is_some() {
+            eprintln!(
+                "bodies whose check read the whole program: {}",
+                proverb_types::whole_reads()
+            );
+        }
         if let Some(&id) = reuse.differs.first() {
             let f = &checked.sigs.fns[id.0 as usize];
             return Err(Failure::new(

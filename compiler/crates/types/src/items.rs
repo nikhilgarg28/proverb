@@ -525,21 +525,88 @@ pub(crate) fn std_name(def: Option<Def>) -> Option<(&'static str, Standing, bool
 }
 
 /// What is needed to read a file's declarations.
+/// The resolved program, read by the checker. Each read records what it
+/// consults into the current body's scope (RFC 0056): a file's syntax and
+/// names record that file, and the raw resolution records the whole
+/// program until the read is narrowed.
+#[derive(Clone, Copy)]
 pub(crate) struct Reader<'r> {
-    pub resolved: &'r Resolved,
+    resolved: &'r Resolved,
 }
 
 impl<'r> Reader<'r> {
+    pub fn new(resolved: &'r Resolved) -> Self {
+        Self { resolved }
+    }
+
+    /// The whole resolved program: a read not narrowed yet.
+    #[track_caller]
+    pub fn resolved(&self) -> &'r Resolved {
+        crate::record::record(crate::record::Dep::Whole);
+        self.resolved
+    }
+
+    /// The resolved program, read without recording: for code that runs
+    /// outside any body's check, or that records what it reads itself.
+    pub fn unrecorded(&self) -> &'r Resolved {
+        self.resolved
+    }
+
+    /// An item: its name, kind, place and visibility.
+    pub fn item(&self, id: ItemId) -> &'r proverb_resolve::Item {
+        crate::record::record(crate::record::Dep::Item(id));
+        self.resolved.world.item(id)
+    }
+
+    /// A file, its module and its parse.
+    pub fn file(&self, file: FileId) -> &'r proverb_resolve::File {
+        crate::record::record(crate::record::Dep::File(file));
+        self.resolved.world.file(file)
+    }
+
+    /// What is known of the standard library: its language items, the
+    /// prelude and which modules are std's.
+    pub fn std(&self) -> &'r proverb_resolve::World {
+        crate::record::record(crate::record::Dep::Std);
+        &self.resolved.world
+    }
+
+    /// Whether a trait is in scope at a place of a file.
+    pub fn trait_in_scope(&self, file: FileId, at: Span, id: ItemId) -> bool {
+        crate::record::record(crate::record::Dep::File(file));
+        self.resolved.trait_in_scope(file, at, id)
+    }
+
+    /// Whether a file's module is laid out as an organized package.
+    pub fn organized(&self, file: FileId) -> bool {
+        crate::record::record(crate::record::Dep::File(file));
+        let world = &self.resolved.world;
+        world
+            .organized_modules
+            .contains_key(&world.file(file).module)
+    }
+
+    /// Whether a declaration with this visibility in `file` can be used in
+    /// `here`.
+    pub fn visibility_permits(&self, vis: Vis, file: FileId, here: FileId) -> bool {
+        crate::record::record(crate::record::Dep::File(file));
+        crate::record::record(crate::record::Dep::File(here));
+        self.resolved.world.visibility_permits(vis, file, here)
+    }
+
     pub fn text(&self, file: FileId) -> &'r str {
+        crate::record::record(crate::record::Dep::File(file));
         &self.resolved.world.file(file).text
     }
 
     pub fn tree(&self, file: FileId) -> &'r proverb_syntax::Tree {
+        crate::record::record(crate::record::Dep::File(file));
         &self.resolved.world.file(file).parsed.tree
     }
 
     /// What the name at a token refers to.
     pub fn def(&self, file: FileId, tok: u32) -> Option<Def> {
+        crate::record::record(crate::record::Dep::File(file));
         let uses = &self.resolved.files[file.0 as usize].uses;
         uses.binary_search_by_key(&tok, |u| u.at)
             .ok()
@@ -720,7 +787,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     /// that projection of std's `Model` (language item `model`).
     fn model_of(&mut self, n: Node<'r>) -> Ty {
         let args = self.args(n);
-        let world = &self.reader.resolved.world;
+        let world = &self.reader.resolved().world;
         let (Some(id), [arg]) = (world.lang_item("model"), args.as_slice()) else {
             return self.unknown();
         };
@@ -754,7 +821,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         else {
             return self.unknown();
         };
-        let item = self.reader.resolved.world.item(id);
+        let item = self.reader.resolved().world.item(id);
         if item.kind != ItemKind::Interface {
             return self.unknown();
         }
@@ -847,7 +914,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         args: &mut Vec<Ty>,
         receiver: Option<Ty>,
     ) -> Option<usize> {
-        let file = self.reader.resolved.world.item(owner).file;
+        let file = self.reader.resolved().world.item(owner).file;
         let mut scope = Vec::new();
         if receiver.is_some() {
             scope.push(self_generic());
@@ -939,7 +1006,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     }
 
     pub(crate) fn applied_data(&mut self, id: ItemId, written: Option<Node<'r>>, at: Span) -> Ty {
-        let item = self.reader.resolved.world.item(id);
+        let item = self.reader.resolved().world.item(id);
         let parameters = generics_of(self.reader, id);
         let args = if parameters.iter().any(|p| p.opaque_index.is_some()) {
             written
@@ -1013,7 +1080,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                     .and_then(|n| self.reader.def(self.file, n.index()))
                     .is_some_and(|d| {
                         matches!(d, Def::Item(id)
-                        if self.reader.resolved.world.item(id).kind == ItemKind::Struct
+                        if self.reader.resolved().world.item(id).kind == ItemKind::Struct
                             && declared_class(self.reader, id).2)
                     })
             })
@@ -1023,7 +1090,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             // an unknown argument cannot construct a checked indexed shape.
             return self.unknown();
         }
-        let expected = &self.reader.resolved.world.item(expected).name;
+        let expected = &self.reader.resolved().world.item(expected).name;
         self.error(Diagnostic::new(
             codes::MISMATCH,
             format!("expected a logical parameter of type `{expected}` as this index"),
@@ -1045,7 +1112,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             let Some(Def::Item(interface)) = self.reader.def(self.file, last.index()) else {
                 continue;
             };
-            if self.reader.resolved.world.item(interface).kind != ItemKind::Interface {
+            if self.reader.resolved().world.item(interface).kind != ItemKind::Interface {
                 continue;
             }
             let parameters = generics_of(self.reader, interface);
@@ -1077,7 +1144,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     /// The bindings `N = U` of a bound's trait, written after its
     /// arguments: each fixes one associated type of the trait, once.
     fn bindings(&mut self, interface: ItemId, receiver: Ty, arguments: &[Ty], written: Node<'r>) {
-        let item = self.reader.resolved.world.item(interface);
+        let item = self.reader.resolved().world.item(interface);
         let declared = self
             .reader
             .tree(item.file)
@@ -1422,7 +1489,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         }
         let mut candidates = vec![];
         for app in applications {
-            let item = self.reader.resolved.world.item(app.interface);
+            let item = self.reader.resolved().world.item(app.interface);
             let declaration = self.reader.tree(item.file).node(item.node);
             let member = declaration
                 .child(K::ItemList)
@@ -1493,7 +1560,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     }
 
     fn alive_type(&mut self, item: ItemId, use_site: Node<'r>) -> Ty {
-        let declaration = self.reader.resolved.world.item(item);
+        let declaration = self.reader.resolved().world.item(item);
         let tree = self.reader.tree(declaration.file);
         let Some(parameter) = tree
             .node(declaration.node)
@@ -1540,7 +1607,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         };
         let def = self.reader.def(self.file, last.index());
         if let Some(Def::Item(id)) = def
-            && self.reader.resolved.world.item(id).kind == ItemKind::Perm
+            && self.reader.resolved().world.item(id).kind == ItemKind::Perm
             && self
                 .reader
                 .resolved
@@ -1550,8 +1617,8 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             return self.alive_type(id, n);
         }
         if let Some(Def::Item(id)) = def
-            && self.reader.resolved.world.item(id).kind == ItemKind::Perm
-            && self.reader.resolved.world.is_std_item(id, "perm", "Deed")
+            && self.reader.resolved().world.item(id).kind == ItemKind::Perm
+            && self.reader.resolved().world.is_std_item(id, "perm", "Deed")
         {
             let args = self.args(n);
             if args.len() != 1
@@ -1572,7 +1639,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             let Some(Def::Item(id)) = def else {
                 return self.unknown();
             };
-            let item = self.reader.resolved.world.item(id);
+            let item = self.reader.resolved().world.item(id);
             let declaration = self.reader.tree(item.file).node(item.node);
             let Some(indices) = declaration.child(K::Params) else {
                 return self.unknown();
@@ -1659,7 +1726,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 self.unknown()
             }
             Some(Def::Item(id)) => {
-                let item = self.reader.resolved.world.item(id);
+                let item = self.reader.resolved().world.item(id);
                 match item.kind {
                     ItemKind::Struct | ItemKind::Enum | ItemKind::Union => {
                         self.applied_data(id, last_args(n), last.span())
@@ -1709,7 +1776,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             return self.unknown();
         };
         if self.expanding.contains(&id) {
-            let name = self.reader.resolved.world.item(id).name.clone();
+            let name = self.reader.resolved().world.item(id).name.clone();
             let d = Diagnostic::new(
                 codes::ALIAS_CYCLE,
                 format!("the type `{name}` is defined in terms of itself"),
@@ -1759,7 +1826,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
 /// through another trait: its `Self` and a parameter it bounds are then
 /// `Logical` (`types.logical.snapshot`).
 pub(crate) fn trait_logical(reader: &Reader<'_>, id: ItemId, seen: &mut Vec<ItemId>) -> bool {
-    let item = reader.resolved.world.item(id);
+    let item = reader.resolved().world.item(id);
     if item.kind != ItemKind::Interface || seen.contains(&id) {
         return false;
     }
@@ -1792,7 +1859,7 @@ fn logical_bound(reader: &Reader<'_>, mut def: Def) -> bool {
                     return false;
                 }
                 seen.push(id);
-                let it = reader.resolved.world.item(id);
+                let it = reader.resolved().world.item(id);
                 if it.kind == ItemKind::Interface {
                     return false;
                 }
@@ -1822,7 +1889,7 @@ fn opaque_index_type(reader: &Reader<'_>, mut def: Def) -> Option<ItemId> {
             return None;
         }
         seen.push(id);
-        let item = reader.resolved.world.item(id);
+        let item = reader.resolved().world.item(id);
         let decl = reader.tree(item.file).node(item.node);
         if decl.child(K::Generics).is_some() {
             return None;
@@ -1864,7 +1931,7 @@ pub(crate) fn index_parameters<S: Store>(
     interface: ItemId,
     member_token: u32,
 ) -> Vec<(FileId, Span, Ty)> {
-    let item = lower.reader.resolved.world.item(interface);
+    let item = lower.reader.resolved().world.item(interface);
     let file = item.file;
     let tree = lower.reader.tree(file);
     let Some(member) = tree
@@ -2034,7 +2101,7 @@ pub(crate) fn self_generic() -> Generic {
 }
 
 fn generics_of(reader: &Reader<'_>, id: ItemId) -> Vec<Generic> {
-    let item = reader.resolved.world.item(id);
+    let item = reader.resolved().world.item(id);
     let decl = reader.tree(item.file).node(item.node);
     read_generics(reader, item.file, decl, &[])
 }
@@ -2042,7 +2109,7 @@ fn generics_of(reader: &Reader<'_>, id: ItemId) -> Vec<Generic> {
 /// What the class of a struct, enum or union says: `Copy`, `!Discard`,
 /// `Logical`; and where the class is written.
 pub(crate) fn declared_class(reader: &Reader<'_>, id: ItemId) -> (bool, bool, bool, Option<Span>) {
-    let item = reader.resolved.world.item(id);
+    let item = reader.resolved().world.item(id);
     let decl = reader.tree(item.file).node(item.node);
     // A permission record is logical without saying so.
     let (mut copy, mut not_discard, mut logical) =
@@ -2105,7 +2172,7 @@ fn derive_list_arguments(
         let name = last.text(text);
         let generates = matches!(
             reader.def(file, last.index()),
-            Some(Def::Item(id)) if reader.resolved.world.is_std_item(id, "logical", "Model")
+            Some(Def::Item(id)) if reader.resolved().world.is_std_item(id, "logical", "Model")
         );
         if !generates {
             diags.push((
@@ -2179,7 +2246,7 @@ fn logical_type_node(reader: &Reader<'_>, file: FileId, n: Node<'_>) -> bool {
                             .is_some_and(|(_, standing, _)| standing == Standing::Family)
                 }
                 Some(Def::Item(id)) => {
-                    let item = reader.resolved.world.item(id);
+                    let item = reader.resolved().world.item(id);
                     match item.kind {
                         ItemKind::Perm | ItemKind::Prop => true,
                         ItemKind::Struct | ItemKind::Enum => declared_class(reader, id).2,
@@ -2202,7 +2269,7 @@ fn linear_logical_result(reader: &Reader<'_>, file: FileId, node: Node<'_>) -> b
         return false;
     };
     if !matches!(
-        reader.resolved.world.item(id).kind,
+        reader.resolved().world.item(id).kind,
         ItemKind::Struct | ItemKind::Enum
     ) {
         return false;
@@ -2224,7 +2291,7 @@ pub(crate) fn collect_with_cache(
     cache: Option<(&dyn SourceCache, &Revisions)>,
 ) -> (Sigs, Reuse) {
     let world = &resolved.world;
-    let heads = std::sync::Arc::new(crate::associated::HeadIndex::new(&Reader { resolved }));
+    let heads = std::sync::Arc::new(crate::associated::HeadIndex::new(&Reader::new(resolved)));
     let aliases: crate::record::ItemTable<(FileId, u32)> = world
         .items
         .iter()
@@ -2270,7 +2337,7 @@ pub(crate) fn collect_with_cache(
             && previous.interner.standalone()
         {
             for index in start..end {
-                check_class_arguments(&mut previous, &Reader { resolved }, FileId(index as u32));
+                check_class_arguments(&mut previous, &Reader::new(resolved), FileId(index as u32));
             }
             return (previous, true);
         }
@@ -2284,7 +2351,7 @@ pub(crate) fn collect_with_cache(
             cache.write("module-signatures", archive, [0; 32], key, bytes);
         }
         for index in start..end {
-            check_class_arguments(&mut sigs, &Reader { resolved }, FileId(index as u32));
+            check_class_arguments(&mut sigs, &Reader::new(resolved), FileId(index as u32));
         }
         (sigs, false)
     });
@@ -2298,7 +2365,7 @@ pub(crate) fn collect_with_cache(
         |id| world.item(id).file,
     );
     sigs.short_heads = heads;
-    let reader = Reader { resolved };
+    let reader = Reader::new(resolved);
     let mut ids: Vec<_> = sigs.aliases.keys().copied().collect();
     ids.sort_by_key(|id| id.0);
     for id in ids {
@@ -2408,7 +2475,7 @@ fn collect_file(
     items: &[ItemId],
     file_id: FileId,
 ) {
-    let reader = Reader { resolved };
+    let reader = Reader::new(resolved);
     let world = &resolved.world;
 
     // structs, enums and unions
@@ -2464,7 +2531,7 @@ fn collect_file(
                         fields.push(FieldSig {
                             name: name.text(text).to_string(),
                             ty: lower.ty(tnode),
-                            vis: reader.resolved.world.visibility_of(file, f).min(item.vis),
+                            vis: reader.resolved().world.visibility_of(file, f).min(item.vis),
                             span: name.span(),
                             logical,
                             proof: tnode.kind() == K::ProofType,
@@ -2485,7 +2552,7 @@ fn collect_file(
                         fields.push(FieldSig {
                             name: i.to_string(),
                             ty: lower.ty(tnode),
-                            vis: reader.resolved.world.visibility_of(file, f).min(item.vis),
+                            vis: reader.resolved().world.visibility_of(file, f).min(item.vis),
                             span: f.span(),
                             logical,
                             proof: tnode.kind() == K::ProofType,
@@ -3142,7 +3209,7 @@ fn implementation(
             sigs.impls[id.0 as usize].application(),
         );
         if let Some((Def::Item(iface), _)) = &sigs.impls[id.0 as usize].interface {
-            let decl = reader.resolved.world.item(*iface);
+            let decl = reader.resolved().world.item(*iface);
             sigs.fns[fid.0 as usize].vis = decl.vis;
             sigs.fns[fid.0 as usize].visibility_file = decl.file;
         }
@@ -3183,7 +3250,7 @@ fn function(
     if reader
         .resolved
         .world
-        .in_std(reader.resolved.world.file(file).module)
+        .in_std(reader.resolved().world.file(file).module)
         && n.child(K::TrustedNote).is_some()
         && let Some(named) = n.child(K::Ret).and_then(|ret| ret.child(K::NamedRet))
     {
@@ -3234,7 +3301,7 @@ fn function(
             .filter_map(last_segment)
             .any(|token| {
                 matches!(reader.def(file, token.index()), Some(Def::Item(id))
-                if reader.resolved.world.item(id).kind == ItemKind::Perm)
+                if reader.resolved().world.item(id).kind == ItemKind::Perm)
             });
     let mut filled = Vec::new();
     let mut lower = Lower {
@@ -3331,7 +3398,7 @@ fn function(
                         None
                     };
                     let deed = matches!(declaration, Some(Def::Item(id))
-                        if reader.resolved.world.is_std_item(id, "perm", "Deed"));
+                        if reader.resolved().world.is_std_item(id, "perm", "Deed"));
                     returns_named_deed |= logic && deed;
                     if logical_type_node(lower.reader, file, tnode)
                         && !deed
@@ -3399,7 +3466,7 @@ fn function(
                     return None;
                 };
                 if !matches!(
-                    reader.resolved.world.item(item).kind,
+                    reader.resolved().world.item(item).kind,
                     ItemKind::Struct | ItemKind::Type
                 ) {
                     return None;
@@ -3464,7 +3531,7 @@ fn function(
         file,
         node: n.index(),
         name_span: name.map_or(n.span(), |n| n.span()),
-        vis: reader.resolved.world.visibility_of(file, n),
+        vis: reader.resolved().world.visibility_of(file, n),
         visibility_file: file,
         generics,
         logical_results,
