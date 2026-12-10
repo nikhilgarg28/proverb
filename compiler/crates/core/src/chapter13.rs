@@ -1024,6 +1024,20 @@ impl Program {
     }
 
     /// The program's own declarations after those of a prelude.
+    /// This program after `library`, leaving out what the library already
+    /// declares under the same name: the primitive operations and model
+    /// types that elaboration declares in every program it makes.
+    pub fn linked_after(mut self, library: &Program) -> Program {
+        let fns: std::collections::HashSet<&str> =
+            library.fns.iter().map(|(n, _)| n.as_str()).collect();
+        let inductives: std::collections::HashSet<&str> =
+            library.inductives.iter().map(|i| i.name.as_str()).collect();
+        self.fns.retain(|(n, _)| !fns.contains(n.as_str()));
+        self.inductives
+            .retain(|i| !inductives.contains(i.name.as_str()));
+        self.after(library)
+    }
+
     pub fn after(self, prelude: &Program) -> Program {
         fn join<T: Clone>(first: &[T], rest: Vec<T>) -> Vec<T> {
             first.iter().cloned().chain(rest).collect()
