@@ -1,4 +1,4 @@
-trees: 307
+trees: 311
 26: a declaration with a logical or const parameter
 26: a type this stage does not check yet
 15: a call this stage did not resolve to a function
