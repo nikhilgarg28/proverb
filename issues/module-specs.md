@@ -40,7 +40,7 @@ S10, S12 and S14; he agreed to them in the project chat the same day.
 | S17: `extern` | Revises S14. `extern` is compared when restating, but a private `extern fn` may be written in an implementation undeclared, since it exports nothing (`trust.abi.export`). An unrestricted `pub extern` function or type is never written inside an implementation | Every `extern` function declared in the spec, as S14 said on a mistaken reading of chapter 11 |
 | S18: C import blocks | Written in the spec, never in an implementation, because every imported function is an assumed contract | Allowed in an implementation, which adds trusted contracts the spec does not show; or allowed there with each function also declared in the spec |
 | S19: a spec inside an implementation | Not allowed, for now | Allowed, with "the spec" in S12, S14 and S16 meaning the outermost one |
-| S20: how far the guarantee goes (open) | A spec is checked without its implementation, and an implementation adds nothing other modules can name or select. Clashes that the private items of any module can cause inside one crate (a duplicate private inherent method name) are left as they are for a regular module | No undeclared inherent member at all for a type other modules can name, so helpers on spec types are declared in the spec as private members |
+| S20: how far the guarantee goes | A spec is checked without its implementation, and an implementation adds nothing other modules can name or select. Clashes that the private items of any module can cause inside one crate (a duplicate private inherent method name) are left as they are for a regular module | No undeclared inherent member at all for a type other modules can name, so helpers on spec types are declared in the spec as private members |
 | S21: the blanket impl of a derived trait (open) | Revise `gen.impl.no-blanket` for every module: the one blanket implementation is written in the module that declares the trait | Leave it; a hidden impl in one module can then decide whether another module's blanket impl is accepted |
 
 ## What it blocks
@@ -298,3 +298,8 @@ crate's: `mod.impl.package` lets only the defining crate write
 `impl Type`, and `mod.coherence.orphan` is stated per crate. The RFC,
 chapter and this issue said "package" where they meant the crate; that is
 corrected, including in `mod.spec.complete`.
+
+### 2026-12-10, project chat, S20
+
+The owner chose the proposal for S20: the guarantee is that of a regular
+module, with the crate as the boundary. S21 is still open.

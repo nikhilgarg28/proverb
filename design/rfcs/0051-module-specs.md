@@ -510,7 +510,8 @@ shaped the proposal; acceptance of the RFC is still his separate
 decision. S16 to S19 come from the third review; he agreed to them the
 same day.
 
-Two gaps are known and open, as S20 and S21. Both exist for the private
+Two gaps are known. The owner chose to leave the first as it is for a
+regular module (S20); the second is open as S21. Both exist for the private
 items of any module, and only within one crate (one rooted module tree,
 [mod.package](../../spec/16-modules.md)). A private inherent
 method that an implementation adds to a type clashes with a method of the
