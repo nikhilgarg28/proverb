@@ -1,5 +1,5 @@
 {
-  "question": "May generic code let a value go where the list of its Drop bound is held and its drop gives nothing?",
+  "question": "May generic code let a value go where the needs of its Drop bound are held and its drop gives nothing?",
   "spec": [
     "values.drop.param"
   ],
@@ -7,9 +7,9 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "pub fn discard<T: ?Discard + Drop<Gives = ()>>(x: T) needs(T::Needs) {}\nstruct Shelf<T: ?Discard> { item: T }\nimpl<T: ?Discard + Drop<Gives = ()>> Drop for Shelf<T> {\n    needs Needs = (T::Needs);\n    type Gives = ();\n    fn drop(&mut self) needs(T::Needs) {}\n}\n"
+    "app/src/lib.prvb": "pub fn discard<T: ?Discard + Drop<Gives = ()>>(x: T) needs(&T::Needs, &mut T::NeedsMut) {}\nstruct Shelf<T: ?Discard> { item: T }\nimpl<T: ?Discard + Drop<Gives = ()>> Drop for Shelf<T> {\n    type Needs = T::Needs;\n    type NeedsMut = T::NeedsMut;\n    type Gives = ();\n    fn drop(&mut self) needs(&T::Needs, &mut T::NeedsMut) {}\n}\n"
   },
   "unparsed": {
-    "app/src/lib.prvb": "RFC 0049 needs-list and Drop contract grammar is not implemented; this is paper source."
+    "app/src/lib.prvb": "The parser does not yet accept an associated-type equality in a bound; this source does not parse yet."
   }
 }

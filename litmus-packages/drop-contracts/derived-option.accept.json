@@ -7,9 +7,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "struct File { fd: i32 }\nimpl Drop for File {\n    needs Needs = (&Globals, &Abort);\n    type Gives = ();\n    fn drop(&mut self) needs(&Globals, &Abort) { close_fd(self.fd) }\n}\nfn close_fd(fd: i32) needs(&Globals, &Abort) { .. }\nfn open() -> File needs(&Globals) { .. }\n#[derive(Drop)]\nenum Maybe<T: ?Discard> { Some(T), None }\npub fn client() needs(&Globals, &Abort) { let m: Maybe<File> = Maybe::Some(open()); }\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0049 needs-list and Drop contract grammar is not implemented; this is paper source."
+    "app/src/lib.prvb": "struct File { fd: i32 }\nimpl Drop for File {\n    type Needs = (Globals, Abort);\n    type NeedsMut = ();\n    type Gives = ();\n    fn drop(&mut self) needs(&Globals, &Abort) { close_fd(self.fd) }\n}\nfn close_fd(fd: i32) needs(&Globals, &Abort) { .. }\nfn open() -> File needs(&Globals) { .. }\n#[derive(Drop)]\nenum Maybe<T: ?Discard> { Some(T), None }\npub fn client() needs(&Globals, &Abort) { let m: Maybe<File> = Maybe::Some(open()); }\n"
   }
 }

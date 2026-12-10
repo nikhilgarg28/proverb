@@ -7,10 +7,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::lifetime::{Alive, Lifetime, Ref};\nstruct Cursor<k: Lifetime> { at: Ref<k, u32> }\nimpl<k: Lifetime> Drop for Cursor<k> {\n    needs Needs = (&Alive(k));\n    type Gives = ();\n    fn drop(&mut self) needs(&Alive(k)) {}\n}\nfn end<k: Lifetime>() needs(Alive(k)) { .. }\npub fn late<k: Lifetime>(c: Cursor<k>) needs(Alive(k)) { end<k>(); }\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0049 needs-list and Drop contract grammar is not implemented; this is paper source."
+    "app/src/lib.prvb": "use std::lifetime::{Alive, Lifetime, Ref};\nstruct Cursor<k: Lifetime> { at: Ref<k, u32> }\nimpl<k: Lifetime> Drop for Cursor<k> {\n    type Needs = Alive(k);\n    type NeedsMut = ();\n    type Gives = ();\n    fn drop(&mut self) needs(&Alive(k)) {}\n}\nfn end<k: Lifetime>() needs(Alive(k)) { .. }\npub fn late<k: Lifetime>(c: Cursor<k>) needs(Alive(k)) { end<k>(); }\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

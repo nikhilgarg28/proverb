@@ -1,5 +1,5 @@
 {
-  "question": "Is what an abstract drop gives treated as linear?",
+  "question": "Must generic code consume what a drop gives when the bound does not say it is nothing?",
   "spec": [
     "values.drop.call"
   ],
@@ -7,7 +7,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "pub fn discard<T: ?Discard + Drop>(x: T) needs(T::Needs) {}\n"
+    "app/src/lib.prvb": "pub fn discard<T: ?Discard + Drop>(x: T) needs(&T::Needs, &mut T::NeedsMut) {}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

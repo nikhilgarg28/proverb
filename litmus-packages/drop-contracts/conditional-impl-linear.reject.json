@@ -7,10 +7,10 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "#[derive(!Discard)]\nstruct Ticket { id: u32 }\nstruct Shelf<T: ?Discard> { item: T }\nimpl<T: ?Discard + Drop<Gives = ()>> Drop for Shelf<T> {\n    needs Needs = (T::Needs);\n    type Gives = ();\n    fn drop(&mut self) needs(T::Needs) {}\n}\npub fn lose(s: Shelf<Ticket>) {}\n"
+    "app/src/lib.prvb": "#[derive(!Discard)]\nstruct Ticket { id: u32 }\nstruct Shelf<T: ?Discard> { item: T }\nimpl<T: ?Discard + Drop<Gives = ()>> Drop for Shelf<T> {\n    type Needs = T::Needs;\n    type NeedsMut = T::NeedsMut;\n    type Gives = ();\n    fn drop(&mut self) needs(&T::Needs, &mut T::NeedsMut) {}\n}\npub fn lose(s: Shelf<Ticket>) {}\n"
   },
   "unparsed": {
-    "app/src/lib.prvb": "RFC 0049 needs-list and Drop contract grammar is not implemented; this is paper source."
+    "app/src/lib.prvb": "The parser does not yet accept an associated-type equality in a bound; this source does not parse yet."
   },
   "error": {
     "path": "app/src/lib.prvb",
