@@ -6,7 +6,6 @@ use crate::check::{Body, BodyCall, BodyLocal, FnResult, Lending};
 use crate::identity::{Identities, Identity};
 use crate::ty::{FastMap, Interner, Ty, Types, View, import_type};
 use crate::{FnId, FnSig, ImplId, Mode, Sigs};
-use blake3::Hasher;
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, Resolved, Use, World};
 use proverb_syntax::{Kind, Node, Span};
 use serde::{Deserialize, Serialize};
@@ -54,6 +53,49 @@ pub(crate) struct Revisions {
     modules: Vec<(Revision, Vec<ItemId>)>,
     function_headers: Vec<Option<Revision>>,
     pub(crate) identities: Identities,
+    pub(crate) units: Units,
+    /// the standard library's texts by path (`Dep::Std`)
+    pub(crate) std: Revision,
+    /// each module's own trait imports, by identity
+    module_traits: Vec<std::sync::OnceLock<Revision>>,
+}
+
+/// A blake3 hasher fed in large blocks: revisions hash many small
+/// pieces, and blake3 is fastest given a block at a time. The digest is
+/// the same as feeding each piece directly.
+pub(crate) struct Hasher {
+    buffer: Vec<u8>,
+    inner: blake3::Hasher,
+}
+
+impl Hasher {
+    const BLOCK: usize = 16 * 1024;
+
+    pub(crate) fn new() -> Self {
+        Self {
+            buffer: Vec::new(),
+            inner: blake3::Hasher::new(),
+        }
+    }
+
+    pub(crate) fn update(&mut self, data: &[u8]) -> &mut Self {
+        if self.buffer.len() + data.len() > Self::BLOCK {
+            self.inner.update(&self.buffer);
+            self.buffer.clear();
+            if data.len() > Self::BLOCK {
+                self.inner.update(data);
+                return self;
+            }
+        }
+        self.buffer.extend_from_slice(data);
+        self
+    }
+
+    pub(crate) fn finalize(mut self) -> blake3::Hash {
+        self.inner.update(&self.buffer);
+        self.buffer.clear();
+        self.inner.finalize()
+    }
 }
 
 fn write(hash: &mut Hasher, value: &impl Serialize) {
@@ -95,22 +137,70 @@ fn uses_in(uses: &[Use], start: u32, end: u32) -> &[Use] {
     &uses[from..to]
 }
 
-fn binding(hash: &mut Hasher, name: &Use, anchor: u32) {
+/// How a revision names what a name resolves to: by number, for the
+/// stages still keyed by numbering, or by identity (RFC 0056), for what
+/// is compared across builds.
+#[derive(Clone, Copy)]
+enum Names<'a> {
+    Numbers,
+    Identities(&'a Identities, &'a World),
+}
+
+fn binding(hash: &mut Hasher, name: &Use, anchor: u32, names: Names<'_>) {
     write(hash, &(name.at as i64 - anchor as i64));
-    if let Def::Local(local) = name.def {
-        // Local declarations use a relative index in a body revision.
-        // Keep this alternate encoding apart from ordinary Def variants.
-        hash.update(&[255]);
-        write(
-            hash,
-            &(
-                local.decl as i64 - anchor as i64,
-                local.kind,
-                local.type_namespace,
-            ),
-        );
-    } else {
-        write(hash, &name.def);
+    match (name.def, names) {
+        (Def::Local(local), _) => {
+            // Local declarations use a relative index in a body revision.
+            // Keep this alternate encoding apart from ordinary Def variants.
+            hash.update(&[255]);
+            write(
+                hash,
+                &(
+                    local.decl as i64 - anchor as i64,
+                    local.kind,
+                    local.type_namespace,
+                ),
+            );
+        }
+        (def, Names::Numbers) => write(hash, &def),
+        (def, Names::Identities(identities, world)) => {
+            by_identity(hash, def, identities, world);
+        }
+    }
+}
+
+/// A resolved name by what it names, never by a number.
+fn by_identity(hash: &mut Hasher, def: Def, identities: &Identities, world: &World) {
+    let item = |hash: &mut Hasher, id: ItemId| match identities.item(world, id) {
+        Some(identity) => {
+            hash.update(&[1]);
+            hash.update(&identity);
+        }
+        // every declaration has an identity; a number is still sound
+        None => write(hash, &(0u8, id.0)),
+    };
+    match def {
+        Def::Item(id) => {
+            hash.update(&[250]);
+            item(hash, id);
+        }
+        Def::Variant(id, k) => {
+            hash.update(&[251]);
+            item(hash, id);
+            write(hash, &k);
+        }
+        Def::Module(m) => {
+            let module = world.module(m);
+            hash.update(&[252]);
+            write(
+                hash,
+                &(
+                    &world.packages[module.package.0 as usize].name,
+                    &module.path,
+                ),
+            );
+        }
+        other => write(hash, &other),
     }
 }
 
@@ -118,6 +208,9 @@ fn binding(hash: &mut Hasher, name: &Use, anchor: u32) {
 /// independent, and any nested function declarations are indexed separately
 /// by resolution. A signature shard uses the original anchors because it
 /// retains syntax references for later diagnostics and declaration queries.
+/// The semantic hash names declarations by identity; each function body
+/// left out is listed in `skipped`.
+#[allow(clippy::too_many_arguments)]
 fn project(
     node: Node<'_>,
     text: &str,
@@ -126,6 +219,8 @@ fn project(
     semantic: &mut Hasher,
     anchored: &mut Hasher,
     dependencies: &mut Vec<ItemId>,
+    skipped: &mut Vec<(u32, u32, u32)>,
+    names: Names<'_>,
 ) {
     let anchor = if node.kind() == Kind::FnItem {
         node.index()
@@ -147,26 +242,194 @@ fn project(
         semantic.update(&count);
         anchored.update(&count);
         for name in uses {
-            binding(semantic, name, anchor);
-            binding(anchored, name, 0);
-            if let Def::Item(item) = name.def {
+            binding(semantic, name, anchor, names);
+            binding(anchored, name, 0, Names::Numbers);
+            if let Def::Item(item) | Def::Variant(item, _) = name.def {
                 dependencies.push(item);
             }
         }
     } else {
-        for child in node
-            .children()
-            .filter(|child| !(node.kind() == Kind::FnItem && child.kind() == Kind::Block))
-        {
-            project(child, text, uses, anchor, semantic, anchored, dependencies);
+        for child in node.children() {
+            if node.kind() == Kind::FnItem && child.kind() == Kind::Block {
+                skipped.push((child.index(), child.end_index(), node.index()));
+                continue;
+            }
+            project(
+                child,
+                text,
+                uses,
+                anchor,
+                semantic,
+                anchored,
+                dependencies,
+                skipped,
+                names,
+            );
         }
         semantic.update(&[1]);
     }
 }
 
+/// The declarations at the root of each file, each a unit of revision
+/// (RFC 0056): a function, type, trait or implementation with its
+/// members, without function bodies. A unit's revision covers its own
+/// header and, transitively, the headers of the declarations it names,
+/// since lowering a header reads their defaults and definitions.
+#[derive(Default)]
+pub(crate) struct Units {
+    /// each file's units, `(first node, end node, unit)`, by first node
+    at: Vec<Vec<(u32, u32, u32)>>,
+    /// each unit's function bodies left out, `(first node, end node,
+    /// function)`: a declaration inside one belongs to that function's text
+    bodies: Vec<Vec<(u32, u32, u32)>>,
+    pub(crate) file: Vec<FileId>,
+    /// the unit's declaration node
+    pub(crate) root: Vec<u32>,
+    pub(crate) identity: Vec<Option<Identity>>,
+    /// the unit's own header, by identity
+    pub(crate) own: Vec<Revision>,
+    /// the unit's header with those it names, transitively
+    pub(crate) revision: Vec<Revision>,
+}
+
+/// Where a declaration's revision comes from.
+pub(crate) enum Place {
+    /// a unit's header
+    Unit(u32),
+    /// inside a function body: the text of that function, in this file
+    Body(FileId, u32),
+    /// in the standard library
+    Std,
+}
+
+impl Units {
+    /// The unit of a declaration at `node` of `file`.
+    pub(crate) fn place(&self, standard: &[bool], file: FileId, node: u32) -> Option<Place> {
+        if standard[file.0 as usize] {
+            return Some(Place::Std);
+        }
+        let units = self.at.get(file.0 as usize)?;
+        let k = units.partition_point(|&(start, _, _)| start <= node);
+        let &(_, end, unit) = units.get(k.checked_sub(1)?)?;
+        if node >= end {
+            return None;
+        }
+        // the innermost body that holds the node
+        let inside = self.bodies[unit as usize]
+            .iter()
+            .filter(|&&(start, end, _)| start <= node && node < end)
+            .max_by_key(|&&(start, _, _)| start);
+        Some(match inside {
+            Some(&(_, _, function)) => Place::Body(file, function),
+            None => Place::Unit(unit),
+        })
+    }
+
+    /// Each unit's revision: its own header, the revisions of the units it
+    /// names, and for a cycle of units, every header on it.
+    fn close(&mut self, edges: &[Vec<u32>]) {
+        let n = self.own.len();
+        let components = components(n, edges);
+        let mut of = vec![0u32; n];
+        for (c, members) in components.iter().enumerate() {
+            for &m in members {
+                of[m as usize] = c as u32;
+            }
+        }
+        // components come out with every successor before its users
+        let mut revision = vec![[0u8; 32]; components.len()];
+        for (c, members) in components.iter().enumerate() {
+            let mut own: Vec<(Option<Identity>, Revision)> = members
+                .iter()
+                .map(|&m| (self.identity[m as usize], self.own[m as usize]))
+                .collect();
+            own.sort_unstable();
+            let mut named: Vec<Revision> = members
+                .iter()
+                .flat_map(|&m| &edges[m as usize])
+                .map(|&t| of[t as usize])
+                .filter(|&t| t != c as u32)
+                .map(|t| revision[t as usize])
+                .collect();
+            named.sort_unstable();
+            named.dedup();
+            let mut hash = Hasher::new();
+            for (identity, own) in &own {
+                hash.update(identity.as_ref().unwrap_or(&[0; 32]));
+                hash.update(own);
+            }
+            hash.update(&[1]);
+            for named in &named {
+                hash.update(named);
+            }
+            revision[c] = finish(hash);
+        }
+        self.revision = of.iter().map(|&c| revision[c as usize]).collect();
+    }
+}
+
+/// The strongly connected components of a graph, each listed after every
+/// component it reaches (iterative Tarjan).
+fn components(n: usize, edges: &[Vec<u32>]) -> Vec<Vec<u32>> {
+    const NONE: u32 = u32::MAX;
+    let mut index = vec![NONE; n];
+    let mut low = vec![0u32; n];
+    let mut on = vec![false; n];
+    let mut stack = Vec::new();
+    let mut out = Vec::new();
+    let mut next = 0u32;
+    for root in 0..n {
+        if index[root] != NONE {
+            continue;
+        }
+        let mut frames: Vec<(u32, usize)> = vec![(root as u32, 0)];
+        index[root] = next;
+        low[root] = next;
+        next += 1;
+        stack.push(root as u32);
+        on[root] = true;
+        while let Some(&mut (v, ref mut k)) = frames.last_mut() {
+            let v_us = v as usize;
+            if let Some(&w) = edges[v_us].get(*k) {
+                *k += 1;
+                let w_us = w as usize;
+                if index[w_us] == NONE {
+                    index[w_us] = next;
+                    low[w_us] = next;
+                    next += 1;
+                    stack.push(w);
+                    on[w_us] = true;
+                    frames.push((w, 0));
+                } else if on[w_us] {
+                    low[v_us] = low[v_us].min(index[w_us]);
+                }
+                continue;
+            }
+            frames.pop();
+            if let Some(&(parent, _)) = frames.last() {
+                low[parent as usize] = low[parent as usize].min(low[v_us]);
+            }
+            if low[v_us] == index[v_us] {
+                let mut members = Vec::new();
+                while let Some(w) = stack.pop() {
+                    on[w as usize] = false;
+                    members.push(w);
+                    if w == v {
+                        break;
+                    }
+                }
+                out.push(members);
+            }
+        }
+    }
+    out
+}
+
 impl Revisions {
     pub(crate) fn new(resolved: &Resolved, target: proverb_target::Target) -> Self {
         let world = &resolved.world;
+        let identities = Identities::new(world);
+        let by_identity = Names::Identities(&identities, world);
         let mut layout = Hasher::new();
         write(&mut layout, &target);
         for module in &world.modules {
@@ -186,22 +449,30 @@ impl Revisions {
         let mut modules = Vec::with_capacity(world.files.len());
         let mut shared_headers = Vec::new();
         let mut standard = Vec::with_capacity(world.files.len());
+        let mut std = Hasher::new();
         for file in &world.files {
             write(&mut layout, &(&file.path, file.module));
-            let std = world.in_std(file.module);
-            if std {
-                layout.update(blake3::hash(file.text.as_bytes()).as_bytes());
+            let in_std = world.in_std(file.module);
+            if in_std {
+                let digest = blake3::hash(file.text.as_bytes());
+                layout.update(digest.as_bytes());
+                write(&mut std, &(&world.module(file.module).path, &file.path));
+                std.update(digest.as_bytes());
             }
-            standard.push(std);
+            standard.push(in_std);
         }
         let layout = finish(layout);
         let mut environment = Hasher::new();
         environment.update(&layout);
+        let mut units = Units::default();
+        let mut named: Vec<Vec<ItemId>> = Vec::new();
         for (index, file) in world.files.iter().enumerate() {
+            let mut at = Vec::new();
             if standard[index] {
                 // Embedded std is fixed by the compiler and target cache
                 // context. Its numeric declaration identities are in layout.
                 modules.push(([0; 32], vec![]));
+                units.at.push(at);
                 continue;
             }
             let names = &resolved.files[index];
@@ -226,6 +497,7 @@ impl Revisions {
                 }
                 let mut header = Hasher::new();
                 let mut dependencies = Vec::new();
+                let mut skipped = Vec::new();
                 project(
                     decl,
                     &file.text,
@@ -234,6 +506,8 @@ impl Revisions {
                     &mut header,
                     &mut anchored,
                     &mut dependencies,
+                    &mut skipped,
+                    by_identity,
                 );
                 let key = finish(header);
                 anchored.update(&key);
@@ -246,8 +520,20 @@ impl Revisions {
                     environment.update(&key);
                     shared_headers.extend(dependencies.iter().copied());
                 }
+                let unit = units.own.len() as u32;
+                at.push((decl.index(), decl.end_index(), unit));
+                units.bodies.push(skipped);
+                units.file.push(FileId(index as u32));
+                units.root.push(decl.index());
+                units
+                    .identity
+                    .push(identities.of(FileId(index as u32), decl.index()));
+                units.own.push(key);
+                named.push(dependencies.clone());
                 module_dependencies.extend(dependencies);
             }
+            // a local function's header is part of its enclosing function's
+            // text (`Place::Body`); these keep the older keys sound
             for &index in &names.local_functions {
                 let decl = file.parsed.tree.node(index);
                 let mut header = Hasher::new();
@@ -259,13 +545,36 @@ impl Revisions {
                     &mut header,
                     &mut anchored,
                     &mut shared_headers,
+                    &mut Vec::new(),
+                    Names::Numbers,
                 );
                 let key = finish(header);
                 environment.update(&key);
                 anchored.update(&key);
             }
             modules.push((finish(anchored), module_dependencies));
+            units.at.push(at);
         }
+        // the units each unit's header names
+        let edges: Vec<Vec<u32>> = named
+            .iter()
+            .map(|named| {
+                let mut to: Vec<u32> = named
+                    .iter()
+                    .filter_map(|&id| {
+                        let item = world.items.get(id.0 as usize)?;
+                        match units.place(&standard, item.file, item.node)? {
+                            Place::Unit(unit) => Some(unit),
+                            _ => None,
+                        }
+                    })
+                    .collect();
+                to.sort_unstable();
+                to.dedup();
+                to
+            })
+            .collect();
+        units.close(&edges);
         // Alias expansion, layout and method selection can consult these
         // shared declarations indirectly. Include their referenced headers.
         for id in shared_headers {
@@ -279,8 +588,32 @@ impl Revisions {
             standard,
             modules,
             function_headers,
-            identities: Identities::new(world),
+            identities,
+            units,
+            std: finish(std),
+            module_traits: world.modules.iter().map(|_| Default::default()).collect(),
         }
+    }
+
+    /// Where the revision of the declaration at `node` of `file` comes from.
+    pub(crate) fn place(&self, file: FileId, node: u32) -> Option<Place> {
+        self.units.place(&self.standard, file, node)
+    }
+
+    pub(crate) fn is_std(&self, file: FileId) -> bool {
+        self.standard[file.0 as usize]
+    }
+
+    /// The units declared at the root of a file.
+    pub(crate) fn units_of(&self, file: FileId) -> impl Iterator<Item = usize> + '_ {
+        self.units.at[file.0 as usize]
+            .iter()
+            .map(|&(_, _, unit)| unit as usize)
+    }
+
+    /// The whole program as the older keys see it.
+    pub(crate) fn environment(&self) -> Revision {
+        self.bodies
     }
 
     pub(crate) fn signature_shard(&self, start: usize, end: usize) -> Revision {
@@ -302,59 +635,119 @@ impl Revisions {
         finish(hash)
     }
 
-    pub(crate) fn body(&self, resolved: &Resolved, signature: &FnSig, id: FnId) -> Revision {
-        let file = resolved.world.file(signature.file);
+    /// The key of the stages still keyed by numbering (lowered bodies,
+    /// proof results): the body's `content` with the whole program.
+    pub(crate) fn body(
+        &self,
+        resolved: &Resolved,
+        signature: &FnSig,
+        id: FnId,
+        content: Revision,
+    ) -> Revision {
+        let mut hash = Hasher::new();
         if self.standard[signature.file.0 as usize] {
-            let mut hash = Hasher::new();
             hash.update(&self.layout);
             write(&mut hash, &(signature.file, signature.node, id));
             return finish(hash);
         }
-        let decl = file.parsed.tree.node(signature.node);
-        let root = decl.span().start;
-        let mut hash = Hasher::new();
         hash.update(&self.bodies);
         hash.update(&signature.file.0.to_le_bytes());
         hash.update(&id.0.to_le_bytes());
-        bytes(&mut hash, decl.text(&file.text).as_bytes());
-        // The tree may contain synthesized/selected cfg forms. Hash relative
-        // shape and spans as used by cached node references.
-        let mut shape = Vec::with_capacity((decl.end_index() - decl.index()) as usize * 13);
-        for index in decl.index()..decl.end_index() {
-            let node = file.parsed.tree.node(index);
-            shape.push(node.kind() as u8);
-            shape.extend_from_slice(&(node.end_index() - index).to_le_bytes());
-            shape.extend_from_slice(&node.span().start.wrapping_sub(root).to_le_bytes());
-            shape.extend_from_slice(&node.span().end.wrapping_sub(root).to_le_bytes());
-        }
-        bytes(&mut hash, &shape);
+        hash.update(&content);
+        let decl = resolved
+            .world
+            .file(signature.file)
+            .parsed
+            .tree
+            .node(signature.node);
         let used = &resolved.files[signature.file.0 as usize].uses;
-        let used = uses_in(used, decl.index(), decl.end_index());
-        hash.update(&(used.len() as u64).to_le_bytes());
-        for name in used {
-            binding(&mut hash, name, decl.index());
+        for name in uses_in(used, decl.index(), decl.end_index()) {
             if let Def::Item(item) = name.def
                 && let Some(revision) = self.function_headers[item.0 as usize]
             {
                 hash.update(&revision);
             }
         }
+        finish(hash)
+    }
+
+    /// What a declaration is on its own (RFC 0056): its text, its tree's
+    /// shape and what each name in it resolves to, by identity, with
+    /// nothing that depends on numbering or on where it is in its file.
+    pub(crate) fn content(&self, resolved: &Resolved, file_id: FileId, decl: Node<'_>) -> Revision {
+        let world = &resolved.world;
+        let names = Names::Identities(&self.identities, world);
+        let mut hash = Hasher::new();
+        let file = world.file(file_id);
+        let root = decl.span().start;
+        bytes(&mut hash, decl.text(&file.text).as_bytes());
+        // The tree may contain synthesized/selected cfg forms. Hash relative
+        // shape and spans as used by cached node references.
+        hash.update(&(u64::from(decl.end_index() - decl.index()) * 13).to_le_bytes());
+        for index in decl.index()..decl.end_index() {
+            let node = file.parsed.tree.node(index);
+            let mut entry = [0u8; 13];
+            entry[0] = node.kind() as u8;
+            entry[1..5].copy_from_slice(&(node.end_index() - index).to_le_bytes());
+            entry[5..9].copy_from_slice(&node.span().start.wrapping_sub(root).to_le_bytes());
+            entry[9..].copy_from_slice(&node.span().end.wrapping_sub(root).to_le_bytes());
+            hash.update(&entry);
+        }
+        let used = &resolved.files[file_id.0 as usize].uses;
+        let used = uses_in(used, decl.index(), decl.end_index());
+        hash.update(&(used.len() as u64).to_le_bytes());
+        for name in used {
+            binding(&mut hash, name, decl.index(), names);
+        }
         // Named bindings already come from fresh resolution. Method lookup
         // additionally observes traits brought into range by glob, anonymous
         // and block imports, including imports with no written method name.
-        resolved.trait_imports(signature.file, decl.span(), |scope, traits| {
-            let mut traits: Vec<_> = traits.iter().map(|id| id.0).collect();
-            traits.sort_unstable();
+        resolved.trait_imports(file_id, decl.span(), |scope, traits| {
             let relative = scope.map(|span| {
                 (
                     span.start as i64 - root as i64,
                     span.end as i64 - root as i64,
                 )
             });
+            let identities = |traits: &std::collections::HashSet<ItemId>| {
+                let mut all: Vec<_> = traits
+                    .iter()
+                    .map(|&id| self.identities.item(world, id))
+                    .collect();
+                all.sort_unstable();
+                let mut hash = Hasher::new();
+                write(&mut hash, &all);
+                finish(hash)
+            };
+            // a module's own trait imports are the same for all its bodies
+            let traits = match relative {
+                None => {
+                    *self.module_traits[file.module.0 as usize].get_or_init(|| identities(traits))
+                }
+                Some(_) => identities(traits),
+            };
             write(&mut hash, &(relative, traits));
         });
         finish(hash)
     }
+}
+
+/// Where the dependency lists stored for a text are (RFC 0056).
+pub(crate) fn lists_at(content: Revision) -> Revision {
+    let mut hash = Hasher::new();
+    hash.update(b"dependency lists");
+    hash.update(&content);
+    finish(hash)
+}
+
+/// Where the result for a text is, computed when its dependencies had
+/// these revisions.
+pub(crate) fn entry_at(content: Revision, dependencies: Revision) -> Revision {
+    let mut hash = Hasher::new();
+    hash.update(b"entry");
+    hash.update(&content);
+    hash.update(&dependencies);
+    finish(hash)
 }
 
 /// A call: its node, the function, its type arguments and what meets
@@ -433,6 +826,9 @@ struct CheckedBody {
     /// warnings about the body (RFC 0050 W1: stored with the result),
     /// with spans from the declaration's start
     warnings: Vec<proverb_syntax::Diagnostic>,
+    /// the types are those of the logical code of the signature: the
+    /// function has no checked runtime body
+    logical: bool,
 }
 
 /// Move every span of a diagnostic by `by` bytes; none if one would leave
@@ -474,7 +870,11 @@ pub(crate) fn encode_body(
     if checked.diags.iter().any(|(_, d)| !d.is_warning()) {
         return None;
     }
-    let body = checked.body.as_ref()?;
+    let (body, logical) = match (&checked.body, &checked.logical) {
+        (Some(body), _) => (body, false),
+        (None, Some(body)) => (body, true),
+        (None, None) => return None,
+    };
     let from = View {
         global: &sigs.interner,
         local: &body.local,
@@ -636,6 +1036,7 @@ pub(crate) fn encode_body(
             .iter()
             .map(|(_, d)| shift(d, -i64::from(start)))
             .collect::<Option<_>>()?,
+        logical,
     })
     .ok()
 }
@@ -664,6 +1065,7 @@ pub(crate) fn decode_body(
         summaries,
         implementations,
         warnings,
+        logical,
     } = postcard::from_bytes(wire).ok()?;
     if !arena.standalone() {
         return None;
@@ -791,26 +1193,28 @@ pub(crate) fn decode_body(
         })
         .collect::<Option<_>>()?;
     let callees = calls.iter().map(|(&node, c)| (node, c.function)).collect();
+    let body = Some(Body {
+        local: into.into_local(),
+        exprs,
+        pats,
+        locals,
+        calls,
+        implementations,
+        call_input_indices,
+        lends,
+        props,
+        to_nat,
+        unwritten,
+    });
+    let (body, logical) = if logical { (None, body) } else { (body, None) };
     Some(FnResult {
         callees,
-        body: Some(Body {
-            local: into.into_local(),
-            exprs,
-            pats,
-            locals,
-            calls,
-            implementations,
-            call_input_indices,
-            lends,
-            props,
-            to_nat,
-            unwritten,
-        }),
+        body,
         locals: summaries,
         diags: warnings
             .iter()
             .map(|d| Some((file, shift(d, i64::from(start))?)))
             .collect::<Option<_>>()?,
-        logical: None,
+        logical,
     })
 }
