@@ -1,10 +1,11 @@
-# 25. Proposed: trait values in the core calculus (RFC 0022)
+# 25. Trait values in the core calculus
 
-**Every rule in this chapter is proposed by
-[RFC 0022](../design/rfcs/0022-trait-values-in-core.md). None is accepted and
-none is implemented.** If the RFC is accepted, these rules move to
-[chapter 13](13-core.md), and the revisions at the end of this chapter apply.
-The source rules they serve are those of [chapter 23](23-trait-values.md).
+These rules extend the core of [chapter 13](13-core.md) with trait values;
+the source rules they serve are those of [chapter 23](23-trait-values.md).
+They were accepted with
+[RFC 0022](../design/rfcs/0022-trait-values-in-core.md), which also revised
+`core.syntax.*`, `core.check.take`, `core.check.put` and `core.dyn.*` in
+chapter 13 and `gen.any.type` in chapter 23. They are not yet implemented.
 
 ## Syntax
 
@@ -251,65 +252,3 @@ it ([gen.any.compile](23-trait-values.md)); `p@any` is then the storage of
 the body, at an offset and with a size that do not depend on the witnesses.
 That tables agree with the witnesses they replace is a property of erasure,
 proved there, as for the tables of shared generic code.
-
-## Revision to chapter 23
-
-**`gen.any.type`** adds: "A binder's bound names each trait at most once:
-`Any<|S: Into<A> + Into<B>| Box<S>>` is rejected. A trait that has both as
-supertraits can be bounded instead."
-
-## Revisions to chapter 13
-
-These replace or extend the existing rules if the RFC is accepted.
-
-**`core.syntax.types`** gains the alternative
-
-```
-    | Any<|S: I + .., a: A, ..| T>           a trait value type (core.any.type)
-```
-
-**`core.syntax.statements`** gains
-
-```
-    | open p as <S.., a..> { s }              open a trait value place for a block (core.any.open)
-
-r ::= ..
-    | Any<|..| T>[C..; t..](o)                construct a trait value (core.any.construct)
-```
-
-and its description of `pack p using (t..)` adds: "or closes an open trait
-value place (core.any.close)".
-
-**`core.syntax.places`** gains `p@any`, the payload of an open trait value
-place.
-
-**`core.syntax.steps`** adds to its list: "the construction of a logical
-trait value (core.any.construct)".
-
-**`core.check.take`, `core.check.put`** read "a permission type" as
-including a logical trait value type (core.any.held); so does the ban on
-`move` and `:=` of a permission place in `core.check.put`.
-
-**`core.dyn.state`** becomes: a cell holds a primitive value, a pointer, a
-list of types (the type witnesses of a trait value, core.any.dyn), or
-nothing; a frame maps locals and hold names to block identifiers and
-offsets, and type parameters and opened type names to types. A call binds
-the callee's type parameters to its type arguments, with the caller's
-frame substituted. A trait member called at a type name runs the impl
-selected for the type the frame binds it to.
-
-**`core.syntax.none`**: "no trait values" is removed from its list, and the
-rule gains "The core has trait value types, constructed with their witnesses
-written out and opened by `open`
-([core.any.open](25-proposed-core-trait-values.md)); it has no other trait
-values."
-
-**`core.dyn.erasure`** adds the construction step and `open` of a logical
-trait value to the forms with no run-time effect (`pack` is already listed).
-
-**`core.dyn.steps`** gains the rows
-
-| Form | Step |
-|---|---|
-| `Any<..>[C..; t..](o)` | Evaluate `o`; store the witness cell holding `C..` (frame substituted), then its cells |
-| `open p as <..> { s }` | Bind the opened type names to the types in the witness cell at `p`; continue with `s` |
