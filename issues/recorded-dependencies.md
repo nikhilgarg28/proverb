@@ -2,6 +2,7 @@
 
 - **Kind:** decision
 - **Status:** closed
+- **Closed by:** the owner’s decisions on R1 to R4 and acceptance of RFC 0056, recorded below
 - **Blocks:** reuse of typed bodies, lowered bodies and core memos across test builds, feature changes and unrelated edits (RFC 0056)
 
 ## Question
