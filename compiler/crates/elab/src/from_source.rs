@@ -127,9 +127,9 @@ pub fn std_declarations(
 /// with the prelude, filled by elaboration's search as a build fills it.
 /// A declaration the checker rejects stops, with `"the chapter 13
 /// checker"` as its stage, and so does every one that uses it; the rest
-/// are checked again until the checker takes them all. The checker stops
-/// at its first rejection, so this runs once per rejected declaration. A
-/// rejection no declaration owns is the error.
+/// are checked again until the checker takes them all. A pass reports
+/// every rejected body (`check_program_each`), so this runs about twice.
+/// A rejection no declaration owns is the error.
 fn core_checks_covered(
     decls: &mut [(String, Covered)],
     supers: &std::collections::BTreeMap<String, Vec<String>>,
@@ -145,28 +145,34 @@ fn core_checks_covered(
         let (program, origins) = elaborate_program_with_origins(&env, &trees)
             .map_err(|e| format!("the covered declarations do not elaborate together: {e}"))?;
         let joined = program.after(c::prelude());
-        let Err(e) = c::check::check_program_with(&joined, Some(&crate::from_typed::FactSearch))
-        else {
-            return Ok(());
-        };
-        let by_origin = origins.iter().find(|o| o.name == e.decl).and_then(|o| {
-            decls.iter().position(|(_, d)| {
-                d.as_ref()
-                    .is_ok_and(|d| d.file == o.file && d.node == o.decl)
-            })
-        });
-        let by_path = || {
-            decls.iter().position(|(k, d)| {
-                d.is_ok()
-                    && ["fn ", "type ", "trait "]
-                        .iter()
-                        .any(|p| k.strip_prefix(p) == Some(e.decl.as_str()))
-            })
-        };
-        let Some(i) = by_origin.or_else(by_path) else {
-            return Err(format!("the chapter 13 checker rejects them: {e}"));
-        };
-        decls[i].1 = Err(("the chapter 13 checker", e.detail.clone()));
+        // Every rejected body in one pass; a rejection outside a body ends
+        // the pass at that declaration.
+        let rejected =
+            match c::check::check_program_each(&joined, Some(&crate::from_typed::FactSearch)) {
+                Ok((_, failed)) if failed.is_empty() => return Ok(()),
+                Ok((_, failed)) => failed,
+                Err(e) => vec![e],
+            };
+        for e in rejected {
+            let by_origin = origins.iter().find(|o| o.name == e.decl).and_then(|o| {
+                decls.iter().position(|(_, d)| {
+                    d.as_ref()
+                        .is_ok_and(|d| d.file == o.file && d.node == o.decl)
+                })
+            });
+            let by_path = || {
+                decls.iter().position(|(k, d)| {
+                    d.is_ok()
+                        && ["fn ", "type ", "trait "]
+                            .iter()
+                            .any(|p| k.strip_prefix(p) == Some(e.decl.as_str()))
+                })
+            };
+            let Some(i) = by_origin.or_else(by_path) else {
+                return Err(format!("the chapter 13 checker rejects them: {e}"));
+            };
+            decls[i].1 = Err(("the chapter 13 checker", e.detail.clone()));
+        }
         uses_only_covered(decls, supers);
     }
 }

@@ -123,6 +123,7 @@ pub fn emit_fn(resolved: &Resolved, sigs: &Sigs, body: &Body, id: FnId) -> R<t::
     let f = &sigs.fns[id.0 as usize];
     let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
     let mut e = Emit::new(resolved, sigs, body, &f.generics, f.file);
+    e.equalities = &f.equalities;
     let path = e.path(fn_path(resolved, sigs, id));
     let kind = e.fn_decl(decl, f)?;
     let kind = if f.logic && !f.permission_step {
@@ -153,6 +154,7 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
     }];
     scope.extend(tr.generics.iter().cloned());
     let mut e = Emit::new(resolved, sigs, &empty, &scope, tr.file);
+    e.equalities = &tr.equalities;
     let path = e.path(item_path(resolved, id));
     let mut supertraits = Vec::new();
     let mut own = Vec::new();
@@ -228,6 +230,7 @@ pub fn emit_impl(
         ..Body::default()
     };
     let mut e = Emit::new(resolved, sigs, &empty, &imp.generics, imp.file);
+    e.equalities = &imp.equalities;
     let path = e.path(impl_path(resolved, sigs, id));
     let (type_params, wheres) = e.type_params(decl, &imp.generics, &imp.bounds, false)?;
     let r#trait = match &imp.interface {
@@ -366,6 +369,8 @@ struct Emit<'a> {
     /// loop's `gives`, and the entries it passes once emitted
     exit_tail: Option<(u32, Option<Node<'a>>)>,
     exit_entries: Vec<t::Entry>,
+    /// the bindings `Tr<N = U>` of the declaration's bounds
+    equalities: &'a [crate::items::Equality],
 }
 
 fn mode(m: Mode) -> t::Mode {
@@ -468,6 +473,7 @@ impl<'a> Emit<'a> {
             loop_gives_nodes: Vec::new(),
             exit_tail: None,
             exit_entries: Vec::new(),
+            equalities: &[],
         }
     }
 
@@ -975,7 +981,35 @@ impl<'a> Emit<'a> {
     fn trait_ref(&mut self, at: Node<'_>, b: &crate::items::TraitApplication) -> R<t::TraitRef> {
         let r#trait = self.path(item_path(self.resolved, b.interface));
         let args = self.ty_list(at, &b.arguments)?;
-        Ok(t::TraitRef { r#trait, args })
+        // the bindings written on this bound: equalities whose projection
+        // is a member of its trait at its receiver and arguments
+        let mut bindings = Vec::new();
+        for q in self.equalities {
+            let Kind::Associated(item, member, l) = self.view.kind(q.projection) else {
+                continue;
+            };
+            let parts = self.view.list(l);
+            if item != b.interface
+                || parts.first() != Some(&b.receiver)
+                || parts[1..] != b.arguments[..]
+            {
+                continue;
+            }
+            let file = self
+                .resolved
+                .world
+                .file(self.resolved.world.item(item).file);
+            let name = file.parsed.tree.node(member).text(&file.text).to_string();
+            if bindings.iter().any(|(n, _)| *n == name) {
+                continue;
+            }
+            bindings.push((name, self.ty(at, q.value)?));
+        }
+        Ok(t::TraitRef {
+            r#trait,
+            args,
+            bindings,
+        })
     }
 
     fn impl_ref(&mut self, at: Node<'_>, c: &CallImpl) -> R<t::ImplRef> {
@@ -1867,7 +1901,7 @@ impl<'a> Emit<'a> {
                 return self.expr(inner);
             }
             K::Lit => t::ExprKind::Lit(self.lit(n)?),
-            K::PathExpr => match self.def_of_path(n) {
+            K::PathExpr | K::PathType => match self.def_of_path(n) {
                 Some(Def::Local(l)) => match self.local_index.get(&l.decl) {
                     Some(&id) => t::ExprKind::Local(id),
                     None => return unsupported(n, "a name bound outside this function"),

@@ -92,6 +92,10 @@ pub struct Env {
     /// How many entries each function's `gives` has, by path: a call binds
     /// a name for each (`core.check.call`).
     pub gives: BTreeMap<String, usize>,
+    /// The functions that are the language item "abort", by path.
+    pub abort_fns: BTreeSet<String>,
+    /// The language item "unreachable": a call of it is Core's `absurd`.
+    pub unreachable_fns: BTreeSet<String>,
     /// The interface of each trait with logical members, by the trait's
     /// path (`core.check.trait`).
     pub interfaces: BTreeMap<String, Interface>,
@@ -103,6 +107,11 @@ pub struct Env {
     /// Each implementation's witness and its associated types' snapshot
     /// types, by its path, where its trait has logical members.
     pub witnesses: BTreeMap<String, (c::Tm, Vec<c::Tm>)>,
+    /// Each run-time fn with generic logical parameters and proof
+    /// parameters, by its path: those parameters' names and the proof
+    /// parameters' propositions over them, from which a call finds the
+    /// arguments it leaves out.
+    pub fn_proofs: BTreeMap<String, (Vec<String>, Vec<c::Tm>)>,
     /// Each logic fn's type parameters with their bounds' traits, in
     /// order, by its path: what a call passes before its arguments.
     pub logic_generics: BTreeMap<String, Vec<(String, Vec<String>)>>,
@@ -250,14 +259,27 @@ impl Env {
             logic_fns: BTreeMap::new(),
             logic_types: BTreeMap::new(),
             gives: BTreeMap::new(),
+            abort_fns: BTreeSet::new(),
+            unreachable_fns: BTreeSet::new(),
             interfaces: BTreeMap::new(),
             logic_decls: BTreeSet::new(),
             impl_members: BTreeMap::new(),
             witnesses: BTreeMap::new(),
+            fn_proofs: BTreeMap::new(),
             logic_generics: BTreeMap::new(),
         };
         for d in decls {
             let path = d.path_of(d.path).to_string();
+            if let t::DeclKind::Fn(f) = &d.kind
+                && f.attrs.lang.as_deref() == Some(ABORT)
+            {
+                env.abort_fns.insert(path.clone());
+            }
+            if let t::DeclKind::Fn(f) = &d.kind
+                && f.attrs.lang.as_deref() == Some(UNREACHABLE)
+            {
+                env.unreachable_fns.insert(path.clone());
+            }
             match &d.kind {
                 t::DeclKind::Fn(f) if !f.gives.is_empty() => {
                     env.gives.insert(path, f.gives.len());
@@ -403,6 +425,32 @@ impl Env {
             }
             env.witnesses.extend(found);
         }
+        // What a call infers a run-time fn's generic logical arguments from.
+        let mut fn_proofs = BTreeMap::new();
+        for d in decls {
+            let t::DeclKind::Fn(f) = &d.kind else {
+                continue;
+            };
+            let proofs = proof_params(d, f).0.len();
+            if f.generic.is_empty() || proofs == 0 {
+                continue;
+            }
+            let names = local_names(f);
+            if let Ok((sig, _)) = (Types { env: &env, d }).sig(f, &names) {
+                let props = sig.needs[..proofs]
+                    .iter()
+                    .map(|q| match &q.ty {
+                        c::LogicalTy::Ty { r#type } => r#type.clone(),
+                        _ => c::Tm::Unrepresented {
+                            what: "a proof parameter's proposition".into(),
+                        },
+                    })
+                    .collect();
+                let generics = sig.generic.iter().map(|(x, _)| x.clone()).collect();
+                fn_proofs.insert(d.path_of(d.path).to_string(), (generics, props));
+            }
+        }
+        env.fn_proofs = fn_proofs;
         for d in decls {
             let path = d.path_of(d.path).to_string();
             match &d.kind {
@@ -695,9 +743,26 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             let (body, origins, prims) = match &f.body {
                 Some(b) => {
                     let scope = sig.type_params.clone();
-                    let body = Body::new(tys, f, names, scope, d.node, sig.drop_def)?;
+                    let body = Body::new(
+                        tys,
+                        f,
+                        names,
+                        scope,
+                        d.node,
+                        sig.drop_def,
+                        result_gives(&sig),
+                    )?;
                     let ((s, chain), prims) = body.run(b)?;
                     (Some(s), Origins { chain }, prims)
+                }
+                // The language item "abort" is Core's `abort &k`, `k` its
+                // one permission, `&Abort` (`core.check.abort`).
+                None if f.attrs.lang.as_deref() == Some(ABORT) => {
+                    let [k] = sig.needs.as_slice() else {
+                        return unsupported(d.node, "an `abort` item without one permission");
+                    };
+                    let body = c::Stmt::Abort { k: k.name.clone() };
+                    (Some(body), Origins::default(), BTreeMap::new())
                 }
                 // A primitive whose `gives` states its result: a body that
                 // calls the primitive, whose `gives` the search proves from
@@ -1889,7 +1954,9 @@ impl Types<'_> {
         // A function of `std` that is a primitive of the core carries its
         // language item and has no body (`core.check.intrinsic`).
         let intrinsic = match &f.attrs.lang {
+            // `abort` is Core's statement, not a primitive operation
             None => None,
+            Some(item) if item == ABORT || item == UNREACHABLE => None,
             Some(item) => match intrinsic_of_lang_item(item) {
                 Some((i, ty))
                     if f.body.is_none()
@@ -2295,6 +2362,61 @@ enum Frame {
     },
 }
 
+/// The language item that ends the process abnormally (RFC 0018).
+const ABORT: &str = "abort";
+const UNREACHABLE: &str = "unreachable";
+
+/// A form whose value comes from more than one arm.
+fn arms(e: &t::Expr) -> bool {
+    matches!(
+        e.kind,
+        t::ExprKind::Block(_)
+            | t::ExprKind::If { .. }
+            | t::ExprKind::IfLet { .. }
+            | t::ExprKind::Match { .. }
+    )
+}
+
+/// The `gives` of `sig` where a join can carry them: an owned result, and
+/// propositions about it, the parameters and the `final` values of the
+/// `&mut` parameters (not of a lent permission), with nothing left to
+/// fill. Each name a return gives a value is paired with the local whose
+/// content that value is: the result with its temporary (left empty
+/// here), a `final x` with `x`.
+fn result_gives(sig: &c::FnSig) -> Option<ResultGives> {
+    let params = if sig.drop_def {
+        sig.params.get(1..).unwrap_or(&[])
+    } else {
+        &sig.params[..]
+    };
+    let finals: Vec<(String, String)> = params
+        .iter()
+        .filter(|q| q.1.0 == c::Mode::Mut)
+        .map(|q| (c::kernel::final_name(&q.0), q.0.clone()))
+        .collect();
+    let ok = matches!(sig.ret, c::FnResult::Owned { .. })
+        && !sig.gives.is_empty()
+        && sig.gives.iter().all(|(_, a)| {
+            matches!(a, c::LogicalTy::Ty { .. })
+                && a.holes().is_empty()
+                && !a.any_var(&|x| x.starts_with("final ") && !finals.iter().any(|(f, _)| f == x))
+        });
+    let mut values = vec![(sig.result.clone(), String::new())];
+    values.extend(finals);
+    ok.then(|| ResultGives {
+        values,
+        gives: sig.gives.clone(),
+    })
+}
+
+/// What a join that carries a function's `gives` needs ([`result_gives`]).
+#[derive(Clone)]
+struct ResultGives {
+    /// The result's name, then each `final x` with `x`.
+    values: Vec<(String, String)>,
+    gives: Vec<(String, c::LogicalTy)>,
+}
+
 fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
     frames
         .into_iter()
@@ -2455,7 +2577,8 @@ struct Body<'a> {
     doomed: BTreeMap<String, Vec<String>>,
     /// The primitive operations called, by name.
     prims: BTreeMap<String, c::FnSig>,
-    /// The locals of the function's logic (`contract_locals`).
+    /// The locals of the function's logic (`contract_locals`), then the
+    /// proofs its body names.
     contract: Vec<t::LocalId>,
     /// The permissions of the function's `needs`, with their types.
     perms: Vec<(t::LocalId, t::TyId)>,
@@ -2470,6 +2593,15 @@ struct Body<'a> {
     /// The number of propositions the function gives: each return proves
     /// them, by holes the checker fills.
     gives: usize,
+    /// The result's name in `gives` and the propositions, where they are
+    /// about the result and the parameters alone (no `final` value): a
+    /// join that carries the result to the return carries them too.
+    result_gives: Option<ResultGives>,
+    /// The temporary that holds the body's tail value, which it returns.
+    result_temp: Option<String>,
+    /// For a join point the result reaches the return through, its
+    /// parameters: the `gives` at the value each arm jumps with.
+    join_proofs: BTreeMap<String, Vec<(String, c::LogicalTy)>>,
 }
 
 /// The state of the locals `scope` that every flow in `arrivals` agrees on:
@@ -2522,6 +2654,7 @@ impl<'a> Body<'a> {
         scope: Vec<c::TyParam>,
         at: t::NodeId,
         drop_def: bool,
+        result_gives: Option<ResultGives>,
     ) -> R<Body<'a>> {
         if f.gives
             .iter()
@@ -2574,6 +2707,9 @@ impl<'a> Body<'a> {
             next_id: 0,
             aliases: BTreeMap::new(),
             gives: f.gives.len(),
+            result_gives,
+            result_temp: None,
+            join_proofs: BTreeMap::new(),
         })
     }
 
@@ -2609,6 +2745,20 @@ impl<'a> Body<'a> {
         }
         if self.seg.tail.is_none() {
             let o = match &b.tail {
+                // A body ending in what does not return, a call of a `!`
+                // function: that `!` value is its result
+                // (`core.check.return`).
+                Some(e)
+                    if matches!(e.kind, t::ExprKind::Call { .. })
+                        && self.ty(e)? == c::Ty::Never =>
+                {
+                    let x = self.temp(c::Ty::Never);
+                    let p = c::Place::Loc { x: x.clone() };
+                    self.expr_into(e, Dest::Place(p.clone(), e.node))?;
+                    self.seg.flow.whole.remove(&x);
+                    c::Operand::Move { p }
+                }
+                Some(e) if self.result_gives.is_some() && arms(e) => self.result_operand(e)?,
                 Some(e) => self.operand(e)?,
                 None => c::Operand::Const { c: c::Const::Unit },
             };
@@ -3150,10 +3300,11 @@ impl<'a> Body<'a> {
                 children,
             }],
         );
+        let params = self.join_proofs.remove(&j).unwrap_or_default();
         self.push(Frame::Join {
             j,
             listed,
-            params: vec![],
+            params,
             rest,
         });
         self.seg.flow = flow;
@@ -3203,7 +3354,7 @@ impl<'a> Body<'a> {
             self.end_to(depth)?;
             let flow = self.seg.flow.clone();
             let s = match exit {
-                Exit::Jump(j) => c::Stmt::Jump { j, args: vec![] },
+                Exit::Jump(j) => self.jump(j),
                 Exit::Continue(i) => c::Stmt::Continue {
                     l: self.loops[i].l.clone(),
                     args: vec![],
@@ -3336,7 +3487,7 @@ impl<'a> Body<'a> {
             } if e.role == t::Role::Proof => {
                 let x = self.local(*local);
                 self.fact(x, e)?;
-                // a logical name from here on
+                // a logical local of the body from here on
                 self.contract.push(*local);
             }
             t::Stmt::Expr(e) if e.role == t::Role::Proof => {
@@ -3539,6 +3690,40 @@ impl<'a> Body<'a> {
                 let k = self.names[x.0 as usize].clone();
                 if !self.ended() {
                     self.end_with(c::Stmt::Abort { k }, vec![]);
+                }
+                Ok(())
+            }
+            // A call of the language item "abort" is Core's `abort &k`
+            // itself, `k` the permission its `needs` entry lends, so the
+            // path ends here (`core.check.abort`).
+            K::Call { callee, needs, .. }
+                if self.tys.env.abort_fns.contains(&self.tys.path(callee.item)) =>
+            {
+                let entries = self.entries(e.node, needs)?;
+                let [c::LArg::Perm { k, .. }] = entries.as_slice() else {
+                    return unsupported(e.node, "an `abort` call without one permission");
+                };
+                if !self.ended() {
+                    self.end_with(c::Stmt::Abort { k: k.clone() }, vec![]);
+                }
+                Ok(())
+            }
+            // A call of the language item "unreachable" is Core's
+            // `absurd p`: its proof of `False` ends the path
+            // (`core.check.absurd`, `logic.unreachable`).
+            K::Call { callee, args, .. }
+                if self
+                    .tys
+                    .env
+                    .unreachable_fns
+                    .contains(&self.tys.path(callee.item)) =>
+            {
+                let [p] = args.as_slice() else {
+                    return unsupported(e.node, "an `unreachable` call without one proof");
+                };
+                let t = self.logic_term(p)?;
+                if !self.ended() {
+                    self.end_with(c::Stmt::Absurd { t }, vec![]);
                 }
                 Ok(())
             }
@@ -3754,6 +3939,7 @@ impl<'a> Body<'a> {
         };
         let j = self.fresh("j");
         let h = self.fresh("h");
+        self.result_join(&j, &dest);
         let base = self.seg.flow.clone();
         let depth = base.scope.len();
         let (((s1, w1), (s2, w2)), arrivals) = self.with_drops(&j, &base.scope, |fx| {
@@ -3796,10 +3982,11 @@ impl<'a> Body<'a> {
                 children,
             }],
         );
+        let params = self.join_proofs.remove(&j).unwrap_or_default();
         self.push(Frame::Join {
             j,
             listed,
-            params: vec![],
+            params,
             rest,
         });
         self.seg.flow = flow;
@@ -4010,6 +4197,75 @@ impl<'a> Body<'a> {
         }
     }
 
+    /// The body's tail `e`, a form with arms, into a temporary whose joins
+    /// carry the `gives` (`Body::join_proofs`), so that each arm proves
+    /// them with its own facts.
+    fn result_operand(&mut self, e: &t::Expr) -> R<c::Operand> {
+        let ty = self.ty(e)?;
+        if ty == c::Ty::Never {
+            return self.operand(e);
+        }
+        let copy = self.copy(&ty);
+        let x = self.temp(ty);
+        self.result_temp = Some(x.clone());
+        let p = c::Place::Loc { x: x.clone() };
+        self.expr_into(e, Dest::Place(p.clone(), e.node))?;
+        Ok(if copy {
+            c::Operand::Copy { p }
+        } else {
+            self.seg.flow.whole.remove(&x);
+            c::Operand::Move { p }
+        })
+    }
+
+    /// Where `dest` is the body's result, make the join point `j` carry
+    /// the `gives` at the result's value there.
+    fn result_join(&mut self, j: &str, dest: &Dest) {
+        let (Dest::Place(c::Place::Loc { x }, _), Some(r), Some(rg)) =
+            (dest, &self.result_temp, &self.result_gives)
+        else {
+            return;
+        };
+        if x != r {
+            return;
+        }
+        let ResultGives { values, gives } = rg.clone();
+        let mut params = vec![];
+        let mut named = vec![];
+        for (g, a) in gives {
+            // each value is the content of its local at the jump
+            let mut subst: Vec<(String, c::Tm)> = values
+                .iter()
+                .map(|(v, local)| {
+                    let id = self.next_id;
+                    self.next_id += 1;
+                    let x = if local.is_empty() { x } else { local };
+                    (v.clone(), c::Tm::Now { id, x: x.clone() })
+                })
+                .collect();
+            subst.extend(named.iter().cloned());
+            let y = self.fresh("gives");
+            params.push((y.clone(), a.subst(&subst)));
+            named.push((g, c::Tm::Var { x: y }));
+        }
+        self.join_proofs.insert(j.to_string(), params);
+    }
+
+    /// A jump to `j`, with a hole for each proof it carries.
+    fn jump(&mut self, j: String) -> c::Stmt {
+        let n = self.join_proofs.get(&j).map_or(0, Vec::len);
+        let args = (0..n)
+            .map(|_| {
+                let id = self.next_id;
+                self.next_id += 1;
+                c::LArg::Term {
+                    t: c::Tm::Hole { id },
+                }
+            })
+            .collect();
+        c::Stmt::Jump { j, args }
+    }
+
     fn operands(&mut self, es: &[t::Expr]) -> R<Vec<c::Operand>> {
         es.iter().map(|e| self.operand(e)).collect()
     }
@@ -4092,16 +4348,81 @@ impl<'a> Body<'a> {
         }
     }
 
-    fn target(&self, node: t::NodeId, callee: &t::Callee) -> R<c::Target> {
-        let path = self.tys.path(callee.item);
-        let indices = callee
+    /// A call's generic logical arguments: each written one, and each left
+    /// out found where the callee's proof parameters' propositions meet the
+    /// proof arguments' (first-order, no unfolding; the checker checks the
+    /// call).
+    fn call_indices(
+        &mut self,
+        node: t::NodeId,
+        callee: &t::Callee,
+        args: &[t::Expr],
+    ) -> R<Vec<c::Tm>> {
+        if !callee
             .logical
             .iter()
-            .map(|a| {
-                self.tys
-                    .term(a, &mut logic::Scope::new(&self.contract, &[], &self.names))
+            .any(|a| matches!(a.kind, t::ExprKind::Hole))
+        {
+            return self.indices(callee);
+        }
+        let path = self.tys.path(callee.item);
+        let Some((generics, props)) = self.tys.env.fn_proofs.get(&path) else {
+            return unsupported(node, "a generic logical argument left to infer");
+        };
+        let mut solved: Vec<(String, Option<c::Tm>)> = vec![];
+        for (g, a) in generics.iter().zip(&callee.logical) {
+            let known = match a.kind {
+                t::ExprKind::Hole => None,
+                _ => Some(self.logic_term(a)?),
+            };
+            solved.push((g.clone(), known));
+        }
+        let proofs = args
+            .iter()
+            .filter(|a| matches!(self.tys.d.ty(a.ty), t::Ty::Proof(_)));
+        for (a, pattern) in proofs.zip(props) {
+            let mut s = logic::Scope::in_body(&self.contract, &self.names, self.next_id);
+            let (given, _) = self.tys.entry_type(a.node, a.ty, &mut s)?;
+            self.next_id = s.next_id.unwrap_or(self.next_id);
+            if let c::LogicalTy::Ty { r#type } = given {
+                logic::first_order_match(pattern, &r#type, &mut solved);
+            }
+        }
+        solved
+            .into_iter()
+            .map(|(_, t)| match t {
+                Some(t) => Ok(t),
+                None => unsupported(
+                    node,
+                    "a generic logical argument this call does not determine",
+                ),
             })
-            .collect::<R<Vec<_>>>()?;
+            .collect()
+    }
+
+    fn indices(&self, callee: &t::Callee) -> R<Vec<c::Tm>> {
+        callee
+            .logical
+            .iter()
+            .map(|a| match a.kind {
+                t::ExprKind::Hole => {
+                    unsupported(a.node, "a generic logical argument left to infer")
+                }
+                _ => self
+                    .tys
+                    .term(a, &mut logic::Scope::new(&self.contract, &[], &self.names)),
+            })
+            .collect()
+    }
+
+    fn target(&self, node: t::NodeId, callee: &t::Callee) -> R<c::Target> {
+        let indices = self.indices(callee)?;
+        self.target_at(node, callee, indices)
+    }
+
+    /// The callee at its type and logical arguments.
+    fn target_at(&self, node: t::NodeId, callee: &t::Callee, indices: Vec<c::Tm>) -> R<c::Target> {
+        let path = self.tys.path(callee.item);
         let types = callee
             .types
             .iter()
@@ -4196,6 +4517,25 @@ impl<'a> Body<'a> {
                 {
                     c::LArg::Term {
                         t: c::kernel::c("PUnit.unit", &[1]),
+                    }
+                }
+                // A shared entry of a type that is no permission type the
+                // core knows (an associated `Token`) is a logical value of
+                // the callee's signature, as `entry_type` reads it: the
+                // caller's own entry of that type is passed as a term.
+                t::Entry::Perm {
+                    ty,
+                    mode: t::Mode::Shr,
+                } if !self.tys.perm_ty(*ty) => {
+                    match self.perms.iter().find(|(_, u)| u == ty) {
+                        Some((x, _)) => c::LArg::Term {
+                            t: c::Tm::Var {
+                                x: self.names[x.0 as usize].clone(),
+                            },
+                        },
+                        None => {
+                            return unsupported(node, "a permission the caller does not hold");
+                        }
                     }
                 }
                 t::Entry::Perm { ty, mode: m } => match self.perms.iter().find(|(_, u)| u == ty) {
@@ -4432,7 +4772,8 @@ impl<'a> Body<'a> {
                 args,
                 needs,
             } => {
-                let f = self.target(e.node, callee)?;
+                let indices = self.call_indices(e.node, callee, args)?;
+                let f = self.target_at(e.node, callee, indices)?;
                 // proof arguments first, as the callee's `needs` entries
                 let (proofs, args): (Vec<&t::Expr>, Vec<&t::Expr>) = args
                     .iter()
@@ -4615,6 +4956,13 @@ enum ArmExit {
 
 impl<'a> Body<'a> {
     fn match_(&mut self, scrutinee: &t::Expr, arms: &[t::Arm], dest: Dest) -> R<()> {
+        // `match p {}` on a proof of `False` ends the path
+        // (`core.check.absurd`, `logic.unreachable`).
+        if arms.is_empty() && matches!(self.tys.d.ty(scrutinee.ty), t::Ty::Proof(_)) {
+            let t = self.logic_term(scrutinee)?;
+            self.end_with(c::Stmt::Absurd { t }, vec![]);
+            return Ok(());
+        }
         let names: Vec<_> = arms.iter().map(|a| a.name.map(|h| (h, true))).collect();
         self.match_named(scrutinee, arms, &names, dest)
     }
@@ -4627,13 +4975,6 @@ impl<'a> Body<'a> {
         names: &[Option<(t::LocalId, bool)>],
         dest: Dest,
     ) -> R<()> {
-        // `match p {}` on a proof of `False` ends the path
-        // (`core.check.absurd`, `logic.unreachable`).
-        if arms.is_empty() && matches!(self.tys.d.ty(scrutinee.ty), t::Ty::Proof(_)) {
-            let t = self.logic_term(scrutinee)?;
-            self.end_with(c::Stmt::Absurd { t }, vec![]);
-            return Ok(());
-        }
         let (place, by_value) = self.matched(scrutinee)?;
         if self.ended() {
             return Ok(());
@@ -4801,6 +5142,7 @@ impl<'a> Body<'a> {
         // The code after the match, and a join point for each arm reached
         // on more than one path.
         let end = self.fresh("j");
+        self.result_join(&end, &dest);
         let base = self.seg.flow.clone();
         let depth = base.scope.len();
         let mut exits = vec![];
@@ -4899,10 +5241,11 @@ impl<'a> Body<'a> {
             return Ok(());
         }
         let (flow, listed) = self.merge(&base.scope, &ends, &written);
+        let params = self.join_proofs.remove(&end).unwrap_or_default();
         self.push(Frame::Join {
             j: end,
             listed,
-            params: vec![],
+            params,
             rest,
         });
         self.seg.flow = flow;
@@ -4950,6 +5293,7 @@ impl<'a> Body<'a> {
         dest: Dest,
     ) -> R<()> {
         let end = self.fresh("j");
+        self.result_join(&end, &dest);
         let je = self.fresh("j");
         let base = self.seg.flow.clone();
         let depth = base.scope.len();
@@ -5018,10 +5362,11 @@ impl<'a> Body<'a> {
             return Ok(());
         }
         let (flow, listed) = self.merge(&base.scope, &ends, &written);
+        let params = self.join_proofs.remove(&end).unwrap_or_default();
         self.push(Frame::Join {
             j: end,
             listed,
-            params: vec![],
+            params,
             rest,
         });
         self.seg.flow = flow;
@@ -5321,13 +5666,8 @@ impl<'a> Body<'a> {
         self.end_to(inner)?;
         self.end_to(outer)?;
         arrivals.push((end.to_string(), self.seg.flow.clone()));
-        self.end_with(
-            c::Stmt::Jump {
-                j: end.to_string(),
-                args: vec![],
-            },
-            vec![],
-        );
+        let jump = self.jump(end.to_string());
+        self.end_with(jump, vec![]);
         Ok(())
     }
 

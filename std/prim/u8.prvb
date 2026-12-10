@@ -3,7 +3,7 @@
 // The methods of `u8`, a 8-bit integer (`types.primitive`). `u8` itself
 // is declared by `mod.std.builtin`.
 
-use std::logical::{pow2, shl, shr, count_finite, widen};
+use std::logical::{pow, pow_int, pow2, shl, shr, count_finite, widen};
 use std::ops::{Assurance, Add, Sub, Mul, Div, Rem, Shl, Shr, BitAnd, BitOr, BitXor, Neg, Not,
     AddAssign, SubAssign, MulAssign, DivAssign, RemAssign, ShlAssign, ShrAssign,
     BitAndAssign, BitOrAssign, BitXorAssign};
@@ -51,6 +51,24 @@ impl u8 {
         gives(@(r === (self * b) % pow2(8) && (o <==> self * b >= pow2(8))));
     pub fn saturating_mul(self, b: u8) -> (r: u8)
         gives(@((self * b < pow2(8) ==> r === self * b) && (self * b >= pow2(8) ==> r === 255)))
+    { .. }
+
+    // Powers (`ops.int.variants`): `pow` needs the result to fit, like `*`.
+    pub fn pow(self, exp: u32) -> (r: u8)
+        needs(@(pow(self, exp) < pow2(8)))
+        gives(@(r === pow(self, exp)))
+    { .. }
+    pub fn wrapping_pow(self, exp: u32) -> (r: u8)
+        gives(@(r === pow(self, exp) % pow2(8)))
+    { .. }
+    pub fn checked_pow(self, exp: u32) -> (r: Option<u8>)
+        gives(@(match r { Some(v) => v === pow(self, exp), None => pow(self, exp) >= pow2(8) }))
+    { .. }
+    pub fn overflowing_pow(self, exp: u32) -> (r: u8, o: bool)
+        gives(@(r === pow(self, exp) % pow2(8) && (o <==> pow(self, exp) >= pow2(8))))
+    { .. }
+    pub fn saturating_pow(self, exp: u32) -> (r: u8)
+        gives(@((pow(self, exp) < pow2(8) ==> r === pow(self, exp)) && (pow(self, exp) >= pow2(8) ==> r === 255)))
     { .. }
 
     pub fn wrapping_neg(self) -> (r: u8)

@@ -1358,6 +1358,23 @@ impl CheckedLogicEnv {
         Ok(self.kernel.output(term))
     }
 
+    /// The weak head normal form of an open term under a checked telescope
+    /// that unfolds no named definition: beta, let, iota and primitive
+    /// steps only. A proof-search convenience, not a certificate.
+    pub fn whnf_opaque_in_context<'a>(
+        &mut self,
+        domains: impl IntoIterator<Item = &'a Term>,
+        term: &Term,
+    ) -> Result<Term> {
+        let mut context = self.checked_context(domains)?;
+        let term = self.kernel.input(term)?;
+        self.kernel.infer(&mut context, term)?;
+        let old = std::mem::replace(&mut self.kernel.preserve_definitions, true);
+        let result = self.kernel.whnf(&mut context, term);
+        self.kernel.preserve_definitions = old;
+        result.map(|term| self.kernel.output(term))
+    }
+
     /// The universe level of an open type under a checked telescope.
     pub fn sort_in_context<'a>(
         &mut self,
@@ -1439,6 +1456,33 @@ impl CheckedLogicEnv {
         let right_type = self.kernel.infer(&mut scope, right)?;
         Ok(self.kernel.equal(&mut scope, left_type, right_type)?
             && self.kernel.equal(&mut scope, left, right)?)
+    }
+
+    /// The first of `candidates` definitionally equal to `target`, all
+    /// open under one telescope, which is checked once. A candidate that
+    /// does not type check is passed over. A proof-search convenience:
+    /// the proof built from it is checked again.
+    pub fn first_equal_in_context<'a>(
+        &mut self,
+        domains: impl IntoIterator<Item = &'a Term>,
+        target: &Term,
+        candidates: &[Term],
+    ) -> Result<Option<usize>> {
+        let mut context = self.checked_context(domains)?;
+        let target = self.kernel.input(target)?;
+        self.kernel.infer(&mut context, target)?;
+        for (i, c) in candidates.iter().enumerate() {
+            let Ok(c) = self.kernel.input(c) else {
+                continue;
+            };
+            if self.kernel.infer(&mut context, c).is_err() {
+                continue;
+            }
+            if self.kernel.equal(&mut context, c, target).unwrap_or(false) {
+                return Ok(Some(i));
+            }
+        }
+        Ok(None)
     }
 
     fn checked_context<'a>(

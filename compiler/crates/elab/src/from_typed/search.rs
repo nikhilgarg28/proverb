@@ -31,7 +31,102 @@ impl c::check::Search for FactSearch {
         l: &[(String, c::LogicalTy)],
         a: &c::LogicalTy,
     ) -> Option<c::Tm> {
-        derive(k, l, a)
+        solve(k, l, a)
+    }
+
+    fn complete(
+        &self,
+        k: &c::kernel::Kernel<'_>,
+        l: &[(String, c::LogicalTy)],
+        t: &c::Tm,
+        a: &c::LogicalTy,
+    ) -> Option<Vec<(u32, c::Tm)>> {
+        complete_holes(k, l, t, a)
+    }
+}
+
+/// A term for each hole of `t`, written where a term of type `a` is
+/// wanted. A call written at its type (`let x: T = f(..); x`) whose
+/// logical arguments are holes finds them by matching `T` with the type
+/// wanted (first-order, no unfolding); each proof hole, written at its
+/// goal outside any binder, is then the search's at that goal.
+pub(super) fn complete_holes(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    t: &c::Tm,
+    a: &c::LogicalTy,
+) -> Option<Vec<(u32, c::Tm)>> {
+    let mut fills: Vec<(u32, c::Tm)> = vec![];
+    if let (c::Tm::LetE { ty, value, body }, c::LogicalTy::Ty { r#type: want }) = (t, a)
+        && **body == (c::Tm::Bound { i: 0 })
+        && !matches!(**value, c::Tm::Hole { .. })
+    {
+        let name = |id: u32| format!("?hole{id}");
+        let metas: Vec<u32> = ty.holes().into_iter().map(|(i, _)| i).collect();
+        let as_vars: Vec<(u32, c::Tm)> = metas
+            .iter()
+            .map(|i| (*i, c::Tm::Var { x: name(*i) }))
+            .collect();
+        let pattern = ty.fill(&as_vars);
+        let mut solved: Vec<(String, Option<c::Tm>)> =
+            metas.iter().map(|i| (name(*i), None)).collect();
+        super::logic::first_order_match(&pattern, want, &mut solved);
+        for (i, (_, v)) in metas.iter().zip(solved) {
+            fills.push((*i, v?));
+        }
+    }
+    proofs(k, l, t, 0, &mut fills)?;
+    t.holes()
+        .iter()
+        .all(|(i, _)| fills.iter().any(|(j, _)| j == i))
+        .then_some(fills)
+}
+
+/// The proof holes of `t` under `depth` binders, each solved at its goal
+/// with the holes `fills` already has filled in.
+fn proofs(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    t: &c::Tm,
+    depth: u32,
+    fills: &mut Vec<(u32, c::Tm)>,
+) -> Option<()> {
+    match t {
+        c::Tm::LetE { ty, value, body }
+            if matches!(**value, c::Tm::Hole { .. }) && **body == (c::Tm::Bound { i: 0 }) =>
+        {
+            let c::Tm::Hole { id } = **value else {
+                return None;
+            };
+            if depth > 0 || fills.iter().any(|(j, _)| *j == id) {
+                return (depth == 0).then_some(());
+            }
+            let goal = ty.fill(fills);
+            proofs(k, l, &goal, depth, fills)?;
+            let goal = goal.fill(fills);
+            if !goal.holes().is_empty() {
+                return None;
+            }
+            let goal = c::LogicalTy::Ty { r#type: goal };
+            // what the search proposes is checked before it is taken
+            let p = solve(k, l, &goal).filter(|p| k.has_type(l, p, &goal))?;
+            fills.push((id, p));
+            Some(())
+        }
+        c::Tm::App { f, a } => {
+            proofs(k, l, f, depth, fills)?;
+            proofs(k, l, a, depth, fills)
+        }
+        c::Tm::LetE { ty, value, body } => {
+            proofs(k, l, ty, depth, fills)?;
+            proofs(k, l, value, depth, fills)?;
+            proofs(k, l, body, depth + 1, fills)
+        }
+        c::Tm::Lam { domain, body } | c::Tm::Pi { domain, body } => {
+            proofs(k, l, domain, depth, fills)?;
+            proofs(k, l, body, depth + 1, fills)
+        }
+        _ => Some(()),
     }
 }
 
@@ -41,18 +136,33 @@ fn fact(
     l: &[(String, c::LogicalTy)],
     a: &c::LogicalTy,
 ) -> Option<c::Tm> {
-    if let Some((x, _)) = l
-        .iter()
-        .rev()
-        .find(|(_, b)| matches!(b, c::LogicalTy::Ty { .. }) && k.conv(l, b, a))
-    {
-        return Some(c::Tm::Var { x: x.clone() });
-    }
-    facts(l)
+    let c::LogicalTy::Ty { r#type: goal } = a else {
+        return l
+            .iter()
+            .rev()
+            .find(|(_, b)| matches!(b, c::LogicalTy::Ty { .. }) && k.conv(l, b, a))
+            .map(|(x, _)| c::Tm::Var { x: x.clone() });
+    };
+    // The facts in scope, newest first, then the parts of conjunctions,
+    // compared with the goal in one pass of the kernel.
+    let parts: Vec<(c::Tm, c::Tm)> = facts(l)
         .into_iter()
         .filter(|(p, _)| !matches!(p, c::Tm::Var { .. }))
-        .find(|(_, b)| k.conv(l, &c::LogicalTy::Ty { r#type: b.clone() }, a))
-        .map(|(p, _)| p)
+        .collect();
+    let mut proofs: Vec<c::Tm> = vec![];
+    let mut props: Vec<&c::Tm> = vec![];
+    for (x, b) in l.iter().rev() {
+        if let c::LogicalTy::Ty { r#type } = b {
+            proofs.push(c::Tm::Var { x: x.clone() });
+            props.push(r#type);
+        }
+    }
+    for (p, b) in &parts {
+        proofs.push(p.clone());
+        props.push(b);
+    }
+    let i = k.first_same(l, goal, &props)?;
+    Some(proofs.swap_remove(i))
 }
 
 /// [`facts`], for the `linear` procedure.
@@ -165,6 +275,103 @@ fn facts(l: &[(String, c::LogicalTy)]) -> Vec<(c::Tm, c::Tm)> {
         }
     }
     out
+}
+
+/// A logical `if` goal, `Bool.rec M F T d (Eq.refl d)` (the condition
+/// `d`, each branch under its proof of `d = v`), by cases on `d`: with
+/// the motive `fun x => (e: d = x) -> Bool.rec M F T x e`, each case is
+/// its branch under the fact `d = v` (the recursor at a constructor
+/// reduces), or, where the facts refute `d = v`, by `False.elim`.
+fn if_split(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::Tm,
+) -> Option<c::Tm> {
+    use super::holes::shift;
+    let Some(("Bool.rec", [1], args)) = spine(goal) else {
+        return None;
+    };
+    let [m, f, t, d, e] = args.as_slice() else {
+        return None;
+    };
+    let refl = apps(
+        c::kernel::c("Eq.refl", &[1]),
+        [c::kernel::bool_ty(), (*d).clone()],
+    );
+    if **e != refl || closed_bool(d) {
+        return None;
+    }
+    let bool_ty = c::kernel::bool_ty;
+    let rec = |m: c::Tm, f: c::Tm, t: c::Tm, x: c::Tm, e: c::Tm| {
+        apps(c::kernel::c("Bool.rec", &[1]), [m, f, t, x, e])
+    };
+    // `fun x: Bool => (e: d = x) -> Bool.rec M F T x e`
+    let motive = c::Tm::Lam {
+        domain: Box::new(bool_ty()),
+        body: Box::new(c::Tm::Pi {
+            domain: Box::new(c::kernel::eq(bool_ty(), shift(d, 1), c::Tm::Bound { i: 0 })),
+            body: Box::new(rec(
+                shift(m, 2),
+                shift(f, 2),
+                shift(t, 2),
+                c::Tm::Bound { i: 1 },
+                c::Tm::Bound { i: 0 },
+            )),
+        }),
+    };
+    let case = |v: bool| -> Option<c::Tm> {
+        let is = c::kernel::eq(bool_ty(), (*d).clone(), bool_const(v));
+        // `(e: d = v) -> Bool.rec M F T v e`
+        let branch = c::Tm::Pi {
+            domain: Box::new(is.clone()),
+            body: Box::new(rec(
+                shift(m, 1),
+                shift(f, 1),
+                shift(t, 1),
+                bool_const(v),
+                c::Tm::Bound { i: 0 },
+            )),
+        };
+        let refuted = || {
+            let no = c::Tm::Pi {
+                domain: Box::new(is.clone()),
+                body: Box::new(konst("False")),
+            };
+            let p = solve(k, l, &c::LogicalTy::Ty { r#type: no })?;
+            let c::Tm::Pi { body, .. } = &branch else {
+                unreachable!()
+            };
+            Some(c::Tm::Lam {
+                domain: Box::new(is.clone()),
+                body: Box::new(apps(
+                    c::kernel::c("False.elim", &[0]),
+                    [
+                        (**body).clone(),
+                        c::kernel::app(shift(&p, 1), c::Tm::Bound { i: 0 }),
+                    ],
+                )),
+            })
+        };
+        refuted().or_else(|| {
+            solve(
+                k,
+                l,
+                &c::LogicalTy::Ty {
+                    r#type: branch.clone(),
+                },
+            )
+        })
+    };
+    let (no, yes) = (case(false)?, case(true)?);
+    Some(apps(
+        c::kernel::c("Bool.rec", &[0]),
+        [motive, no, yes, (*d).clone(), refl],
+    ))
+}
+
+/// `Bool.true` or `Bool.false`.
+fn closed_bool(t: &c::Tm) -> bool {
+    *t == bool_const(true) || *t == bool_const(false)
 }
 
 /// `False` from a decided fact `t = b` on `Bool` whose opposite `t = !b`
@@ -284,6 +491,148 @@ fn opening(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm
     k.has_type(l, &proof, &a).then_some(proof)
 }
 
+/// A proof of `a` from the facts `l`: the steps, then once more with the
+/// facts one forward step adds. The forward step is taken where the facts
+/// grow (here, under an [`intro`], in a case of [`bool_split`]), never in
+/// another subgoal, so that a failing search does not repeat every step
+/// at each level.
+pub(super) fn solve(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    a: &c::LogicalTy,
+) -> Option<c::Tm> {
+    // A field of a record value written out is that value (iota, no
+    // unfolding): a tuple result's parts read where the result is known.
+    let a = match a {
+        c::LogicalTy::Ty { r#type } if has_record_field(r#type) => &c::LogicalTy::Ty {
+            r#type: record_fields(r#type),
+        },
+        _ => a,
+    };
+    derive(k, l, a).or_else(|| forward_step(k, l, a))
+}
+
+fn has_record_field(t: &c::Tm) -> bool {
+    match t {
+        c::Tm::Field { t, .. } => matches!(**t, c::Tm::Record { .. }) || has_record_field(t),
+        c::Tm::App { f, a } => has_record_field(f) || has_record_field(a),
+        c::Tm::Lam { domain, body } | c::Tm::Pi { domain, body } => {
+            has_record_field(domain) || has_record_field(body)
+        }
+        c::Tm::LetE { ty, value, body } => {
+            has_record_field(ty) || has_record_field(value) || has_record_field(body)
+        }
+        c::Tm::Record { values, .. } | c::Tm::Variant { values, .. } => {
+            values.iter().any(has_record_field)
+        }
+        _ => false,
+    }
+}
+
+/// `t` with each field of a record value written out replaced by that
+/// field's value.
+fn record_fields(t: &c::Tm) -> c::Tm {
+    let go = |t: &c::Tm| Box::new(record_fields(t));
+    match t {
+        c::Tm::Field { t: r, f } => match record_fields(r) {
+            c::Tm::Record {
+                s: c::Shape::Record { fields, .. },
+                values,
+            } if fields.len() == values.len() => match fields.iter().position(|(g, _)| g == f) {
+                Some(i) => values[i].clone(),
+                None => c::Tm::Field {
+                    t: go(r),
+                    f: f.clone(),
+                },
+            },
+            r => c::Tm::Field {
+                t: Box::new(r),
+                f: f.clone(),
+            },
+        },
+        c::Tm::App { f, a } => apps(record_fields(f), [record_fields(a)]),
+        c::Tm::Lam { domain, body } => c::Tm::Lam {
+            domain: go(domain),
+            body: go(body),
+        },
+        c::Tm::Pi { domain, body } => c::Tm::Pi {
+            domain: go(domain),
+            body: go(body),
+        },
+        c::Tm::LetE { ty, value, body } => c::Tm::LetE {
+            ty: go(ty),
+            value: go(value),
+            body: go(body),
+        },
+        c::Tm::Record { s, values } => c::Tm::Record {
+            s: s.clone(),
+            values: values.iter().map(record_fields).collect(),
+        },
+        c::Tm::Variant { s, v, values } => c::Tm::Variant {
+            s: s.clone(),
+            v: v.clone(),
+            values: values.iter().map(record_fields).collect(),
+        },
+        _ => t.clone(),
+    }
+}
+
+/// The name of a fact [`forward_step`] adds.
+const FORWARD: &str = "$forward";
+
+/// The goal with the facts that one modus ponens step adds: for each fact
+/// `h : p -> q` in scope (a conjunction's part included) and a fact
+/// `a : p` there, the fact `q`, as `(fun (x: q) => ..) (h a)`. Once per
+/// search ([`solve`]), and only where the facts are syntactically the
+/// premise.
+fn forward_step(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    a: &c::LogicalTy,
+) -> Option<c::Tm> {
+    let known = facts(l);
+    let mut added: Vec<(c::Tm, c::Tm)> = vec![];
+    for (h, t) in &known {
+        let c::Tm::Pi { domain, body } = t else {
+            continue;
+        };
+        let Some(q) = super::holes::unshift(body, 1) else {
+            continue;
+        };
+        if q == konst("False")
+            || known.iter().any(|(_, u)| *u == q)
+            || added.iter().any(|(_, u)| *u == q)
+        {
+            continue;
+        }
+        let Some((p, _)) = known.iter().find(|(_, u)| u == &**domain) else {
+            continue;
+        };
+        added.push((apps(h.clone(), [p.clone()]), q));
+    }
+    if added.is_empty() {
+        return None;
+    }
+    let names: Vec<String> = (0..added.len()).map(|i| format!("{FORWARD}{i}")).collect();
+    let mut wider = l.to_vec();
+    for (x, (_, q)) in names.iter().zip(&added) {
+        wider.push((x.clone(), c::LogicalTy::Ty { r#type: q.clone() }));
+    }
+    let mut t = derive(k, &wider, a)?;
+    // each added fact bound to its proof, innermost last
+    for (x, (proof, q)) in names.iter().zip(&added).rev() {
+        let body = abstract_var(&t, x, 0)?;
+        t = c::Tm::App {
+            f: Box::new(c::Tm::Lam {
+                domain: Box::new(q.clone()),
+                body: Box::new(body),
+            }),
+            a: Box::new(proof.clone()),
+        };
+    }
+    Some(t)
+}
+
 pub(super) fn derive(
     k: &c::kernel::Kernel<'_>,
     l: &[(String, c::LogicalTy)],
@@ -296,6 +645,13 @@ pub(super) fn derive(
     if let c::Tm::LetE { value, body, .. } = goal {
         let goal = super::holes::instantiate(body, value);
         return derive(k, l, &c::LogicalTy::Ty { r#type: goal });
+    }
+    // A `match` goal on a known value is its arm: the recursor reduces by
+    // iota, unfolding no definition.
+    if spine(goal).is_some_and(|(h, _, _)| h.ends_with(".rec"))
+        && let Some(arm) = k.reduce_head(l, goal)
+    {
+        return derive(k, l, &c::LogicalTy::Ty { r#type: arm });
     }
     if let Some(t) = fact(k, l, a)
         .or_else(|| equation(k, l, goal))
@@ -312,6 +668,8 @@ pub(super) fn derive(
         .or_else(|| complete(k, l, goal))
         .or_else(|| intro(k, l, goal))
         .or_else(|| cases(k, l, goal))
+        .or_else(|| bool_split(k, l, goal))
+        .or_else(|| if_split(k, l, goal))
     {
         return Some(t);
     }
@@ -632,7 +990,8 @@ fn intro(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm) 
     ));
     // The body may use the hypothesis (`a && b` with `b` needing `a`).
     let body = super::holes::instantiate(body, &c::Tm::Var { x: h.clone() });
-    let proof = derive(k, &inner, &c::LogicalTy::Ty { r#type: body })?;
+    // a new fact, so the forward step is taken again
+    let proof = solve(k, &inner, &c::LogicalTy::Ty { r#type: body })?;
     Some(c::Tm::Lam {
         domain: domain.clone(),
         body: Box::new(abstract_var(&proof, &h, 0)?),
@@ -1089,7 +1448,8 @@ pub(super) fn abstract_term(t: &c::Tm, target: &c::Tm, depth: u32) -> Option<c::
             r: Box::new(abstract_term(r, target, depth)?),
             arms: abstract_all(arms, target, depth)?,
         },
-        c::Tm::ShapeTy { .. } | c::Tm::Unrepresented { .. } => t.clone(),
+        // A hole names no variable: its goal, beside it, is abstracted.
+        c::Tm::ShapeTy { .. } | c::Tm::Unrepresented { .. } | c::Tm::Hole { .. } => t.clone(),
         _ => return None,
     })
 }
@@ -1303,6 +1663,86 @@ fn cases(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm) 
         return Some(proof);
     }
     None
+}
+
+/// A goal `X = v` on `Bool` by cases on a `Bool` atom `b` of `X` that a
+/// fact in scope states something of (`b = true` in it) and that no fact
+/// decides yet: the goal from `b = false`, and from `b = true`, joined by
+/// `Bool.rec` at `fun x => b = x -> goal` and `Eq.refl b`. A connective's
+/// value under one of its operands' cases (`!r` from what `r` means).
+fn bool_split(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::Tm,
+) -> Option<c::Tm> {
+    use super::holes::shift;
+    let Some(("Eq", [1], args)) = spine(goal) else {
+        return None;
+    };
+    let [ty, x, _] = args.as_slice() else {
+        return None;
+    };
+    if **ty != c::kernel::bool_ty() {
+        return None;
+    }
+    fn atoms<'t>(t: &'t c::Tm, out: &mut Vec<&'t c::Tm>) {
+        match spine(t) {
+            Some(("Bool.not" | "Bool.and" | "Bool.or", _, args)) => {
+                for a in args {
+                    atoms(a, out);
+                }
+            }
+            Some(("Bool.true" | "Bool.false", _, _)) => {}
+            _ => out.push(t),
+        }
+    }
+    let mut found = vec![];
+    atoms(x, &mut found);
+    let facts = facts(l);
+    let is = |b: &c::Tm, v: bool| c::kernel::eq(c::kernel::bool_ty(), b.clone(), bool_const(v));
+    let b = found.into_iter().find(|b| {
+        let (yes, no) = (is(b, true), is(b, false));
+        !facts.iter().any(|(_, u)| *u == yes || *u == no)
+            && facts.iter().any(|(_, u)| occurs(&yes, u))
+    })?;
+    let branch = |v: bool| -> Option<c::Tm> {
+        let h = format!("$split{}", l.len());
+        let mut inner = l.to_vec();
+        inner.push((h.clone(), c::LogicalTy::Ty { r#type: is(b, v) }));
+        // a case adds a fact, so the forward step is taken again
+        let p = solve(
+            k,
+            &inner,
+            &c::LogicalTy::Ty {
+                r#type: goal.clone(),
+            },
+        )?;
+        Some(c::Tm::Lam {
+            domain: Box::new(is(b, v)),
+            body: Box::new(abstract_var(&p, &h, 0)?),
+        })
+    };
+    let (no, yes) = (branch(false)?, branch(true)?);
+    // `fun x: Bool => b = x -> goal`
+    let motive = c::Tm::Lam {
+        domain: Box::new(c::kernel::bool_ty()),
+        body: Box::new(c::Tm::Pi {
+            domain: Box::new(c::kernel::eq(
+                c::kernel::bool_ty(),
+                shift(b, 1),
+                c::Tm::Bound { i: 0 },
+            )),
+            body: Box::new(shift(goal, 2)),
+        }),
+    };
+    let refl = apps(
+        c::kernel::c("Eq.refl", &[1]),
+        [c::kernel::bool_ty(), b.clone()],
+    );
+    Some(apps(
+        c::kernel::c("Bool.rec", &[0]),
+        [motive, no, yes, b.clone(), refl],
+    ))
 }
 
 /// Any goal from facts `n : P -> False` and `p : P` both in scope (the

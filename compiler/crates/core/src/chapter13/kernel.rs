@@ -20,6 +20,7 @@ use crate::proof_kernel::{CheckedLogicEnv, Definition, Inductive, Term};
 use crate::runtime_model;
 use crate::syntax::ModelOrigin;
 use std::cell::RefCell;
+use std::rc::Rc;
 
 /// Type and term arguments for the parameters of a signature.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -151,6 +152,42 @@ pub fn embed(t: &Term) -> Tm {
             body: Box::new(embed(body)),
         },
         Term::Nat { value } => Tm::Nat { n: value.clone() },
+    }
+}
+
+/// An open kernel term under the binders `names` (the last innermost) as
+/// a term of the logic: its free indices name those binders.
+fn embed_named(t: &Term, names: &[String], depth: u32) -> Tm {
+    let go = |t: &Term, d: u32| Box::new(embed_named(t, names, d));
+    match t {
+        Term::Bound { index } if *index >= depth => {
+            let j = (*index - depth) as usize;
+            match names.len().checked_sub(j + 1) {
+                Some(k) => Tm::Var {
+                    x: names[k].clone(),
+                },
+                None => Tm::Bound { i: *index },
+            }
+        }
+        Term::App { r#fn, arg } => app(*go(r#fn, depth), *go(arg, depth)),
+        Term::Lam { domain, body } => Tm::Lam {
+            domain: go(domain, depth),
+            body: go(body, depth + 1),
+        },
+        Term::Pi { domain, body } => Tm::Pi {
+            domain: go(domain, depth),
+            body: go(body, depth + 1),
+        },
+        Term::LetE {
+            r#type,
+            value,
+            body,
+        } => Tm::LetE {
+            ty: go(r#type, depth),
+            value: go(value, depth),
+            body: go(body, depth + 1),
+        },
+        _ => embed(t),
     }
 }
 
@@ -820,7 +857,9 @@ fn admit(program: &Program) -> Result<CheckedLogicEnv, Unadmitted> {
 /// of the function being checked.
 pub struct Kernel<'p> {
     pub program: &'p Program,
-    env: RefCell<Result<CheckedLogicEnv, Unadmitted>>,
+    /// Shared by the kernels [`Kernel::scoped`] makes: the program's
+    /// definitions are admitted once.
+    env: Rc<RefCell<Result<CheckedLogicEnv, Unadmitted>>>,
     pub scope: Vec<TyParam>,
 }
 
@@ -1264,8 +1303,18 @@ impl<'p> Kernel<'p> {
     pub fn new(program: &'p Program) -> Kernel<'p> {
         Kernel {
             program,
-            env: RefCell::new(admit(program)),
+            env: Rc::new(RefCell::new(admit(program))),
             scope: vec![],
+        }
+    }
+
+    /// This kernel under the type parameters `scope`: the same admitted
+    /// environment, not admitted again.
+    pub fn scoped(&self, scope: Vec<TyParam>) -> Kernel<'p> {
+        Kernel {
+            program: self.program,
+            env: Rc::clone(&self.env),
+            scope,
         }
     }
 
@@ -1954,6 +2003,33 @@ impl<'p> Kernel<'p> {
         self.convertible(l, a, b).is_ok()
     }
 
+    /// The first of `candidates` the kernel converts to `t`, under `l`
+    /// lowered and checked once ([`Kernel::same`] for each, in one pass).
+    pub fn first_same(
+        &self,
+        l: &[(String, LogicalTy)],
+        t: &Tm,
+        candidates: &[&Tm],
+    ) -> Option<usize> {
+        if let Some(i) = candidates.iter().position(|u| *u == t) {
+            return Some(i);
+        }
+        let l = [self.scope_context(), l.to_vec()].concat();
+        let (names, types) = telescope(&self.program.inductives, &l);
+        let lowered = |t| lower(&self.program.inductives, &l, &names, &[], t);
+        let t = lowered(t).ok()?;
+        // a candidate the kernel does not represent is left out, by index
+        let (index, us): (Vec<usize>, Vec<Term>) = candidates
+            .iter()
+            .enumerate()
+            .filter_map(|(i, u)| Some((i, lowered(u).ok()?)))
+            .unzip();
+        let j = self
+            .with_env(|env| env.first_equal_in_context(&types, &t, &us))
+            .ok()??;
+        Some(index[j])
+    }
+
     /// Two logical terms the kernel converts to each other.
     pub fn same(&self, l: &[(String, LogicalTy)], t: &Tm, u: &Tm) -> bool {
         if t == u {
@@ -1967,6 +2043,20 @@ impl<'p> Kernel<'p> {
         };
         self.with_env(|env| env.equal_in_context(&types, &t, &u))
             .unwrap_or(false)
+    }
+
+    /// `t` with its head reduced by beta, let, iota and primitive steps,
+    /// unfolding no named definition; `None` when the kernel does not
+    /// represent it or it is already in that form. A proof-search
+    /// convenience: a proof of the result is checked against `t`.
+    pub fn reduce_head(&self, l: &[(String, LogicalTy)], t: &Tm) -> Option<Tm> {
+        let l = [self.scope_context(), l.to_vec()].concat();
+        let (names, types) = telescope(&self.program.inductives, &l);
+        let lowered = lower(&self.program.inductives, &l, &names, &[], t).ok()?;
+        let w = self
+            .with_env(|env| env.whnf_opaque_in_context(&types, &lowered))
+            .ok()?;
+        (w != lowered).then(|| embed_named(&w, &names, 0))
     }
 
     pub fn snap(&self, t: &Ty) -> LogicalTy {

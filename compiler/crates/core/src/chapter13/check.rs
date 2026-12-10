@@ -227,6 +227,18 @@ pub struct Checker<'k, 'p> {
 /// wrongly.
 pub trait Search {
     fn solve(&self, k: &Kernel<'_>, l: &[(String, LogicalTy)], a: &LogicalTy) -> Option<Tm>;
+
+    /// A term for each hole of `t`, a term with holes in it written where
+    /// a term of type `a` is wanted (`elab.hole`).
+    fn complete(
+        &self,
+        _k: &Kernel<'_>,
+        _l: &[(String, LogicalTy)],
+        _t: &Tm,
+        _a: &LogicalTy,
+    ) -> Option<Vec<(u32, Tm)>> {
+        None
+    }
 }
 
 impl<'k, 'p> Checker<'k, 'p> {
@@ -311,7 +323,31 @@ impl<'k, 'p> Checker<'k, 'p> {
         let vs = self.nows_here(s, t.holes())?;
         let t = t.fill(&vs);
         let Tm::Hole { id } = t else {
-            return Ok(t);
+            let open: Vec<u32> = t.holes().into_iter().map(|(i, _)| i).collect();
+            if open.is_empty() {
+                return Ok(t);
+            }
+            // A term read more than once keeps its holes' proofs.
+            let known: Vec<(u32, Tm)> = self
+                .fills
+                .iter()
+                .filter(|(i, _)| open.contains(i))
+                .cloned()
+                .collect();
+            if known.len() == open.len() {
+                return Ok(t.fill(&known));
+            }
+            let found = self
+                .search
+                .and_then(|f| f.complete(self.k, &s.logic, &t, a));
+            let Some(fs) = found else {
+                fail!(
+                    Rule::ElabHole,
+                    "no fact in scope proves what the hole needs"
+                );
+            };
+            self.fills.extend(fs.iter().cloned());
+            return Ok(t.fill(&fs));
         };
         // A place is read more than once (its uses, then its value): a hole
         // already filled keeps its proof.
@@ -3412,8 +3448,7 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
         // Every supertrait is implemented for the type, under the
         // implementation's own parameters and bounds.
         if !t.supers.is_empty() {
-            let mut under = Kernel::new(p);
-            under.scope = i.type_params.clone();
+            let under = k.scoped(i.type_params.clone());
             let mut sigma = vec![("Self".to_string(), i.ty.clone())];
             sigma.extend(t.params.iter().cloned().zip(i.args.iter().cloned()));
             for s in &t.supers {
@@ -3445,8 +3480,7 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
         // The witness has the trait's interface type at the implementation's
         // receiver, arguments and associated types, under its parameters.
         {
-            let mut under = Kernel::new(p);
-            under.scope = i.type_params.clone();
+            let under = k.scoped(i.type_params.clone());
             let assocs = t
                 .assocs
                 .iter()
@@ -3508,8 +3542,7 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
                         .collect(),
                 }
             };
-            let mut under = Kernel::new(p);
-            under.scope = [i.type_params.clone(), fs.type_params.clone()].concat();
+            let under = k.scoped([i.type_params.clone(), fs.type_params.clone()].concat());
             if !(tys(&fs) == tys(&exp)
                 && ret(&fs) == ret(&exp)
                 && fs.type_params.len() == exp.type_params.len()
@@ -4309,7 +4342,35 @@ pub fn check_program(p: &Program) -> Chk<()> {
 /// resolved to, by function and id, for elaboration to write in. The
 /// program with them written in is the one this pass checked.
 pub fn check_program_with(p: &Program, search: Option<&dyn Search>) -> Chk<super::Fills> {
+    check_program_bodies(p, search, None)
+}
+
+/// `check_program_with`, going on past a function body the checker
+/// rejects: the fills of the bodies it takes, and each rejection, by
+/// function. A rejection outside a body still ends the check.
+pub fn check_program_each(
+    p: &Program,
+    search: Option<&dyn Search>,
+) -> Chk<(super::Fills, Vec<CoreError>)> {
+    let mut failed = vec![];
+    let fills = check_program_bodies(p, search, Some(&mut failed))?;
+    Ok((fills, failed))
+}
+
+fn check_program_bodies(
+    p: &Program,
+    search: Option<&dyn Search>,
+    mut failed: Option<&mut Vec<CoreError>>,
+) -> Chk<super::Fills> {
     let mut out = vec![];
+    // A rejected body ends the check, or is recorded and the check goes on.
+    let mut reject = |e: CoreError| match failed.as_deref_mut() {
+        Some(v) => {
+            v.push(e);
+            Ok(())
+        }
+        None => Err(e),
+    };
     let mut k = Kernel::new(p);
     if let Some((decl, why)) = k.admission_error() {
         return Err(CoreError::new(Rule::SyntaxDecls, why).in_decl(&decl));
@@ -4363,9 +4424,10 @@ pub fn check_program_with(p: &Program, search: Option<&dyn Search>) -> Chk<super
     for (name, (sig, body)) in &p.erased_fns {
         if let Some(body) = body {
             k.scope = sig.type_params.clone();
-            let fs = check_fn_with(&k, sig, body, search).map_err(|e| e.in_decl(name))?;
-            if !fs.is_empty() {
-                out.push((name.clone(), fs));
+            match check_fn_with(&k, sig, body, search) {
+                Ok(fs) if !fs.is_empty() => out.push((name.clone(), fs)),
+                Ok(_) => {}
+                Err(e) => reject(e.in_decl(name))?,
             }
         }
     }
@@ -4376,9 +4438,10 @@ pub fn check_program_with(p: &Program, search: Option<&dyn Search>) -> Chk<super
             );
         };
         k.scope = sig.type_params.clone();
-        let fs = check_fn_with(&k, sig, body, search).map_err(|e| e.in_decl(name))?;
-        if !fs.is_empty() {
-            out.push((name.clone(), fs));
+        match check_fn_with(&k, sig, body, search) {
+            Ok(fs) if !fs.is_empty() => out.push((name.clone(), fs)),
+            Ok(_) => {}
+            Err(e) => reject(e.in_decl(name))?,
         }
     }
     Ok(out)
