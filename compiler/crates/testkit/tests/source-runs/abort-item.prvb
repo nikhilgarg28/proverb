@@ -1,0 +1,14 @@
+//~ exit 4
+// `std::ops::abort` is the language item "abort": a call of it is Core's
+// `abort &k`, which ends the path; a body ending in a call of a `!`
+// function returns that call's value.
+use std::ops::abort;
+use std::perm::Abort;
+
+fn stop() -> ! needs(&Abort) { abort() }
+
+fn check(c: bool) needs(&Abort) {
+    if !c { abort() }
+}
+
+fn main() -> u32 { 4 }

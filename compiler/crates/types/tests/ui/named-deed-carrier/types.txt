@@ -170,16 +170,16 @@ std/mem/mem.prvb:
   31:9 x: T
 std/ops/ops.prvb:
   8:20 p: @(..)
-  38:20 p: Prop
-  39:39 b: @(..)
-  39:61 h: @(..)
-  42:22 b: @(..)
-  42:44 h: @(..)
-  51:20 p: Prop
-  52:39 b: @(..)
-  52:61 h: @(..)
-  55:22 b: @(..)
-  55:44 h: @(..)
+  39:20 p: Prop
+  40:39 b: @(..)
+  40:61 h: @(..)
+  43:22 b: @(..)
+  43:44 h: @(..)
+  52:20 p: Prop
+  53:39 b: @(..)
+  53:61 h: @(..)
+  56:22 b: @(..)
+  56:44 h: @(..)
 std/ops/range.prvb:
   31:19 b: <Range<u8> as Model>::M
   31:37 item: <Option<u8> as Model>::M
@@ -395,8 +395,9 @@ std/option/option.prvb:
   55:77 b: T, held by `&`
   61:13 self: Option<T>, held by `&`
   61:19 other: Option<T>, held by `&`
-  65:18 a: T, held by `&`
-  65:71 b: T, held by `&`
+  61:37 r: Ordering
+  66:18 a: T, held by `&`
+  66:71 b: T, held by `&`
 std/perm/perm.prvb:
   11:19 a: (), held by `&`
   11:29 b: (), held by `&`
@@ -2382,10 +2383,11 @@ std/result/result.prvb:
   57:76 b: E, held by `&`
   63:13 self: Result<T, E>, held by `&`
   63:19 other: Result<T, E>, held by `&`
-  66:16 a: T, held by `&`
-  66:40 b: T, held by `&`
-  67:17 a: E, held by `&`
-  67:70 b: E, held by `&`
+  63:37 r: Ordering
+  67:16 a: T, held by `&`
+  67:40 b: T, held by `&`
+  68:17 a: E, held by `&`
+  68:70 b: E, held by `&`
 std/test/test.prvb:
   21:15 self: ()
   25:26 self: TestFailure

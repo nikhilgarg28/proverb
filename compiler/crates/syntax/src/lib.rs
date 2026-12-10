@@ -154,3 +154,13 @@ pub fn embedded_manifest(text: &str) -> Option<&str> {
         .unwrap_or(body_start);
     Some(&whole[body_start..body_end.max(body_start)])
 }
+
+/// The measure of `#[decreases(e)]` (`logic.fn.total`): the one attribute
+/// whose argument parses as an expression, so the only `Attr` with a node
+/// among its children; the others hold tokens alone.
+pub fn decreases_measure(attr: Node<'_>) -> Option<Node<'_>> {
+    if attr.kind() != Kind::Attr {
+        return None;
+    }
+    attr.children().find(|c| !c.is_token())
+}

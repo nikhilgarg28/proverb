@@ -107,6 +107,10 @@ struct Admitted {
     ty: Id,
     value: Id,
     opaque: bool,
+    /// Exactly the prelude's definition of this name
+    /// (`prelude::quotient_definitions`), whose `Nat.div` and `Nat.mod`
+    /// the kernel computes natively on two numerals.
+    native: bool,
 }
 
 /// Hash-consed terms and normalization caches live for one checked logical
@@ -136,6 +140,9 @@ struct Kernel {
     // entries from ordinary kernel checking (or populate that cache).
     comparison_normalized: HashMap<(ContextId, Id), Id>,
     preserve_definitions: bool,
+    /// `Nat.div` and `Nat.mod` of numerals are unfolded rather than
+    /// computed natively: only in tests that compare the two.
+    unfold_quotients: bool,
     shifted: HashMap<(Id, u32, u32), Id>,
     substituted: HashMap<(Id, Id, u32), Id>,
 }
@@ -377,21 +384,13 @@ impl Kernel {
                     .get(&n)
                     .filter(|d| !d.opaque && !self.preserve_definitions)
                     .map(|d| d.value),
-                Node::App(f, a) => {
-                    let f = self.whnf(context, f)?;
-                    if let Node::Lam(_, b) = self.node(f).clone() {
-                        Some(self.subst(b, a, 0)?)
-                    } else {
-                        let rebuilt = self.app(f, a);
-                        if let Some(reduced) = self.reduce_primitive(context, rebuilt)? {
-                            Some(reduced)
-                        } else if rebuilt != value {
-                            Some(rebuilt)
-                        } else {
-                            None
-                        }
+                Node::App(..) if !self.unfold_quotients => {
+                    match self.native_quotient(context, value)? {
+                        Some(v) => Some(v),
+                        None => self.whnf_app(context, value)?,
                     }
                 }
+                Node::App(..) => self.whnf_app(context, value)?,
                 Node::Sort(_) | Node::Bound(_) | Node::Lam(..) | Node::Pi(..) | Node::Nat(_) => {
                     None
                 }
@@ -408,6 +407,54 @@ impl Kernel {
         };
         cache.insert(key, value);
         Ok(value)
+    }
+    /// `Nat.div` or `Nat.mod` of two numerals, computed natively, when the
+    /// admitted definition is the prelude's (`Admitted::native`): the same
+    /// value its unfolding reaches, in one step. `n / 0` is `0` and
+    /// `n % 0` is `n`.
+    fn native_quotient(&mut self, context: &mut Context, e: Id) -> Result<Option<Id>> {
+        let (head, args) = self.spine(e);
+        let Node::Constant(name, _) = self.node(head).clone() else {
+            return Ok(None);
+        };
+        if args.len() != 2
+            || !matches!(name.as_str(), "Nat.div" | "Nat.mod")
+            || !self.definitions.get(&name).is_some_and(|d| d.native)
+        {
+            return Ok(None);
+        }
+        let a = self.whnf(context, args[0])?;
+        let b = self.whnf(context, args[1])?;
+        let (Node::Nat(a), Node::Nat(b)) = (self.node(a), self.node(b)) else {
+            return Ok(None);
+        };
+        let v = match (name.as_str(), b.is_zero()) {
+            ("Nat.div", true) => BigUint::zero(),
+            ("Nat.div", false) => a / b,
+            (_, true) => a.clone(),
+            _ => a % b,
+        };
+        Ok(Some(self.intern(Node::Nat(v))))
+    }
+    /// One step of an application: beta, or a primitive's reduction.
+    fn whnf_app(&mut self, context: &mut Context, value: Id) -> Result<Option<Id>> {
+        let Node::App(f, a) = self.node(value).clone() else {
+            return Ok(None);
+        };
+        let f = self.whnf(context, f)?;
+        if let Node::Lam(_, b) = self.node(f).clone() {
+            return Ok(Some(self.subst(b, a, 0)?));
+        }
+        let rebuilt = self.app(f, a);
+        Ok(
+            if let Some(reduced) = self.reduce_primitive(context, rebuilt)? {
+                Some(reduced)
+            } else if rebuilt != value {
+                Some(rebuilt)
+            } else {
+                None
+            },
+        )
     }
     /// Constructor view of a well-typed natural, including open successors.
     fn natural_constructor(
@@ -486,21 +533,6 @@ impl Kernel {
                     self.app(pred, recursive)
                 };
                 return Ok(Some(value));
-            }
-        }
-        // Division and remainder compute on numerals only, as Lean's kernel
-        // does; `n / 0` is `0` and `n % 0` is `n`.
-        if matches!(name.as_str(), "Nat.div" | "Nat.mod") && args.len() == 2 {
-            let a = self.whnf(context, args[0])?;
-            let b = self.whnf(context, args[1])?;
-            if let (Node::Nat(a), Node::Nat(b)) = (self.node(a), self.node(b)) {
-                let v = match (name.as_str(), b.is_zero()) {
-                    ("Nat.div", true) => BigUint::zero(),
-                    ("Nat.div", false) => a / b,
-                    (_, true) => a.clone(),
-                    _ => a % b,
-                };
-                return Ok(Some(self.intern(Node::Nat(v))));
             }
         }
         // The bit operations compute on numerals only, as Lean's kernel
@@ -854,12 +886,24 @@ impl Kernel {
         let ty = self.input(&d.r#type)?;
         let value = self.input(&d.value)?;
         self.check(value, ty)?;
+        // The native computation stands for the prelude's definitions only:
+        // the body must be theirs, and so must the recursion it names.
+        let native = !d.opaque_body
+            && prelude::quotient_definitions()
+                .iter()
+                .any(|q| q.name == d.name && q.r#type == d.r#type && q.value == d.value)
+            && match d.name.as_str() {
+                "Nat.mod" => self.definitions.get("Nat.modGo").is_some_and(|g| g.native),
+                "Nat.div" => self.definitions.get("Nat.divGo").is_some_and(|g| g.native),
+                _ => true,
+            };
         self.definitions.insert(
             d.name.clone(),
             Admitted {
                 ty,
                 value,
                 opaque: d.opaque_body,
+                native,
             },
         );
         Ok(())
@@ -1016,6 +1060,61 @@ impl CheckedLogicEnv {
         self.kernel.preserve_definitions = old;
         result.map(|result| self.kernel.output(result))
     }
+    /// The type of an open term under a checked telescope, as the kernel
+    /// infers it (unreduced). A proof-building convenience: the candidate
+    /// built from it is checked again when admitted.
+    pub fn infer_in_context<'a>(
+        &mut self,
+        domains: impl IntoIterator<Item = &'a Term>,
+        term: &Term,
+    ) -> Result<Term> {
+        let mut context = self.checked_context(domains)?;
+        let term = self.kernel.input(term)?;
+        let ty = self.kernel.infer(&mut context, term)?;
+        Ok(self.kernel.output(ty))
+    }
+
+    /// The weak head normal form of an open term under a checked telescope.
+    pub fn whnf_in_context<'a>(
+        &mut self,
+        domains: impl IntoIterator<Item = &'a Term>,
+        term: &Term,
+    ) -> Result<Term> {
+        let mut context = self.checked_context(domains)?;
+        let term = self.kernel.input(term)?;
+        self.kernel.infer(&mut context, term)?;
+        let term = self.kernel.whnf(&mut context, term)?;
+        Ok(self.kernel.output(term))
+    }
+
+    /// The weak head normal form of an open term under a checked telescope
+    /// that unfolds no named definition: beta, let, iota and primitive
+    /// steps only. A proof-search convenience, not a certificate.
+    pub fn whnf_opaque_in_context<'a>(
+        &mut self,
+        domains: impl IntoIterator<Item = &'a Term>,
+        term: &Term,
+    ) -> Result<Term> {
+        let mut context = self.checked_context(domains)?;
+        let term = self.kernel.input(term)?;
+        self.kernel.infer(&mut context, term)?;
+        let old = std::mem::replace(&mut self.kernel.preserve_definitions, true);
+        let result = self.kernel.whnf(&mut context, term);
+        self.kernel.preserve_definitions = old;
+        result.map(|term| self.kernel.output(term))
+    }
+
+    /// The universe level of an open type under a checked telescope.
+    pub fn sort_in_context<'a>(
+        &mut self,
+        domains: impl IntoIterator<Item = &'a Term>,
+        ty: &Term,
+    ) -> Result<u32> {
+        let mut context = self.checked_context(domains)?;
+        let ty = self.kernel.input(ty)?;
+        self.kernel.sort_of(&mut context, ty)
+    }
+
     /// Expose the head of a checked type, including beneath its Pi telescope.
     /// This is a proof-search convenience, not a certificate: consumers must
     /// still check the candidate against the original obligation.
@@ -1129,6 +1228,122 @@ pub fn check(request: &Request) -> Result<()> {
         CheckedLogicEnv::with_inductives(&request.inductives, request.definitions.clone())?;
     env.check(request.term.clone(), request.r#type.clone())
         .map(|_| ())
+}
+
+#[cfg(test)]
+mod quotient_tests {
+    use super::*;
+    fn quotient(k: &mut Kernel, name: &str, a: &str, b: &str) -> BigUint {
+        let term = Term::App {
+            r#fn: Box::new(Term::App {
+                r#fn: Box::new(Term::Constant {
+                    name: name.into(),
+                    levels: vec![],
+                }),
+                arg: Box::new(Term::Nat { value: a.into() }),
+            }),
+            arg: Box::new(Term::Nat { value: b.into() }),
+        };
+        let e = k.input(&term).unwrap();
+        let v = k.whnf(&mut Context::default(), e).unwrap();
+        match k.node(v) {
+            Node::Nat(n) => n.clone(),
+            other => panic!("{name} {a} {b} reduced to {other:?}"),
+        }
+    }
+
+    /// The Rust kernel's prelude definitions of `Nat.mod`/`Nat.div` (which
+    /// the native fast path is keyed on) are the Lean model's, as exported.
+    #[test]
+    fn quotient_definitions_are_the_exported_prelude() {
+        let ours = prelude::quotient_definitions();
+        let exported = &crate::chapter13::prelude().definitions;
+        for q in &ours {
+            assert_eq!(
+                exported.iter().find(|d| d.name == q.name),
+                Some(q),
+                "{}",
+                q.name
+            );
+        }
+    }
+
+    /// Native division agrees with unfolding the prelude definitions.
+    /// Unfolding a 128-bit quotient nests one reduction per bit, deeper than
+    /// a test thread's default stack in a debug build, so it runs on its own.
+    #[test]
+    fn native_quotients_agree_with_the_definitions() {
+        std::thread::Builder::new()
+            .stack_size(256 << 20)
+            .spawn(agree)
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+    fn agree() {
+        let mut native = Kernel::default();
+        let mut unfolded = Kernel {
+            unfold_quotients: true,
+            ..Kernel::default()
+        };
+        for d in prelude::quotient_definitions() {
+            native.admit(&d).unwrap();
+            unfolded.admit(&d).unwrap();
+        }
+        for name in ["Nat.mod", "Nat.div", "Nat.modGo", "Nat.divGo"] {
+            assert!(native.definitions[name].native, "{name}");
+        }
+        let mut cases: Vec<(String, String)> = vec![];
+        for a in 0..=40u32 {
+            for b in 0..=12u32 {
+                cases.push((a.to_string(), b.to_string()));
+            }
+        }
+        for (a, b) in [
+            ("18446744073709551615", "7"),
+            ("340282366920938463463374607431768211455", "4294967296"),
+            ("1000000007", "1000000007"),
+            ("1000000006", "1000000007"),
+            ("12345678901234567890", "0"),
+            ("4294967296", "65536"),
+        ] {
+            cases.push((a.into(), b.into()));
+        }
+        for (a, b) in &cases {
+            for name in ["Nat.mod", "Nat.div"] {
+                let fast = quotient(&mut native, name, a, b);
+                let slow = quotient(&mut unfolded, name, a, b);
+                assert_eq!(fast, slow, "{name} {a} {b}");
+            }
+        }
+    }
+
+    /// A definition that is not the prelude's gets no fast path.
+    #[test]
+    fn a_different_definition_is_not_native() {
+        let mut k = Kernel::default();
+        let mut ds = prelude::quotient_definitions();
+        let last = ds.last_mut().unwrap();
+        assert_eq!(last.name, "Nat.div");
+        last.value = Term::Lam {
+            domain: Box::new(Term::Constant {
+                name: "Nat".into(),
+                levels: vec![],
+            }),
+            body: Box::new(Term::Lam {
+                domain: Box::new(Term::Constant {
+                    name: "Nat".into(),
+                    levels: vec![],
+                }),
+                body: Box::new(Term::Nat { value: "0".into() }),
+            }),
+        };
+        for d in &ds {
+            k.admit(d).unwrap();
+        }
+        assert!(!k.definitions["Nat.div"].native);
+        assert_eq!(quotient(&mut k, "Nat.div", "17", "5"), BigUint::zero());
+    }
 }
 
 #[cfg(test)]

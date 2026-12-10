@@ -13,6 +13,6 @@ fn keep(x: &mut u32) gives(@(final!(x) === x)) {}
 fn main() -> u32 {
     let mut a = 42u32;
     keep(&mut a);
-    let h = unfold!(double(a));
+    let h = prove!(double(a) === unfold!(double(a)));
     need(exact(a))
 }

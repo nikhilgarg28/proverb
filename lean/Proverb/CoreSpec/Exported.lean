@@ -31,12 +31,24 @@ abbrev KDef := Proverb.ProofKernel.Definition
 
 structure St where
   exported : Std.HashSet String := {}
+  /-- The constants exported under a name of ours, so later uses name them so. -/
+  named : Std.HashMap Name String := {}
   defs : Array KDef := #[]
 
 abbrev M := StateT St CoreM
 
 private def primitiveNames : Std.HashMap Name String :=
   ProofKernel.primitives.foldl (fun m s => m.insert s.toName s) {}
+
+/-- Lean constants written as the prelude's definitions of the same name:
+the mirrors in `NatLemmas` whose bodies are the prelude's, and Lean's own
+`Nat.div` and `Nat.mod`, which proofs written with `/` and `%` name. A
+proof that relies on Lean's definition rather than the prelude's does not
+check when the prelude is admitted. -/
+private def aliases : Std.HashMap Name String :=
+  [(`Proverb.CoreSpec.NatLemmas.modGo, "Nat.modGo"), (`Proverb.CoreSpec.NatLemmas.divGo, "Nat.divGo"),
+   (`Proverb.CoreSpec.NatLemmas.natMod, "Nat.mod"), (`Proverb.CoreSpec.NatLemmas.natDiv, "Nat.div"),
+   (`Nat.mod, "Nat.mod"), (`Nat.div, "Nat.div")].foldl (fun m (n, s) => m.insert n s) {}
 
 private def levelNat (l : Level) : M Nat := do
   match l.normalize.toNat with
@@ -69,7 +81,8 @@ vocabulary's operations. -/
 partial def notationApp (e : Expr) : M KT := do
   let f := e.getAppFn
   let args := e.getAppArgs
-  let natTy (t : Expr) := t.isConstOf ``Nat
+  -- `Nat` may carry metadata (`@& Nat` parameters of `Nat.mul` mark it borrowed)
+  let natTy (t : Expr) := t.consumeMData.isConstOf ``Nat
   let op (n : String) (a b : Expr) : M KT := do pure (app (c n) [← term a, ← term b])
   match f, args with
   | .const ``OfNat.ofNat _, #[t, .lit (.natVal n), _] =>
@@ -102,6 +115,8 @@ partial def levelsAt (n : Name) (us : List Level) : M (List Nat) := do
 first when it is not a primitive. -/
 partial def constant (n : Name) (us : List Level) : M String := do
   if let some s := primitiveNames.get? n then return s
+  if let some s := aliases.get? n then return s
+  if let some s := (← get).named.get? n then return s
   let ls ← us.mapM levelNat
   let key := if ls.isEmpty then s!"lean.{n}" else s!"lean.{n}@{",".intercalate (ls.map toString)}"
   if (← get).exported.contains key then return key
@@ -120,13 +135,15 @@ partial def constant (n : Name) (us : List Level) : M String := do
   let inst (x : Expr) := x.instantiateLevelParams info.levelParams us
   let type ← term (inst info.type)
   let value ← term (inst value)
-  modify fun s => { exported := s.exported.insert key, defs := s.defs.push { name := key, type, value, opaqueBody } }
+  modify fun s => { s with exported := s.exported.insert key, defs := s.defs.push { name := key, type, value, opaqueBody } }
   return key
 
 end
 
-/-- The definitions for the theorems `names`, each named by the paired
-string, after the library constants they use. -/
+/-- The definitions for the theorems and definitions `names`, each named by
+the paired string, after the library constants they use. A listed
+definition keeps its body transparent, and later entries name it by its
+paired string. -/
 def exportAll (names : List (String × Name)) : CoreM (Array KDef) := do
   let go : M Unit := do
     for (ours, n) in names do
@@ -135,7 +152,10 @@ def exportAll (names : List (String × Name)) : CoreM (Array KDef) := do
       let type ← term info.type
       let some v := info.value? (allowOpaque := true) | throwError "the lemma {n} has no value"
       let value ← term v
-      modify fun s => { exported := s.exported.insert ours, defs := s.defs.push { name := ours, type, value, opaqueBody := true } }
+      -- A definition stays transparent, so that deciders over it compute.
+      let opaqueBody := !(info matches .defnInfo _)
+      let d : KDef := { name := ours, type, value, opaqueBody }
+      modify fun s => { s with exported := s.exported.insert ours, named := s.named.insert n ours, defs := s.defs.push d }
   let ((), s) ← go.run {}
   return s.defs
 
@@ -159,5 +179,10 @@ def parse (json : String) : List KDef :=
   match Json.parse json >>= fromJson? with
   | .ok (ds : Array KDef) => ds.toList
   | .error _ => []
+
+/-- Two exports in order, each library constant once: both may export the
+same `lean.*` constant, which is the same definition. -/
+def merge (a b : List KDef) : List KDef :=
+  a ++ b.filter (fun d => !a.any (·.name == d.name))
 
 end Proverb.CoreSpec.Exported

@@ -154,6 +154,42 @@ pub fn embed(t: &Term) -> Tm {
     }
 }
 
+/// An open kernel term under the binders `names` (the last innermost) as
+/// a term of the logic: its free indices name those binders.
+fn embed_named(t: &Term, names: &[String], depth: u32) -> Tm {
+    let go = |t: &Term, d: u32| Box::new(embed_named(t, names, d));
+    match t {
+        Term::Bound { index } if *index >= depth => {
+            let j = (*index - depth) as usize;
+            match names.len().checked_sub(j + 1) {
+                Some(k) => Tm::Var {
+                    x: names[k].clone(),
+                },
+                None => Tm::Bound { i: *index },
+            }
+        }
+        Term::App { r#fn, arg } => app(*go(r#fn, depth), *go(arg, depth)),
+        Term::Lam { domain, body } => Tm::Lam {
+            domain: go(domain, depth),
+            body: go(body, depth + 1),
+        },
+        Term::Pi { domain, body } => Tm::Pi {
+            domain: go(domain, depth),
+            body: go(body, depth + 1),
+        },
+        Term::LetE {
+            r#type,
+            value,
+            body,
+        } => Tm::LetE {
+            ty: go(r#type, depth),
+            value: go(value, depth),
+            body: go(body, depth + 1),
+        },
+        _ => embed(t),
+    }
+}
+
 fn kc(name: &str, levels: &[u32]) -> Term {
     Term::Constant {
         name: name.to_string(),
@@ -1865,7 +1901,7 @@ impl<'p> Kernel<'p> {
         out
     }
 
-    fn with_env<T>(
+    pub fn with_env<T>(
         &self,
         f: impl FnOnce(&mut CheckedLogicEnv) -> Result<T, String>,
     ) -> Result<T, String> {
@@ -1967,6 +2003,20 @@ impl<'p> Kernel<'p> {
         };
         self.with_env(|env| env.equal_in_context(&types, &t, &u))
             .unwrap_or(false)
+    }
+
+    /// `t` with its head reduced by beta, let, iota and primitive steps,
+    /// unfolding no named definition; `None` when the kernel does not
+    /// represent it or it is already in that form. A proof-search
+    /// convenience: a proof of the result is checked against `t`.
+    pub fn reduce_head(&self, l: &[(String, LogicalTy)], t: &Tm) -> Option<Tm> {
+        let l = [self.scope_context(), l.to_vec()].concat();
+        let (names, types) = telescope(&self.program.inductives, &l);
+        let lowered = lower(&self.program.inductives, &l, &names, &[], t).ok()?;
+        let w = self
+            .with_env(|env| env.whnf_opaque_in_context(&types, &lowered))
+            .ok()?;
+        (w != lowered).then(|| embed_named(&w, &names, 0))
     }
 
     pub fn snap(&self, t: &Ty) -> LogicalTy {
@@ -2908,9 +2958,18 @@ struct Lowered {
 }
 
 enum LoweredKind {
-    Scalar,
-    Record { fields: Vec<Lowered>, tail: Term },
-    Enum { variants: Vec<Vec<Lowered>> },
+    /// A scalar, with the model function of its type when that is a type
+    /// variable (`a::model_of`).
+    Scalar {
+        model_of: Option<Term>,
+    },
+    Record {
+        fields: Vec<Lowered>,
+        tail: Term,
+    },
+    Enum {
+        variants: Vec<Vec<Lowered>>,
+    },
 }
 
 impl Lowered {
@@ -2920,7 +2979,12 @@ impl Lowered {
         Ok(Lowered {
             ty: runtime_model::shift(&self.ty, n, 0)?,
             kind: match &self.kind {
-                LoweredKind::Scalar => LoweredKind::Scalar,
+                LoweredKind::Scalar { model_of } => LoweredKind::Scalar {
+                    model_of: model_of
+                        .as_ref()
+                        .map(|f| runtime_model::shift(f, n, 0))
+                        .transpose()?,
+                },
                 LoweredKind::Record { fields, tail } => LoweredKind::Record {
                     fields: all(fields)?,
                     tail: runtime_model::shift(tail, n, 0)?,
@@ -2951,7 +3015,20 @@ fn lowered(
             .collect::<Result<Vec<_>, _>>()
     };
     let kind = match s {
-        Shape::Scalar { .. } => LoweredKind::Scalar,
+        Shape::Scalar { r#type } => LoweredKind::Scalar {
+            model_of: match &**r#type {
+                Tm::Var { x } if names.contains(&model_fn_name(x)) => Some(lower(
+                    inds,
+                    l,
+                    names,
+                    bound,
+                    &Tm::Var {
+                        x: model_fn_name(x),
+                    },
+                )?),
+                _ => None,
+            },
+        },
         Shape::Record { name, fields } => LoweredKind::Record {
             fields: all(fields)?,
             tail: runtime_model::marker(&origin(name))?.0,
@@ -3063,8 +3140,14 @@ fn ctors_at(inds: &[Inductive], r: &Term) -> Result<CtorsAt, String> {
 fn model_term(inds: &[Inductive], x: &Lowered, value: Term, r: &Term) -> Result<Term, String> {
     match &x.kind {
         // An integer snapshot is its value with a proof of its fit, and
-        // its model is the value; any other scalar is its own model.
-        LoweredKind::Scalar => match spine(&x.ty) {
+        // its model is the value; a value of a type variable `a` at `a`'s
+        // model type is `a::model_of` of it; any other scalar is its own
+        // model.
+        LoweredKind::Scalar { model_of: Some(f) } if r != &x.ty => Ok(Term::App {
+            r#fn: Box::new(f.clone()),
+            arg: Box::new(value),
+        }),
+        LoweredKind::Scalar { .. } => match spine(&x.ty) {
             (Term::Constant { name, levels }, args)
                 if name == "PSigma" && levels == &[1, 0] && args.len() == 2 && &args[0] == r =>
             {

@@ -59,6 +59,7 @@ impl<T: ?Discard + PartialOrd> PartialOrd for Option<T> {
 
 impl<T: ?Discard + Ord> Ord for Option<T> {
     fn cmp(&self, other: &Self) -> (r: Ordering)
+        gives(@(match r { Ordering::Equal => self == other, _ => !(self == other) }))
     {
         match &self {
             None => match &other { None => Ordering::Equal, Some(_) => Ordering::Less },

@@ -182,6 +182,11 @@ pub struct FnDecl {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub result_parts: Vec<LocalId>,
     pub gives: Vec<Give>,
+    /// A logic fn's measure, `#[decreases(e)]` (`logic.fn.total`): a
+    /// `Nat` or `Int` over its parameters that each recursive call makes
+    /// smaller.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decreases: Option<Expr>,
     pub attrs: FnAttrs,
     /// Every binding of the body, parameters first, in source order.
     pub locals: Vec<LocalDecl>,
@@ -294,6 +299,11 @@ pub struct ImplDecl {
     /// Its `where` predicates on types other than its parameters.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub wheres: Vec<WhereBound>,
+    /// What meets each `where` bound of the implemented trait (the
+    /// trait's `wheres`, in order) at this implementation's type and
+    /// arguments.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub where_impls: Vec<ImplRef>,
     pub r#trait: Option<TraitRef>,
     pub self_ty: TyId,
     pub assoc_tys: Vec<(String, TyId)>,
@@ -687,9 +697,11 @@ pub enum ExprKind {
         body: Box<Expr>,
     },
     Prove(Box<Expr>),
-    /// `unfold!(f(args))`: a proof of `f(args) === ?`, the right side
-    /// a hole, the callee's body at the arguments. `call` is the logic
-    /// call term; the type is `Proof(t)`, `terms[t]` that equation.
+    /// `unfold!(f(args))` (RFC 0046): a term of the call's type, one
+    /// layer of the callee's body at the arguments (its role the call's).
+    /// `call` is the logic call term. Written in a declaration's body or
+    /// signature, it also licenses opening that application where a proof
+    /// is converted (`logic.unfold.open`).
     Unfold {
         call: Box<Expr>,
     },
@@ -891,6 +903,9 @@ pub enum Ty {
     Prop,
     /// `@P`, the type of a proof of the proposition term `P`.
     Proof(TermId),
+    /// `Snap<T>`: a snapshot of a `T` value (`logic.capture`), apart from
+    /// its model `ModelOf<T>`.
+    Snap(TyId),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -957,6 +972,7 @@ mod tests {
                 result: None,
                 result_parts: Vec::new(),
                 gives: vec![],
+                decreases: None,
                 attrs: FnAttrs::default(),
                 locals: vec![],
                 body: Some(Block {

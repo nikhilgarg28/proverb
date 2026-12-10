@@ -1,5 +1,6 @@
 import Proverb.CoreSpec.Kernel
 import Proverb.CoreSpec.NatLemmas
+import Proverb.CoreSpec.LinLemmas
 
 /-!
 # Integer order and arithmetic in the model's logic
@@ -503,9 +504,59 @@ def eqNe (v : Bool) : ProofKernel.Definition :=
            .v "t", val, .v "f"]
         if v then trueNeFalse moved else falseNeTrue moved
 
+/-! ## Division and remainder on `Nat`
+
+`Nat.div` and `Nat.mod` are definitions, not kernel primitives, so both
+kernels unfold them alike on open terms (owner's decision, 2026-12-10). The
+recursion is on a fuel, `n + 1`, and doubles the divisor at each step:
+`n % m` is `n` when `n < m`, and otherwise the remainder `r` of `n` by `2m`,
+less `m` when `m <= r`; the quotient likewise, from the quotient by `2m`.
+So a quotient of numerals unfolds in as many steps as the quotient has
+bits. A zero divisor gives `n / 0 = 0` and `n % 0 = n` before any
+recursion. The Rust kernel computes these two definitions natively on two
+numerals, and only on two numerals; its tests compare that with the
+unfolding. The facts proof search uses, `Nat.mod_lt` and `Nat.div_mod_eq`,
+are proved in `NatLemmas` and exported. -/
+
+def natFn2 : N := .pi "_" nat (.pi "_" nat nat)
+def nble (a b : N) : N := ap (.c "Nat.ble") [a, b]
+def bnat (falseCase trueCase x : N) : N :=
+  ap (.c "Bool.rec" [1]) [.lam "_" (.c "Bool") nat, falseCase, trueCase, x]
+def twice (m : N) : N := ap (.c "Nat.mul") [.nat 2, m]
+
+def modGo : ProofKernel.Definition :=
+  defn "Nat.modGo" (.pi "_" nat natFn2) <|
+    .lam "fuel" nat <|
+      ap (.c "Nat.rec" [1]) [.lam "_" nat natFn2, .lam "n" nat (.lam "_" nat (.v "n")),
+        .lam "_" nat <| .lam "ih" natFn2 <| .lam "n" nat <| .lam "m" nat <|
+          bnat (.app (.lam "r" nat (bnat (.v "r") (ap (.c "Nat.sub") [.v "r", .v "m"]) (nble (.v "m") (.v "r"))))
+                  (ap (.v "ih") [.v "n", twice (.v "m")]))
+            (.v "n") (nble (succ (.v "n")) (.v "m")),
+        .v "fuel"]
+
+def divGo : ProofKernel.Definition :=
+  defn "Nat.divGo" (.pi "_" nat natFn2) <|
+    .lam "fuel" nat <|
+      ap (.c "Nat.rec" [1]) [.lam "_" nat natFn2, .lam "_" nat (.lam "_" nat (.nat 0)),
+        .lam "_" nat <| .lam "ih" natFn2 <| .lam "n" nat <| .lam "m" nat <|
+          bnat (.app (.lam "q" nat (ap (.c "Nat.add") [ap (.c "Nat.mul") [.v "q", .nat 2],
+                    bnat (.nat 0) (.nat 1) (nble (.v "m")
+                      (ap (.c "Nat.sub") [.v "n", ap (.c "Nat.mul") [.v "q", twice (.v "m")]]))]))
+                  (ap (.v "ih") [.v "n", twice (.v "m")]))
+            (.nat 0) (nble (succ (.v "n")) (.v "m")),
+        .v "fuel"]
+
+def natMod : ProofKernel.Definition :=
+  defn "Nat.mod" natFn2 <| .lam "n" nat <| .lam "m" nat <|
+    bnat (ap (.c "Nat.modGo") [succ (.v "n"), .v "n", .v "m"]) (.v "n") (ap (.c "Nat.beq") [.v "m", .nat 0])
+
+def natDiv : ProofKernel.Definition :=
+  defn "Nat.div" natFn2 <| .lam "n" nat <| .lam "m" nat <|
+    bnat (ap (.c "Nat.divGo") [succ (.v "n"), .v "n", .v "m"]) (.nat 0) (ap (.c "Nat.beq") [.v "m", .nat 0])
+
 /-- The definitions, each after those it names. -/
 def definitions : List ProofKernel.Definition :=
-  [order false, order true, negOfNat, subNatNat, neg, add, sub, mul, tdiv, tmod, pow2, toNat, shl, shr,
+  [modGo, divGo, natMod, natDiv, order false, order true, negOfNat, subNatNat, neg, add, sub, mul, tdiv, tmod, pow2, toNat, shl, shr,
    intLand, intLor, intXor, intLnot, intShl, intShr,
    boolNot, boolAnd, boolOr, intBeq, intOrder false, intOrder true,
    beqSound, zeroLe, succLeSucc, bleSound, intBeqSound, intOrderSound false, intOrderSound true,
@@ -514,7 +565,8 @@ def definitions : List ProofKernel.Definition :=
    refute "Nat.beq" nat (eqT nat), refute "Nat.ble" nat natLe, refute "Int.beq" int (eqT int),
    refute "Int.ble" int (fun a b => ap (.c "Int.le") [a, b]),
    refute "Int.blt" int (fun a b => ap (.c "Int.lt") [a, b]), notEq true, notEq false,
-   eqNe true, eqNe false] ++ NatLemmas.definitions
+   eqNe true, eqNe false] ++
+   Exported.merge NatLemmas.definitions LinLemmas.definitions
 
 /-- A program with integer order and arithmetic. -/
 def withIntegers (P : Program) : Program :=

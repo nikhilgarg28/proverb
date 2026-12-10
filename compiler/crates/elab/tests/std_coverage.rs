@@ -1,5 +1,6 @@
 //! The standard library is checked once, as a package, on the chapter 13
-//! path: every declaration that does not elaborate is listed in
+//! path: every declaration that does not elaborate, or that the chapter 13
+//! checker rejects (a proof the search does not find), is listed in
 //! `src/std_not_covered.txt` with why, and nothing else is. A listed
 //! declaration that now elaborates, or stops for another reason, fails
 //! this test; `BLESS=1` rewrites the list. The list only shrinks: a new

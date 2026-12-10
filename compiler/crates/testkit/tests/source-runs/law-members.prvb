@@ -1,0 +1,34 @@
+//~ exit 42
+// A trait's laws are logical members whose types name the members before
+// them: the trait's interface is a structure whose later fields depend on
+// the earlier ones (`core.check.trait`). A law reached through a bound is
+// a proof at the bound's own members; an implementation proves it at its
+// own logic fns.
+use std::logical::ModelOf;
+
+trait Grow {
+    logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop;
+    logic fn within_start(o: ModelOf<Self>) -> @(Self::within(o, o));
+    logic fn within_trans(a: ModelOf<Self>, b: ModelOf<Self>, c: ModelOf<Self>,
+        h: @(Self::within(a, b)), k: @(Self::within(b, c))) -> @(Self::within(a, c));
+}
+
+#[derive(Logical)]
+struct P {
+    x: Nat,
+}
+
+impl Grow for P {
+    logic fn within(o: P, n: P) -> Prop { o.x <= n.x }
+    logic fn within_start(o: P) -> @(o.x <= o.x) { _ }
+    logic fn within_trans(a: P, b: P, c: P, h: @(a.x <= b.x), k: @(b.x <= c.x)) -> @(a.x <= c.x) { _ }
+}
+
+logic fn start<T: Grow>(o: ModelOf<T>) -> @(T::within(o, o)) { T::within_start(o) }
+
+logic fn two<T: Grow>(a: ModelOf<T>, b: ModelOf<T>, c: ModelOf<T>, h: @(T::within(a, b)),
+    k: @(T::within(b, c))) -> @(T::within(a, c)) { T::within_trans(a, b, c, h, k) }
+
+logic fn at_p(p: P) -> @(P::within(p, p)) { start<P>(p) }
+
+fn main() -> u32 { 42 }

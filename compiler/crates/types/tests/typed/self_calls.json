@@ -1958,7 +1958,8 @@
   "path": 0,
   "paths": [
     "self_calls::impl#3::join",
-    "self_calls::E"
+    "self_calls::E",
+    "std::logical::Model"
   ],
   "file": 0,
   "node": 508,
@@ -1968,6 +1969,15 @@
         "path": 1,
         "args": [],
         "indices": []
+      }
+    },
+    {
+      "assoc": {
+        "trait": 2,
+        "name": "M",
+        "args": [
+          0
+        ]
       }
     }
   ],
@@ -2018,14 +2028,14 @@
         "stmts": [],
         "tail": {
           "node": 536,
-          "ty": 0,
+          "ty": 1,
           "role": "runtime",
           "kind": {
             "use": {
               "mode": "move",
               "place": {
                 "node": 536,
-                "ty": 0,
+                "ty": 1,
                 "role": "term",
                 "kind": {
                   "model": {

@@ -146,6 +146,7 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
         opaque_index: None,
         maybe_linear: true,
         copy: false,
+        logical: false,
         bound_nodes: Vec::new(),
         default: None,
         in_contract: false,
@@ -218,7 +219,14 @@ pub fn emit_impl(
 ) -> R<t::TypedDecl> {
     let imp = &sigs.impls[id.0 as usize];
     let decl = resolved.world.file(imp.file).parsed.tree.node(imp.node);
-    let empty = Body::default();
+    // what meets each `where` bound of the implemented trait, its types
+    // read through the view
+    let mut store = crate::ty::Types::new(&sigs.interner);
+    let evidence = crate::founded::where_evidence(sigs, &mut store, id);
+    let empty = Body {
+        local: store.into_local(),
+        ..Body::default()
+    };
     let mut e = Emit::new(resolved, sigs, &empty, &imp.generics, imp.file);
     let path = e.path(impl_path(resolved, sigs, id));
     let (type_params, wheres) = e.type_params(decl, &imp.generics, &imp.bounds, false)?;
@@ -300,9 +308,20 @@ pub fn emit_impl(
         let name = sigs.fns[m.0 as usize].name.clone();
         members.push((name, e.path(fn_path(resolved, sigs, m))));
     }
+    let mut where_impls = Vec::new();
+    for found in &evidence {
+        let Some(found) = found else {
+            return unsupported(
+                decl,
+                "an implementation whose trait's `where` bounds are not met",
+            );
+        };
+        where_impls.push(e.impl_ref(decl, found)?);
+    }
     let kind = t::DeclKind::Impl(t::ImplDecl {
         type_params,
         wheres,
+        where_impls,
         r#trait,
         self_ty,
         assoc_tys,
@@ -542,6 +561,10 @@ impl<'a> Emit<'a> {
                 let target = self.view.list(l)[0];
                 t::Ty::Ptr(self.ty_in(at, target, args)?)
             }
+            Kind::Std(Std::Snap, l) => {
+                let of = self.view.list(l)[0];
+                t::Ty::Snap(self.ty_in(at, of, args)?)
+            }
             Kind::Param(i) if args.is_some() => {
                 return args
                     .unwrap()
@@ -716,6 +739,17 @@ impl<'a> Emit<'a> {
         let needs = self.needs(decl, f)?;
         let (result, result_parts) = self.result(decl, ret)?;
         let gives = self.gives(decl, f)?;
+        // `#[decreases(e)]`: the measure, logical code over the parameters
+        // (`logic.fn.total`)
+        let decreases = match decl.children().find_map(proverb_syntax::decreases_measure) {
+            Some(m) => {
+                let was = std::mem::replace(&mut self.logic, true);
+                let e = self.term(m);
+                self.logic = was;
+                Some(e?)
+            }
+            None => None,
+        };
         let body = match decl.child(K::Block).filter(|b| !crate::check::elided(*b)) {
             Some(block) if !f.logic || f.permission_step => Some(self.block(block)?),
             // a logic fn's body is logical code: a term, or a proof
@@ -737,6 +771,7 @@ impl<'a> Emit<'a> {
             result,
             result_parts,
             gives,
+            decreases,
             attrs: t::FnAttrs {
                 lang: self.lang_item(decl),
                 ..t::FnAttrs::default()

@@ -82,6 +82,45 @@ pub(super) fn map_free(t: &c::Tm, d: u32, f: &dyn Fn(u32, u32) -> c::Tm) -> c::T
     }
 }
 
+/// `t` with its variables replaced by `s`'s terms, each moved under the
+/// binders it lands beneath (terms may have loose binders).
+pub(super) fn subst_under(t: &c::Tm, s: &[(String, c::Tm)]) -> c::Tm {
+    fn go(t: &c::Tm, s: &[(String, c::Tm)], d: u32) -> c::Tm {
+        let b = |u: &c::Tm| Box::new(go(u, s, d));
+        let u = |v: &c::Tm| Box::new(go(v, s, d + 1));
+        match t {
+            c::Tm::Var { x } => match s.iter().find(|(y, _)| y == x) {
+                Some((_, v)) => shift(v, d),
+                None => t.clone(),
+            },
+            c::Tm::App { f, a } => c::Tm::App { f: b(f), a: b(a) },
+            c::Tm::Lam { domain, body } => c::Tm::Lam {
+                domain: b(domain),
+                body: u(body),
+            },
+            c::Tm::Pi { domain, body } => c::Tm::Pi {
+                domain: b(domain),
+                body: u(body),
+            },
+            c::Tm::LetE { ty, value, body } => c::Tm::LetE {
+                ty: b(ty),
+                value: b(value),
+                body: u(body),
+            },
+            // The other forms bind nothing themselves.
+            _ => {
+                let at: Vec<(String, c::Tm)> =
+                    s.iter().map(|(x, v)| (x.clone(), shift(v, d))).collect();
+                t.subst(&at)
+            }
+        }
+    }
+    if s.is_empty() {
+        return t.clone();
+    }
+    go(t, s, 0)
+}
+
 /// `t` moved under `by` more binders.
 pub(super) fn shift(t: &c::Tm, by: u32) -> c::Tm {
     map_free(t, 0, &|j, d| c::Tm::Bound { i: j + by + d })
@@ -157,7 +196,7 @@ impl Walk<'_, '_> {
                 };
                 let goal = self.term(ty)?;
                 let a = c::LogicalTy::Ty { r#type: goal };
-                return search::derive(self.k, &self.l, &a).ok_or(Unfilled::Unproved(id));
+                return search::solve(self.k, &self.l, &a).ok_or(Unfilled::Unproved(id));
             }
             c::Tm::Lam { domain, body } => {
                 let domain = self.term(domain)?;
