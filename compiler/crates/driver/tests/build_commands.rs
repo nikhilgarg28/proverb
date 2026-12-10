@@ -2162,6 +2162,24 @@ fn reuse_counts(output: &Output, stage: &str) -> (usize, usize) {
         .unwrap_or_else(|| panic!("missing {stage} in {log}"))
 }
 
+/// A check and a build select the same sources, so the build reuses every
+/// body the check stored: whether a build needs an entry is not part of the
+/// shared store's key (RFC 0056).
+#[test]
+fn a_build_after_a_check_reuses_its_bodies() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"shared\"\n");
+    w.write(
+        "src/main.prvb",
+        "fn value() -> u32 { 17u32 }\nfn main() -> u32 { if value() == 17u32 { 0u32 } else { 1u32 } }",
+    );
+    let check = success(w.run(&["check", "--timings"]));
+    let (_, typed) = reuse_counts(&check, "typed-body");
+    let build = success(w.run(&["build", "--backend", "c", "--timings", "-o", "app"]));
+    assert_reuse(&build, "typed-body", typed, 0);
+}
+
 #[test]
 fn warm_source_replay_keeps_shifted_functions_and_other_module_signatures() {
     let w = Workspace::new();
