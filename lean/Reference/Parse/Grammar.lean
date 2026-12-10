@@ -68,6 +68,11 @@ structure PS where
   /-- whether the expression about to be read is a link of the condition
   of `if` or `while`, where `let p = e` may stand (`ops.match.if-let`) -/
   link : Bool := false
+  /-- whether the path type about to be read is the trait of a bound,
+  whose type arguments may fix its associated types (`N = U`) -/
+  boundArgs : Bool := false
+  /-- whether the innermost type arguments have fixed an associated type -/
+  bindingSeen : Bool := false
   /-- whether the expression read last is a `let` link, or links joined by
   `&&` one of which is -/
   hadLet : Bool := false
@@ -95,6 +100,7 @@ def RUST_WORD := 16
 def OLD_SPELLING := 17
 def BAD_CONFIGURATION := 18
 def PROOF_ENDS := 21
+def BINDING_PLACE := 22
 def BAD_FORMAT := 7
 
 -- Reading.
@@ -759,7 +765,11 @@ partial def bounds : P Unit := do
   repeat
     let b ← openN
     if !(← eat "Question") then discard <| eat "Bang"
+    -- the trait of a bound may fix its associated types
+    let isPath ← atAny ["Ident", "SelfUpper", "ColonColon"]
+    modify fun s => { s with boundArgs := isPath }
     discard tyNoArrow
+    modify fun s => { s with boundArgs := false }
     discard <| close b "Bound"
     if !(← eat "Plus") then break
   discard <| close m "Bounds"
@@ -1060,11 +1070,13 @@ partial def tyNoArrow : P Nat := do
 /-- `a::B<T>::C(t, u)`: a path, each part with its type arguments, then the
 logical indices of a permission or dependent type, if `values`. -/
 partial def pathTypeHere (values : Bool := true) : P Unit := do
+  let bindings := (← get).boundArgs
+  modify fun s => { s with boundArgs := false }
   discard <| eat "ColonColon"
   repeat
     let seg ← openN
     bump
-    if ← at_ "Lt" then genericArgs
+    if ← at_ "Lt" then genericArgsWith bindings
     discard <| close seg "PathSeg"
     if !((← at_ "ColonColon") && ["Ident", "SelfUpper", "Lt"].contains (← nth 1)) then break
     bump
@@ -1072,7 +1084,29 @@ partial def pathTypeHere (values : Bool := true) : P Unit := do
     if ← at_ "Lt" then fail TURBOFISH ((← prevEnd) - 2)
   if values && (← at_ "LParen") then args "ValueArgs"
 
-partial def genericArgs : P Unit := list "Gt" "GenericArgs" atGenericArg genericArg
+partial def genericArgs : P Unit := genericArgsWith false
+
+/-- Type arguments, then `N = U` fixing an associated type, which is
+written only in a bound's trait (`syntax.generics`). -/
+partial def genericArgsWith (bindings : Bool) : P Unit := do
+  let outer := (← get).bindingSeen
+  modify fun s => { s with bindingSeen := false }
+  list "Gt" "GenericArgs" atGenericArg do
+    if (← at_ "Ident") && (← nth 1) == "Eq" then
+      modify fun s => { s with bindingSeen := true }
+      typeBinding bindings
+    else
+      if (← get).bindingSeen then fail BINDING_PLACE (← tok 0).start
+      genericArg
+  modify fun s => { s with bindingSeen := outer }
+
+/-- `N = U`: the associated type `N` of a bound's trait is `U`. -/
+partial def typeBinding (allowed : Bool) : P Unit := do
+  let m ← openN
+  if !allowed then fail BINDING_PLACE (← tok 0).start
+  bumpN 2
+  ty
+  discard <| close m "TypeBinding"
 
 /-- A generic argument, or a generic parameter's default: a type, a literal
 or a block. -/

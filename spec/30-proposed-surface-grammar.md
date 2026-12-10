@@ -179,9 +179,18 @@ default     = `=` generic-arg                          -- gen.param.default
 bounds      = bound (`+` bound)*
 bound       = (`?` | `!`)? type
 where       = `where` list(type `:` bounds)
+binding     = name `=` type                            -- in a bound's trait
 ```
 
 A `:` is followed by at least one bound.
+
+*(change)* In a bound whose type is a path, the type arguments of the
+path may end with bindings, `T: Tr<A, N = U>`: each fixes the trait's
+associated type `N` to `U`. Bindings are written in the bounds of generic
+parameters, `where` clauses, supertraits and associated types, and only
+after the trait's own type arguments. Anywhere else a binding is an error
+(`P0022`). Whether `N` names an associated type of the trait, once, is
+for resolution.
 
 r[syntax.data]
 Structures, enumerations, unions, permissions and propositions are:
