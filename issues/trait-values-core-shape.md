@@ -98,3 +98,9 @@ under substitution (`S: Into<X> + Into<Y>` at `X = Y`). On a decision card
 the owner chose "One bound per trait, order by trait": a binder names each
 trait at most once and bounds sort by trait declaration, with a bundling
 trait as the workaround for repeats ("Sounds good let's lock it in").
+
+### 2026-12-10, owner, project thread (run time)
+
+On a decision card the owner chose "Core carries types, erasure makes
+tables": a core trait value holds its witnesses, `open` binds them in the
+frame like type arguments, and tables appear only in erasure ("Let's do A").

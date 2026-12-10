@@ -181,12 +181,19 @@ effect.
 ## Run time
 
 r[core.any.dyn]
-A run-time trait value's value is the erased value of its body together
-with the identity of its witness list ([gen.any.compile](23-trait-values.md)).
-`p@any` is the storage of the body, at an offset and with a size that do not
-depend on the witnesses. Construction stores the body and the identity of
-its witnesses. `open` reads the identity of the trait value at `p` and runs
-the body compiled for that witness list. `pack` has no run-time effect.
+In the core's run time a trait value's value is the value of its body
+together with its witnesses: the types and terms the construction gave its
+binders. Construction stores them; `open` binds the opened names to them in
+the frame, as a call binds a function's type and logical arguments, and a
+call or a trait member used at an opened name then runs that witness's
+impl, as at any type argument ([core.check.trait](13-core.md)). `pack` has
+no run-time effect. Erasure replaces the witnesses by tables: for each type
+binder and each trait of its bound, in bound order, the address of the
+witness's member table for that trait, with its type record reachable from
+it ([gen.any.compile](23-trait-values.md)); `p@any` is then the storage of
+the body, at an offset and with a size that do not depend on the witnesses.
+That tables agree with the witnesses they replace is a property of erasure,
+proved there, as for the tables of shared generic code.
 
 ## Revision to chapter 23
 
@@ -235,18 +242,5 @@ trait value to the forms with no run-time effect (`pack` is already listed).
 
 | Form | Step |
 |---|---|
-| `Any<..>[C..; t..](o)` | Evaluate `o`; store its cells and the identity of `C..` |
-| `open p as <..> { s }` | Read the identity stored at `p`; continue with `s` compiled for it |
-
-## Revision to chapter 23
-
-**`gen.any.keys`**, if the owner decides C4 of
-[issues/trait-values-core-shape.md](../issues/trait-values-core-shape.md) as
-recommended: its second sentence becomes "The dependencies of a type are the
-`using` keys, the lifetime parameters and the types introduced by a
-destructure that it mentions." and its last sentence becomes "Neither a
-`using` key nor a lifetime parameter can be the witness of a logical
-binder." A lifetime parameter of a generic function may be instantiated
-with a `using` key, so a witness that mentions one hides a key from the
-caller; [issues/trait-values-key-parameters.md](../issues/trait-values-key-parameters.md)
-has the program.
+| `Any<..>[C..; t..](o)` | Evaluate `o`; store its value with the witnesses `C..; t..` |
+| `open p as <..> { s }` | Bind the opened names to the witnesses stored at `p`; continue with `s` |
