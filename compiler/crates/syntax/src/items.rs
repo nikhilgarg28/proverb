@@ -329,12 +329,21 @@ impl P<'_> {
                 ))
     }
 
-    /// `#[...]`: its contents are kept as tokens.
+    /// `#[...]`: its contents are kept as tokens, but for the measure of
+    /// `#[decreases(e)]`.
     fn attr(&mut self) {
         let m = self.open();
         self.bump();
         let open = self.tok(0);
         self.bump();
+        // `#[decreases(e)]`: the measure is an expression of the function's
+        // parameters (logic.fn.total), so it is parsed as one.
+        if self.at_word(0, "decreases") && self.nth(1) == LParen {
+            self.bump();
+            self.bump();
+            self.expr();
+            self.expect(RParen, "`)`");
+        }
         let mut depth = 1;
         while depth > 0 {
             match self.nth(0) {

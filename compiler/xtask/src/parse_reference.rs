@@ -497,6 +497,10 @@ impl Gen {
             "#[cfg(x)]",
             "#[cfg(any(a, not(b)))]",
             "#[decreases(n)]",
+            "#[decreases(w - 1)]",
+            "#[decreases(f(a).len())]",
+            "#[decreases(a, b)]",
+            "#[decreases()]",
         ]);
         format!("{a} ")
     }
