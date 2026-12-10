@@ -43,6 +43,32 @@ macro_rules! fail {
     };
 }
 
+/// The message of `core.any.type`.
+const ANY_TYPE: &str = "a binder names a trait twice or out of declaration order, or the body holds a hidden type inline";
+
+/// The open trait value places in a content, outermost first, other than
+/// those opened with owned access (`core.any.exit`).
+fn any_opens(c: &Content, p: Place, out: &mut Vec<Place>) {
+    match c {
+        Content::Opened(fs, _) => {
+            for e in fs {
+                let p = Place::Field {
+                    p: Box::new(p.clone()),
+                    f: e.0.clone(),
+                };
+                any_opens(&e.2, p, out);
+            }
+        }
+        Content::AnyOpen(m, _, _, c) => {
+            if *m != Mode::Val {
+                out.push(p.clone());
+            }
+            any_opens(c, Place::AnyPayload { p: Box::new(p) }, out);
+        }
+        _ => {}
+    }
+}
+
 fn mode_of(exclusive: bool) -> Mode {
     if exclusive { Mode::Mut } else { Mode::Shr }
 }
@@ -450,6 +476,7 @@ impl<'k, 'p> Checker<'k, 'p> {
             Root::Stat(_) => false,
             Root::Loc(x) => match s.lookup(x) {
                 None => false,
+                Some(l) if l.content.shared_open_on(&p.path) => false,
                 Some(l) => match &l.access {
                     Access::Owned => true,
                     Access::Lent(e) => *e,
@@ -523,6 +550,137 @@ impl<'k, 'p> Checker<'k, 'p> {
         Ok(())
     }
 
+    // -- Closed names and witnesses (`core.any.witness`) ---------------------
+
+    /// `TyClosed`: the type mentions no open name.
+    fn ty_closed(s: &State, t: &Ty) -> bool {
+        s.open_names().all(|x| !t.mentions(x))
+    }
+
+    /// `TmClosed`: the term mentions no open name.
+    fn tm_closed(&self, s: &State, t: &Tm) -> bool {
+        s.open_names().all(|x| !self.k.occurs_tm(x, t))
+    }
+
+    /// `ClosedArgs`: `Closed` is a bound, checked where a bound is.
+    fn closed_args(&self, s: &State, fs: &FnSig, f: &Target) -> Chk<()> {
+        need!(
+            fs.type_params
+                .iter()
+                .zip(&f.types)
+                .all(|(q, t)| !fs.closed.contains(&q.name) || Self::ty_closed(s, t)),
+            Rule::AnyWitness,
+            "the type argument for a Closed parameter is not closed"
+        );
+        need!(
+            fs.generic
+                .iter()
+                .zip(&f.indices)
+                .all(|(q, t)| !fs.closed.contains(&q.0) || self.tm_closed(s, t)),
+            Rule::AnyWitness,
+            "the index for a Closed parameter is not closed"
+        );
+        Ok(())
+    }
+
+    /// `ClosedGives`: at a `return`, the term given for a result declared
+    /// `Closed` is closed.
+    fn closed_gives(
+        &self,
+        s: &State,
+        closed: &[String],
+        args: &[LArg],
+        gives: &[(String, LogicalTy)],
+    ) -> bool {
+        args.iter().zip(gives).all(|(a, g)| {
+            !closed.contains(&g.0)
+                || match a {
+                    LArg::Term { t } => self.tm_closed(s, t),
+                    _ => true,
+                }
+        })
+    }
+
+    /// `TypeWitnessOk`: exactly a name bound by an enclosing `open`, whose
+    /// open names the trait value type `t` mentions; or a type mentioning
+    /// no open type or const parameter and no opened name, every open
+    /// logical name of which `t` mentions.
+    fn type_witness_ok(s: &State, t: &Ty, c: &Ty) -> bool {
+        let opened = |x: &str| s.opened.iter().any(|e| e.0 == x);
+        let by_name = match c {
+            Ty::Param { name } => lookup(&s.opened, name.as_str()).is_some_and(|u| {
+                s.open_names()
+                    .all(|x| opened(x) || !u.mentions(x) || t.mentions(x))
+            }),
+            _ => false,
+        };
+        by_name
+            || (s
+                .open_params
+                .iter()
+                .chain(s.opened.iter().map(|e| &e.0))
+                .all(|a| !c.mentions(a))
+                && s.open_names().all(|x| !c.mentions(x) || t.mentions(x)))
+    }
+
+    /// `LogicWitnessOk`: exactly a logical name bound by an enclosing
+    /// `open`, or a closed term.
+    fn logic_witness_ok(&self, s: &State, t: &Tm) -> bool {
+        s.opened.iter().any(|e| *t == var(&e.0)) || self.tm_closed(s, t)
+    }
+
+    /// The witness checks a construction of the trait value type `t`
+    /// shares with the step that hides a permission (`core.any.construct`,
+    /// `core.any.witness`).
+    fn witnesses_ok(
+        &self,
+        s: &State,
+        t: &Ty,
+        binders: &[super::AnyBinder],
+        ls: &[LogicalTy],
+        cs: &[Ty],
+        ts: &[Tm],
+    ) -> Chk<()> {
+        let k = self.k;
+        need!(
+            binders.iter().zip(cs).all(|(b, c)| {
+                super::any::bounds_at(cs, ts, &b.0)
+                    .iter()
+                    .all(|bound| k.meets(c, bound))
+            }),
+            Rule::AnyConstruct,
+            "a witness does not meet its binder's bound"
+        );
+        need!(
+            binders.iter().zip(cs).all(|(b, c)| b.1 || !k.linear(c)),
+            Rule::AnyConstruct,
+            "a linear witness for a binder whose bound is not ?Discard"
+        );
+        let terms: Vec<(String, Tm)> = ts
+            .iter()
+            .enumerate()
+            .map(|(j, t)| (super::any_logical(0, j), t.clone()))
+            .collect();
+        need!(
+            ls.iter()
+                .zip(ts)
+                .all(|(a, t)| k.has_type(&s.logic, t, &a.subst(&terms))),
+            Rule::AnyConstruct,
+            "a logical witness does not have its binder's type"
+        );
+        need!(
+            cs.iter().all(|c| Self::type_witness_ok(s, t, c)),
+            Rule::AnyWitness,
+            "a witness mentions a name that is not closed and that the trait value type does not mention"
+        );
+        need!(
+            ts.iter().all(|t| self.logic_witness_ok(s, t)),
+            Rule::AnyWitness,
+            "a logical witness mentions a name that is not closed"
+        );
+        Ok(())
+    }
+
     // -- Reading and writing a place ----------------------------------------
 
     /// The payload of a variant of an enum or a union type.
@@ -563,6 +721,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                 Some(us) => self.through(&Ty::Tuple { elems: us }, rest),
                 None => false,
             },
+            RProj::Any => false,
         }
     }
 
@@ -599,6 +758,15 @@ impl<'k, 'p> Checker<'k, 'p> {
                         })
                         .collect(),
                     *ob,
+                ))
+            }
+            (Content::AnyOpen(m, at_open, u, c), RProj::Any, new) => {
+                let c1 = self.replace(u, c, rest, new)?;
+                Ok(Content::AnyOpen(
+                    *m,
+                    at_open.clone(),
+                    u.clone(),
+                    Box::new(c1),
                 ))
             }
             (Content::Whole(whole), _, Content::Whole(v)) => {
@@ -791,6 +959,10 @@ impl<'k, 'p> Checker<'k, 'p> {
                     Content::Moved => {
                         fail!(Rule::CheckUnpack, "the field {f} of a moved-out place")
                     }
+                    Content::AnyOpen(..) => fail!(
+                        Rule::AnyOpen,
+                        "the field {f} of an open trait value; its payload is p@any"
+                    ),
                 }
             }
             Place::Elem { p, index, proof } => {
@@ -875,6 +1047,16 @@ impl<'k, 'p> Checker<'k, 'p> {
                 let part = k.part(s.payload_value(&rp, v).unwrap_or(&w), &j);
                 Ok((rp.push(j), Ty::Tuple { elems: us }, Content::Whole(part)))
             }
+            Place::AnyPayload { p } => {
+                let (rp, _, c) = self.place(s, p)?;
+                let Content::AnyOpen(_, _, u, c) = c else {
+                    fail!(
+                        Rule::AnyOpen,
+                        "p@any of a place that is not an open trait value"
+                    )
+                };
+                Ok((rp.push(RProj::Any), u, *c))
+            }
         }
     }
 
@@ -956,6 +1138,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                     indices: indices.clone(),
                 };
                 let inst = self.instantiate(&s.logic, &sig.type_params, &sig.generic, &target)?;
+                self.closed_args(s, &sig, &target)?;
                 let params = sig
                     .params
                     .iter()
@@ -1408,6 +1591,18 @@ impl<'k, 'p> Checker<'k, 'p> {
         };
         let f = &self.target_here(s, &fs, f)?;
         let inst0 = self.instantiate(&s.logic, &fs.type_params, &fs.generic, f)?;
+        self.closed_args(s, &fs, f)?;
+        need!(
+            fs.needs.iter().zip(largs).all(|(q, a)| {
+                !fs.closed.contains(&q.name)
+                    || match a {
+                        LArg::Term { t } => self.tm_closed(s, t),
+                        _ => true,
+                    }
+            }),
+            Rule::AnyWitness,
+            "the term for a Closed parameter is not closed"
+        );
         need!(
             fs.intrinsic != Some(super::Intrinsic::Drop)
                 || f.types.iter().all(|t| self.k.droppable(t)),
@@ -1747,6 +1942,9 @@ impl<'k, 'p> Checker<'k, 'p> {
                 })
                 .cloned()
                 .collect(),
+            opened: base.opened.clone(),
+            open_params: base.open_params.clone(),
+            closed_vars: base.closed_vars.clone(),
         })
     }
 
@@ -1851,7 +2049,13 @@ impl<'k, 'p> Checker<'k, 'p> {
                     let v = self.call_result(&fs, &inst, &res);
                     let (s4, _) =
                         self.gives(s3, inst.bind(&fs.result, v.clone()), binds, &fs.gives)?;
-                    Ok((r, v, s4))
+                    // the names bound to results declared `Closed`
+                    let closed = binds
+                        .iter()
+                        .zip(&fs.gives)
+                        .filter(|(_, g)| fs.closed.contains(&g.0))
+                        .map(|(x, _)| x.clone());
+                    Ok((r, v, s4.close(closed)))
                 }
             }
             RVal::CallPtr { o, args } => {
@@ -2033,6 +2237,40 @@ impl<'k, 'p> Checker<'k, 'p> {
                     s.clone(),
                 ))
             }
+            RVal::AnyMk {
+                ty: t,
+                witnesses: cs,
+                logical: ts,
+                o,
+            } => {
+                let Ty::Any {
+                    binders,
+                    logicals: ls,
+                    body,
+                } = t
+                else {
+                    fail!(
+                        Rule::AnyConstruct,
+                        "the type built is not a trait value type"
+                    )
+                };
+                need!(k.any_type(t), Rule::AnyType, "{ANY_TYPE}");
+                need!(
+                    cs.len() == binders.len() && ts.len() == ls.len(),
+                    Rule::AnyConstruct,
+                    "the witnesses differ in number from the binders"
+                );
+                let (u, _, s1) = self.operand(s, o)?;
+                need!(
+                    k.conv_ty(&u, &super::any::any_at(cs, ts, body)),
+                    Rule::AnyConstruct,
+                    "the value is not of the body's type at the witnesses"
+                );
+                self.witnesses_ok(s, t, binders, ls, cs, ts)?;
+                let x = self.fresh(&s1)?;
+                let snap = k.snap(t);
+                Ok((t.clone(), var(&x), s1.add_logic([(x, snap)])))
+            }
         }
     }
 
@@ -2052,7 +2290,9 @@ impl<'k, 'p> Checker<'k, 'p> {
                     )),
                 })
                 .collect(),
-            Content::Moved => fail!(Rule::CheckRelease, "the yielded place is not whole"),
+            Content::Moved | Content::AnyOpen(..) => {
+                fail!(Rule::CheckRelease, "the yielded place is not whole")
+            }
         }
     }
 
@@ -2124,16 +2364,66 @@ impl<'k, 'p> Checker<'k, 'p> {
         Ok(out)
     }
 
-    /// `Unwinds`: every hold in force is released, innermost first.
+    /// `Unwinds.close`: the open trait value at `p` is closed as `pack`
+    /// closes it, when its payload is whole and no hold is on it.
+    fn close_open(&mut self, s: &State, p: &Place) -> Chk<Option<State>> {
+        let (rp, t, c) = self.place(s, p)?;
+        let Content::AnyOpen(m, at_open, _, payload) = c else {
+            return Ok(None);
+        };
+        let on_payload = rp.push(RProj::Any);
+        if !matches!(*payload, Content::Whole(_))
+            || m == Mode::Val
+            || s.held().any(|e| on_payload.prefix_of(&e.0))
+        {
+            return Ok(None);
+        }
+        let x = self.fresh(s)?;
+        let now = if m == Mode::Shr { at_open } else { var(&x) };
+        let s1 = self.writes(s.clone(), &rp, Content::Whole(now))?;
+        let snap = self.k.snap(&t);
+        Ok(Some(s1.add_logic([(x, snap)])))
+    }
+
+    /// Every open trait value that may be closed now is closed; closing
+    /// one may make the place it is in closable (`closeOpens`).
+    fn close_opens(&mut self, mut s: State) -> Chk<State> {
+        let open_places = |s: &State| {
+            let mut ps = vec![];
+            for e in &s.locals {
+                any_opens(&e.1.content, Place::Loc { x: e.0.clone() }, &mut ps);
+            }
+            ps
+        };
+        // each round closes one place or ends
+        for _ in 0..open_places(&s).len() {
+            let mut next = None;
+            for p in open_places(&s) {
+                next = self.close_open(&s, &p)?;
+                if next.is_some() {
+                    break;
+                }
+            }
+            match next {
+                Some(s1) => s = s1,
+                None => break,
+            }
+        }
+        Ok(s)
+    }
+
+    /// `Unwinds`: every hold in force is released, innermost first, and
+    /// each trait value place left open is closed as soon as it may be.
     fn unwinds(&mut self, s: State) -> Chk<State> {
+        let mut s = self.close_opens(s)?;
         let holds = s.holds.clone();
-        let mut s = s;
         for h in holds.iter().rev() {
             let zs = match &h.kind {
                 HoldKind::Path => vec![],
                 HoldKind::Accessor { finals, .. } => self.fresh_names(&s, finals.len())?,
             };
-            s = self.releases(s, &h.name, &zs)?;
+            let s1 = self.releases(s, &h.name, &zs)?;
+            s = self.close_opens(s1)?;
         }
         Ok(s)
     }
@@ -2229,6 +2519,21 @@ impl<'k, 'p> Checker<'k, 'p> {
                         "a yielded place has another type"
                     );
                     hs.extend(self.rooted(sig, s, s.holds.len() + 1, &rp, *ex)?);
+                    need!(
+                        s.opened.iter().all(|a| !t.mentions(&a.0)),
+                        Rule::AnyExit,
+                        "the type of a place returned from an open trait value mentions an opened name"
+                    );
+                    need!(
+                        !*ex || match &rp.root {
+                            Root::Loc(x) => s
+                                .lookup(x)
+                                .is_none_or(|l| !l.content.shared_open_on(&rp.path)),
+                            Root::Stat(_) => true,
+                        },
+                        Rule::AnyExit,
+                        "a place of a trait value opened with read access is returned by &mut"
+                    );
                     ts.push(w);
                     rps.push((rp, *ex));
                 }
@@ -2247,6 +2552,9 @@ impl<'k, 'p> Checker<'k, 'p> {
         match c {
             Content::Moved => true,
             Content::Whole(_) => self.k.plain(t),
+            // with owned access, an open trait value whose payload is moved
+            // out is moved-out (`core.any.exit`)
+            Content::AnyOpen(m, _, _, c) => *m == Mode::Val && **c == Content::Moved,
             Content::Opened(fs, ob) => {
                 self.k.plain(t) || (!*ob && fs.iter().all(|e| self.discardable(&e.1, &e.2)))
             }
@@ -2266,7 +2574,7 @@ impl<'k, 'p> Checker<'k, 'p> {
             Some(Content::Opened(fs, _)) => fs.iter().all(|e| match &e.2 {
                 Content::Moved => true,
                 Content::Whole(_) => self.k.plain(&e.1) || self.k.droppable(&e.1),
-                Content::Opened(..) => false,
+                Content::Opened(..) | Content::AnyOpen(..) => false,
             }),
             _ => false,
         }
@@ -2408,17 +2716,20 @@ impl<'k, 'p> Checker<'k, 'p> {
             }
             Stmt::Take { k: name, p, rest } => {
                 let (rp, t, c) = self.place(&s, p)?;
-                let Ty::Logical { ty: a } = t else {
-                    fail!(Rule::CheckTake, "the place does not hold a permission")
+                // a permission, or a logical trait value (`core.any.held`)
+                let a = match (t, |t: &Ty| k.any_lt(t)) {
+                    (Ty::Logical { ty: a }, _) if k.is_perm(&a) => a,
+                    (Ty::Logical { .. }, _) => {
+                        fail!(Rule::CheckTake, "the place does not hold a permission")
+                    }
+                    (t, any_lt) => match any_lt(&t) {
+                        Some(a) => a,
+                        None => fail!(Rule::CheckTake, "the place does not hold a permission"),
+                    },
                 };
                 let Content::Whole(v) = c else {
                     fail!(Rule::CheckTake, "the place is not whole")
                 };
-                need!(
-                    k.is_perm(&a),
-                    Rule::CheckTake,
-                    "the place does not hold a permission"
-                );
                 need!(
                     self.can_write(&s, &rp),
                     Rule::CheckHold,
@@ -2469,8 +2780,14 @@ impl<'k, 'p> Checker<'k, 'p> {
                     "the place is held, or is not exclusive"
                 );
                 if rp.path.is_empty() {
-                    let Ty::Logical { ty: a } = t else {
-                        fail!(Rule::CheckPut, "the place does not hold a permission")
+                    let a = match t {
+                        Ty::Logical { ty: a } => a,
+                        t => match k.any_lt(&t) {
+                            Some(a) => a,
+                            None => {
+                                fail!(Rule::CheckPut, "the place does not hold a permission")
+                            }
+                        },
                     };
                     need!(
                         k.conv(&s.logic, &pv.ty, &a),
@@ -2548,6 +2865,9 @@ impl<'k, 'p> Checker<'k, 'p> {
                         false,
                     ),
                     Content::Opened(..) => fail!(Rule::CheckUnpack, "the place is already open"),
+                    Content::AnyOpen(..) => {
+                        fail!(Rule::CheckUnpack, "the place is an open trait value")
+                    }
                 };
                 let s1 = self.writes(s, &rp, opened)?;
                 Ok(Some((s1, rest)))
@@ -2591,8 +2911,31 @@ impl<'k, 'p> Checker<'k, 'p> {
                 let s1 = self.writes(s, &rp, opened)?;
                 Ok(Some((s1, rest)))
             }
-            Stmt::Pack { p, proofs: _, rest } => {
+            Stmt::Pack { p, proofs, rest } => {
                 let (rp, t, c) = self.place(&s, p)?;
+                if let Content::AnyOpen(m, at_open, _, payload) = c {
+                    // `core.any.close`
+                    need!(
+                        proofs.is_empty(),
+                        Rule::AnyClose,
+                        "pack of a trait value takes no proofs"
+                    );
+                    need!(
+                        matches!(*payload, Content::Whole(_)),
+                        Rule::AnyClose,
+                        "the payload is not whole"
+                    );
+                    let on_payload = rp.push(RProj::Any);
+                    need!(
+                        s.held().all(|e| !on_payload.prefix_of(&e.0)),
+                        Rule::AnyClose,
+                        "a hold on the payload is in force"
+                    );
+                    let x = self.fresh(&s)?;
+                    let now = if m == Mode::Shr { at_open } else { var(&x) };
+                    let s1 = self.writes(s, &rp, Content::Whole(now))?;
+                    return Ok(Some((s1.add_logic([(x, k.snap(&t))]), rest)));
+                }
                 let Content::Opened(cs, _) = c else {
                     fail!(Rule::CheckPack, "the place is not open")
                 };
@@ -2631,6 +2974,190 @@ impl<'k, 'p> Checker<'k, 'p> {
                 );
                 let s1 = self.writes(s, &rp, Content::Whole(k.struct_(&t, &values)))?;
                 Ok(Some((s1, rest)))
+            }
+            Stmt::AnyHold {
+                x,
+                ty: t,
+                witnesses: cs,
+                logical: ts,
+                k: name,
+                rest,
+            } => {
+                let (binders, ls, b) = match t {
+                    Ty::Any {
+                        binders,
+                        logicals,
+                        body,
+                    } if t.is_logical() => (binders, logicals, body),
+                    _ => fail!(
+                        Rule::AnyHeld,
+                        "the type built is not a logical trait value type"
+                    ),
+                };
+                need!(k.any_type(t), Rule::AnyType, "{ANY_TYPE}");
+                let Some(a) = k.any_lt(t) else {
+                    fail!(Rule::AnyHeld, "the trait value type has no form in L")
+                };
+                need!(
+                    cs.len() == binders.len() && ts.len() == ls.len(),
+                    Rule::AnyConstruct,
+                    "the witnesses differ in number from the binders"
+                );
+                let Some(pv) = lookup(&s.perms, name.as_str()).cloned() else {
+                    fail!(Rule::AnyConstruct, "no permission {name} in L")
+                };
+                need!(
+                    pv.lent.is_none(),
+                    Rule::AnyConstruct,
+                    "the permission {name} is borrowed"
+                );
+                need!(
+                    !s.pinned(name),
+                    Rule::CheckEnterPinned,
+                    "the pinned permission {name} is hidden in a trait value"
+                );
+                need!(
+                    !s.perm_held(name, false),
+                    Rule::CheckHold,
+                    "the permission {name} is held"
+                );
+                let Ty::Logical { ty: b } = super::any::any_at(cs, ts, b) else {
+                    fail!(
+                        Rule::AnyConstruct,
+                        "the body is not a logical type at the witnesses"
+                    )
+                };
+                need!(
+                    k.conv(&s.logic, &pv.ty, &b),
+                    Rule::AnyConstruct,
+                    "the value is not of the body's type at the witnesses"
+                );
+                self.witnesses_ok(&s, t, binders, ls, cs, ts)?;
+                need!(
+                    !s.has_name(x),
+                    Rule::AnyConstruct,
+                    "the name {x} is not fresh"
+                );
+                let mut s1 = s.remove_perm(name);
+                s1.logic.push((x.clone(), k.perm_snap(&a)));
+                s1.perms.push((
+                    x.clone(),
+                    PermVar {
+                        ty: a,
+                        snap: var(x),
+                        lent: None,
+                    },
+                ));
+                Ok(Some((s1, rest)))
+            }
+            Stmt::OpenAny {
+                p,
+                ty: t,
+                types: names,
+                logicals: lnames,
+                body,
+            } => {
+                let (rp, at, c) = self.place(&s, p)?;
+                let Content::Whole(w) = c else {
+                    fail!(Rule::AnyOpen, "the place is not whole")
+                };
+                need!(
+                    k.conv_ty(&at, t),
+                    Rule::AnyOpen,
+                    "the place is not of the type the open writes"
+                );
+                let Ty::Any {
+                    binders,
+                    logicals: ls,
+                    body: body_ty,
+                } = t
+                else {
+                    fail!(Rule::AnyOpen, "the place is not a trait value")
+                };
+                need!(
+                    matches!(rp.root, Root::Loc(_))
+                        && rp
+                            .path
+                            .iter()
+                            .all(|j| matches!(j, RProj::Any | RProj::Field(_))),
+                    Rule::AnyOpen,
+                    "an element, a range, a payload of a variant or a static is not opened; hold it by & first"
+                );
+                need!(
+                    names.len() == binders.len() && lnames.len() == ls.len(),
+                    Rule::AnyOpen,
+                    "the names differ in number from the binders"
+                );
+                let e = self.fresh(&s)?;
+                let bound: Vec<&String> = names.iter().chain(lnames).collect();
+                let distinct = std::iter::once(&e)
+                    .chain(bound.iter().copied())
+                    .enumerate()
+                    .all(|(i, y)| !bound.iter().skip(i).any(|z| *z == y));
+                need!(
+                    distinct
+                        && bound.iter().all(|y| {
+                            !s.has_name(y)
+                                && !s.open_params.contains(y)
+                                && !s.opened.iter().any(|o| o.0 == **y)
+                        }),
+                    Rule::AnyOpen,
+                    "the names an open binds are not fresh"
+                );
+                let owned = match &rp.root {
+                    Root::Loc(x) => s.lookup(x).is_some_and(|l| l.access == Access::Owned),
+                    Root::Stat(_) => false,
+                };
+                let m = if self.can_write(&s, &rp) {
+                    if owned { Mode::Val } else { Mode::Mut }
+                } else if self.can_read(&s, &rp) {
+                    Mode::Shr
+                } else {
+                    fail!(Rule::CheckHold, "the place is held by &mut")
+                };
+                let cs: Vec<Ty> = names
+                    .iter()
+                    .map(|x| Ty::Param { name: x.clone() })
+                    .collect();
+                let ts: Vec<Tm> = lnames.iter().map(|x| var(x)).collect();
+                need!(
+                    names.iter().zip(binders).all(|(x, b)| {
+                        let me = Ty::Param { name: x.clone() };
+                        super::any::bounds_at(&cs, &ts, &b.0)
+                            .iter()
+                            .all(|bound| k.meets(&me, bound))
+                    }),
+                    Rule::AnyOpen,
+                    "the declarations do not give an opened type its binder's bounds"
+                );
+                let u = super::any::any_at(&cs, &ts, body_ty);
+                let snap = k.snap(&u);
+                let payload = Content::Whole(var(&e));
+                let s1 = self
+                    .writes(s, &rp, Content::AnyOpen(m, w, u, Box::new(payload)))?
+                    .add_logic([(e, snap)]);
+                // `openedState`
+                let mut s1 = s1;
+                for (x, b) in names.iter().zip(binders) {
+                    s1.logic
+                        .extend(k.type_var_context(x, super::any::bounds_at(&cs, &ts, &b.0)));
+                }
+                let terms: Vec<(String, Tm)> = ts
+                    .iter()
+                    .enumerate()
+                    .map(|(j, t)| (super::any_logical(0, j), t.clone()))
+                    .collect();
+                s1.logic.extend(
+                    lnames
+                        .iter()
+                        .zip(ls)
+                        .map(|(x, a)| (x.clone(), a.subst(&terms))),
+                );
+                s1.opened
+                    .extend(bound.iter().map(|x| ((*x).clone(), t.clone())));
+                self.check_stmt(sig, j, s1, body)
+                    .map_err(|e| e.here().child(0))
+                    .map(|()| None)
             }
             Stmt::Case { o, h, arms } => {
                 let (t, v, s1) = self.operand(&s, o)?;
@@ -2889,6 +3416,11 @@ impl<'k, 'p> Checker<'k, 'p> {
                     "the result has another type"
                 );
                 need!(
+                    s1.locals.iter().all(|e| !e.1.content.has_any_open()),
+                    Rule::AnyExit,
+                    "a trait value is still open at a return; pack it first"
+                );
+                need!(
                     self.locals_discardable(&s1),
                     Rule::CheckReturn,
                     "a local is neither moved-out nor plain"
@@ -2902,6 +3434,11 @@ impl<'k, 'p> Checker<'k, 'p> {
                     s1.holds.is_empty(),
                     Rule::CheckHoldExit,
                     "a hold is in force at a return"
+                );
+                need!(
+                    self.closed_gives(&s1, &sig.closed, gives, &sig.gives),
+                    Rule::AnyWitness,
+                    "the term returned for a Closed result is not closed"
                 );
                 let inst0 = Inst {
                     types: vec![],
@@ -2921,6 +3458,13 @@ impl<'k, 'p> Checker<'k, 'p> {
                     "a hold is in force that the yielded places are not rooted in"
                 );
                 need!(
+                    s.locals
+                        .iter()
+                        .all(|e| e.1.access != Access::Owned || !e.1.content.has_any_open()),
+                    Rule::AnyExit,
+                    "an owned trait value is still open at a return; pack it first"
+                );
+                need!(
                     self.locals_discardable(&s),
                     Rule::CheckReturn,
                     "a local is neither moved-out nor plain"
@@ -2937,6 +3481,16 @@ impl<'k, 'p> Checker<'k, 'p> {
                     .collect();
                 let s1 = self.writes_all(s0, &ws)?;
                 let s2 = self.unwinds(s1)?;
+                need!(
+                    s2.locals.iter().all(|e| !e.1.content.has_any_open()),
+                    Rule::AnyExit,
+                    "a trait value left open at a return is not whole when the returned holds are released"
+                );
+                need!(
+                    self.closed_gives(&s2, &sig.closed, gives, &sig.gives),
+                    Rule::AnyWitness,
+                    "the term returned for a Closed result is not closed"
+                );
                 let finals: Vec<Tm> = rps
                     .iter()
                     .zip(ts.iter().zip(&fvs))
@@ -3152,6 +3706,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                     "the function does not implement Scope::enter"
                 );
                 let inst0 = self.instantiate(&s.logic, &fs.type_params, &fs.generic, f)?;
+                self.closed_args(&s, &fs, f)?;
                 let Some(h) = s.holds.iter().find(|h| h.name == *x) else {
                     fail!(Rule::CheckEnter, "{x} is not bound by a hold")
                 };
@@ -3333,6 +3888,16 @@ fn entry_state(k: &Kernel<'_>, sig: &FnSig) -> State {
             .collect(),
         known: vec![],
         payloads: vec![],
+        opened: vec![],
+        open_params: sig
+            .type_params
+            .iter()
+            .map(|q| &q.name)
+            .chain(sig.generic.iter().map(|q| &q.0))
+            .filter(|x| !sig.closed.contains(x))
+            .cloned()
+            .collect(),
+        closed_vars: sig.closed.clone(),
     }
 }
 
@@ -4537,6 +5102,8 @@ fn check_program_bodies(
         }
         None => Err(e),
     };
+    // `core.any.kernel`: the constants of the trait value types it writes
+    let p = &*super::any::with_any_types(p);
     let mut k = Kernel::new(p);
     if let Some((decl, why)) = k.admission_error() {
         return Err(CoreError::new(Rule::SyntaxDecls, why).in_decl(&decl));
@@ -4592,7 +5159,7 @@ fn check_program_bodies(
         if let Some(body) = body
             && !checked(name)
         {
-            k.scope = sig.type_params.clone();
+            k.scope = super::any::fn_scope(sig, body);
             match check_fn_with(&k, sig, body, search) {
                 Ok(fs) if !fs.is_empty() => out.push((name.clone(), fs)),
                 Ok(_) => {}
@@ -4609,7 +5176,7 @@ fn check_program_bodies(
         if checked(name) {
             continue;
         }
-        k.scope = sig.type_params.clone();
+        k.scope = super::any::fn_scope(sig, body);
         match check_fn_with(&k, sig, body, search) {
             Ok(fs) if !fs.is_empty() => out.push((name.clone(), fs)),
             Ok(_) => {}

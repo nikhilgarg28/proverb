@@ -16,7 +16,9 @@ impl Place {
     fn fill(&mut self, fs: &[(u32, Tm)]) {
         match self {
             Place::Loc { .. } | Place::Stat { .. } => {}
-            Place::Field { p, .. } | Place::Payload { p, .. } => p.fill(fs),
+            Place::Field { p, .. } | Place::Payload { p, .. } | Place::AnyPayload { p } => {
+                p.fill(fs)
+            }
             Place::Elem { p, index, proof } => {
                 p.fill(fs);
                 index.fill(fs);
@@ -88,6 +90,10 @@ impl RVal {
                 elems.iter_mut().for_each(|o| o.fill(fs))
             }
             RVal::Len { p } => p.fill(fs),
+            RVal::AnyMk { logical, o, .. } => {
+                terms(logical, fs);
+                o.fill(fs)
+            }
         }
     }
 }
@@ -158,6 +164,14 @@ impl Stmt {
                 Stmt::Enter { f, rest, .. } => {
                     terms(&mut f.indices, fs);
                     rest
+                }
+                Stmt::AnyHold { logical, rest, .. } => {
+                    terms(logical, fs);
+                    rest
+                }
+                Stmt::OpenAny { p, body, .. } => {
+                    p.fill(fs);
+                    body
                 }
                 Stmt::Join {
                     params, body, rest, ..

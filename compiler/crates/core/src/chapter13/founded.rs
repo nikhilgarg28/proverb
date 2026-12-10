@@ -161,14 +161,14 @@ pub fn founded_ok(p: &Program) -> Chk<()> {
 }
 
 /// Which parameters each declaration holds inline, by name.
-type Held<'p> = HashMap<&'p str, Vec<bool>>;
+pub(super) type Held = HashMap<String, Vec<bool>>;
 
 /// What a type holds inline: declarations by name and associated types as
 /// `I|N`, then type parameters. An associated type holds every argument
 /// inline, whatever its definitions do with them: deliberately
 /// conservative, and the same in the Lean model (`Program.finiteOk`), so
 /// change both or neither.
-fn holds_inline(held: &Held<'_>, t: &Ty, nodes: &mut Vec<String>, ps: &mut Vec<String>) {
+fn holds_inline(held: &Held, t: &Ty, nodes: &mut Vec<String>, ps: &mut Vec<String>) {
     match t {
         Ty::Param { name } => ps.push(name.clone()),
         Ty::Tuple { elems } => elems.iter().for_each(|t| holds_inline(held, t, nodes, ps)),
@@ -193,16 +193,29 @@ fn holds_inline(held: &Held<'_>, t: &Ty, nodes: &mut Vec<String>, ps: &mut Vec<S
             nodes.push(format!("{trait}|{name}", trait = r#trait));
             args.iter().for_each(|t| holds_inline(held, t, nodes, ps));
         }
+        // A trait value holds its body inline after the witness cell; the
+        // body's own binders are not names here.
+        Ty::Any { body, .. } => {
+            let mut inner = vec![];
+            holds_inline(held, body, nodes, &mut inner);
+            ps.extend(inner.iter().filter_map(|x| super::any_binder_out(x)));
+        }
         _ => {}
     }
 }
 
-/// `types.decl.finite`: no struct or enum holds a value of its own type
-/// inline, also through the associated types implementations give. The
-/// graph is built once and its cycles found in one pass.
-pub fn finite_ok(p: &Program) -> Chk<()> {
-    let decls: Vec<(&str, Vec<&str>, Vec<&Ty>)> = p
-        .structs
+/// The type parameters a type holds inline (`holdsInline`'s second part).
+pub(super) fn inline_params(held: &Held, t: &Ty) -> Vec<String> {
+    let (mut nodes, mut ps) = (vec![], vec![]);
+    holds_inline(held, t, &mut nodes, &mut ps);
+    ps
+}
+
+/// A declaration's name, type parameters and the types it holds.
+type InlineDecl<'p> = (&'p str, Vec<&'p str>, Vec<&'p Ty>);
+
+fn inline_decls(p: &Program) -> Vec<InlineDecl<'_>> {
+    p.structs
         .iter()
         .map(|d| {
             (
@@ -218,18 +231,27 @@ pub fn finite_ok(p: &Program) -> Chk<()> {
                 d.variants.iter().flat_map(|v| v.1.iter()).collect(),
             )
         }))
-        .collect();
-    let mut held: Held<'_> = decls
+        .collect()
+}
+
+/// For each struct and enum, which of its parameters it holds inline
+/// (`types.decl.finite`), to a fixed point (`Program.heldParams`).
+pub(super) fn held_params(p: &Program) -> Held {
+    held_of(&inline_decls(p))
+}
+
+fn held_of(decls: &[InlineDecl<'_>]) -> Held {
+    let mut held: Held = decls
         .iter()
-        .map(|(n, ps, _)| (*n, vec![false; ps.len()]))
+        .map(|(n, ps, _)| (n.to_string(), vec![false; ps.len()]))
         .collect();
     loop {
         let mut changed = false;
-        for (n, ps, ts) in &decls {
+        for (n, ps, ts) in decls {
             let (mut nodes, mut inline) = (vec![], vec![]);
             ts.iter()
                 .for_each(|t| holds_inline(&held, t, &mut nodes, &mut inline));
-            let own = held.get_mut(n).expect("every declaration");
+            let own = held.get_mut(*n).expect("every declaration");
             for (h, q) in own.iter_mut().zip(ps) {
                 if !*h && inline.iter().any(|a| a == q) {
                     *h = true;
@@ -241,6 +263,15 @@ pub fn finite_ok(p: &Program) -> Chk<()> {
             break;
         }
     }
+    held
+}
+
+/// `types.decl.finite`: no struct or enum holds a value of its own type
+/// inline, also through the associated types implementations give. The
+/// graph is built once and its cycles found in one pass.
+pub fn finite_ok(p: &Program) -> Chk<()> {
+    let decls = inline_decls(p);
+    let held = held_of(&decls);
     // the definitions of each associated type, by `I|N`
     let mut defs: HashMap<String, Vec<&Ty>> = HashMap::new();
     for i in &p.impls {

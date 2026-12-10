@@ -333,7 +333,9 @@ pub fn statement_count(s: &c::Stmt) -> usize {
         | S::Hold { rest, .. }
         | S::HoldCall { rest, .. }
         | S::Release { rest, .. }
-        | S::Enter { rest, .. } => statement_count(rest),
+        | S::Enter { rest, .. }
+        | S::OpenAny { body: rest, .. }
+        | S::AnyHold { rest, .. } => statement_count(rest),
         S::Case { arms, .. } => arms.iter().map(|(_, (_, b))| statement_count(b)).sum(),
         S::CasePlace { arms, .. } => arms.iter().map(|(_, b)| statement_count(b)).sum(),
         S::Join { body, rest, .. } | S::Loop { body, rest, .. } => {

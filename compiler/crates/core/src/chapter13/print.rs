@@ -310,6 +310,45 @@ pub fn ty(t: &Ty) -> String {
                 ty(ret)
             )
         }
+        // binders are printed by their position names (`core.any.type`)
+        Ty::Any {
+            binders,
+            logicals,
+            body,
+        } => {
+            let tys = binders
+                .iter()
+                .enumerate()
+                .map(|(i, (bounds, maybe_linear))| {
+                    let bs: Vec<String> = maybe_linear
+                        .then(|| "?Discard".to_string())
+                        .into_iter()
+                        .chain(bounds.iter().map(|(i, args)| {
+                            if args.is_empty() {
+                                i.clone()
+                            } else {
+                                format!("{i}<{}>", commas(args.iter().map(ty)))
+                            }
+                        }))
+                        .collect();
+                    let name = super::any_binder(0, i);
+                    if bs.is_empty() {
+                        name
+                    } else {
+                        format!("{name}: {}", bs.join(" + "))
+                    }
+                });
+            let ls = logicals
+                .iter()
+                .enumerate()
+                .map(|(j, a)| format!("{}: {}", super::any_logical(0, j), logical_ty(a)));
+            let binders = if logicals.is_empty() {
+                commas(tys)
+            } else {
+                format!("{}; {}", commas(tys), commas(ls))
+            };
+            format!("Any<|{binders}| {}>", ty(body))
+        }
         Ty::Assoc {
             r#trait,
             name,
@@ -362,6 +401,7 @@ pub fn place(p: &Place) -> String {
             )
         }
         Place::Payload { p, variant } => format!("{}@{variant}", place(p)),
+        Place::AnyPayload { p } => format!("{}@any", place(p)),
     }
 }
 
@@ -499,7 +539,24 @@ pub fn rval(r: &RVal) -> String {
         }
         RVal::Repeated { o, n } => format!("[{}; {n}]", operand(o)),
         RVal::Len { p } => format!("len(&{})", place(p)),
+        RVal::AnyMk {
+            ty: t,
+            witnesses,
+            logical,
+            o,
+        } => format!("{}({})", any_built(t, witnesses, logical), operand(o)),
     }
+}
+
+/// `Any<..>[C..; t..]`, a trait value type with the witnesses it is built
+/// with.
+fn any_built(t: &Ty, witnesses: &[Ty], logical: &[Tm]) -> String {
+    format!(
+        "{}[{}; {}]",
+        ty(t),
+        commas(witnesses.iter().map(ty)),
+        commas(logical.iter().map(term))
+    )
 }
 
 /// `[x -> v, ..]`, nothing when nothing is listed.
@@ -728,6 +785,34 @@ pub fn stmt(out: &mut String, d: usize, mut s: &Stmt) {
                 format!("enter {v} := {}(&{x}) -> ({key}, {pin});", target(f)),
                 rest,
             ),
+            Stmt::AnyHold {
+                x,
+                ty: t,
+                witnesses,
+                logical,
+                k,
+                rest,
+            } => (
+                format!("{x} := {}({k});", any_built(t, witnesses, logical)),
+                rest,
+            ),
+            Stmt::OpenAny {
+                p,
+                ty: t,
+                types,
+                logicals,
+                body,
+            } => {
+                let names = commas(types.iter().chain(logicals).cloned());
+                line(
+                    out,
+                    d,
+                    &format!("open {}: {} as <{names}> {{", place(p), ty(t)),
+                );
+                stmt(out, d + 1, body);
+                line(out, d, "}");
+                return;
+            }
         };
         line(out, d, &text);
         s = rest;

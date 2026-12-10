@@ -242,6 +242,7 @@ pub fn drop_sig() -> c::FnSig {
         drop_def: false,
         erased: false,
         intrinsic: Some(c::Intrinsic::Drop),
+        closed: vec![],
     }
 }
 
@@ -1907,6 +1908,7 @@ fn intrinsic_sig(
         drop_def: false,
         erased: false,
         intrinsic: Some(i),
+        closed: vec![],
     };
     c::check::intrinsic_ok(i, &sig).then_some((name, sig))
 }
@@ -2257,6 +2259,7 @@ impl Types<'_> {
             drop_def: false,
             erased: f.attrs.erased,
             intrinsic,
+            closed: vec![],
         };
         Ok((sig, sig_holes))
     }
@@ -2823,7 +2826,8 @@ fn root(p: &c::Place) -> Option<&str> {
         c::Place::Field { p, .. }
         | c::Place::Elem { p, .. }
         | c::Place::Range { p, .. }
-        | c::Place::Payload { p, .. } => root(p),
+        | c::Place::Payload { p, .. }
+        | c::Place::AnyPayload { p } => root(p),
     }
 }
 

@@ -112,8 +112,55 @@ inductive KTy where
   | none
   deriving DecidableEq, Inhabited
 
-deriving instance Repr for KTm, KTms, Shape, Fields
-deriving instance Repr for KTy
+/-- A name in a key, its length in bytes before it, so that a key reads in
+one way whatever the name holds. -/
+def keyName (s : String) : String := s!"{s.utf8ByteSize}:{s}"
+
+mutual
+/-- A text that two terms share exactly when they are one term. The name of
+the permission type of a logical trait value is built from such keys
+(`core.any.held`), and the compiler builds the same name. -/
+def KTm.key : KTm → String
+  | .var x => s!"(var {keyName x})"
+  | .bound i => s!"(bound {i})"
+  | .sort u => s!"(sort {u})"
+  | .const n ls => s!"(const {keyName n}{String.join (ls.map fun l => s!" {l}")})"
+  | .app f a => s!"(app {f.key} {a.key})"
+  | .lam A b => s!"(lam {A.key} {b.key})"
+  | .pi A b => s!"(pi {A.key} {b.key})"
+  | .letE A v b => s!"(let {A.key} {v.key} {b.key})"
+  | .nat n => s!"(nat {n})"
+  | .field t f => s!"(field {t.key} {keyName f})"
+  | .setField t f v => s!"(set {t.key} {keyName f} {v.key})"
+  | .record s vs => s!"(record {s.key}{vs.key})"
+  | .isBool t b => s!"(is {t.key} {b})"
+  | .variant s v vs => s!"(variant {s.key} {keyName v}{vs.key})"
+  | .shapeTy s => s!"(shape {s.key})"
+  | .cases s t R arms => s!"(cases {s.key} {t.key} {R.key}{arms.key})"
+  | .model t R => s!"(model {t.key} {R.key})"
+  | .unrepresented w => s!"(unrepresented {keyName w})"
+  | .hole i => s!"(hole {i})"
+  | .now i x => s!"(now {i} {keyName x})"
+def KTms.key : KTms → String
+  | .nil => ""
+  | .cons t rest => " " ++ t.key ++ rest.key
+def Shape.key : Shape → String
+  | .scalar A => s!"(scalar {A.key})"
+  | .record n fs => s!"(record {keyName n}{fs.key})"
+  | .enum n fs => s!"(enum {keyName n}{fs.key})"
+def Fields.key : Fields → String
+  | .nil => ""
+  | .cons f s rest => s!" {keyName f} {s.key}" ++ rest.key
+end
+
+def KTy.key : KTy → String
+  | .ty A => s!"(ty {A.key})"
+  | .snap s => s!"(snap {s.key})"
+  | .perm n is => s!"(perm {keyName n}{is.key})"
+  | .root .abort => "(root abort)"
+  | .root .heap => "(root heap)"
+  | .root .globals => "(root globals)"
+  | .none => "(none)"
 
 def KTms.toList : KTms → List KTm
   | .nil => []
@@ -1130,7 +1177,7 @@ def anyLT (image : Ty → KTm) : Ty → Option KTy
     let ((ls, B), tms) := (do
       let ls ← ls.mapM (KTy.abstr binder)
       return (ls, ← B.abstr binder) : StateM (List KTm) (List KTy × KTy)).run []
-    some (.perm s!"Any#|{", ".intercalate binders}; {reprStr ls}| {reprStr B}"
+    some (.perm s!"Any#|{", ".intercalate binders}; {", ".intercalate (ls.map KTy.key)}| {B.key}"
       (.ofList (tys.map image ++ tms)))
   | _ => none
 

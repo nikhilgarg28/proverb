@@ -37,6 +37,11 @@ fn every_accepted_program_erases_to_verified_ir() {
     let programs = programs();
     assert!(programs.len() >= 50, "only {} programs", programs.len());
     let mut failures = vec![];
+    // Trait values are checked but not yet compiled (RFC 0022; erasure with
+    // member tables is a later step of that build): erasure refuses each
+    // such program by name, and this counts them so none is missed when it
+    // lands.
+    let mut trait_values = 0;
     for (name, program) in &programs {
         let checked = Checked13::new(program).unwrap_or_else(|e| panic!("{name}: {e}"));
         match erase(&checked, 1) {
@@ -45,9 +50,17 @@ fn every_accepted_program_erases_to_verified_ir() {
                     failures.push(format!("{name}: verifier: {e}"));
                 }
             }
+            Err(e)
+                if name.starts_with("trait values, ")
+                    && e.to_string()
+                        .ends_with("does not support a trait value yet") =>
+            {
+                trait_values += 1
+            }
             Err(e) => failures.push(format!("{name}: {e}")),
         }
     }
+    assert_eq!(trait_values, 11, "trait value programs erasure refuses");
     assert!(
         failures.is_empty(),
         "{} of {} fail:\n{}",

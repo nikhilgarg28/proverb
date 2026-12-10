@@ -253,6 +253,76 @@ pub enum Ty {
     Logical {
         ty: LogicalTy,
     },
+    /// `Any<|I.., ..; A1, ..| T>`, a trait value type (`core.any.type`).
+    /// One type binder per entry of `binders`: its bounds, each a trait and
+    /// its arguments after the receiver, in trait declaration order, and
+    /// whether it is `?Discard`. One logical binder per entry of
+    /// `logicals`. Binders have no names: `body` writes type binder `i` of
+    /// the trait value type `d` levels out as the parameter
+    /// [`any_binder`]`(d, i)`, and logical binder `j` as the variable
+    /// [`any_logical`]`(d, j)`.
+    Any {
+        binders: Vec<AnyBinder>,
+        logicals: Vec<LogicalTy>,
+        body: Box<Ty>,
+    },
+}
+
+/// A type binder of a trait value type: its bounds and whether it is
+/// `?Discard`.
+pub type AnyBinder = (Vec<(String, Vec<Ty>)>, bool);
+
+/// The name by which a trait value type's body writes its type binder `i`,
+/// `d` trait value types out (`core.any.type`). No source name has this
+/// form.
+pub fn any_binder(d: usize, i: usize) -> String {
+    format!("%any{d}.{i}")
+}
+
+/// The name of a trait value type's logical binder `j`, `d` trait value
+/// types out.
+pub fn any_logical(d: usize, j: usize) -> String {
+    format!("%anyl{d}.{j}")
+}
+
+/// The level and index a type binder's name writes; none for any other
+/// name.
+fn any_binder_parts(x: &str) -> Option<(usize, usize)> {
+    if x.starts_with("%anyl") {
+        return None;
+    }
+    let (d, i) = x.strip_prefix("%any")?.split_once('.')?;
+    // the model reads naturals: digits only
+    let nat = |t: &str| {
+        (!t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| t.parse().ok())
+            .flatten()
+    };
+    Some((nat(d)?, nat(i)?))
+}
+
+/// How many trait value types out the type binder a name writes is bound;
+/// none for any other name.
+pub fn any_binder_depth(x: &str) -> Option<usize> {
+    any_binder_parts(x).map(|(d, _)| d)
+}
+
+/// The name as seen from one trait value type further in.
+pub fn any_binder_in(x: &str) -> String {
+    match any_binder_parts(x) {
+        Some((d, i)) => any_binder(d + 1, i),
+        None => x.to_string(),
+    }
+}
+
+/// The name as seen from one trait value type further out; none for a
+/// binder of the innermost level.
+pub fn any_binder_out(x: &str) -> Option<String> {
+    match any_binder_parts(x) {
+        Some((0, _)) => None,
+        Some((d, i)) => Some(any_binder(d - 1, i)),
+        None => Some(x.to_string()),
+    }
 }
 
 /// A constant: an integer carries its value and its resolved type.
@@ -309,6 +379,10 @@ pub enum Place {
     Payload {
         p: Box<Place>,
         variant: String,
+    },
+    /// `p@any`, the payload of an open trait value place (`core.any.open`).
+    AnyPayload {
+        p: Box<Place>,
     },
 }
 
@@ -430,6 +504,14 @@ pub enum RVal {
     },
     Len {
         p: Place,
+    },
+    /// `Any<..>[C..; t..](o)`, a trait value built from the payload `o`
+    /// with the witnesses given (`core.any.construct`).
+    AnyMk {
+        ty: Ty,
+        witnesses: Vec<Ty>,
+        logical: Vec<Tm>,
+        o: Operand,
     },
 }
 
@@ -586,6 +668,26 @@ pub enum Stmt {
         pin: String,
         rest: Box<Stmt>,
     },
+    /// `open p: T as <S.., a..> { s }` (`core.any.open`): the trait value
+    /// place `p`, of the type written, opened for the body, which has no
+    /// continuation.
+    OpenAny {
+        p: Place,
+        ty: Ty,
+        types: Vec<String>,
+        logicals: Vec<String>,
+        body: Box<Stmt>,
+    },
+    /// `x := Any<..>[C..; t..](k); s` (`core.any.held`): the logical trait
+    /// value built from the permission `k`, as the variable `x` of `L`.
+    AnyHold {
+        x: String,
+        ty: Ty,
+        witnesses: Vec<Ty>,
+        logical: Vec<Tm>,
+        k: String,
+        rest: Box<Stmt>,
+    },
 }
 
 /// A parameter of a `needs` block.
@@ -720,6 +822,10 @@ pub struct FnSig {
     /// (`core.check.prim`).
     #[serde(default)]
     pub intrinsic: Option<Intrinsic>,
+    /// The type parameters, logical parameters and `gives` names of class
+    /// `Closed` (`core.any.witness`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub closed: Vec<String>,
 }
 
 /// A binary arithmetic or bitwise operation.
@@ -1255,6 +1361,7 @@ impl<'de> Deserialize<'de> for Integer {
     }
 }
 
+pub mod any;
 pub mod check;
 pub mod context;
 pub mod erase;

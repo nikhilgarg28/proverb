@@ -1583,3 +1583,30 @@ Five more programs (33 in all): `&` and `&mut` borrows into the payload,
 run through a call, hold and release; a returned type that mentions the
 opened type; an owned trait value left open; a plain `return` with a
 parameter's trait value open.
+
+## 2026-12-10: the compiler's checker reads trait values (RFC 0022 slice 3)
+
+The 33 programs of `TraitValueLitmus` are exported to `litmus-chapter13/`
+(632 programs), and the compiler's chapter 13 checker gives each the
+model's verdict and message. Its trait value parts are in
+`compiler/crates/core/src/chapter13/any.rs`.
+
+Two changes to the model came out of the port:
+
+- the permission type of a logical trait value was named with Lean's
+  derived `Repr` text of its body, which the compiler cannot rebuild. It is
+  now named with `KTm.key`/`KTy.key`, a text defined here (names carry
+  their length in bytes, so a key reads in one way), and the compiler
+  builds the same key;
+- `CTy.instAny` instantiated the bounds of a nested trait value type one
+  level too far out. A binder's bounds stand inside the binders, as the
+  logical binders' types and the body do (`mentionsAnyBinder` and the
+  skeleton already read them so). No program of the corpus has such a
+  bound; none changed.
+
+The compiler finds which parameters each declaration holds inline once per
+program, when a trait value type first asks (`core.any.type`), and adds the
+kernel's constants only for a program that writes a trait value type.
+Erasure refuses a program that uses a run-time trait value ("the compiler
+does not support a trait value yet"); `erase/tests/chapter13.rs` counts
+the 11 accepted programs it refuses.

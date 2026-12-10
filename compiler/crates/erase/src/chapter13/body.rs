@@ -149,6 +149,7 @@ impl Fx<'_, '_> {
 
     fn place(&mut self, p: &c::Place) -> Result<PlaceL> {
         Ok(match p {
+            c::Place::AnyPayload { .. } => return Err(unsupported("a trait value")),
             c::Place::Loc { x } => match self.names.get(x) {
                 Some(Bind::Place(path, t)) => PlaceL::Whole(path.clone(), t.clone()),
                 Some(Bind::Split(parts, t)) => PlaceL::Split(parts.clone(), t.clone()),
@@ -1054,6 +1055,7 @@ impl Fx<'_, '_> {
 
     fn value(&mut self, r: &c::RVal, t: &Ty) -> Result<Option<Value>> {
         Ok(match r {
+            c::RVal::AnyMk { .. } => return Err(unsupported("a trait value")),
             c::RVal::Use { o } => self.operand(o)?.map(Value::Use),
             c::RVal::Call { f, args, .. } => match self.call(f, args)? {
                 Some(v) => Some(v),
@@ -1253,7 +1255,10 @@ impl Fx<'_, '_> {
                     self.assign(p, r, out)?;
                     rest
                 }
-                c::Stmt::LetE { rest, .. }
+                c::Stmt::OpenAny { .. } => return Err(unsupported("a trait value")),
+                // a step: nothing at run time
+                c::Stmt::AnyHold { rest, .. }
+                | c::Stmt::LetE { rest, .. }
                 | c::Stmt::Take { rest, .. }
                 | c::Stmt::Put { rest, .. }
                 | c::Stmt::Unpack { rest, .. }
