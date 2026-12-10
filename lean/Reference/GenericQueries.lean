@@ -109,7 +109,7 @@ private def bounds (w : World) (sc : TyScope) (receiver : Ty) (nodes : Array Nat
     if w.kinds[key]? != some "TraitItem" then throw "a requirement does not name a trait"
     if f.has b "Question" || f.has b "Bang" || (f.child path "ValueArgs").isSome then
       throw "unrepresented trait bound modifier or logical arguments"
-    let args := (((segments f path).2.map f.nodes).getD #[]).map (readTy w sc)
+    let args := (argNodes f (segments f path).2).map (readTy w sc)
     result := result ++ [← application traitScope {key,receiver,arguments := args}]
   return result
 
@@ -183,7 +183,7 @@ private def readTrait (w : World) (key : String) : Build Unit := do
       let receiver := readTy w sc selfNode
       -- omitted arguments take the trait's defaults, as `impl Sum for Nat`
       -- is `impl Sum<Nat> for Nat`
-      let arguments := readTraitArguments w sc key (((segments f path).2.map f.nodes).getD #[]) receiver
+      let arguments := readTraitArguments w sc key (argNodes f (segments f path).2) receiver
       let app : TraitApplication := {key,receiver,arguments}
       let sc := {sc with selfTy := some receiver,traitContext := some app}
       let head ← application false app

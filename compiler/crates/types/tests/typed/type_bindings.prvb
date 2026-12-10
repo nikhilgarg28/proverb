@@ -1,0 +1,12 @@
+// `T: Tr<N = U>`: the bound's binding is on its trait reference
+trait Source { type Item; fn get(&self) -> Item; }
+trait Wide: Source<Item = u32> {}
+struct Words {}
+impl Source for Words { type Item = u32; fn get(&self) -> u32 { 1 } }
+impl Wide for Words {}
+fn duplicate<S: Source<Item = u32>>(s: &S) -> (u32, u32) { let x = s.get(); (x, x) }
+fn ok(w: &Words) -> (u32, u32) { duplicate(&w) }
+struct Wrap<I> { i: I }
+trait Pack {}
+impl<I: Source<Item = u32>> Pack for Wrap<I> {}
+fn main() {}
