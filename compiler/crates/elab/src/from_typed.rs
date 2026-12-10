@@ -1933,6 +1933,8 @@ enum Frame {
     Join {
         j: String,
         listed: Vec<(String, String)>,
+        /// The proofs each jump passes.
+        params: Vec<(String, c::LogicalTy)>,
         rest: Closed,
     },
     /// A loop: the rest of the block is its exit.
@@ -1975,12 +1977,13 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                 Frame::Join {
                     j,
                     listed,
+                    params,
                     rest: (r, rchain),
                 } => (
                     c::Stmt::Join {
                         j,
                         listed,
-                        params: vec![],
+                        params,
                         body: rest,
                         rest: Box::new(r),
                     },
@@ -2074,6 +2077,10 @@ struct LoopCx {
     depth: usize,
     conts: Vec<Flow>,
     breaks: Vec<Flow>,
+    /// The propositions of the loop's `gives`, each exit's to prove
+    /// (`ops.loop.gives`), lowered at each exit so that each reads the
+    /// current values there.
+    gives: Vec<t::TermId>,
 }
 
 /// How an arm ends when its code does not.
@@ -2111,6 +2118,9 @@ struct Body<'a> {
     drop_self: Option<String>,
     /// The next id of a hole or a current value (`elab.hole`).
     next_id: u32,
+    /// Locals a pattern binds by `&` or `&mut` (`ops.pat.modes`): each
+    /// names the place it was bound from, as `p` itself would.
+    aliases: BTreeMap<t::LocalId, c::Place>,
     /// The number of propositions the function gives: each return proves
     /// them, by holes the checker fills.
     gives: usize,
@@ -2216,6 +2226,7 @@ impl<'a> Body<'a> {
                 .collect(),
             drop_self,
             next_id: 0,
+            aliases: BTreeMap::new(),
             gives: f.gives.len(),
         })
     }
@@ -2793,7 +2804,12 @@ impl<'a> Body<'a> {
                 children,
             }],
         );
-        self.push(Frame::Join { j, listed, rest });
+        self.push(Frame::Join {
+            j,
+            listed,
+            params: vec![],
+            rest,
+        });
         self.seg.flow = flow;
         Ok(())
     }
@@ -2970,15 +2986,23 @@ impl<'a> Body<'a> {
                     },
                 init: Some(e),
                 els: None,
+                name: None,
             } if e.role == t::Role::Proof => {
                 let x = self.local(*local);
                 self.fact(x, e)?;
+                // a logical name from here on
+                self.contract.push(*local);
             }
             t::Stmt::Expr(e) if e.role == t::Role::Proof => {
                 let x = self.fresh("fact");
                 self.fact(x, e)?;
             }
-            t::Stmt::Let { pat, init, els } => {
+            t::Stmt::Let {
+                pat,
+                init,
+                els,
+                name,
+            } => {
                 let t::PatKind::Bind {
                     local,
                     mode: t::BindMode::ByValue,
@@ -2988,7 +3012,7 @@ impl<'a> Body<'a> {
                     let Some(e) = init else {
                         return unsupported(pat.node, "a `let` pattern with no value");
                     };
-                    self.let_pattern(pat, e, els.as_ref())?;
+                    self.let_pattern(pat, e, els.as_ref(), *name)?;
                     if !self.ended() {
                         self.end_temps(depth)?;
                     }
@@ -3053,26 +3077,79 @@ impl<'a> Body<'a> {
         use t::ExprKind as K;
         match &e.kind {
             K::Block(b) => self.block(b, dest),
-            K::If { cond, then, els } => self.if_(cond, then, els.as_deref(), dest),
-            K::IfLet { links, then, els } => self.if_let(links, then, els.as_deref(), dest),
-            K::WhileLet { label, links, body } => {
-                self.loop_(label, Dest::Discard, |fx, i| {
-                    let ce = ChainEnd::While { body, i };
+            K::If {
+                cond,
+                then,
+                els,
+                name,
+            } => self.if_(cond, then, els.as_deref(), *name, dest),
+            K::IfLet {
+                links,
+                then,
+                els,
+                name,
+            } => self.if_let(links, then, els.as_deref(), *name, dest),
+            K::WhileLet {
+                label,
+                links,
+                body,
+                name,
+                gives,
+                els,
+                else_entries,
+            } => {
+                // with an `else` block the loop has a value (`ops.loop.gives`)
+                let into = if els.is_some() {
+                    dest.clone()
+                } else {
+                    Dest::Discard
+                };
+                self.loop_(label, into, gives, |fx, i| {
+                    let ce = ChainEnd::While {
+                        body,
+                        i,
+                        name: *name,
+                        els: els.as_ref(),
+                        else_entries,
+                    };
                     fx.chain(links, &ce, &mut vec![])
                 })?;
-                self.unit_into(dest);
+                if els.is_none() {
+                    self.unit_into(dest);
+                }
                 Ok(())
             }
-            K::Loop { label, body } => self.loop_(label, dest, |fx, i| {
+            K::Loop { label, body, gives } => self.loop_(label, dest, gives, |fx, i| {
                 fx.block(body, Dest::Discard)?;
                 fx.continue_(i)
             }),
-            K::While { label, cond, body } => {
-                self.loop_(label, Dest::Discard, |fx, i| fx.while_body(i, cond, body))?;
-                self.unit_into(dest);
+            K::While {
+                label,
+                cond,
+                body,
+                name,
+                gives,
+                els,
+                else_entries,
+            } => {
+                let into = if els.is_some() {
+                    dest.clone()
+                } else {
+                    Dest::Discard
+                };
+                self.loop_(label, into, gives, |fx, i| {
+                    fx.while_body(i, cond, body, *name, els.as_ref(), else_entries)
+                })?;
+                if els.is_none() {
+                    self.unit_into(dest);
+                }
                 Ok(())
             }
-            K::Break { label, value } => {
+            K::Break {
+                label,
+                value,
+                entries,
+            } => {
                 let i = self.loop_of(e.node, label)?;
                 if let Some(v) = value {
                     let dest = self.loops[i].dest.clone();
@@ -3081,11 +3158,7 @@ impl<'a> Body<'a> {
                 if self.ended() {
                     return Ok(());
                 }
-                self.end_to(self.loops[i].depth)?;
-                self.loops[i].breaks.push(self.seg.flow.clone());
-                let l = self.loops[i].l.clone();
-                self.end_with(c::Stmt::Break { l, args: vec![] }, vec![]);
-                Ok(())
+                self.exit_loop(i, entries, e.node)
             }
             K::Continue { label } => {
                 let i = self.loop_of(e.node, label)?;
@@ -3124,6 +3197,11 @@ impl<'a> Body<'a> {
                 Ok(())
             }
             K::Match { scrutinee, arms } => self.match_(scrutinee, arms, dest),
+            K::Matches {
+                scrutinee,
+                pat,
+                guard,
+            } => self.matches_(e, scrutinee, pat, guard.as_deref(), dest),
             K::Assign { place, value } => {
                 let p = self.place(place)?;
                 let initialized = match &p {
@@ -3201,6 +3279,73 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
+    /// The exit of loop `i` where its condition is false: `h` of
+    /// `while h: c` proves `!c` there, and the `else` block gives the
+    /// loop's value (`ops.loop.named`, `ops.loop.gives`).
+    fn false_exit(
+        &mut self,
+        i: usize,
+        name: Option<(t::LocalId, t::NodeId)>,
+        els: Option<&t::Block>,
+        entries: &[t::Entry],
+    ) -> R<()> {
+        if let Some((h, at)) = name {
+            self.named_fact(h, at, false)?;
+        }
+        // the block's scope ends with the loop's, after its tail's entries
+        // are made where they can name the block's proofs
+        if let Some(b) = els {
+            let dest = self.loops[i].dest.clone();
+            for s in &b.stmts {
+                self.stmt(s)?;
+            }
+            match &b.tail {
+                Some(e) => self.expr_into(e, dest)?,
+                None => self.unit_into(dest),
+            }
+            if self.ended() {
+                return Ok(());
+            }
+        }
+        self.exit_loop(i, entries, self.at)
+    }
+
+    /// Leave loop `i` with its `gives` entries: those written, or holes
+    /// the search fills where the exit stands, before its temporaries end.
+    fn exit_loop(&mut self, i: usize, entries: &[t::Entry], at: t::NodeId) -> R<()> {
+        let gives = self.loops[i].gives.clone();
+        if !entries.is_empty() && entries.len() != gives.len() {
+            return unsupported(at, "a `break` with the wrong number of entries");
+        }
+        let mut args = vec![];
+        for (k, p) in gives.into_iter().enumerate() {
+            let t = match entries.get(k) {
+                Some(t::Entry::Given(p)) => self.logic_term(p)?,
+                Some(t::Entry::Perm { .. }) => {
+                    return unsupported(at, "a permission passed to a loop's exit");
+                }
+                Some(t::Entry::Hole) | None => {
+                    let r#type = self.logic_term(self.tys.d.term(p))?;
+                    let id = self.next_id;
+                    self.next_id += 1;
+                    let x = self.fresh("q");
+                    self.push(Frame::LetE {
+                        x: x.clone(),
+                        ty: c::LogicalTy::Ty { r#type },
+                        value: c::Tm::Hole { id },
+                    });
+                    c::Tm::Var { x }
+                }
+            };
+            args.push(c::LArg::Term { t });
+        }
+        self.end_to(self.loops[i].depth)?;
+        self.loops[i].breaks.push(self.seg.flow.clone());
+        let l = self.loops[i].l.clone();
+        self.end_with(c::Stmt::Break { l, args }, vec![]);
+        Ok(())
+    }
+
     fn loop_of(&self, node: t::NodeId, label: &Option<String>) -> R<usize> {
         let found = self
             .loops
@@ -3212,24 +3357,72 @@ impl<'a> Body<'a> {
         }
     }
 
-    fn if_(&mut self, cond: &t::Expr, then: &t::Block, els: Option<&t::Expr>, dest: Dest) -> R<()> {
+    fn if_(
+        &mut self,
+        cond: &t::Expr,
+        then: &t::Block,
+        els: Option<&t::Expr>,
+        name: Option<t::LocalId>,
+        dest: Dest,
+    ) -> R<()> {
+        if let t::ExprKind::Matches {
+            scrutinee,
+            pat,
+            guard,
+        } = &cond.kind
+        {
+            return self.if_matches(scrutinee, pat, guard.as_deref(), then, els, name, dest);
+        }
         let o = self.operand(cond)?;
         if self.ended() {
             return Ok(());
         }
+        // `if h: c` (`ops.match.named`): `h` proves `c` in `then` and `!c`
+        // after it, each a fact whose proof the search finds there
+        let named = match name {
+            Some(h) => {
+                let t::Ty::Proof(p) = self.tys.d.ty(self.f_local_ty(h)) else {
+                    return unsupported(cond.node, "a named branch of this type");
+                };
+                let prop = self.logic_term(self.tys.d.term(*p))?;
+                self.contract.push(h);
+                Some((self.local(h), prop))
+            }
+            None => None,
+        };
+        let name_fact = |fx: &mut Self, holds: bool| {
+            if let Some((x, prop)) = &named {
+                let id = fx.next_id;
+                fx.next_id += 1;
+                let r#type = if holds {
+                    prop.clone()
+                } else {
+                    c::kernel::not_prop(prop.clone())
+                };
+                fx.push(Frame::LetE {
+                    x: x.clone(),
+                    ty: c::LogicalTy::Ty { r#type },
+                    value: c::Tm::Hole { id },
+                });
+            }
+        };
         let j = self.fresh("j");
         let h = self.fresh("h");
         let base = self.seg.flow.clone();
         let depth = base.scope.len();
         let (((s1, w1), (s2, w2)), arrivals) = self.with_drops(&j, &base.scope, |fx| {
             let (s1, a1, w1) = fx.arm(depth, Exit::Jump(j.clone()), |fx| {
+                name_fact(fx, true);
                 fx.block(then, dest.clone())
             })?;
-            let (s2, a2, w2) = fx.arm(depth, Exit::Jump(j.clone()), |fx| match els {
-                Some(e) => fx.expr_into(e, dest.clone()),
-                None => {
-                    fx.unit_into(dest.clone());
-                    Ok(())
+            let (s2, a2, w2) = fx.arm(depth, Exit::Jump(j.clone()), |fx| {
+                name_fact(fx, false);
+                match els {
+                    Some(e) => fx.expr_into(e, dest.clone()),
+                    None => {
+                        fx.unit_into(dest.clone());
+                        Ok(())
+                    }
                 }
             })?;
             Ok((((s1, w1), (s2, w2)), a1.into_iter().chain(a2).collect()))
@@ -3257,7 +3450,12 @@ impl<'a> Body<'a> {
                 children,
             }],
         );
-        self.push(Frame::Join { j, listed, rest });
+        self.push(Frame::Join {
+            j,
+            listed,
+            params: vec![],
+            rest,
+        });
         self.seg.flow = flow;
         Ok(())
     }
@@ -3269,8 +3467,31 @@ impl<'a> Body<'a> {
         &mut self,
         label: &Option<String>,
         dest: Dest,
+        gives: &[t::LoopGive],
         body: impl Fn(&mut Self, usize) -> R<()>,
     ) -> R<()> {
+        // what the loop gives: its exit's parameters, which the code after
+        // it knows, by the names a `let` binds or fresh ones
+        // (`ops.loop.gives`)
+        let mut gives_params = vec![];
+        let mut gives_terms = vec![];
+        for g in gives {
+            let t::Ty::Proof(p) = self.tys.d.ty(g.ty) else {
+                return unsupported(self.at, "a loop that gives this");
+            };
+            gives_terms.push(*p);
+            let r#type = self.logic_term(self.tys.d.term(*p))?;
+            let x = match g.local {
+                Some(h) => {
+                    if !self.contract.contains(&h) {
+                        self.contract.push(h);
+                    }
+                    self.local(h)
+                }
+                None => self.fresh("e"),
+            };
+            gives_params.push((x, r#type));
+        }
         let l = self.fresh("l");
         let base = self.seg.flow.clone();
         let fresh = self.fresh;
@@ -3284,6 +3505,7 @@ impl<'a> Body<'a> {
                 depth: base.scope.len(),
                 conts: vec![],
                 breaks: vec![],
+                gives: gives_terms.clone(),
             });
             let i = self.loops.len() - 1;
             let child = Seg::new(head.clone());
@@ -3312,15 +3534,16 @@ impl<'a> Body<'a> {
         // No `break` leaves the loop, so its exit takes a proof of `False`
         // that nothing can give, and the code after it is that dead end.
         let never = cx.breaks.is_empty().then(|| self.fresh("never"));
-        let exit_params = never
-            .iter()
-            .map(|z| {
+        let exit_params = gives_params
+            .into_iter()
+            .map(|(x, r#type)| (x, c::LogicalTy::Ty { r#type }))
+            .chain(never.iter().map(|z| {
                 let r#type = c::Tm::Const {
                     name: "False".into(),
                     levels: vec![],
                 };
                 (z.clone(), c::LogicalTy::Ty { r#type })
-            })
+            }))
             .collect();
         self.push(Frame::Loop {
             l,
@@ -3341,39 +3564,41 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
-    /// `while c { b }` is `loop { if c { b } else { break } }`.
-    fn while_body(&mut self, i: usize, cond: &t::Expr, body: &t::Block) -> R<()> {
+    /// `while c { b } else { e }` is `loop { if c { b } else { e; break } }`;
+    /// `while h: c` names `c` in `b` and `!c` in `e` (`ops.loop.named`).
+    fn while_body(
+        &mut self,
+        i: usize,
+        cond: &t::Expr,
+        body: &t::Block,
+        name: Option<t::LocalId>,
+        els: Option<&t::Block>,
+        else_entries: &[t::Entry],
+    ) -> R<()> {
         let o = self.operand(cond)?;
         if self.ended() {
             return Ok(());
         }
         let depth = self.loops[i].depth;
-        let (s1, a1, w1) =
-            self.arm(depth, Exit::Continue(i), |fx| fx.block(body, Dest::Discard))?;
+        let at = cond.node;
+        let (s1, a1, w1) = self.arm(depth, Exit::Continue(i), |fx| {
+            if let Some(h) = name {
+                fx.named_fact(h, at, true)?;
+            }
+            fx.block(body, Dest::Discard)
+        })?;
         self.seg.written.extend(w1);
         if let Some(a) = a1 {
             self.loops[i].conts.push(a);
         }
         let mut exit = Seg::new(self.seg.flow.clone());
         mem::swap(&mut self.seg, &mut exit);
-        self.end_to(depth)?;
-        self.loops[i].breaks.push(self.seg.flow.clone());
+        let r = self.false_exit(i, name.map(|h| (h, at)), els, else_entries);
         mem::swap(&mut self.seg, &mut exit);
-        let brk = c::Stmt::Break {
-            l: self.loops[i].l.clone(),
-            args: vec![],
-        };
-        let at = self.at;
-        let s2 = close(
-            exit.frames,
-            (
-                brk,
-                vec![Origin {
-                    node: at,
-                    children: vec![],
-                }],
-            ),
-        );
+        r?;
+        self.seg.written.extend(exit.written.iter().cloned());
+        let tail = exit.tail.take().expect("a loop's exit ends");
+        let s2 = close(exit.frames, tail);
         let h = self.fresh("h");
         let case = c::Stmt::Case {
             o,
@@ -3471,7 +3696,10 @@ impl<'a> Body<'a> {
     fn place(&mut self, e: &t::Expr) -> R<c::Place> {
         use t::ExprKind as K;
         match &e.kind {
-            K::Local(l) => Ok(c::Place::Loc { x: self.local(*l) }),
+            K::Local(l) => Ok(match self.aliases.get(l) {
+                Some(p) => p.clone(),
+                None => c::Place::Loc { x: self.local(*l) },
+            }),
             K::Static(p) => Ok(c::Place::Stat {
                 x: self.tys.path(*p),
             }),
@@ -3890,13 +4118,28 @@ struct Col<'e> {
     /// For an integer or `char` place tested by comparisons: the values it
     /// may still hold on this path (`None`: all of its type).
     known: Option<Values>,
+    /// A temporary holding a copy of an array element (`Step::Elems`):
+    /// it can be read, but not bound by reference.
+    copied: bool,
+}
+
+/// How a pattern's name is bound (`ops.pat.modes`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Binding {
+    /// Moved or copied out of a place matched by value.
+    Value,
+    /// Copied out of a place matched by `&` or `&mut`.
+    Read,
+    /// By `&` or `&mut`: the name stands for the place.
+    Alias,
 }
 
 #[derive(Debug, Clone)]
 struct Row<'e> {
     cols: Vec<Col<'e>>,
-    /// Source locals and the place each is bound from.
-    binds: Vec<(t::LocalId, c::Place, bool)>,
+    /// Source locals and the place each is bound from, by value or not;
+    /// a binding by `&` or `&mut` is an alias of its place.
+    binds: Vec<(t::LocalId, c::Place, Binding)>,
     arm: usize,
 }
 
@@ -3907,6 +4150,10 @@ struct ArmRef<'e> {
     pat: Option<&'e t::Pat>,
     guard: Option<&'e t::Expr>,
     code: ArmCode<'e>,
+    /// `h: p =>` (`ops.match.named`): the proof local of a named arm,
+    /// and whether it proves its proposition (`false`: its negation, the
+    /// `else` of `if h: matches!(..)`).
+    name: Option<(t::LocalId, bool)>,
 }
 
 /// What a matched arm runs.
@@ -3938,9 +4185,19 @@ enum ChainEnd<'e> {
         end: String,
         els: String,
         depth: usize,
+        /// `if h: let ..`: `h` proves the links in `then`.
+        name: Option<t::LocalId>,
     },
-    /// The body of loop `i`, then its head; a failed link leaves it.
-    While { body: &'e t::Block, i: usize },
+    /// The body of loop `i`, then its head; a failed link runs the
+    /// `else` block and leaves it.
+    While {
+        body: &'e t::Block,
+        i: usize,
+        /// `while h: let ..`: `h` proves the links in `body`.
+        name: Option<t::LocalId>,
+        els: Option<&'e t::Block>,
+        else_entries: &'e [t::Entry],
+    },
 }
 
 /// How a matched path reaches its arm's body.
@@ -3954,17 +4211,31 @@ enum ArmExit {
 
 impl<'a> Body<'a> {
     fn match_(&mut self, scrutinee: &t::Expr, arms: &[t::Arm], dest: Dest) -> R<()> {
+        let names: Vec<_> = arms.iter().map(|a| a.name.map(|h| (h, true))).collect();
+        self.match_named(scrutinee, arms, &names, dest)
+    }
+
+    /// A `match` whose arms carry the given names.
+    fn match_named(
+        &mut self,
+        scrutinee: &t::Expr,
+        arms: &[t::Arm],
+        names: &[Option<(t::LocalId, bool)>],
+        dest: Dest,
+    ) -> R<()> {
         let (place, by_value) = self.matched(scrutinee)?;
         if self.ended() {
             return Ok(());
         }
         let refs: Vec<ArmRef> = arms
             .iter()
-            .map(|a| ArmRef {
+            .zip(names)
+            .map(|(a, name)| ArmRef {
                 node: a.pat.node,
                 pat: Some(&a.pat),
                 guard: a.guard.as_ref(),
                 code: ArmCode::Expr(&a.body),
+                name: *name,
             })
             .collect();
         let rows: Vec<Row> = arms
@@ -3977,12 +4248,103 @@ impl<'a> Body<'a> {
                     ty: scrutinee.ty,
                     pat: &a.pat,
                     known: None,
+                    copied: false,
                 }],
                 binds: vec![],
                 arm: i,
             })
             .collect();
         self.match_rows(rows, &refs, dest)
+    }
+
+    /// `if matches!(e, p if g) { a } else { b }` (`ops.matches`): the
+    /// `match` `match e { p if g => a, _ => b }`, so that each branch
+    /// knows how `e` matched; `if h: matches!(..)` names the proposition
+    /// in `a` and its negation in `b`.
+    #[allow(clippy::too_many_arguments)]
+    fn if_matches(
+        &mut self,
+        scrutinee: &t::Expr,
+        pat: &t::Pat,
+        guard: Option<&t::Expr>,
+        then: &t::Block,
+        els: Option<&t::Expr>,
+        name: Option<t::LocalId>,
+        dest: Dest,
+    ) -> R<()> {
+        let block = |b: &t::Block| t::Expr {
+            node: b.node,
+            ty: b.ty,
+            role: t::Role::Runtime,
+            kind: t::ExprKind::Block(b.clone()),
+        };
+        let other = match els {
+            Some(e) => e.clone(),
+            None => block(&t::Block {
+                node: then.node,
+                ty: then.ty,
+                stmts: vec![],
+                tail: None,
+            }),
+        };
+        let arms = [
+            t::Arm {
+                pat: pat.clone(),
+                guard: guard.cloned(),
+                body: block(then),
+                name: None,
+            },
+            t::Arm {
+                pat: t::Pat {
+                    node: pat.node,
+                    ty: pat.ty,
+                    kind: t::PatKind::Wild,
+                },
+                guard: None,
+                body: other,
+                name: None,
+            },
+        ];
+        let names = [name.map(|h| (h, true)), name.map(|h| (h, false))];
+        self.match_named(scrutinee, &arms, &names, dest)
+    }
+
+    /// `matches!(e, p if g)` at run time (`ops.matches`): the `match`
+    /// `match e { p if g => true, _ => false }`.
+    fn matches_(
+        &mut self,
+        whole: &t::Expr,
+        scrutinee: &t::Expr,
+        pat: &t::Pat,
+        guard: Option<&t::Expr>,
+        dest: Dest,
+    ) -> R<()> {
+        let lit = |b| t::Expr {
+            node: whole.node,
+            ty: whole.ty,
+            role: t::Role::Runtime,
+            kind: t::ExprKind::Lit(t::Lit::Bool(b)),
+        };
+        let wild = t::Pat {
+            node: pat.node,
+            ty: pat.ty,
+            kind: t::PatKind::Wild,
+        };
+        let arms = [
+            t::Arm {
+                pat: pat.clone(),
+                guard: guard.cloned(),
+                body: lit(true),
+                name: None,
+            },
+            t::Arm {
+                pat: wild,
+                guard: None,
+                body: lit(false),
+                name: None,
+            },
+        ];
+        self.match_(scrutinee, &arms, dest)
     }
 
     /// The place a `match` or a `let` takes apart, and whether it is the
@@ -4129,6 +4491,7 @@ impl<'a> Body<'a> {
         self.push(Frame::Join {
             j: end,
             listed,
+            params: vec![],
             rest,
         });
         self.seg.flow = flow;
@@ -4172,6 +4535,7 @@ impl<'a> Body<'a> {
         links: &[t::Link],
         then: &t::Block,
         els: Option<&t::Expr>,
+        name: Option<t::LocalId>,
         dest: Dest,
     ) -> R<()> {
         let end = self.fresh("j");
@@ -4185,6 +4549,7 @@ impl<'a> Body<'a> {
                 end: end.clone(),
                 els: je.clone(),
                 depth,
+                name,
             };
             let ((chain, mut arrivals, mut written), entries) =
                 fx.with_drops(&je, &base.scope, |fx| {
@@ -4245,6 +4610,7 @@ impl<'a> Body<'a> {
         self.push(Frame::Join {
             j: end,
             listed,
+            params: vec![],
             rest,
         });
         self.seg.flow = flow;
@@ -4268,24 +4634,42 @@ impl<'a> Body<'a> {
                     dest,
                     end,
                     depth,
+                    name,
                     ..
                 } => {
+                    if let Some(h) = name {
+                        self.named_fact(*h, then.node, true)?;
+                    }
                     self.block(then, dest.clone())?;
                     self.leave_to(*depth, *depth, end, arrivals)
                 }
-                ChainEnd::While { body, i } => {
+                ChainEnd::While { body, i, name, .. } => {
+                    if let Some(h) = name {
+                        self.named_fact(*h, body.node, true)?;
+                    }
                     self.block(body, Dest::Discard)?;
                     self.continue_(*i)
                 }
             };
         };
         match link {
-            t::Link::Test(cond) => {
+            // `(h: c)` (`logic.facts.flow.named`): a test whose passing
+            // path knows `h`, for the links after it
+            t::Link::Test(cond) | t::Link::Named { test: cond, .. } => {
+                let name = match link {
+                    t::Link::Named { local, .. } => Some(*local),
+                    _ => None,
+                };
                 let o = self.operand(cond)?;
                 if self.ended() {
                     return Ok(());
                 }
-                let pass = self.path(|fx| fx.chain(rest, ce, arrivals))?;
+                let pass = self.path(|fx| {
+                    if let Some(h) = name {
+                        fx.named_fact(h, cond.node, true)?;
+                    }
+                    fx.chain(rest, ce, arrivals)
+                })?;
                 let fail = self.path(|fx| fx.chain_fail(ce, arrivals))?;
                 let h = self.fresh("h");
                 let at = mem::replace(&mut self.at, cond.node);
@@ -4314,12 +4698,14 @@ impl<'a> Body<'a> {
                         pat: Some(pat),
                         guard: None,
                         code: ArmCode::Chain(rest, ce.clone()),
+                        name: None,
                     },
                     ArmRef {
                         node: pat.node,
                         pat: None,
                         guard: None,
                         code: ArmCode::Fail(ce.clone()),
+                        name: None,
                     },
                 ];
                 let rows = vec![
@@ -4330,6 +4716,7 @@ impl<'a> Body<'a> {
                             ty: value.ty,
                             pat,
                             known: None,
+                            copied: false,
                         }],
                         binds: vec![],
                         arm: 0,
@@ -4376,6 +4763,7 @@ impl<'a> Body<'a> {
                 self.push(Frame::Join {
                     j: jc,
                     listed,
+                    params: vec![],
                     rest: tree,
                 });
                 self.seg.flow = flow;
@@ -4402,11 +4790,14 @@ impl<'a> Body<'a> {
                     vec![],
                 );
             }
-            ChainEnd::While { i, .. } => {
-                self.end_to(self.loops[*i].depth)?;
-                self.loops[*i].breaks.push(self.seg.flow.clone());
-                let l = self.loops[*i].l.clone();
-                self.end_with(c::Stmt::Break { l, args: vec![] }, vec![]);
+            ChainEnd::While {
+                i,
+                els,
+                else_entries,
+                ..
+            } => {
+                // the name of `while h: let ..` is the body's alone
+                self.false_exit(*i, None, *els, else_entries)?;
             }
         }
         Ok(())
@@ -4415,7 +4806,13 @@ impl<'a> Body<'a> {
     /// `let p = e`, or `let p = e else { b }`, with a pattern that is not
     /// a name: its bindings are declared first, the tree on a path of its
     /// own, and the code after the `let` a join point a match jumps to.
-    fn let_pattern(&mut self, pat: &t::Pat, init: &t::Expr, els: Option<&t::Block>) -> R<()> {
+    fn let_pattern(
+        &mut self,
+        pat: &t::Pat,
+        init: &t::Expr,
+        els: Option<&t::Block>,
+        name: Option<t::LocalId>,
+    ) -> R<()> {
         let (place, by_value) = self.matched(init)?;
         if self.ended() {
             return Ok(());
@@ -4432,6 +4829,7 @@ impl<'a> Body<'a> {
             pat: Some(pat),
             guard: None,
             code: ArmCode::Bound,
+            name: name.map(|h| (h, true)),
         }];
         let mut rows = vec![Row {
             cols: vec![Col {
@@ -4440,6 +4838,7 @@ impl<'a> Body<'a> {
                 ty: init.ty,
                 pat,
                 known: None,
+                copied: false,
             }],
             binds: vec![],
             arm: 0,
@@ -4450,6 +4849,7 @@ impl<'a> Body<'a> {
                 pat: None,
                 guard: None,
                 code: ArmCode::Diverge(b),
+                name: None,
             });
             rows.push(Row {
                 cols: vec![],
@@ -4479,9 +4879,21 @@ impl<'a> Body<'a> {
             return Ok(());
         }
         let (flow, listed) = self.merge(&scope, &entries, &written);
+        // `h: let p = e else {..};`: each path where `p` matched passes
+        // the proof that it did (`ops.match.named.let`)
+        let params = match name {
+            Some(h) => vec![(
+                self.local(h),
+                c::LogicalTy::Ty {
+                    r#type: self.named_prop(h, pat.node, true)?,
+                },
+            )],
+            None => vec![],
+        };
         self.push(Frame::Join {
             j: jk,
             listed,
+            params,
             rest: tree,
         });
         self.seg.flow = flow;
@@ -4536,10 +4948,18 @@ impl<'a> Body<'a> {
                         row.cols[i].pat = inner;
                     }
                     t::PatKind::Bind { local, mode, sub } => {
-                        if *mode != t::BindMode::ByValue {
-                            return unsupported(col.pat.node, "a binding by reference");
-                        }
-                        row.binds.push((*local, col.place.clone(), col.by_value));
+                        let how = match mode {
+                            t::BindMode::ByValue if col.by_value => Binding::Value,
+                            t::BindMode::ByValue => Binding::Read,
+                            _ if col.copied => {
+                                return unsupported(
+                                    col.pat.node,
+                                    "a binding by reference to an element of an array",
+                                );
+                            }
+                            _ => Binding::Alias,
+                        };
+                        row.binds.push((*local, col.place.clone(), how));
                         match sub {
                             Some(p) => row.cols[i].pat = p,
                             None => {
@@ -4866,12 +5286,25 @@ impl<'a> Body<'a> {
         let arm = &arms[row.arm];
         let at = mem::replace(&mut self.at, arm.node);
         let bound_from = self.seg.flow.scope.len();
-        for (x, place, by_value) in &row.binds {
+        for (x, place, how) in &row.binds {
+            if *how == Binding::Alias {
+                // the same place on every path to the arm
+                match self.aliases.get(x) {
+                    Some(p) if p != place => {
+                        return unsupported(
+                            arm.node,
+                            "a binding by reference to different places on different paths",
+                        );
+                    }
+                    _ => self.aliases.insert(*x, place.clone()),
+                };
+                continue;
+            }
             let name = self.local(*x);
             let ty = self.tys.ty(arm.node, self.f_local_ty(*x))?;
             let o = if self.copy(&ty) {
                 c::Operand::Copy { p: place.clone() }
-            } else if *by_value {
+            } else if *how == Binding::Value {
                 if let c::Place::Loc { x } = place {
                     self.seg.flow.whole.remove(x);
                 }
@@ -4884,6 +5317,18 @@ impl<'a> Body<'a> {
             }
             self.write(c::Place::Loc { x: name }, c::RVal::Use { o });
         }
+        // a named `let .. else` passes its proof to the join point after it
+        let passed = matches!(arm.code, ArmCode::Bound) && arm.name.is_some();
+        if let (Some((h, holds)), false) = (arm.name, passed) {
+            if let ArmExit::Join(_) = exits[row.arm] {
+                return unsupported(arm.node, "a named arm reached on more than one path");
+            }
+            // with a guard, the name proves it too: its fact is where the
+            // guard has held (`ops.match.named`)
+            if arm.guard.is_none() {
+                self.named_fact(h, arm.node, holds)?;
+            }
+        }
         self.at = at;
         let go = |fx: &mut Self, arrivals: &mut Vec<(String, Flow)>| -> R<()> {
             match &exits[row.arm] {
@@ -4892,15 +5337,20 @@ impl<'a> Body<'a> {
                 }
                 ArmExit::Join(j) => {
                     if !fx.ended() {
+                        // the proof is found where the match's facts
+                        // still stand, before its temporaries end
+                        let args = match arm.name {
+                            Some((h, holds)) if passed => {
+                                fx.named_fact(h, arm.node, holds)?;
+                                vec![c::LArg::Term {
+                                    t: c::Tm::Var { x: fx.local(h) },
+                                }]
+                            }
+                            _ => vec![],
+                        };
                         fx.end_to(depth)?;
                         arrivals.push((j.clone(), fx.seg.flow.clone()));
-                        fx.end_with(
-                            c::Stmt::Jump {
-                                j: j.clone(),
-                                args: vec![],
-                            },
-                            vec![],
-                        );
+                        fx.end_with(c::Stmt::Jump { j: j.clone(), args }, vec![]);
                     }
                 }
             }
@@ -4917,7 +5367,12 @@ impl<'a> Body<'a> {
         let pass = {
             let child = Seg::new(self.seg.flow.clone());
             let parent = mem::replace(&mut self.seg, child);
-            let r = go(self, arrivals);
+            let r = match arm.name {
+                Some((h, holds)) => self
+                    .named_fact(h, arm.node, holds)
+                    .and_then(|()| go(self, arrivals)),
+                None => go(self, arrivals),
+            };
             let mut child = mem::replace(&mut self.seg, parent);
             r?;
             self.seg.written.extend(child.written.iter().cloned());
@@ -4950,6 +5405,38 @@ impl<'a> Body<'a> {
         );
         self.at = at;
         Ok(())
+    }
+
+    /// A named arm's proof (`ops.match.named`): a fact `h` of the arm's
+    /// proposition, its proof a hole the search fills where the arm's
+    /// bindings and the match's case facts are known.
+    fn named_fact(&mut self, h: t::LocalId, at: t::NodeId, holds: bool) -> R<()> {
+        let r#type = self.named_prop(h, at, holds)?;
+        let id = self.next_id;
+        self.next_id += 1;
+        self.push(Frame::LetE {
+            x: self.local(h),
+            ty: c::LogicalTy::Ty { r#type },
+            value: c::Tm::Hole { id },
+        });
+        Ok(())
+    }
+
+    /// The proposition a name proves (`holds`) or refutes, and the name
+    /// a logical one from here on.
+    fn named_prop(&mut self, h: t::LocalId, at: t::NodeId, holds: bool) -> R<c::Tm> {
+        let t::Ty::Proof(p) = self.tys.d.ty(self.f_local_ty(h)) else {
+            return unsupported(at, "a name of this type");
+        };
+        let prop = self.logic_term(self.tys.d.term(*p))?;
+        if !self.contract.contains(&h) {
+            self.contract.push(h);
+        }
+        Ok(if holds {
+            prop
+        } else {
+            c::kernel::not_prop(prop)
+        })
     }
 
     /// Take apart a product the tree matches by value: a `!Discard`
@@ -5162,6 +5649,7 @@ impl<'a> Body<'a> {
                             ty: p.ty,
                             pat: p,
                             known: None,
+                            copied: c0.copied,
                         });
                     }
                 }
@@ -5225,6 +5713,7 @@ impl<'a> Body<'a> {
                     ty: p.ty,
                     pat: p,
                     known: None,
+                    copied: true,
                 });
                 row.cols.splice(i..i, new);
             }
@@ -5307,6 +5796,7 @@ impl<'a> Body<'a> {
                                 ty: p.ty,
                                 pat: p,
                                 known: None,
+                                copied: c0.copied,
                             })
                             .collect();
                         row.cols.splice(i..i, new);
@@ -5373,13 +5863,14 @@ fn payload_place(p: &c::Place, v: &str, i: usize) -> c::Place {
     }
 }
 
-/// The locals a pattern binds, in order.
+/// The locals a pattern binds by value, in order: one bound by `&` or
+/// `&mut` is an alias of a place, not a local of its own.
 fn pat_locals(p: &t::Pat) -> Vec<t::LocalId> {
     let mut out = vec![];
     fn go(p: &t::Pat, out: &mut Vec<t::LocalId>) {
         match &p.kind {
-            t::PatKind::Bind { local, sub, .. } => {
-                if !out.contains(local) {
+            t::PatKind::Bind { local, sub, mode } => {
+                if *mode == t::BindMode::ByValue && !out.contains(local) {
                     out.push(*local);
                 }
                 if let Some(s) = sub {

@@ -33,3 +33,10 @@ logic fn double_eq(n: Nat) -> @(double(n) === unfold!(double(n))) { _ }
 // and at each branch of a conditional proposition
 logic fn always(a: Nat) -> Prop { true }
 logic fn zero_or(a: Nat, b: bool) -> Prop { if a === 0 { b } else { false } }
+
+// `#[decreases(e)]`: the measure is logical code over the parameters
+// (`logic.fn.total`)
+#[decreases(w)]
+logic fn halvings(a: Int, w: Nat) -> Nat {
+    if w === 0 { 0 } else { 1 + halvings(a / 2, w - 1) }
+}

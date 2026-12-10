@@ -56,7 +56,7 @@ def prelude : List (String × String) :=
 /-- The error codes this reference reports. The comparison leaves out the
 others. -/
 def codes : List String :=
-  ["P0100", "P0101", "P0102", "P0103", "P0104", "P0105", "P0106", "P0107", "P0108", "P0109", "P0110", "P0111", "P0112", "P0114", "P0115", "P0116", "P0119"]
+  ["P0100", "P0101", "P0102", "P0103", "P0104", "P0105", "P0106", "P0107", "P0108", "P0109", "P0110", "P0111", "P0112", "P0114", "P0115", "P0116", "P0119", "P0120"]
 
 def itemKinds : List String :=
   ["FnItem", "StructItem", "EnumItem", "UnionItem", "TraitItem", "TypeItem",
@@ -479,6 +479,10 @@ structure St where
   /-- the names not found, each with its first use -/
   missing : Array (String × Nat) := #[]
   unsupported : Array String := #[]
+  /-- the names one condition binds so far, `if h:` and `(h: c)` alike,
+  from where the condition began (`logic.facts.flow.named`) -/
+  condNames : Array String := #[]
+  condStart : Option Nat := none
 
 abbrev M := ReaderT Ctx (StateM St)
 
@@ -547,6 +551,45 @@ def declare (name : String) (d : Def) : M Unit :=
   modify fun s => match s.scopes with
     | sc :: rest => { s with scopes := sc.push (name, d) :: rest }
     | [] => { s with scopes := [#[(name, d)]] }
+
+/-- A name's scope ends before the scope it was declared in does: the name
+of an operand, at the end of its chain (`logic.facts.flow.named`). -/
+def forget (d : Def) : M Unit :=
+  modify fun s => { s with scopes := s.scopes.map (·.filter (·.2 != d)) }
+
+/-- Begin the names of one condition; what `endCondition` takes back. -/
+def beginCondition : M (Option Nat) := do
+  let s ← get
+  set { s with condStart := some s.condNames.size }
+  return s.condStart
+
+def endCondition (outer : Option Nat) : M Unit :=
+  modify fun s =>
+    let names := match s.condStart with
+      | some start => s.condNames.extract 0 start
+      | none => s.condNames
+    { s with condNames := names, condStart := outer }
+
+/-- A name one condition binds: once only (`logic.facts.flow.named`). -/
+def conditionName (tok : Nat) : M Unit := do
+  let f := (← read).f
+  let s ← get
+  let start := s.condStart.getD s.condNames.size
+  if (s.condNames.extract start s.condNames.size).contains (f.text tok) then report "P0101" tok
+  modify fun st => { st with condNames := st.condNames.push (f.text tok) }
+
+/-- The operator of a chain whose operands may be named: `&&`, `||` or
+`==>` (`logic.facts.flow`). -/
+def chainOp (f : SFile) (n : Nat) : Option String :=
+  let op := ((f.children n).filter (f.isToken ·)).foldl (fun acc t => acc ++ f.text t) ""
+  if ["&&", "||", "==>"].contains op then some op else none
+
+/-- The operands of a chain of one operator, read without regard to
+associativity; a parenthesized operand is a chain of its own. -/
+partial def chainOperands (f : SFile) (n : Nat) (op : String) : Array Nat :=
+  (f.nodes n).foldl (fun acc c =>
+    if f.kind c == "BinExpr" && chainOp f c == some op then acc ++ chainOperands f c op
+    else acc.push c) #[]
 
 /-- Declare the names of one list: the parameters of a function, the
 generic parameters of a declaration, the names of one pattern. A name may
@@ -980,6 +1023,11 @@ partial def function (n : Nat) (origin : DeclarationOrigin) : M Unit := do
   push
   generics n
   if let some ps := f.child n "Params" then params ps "param"
+  -- `#[decreases(e)]`: the measure is over the parameters
+  -- (`logic.fn.total`); it is the one attribute holding a node
+  for a in f.nodes n do
+    if f.kind a == "Attr" then
+      for m in f.nodes a do visit m
   let mut results := #[]
   if let some r := f.child n "Ret" then
     match f.child r "NamedRet" with
@@ -1160,34 +1208,84 @@ partial def letStmt (n : Nat) : M Unit := do
   let mut pat := none
   for c in f.nodes n do
     if isPattern (f.kind c) && pat.isNone then pat := some c
-    else if f.kind c == "PermBinds" then
-      for t in f.children c do
-        if f.kind t == "Ident" then held := held.push (f.text t, t, "held")
-      if let some named := f.child c "NamedPerms" then
-        for entry in f.nodes named do
-          let names := (f.children entry).filter (fun t => f.kind t == "Ident")
-          if let some binding := names[1]? then
-            held := held.push (f.text binding, binding, "held")
+    else if f.kind c == "PermBinds" then held := held ++ permBindNames f c
     else visit c
+  -- `h: let p = e else { .. };` (`ops.match.named.let`)
+  if let some h := f.child n "Ident" then declare (f.text h) (.loc h "held")
   if let some p := pat then declareAll (← pattern p "let")
   for (nm, t, k) in held do declare nm (.loc t k)
+
+/-- The names `# (..)` or `# {..}` binds after a `let`, a `let` link or a
+`for` pattern (`fn.contract.explicit`). -/
+partial def permBindNames (f : SFile) (c : Nat) : Array (String × Nat × String) := Id.run do
+  let mut held := #[]
+  for t in f.children c do
+    if f.kind t == "Ident" then held := held.push (f.text t, t, "held")
+  if let some named := f.child c "NamedPerms" then
+    for entry in f.nodes named do
+      let names := (f.children entry).filter (fun t => f.kind t == "Ident")
+      if let some binding := names[1]? then
+        held := held.push (f.text binding, binding, "held")
+  return held
+
+/-- Whether a condition has a `let` link (`ops.match.let-chain`). -/
+partial def hasLetLink (f : SFile) (c : Nat) : Bool :=
+  match f.kind c with
+  | "LetExpr" => true
+  | "BinExpr" => (f.nodes c).any (hasLetLink f)
+  | _ => false
+
+/-- `(h: c) && d`: `h` is in scope in the later operands of its chain
+only (`logic.facts.flow.named`). -/
+partial def chain (n : Nat) (op : String) : M Unit := do
+  let f := (← read).f
+  let operands := chainOperands f n op
+  let outer := (← get).condStart
+  let opened := outer.isNone
+  if opened then discard beginCondition
+  let mut named := #[]
+  for i in [0:operands.size] do
+    let o := operands[i]!
+    if f.kind o != "NamedCond" then
+      visit o
+    else
+      for c in f.nodes o do visit c
+      match f.child o "Ident" with
+      | some h =>
+        if i + 1 < operands.size then
+          conditionName h
+          declare (f.text h) (.loc h "held")
+          named := named.push h
+        else report "P0120" o
+      | none => report "P0120" o
+  if opened then endCondition outer
+  -- the names end with the chain; a `let` link's names do not
+  for h in named do forget (.loc h "held")
 
 /-- `if c { a } else { b }` and `while c { a }`: the `let` links of `c`
 bind in the links after them and in `a`, not in `b` (`ops.match.if-let`);
 `if h: c` binds `h` in `a` and `b`, not in `c` (`ops.match.named`). -/
 partial def conditional (n : Nat) : M Unit := do
   let f := (← read).f
-  let parts := f.nodes n
+  -- a loop's `gives` stands between the condition and the body, and sees
+  -- only what is in scope before the loop (`ops.loop.gives`)
+  let parts := (f.nodes n).filter (fun c => f.kind c != "Gives")
   let (some cond, some first) := (parts[0]?, parts[1]?) | for c in parts do visit c
+  if let some g := f.child n "Gives" then visit g
   let name := f.child n "Ident"
   push
+  let outer ← beginCondition
+  if let some h := name then conditionName h
   visit cond
+  endCondition outer
   if let some h := name then declare (f.text h) (.loc h "held")
   visit first
   pop
   if let some e := parts[2]? then
     push
-    if let some h := name then declare (f.text h) (.loc h "held")
+    -- the `else` of a condition with a `let` knows no name (`ops.match.named.let`)
+    if let some h := name then
+      if !hasLetLink f cond then declare (f.text h) (.loc h "held")
     visit e
     pop
 
@@ -1199,13 +1297,22 @@ partial def bindAfterHead (n : Nat) (inBlock : Bool) : M Unit := do
   let pat := parts.find? (fun c => isPattern (f.kind c))
   -- a `using` block's key: `using<k> ..`, bound with the pattern
   let key := parts.find? (fun c => f.kind c == "UsingKey")
-  let expressions := parts.filter (fun c => some c != pat && some c != key)
+  -- `for x # (st) in ..` binds the step's proof in the body and the
+  -- `else` block (`ops.for.place`); a loop's `gives` sees only what is in
+  -- scope before the loop (`ops.loop.gives`)
+  let binds := parts.find? (fun c => f.kind c == "PermBinds")
+  let gives := parts.find? (fun c => f.kind c == "Gives")
+  let expressions := parts.filter (fun c =>
+    some c != pat && some c != key && some c != binds && some c != gives)
   if let some head := expressions[0]? then visit head
+  if let some g := gives then visit g
   if inBlock then push
   if let some k := key then
     for p in (f.nodes k).filter (fun c => isPattern (f.kind c)) do
       declareAll (← pattern p "let")
   if let some p := pat then declareAll (← pattern p "let")
+  if let some b := binds then
+    for (nm, t, k) in permBindNames f b do declare nm (.loc t k)
   for body in expressions.extract 1 expressions.size do visit body
   if inBlock then pop
 
@@ -1269,13 +1376,24 @@ partial def visit (n : Nat) : M Unit := do
     pop
   | "LetStmt" => letStmt n
   | "IfExpr" | "WhileExpr" => conditional n
+  | "BinExpr" =>
+    match chainOp f n with
+    | some op => chain n op
+    | none => for c in f.nodes n do visit c
+  | "NamedCond" =>
+    -- a name anywhere but on a non-last operand of a chain
+    report "P0120" n
+    for c in f.nodes n do visit c
   | "LetExpr" =>
     -- a `let` link: its value sees what the links before it bind; its
     -- pattern binds for those after it
     for c in f.nodes n do
-      if !isPattern (f.kind c) then visit c
+      if !isPattern (f.kind c) && f.kind c != "PermBinds" then visit c
     for c in f.nodes n do
       if isPattern (f.kind c) then declareAll (← pattern c "let")
+    -- `let p # (st) = e`: its call's proofs (`ops.for.place`)
+    if let some b := f.child n "PermBinds" then
+      for (nm, t, k) in permBindNames f b do declare nm (.loc t k)
   | "UsingExpr" | "ForExpr" => bindAfterHead n true
   | "AssumeExpr" =>
     let owner := (← get).trustedBody
@@ -1314,15 +1432,31 @@ partial def visit (n : Nat) : M Unit := do
           notFound (f.text t) t
           use t .unresolved
   | "MatchArm" =>
+    -- `h: p if g =>`: `h` proves the guard too, so it is in scope in the
+    -- body only (`ops.match.named`)
     push
+    let outer ← beginCondition
+    if let some h := f.child n "Ident" then conditionName h
     let parts := f.nodes n
     if let some p := parts[0]? then
-      if isPattern (f.kind p) then
-        let mut names := #[]
-        if let some h := f.child n "Ident" then names := names.push (f.text h, h, "held")
-        declareAll (names ++ (← pattern p "let"))
+      if isPattern (f.kind p) then declareAll (← pattern p "let")
       else visit p
-    for c in parts.extract 1 parts.size do visit c
+    let rest := parts.extract 1 parts.size
+    for i in [0:rest.size] do
+      if i + 1 == rest.size then
+        endCondition outer
+        if let some h := f.child n "Ident" then declare (f.text h) (.loc h "held")
+      visit rest[i]!
+    if rest.isEmpty then endCondition outer
+    pop
+  | "MatchesExpr" =>
+    -- `matches!(e, p if g)`: `p`'s names are in scope in the guard only
+    let parts := f.nodes n
+    if let some e := parts[0]? then visit e
+    push
+    if let some p := parts[1]? then
+      if isPattern (f.kind p) then declareAll (← pattern p "let") else visit p
+    for c in parts.extract 2 parts.size do visit c
     pop
   | k =>
     if itemKinds.contains k || k == "ImplItem" || k == "UseItem" || k == "ForeignBlock" then item n

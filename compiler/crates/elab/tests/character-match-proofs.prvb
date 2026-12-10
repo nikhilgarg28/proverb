@@ -6,12 +6,15 @@ logic fn codepoint() -> @('🙂' === 128578) { _ }
 
 fn classify(c: &mut char) -> u32 {
     match &mut c {
-        face: '🙂' if {
-            prove(model!(c) === 128578) by face;
-            prove(model!(c) === '🙂') by face;
+        '🙂' if {
             false
         } => 1,
-        '🙂' => { c = '!'; 42 },
+        face: '🙂' => {
+            prove(model!(c) === 128578) by face;
+            prove(model!(c) === '🙂') by face;
+            c = '!';
+            42
+        },
         zero: '\0' => { prove(model!(c) === 0) by zero; 12 },
         _ => { prove((model!(c) === 0) ==> False); 7 }
     }

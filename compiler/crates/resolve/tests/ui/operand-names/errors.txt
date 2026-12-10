@@ -1,0 +1,48 @@
+error[P0100]: nothing named `h` is in scope
+  --> app/lib.prvb:15:55
+   |
+15 |     if (h: i < v.len()) && v.len() > 1 { pick(&v, i)#(h) } else { 0 }
+   |         - a permission or proof `h` is declared here, and its scope has ended
+   |                                                       ^ not found
+...
+19 |     ((h: i < v.len()) && b) || pick(&v, i)#(h) > 0
+   |                                             - and here
+
+error[P0120]: a name on a condition goes on an operand of `&&`, `||` or `==>` that has a later operand
+  --> app/lib.prvb:23:14
+   |
+23 |     x > 0 && (h: x < 9)
+   |              ^^^^^^^^^^ named here
+   |
+   = the name is a proof for the later operands; `if h: c` names a whole condition
+
+error[P0120]: a name on a condition goes on an operand of `&&`, `||` or `==>` that has a later operand
+  --> app/lib.prvb:27:13
+   |
+27 |     let b = (h: x > 0);
+   |             ^^^^^^^^^^ named here
+   |
+   = the name is a proof for the later operands; `if h: c` names a whole condition
+
+error[P0120]: a name on a condition is a name, not `_`
+  --> app/lib.prvb:32:5
+   |
+32 |     (_: x > 0) && true
+   |     ^^^^^^^^^^ `_` names nothing
+   |
+   = leave the parentheses out to name nothing
+
+error[P0101]: `h` is named twice
+  --> app/lib.prvb:36:12
+   |
+36 |     if h: (h: x > 0) && x < 9 { 1 } else { 0 }
+   |        - the first
+   |            ^ named again in the same condition
+
+error[P0101]: `h` is named twice
+  --> app/lib.prvb:40:41
+   |
+40 |     match m { Some(x) if (h: x > 0) && (h: x < 9) && x > 1 => 1, _ => 0 }
+   |                           - the first
+   |                                         ^ named again in the same condition
+

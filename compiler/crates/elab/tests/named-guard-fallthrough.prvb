@@ -3,7 +3,7 @@ enum Ticket { Seat(u32), Row(u32) }
 
 fn choose(t: Ticket, take: bool, visited: &mut bool) -> u32 {
     match t {
-        first: Ticket::Seat(n) if { prove(t === Ticket::Seat(n)) by first; visited = true; take } => n,
+        Ticket::Seat(n) if { visited = true; take } => n,
         Ticket::Row(n) => n,
         fallback: Ticket::Seat(n) => { prove(fallback === fallback); n },
     }

@@ -2658,16 +2658,9 @@
               "ty": 1,
               "role": "term",
               "kind": {
-                "model": {
-                  "node": 698,
-                  "ty": 0,
-                  "role": "runtime",
-                  "kind": {
-                    "variant": {
-                      "variant": "A",
-                      "fields": []
-                    }
-                  }
+                "variant": {
+                  "variant": "A",
+                  "fields": []
                 }
               }
             }
@@ -2744,16 +2737,9 @@
               "ty": 1,
               "role": "term",
               "kind": {
-                "model": {
-                  "node": 735,
-                  "ty": 0,
-                  "role": "runtime",
-                  "kind": {
-                    "variant": {
-                      "variant": "A",
-                      "fields": []
-                    }
-                  }
+                "variant": {
+                  "variant": "A",
+                  "fields": []
                 }
               }
             }
@@ -2869,16 +2855,9 @@
                       "ty": 1,
                       "role": "term",
                       "kind": {
-                        "model": {
-                          "node": 735,
-                          "ty": 0,
-                          "role": "runtime",
-                          "kind": {
-                            "variant": {
-                              "variant": "A",
-                              "fields": []
-                            }
-                          }
+                        "variant": {
+                          "variant": "A",
+                          "fields": []
                         }
                       }
                     }

@@ -1,0 +1,15 @@
+// Named operands (RFC 0042): `(h: c)` proves `c` in the later links of an
+// `if let` chain and the later operands of `&&`, and `!c` in those of `||`
+// (`logic.facts.flow.named`). The old path has none.
+//~ exit 42
+fn pick(v: &[u32; 4], i: usize) -> u32 needs(@(i < 4)) { 7 }
+fn f(v: [u32; 4], i: usize, o: Option<u32>) -> u32 {
+    if let Some(x) = o && (h: i < 4) && pick(&v, i)#(h) > 0 { 40 } else { 1 }
+}
+fn main() -> u32 {
+    let v = [1u32, 2, 3, 4];
+    if f(v, 2, Some(3)) == 40 && g(v, 1) && k(v, 3) { 42 } else { 1 }
+}
+fn g(v: [u32; 4], i: usize) -> bool { (h: i < 4) && pick(&v, i)#(h) > 0 }
+fn pick2(v: &[u32; 4], i: usize) -> u32 needs(@(!(i >= 4))) { 7 }
+fn k(v: [u32; 4], i: usize) -> bool { (h: i >= 4) || pick2(&v, i)#(h) > 0 }
