@@ -38,6 +38,16 @@ abbrev M := StateT St CoreM
 private def primitiveNames : Std.HashMap Name String :=
   ProofKernel.primitives.foldl (fun m s => m.insert s.toName s) {}
 
+/-- Lean constants written as the prelude's definitions of the same name:
+the mirrors in `NatLemmas` whose bodies are the prelude's, and Lean's own
+`Nat.div` and `Nat.mod`, which proofs written with `/` and `%` name. A
+proof that relies on Lean's definition rather than the prelude's does not
+check when the prelude is admitted. -/
+private def aliases : Std.HashMap Name String :=
+  [(`Proverb.CoreSpec.NatLemmas.modGo, "Nat.modGo"), (`Proverb.CoreSpec.NatLemmas.divGo, "Nat.divGo"),
+   (`Proverb.CoreSpec.NatLemmas.natMod, "Nat.mod"), (`Proverb.CoreSpec.NatLemmas.natDiv, "Nat.div"),
+   (`Nat.mod, "Nat.mod"), (`Nat.div, "Nat.div")].foldl (fun m (n, s) => m.insert n s) {}
+
 private def levelNat (l : Level) : M Nat := do
   match l.normalize.toNat with
   | some n => pure n
@@ -69,7 +79,8 @@ vocabulary's operations. -/
 partial def notationApp (e : Expr) : M KT := do
   let f := e.getAppFn
   let args := e.getAppArgs
-  let natTy (t : Expr) := t.isConstOf ``Nat
+  -- `Nat` may carry metadata (`@& Nat` parameters of `Nat.mul` mark it borrowed)
+  let natTy (t : Expr) := t.consumeMData.isConstOf ``Nat
   let op (n : String) (a b : Expr) : M KT := do pure (app (c n) [← term a, ← term b])
   match f, args with
   | .const ``OfNat.ofNat _, #[t, .lit (.natVal n), _] =>
@@ -102,6 +113,7 @@ partial def levelsAt (n : Name) (us : List Level) : M (List Nat) := do
 first when it is not a primitive. -/
 partial def constant (n : Name) (us : List Level) : M String := do
   if let some s := primitiveNames.get? n then return s
+  if let some s := aliases.get? n then return s
   let ls ← us.mapM levelNat
   let key := if ls.isEmpty then s!"lean.{n}" else s!"lean.{n}@{",".intercalate (ls.map toString)}"
   if (← get).exported.contains key then return key

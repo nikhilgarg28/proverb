@@ -279,7 +279,209 @@ theorem pos_of_ne_zero' (n : Nat) (h : n = 0 → False) : Nat.le 1 n := by
   | zero => exact False.elim (h (Eq.refl 0))
   | succ k => exact succ_le_succ' 0 k (zero_le' k)
 
+/-! ## Division and remainder
+
+`Nat.div` and `Nat.mod` are the prelude's definitions (`Kernel.Integers`),
+by recursion on a fuel that doubles the divisor at each step, so that a
+quotient of numerals unfolds in as many steps as the quotient has bits.
+These are their mirrors, with the same bodies, and the facts proof search
+uses: the remainder is below a positive divisor, and `n = (n / m) * m + n % m`.
+-/
+
+/-- The prelude's `Nat.modGo`. -/
+noncomputable def modGo (fuel : Nat) : Nat → Nat → Nat :=
+  Nat.rec (motive := fun _ => Nat → Nat → Nat) (fun n _ => n)
+    (fun _ ih n m => Bool.rec (motive := fun _ => Nat)
+      ((fun r => Bool.rec (motive := fun _ => Nat) r (Nat.sub r m) (Nat.ble m r)) (ih n (Nat.mul 2 m)))
+      n (Nat.ble (Nat.succ n) m)) fuel
+
+/-- The prelude's `Nat.divGo`. -/
+noncomputable def divGo (fuel : Nat) : Nat → Nat → Nat :=
+  Nat.rec (motive := fun _ => Nat → Nat → Nat) (fun _ _ => 0)
+    (fun _ ih n m => Bool.rec (motive := fun _ => Nat)
+      ((fun q => Nat.add (Nat.mul q 2)
+          (Bool.rec (motive := fun _ => Nat) 0 1 (Nat.ble m (Nat.sub n (Nat.mul q (Nat.mul 2 m))))))
+        (ih n (Nat.mul 2 m)))
+      0 (Nat.ble (Nat.succ n) m)) fuel
+
+noncomputable def natMod (n m : Nat) : Nat :=
+  Bool.rec (motive := fun _ => Nat) (modGo (Nat.succ n) n m) n (Nat.beq m 0)
+
+noncomputable def natDiv (n m : Nat) : Nat :=
+  Bool.rec (motive := fun _ => Nat) (divGo (Nat.succ n) n m) 0 (Nat.beq m 0)
+
+theorem ble_true_le (a b : Nat) (h : Nat.ble a b = true) : Nat.le a b := by
+  induction a generalizing b with
+  | zero => exact zero_le' b
+  | succ k ih =>
+    cases b with
+    | zero => exact Bool.noConfusion h
+    | succ m => exact succ_le_succ' _ _ (ih m h)
+
+theorem ble_false_lt (a b : Nat) (h : Nat.ble a b = false) : Nat.le (Nat.succ b) a := by
+  induction a generalizing b with
+  | zero => exact Bool.noConfusion h
+  | succ k ih =>
+    cases b with
+    | zero => exact succ_le_succ' _ _ (zero_le' k)
+    | succ m => exact succ_le_succ' _ _ (ih m h)
+
+theorem two_mul' (m : Nat) : Nat.mul 2 m = Nat.add m m := by
+  induction m with
+  | zero => rfl
+  | succ k ih =>
+    show Nat.succ (Nat.succ (Nat.mul 2 k)) = Nat.succ (Nat.add (Nat.succ k) k)
+    rw [ih, succ_add']
+
+/-- Doubling the divisor keeps it positive. -/
+theorem double_pos (m : Nat) (hm : Nat.le 1 m) : Nat.le 1 (Nat.mul 2 m) := by
+  rw [two_mul']; exact le_trans _ _ _ hm (le_add m m)
+
+/-- One step's fuel suffices for the next, at the doubled divisor. -/
+theorem fuel_double (k n m : Nat) (hm : Nat.le 1 m) (hf : Nat.le (Nat.succ n) (Nat.add (Nat.succ k) m)) :
+    Nat.le (Nat.succ n) (Nat.add k (Nat.mul 2 m)) := by
+  rw [two_mul', ← add_assoc']
+  refine le_trans _ _ _ hf ?_
+  rw [succ_add']
+  exact add_le_add_left' _ _ _ hm
+
+/-- A remainder below `2m`, reduced once by `m`, is below `m`. -/
+theorem reduce_lt (r m : Nat) (hr : Nat.le (Nat.succ r) (Nat.mul 2 m)) :
+    Nat.le (Nat.succ (Bool.rec (motive := fun _ => Nat) r (Nat.sub r m) (Nat.ble m r))) m := by
+  have hr' : Nat.le (Nat.succ r) (Nat.add m m) :=
+    Eq.subst (motive := fun x => Nat.le (Nat.succ r) x) (two_mul' m) hr
+  cases hc : Nat.ble m r with
+  | false => exact ble_false_lt _ _ hc
+  | true =>
+    have hle := ble_true_le _ _ hc
+    apply le_of_add_le_add_right' _ _ m
+    show Nat.le (Nat.add (Nat.succ (Nat.sub r m)) m) (Nat.add m m)
+    rw [succ_add', sub_add_cancel' _ _ hle]
+    exact hr'
+
+theorem modGo_lt (k n m : Nat) (hm : Nat.le 1 m) (hf : Nat.le (Nat.succ n) (Nat.add k m)) :
+    Nat.le (Nat.succ (modGo k n m)) m := by
+  induction k generalizing m with
+  | zero =>
+    show Nat.le (Nat.succ n) m
+    rw [zero_add'] at hf
+    exact hf
+  | succ k ih =>
+    show Nat.le (Nat.succ (Bool.rec (motive := fun _ => Nat)
+      ((fun r => Bool.rec (motive := fun _ => Nat) r (Nat.sub r m) (Nat.ble m r)) (modGo k n (Nat.mul 2 m)))
+      n (Nat.ble (Nat.succ n) m))) m
+    cases hb : Nat.ble (Nat.succ n) m with
+    | true => exact ble_true_le _ _ hb
+    | false => exact reduce_lt _ _ (ih (Nat.mul 2 m) (double_pos m hm) (fuel_double k n m hm hf))
+
+
+theorem zero_mul' (m : Nat) : Nat.mul 0 m = 0 := by
+  induction m with
+  | zero => rfl
+  | succ k ih => exact ih
+
+theorem mul_add' (a b c : Nat) : Nat.mul a (Nat.add b c) = Nat.add (Nat.mul a b) (Nat.mul a c) := by
+  induction c with
+  | zero => rfl
+  | succ k ih =>
+    show Nat.add (Nat.mul a (Nat.add b k)) a = Nat.add (Nat.mul a b) (Nat.add (Nat.mul a k) a)
+    rw [ih, add_assoc']
+
+theorem mul_assoc' (a b c : Nat) : Nat.mul (Nat.mul a b) c = Nat.mul a (Nat.mul b c) := by
+  induction c with
+  | zero => rfl
+  | succ k ih =>
+    show Nat.add (Nat.mul (Nat.mul a b) k) (Nat.mul a b) = Nat.mul a (Nat.add (Nat.mul b k) b)
+    rw [ih, mul_add']
+
+theorem succ_mul' (a b : Nat) : Nat.mul (Nat.succ a) b = Nat.add (Nat.mul a b) b := by
+  induction b with
+  | zero => rfl
+  | succ k ih =>
+    show Nat.add (Nat.mul (Nat.succ a) k) (Nat.succ a) = Nat.succ (Nat.add (Nat.add (Nat.mul a k) a) k)
+    rw [ih]
+    show Nat.succ (Nat.add (Nat.add (Nat.mul a k) k) a) = Nat.succ (Nat.add (Nat.add (Nat.mul a k) a) k)
+    rw [add_assoc', add_assoc', add_comm' k a]
+
+theorem add_sub_cancel_left' (a b : Nat) : Nat.sub (Nat.add a b) a = b := by
+  rw [add_comm' a b]
+  induction a with
+  | zero => rfl
+  | succ k ih =>
+    show Nat.sub (Nat.succ (Nat.add b k)) (Nat.succ k) = b
+    rw [succ_sub_succ']
+    exact ih
+
+/-- One step of division: from `n = q * 2m + r`, the step's quotient
+and remainder. -/
+theorem reduce_eq (n q r m : Nat) (e : n = Nat.add (Nat.mul q (Nat.mul 2 m)) r) :
+    n = Nat.add (Nat.mul (Nat.add (Nat.mul q 2) (Bool.rec (motive := fun _ => Nat) 0 1 (Nat.ble m r))) m)
+      (Bool.rec (motive := fun _ => Nat) r (Nat.sub r m) (Nat.ble m r)) := by
+  have ma : Nat.mul (Nat.mul q 2) m = Nat.mul q (Nat.mul 2 m) := mul_assoc' _ _ _
+  cases hc : Nat.ble m r with
+  | false =>
+    show n = Nat.add (Nat.mul (Nat.mul q 2) m) r
+    rw [ma]
+    exact e
+  | true =>
+    have hle := ble_true_le _ _ hc
+    show n = Nat.add (Nat.mul (Nat.succ (Nat.mul q 2)) m) (Nat.sub r m)
+    rw [succ_mul', ma, add_assoc', add_comm' m, sub_add_cancel' _ _ hle]
+    exact e
+
+/-- `n - q * d` is the remainder `r` when `n = q * d + r`. -/
+theorem sub_of_eq (n q d r : Nat) (e : n = Nat.add (Nat.mul q d) r) : Nat.sub n (Nat.mul q d) = r :=
+  (congrArg (fun x => Nat.sub x (Nat.mul q d)) e).trans (add_sub_cancel_left' _ _)
+
+theorem divmod_eq (k n m : Nat) (hm : Nat.le 1 m) (hf : Nat.le (Nat.succ n) (Nat.add k m)) :
+    n = Nat.add (Nat.mul (divGo k n m) m) (modGo k n m) := by
+  induction k generalizing m with
+  | zero =>
+    show n = Nat.add (Nat.mul 0 m) n
+    rw [zero_mul', zero_add']
+  | succ k ih =>
+    show n = Nat.add (Nat.mul (Bool.rec (motive := fun _ => Nat)
+      ((fun q => Nat.add (Nat.mul q 2)
+          (Bool.rec (motive := fun _ => Nat) 0 1 (Nat.ble m (Nat.sub n (Nat.mul q (Nat.mul 2 m))))))
+        (divGo k n (Nat.mul 2 m)))
+      0 (Nat.ble (Nat.succ n) m)) m)
+      (Bool.rec (motive := fun _ => Nat)
+      ((fun r => Bool.rec (motive := fun _ => Nat) r (Nat.sub r m) (Nat.ble m r)) (modGo k n (Nat.mul 2 m)))
+      n (Nat.ble (Nat.succ n) m))
+    cases hb : Nat.ble (Nat.succ n) m with
+    | true =>
+      show n = Nat.add (Nat.mul 0 m) n
+      rw [zero_mul', zero_add']
+    | false =>
+      have e := ih (Nat.mul 2 m) (double_pos m hm) (fuel_double k n m hm hf)
+      show n = Nat.add (Nat.mul (Nat.add (Nat.mul (divGo k n (Nat.mul 2 m)) 2)
+          (Bool.rec (motive := fun _ => Nat) 0 1
+            (Nat.ble m (Nat.sub n (Nat.mul (divGo k n (Nat.mul 2 m)) (Nat.mul 2 m)))))) m)
+        (Bool.rec (motive := fun _ => Nat) (modGo k n (Nat.mul 2 m))
+          (Nat.sub (modGo k n (Nat.mul 2 m)) m) (Nat.ble m (modGo k n (Nat.mul 2 m))))
+      rw [sub_of_eq _ _ _ _ e]
+      exact reduce_eq _ _ _ _ e
+
+theorem mod_lt (n m : Nat) (hm : Nat.le 1 m) : Nat.le (Nat.succ (natMod n m)) m := by
+  cases m with
+  | zero => exact False.elim (not_succ_le_zero' 0 hm)
+  | succ j =>
+    show Nat.le (Nat.succ (modGo (Nat.succ n) n (Nat.succ j))) (Nat.succ j)
+    exact modGo_lt _ _ _ hm (le_add _ _)
+
+theorem div_mod_eq (n m : Nat) : n = Nat.add (Nat.mul (natDiv n m) m) (natMod n m) := by
+  cases m with
+  | zero =>
+    show n = Nat.add (Nat.mul 0 0) n
+    exact (zero_add' n).symm
+  | succ j =>
+    show n = Nat.add (Nat.mul (divGo (Nat.succ n) n (Nat.succ j)) (Nat.succ j)) (modGo (Nat.succ n) n (Nat.succ j))
+    exact divmod_eq _ _ _ (succ_le_succ' 0 j (zero_le' j)) (le_add _ _)
+
+
 #export_definitions exported [
+  "Nat.mod_lt", mod_lt; "Nat.div_mod_eq", div_mod_eq;
+
   "Int.subNatNat_nonneg", subNatNat_nonneg; "Int.mul_ofNat_nonneg", mul_ofNat_nonneg;
   "Int.tmod_nonneg", tmod_nonneg;
   "Nat.lt_le", lt_le; "Nat.le_trans", le_trans; "Nat.sub_le", sub_le; "Nat.le_add", le_add; "Nat.pred_le", pred_le;
