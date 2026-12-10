@@ -21,15 +21,18 @@ It revises `core.syntax.types`, `core.syntax.places`,
 `core.dyn.erasure` and `core.dyn.steps`, and adds the rules of
 [spec/25-proposed-core-trait-values.md](../../spec/25-proposed-core-trait-values.md).
 Writing the core rules exposed one gap in an accepted source rule:
-`gen.any.keys` does not count a generic function's lifetime parameters as
-keys, so a key can be hidden by constructing the trait value behind a
-generic function. The RFC proposes a revision (decision C4), and
-[issues/trait-values-key-parameters.md](../../issues/trait-values-key-parameters.md)
-records the program.
+`gen.any.keys` did not count a generic function's lifetime parameters as
+keys ([issues/trait-values-key-parameters.md](../../issues/trait-values-key-parameters.md)).
+[RFC 0053](0053-trait-values-amendment.md), accepted on 2026-12-10, closed
+it with a general rule on open names, and replaced per-witness
+specialization with member tables read from the value. This RFC states the
+core for trait values as RFC 0053 amended them, and it depends on that RFC.
+The owner chose the core's shape (C1 to C3 of the issue) on 2026-12-10.
 
-Nothing in this RFC has run. The forms are close to what build PR #107
-implemented in the Lean core and the Rust core (`existIntro`, `existOpen`,
-`existOpenAt`); the differences are listed under [Alternatives](#alternatives).
+Nothing in this RFC has run. Build PR #107 implemented earlier forms in the
+old Lean core and Rust core (`existIntro`, `existOpen`, `existOpenAt`) and
+was closed on 2026-12-10; the differences are listed under
+[Alternatives](#alternatives).
 
 ## Motivation
 
@@ -169,8 +172,8 @@ A trait value whose body is a logical type, such as
 permission fields, such as `BoxIn<a, S>`, does not make one.) Chapter 13
 already makes the construction of a logical struct holding a permission a
 resource step, so constructing one of these is a step too. `gen.any.held`
-exempts it from `gen.any.prebuilt`, `gen.any.layout` and `gen.any.compile`,
-and its `open` erases. Taking it apart needs the scope, so
+exempts it from `gen.any.layout` and `gen.any.compile`, and its `open`
+erases; what it may hide is checked as for a run-time trait value. Taking it apart needs the scope, so
 it goes through a place: `put` it in a place, `open` that place, and `take`
 the payload out.
 
@@ -194,27 +197,41 @@ logical trait values is worth more.
 nothing is known, as `gen.any.destructure.fresh` says. At construction the
 witness of `a` is a term, checked by the kernel.
 
+### Open names and `Closed` in the core
+
+RFC 0053 defines what a trait value may hide by open names. The core checks
+it too (`core.any.witness`), since chapter 13's checks apply to serialized
+core input. So core signatures carry `Closed` in the bound of a type, const
+or logical parameter and on a logical result. The core's open names are the
+function's parameters not bounded `Closed`, the names bound by an enclosing
+`open`, and the logical variables of `L` other than those bound as `Closed`
+results of calls. A `using` key and a closure's parameter need no mention:
+in the core they are logical variables of `L` or parameters like any other.
+
 ### Equality of trait value types
 
 `gen.any.type` makes two source trait value types equal up to renaming
-binders and with bounds compared as sets. The core compares them the same
-way (`core.any.type`): binders are compared by position, and each binder's
-bounds are a set. #107 instead compared them syntactically and relied on
-elaboration choosing binder names from the type alone. That leaves a
-correctness property of the core resting on an unchecked convention of
-elaboration, and it rejects equal types in serialized core input written by
-anything else. This RFC recommends comparing up to renaming; see the
-decision issue.
+binders and with bounds compared as sets. The core gets the same equality
+with no special comparison (`core.any.type`): binders have no names in the
+type, the body refers to them by position, and each bound set is written in
+one order that the checker enforces. Two trait value types are then equal
+exactly when they are the same type, which for interned types is one
+pointer comparison. A serialized core program that writes a bound set in
+another order is rejected as ill-formed, not silently treated as a
+different type. #107 instead compared types syntactically with names and
+relied on elaboration choosing the names, an unchecked convention.
 
 ### Run time
 
 A trait value's run-time value is its erased payload together with the
-identity of its witness list (`gen.any.compile`). `open` reads the identity
-and runs the body compiled for that witness list. `pack p` has no run-time
-effect. Construction stores the payload and the constant identity of its
-witnesses. `p@any` is the payload's storage, whose layout does not depend on
-the witnesses (`gen.any.layout`), so its address is the same for every
-witness list.
+addresses of its witnesses' member tables, one for each trait of each type
+binder's bound (`gen.any.compile`). Construction stores the payload and
+those addresses: statics for a closed witness, and the addresses the opened
+value holds for a witness bound by an `open`. In the body of `open` a bound
+type name is a type parameter of shared code, with its tables and record
+read from the value. `pack p` has no run-time effect. `p@any` is the
+payload's storage, whose layout does not depend on the witnesses
+(`gen.any.layout`), so its address is the same for every witness.
 
 ## Rules
 
@@ -235,7 +252,6 @@ witness list.
 | `core.syntax.none` | `litmus-packages/core-any/construct-and-open.accept.json` |
 | `core.dyn.erasure` | `litmus-packages/core-any/construct-and-open.accept.json`, `litmus-packages/core-any/held-open.accept.json` |
 | `core.dyn.steps` | `litmus-packages/core-any/construct-and-open.accept.json` |
-| `gen.any.keys` | `litmus-packages/trait-values/key-in-hidden-type.accept.json`, `litmus-packages/core-any/key-via-lifetime-parameter.reject.json` |
 
 Some rows have no rejected example, deliberately. `core.any.dyn` and the
 revisions of `core.dyn.erasure` and `core.dyn.steps` state run-time meaning
@@ -255,10 +271,10 @@ the build.
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | One core type; equality up to renaming of binders |
+| Types and interfaces | One core type, with binders by position and bound sets in one checked order; `Closed` in core signatures |
 | Contracts, logic and proofs | Opened logical binders are fresh variables in `L`. Proof terms at exits may use facts about opened names; only their propositions leave |
 | Ownership and permissions | The open place is a home like any open place ([core.ctx.own](../../spec/13-core.md)); logical trait values are constructed by a step and taken apart through a place, so `take` and `put` stay the only ways a permission moves between a place and `L` |
-| Erasure and runtime behavior | `open` dispatches on the witness identity; `pack` erases |
+| Erasure and runtime behavior | `open` reads table addresses from the value and its body is shared code; `pack` erases |
 | Modules, compilation and caching | None beyond `gen.any.compile` |
 | C interoperability | None: a trait value type is not FFI-safe (unchanged) |
 | Diagnostics | Core errors only; source errors are chapter 23's |
@@ -304,29 +320,33 @@ witnesses.
 
 ## Unresolved questions
 
-The owner's choices are in
-[issues/trait-values-core-shape.md](../../issues/trait-values-core-shape.md):
-C1, the form of the open (one block-scoped place open, recommended); C2,
-type equality (up to renaming, recommended, a deliberate departure from the
-owner's 2026-12-07 "keep it if unsure"); C3, logical trait values (through a
-place, recommended); and C4, counting lifetime parameters as keys in
-`gen.any.keys` (recommended; it closes the gap in
-[issues/trait-values-key-parameters.md](../../issues/trait-values-key-parameters.md)).
-None blocks the core conformance task; all four block rebasing #107's core
-onto the conformed core.
+The owner decided the choices of
+[issues/trait-values-core-shape.md](../../issues/trait-values-core-shape.md)
+on 2026-12-10: C1, one block-scoped open of a place; C2, binders by position
+with bound sets in a checked order, which gives equality up to renaming as
+plain equality; C3, logical trait values through a place. C4 (the key gap)
+was settled more generally by RFC 0053.
+
+Left for the build: the order on bounds is "their printed form", which is
+precise only once the core's printed form of a bound is fixed for trait
+value types; and how `Closed` on a logical parameter or result is carried
+in the Lean and Rust core declarations.
 
 **Review.** An independent review of the first draft found four blocking
 problems (payload access taken from the root place alone; a hold on the
 payload outliving the open; the key reading; the test for a logical trait
-value) and eight smaller ones. All are addressed in this draft; the key
-reading became C4. The review did not check how a `logic fn` body that
+value) and eight smaller ones. All were addressed; the key reading became
+RFC 0053. The revision to RFC 0053 and to the owner's C1 to C3 has not had
+a fresh review. The review did not check how a `logic fn` body that
 mentions a permission is checked in the core, nor the spike's `Exist`,
 `Held` and `Layout` models.
 
-**Implementation sequence.** After core conformance step 1 states chapter
-13's judgements as Lean relations: state `open`, `pack` (for trait values),
-construction and the step the same way; rewrite #107's `existOpen` and
-`existOpenAt` as `open`; rewrite its 28 core programs, keeping each outcome;
-then the Rust core under `cargo xtask diff-core`; then elaboration. Verified
-by the Lean litmus run, `diff-core --fuzz`, and for each rule a weakened
+**Implementation sequence.** On the chapter 13 pipeline, fresh: state the
+type, construction, `open`, `pack` for trait values, the step and
+`core.any.witness` as relations and in the executable checker of the Lean
+core model (`lean/Proverb/CoreSpec`); port the 28 core programs of the
+closed PR #107 as the starting corpus, keeping each outcome that the
+accepted rules keep; then the Rust core (`core/src/chapter13`) under the
+differential test against the model; then elaboration and erasure. Verified
+by the Lean litmus run, the differential test, and for each rule a weakened
 checker that the suite notices.

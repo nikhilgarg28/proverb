@@ -13,6 +13,6 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "a `using` key cannot be hidden"
+    "contains": "`k` is not closed, so it cannot be hidden"
   }
 }

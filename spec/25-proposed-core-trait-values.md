@@ -9,19 +9,24 @@ The source rules they serve are those of [chapter 23](23-trait-values.md).
 ## Syntax
 
 r[core.any.type]
-The core type `Any<|S1: I.., .., a1: A1, ..| T>` is a trait value type. Each
-`Si` is a type binder with a set of trait bounds, each with its associated
-type equalities, and `?Discard` or not; each `aj` is a logical binder with a
-logical type. `T` mentions every binder outside a projection. Two trait
-value types are equal when they have the same number of binders, the
-binders at each position have the same kind and equal bound sets, and their
-bodies are equal after the binders are renamed by position. The type is a
-*logical trait value type* when `T` is a logical type (such as `Held<U>`,
-[gen.any.held](23-trait-values.md)); otherwise it is a *run-time trait value
-type*, and the run-time part of `T` meets [gen.any.layout](23-trait-values.md)
-against the `LayoutIndependent` declarations in `D`. A run-time body that has
-permission fields, such as `BoxIn<a, S>`, is still a run-time trait value
-type.
+The core type `Any<|I.., ..; A1, ..| T>` is a trait value type. It has one
+type binder for each bound set `I..` and one logical binder for each logical
+type `Aj`. Binders have no names in the type: `T` refers to a binder by its
+position, and mentions every type binder outside a projection. A bound set
+is a list of trait bounds, each with its associated type equalities, and
+`?Discard` or not, in strictly increasing order of the bounds' printed form;
+a type whose bound set is not in that order, or repeats a bound, is not well
+formed. Two trait value types are equal when they are the same type: with
+positions for names and one order for bounds, this is equality up to
+renaming of binders with bounds as sets ([gen.any.type](23-trait-values.md)),
+and it is the equality of interned types. The printed form writes names for
+the binders, `Any<|S1: I.., .., a1: A1, ..| T>`, and the rules below use
+them. The type is a *logical trait value type* when `T` is a logical type
+(such as `Held<U>`, [gen.any.held](23-trait-values.md)); otherwise it is a
+*run-time trait value type*, and `T` meets
+[gen.any.layout](23-trait-values.md) against the declarations in `D`. A
+run-time body that has permission fields, such as `BoxIn<a, S>`, is still a
+run-time trait value type.
 
 r[core.any.construct]
 `Any<|S: I.., a: A..| T>[C..; t..](o)` constructs a run-time trait value.
@@ -30,23 +35,40 @@ logical binder, and `o` has the type `T` with each `Si` replaced by `Ci` and
 each `aj` by `tj`. Each `Ci` satisfies the bounds of `Si` as
 [core.check.trait](13-core.md) requires of a concrete or abstract receiver,
 including the associated-type equalities, and is `Discard` unless the bound
-has `?Discard`. Each `tj` is checked by the kernel, `L |- tj : Aj`. The
-result is whole, with a fresh content variable. A logical trait value is
-constructed by the resource step `Any<|..| T>[C..; t..](k)`, whose argument
-`k` is a permission variable of the substituted body type, removed from `L`;
-it has the same checks except [gen.any.prebuilt](23-trait-values.md), which
-does not apply to it.
+has `?Discard`. A witness that is a name bound by an enclosing `open`
+satisfies a trait only when that trait is in the bound of the binder it was
+opened from, or is a supertrait of one
+([gen.any.construct](23-trait-values.md)). Each `tj` is checked by the
+kernel, `L |- tj : Aj`. The result is whole, with a fresh content variable.
+A logical trait value is constructed by the resource step
+`Any<|..| T>[C..; t..](k)`, whose argument `k` is a permission variable of
+the substituted body type, removed from `L`; it has the same checks.
 
 r[core.any.witness]
-The witnesses of a construction meet [gen.any.prebuilt](23-trait-values.md)
-(for a run-time trait value) and [gen.any.keys](23-trait-values.md), read in
-the core as follows. A type introduced by a destructure is a name bound by an
-enclosing `open`; its dependencies are those of the type of the place it was
-opened from. A key is any logical variable of type `Lifetime` in `L` or among
-the function's logical parameters, whether `enter` bound it or not: a
-function's own lifetime parameter may be instantiated with a `using` key, so
-it is a key here. A key is never the witness of a logical binder, and a
-witness's keys are mentioned by the trait value type.
+The witnesses of a construction meet [gen.any.closed](23-trait-values.md) and
+[gen.any.keys](23-trait-values.md), read in the core as follows. A
+parameter's bound in a core signature may include `Closed`, for a type
+parameter, a const parameter and a logical parameter, and a logical result
+may be declared `Closed`. An *open name* is a type parameter or const
+parameter of the function whose bound does not include `Closed`; a type or
+logical name bound by an enclosing `open`; and a logical variable of `L` or
+a logical parameter of the function, other than a parameter whose bound
+includes `Closed` and a variable bound as a `Closed` result of a call. A
+variable that `let` binds to a term mentions what the term mentions. A type
+or term is *closed* when it mentions no open name; types are compared after
+associated types with known definitions are replaced.
+
+- A type witness is exactly a name bound by an enclosing `open`, or mentions
+  no open name that is a type or a const parameter.
+- Every open logical name a type witness mentions is mentioned by the trait
+  value type. A witness that is exactly a name bound by an `open` stands for
+  the open names of the type of the place it was opened from.
+- The witness of a logical binder is exactly a logical name bound by an
+  enclosing `open`, or a closed term.
+- At a call, the argument for a parameter whose bound includes `Closed` is
+  closed. At a `return`, the term returned for a result declared `Closed` is
+  closed; a trusted declaration that declares one is trusted for it.
+- A trait member's own parameters are not bounded `Closed`.
 
 ## Statements
 
@@ -114,18 +136,22 @@ A logical trait value is opened through a place. A permission `k` of a
 logical trait value type is put in a place of that type by `put`; `open`
 opens the place; `take` moves the payload out of `p@any` into `L`.
 [core.any.exit](#statements) applies to the permissions so obtained. `open`
-of a logical trait value place reads no witness identity: it has no run-time
+of a logical trait value place reads no table: it has no run-time
 effect.
 
 ## Run time
 
 r[core.any.dyn]
 A run-time trait value's value is the erased value of its body together
-with the identity of its witness list ([gen.any.compile](23-trait-values.md)).
-`p@any` is the storage of the body, at an offset and with a size that do not
-depend on the witnesses. Construction stores the body and the identity of
-its witnesses. `open` reads the identity of the trait value at `p` and runs
-the body compiled for that witness list. `pack` has no run-time effect.
+with, for each type binder and each trait of its bound, the address of the
+witness's member table for that trait; the witness's type record is
+reachable from it ([gen.any.compile](23-trait-values.md)). `p@any` is the
+storage of the body, at an offset and with a size that do not depend on the
+witnesses. Construction stores the body and the addresses of its witnesses'
+tables, which are statics, or for a witness bound by an `open`, the
+addresses the opened value holds. In the body of `open`, a bound type name
+is a type parameter whose tables and record are read from the trait value at
+`p`. `pack` has no run-time effect.
 
 ## Revisions to chapter 13
 
@@ -167,18 +193,5 @@ trait value to the forms with no run-time effect (`pack` is already listed).
 
 | Form | Step |
 |---|---|
-| `Any<..>[C..; t..](o)` | Evaluate `o`; store its cells and the identity of `C..` |
-| `open p as <..> { s }` | Read the identity stored at `p`; continue with `s` compiled for it |
-
-## Revision to chapter 23
-
-**`gen.any.keys`**, if the owner decides C4 of
-[issues/trait-values-core-shape.md](../issues/trait-values-core-shape.md) as
-recommended: its second sentence becomes "The dependencies of a type are the
-`using` keys, the lifetime parameters and the types introduced by a
-destructure that it mentions." and its last sentence becomes "Neither a
-`using` key nor a lifetime parameter can be the witness of a logical
-binder." A lifetime parameter of a generic function may be instantiated
-with a `using` key, so a witness that mentions one hides a key from the
-caller; [issues/trait-values-key-parameters.md](../issues/trait-values-key-parameters.md)
-has the program.
+| `Any<..>[C..; t..](o)` | Evaluate `o`; store its cells and the table addresses of `C..` |
+| `open p as <..> { s }` | Read the table addresses stored at `p`; continue with `s`, which uses them for the bound names |

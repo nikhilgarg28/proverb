@@ -78,3 +78,15 @@ target for the core. The owner ranked trait values fourth (after the audit
 fixes, the rest of the handoff and std), so #107 is not rebased until the
 core rework lands; this issue settles the shape it is rebased into. An
 independent review of the draft found the gap behind C4.
+
+### 2026-12-10, owner, project thread
+
+On a decision card listing the three recommendations ("One open on a place
+closed by pack; binders stored by position with bounds in checked canonical
+order, so type equality is plain equality; logical trait values go through a
+place"), the owner chose "Take all three recommendations". So C1 is (a); C2
+is equality up to renaming, obtained by positions and one checked order of
+bounds, with no separate comparison; C3 is (a). C4 was settled by RFC 0053
+(accepted the same day) with a general rule on open names instead of either
+option here. Build PR #107 was closed at the owner's decision; the build
+starts fresh on the chapter 13 pipeline.

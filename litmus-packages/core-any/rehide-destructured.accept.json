@@ -2,7 +2,7 @@
   "question": "May a type introduced by an open be the witness of a new trait value of a type that mentions what it depends on?",
   "spec": [
     "core.any.witness",
-    "gen.any.prebuilt"
+    "gen.any.closed"
   ],
   "rfc": "0022",
   "entry": "app",

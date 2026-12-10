@@ -2,7 +2,7 @@
 
 - **Kind:** soundness
 - **Status:** open
-- **Rules:** `gen.any.keys`, `gen.any.prebuilt`
+- **Rules:** `gen.any.keys`, `gen.any.closed`
 
 ## What is accepted
 
@@ -45,3 +45,12 @@ trait value. Nothing is implemented yet, so no compiled program is affected.
 Found by the independent review of RFC 0022 while stating `core.any.witness`.
 RFC 0022 proposes counting lifetime parameters as keys (decision C4 in
 [trait-values-core-shape](trait-values-core-shape.md)).
+
+### 2026-12-10, RFC 0053 accepted
+
+RFC 0053 revised `gen.any.keys` and `gen.any.closed`: a trait value type
+mentions every open logical name its witnesses mention, and a function's
+lifetime parameter is an open name unless bounded `Closed`. The program
+above is rejected (`litmus-packages/trait-values/key-through-lifetime-parameter.reject.json`).
+The rule is not implemented yet, so this issue stays open until a checker
+rejects the program.
