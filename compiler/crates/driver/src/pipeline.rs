@@ -40,6 +40,12 @@ pub struct SourceFile {
     pub text: String,
     tree: proverb_syntax::Tree,
 }
+impl SourceFile {
+    /// Where the node `node` of the file is.
+    pub fn span_of(&self, node: u32) -> proverb_syntax::Span {
+        self.tree.node(node).span()
+    }
+}
 pub struct Location {
     pub name: String,
     pub file: usize,
