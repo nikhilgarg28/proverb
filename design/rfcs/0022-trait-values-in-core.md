@@ -223,15 +223,21 @@ relied on elaboration choosing the names, an unchecked convention.
 
 ### Run time
 
-A trait value's run-time value is its erased payload together with the
-addresses of its witnesses' member tables, one for each trait of each type
-binder's bound (`gen.any.compile`). Construction stores the payload and
+In the core's semantics a trait value carries its witnesses, and `open`
+binds the opened names to them in the frame, as a call binds type
+arguments; a member used at an opened name runs that witness's impl. The
+core already runs generic code this way, so trait values add no new kind of
+run-time state there. Erasure then does what it does for shared generic
+code: each witness becomes the addresses of its member tables, one for each
+trait of each type binder's bound in bound order (`gen.any.compile`), with
+the type record reachable from them. Construction stores the payload and
 those addresses: statics for a closed witness, and the addresses the opened
 value holds for a witness bound by an `open`. In the body of `open` a bound
 type name is a type parameter of shared code, with its tables and record
 read from the value. `pack p` has no run-time effect. `p@any` is the
 payload's storage, whose layout does not depend on the witnesses
-(`gen.any.layout`), so its address is the same for every witness.
+(`gen.any.layout`), so its address is the same for every witness. That the
+tables agree with the witnesses is proved in erasure, not in the core.
 
 ## Rules
 
@@ -351,11 +357,12 @@ the review found unstable under substitution in the first wording (sorting
 by printed form flips or collides for `S: Into<X> + Into<Y>` at `X = Y`): a
 binder names each trait at most once, and bounds sort by trait declaration.
 This narrows `gen.any.type`; a bundling trait with both bounds as
-supertraits is the workaround. Still open from the review, each a question
+supertraits is the workaround. The owner also decided (2026-12-10) that the core's run time
+carries the witnesses in the value and `open` binds them as type arguments
+are bound; tables belong to erasure, which proves them faithful as it does
+for shared generic code. Still open from the review, each a question
 for the owner:
 
-- `core.any.dyn` speaks of tables, which the core's run time does not have:
-  the core substitutes type arguments, and tables belong to erasure;
 - what the kernel sees: the snapshot and model type of a trait value type,
   and a logical trait value whose body holds no permission;
 - an accessor that returns a borrow into the payload, which

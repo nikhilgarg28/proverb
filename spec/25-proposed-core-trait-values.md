@@ -181,16 +181,19 @@ effect.
 ## Run time
 
 r[core.any.dyn]
-A run-time trait value's value is the erased value of its body together
-with, for each type binder and each trait of its bound, the address of the
-witness's member table for that trait; the witness's type record is
-reachable from it ([gen.any.compile](23-trait-values.md)). `p@any` is the
-storage of the body, at an offset and with a size that do not depend on the
-witnesses. Construction stores the body and the addresses of its witnesses'
-tables, which are statics, or for a witness bound by an `open`, the
-addresses the opened value holds. In the body of `open`, a bound type name
-is a type parameter whose tables and record are read from the trait value at
-`p`. `pack` has no run-time effect.
+In the core's run time a trait value's value is the value of its body
+together with its witnesses: the types and terms the construction gave its
+binders. Construction stores them; `open` binds the opened names to them in
+the frame, as a call binds a function's type and logical arguments, and a
+call or a trait member used at an opened name then runs that witness's
+impl, as at any type argument ([core.check.trait](13-core.md)). `pack` has
+no run-time effect. Erasure replaces the witnesses by tables: for each type
+binder and each trait of its bound, in bound order, the address of the
+witness's member table for that trait, with its type record reachable from
+it ([gen.any.compile](23-trait-values.md)); `p@any` is then the storage of
+the body, at an offset and with a size that do not depend on the witnesses.
+That tables agree with the witnesses they replace is a property of erasure,
+proved there, as for the tables of shared generic code.
 
 ## Revision to chapter 23
 
@@ -239,5 +242,5 @@ trait value to the forms with no run-time effect (`pack` is already listed).
 
 | Form | Step |
 |---|---|
-| `Any<..>[C..; t..](o)` | Evaluate `o`; store its cells and the table addresses of `C..` |
-| `open p as <..> { s }` | Read the table addresses stored at `p`; continue with `s`, which uses them for the bound names |
+| `Any<..>[C..; t..](o)` | Evaluate `o`; store its value with the witnesses `C..; t..` |
+| `open p as <..> { s }` | Bind the opened names to the witnesses stored at `p`; continue with `s` |
