@@ -57,13 +57,15 @@ A spec holds the declarations of its module. Each item is *complete* or
 
 | Item | Complete | Open |
 |---|---|---|
-| A function of any kind (runtime, logic, accessor), free or a member of a declared `impl` | It has its body, or is a trusted or imported declaration that has none | It ends in `;` otherwise |
-| A struct with named fields | Its field list has no `..` | The last entry of its field list is `..` |
+| A function of any kind (runtime, logic, accessor), free or a member of a declared `impl` | It has its body, or is a declaration that has none in any module (an imported C function; in std, a trusted declaration) | It ends in `;` otherwise |
+| A struct with named fields, not `extern` | Its field list has no `..` | The last entry of its field list is `..` |
 | Every other declaration: tuple struct, enum, union, trait, type alias, constant, static, import, re-export, proposition, permission | Always | Never |
 
-`trusted "reason"` and `extern` are written in the spec on the functions
-they apply to. An open function is not trusted and assumes nothing
-([trust.import.contract](11-trust-and-c.md)).
+A function marked `trusted "reason"` or `extern`, and a struct marked
+`extern`, are complete: they are written whole in the spec. An open
+function has neither mark and assumes nothing
+([trust.import.contract](11-trust-and-c.md)). No function written in an
+implementation, or in a plain child module of one, is marked `trusted`.
 
 A declared `impl`, inherent or for a trait, is written with its head and
 where-clauses, the value of each associated type, and each member the
@@ -72,21 +74,26 @@ A trait member the declared `impl` does not list uses the trait's default.
 A trait is written whole, with its default bodies.
 
 A child module declared in a spec is itself a `spec mod`. A spec holds no
-plain `mod` and no `impl mod`.
+plain `mod` and no `impl mod`. The implementation of a nested spec is an
+`impl mod` written directly in the implementation of the enclosing
+module.
 
 r[mod.spec.closed]
-Outside function bodies, a name written in a spec is resolved without the
-implementation: a declaration or an import written in the `impl mod` of
-that module, or in a plain child module of it, is not in scope. This
-covers signatures and contracts, field types, the initializers of
-constants and statics, the targets of aliases and re-exports, the heads
-and associated types of declared `impl`s, and attributes. A function body
-written in a spec is resolved in the whole module, as a body in the
-implementation is.
+Names in a spec are resolved as in the merged module. Outside function
+bodies, it is an error for anything written in a spec to resolve to a
+declaration or an import written in an implementation: the `impl mod` of
+that module or of any enclosing module that has a spec, or a plain child
+module of such an implementation. This holds for an unqualified name, for
+a path through `self`, `super` or `crate`, and for a method or other
+member selected by a call or projection. It covers signatures and
+contracts, field types, the initializers of constants and statics, the
+targets of aliases and re-exports, the heads, where-clauses and associated
+types of declared `impl`s, and attributes. The rule rejects; it never
+makes a name mean something other than it means in the merged module.
 
-An import written in a spec is in scope in the implementation. An import
-written in an implementation is in scope there and in function bodies of
-the spec.
+A function body written in a spec may name what an implementation
+declares, as a body in the implementation may. An import written in a
+spec is in scope in the implementation.
 
 r[mod.spec.final]
 A complete item is written once, in the spec. The implementation does not
@@ -94,8 +101,9 @@ write it again, with the same text or another. A function body in a spec
 is checked as any body of the module is.
 
 Neither a signature nor a logic function body written in a spec may
-`unfold!` a function whose body is written in the `impl mod` of that
-module. The error is at the `unfold!`. So the expansion of an `unfold!`
+`unfold!` a function whose body is written in an implementation: the
+`impl mod` of that module or of any enclosing module that has a spec. The
+error is at the `unfold!`. So the expansion of an `unfold!`
 in a spec signature contains no body from the implementation, directly or
 through a body it opens.
 
@@ -109,14 +117,19 @@ modes, the same results, and the same `needs` and `gives` entries with the
 same entry names. The two signatures must be equal after renaming
 parameters, results and generic parameters consistently, replacing
 transparent type aliases by their definitions, and expanding each written
-`unfold!`. No other equivalence is used: `x < 100` and `x <= 99` differ.
-A restated function is not marked `trusted` or `extern`. A caller sees the
-spec's signature and the spec's names.
+`unfold!`. The comparison is on the resolved signatures, part by part in
+the order written, where-clauses included. No other equivalence is used:
+`x < 100` and `x <= 99` differ, and so do two orders of the same entries.
+`mut` on a parameter and attributes are not compared; an attribute about
+the body, such as `#[decreases]`, is written with the body. A caller sees
+the spec's signature and the spec's names.
 
-An open member of a declared `impl` is restated in an `impl` block of the
-implementation with the same head after renaming its generic parameters.
-That block does not write the associated types again. For a trait, it
-supplies no member the declared `impl` does not list.
+An open member of a declared `impl` is restated in an `impl` block
+written directly in the implementation, with the same head and
+where-clauses after renaming its generic parameters. That block does not
+write the associated types again. For a trait, it supplies no member the
+declared `impl` does not list. A declared `impl` with no open member is
+not written again.
 
 No item written directly in an implementation has a visibility modifier,
 and neither has a field of a struct or a member of an `impl` written
@@ -127,7 +140,8 @@ r[mod.spec.fields]
 For each open struct of the spec, the implementation writes the struct
 with all of its fields, and with the same generic parameters, bounds and
 where-clauses. The fields the spec lists come first, in the spec's order,
-with the same names and types. The other fields are private to the module.
+with the same names and types, so that a listed field's type refers only
+to listed fields. The other fields are private to the module.
 The attributes of the declaration (derives and classes) are written in the
 spec and checked against the whole struct; writing them again in the
 implementation is an error.
@@ -135,13 +149,15 @@ implementation is an error.
 Outside the module such a struct is a struct with private fields, and
 nothing more is hidden. Its model is the structural model with those
 fields not visible ([types.logical.model.visibility](02-types.md)) unless
-the spec declares an implementation of `Model`. What depends on the fields
-of a struct depends on the hidden ones too, as it does for private fields:
-`size_of` and `align_of` ([mem.layout](09-memory.md)), whether an
+the spec declares an implementation of `Model`. Every fact that depends on the
+fields of a struct depends on the hidden ones too, as it does for private
+fields. Examples are `size_of` and `align_of` ([mem.layout](09-memory.md)), whether an
 instance at a `?Discard` argument is `Discard`
 ([types.class.discard.param](02-types.md)), whether a type that holds the
-struct inline is finite (`types.decl.finite`, RFC 0045), and what the
-struct holds ([types.logical.held](02-types.md)).
+struct inline is finite (`types.decl.finite`, RFC 0045), what the
+struct holds ([types.logical.held](02-types.md)), whether it is plain
+data ([const.item](03-values-and-places.md)), and what a derive builds
+from its shape.
 
 r[mod.spec.private]
 An item of the implementation that completes nothing in the spec is
@@ -149,18 +165,24 @@ private to the module and its descendants ([mod.vis.default](16-modules.md)).
 It may be a function, a type, a constant, a static, an import, a member of
 an inherent `impl` the spec does not list, or a plain child module, such
 as a test module. A plain child module written in an implementation
-follows the ordinary rules inside, except the next paragraph.
+follows the ordinary rules inside, except as this chapter says.
 
-An implementation of a trait written in the implementation block, or in a
-plain child module of it, must be declared in the spec, unless the trait
-or a type in its head is private to the module.
+Two kinds of item written anywhere inside an implementation, including a
+plain child module and a declaration local to a body, add to what other
+modules can use, and are errors unless the spec declares them:
+
+- an implementation of a trait, unless the trait or a type in its head is
+  not visible outside the module;
+- a member of an inherent `impl` for a type the spec declares, if its
+  visibility reaches outside the module.
 
 ## Completeness
 
 r[mod.spec.complete]
 A spec with an open item needs an implementation. When an active
 implementation is present, it must restate every open function and every
-open struct of the spec, including those no caller uses; an item it leaves
+open struct of the spec, including those no caller uses, and hold an
+`impl mod` for every nested spec that has an open item; an item it leaves
 out is an error at the item in the spec. A spec with no open item is
 complete with no implementation, or with one that holds only private
 items.
@@ -172,9 +194,10 @@ depends on its hidden fields (`mod.spec.fields`) is an error that names
 the missing implementation. An open logic function with no body is not
 assumed and cannot be opened ([logic.unfold.checked](22-logical-unfolding.md)).
 
-Checking a package reports each incomplete module. A package with an
-incomplete module is not built, tested or run, and is not used as a
-dependency of another package.
+Checking a package that has an incomplete module succeeds and reports
+each one, in every configuration checked. Such a package produces no
+artifact: it is not built, tested or run, and is not used as a dependency
+of another package.
 
 ## Rules revised on acceptance
 
@@ -186,4 +209,5 @@ dependency of another package.
 | `mod.signature`, `mod.declaration.complete` | For a module with a spec, the declaration signature is the spec, together with the fields of its open structs for the facts `mod.spec.fields` lists |
 | `mod.std.pending`, `mod.std.trusted` | Unchanged. In std, inside a spec, a function ending in `;` without `trusted` and a field list ending in `..` are open items, not parts still to be written |
 | `syntax.item`, `syntax.fn`, `syntax.data` (RFC 0028) | Add the two item forms; a free function ending in `;` and a field list ending in `..` are allowed in a spec |
-| `syntax.lex.contextual` (RFC 0028) | Add `spec` before `mod` at the start of an item, and `mod` after `spec` and after `impl` |
+| `syntax.body-to-come` (RFC 0028) | `..` as the last entry of a struct's field list is also allowed in a spec, in any package, with the meaning of `mod.spec.fields` |
+| `syntax.lex.contextual` (RFC 0028) | Add `spec` before `mod` at the start of an item. `mod` is a word after `spec`, and after `impl` when a name follows it |

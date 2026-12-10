@@ -1,0 +1,19 @@
+{
+  "question": "Is a visibility modifier on a member of an impl written directly in an implementation rejected?",
+  "spec": [
+    "mod.spec.restate"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod ring {\n    pub struct Ring { .. }\n    pub fn fresh() -> Ring;\n    impl Ring {\n        pub fn count(&self) -> u32;\n    }\n}\nimpl mod ring {\n    struct Ring { n: u32 }\n    fn fresh() -> Ring { Ring { n: 0 } }\n    impl Ring {\n        pub fn count(&self) -> u32 { self.n }\n        fn reset(&mut self) { self.n = 0; }\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a member in an implementation block takes no visibility"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0051 spec mod / impl mod syntax awaits implementation; paper source."
+  }
+}

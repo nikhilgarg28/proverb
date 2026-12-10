@@ -13,8 +13,10 @@ merging them?
 
 S1 to S15 record what the owner agreed to in the review thread on
 2026-12-10. They are part of the proposal and are not an acceptance of
-it. S9 and S10 were put to him before the adversarial review, and S11 to
-S15 come from it.
+it. S9 to S11 were put to him before the adversarial review, and S12 to
+S15 come from it. The second review tightened S10, S12 and S14 after he
+agreed to them; the tightened wording is marked in the table and is not
+yet confirmed by him.
 
 | Decision | Proposal | Alternative |
 |---|---|---|
@@ -27,11 +29,11 @@ S15 come from it.
 | S7: hiding | Struct fields with `..`, and function bodies. No hidden type members, hidden constants or trait associated constants | PR #60's full set |
 | S8: instances | Declared trait impls are required only for impls written in the implementation block | Every impl in the crate declared in the spec |
 | S9: `unfold!` | Neither a signature nor a logic body in a spec opens a body written in the implementation | Any logic function of the module, as in a regular module; the contract callers see can then change with no spec edit |
-| S10: trait impls in the implementation block | Declared in the spec unless the trait or a head type is private to the module. S8 depends on this | Allowed undeclared, as in a regular module |
+| S10: surface added from inside an implementation | A trait impl (unless its trait or a head type is not visible outside the module) is declared in the spec. Tightened: so is any inherent member for a spec type that is visible outside the module, wherever inside the implementation it is written. S8 depends on this | Allowed undeclared, as in a regular module |
 | S11: attributes of an open struct | Derives and classes written in the spec only, checked against the whole struct | Restated in the implementation |
-| S12: a spec does not depend on its implementation | Outside function bodies, nothing in a spec names a declaration or import of the implementation (`mod.spec.closed`). Bodies in a spec may | One scope everywhere, as agreed for imports on 2026-12-10; a spec constant could then take its value from the implementation |
+| S12: a spec does not depend on its implementation | Outside function bodies, nothing in a spec resolves to a declaration or import of an implementation (`mod.spec.closed`). Bodies in a spec may. Tightened: it is a rejection on the merged module's resolution, not a scoping rule, and it covers enclosing modules' implementations, paths and member lookup | One scope everywhere, as agreed for imports on 2026-12-10; a spec constant could then take its value from the implementation |
 | S13: incomplete modules | Checking succeeds and reports them; the package is not built, tested, run or depended on | An error at check, which removes "clients before bodies"; or allowed in dependencies |
-| S14: `trusted` and `extern` | Written in the spec; an implementation cannot add them when restating | Allowed in the implementation only, hidden from the spec |
+| S14: `trusted` and `extern` | Written in the spec. Tightened: such functions are written whole in the spec, no function anywhere in an implementation is `trusted`, and an `extern` struct cannot be open | `trusted` helpers allowed in the implementation, with the trust report as the only record |
 | S15: trait defaults | An implementation may not supply a trait member the spec's declared impl leaves to the default | Allowed, as in a regular module |
 
 ## What it blocks
@@ -121,5 +123,57 @@ The revised text has not been re-reviewed. Nothing has been run.
 ### 2026-12-10, review thread, after the adversarial review
 
 S9 to S15 were put to the owner with the recommendations in the table. He
-answered "I agree". RFC 0051 is marked proposed. Its acceptance is still
-open.
+answered "I agree". RFC 0051 was marked proposed. Its acceptance is still
+open. Asked whether to accept, he chose to hold for a second review.
+
+### 2026-12-10, second adversarial review
+
+A second fresh reviewer read commit `b309120b`. It judged the first
+review's findings partly fixed and reported three blockers and ten further
+findings. Answers:
+
+1. Blocker: `mod.spec.closed` was a scoping rule ("not in scope"), so an
+   implementation that declares `Option` changed what `Option` means in
+   the spec while spec bodies saw the other one; member lookup was not
+   covered. Answered: the rule now resolves in the merged module and
+   rejects, and names paths and members.
+2. Blocker: a nested spec could name, or `unfold!`, items of the enclosing
+   module's implementation. Answered: both rules name the implementation
+   "of that module or of any enclosing module that has a spec".
+3. Blocker: a plain child module, or a declaration local to a body, could
+   add a public inherent method to a spec type. Answered in
+   `mod.spec.private`.
+4. The Motivation claim was wider than the rules (spec constants computed
+   from `size_of` of an open struct, other modules, `cfg`). Answered: the
+   claim is restated as being about edits to the implementation alone.
+5. A private `trusted` helper in the implementation defeated S14's
+   purpose. Answered: no function in an implementation is `trusted`.
+6. `extern` contradicted "same kind", and an open trusted function was
+   impossible. Answered: both kinds are written whole in the spec.
+7. The restating relation: resolved signatures, where-clauses, `mut`,
+   order, attributes. Answered in `mod.spec.restate`. Not answered: `self`
+   forms, unnamed against named results and literal spelling are compared
+   as written after resolution, with no example.
+8. The hidden-field fact list was used as complete. Answered: "every
+   fact", with the list as examples; `extern` structs cannot be open.
+9. Revision table: the `syntax.body-to-come` row was lost and the
+   `impl mod` wording changed today's meaning of `impl mod { .. }`.
+   Answered. Which rule on `main` rejects a bodiless free function outside
+   std was not found by either reviewer.
+10. `mod.spec.complete` did not say that check succeeds. Answered. "Built",
+    "tested", "run" and "dependency" still have no defining rule in the
+    specification; the rule says such a package produces no artifact.
+11. No reason for field order. Answered: a listed field's type may refer
+    only to listed fields.
+12. Placement: restating blocks are written directly in the
+    implementation; a nested `impl mod` goes in the enclosing
+    implementation; "private to the module" became "not visible outside
+    the module". Not answered: a trait impl written inside a function
+    body in a spec.
+13. Sentences the rules did not support, in the RFC. Answered.
+14. Examples: one fixed (`two-specs`), twelve added. `model-compared` is
+    still weak, and `extra-used-outside` and `private-method-outside` fail
+    by `mod.vis.default`, which is what `mod.spec.private` relies on.
+
+RFC 0051 is `draft` again. Two reviews each found ways for a spec to
+depend on its implementation; the text as it stands has not been reviewed.

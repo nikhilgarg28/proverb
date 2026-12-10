@@ -1,7 +1,7 @@
 {
-  "question": "Is a restated function rejected when the implementation marks it trusted and the spec does not?",
+  "question": "Is a restated function rejected when the implementation marks it trusted?",
   "spec": [
-    "mod.spec.restate"
+    "mod.spec.items"
   ],
   "rfc": "0051",
   "entry": "app",
@@ -11,7 +11,7 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "write `trusted` in the spec"
+    "contains": "a function in an implementation is not `trusted`"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0051 spec mod / impl mod syntax awaits implementation; paper source."
