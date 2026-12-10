@@ -1,0 +1,70 @@
+//~ exit 33
+// A generic fn whose bound's trait has a `where` bound and an argument,
+// called at a type; and member tables of one trait at two arguments, for
+// one type. Dev builds pass the tables (`T: Join<T>`, `Mix<u8>`, `Mix<u16>`).
+use std::logical::ModelOf;
+
+trait Total<Rhs = Self> {
+    type Output;
+    logic fn total(a: Self, b: Rhs) -> Output;
+}
+
+impl Total for Nat {
+    type Output = Nat;
+    logic fn total(a: Nat, b: Nat) -> Nat { a + b }
+}
+
+trait Join<Rhs = Self>
+where
+    ModelOf<Self>: Total<ModelOf<Rhs>>,
+{
+    logic fn joined(a: ModelOf<Self>, b: ModelOf<Rhs>) -> <ModelOf<Self> as Total<ModelOf<Rhs>>>::Output;
+    fn join(self, rhs: Rhs) -> Self
+        gives(@(Self::joined(self, rhs) === <ModelOf<Self> as Total<ModelOf<Rhs>>>::total(self, rhs)));
+}
+
+impl Join for u32 {
+    logic fn joined(a: Nat, b: Nat) -> Nat { a + b }
+    fn join(self, rhs: u32) -> u32
+        gives(@(Self::joined(self, rhs) === self + rhs))
+    {
+        prove!(Self::joined(self, rhs) === unfold!(Self::joined(self, rhs)));
+        self
+    }
+}
+
+fn twice<T: Join + Copy>(x: T) -> T
+    gives(@(T::joined(x, x) === <ModelOf<T> as Total<ModelOf<T>>>::total(x, x)))
+{
+    x.join(x)
+}
+
+trait Mix<Rhs> {
+    fn mix(self, r: Rhs) -> u32;
+}
+
+impl Mix<u8> for u32 {
+    fn mix(self, r: u8) -> u32 { 10u32 }
+}
+
+impl Mix<u16> for u32 {
+    fn mix(self, r: u16) -> u32 { 20u32 }
+}
+
+fn by_byte<T: Mix<u8>>(x: T) -> u32 {
+    x.mix(1u8)
+}
+
+fn by_half<T: Mix<u16>>(x: T) -> u32 {
+    x.mix(1u16)
+}
+
+fn main() -> u32 {
+    let a: u32 = 3;
+    let b = twice(a);
+    if b == 3u32 && by_byte(a) == 10u32 && by_half(a) == 20u32 {
+        33u32
+    } else {
+        0u32
+    }
+}
