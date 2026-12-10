@@ -248,7 +248,15 @@ fn run(
             // the key of the stages still keyed by numbering
             let key = revisions.body(resolved, signature, id, content);
             if signature.logic {
-                return (check::check_fn(&cx, id), Some((key, Outcome::Logical)));
+                // checked each build, but what it read keys its proofs
+                let (body, deps) = record::scoped(|| {
+                    record::record(record::Dep::Std);
+                    check::check_fn(&cx, id)
+                });
+                used = current
+                    .as_ref()
+                    .and_then(|current| current.keys(&deps, signature.file, decl));
+                return (body, Some((key, Outcome::Logical)));
             }
             let archive = revisions.identities.file(signature.file);
             let (Some(slot), Some(current)) = (
