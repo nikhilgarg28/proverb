@@ -323,7 +323,7 @@ fn has_proof_inputs(f: &proverb_types::FnSig) -> bool {
 /// `checked` kept, on `threads` threads (0: as many as the machine has).
 /// `checked` must come from `check_with_locals`.
 pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elaborated {
-    run(resolved, checked, threads, None).0
+    run(resolved, checked, threads, None, false).0
 }
 
 /// Replay individual lowering results. Integration of declarations,
@@ -333,13 +333,25 @@ pub fn elaborate_with_cache(
     checked: &Checked,
     threads: usize,
     cache: &dyn SourceCache,
+    verify: bool,
 ) -> (Elaborated, SourceReuse) {
-    run(resolved, checked, threads, Some(cache))
+    run(resolved, checked, threads, Some(cache), verify)
 }
 
 pub struct SourceReuse {
     pub bodies: Reuse,
     pub proofs: Reuse,
+    /// With verification (`--verify-incremental`, RFC 0056): each function
+    /// whose reused lowered body differs from the one lowered afresh.
+    pub differs: Vec<FnId>,
+}
+
+/// What became of a lowered body with source artifact reuse.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Lowered {
+    Reused,
+    Computed,
+    Differs,
 }
 
 /// The driver inventories imported assumptions even when the selected source
@@ -381,6 +393,7 @@ fn run(
     checked: &Checked,
     threads: usize,
     cache: Option<&dyn SourceCache>,
+    verify: bool,
 ) -> (Elaborated, SourceReuse) {
     let sigs = &checked.sigs;
     let mut diags = Vec::new();
@@ -708,6 +721,15 @@ fn run(
         names.fns.insert(id, name);
     }
     distinct_function_names(&mut names.fns, sigs);
+    let mut seen: HashMap<&str, ItemId> = HashMap::default();
+    for (id, name) in &names.items {
+        if let Some(other) = seen.insert(name.as_str(), *id) {
+            panic!(
+                "items {} and {} share the Core name `{name}`",
+                other.0, id.0
+            );
+        }
+    }
 
     let binding = |wanted| {
         names
@@ -1169,7 +1191,12 @@ fn run(
             }
         }
     }
-    let local_names = cache.map(|_| replay::local_names(checked, &names));
+    // RFC 0056: a lowered body is filed by its text and the keys its
+    // typed body and its lowering read, as of this build
+    let current = cache.and_then(|_| checked.current(resolved));
+    let tables = current
+        .as_ref()
+        .map(|_| replay::names_revision(resolved, checked, &names));
     let lowered = proverb_resolve::in_parallel(sigs.fns.len(), threads, |i| {
         let f = &sigs.fns[i];
         let Some(typed) = typed_contracts[i] else {
@@ -1195,32 +1222,111 @@ fn run(
                 None,
             );
         };
-        let cached = cache.zip(local_names).and_then(|(cache, local_names)| {
-            let revision = checked.revisions.get(i).copied().flatten()?;
-            let identities = checked.identities.as_ref()?;
+        let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
+        let cached = (|| {
+            let cache = cache?;
+            let current = current.as_ref()?;
+            let tables = tables?;
+            let typed_keys = checked.body_keys(id)?;
+            let identities = &sigs.identities;
+            let content = current.content(f.file, decl);
+            // functions declared inside the body, which lowering names
+            let own = decl.index()..decl.end_index();
+            let mut nested: Vec<String> = sigs
+                .local_fns
+                .unrecorded()
+                .values()
+                .filter(|g| {
+                    let g = &sigs.fns.unrecorded()[g.0 as usize];
+                    g.file == f.file && own.contains(&g.node)
+                })
+                .filter_map(|g| names.fns.get(g).cloned())
+                .collect();
+            nested.sort_unstable();
             Some((
                 cache,
-                replay::lowered_key(revision, local_names, id, body, &names),
+                current,
+                tables,
+                typed_keys,
+                content,
+                nested,
                 identities.file(f.file),
                 identities.of(f.file, f.node)?,
             ))
-        });
-        let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
-        if let Some((cache, key, archive, slot)) = cached
-            && let Some(wire) = cache.read("lowered-body", archive, slot, key)
-            && let Some((previous_typed, lowered)) = replay::decode_lowered(&wire, decl)
-            && previous_typed == typed
-        {
-            return (Some(Ok(lowered)), Some(true));
+        })();
+        let mut lists: Vec<Vec<proverb_types::keys::Key>> = Vec::new();
+        if let Some((cache, current, tables, _, content, nested, archive, slot)) = &cached {
+            lists = cache
+                .read("lowered-body", *archive, *slot, replay::lists_at(*content))
+                .and_then(|wire| serde_json::from_slice(&wire).ok())
+                .unwrap_or_default();
+            for list in &lists {
+                let Some(revision) =
+                    replay::lowered_revision(current, list, &names, nested, *tables)
+                else {
+                    continue;
+                };
+                if let Some(wire) = cache.read(
+                    "lowered-body",
+                    *archive,
+                    *slot,
+                    replay::entry_at(*content, revision),
+                ) && let Some((previous_typed, lowered)) = replay::decode_lowered(&wire, decl)
+                    && previous_typed == typed
+                {
+                    if verify {
+                        // the same bytes as a fresh lowering, or a reported
+                        // difference
+                        let fresh = lower::function(resolved, checked, &names, id, f, body, typed);
+                        let same = fresh
+                            .as_ref()
+                            .ok()
+                            .and_then(|fresh| replay::encode_lowered(typed, fresh, decl))
+                            == replay::encode_lowered(typed, &lowered, decl);
+                        if !same {
+                            return (Some(fresh), Some(Lowered::Differs));
+                        }
+                    }
+                    return (Some(Ok(lowered)), Some(Lowered::Reused));
+                }
+            }
         }
-        let lowered = lower::function(resolved, checked, &names, id, f, body, typed);
-        if let Some((cache, key, archive, slot)) = cached
+        let (lowered, deps) = proverb_types::record::scoped(|| {
+            lower::function(resolved, checked, &names, id, f, body, typed)
+        });
+        if let Some((cache, current, tables, typed_keys, content, nested, archive, slot)) = &cached
             && let Ok(lowered) = &lowered
+            && let Some(mut keys) = current.keys(&deps, f.file, decl)
             && let Some(wire) = replay::encode_lowered(typed, lowered, decl)
         {
-            cache.write("lowered-body", archive, slot, key, wire);
+            keys.extend_from_slice(typed_keys);
+            keys.sort_unstable();
+            keys.dedup();
+            if let Some(revision) =
+                replay::lowered_revision(current, &keys, &names, nested, *tables)
+            {
+                if !lists.contains(&keys) {
+                    lists.push(keys);
+                    if let Ok(bytes) = serde_json::to_vec(&lists) {
+                        cache.write(
+                            "lowered-body",
+                            *archive,
+                            *slot,
+                            replay::lists_at(*content),
+                            bytes,
+                        );
+                    }
+                }
+                cache.write(
+                    "lowered-body",
+                    *archive,
+                    *slot,
+                    replay::entry_at(*content, revision),
+                    wire,
+                );
+            }
         }
-        (Some(lowered), cached.map(|_| false))
+        (Some(lowered), cached.as_ref().map(|_| Lowered::Computed))
     });
     let mut trait_members: HashMap<ItemId, Vec<proverb_core::GenericFnDecl>> = HashMap::default();
     let mut impl_members: HashMap<proverb_types::ImplId, Vec<proverb_core::GenericFnDecl>> =
@@ -1229,11 +1335,15 @@ fn run(
     let mut source_scopes = Vec::new();
     let mut charter_sites = Vec::new();
     let mut reuse = Reuse::default();
+    let mut differs = Vec::new();
     let mut uses_guard_storage = false;
     for (i, (f, (r, status))) in sigs.fns.iter().zip(lowered).enumerate() {
-        if let Some(hit) = status {
-            reuse.reused += usize::from(hit);
-            reuse.recomputed += usize::from(!hit);
+        if let Some(status) = status {
+            reuse.reused += usize::from(status != Lowered::Computed);
+            reuse.recomputed += usize::from(status == Lowered::Computed);
+            if status == Lowered::Differs {
+                differs.push(FnId(i as u32));
+            }
         }
         match r {
             Some(Ok(lowered)) => {
@@ -1954,6 +2064,7 @@ fn run(
         SourceReuse {
             bodies: reuse,
             proofs: proof_cache.map(|cache| cache.reuse).unwrap_or_default(),
+            differs,
         },
     )
 }

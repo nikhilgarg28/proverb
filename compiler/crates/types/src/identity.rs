@@ -21,8 +21,10 @@ pub struct Identities {
     files: Vec<FastMap<u32, Identity>>,
     /// each file's own identity: its package, module path and path
     roots: Vec<Identity>,
-    /// each file's module's identity: its package and module path
-    modules: Vec<Identity>,
+    /// the declarations written at the top of a file, each by its module
+    /// rather than its file, where no other declaration of the module
+    /// shares that identity
+    by_module: FastMap<(FileId, u32), Identity>,
     /// where each identity is declared now
     located: FastMap<Identity, (FileId, u32)>,
     /// the item declared at a file's node
@@ -37,7 +39,7 @@ impl Identities {
     pub fn new(world: &World) -> Self {
         let mut files = Vec::with_capacity(world.files.len());
         let mut roots = Vec::with_capacity(world.files.len());
-        let mut modules = Vec::with_capacity(world.files.len());
+        let mut by_module: FastMap<(FileId, u32), Identity> = FastMap::default();
         for file in &world.files {
             let module = world.module(file.module);
             let package = &world.packages[module.package.0 as usize].name;
@@ -62,7 +64,7 @@ impl Identities {
                 module_hash.update(&(part.len() as u64).to_le_bytes());
                 module_hash.update(part.as_bytes());
             }
-            modules.push(*module_hash.finalize().as_bytes());
+            let module_root = *module_hash.finalize().as_bytes();
             let root = *hash.finalize().as_bytes();
             let counted;
             let table = match &file.parsed.ordinals {
@@ -73,7 +75,20 @@ impl Identities {
                 }
             };
             let mut map = FastMap::default();
-            walk(file.parsed.tree.root(), &file.text, table, &root, &mut map);
+            let mut top = FastMap::default();
+            walk(
+                file.parsed.tree.root(),
+                &file.text,
+                table,
+                &root,
+                &mut map,
+                Some((&module_root, &mut top)),
+            );
+            let id = FileId(files.len() as u32);
+            by_module.extend(
+                top.into_iter()
+                    .map(|(node, identity)| ((id, node), identity)),
+            );
             files.push(map);
             roots.push(root);
         }
@@ -99,10 +114,17 @@ impl Identities {
             .iter()
             .map(|item| files.get(item.file.0 as usize)?.get(&item.node).copied())
             .collect();
+        // two declarations of one module that would share an identity (the
+        // same head at the top of two of its files) keep their files'
+        let mut count: FastMap<Identity, u32> = FastMap::default();
+        for identity in by_module.values() {
+            *count.entry(*identity).or_default() += 1;
+        }
+        by_module.retain(|_, identity| count[identity] == 1);
         Self {
             files,
             roots,
-            modules,
+            by_module,
             located,
             items,
             file_at,
@@ -126,36 +148,14 @@ impl Identities {
     /// moves to another file of the module (the standard library's
     /// integer implementations are one generated file or one file per
     /// type). Declarations nested deeper take [`Identities::mark`].
-    pub fn module_mark(&self, world: &World, file: FileId, node: u32) -> String {
-        let identity = self
-            .of(file, node)
-            .expect("every declaration has an identity");
-        let source = world.file(file);
-        let decl = source.parsed.tree.node(node);
-        let head = head(decl, &source.text);
-        let at = |within: &Identity| {
-            let mut hash = Hasher::new();
-            hash.update(within);
-            hash.update(&[decl.kind() as u8]);
-            hash.update(&(head.len() as u64).to_le_bytes());
-            hash.update(head.as_bytes());
-            let counted;
-            let table = match &source.parsed.ordinals {
-                Some(table) => table.as_slice(),
-                None => {
-                    counted = ordinals(&source.parsed.tree, &source.text);
-                    counted.as_slice()
-                }
-            };
-            hash.update(&ordinal(table, decl.span().start).to_le_bytes());
-            *hash.finalize().as_bytes()
+    pub fn module_mark(&self, file: FileId, node: u32) -> String {
+        let identity = match self.by_module.get(&(file, node)) {
+            Some(identity) => *identity,
+            None => self
+                .of(file, node)
+                .expect("every declaration has an identity"),
         };
-        let chosen = if at(&self.roots[file.0 as usize]) == identity {
-            at(&self.modules[file.0 as usize])
-        } else {
-            identity
-        };
-        chosen[..4].iter().map(|b| format!("{b:02x}")).collect()
+        identity[..4].iter().map(|b| format!("{b:02x}")).collect()
     }
 
     /// Where the declaration with this identity is now, if it exists.
@@ -196,24 +196,39 @@ fn walk(
     table: &[(u32, u32)],
     within: &Identity,
     out: &mut FastMap<u32, Identity>,
+    mut module: Option<(&Identity, &mut FastMap<u32, Identity>)>,
 ) {
     for child in parent.children() {
         if child.is_token() {
             continue;
         }
         if is_declaration(child.kind()) {
-            let mut hash = Hasher::new();
-            hash.update(within);
-            hash.update(&[child.kind() as u8]);
             let head = head(child, text);
-            hash.update(&(head.len() as u64).to_le_bytes());
-            hash.update(head.as_bytes());
-            hash.update(&ordinal(table, child.span().start).to_le_bytes());
-            let identity = *hash.finalize().as_bytes();
+            let ordinal = ordinal(table, child.span().start);
+            let at = |within: &Identity| {
+                let mut hash = Hasher::new();
+                hash.update(within);
+                hash.update(&[child.kind() as u8]);
+                hash.update(&(head.len() as u64).to_le_bytes());
+                hash.update(head.as_bytes());
+                hash.update(&ordinal.to_le_bytes());
+                *hash.finalize().as_bytes()
+            };
+            let identity = at(within);
+            if let Some((root, top)) = &mut module {
+                top.insert(child.index(), at(root));
+            }
             out.insert(child.index(), identity);
-            walk(child, text, table, &identity, out);
+            walk(child, text, table, &identity, out, None);
         } else {
-            walk(child, text, table, within, out);
+            walk(
+                child,
+                text,
+                table,
+                within,
+                out,
+                module.as_mut().map(|(r, t)| (*r, &mut **t)),
+            );
         }
     }
 }
