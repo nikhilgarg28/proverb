@@ -58,8 +58,9 @@ struct Lexer<'a> {
 /// Where a backquote, `$` and a parenthesis mean something for templates.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
-    /// directly in a template: a backquote closes it and `$` is a splice
-    Template,
+    /// directly in a template that opens at this offset: a backquote
+    /// closes it and `$` is a splice
+    Template(u32),
     /// in the parentheses of a splice, with how many are open
     Code(u32),
 }
@@ -253,6 +254,20 @@ impl Lexer<'_> {
         }
         let end = self.bytes.len();
         self.pos = end;
+        // a template with no closing backquote, reported where it opens
+        for mode in std::mem::take(&mut self.modes) {
+            if let Mode::Template(open) = mode {
+                self.error(
+                    Diagnostic::new(
+                        codes::UNCLOSED_LITERAL,
+                        "this template is not closed",
+                        Span::new(open, open + 1),
+                        "the template opens here",
+                    )
+                    .help("close it with a backquote"),
+                );
+            }
+        }
         self.push(Kind::Eof, end);
     }
 
@@ -398,15 +413,15 @@ impl Lexer<'_> {
                     // a backquote closes the template it stands in, and
                     // opens one anywhere else (`macro.template`)
                     self.pos += 1;
-                    if self.modes.last() == Some(&Mode::Template) {
+                    if matches!(self.modes.last(), Some(Mode::Template(_))) {
                         self.modes.pop();
                         self.push(Kind::TemplateClose, start);
                     } else {
-                        self.modes.push(Mode::Template);
+                        self.modes.push(Mode::Template(start as u32));
                         self.push(Kind::TemplateOpen, start);
                     }
                 }
-                b'$' if self.modes.last() == Some(&Mode::Template) => {
+                b'$' if matches!(self.modes.last(), Some(Mode::Template(_))) => {
                     self.pos += 1;
                     self.push(Kind::Dollar, start);
                     if self.peek(0) == b'(' {

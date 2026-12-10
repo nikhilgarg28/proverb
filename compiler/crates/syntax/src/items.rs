@@ -573,6 +573,16 @@ impl P<'_> {
     }
 
     pub(crate) fn function(&mut self) -> Kind {
+        // a template in result position is read by the result this
+        // function writes, if it is a macro; a function inside it starts over
+        let is_macro = std::mem::take(&mut self.macro_signature);
+        let outer = self.macro_result.take();
+        let kind = self.function_parts(is_macro);
+        self.macro_result = outer;
+        kind
+    }
+
+    fn function_parts(&mut self, is_macro: bool) -> Kind {
         if self.at(Trusted) {
             let m = self.open();
             self.bump();
@@ -596,6 +606,9 @@ impl P<'_> {
             self.expected("`(` and the function's parameters");
         }
         if self.eat(Arrow) {
+            if is_macro {
+                self.macro_result = self.written_result();
+            }
             self.ret();
         }
         loop {

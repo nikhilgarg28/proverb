@@ -7,8 +7,6 @@
 //! written `Expr<..>` is an expression.
 
 use crate::Kind::{self, *};
-use crate::codes;
-use crate::diag::Diagnostic;
 use crate::parser::{Closed, P};
 use crate::tree::Node;
 
@@ -44,35 +42,16 @@ impl P<'_> {
         let word = self.open();
         self.bump();
         self.close(word, MacroWord);
-        let outer = self.macro_result.take();
-        self.macro_result = self.written_result();
+        self.macro_signature = true;
         self.function();
-        self.macro_result = outer;
         MacroItem
     }
 
-    /// At `fn` of a `macro fn`: the category its written result names. The
-    /// result is found by the `->` at bracket depth 0 before the body; an
-    /// outer `Result<X, ..>` is looked through.
-    fn written_result(&self) -> Option<Category> {
-        let mut depth = 0usize;
-        let mut at = 1;
-        loop {
-            match self.nth(at) {
-                LParen | LBracket => depth += 1,
-                RParen | RBracket => depth = depth.saturating_sub(1),
-                Arrow if depth == 0 => break,
-                LBrace | Semi | Eof => return None,
-                _ => {}
-            }
-            at += 1;
-        }
-        at += 1;
-        if self.nth(at) == Ident && self.at_word(at, "Result") && self.nth(at + 1) == Lt {
-            at += 2;
-        }
-        (self.nth(at) == Ident)
-            .then(|| Category::of_type_name(self.text_of(at)))
+    /// At the type after `->` in the signature of a `macro fn`: the
+    /// category its name gives a template in result position.
+    pub(crate) fn written_result(&self) -> Option<Category> {
+        self.at(Ident)
+            .then(|| Category::of_type_name(self.text_of(0)))
             .flatten()
     }
 
@@ -103,25 +82,17 @@ impl P<'_> {
             }
         }
         self.leave_brackets(brackets);
-        let closed = (0..)
-            .map(|i| self.nth(i))
-            .find(|k| matches!(k, TemplateClose | Eof))
-            == Some(TemplateClose);
-        if !closed {
-            self.report(|_| {
-                Diagnostic::new(
-                    codes::EXPECTED,
-                    "this template is not closed",
-                    open.span(),
-                    "the template opens here",
-                )
-                .help("close it with a backquote")
-            });
-        } else if !self.at(TemplateClose) {
-            self.expected("the backquote that closes the template");
-            self.skip_until(|p| p.at(TemplateClose));
+        if !self.eat(TemplateClose) {
+            // the lexer pairs the backquotes and has reported one that is
+            // left open; what follows a closed template's code is extra
+            if self.unclosed.contains(&open.start) {
+                self.skip_until(|p| p.at(Eof));
+            } else {
+                self.expected("the backquote that closes the template");
+                self.skip_until(|p| p.at(TemplateClose));
+                self.eat(TemplateClose);
+            }
         }
-        self.eat(TemplateClose);
         self.close(m, TemplateExpr)
     }
 
@@ -137,7 +108,9 @@ impl P<'_> {
             self.bump();
             self.close(seg, PathSeg);
             self.close(path, PathExpr);
-        } else if self.at(LParen) {
+        } else if self.at(LParen) && self.tok_before().end == self.tok(0).start {
+            // `$(`, with nothing between: the lexer reads what follows as
+            // the macro's own code only then
             let open = self.tok(0);
             self.bump();
             let brackets = self.enter_brackets();
@@ -147,7 +120,7 @@ impl P<'_> {
                 self.unclosed(open, "the splice");
             }
         } else {
-            self.expected("a name or `(` after `$`");
+            self.expected("a name or `(` directly after `$`");
         }
         self.close(m, Splice)
     }
