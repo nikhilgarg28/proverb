@@ -204,9 +204,10 @@ A value of a logical trait value type is always a logical variable of `L`
 handled as a permission is, whether or not its body holds a permission: it
 is moved only by `put`, `take` and steps, never by `move` or `:=`. It is
 `Discard` exactly when [gen.any.class](23-trait-values.md) makes its type
-`Discard`, and linear otherwise. The kernel sees only its snapshot, a value
-of the opaque type of [core.any.kernel](#statements), which has no
-eliminator. It is opened
+`Discard`, and linear otherwise. The kernel sees only its snapshot, which
+has the unit type, as the snapshot of a permission with no record has: a
+logical trait value holds no run-time data, and nothing about what it hides
+can be read from its snapshot. It is opened
 through a place: a variable `k` of a logical trait value type is put in a
 place of that type by `put`; `open` opens the place; `take` moves the
 payload out of `p@any` into `L`. For these
@@ -219,7 +220,7 @@ permission, and `end` of the place after `take` follows
 logical trait value place has no run-time effect.
 
 r[core.any.kernel]
-For each trait value type, run-time or logical, the kernel has an opaque
+For each run-time trait value type the kernel has an opaque
 type in `Sort 1`. It is given by a constant for the trait value type with
 every type, const and logical variable it mentions abstracted, in a fixed
 order (order of first occurrence in the printed type), and also every
@@ -228,8 +229,8 @@ kernel type of a trait value type is that constant applied to what was
 abstracted. So `Any<|S: Show| Box<(X, S)>>` at `X = u32` and the closed
 `Any<|S: Show| Box<(u32, S)>>` have the same kernel type: the constant for
 `Any<|S: Show| Box<(_0, S)>>` applied to `u32`. It is the type of the snapshot and of the model of
-a run-time trait value ([gen.any.model](23-trait-values.md)), and of the
-snapshot of a logical trait value. It has no constructor and no eliminator that a
+a run-time trait value ([gen.any.model](23-trait-values.md)); the snapshot
+of a logical trait value has the unit type ([core.any.held](#statements)). It has no constructor and no eliminator that a
 program or proof can use, and nothing is known about its values except
 equality: equal snapshots have equal models. Construction and `open` give a
 fresh content variable of it. A type binder adds `S`, `S::model` and
