@@ -37,8 +37,11 @@ pub logic fn to_nat(i: Int) -> Nat needs(@(0 <= i)) { .. }
 pub logic fn bit_and(a: Nat, b: Nat) -> Nat { a & b }
 pub logic fn bit_or(a: Nat, b: Nat) -> Nat { a | b }
 pub logic fn bit_xor(a: Nat, b: Nat) -> Nat { a ^ b }
-// the complement within `w` bits
-pub logic fn bit_not(a: Nat, w: Nat) -> Nat { .. }
+// the complement within `w` bits: each of the low `w` bits of `a` flipped
+#[decreases(w)]
+pub logic fn bit_not(a: Nat, w: Nat) -> Nat {
+    if w === 0 { 0 } else { (if a % 2 === 0 { 1 } else { 0 }) + 2 * bit_not(a / 2, w - 1) }
+}
 pub logic fn shl(a: Nat, n: Nat) -> Nat { a * pow2(n) }
 // floor division: `/` on `Nat` rounds down
 pub logic fn shr(a: Nat, n: Nat) -> Nat { a / pow2(n) }
