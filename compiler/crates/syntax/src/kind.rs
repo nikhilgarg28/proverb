@@ -244,6 +244,7 @@ kinds! {
         ArrowType,
         QualifiedType,
         GenericArgs,
+        TypeBinding,
         ValueArgs,
 
         // patterns

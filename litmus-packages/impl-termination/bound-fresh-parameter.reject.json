@@ -10,9 +10,6 @@
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/lib.prvb": "trait Source { type Item; }\ntrait P {}\nstruct Wrap<T> { value: T }\nimpl<I: Source<Item = X>, X: P> P for Wrap<I> {}\n"
   },
-  "unparsed": {
-    "app/src/lib.prvb": "associated type bindings in bounds are not parsed yet; this is paper source."
-  },
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "does not name"

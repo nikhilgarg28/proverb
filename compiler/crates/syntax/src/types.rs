@@ -185,6 +185,7 @@ impl P<'_> {
     /// `a::B<T>::C(t, u)`: a path, each part with its type arguments, then
     /// the logical indices of a permission or dependent type, if `values`.
     pub(crate) fn path_type_here(&mut self, values: bool) {
+        let bindings = std::mem::take(&mut self.bound_args);
         if self.explicit_modules {
             self.eat(ColonColon);
         }
@@ -192,7 +193,7 @@ impl P<'_> {
             let seg = self.open();
             self.bump();
             if self.at(Lt) {
-                self.generic_args();
+                self.generic_args_with(bindings);
             }
             self.close(seg, PathSeg);
             if !(self.at(ColonColon) && matches!(self.nth(1), Ident | SelfUpper | Lt)) {
@@ -201,7 +202,7 @@ impl P<'_> {
             self.bump();
             if self.at(Lt) {
                 self.turbofish();
-                self.generic_args();
+                self.generic_args_with(bindings);
                 break;
             }
         }
@@ -228,13 +229,53 @@ impl P<'_> {
 
     /// `<T, 4, "x">`
     pub(crate) fn generic_args(&mut self) {
+        self.generic_args_with(false);
+    }
+
+    /// Type arguments, then `N = U` fixing an associated type, which is
+    /// written only in a bound's trait (`syntax.generics`); elsewhere it is
+    /// read and reported.
+    pub(crate) fn generic_args_with(&mut self, bindings: bool) {
+        let mut bound = false;
         self.list(
             Gt,
             GenericArgs,
             "the type arguments",
             P::at_generic_arg,
-            P::generic_arg,
+            |p| {
+                if p.at(Ident) && p.nth(1) == Eq {
+                    bound = true;
+                    p.type_binding(bindings);
+                } else {
+                    if bound {
+                        p.binding_place(
+                            "the type arguments come before the associated types they fix",
+                            "after an associated type",
+                        );
+                    }
+                    p.generic_arg();
+                }
+            },
         );
+    }
+
+    /// `N = U`: the associated type `N` of a bound's trait is `U`.
+    fn type_binding(&mut self, allowed: bool) {
+        let m = self.open();
+        if !allowed {
+            self.binding_place(
+                "an associated type is fixed only in a bound",
+                "not in a bound",
+            );
+        }
+        self.bump();
+        self.bump();
+        self.ty();
+        self.close(m, TypeBinding);
+    }
+
+    fn binding_place(&mut self, msg: &str, label: &str) {
+        self.report(|p| Diagnostic::new(codes::BINDING_PLACE, msg, p.tok(0).span(), label));
     }
 
     pub(crate) fn at_generic_arg(&self) -> bool {

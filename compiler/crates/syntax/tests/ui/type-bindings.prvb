@@ -1,0 +1,8 @@
+// `N = U` fixes an associated type only in a bound, after the type arguments
+trait Source { type Item; }
+trait Tr<A> { type N; type M; }
+fn first<I: Source<Item = u8>>(i: I) where I: Tr<u32, N = u8, M = Vec<u8>> {}
+trait Sub: Tr<u8, N = u32> { type K: Source<Item = u8>; }
+struct S { v: Vec<N = u8> }
+fn late<T: Tr<N = u8, u32>>(t: T) {}
+fn nested<T: Tr<Vec<Item = u8>>>(t: T) {}
