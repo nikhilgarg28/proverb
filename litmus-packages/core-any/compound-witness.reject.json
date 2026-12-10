@@ -14,6 +14,6 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "`Pair<T>` is not prebuilt"
+    "contains": "`Pair<T>` is not closed"
   }
 }

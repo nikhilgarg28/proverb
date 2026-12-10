@@ -12,7 +12,7 @@ introduction and a statement that eliminates it by binding type variables for
 a block". It did not say what those forms are or how chapter 13 checks them.
 This RFC does, in chapter 13's own terms: places, contents, holds, join
 points and steps. It adds one type, one value form and one statement to the
-core, reuses `pack`, and adds one kind of resource step. Destructuring
+core, reuses `pack`, and adds one kind of permission step. Destructuring
 through `&` and `&mut`, logical trait values (`gen.any.held`) and logical
 binders need no further forms.
 
@@ -101,7 +101,7 @@ s ::= ..
     | open p as <S.., a..> { s }               open a trait value place for a block (core.any.open)
     | pack p using (); s                       close it again (core.any.close)
 
-g ::= ..                                       a resource step
+g ::= ..                                       a permission step
     | Any<|..| T>[C..; t..](k)                 construct a trait value whose body holds a permission
 ```
 
@@ -171,7 +171,7 @@ A trait value whose body is a logical type, such as
 (`gen.any.held`), is a logical trait value. (A run-time body with
 permission fields, such as `BoxIn<a, S>`, does not make one.) Chapter 13
 already makes the construction of a logical struct holding a permission a
-resource step, so constructing one of these is a step too. `gen.any.held`
+permission step, so constructing one of these is a step too. `gen.any.held`
 exempts it from `gen.any.layout` and `gen.any.compile`, and its `open`
 erases; what it may hide is checked as for a run-time trait value. Taking it apart needs the scope, so
 it goes through a place: `put` it in a place, `open` that place, and `take`
@@ -336,8 +336,33 @@ in the Lean and Rust core declarations.
 problems (payload access taken from the root place alone; a hold on the
 payload outliving the open; the key reading; the test for a logical trait
 value) and eight smaller ones. All were addressed; the key reading became
-RFC 0053. The revision to RFC 0053 and to the owner's C1 to C3 has not had
-a fresh review. The review did not check how a `logic fn` body that
+RFC 0053. The revision to RFC 0053 and to the owner's C1 to C3 had
+a fresh review on 2026-12-10, which read the current chapter 13 and its Lean
+model and built or ran nothing. Fixed from it: `open` takes a place with its
+own entry in `G`, as `unpack` does, so no enclosing place stays whole; the
+access is recorded at the `open` and holds overlapping the place are not
+released in the body; the exit rule names what must not mention an opened
+name and says the opened logical variables leave `L`; `Closed` is checked
+wherever a bound is (calls, steps, `enter`, function addresses, type
+applications, impl selection); `absurd` and both forms of `return` are
+covered. Still open from it, each a question for the owner:
+
+- the order of a binder's bounds is not stable under substitution
+  (`S: Into<X> + Into<Y>` at `X = Y`);
+- `core.any.dyn` speaks of tables, which the core's run time does not have:
+  the core substitutes type arguments, and tables belong to erasure;
+- what the kernel sees: the snapshot and model type of a trait value type,
+  and a logical trait value whose body holds no permission;
+- an accessor that returns a borrow into the payload, which
+  `gen.any.scope` seems to allow and `core.any.exit` forbids.
+
+Examples the review asked for and this draft does not yet have: re-hiding
+under a trait outside the original bound and under a supertrait; `Closed`
+on an argument, a result and a trait member parameter in core form; `pack`
+with the payload moved out; an exit with a hold on the payload; a nested
+and a repeated `open`; a function address at an opened name. Two existing
+cases (`linear-payload-leaks.reject`, `move-from-borrowed-field.reject`) are
+also rejected by ordinary move rules and need sharper variants. The review did not check how a `logic fn` body that
 mentions a permission is checked in the core, nor the spike's `Exist`,
 `Held` and `Layout` models.
 

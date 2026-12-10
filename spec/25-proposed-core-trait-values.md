@@ -40,7 +40,7 @@ satisfies a trait only when that trait is in the bound of the binder it was
 opened from, or is a supertrait of one
 ([gen.any.construct](23-trait-values.md)). Each `tj` is checked by the
 kernel, `L |- tj : Aj`. The result is whole, with a fresh content variable.
-A logical trait value is constructed by the resource step
+A logical trait value is constructed by the permission step
 `Any<|..| T>[C..; t..](k)`, whose argument `k` is a permission variable of
 the substituted body type, removed from `L`; it has the same checks.
 
@@ -65,9 +65,17 @@ associated types with known definitions are replaced.
   the open names of the type of the place it was opened from.
 - The witness of a logical binder is exactly a logical name bound by an
   enclosing `open`, or a closed term.
-- At a call, the argument for a parameter whose bound includes `Closed` is
-  closed. At a `return`, the term returned for a result declared `Closed` is
-  closed; a trusted declaration that declares one is trusted for it.
+- `Closed` is a bound, and it is checked wherever a bound is: the argument
+  given for a parameter whose bound includes `Closed` is closed at a call, at
+  a permission step, at `enter`, at a function address
+  ([core.check.fn-address](13-core.md)), at an application of a struct, enum
+  or trait that declares the parameter, and where an impl with such a
+  parameter is selected ([core.check.trait](13-core.md)). A name bound by an
+  enclosing `open` is never closed, and a binder's bound set does not
+  include `Closed`.
+- At a `return`, the term returned for a result declared `Closed` is closed;
+  a trusted declaration that declares one is trusted for it. The same holds
+  for a `Closed` result of a permission step and of an accessor.
 - A trait member's own parameters are not bounded `Closed`.
 
 ## Statements
@@ -75,10 +83,11 @@ associated types with known definitions are replaced.
 r[core.any.open]
 
 ```
-p : Any<|S: I.., a: A..| T>      p whole (content t) or lent(M) over t
+G(p) = t  or  G(p) = lent(M) over t      p : Any<|S: I.., a: A..| T>
+m = the access of p here
 p not used against a hold in force; no hold in force on a part of p
 S.., a.. not bound in D, G, L, an enclosing open, or the function's parameters
-D; J; G[p -> { any -> e }]; L, a: A.. |- s : R      S.. bounded by I.., e fresh
+D; J; G[p -> open(m, t) { any -> e }]; L, a: A.. |- s : R      S.. bounded by I.., e fresh
 ----------------------------------------------
 D; J; G; L |- open p as <S.., a..> { s } : R
 ```
@@ -89,26 +98,39 @@ variable about which nothing is known. In `s` each `Si` is a type with the
 bounds of its binder, as a type parameter is, and each `aj` is a logical
 variable of which nothing is known beyond its type.
 
-`open p` is a use of `p`, and `p@any` has the access that chapter 13 gives
-the path `p` at that point: the access of its root (an owned local, a
+As for `unpack` ([core.check.unpack](13-core.md)), `p` has an entry of
+its own in `G`: it is a root, a name bound by a hold, or a component of a
+place that is already open (by `unpack`, `case`, or an enclosing `open`), so
+no enclosing place is whole while `p` is open, and the enclosing place is
+closed again only after `p` is. `p` is not an element place
+([core.check.element](13-core.md)).
+
+`open p` is a use of `p`. The access `m` is computed once, at the `open`,
+and recorded in the open content; `pack` and the uses of `p@any` read the
+recorded access, never the holds in force later. It is the access of the
+root of `p` (an owned local, a
 parameter by its mode, a name bound by a hold by the hold's mode), narrowed
 by every `case &` and every accessor component the path passes through, and
 by the holds in force on places that overlap `p`
 ([core.check.hold](13-core.md)). With read access `p@any` is only read;
 with `&mut` access it is used as a parameter held by `&mut` is; owned, it may
 also be moved. A static is not opened ([core.check.static](13-core.md)); it
-is opened through a hold of mode `&`. `p` may be a field or a payload place
-`q@V`.
+is opened through a hold of mode `&`.
 
 Like an arm of `case`, `s` has no continuation: every path in it ends with a
-`jump`, `continue`, `break`, `return` or `abort`. While `p` is open, no
-`release` or `end` of `p`, or of a hold `p` is rooted in, is written in `s`.
+`jump`, `continue`, `break`, `return`, `abort` or `absurd`. While `p` is
+open, `s` writes no `release` or `end` of `p`, of a hold `p` is rooted in,
+or of a hold in force at the `open` on a place that overlaps `p`; so the
+recorded access stays true until `pack`. `p` is not opened again while it is
+open; after `pack` it may be.
 
 r[core.any.close]
-`pack p using ()` for an open trait value place requires `p@any` whole and
-no hold in force on `p@any` or a part of it. It makes `p` whole again with
-its trait value type, or `lent(M)` again if it was. Its content is `t`, the
-content at the `open`, when `p@any` had read access; otherwise it is a new
+`pack p using ()` for an open trait value place `open(m, t) { any -> c }`
+requires `p@any` whole, with no part of it open or moved-out, and no hold in
+force on `p@any` or a part of it. It makes `p` whole again with its trait
+value type, or `lent(M)` again if it was, and `p@any` is no longer a place.
+Its content is `t`, the content at the `open`, when the recorded access `m`
+is read access; otherwise it is a new
 variable about which nothing is known, as
 [gen.any.model](23-trait-values.md) says of an exclusive or owning
 destructure. With `&mut` or owned access, `p@any` may be moved out and
@@ -116,15 +138,27 @@ assigned again, as a field of an open struct place may; it becomes
 moved-out when moved and whole when assigned, and `p` stays open.
 
 r[core.any.exit]
-At every `jump`, `continue`, `break` and `return` in the body of an `open`
-whose target is outside that body:
+At every `jump`, `continue`, `break` and `return` (of either form) in the
+body of an `open` whose target is outside that body:
 
 - `p` is closed by `pack`, or, with owned access, `p@any` is moved-out, and
   then `p` is moved-out;
 - no hold is in force on `p@any` or a part of it;
-- no place in `G`, hold in force, variable in `L`, or argument mentions a
-  name the `open` bound. A permission or linear value whose type mentions
-  one is therefore consumed inside the body.
+- the names the `open` bound leave scope. The type of every place of `G`
+  that is initialized or lent at the target, of every hold in force, of
+  every permission or linear variable of `L` not yet used, and of every
+  argument of the jump or return, mentions none of them. A permission or
+  linear value whose type mentions one is therefore consumed inside the
+  body. *Mentions* is of the type as written after substitution; the content
+  of a place may be a term built from the payload's content, as the content
+  of a place read out of a struct field is.
+
+The logical variables the `open` added, and those bound in `s`, are not in
+`L` at the target: `L` there is what the target's parameters and the `L` at
+the `open` give, as at any join ([core.check.join](13-core.md)). `abort` and
+`absurd` leave no state and are not exits. A `return` is not written while
+a hold is in force ([core.check.hold.exit](13-core.md)), so when `p` is
+reached through a hold, the body jumps out and the hold is released first.
 
 The propositions of the proof terms passed out do not mention one; the
 proof terms themselves may use facts that do. A function address whose type
@@ -181,10 +215,11 @@ place.
 **`core.syntax.steps`** adds to its list: "the construction of a trait
 value whose body contains a permission (core.any.construct)".
 
-**`core.syntax.none`**: the paragraph added by RFC 0012 becomes "The core
-has trait value types, constructed with their witnesses written out and
-opened by `open` ([core.any.open](25-proposed-core-trait-values.md)); it has
-no other trait values."
+**`core.syntax.none`**: "no trait values" is removed from its list, and the
+rule gains "The core has trait value types, constructed with their witnesses
+written out and opened by `open`
+([core.any.open](25-proposed-core-trait-values.md)); it has no other trait
+values."
 
 **`core.dyn.erasure`** adds the construction step and `open` of a logical
 trait value to the forms with no run-time effect (`pack` is already listed).
