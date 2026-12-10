@@ -582,4 +582,44 @@ def render : Outcome → String
   | .over .bytes => "over the bound on bytes"
   | .over .depth => "over the bound on nested calls"
 
+/-! ## Forms no program of the corpus reaches -/
+
+/-- A slice of a slice starts where the outer slice starts, not at the
+array's first element. -/
+private def sliceOfSlice : IProgram := {
+  statics := [], structs := [], enums := [],
+  functions := [{
+    name := "main", cAbi := false, params := [], result := .u32,
+    locals := [("a", .array .u32 5), ("outer", .slice .u32), ("inner", .slice .u32)],
+    body := some (.block [
+      .assign ⟨.local 0, []⟩ (.array [.u32 1, .u32 2, .u32 42, .u32 3, .u32 5]),
+      .assign ⟨.local 1, []⟩ (.range ⟨.local 0, []⟩ (.literal 1) (.literal 5)),
+      .assign ⟨.local 2, []⟩ (.range ⟨.local 1, []⟩ (.literal 1) (.literal 3)),
+      .ret (.read ⟨.local 2, [.element (.literal 0)]⟩)]) }] }
+
+#guard render (run sliceOfSlice) == "returns 42"
+
+/-- A function that calls itself without end meets the bound on nested
+calls before any other. -/
+private def endless : IProgram := {
+  statics := [], structs := [], enums := [],
+  functions := [{
+    name := "main", cAbi := false, params := [], result := .u32,
+    locals := [("r", .u32)],
+    body := some (.block [.assign ⟨.local 0, []⟩ (.call "main" []), .ret (.read ⟨.local 0, []⟩)]) }] }
+
+#guard render (run endless) == "over the bound on nested calls"
+#guard render (run endless { steps := 100 }) == "over the bound on steps"
+#guard render (run endless { bytes := 400 }) == "over the bound on bytes"
+
+/-- A loop that never ends meets the bound on steps. -/
+private def spin : IProgram := {
+  statics := [], structs := [], enums := [],
+  functions := [{
+    name := "main", cAbi := false, params := [], result := .u32,
+    locals := [],
+    body := some (.block [.loop 0 (.block []), .ret (.u32 0)]) }] }
+
+#guard render (run spin) == "over the bound on steps"
+
 end Proverb.CoreSpec.TreeRun

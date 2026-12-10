@@ -852,7 +852,9 @@ impl<'p> Machine<'p> {
 /// The stack of the thread a run is made on. A run nests one frame of this
 /// crate for each statement inside a statement and each call in progress,
 /// which the depth bound and the program's text bound; the memory is
-/// reserved, and used only as far as a run goes.
+/// reserved, and used only as far as a run goes. It is sized for the depth
+/// bound of `macro.fn.code` with room to spare; a caller that raises that
+/// bound a thousandfold would need a larger stack.
 const STACK_BYTES: usize = 1 << 30;
 
 /// Run a function that takes no arguments on a thread of its own: its

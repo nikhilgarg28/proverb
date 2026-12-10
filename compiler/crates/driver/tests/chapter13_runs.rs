@@ -52,6 +52,7 @@ fn source_programs_run_the_same_through_chapter_13() {
         let dir = scratch.join(&name);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("main.prvb"), &text).unwrap();
+        let mut compiled = None;
         // Dev builds go through shared bodies, release builds specialize.
         for (backend, profile) in [
             ("c", "dev"),
@@ -113,7 +114,31 @@ fn source_programs_run_the_same_through_chapter_13() {
                 "{name} ({backend} {profile}): {}",
                 String::from_utf8_lossy(&new.stderr)
             );
+            if (backend, profile) == ("c", "release") {
+                compiled = Some(new);
+            }
         }
+        // The compiler's own evaluator (`proverb-eval`) runs what a release
+        // build compiles, and ends as the compiled program does.
+        let compiled = compiled.unwrap();
+        let evaluated = proverb(
+            &dir,
+            &[
+                "run",
+                "--profile",
+                "release",
+                "--chapter13",
+                "--loose",
+                "--evaluate",
+                ".",
+            ],
+        );
+        assert_eq!(
+            (compiled.status.code(), &compiled.stdout),
+            (evaluated.status.code(), &evaluated.stdout),
+            "{name}: the compiled program and the compiler's evaluator differ\n{}",
+            String::from_utf8_lossy(&evaluated.stderr)
+        );
         ran += 1;
     }
     assert!(ran >= 4, "only {ran} programs ran");
