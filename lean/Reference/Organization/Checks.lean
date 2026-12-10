@@ -27,8 +27,18 @@ def testing : Configuration := { normal with enabled := .flag "test" :: normal.e
 #guard evaluate normal (.any []) matches .ok false
 #guard evaluate normal (.any [.literal true, .atom (.flag "typo")]) matches .error (.unknown _)
 #guard evaluate normal (.atom (.value "feature" "typo")) matches .error (.unknown _)
-#guard selectAttributes normal .field [.cfgAttr (.literal true) [.cfg (.literal false)]]
+#guard selectAttributes normal .literalField [.cfgAttr (.literal true) [.cfg (.literal false)]]
   matches .ok ⟨_, false⟩
+-- RFC 0050 C1′: a gate inside a signature, written or supplied, in every configuration
+#guard selectAttributes normal .field [.cfgAttr (.literal true) [.cfg (.literal false)]]
+  matches .error .signatureGate
+#guard selectAttributes normal .parameter [.cfgAttr (.literal false) [.cfg (.literal true)]]
+  matches .error .signatureGate
+#guard selectAttributes testing .typeElement [.cfg (.atom (.flag "test"))]
+  matches .error .signatureGate
+#guard selectAttributes normal .traitMember [.cfg (.atom (.flag "typo"))]
+  matches .error (.unknown _)
+#guard selectAttributes normal .item [.cfg (.literal false)] matches .ok ⟨_, false⟩
 #guard selectAttributes normal .contract [.cfg (.literal true)] matches .error .badPlacement
 #guard selectAttributes normal .module [.cfgAttr (.literal false) [.cfg (.atom (.flag "typo"))]]
   matches .error (.unknown _)
