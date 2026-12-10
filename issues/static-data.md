@@ -97,3 +97,14 @@ the snapshot of a `Static<T>` leaves the address out, and asked what
 sets `Static` apart from `Vec`: a `Vec` holds a permission about its
 buffer's address, a `Static<T>` holds none and its data is never
 written or freed.
+
+### 2026-12-10, owner on S13
+
+Agreed: a handle is formed only when the expected type is a `Static<T>`
+with `T` known, a handle may sit inside a constant expression, and a
+static cannot name itself. The owner asked what a string literal is when
+no `Static` is expected, since `&str` is not a type. Answer recorded: by
+`text.lit.str` it is a constant place of type `str`. It is passed where
+a `&str` parameter is expected, or named with `let s = &"hi";`, which
+binds an alias of the place (`values.alias`) and not a value. `&` is a
+mode in both.
