@@ -258,6 +258,7 @@ impl B {
                 decreases: None,
                 attrs: t::FnAttrs::default(),
                 locals: b.locals,
+                unwritten: vec![],
                 body: Some(body),
             }),
         }
@@ -1729,6 +1730,7 @@ fn a_trait_and_its_implementation_reach_core() {
             decreases: None,
             attrs: t::FnAttrs::default(),
             locals: b.locals,
+            unwritten: vec![],
             body: None,
         }),
     });

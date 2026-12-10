@@ -374,6 +374,7 @@ struct CheckedBody {
     lends: Vec<(u32, u32, Mode)>,
     props: Vec<u32>,
     to_nat: Vec<u32>,
+    unwritten: Vec<u32>,
     summaries: Vec<(Span, String, String)>,
     /// warnings about the body (RFC 0050 W1: stored with the result),
     /// with spans from the declaration's start
@@ -430,6 +431,11 @@ pub(crate) fn encode_body(sigs: &Sigs, decl: Node<'_>, checked: &FnResult) -> Op
         .collect::<Option<_>>()?;
     let props = body
         .props
+        .iter()
+        .map(|&index| node(index))
+        .collect::<Option<Vec<_>>>()?;
+    let unwritten = body
+        .unwritten
         .iter()
         .map(|&index| node(index))
         .collect::<Option<Vec<_>>>()?;
@@ -506,6 +512,7 @@ pub(crate) fn encode_body(sigs: &Sigs, decl: Node<'_>, checked: &FnResult) -> Op
         lends,
         props,
         to_nat,
+        unwritten,
         summaries,
         warnings: checked
             .diags
@@ -532,6 +539,7 @@ pub(crate) fn decode_body(
         lends,
         props,
         to_nat,
+        unwritten,
         summaries,
         implementations,
         warnings,
@@ -565,6 +573,10 @@ pub(crate) fn decode_body(
         .collect::<Option<_>>()?;
     let props = props.into_iter().map(node).collect::<Option<Vec<_>>>()?;
     let to_nat = to_nat.into_iter().map(node).collect::<Option<Vec<_>>>()?;
+    let unwritten = unwritten
+        .into_iter()
+        .map(node)
+        .collect::<Option<Vec<_>>>()?;
     let pats = pats
         .into_iter()
         .map(|(index, value)| Some((node(index)?, ty(value)?)))
@@ -650,6 +662,7 @@ pub(crate) fn decode_body(
             lends,
             props,
             to_nat,
+            unwritten,
         }),
         locals: summaries,
         diags: warnings

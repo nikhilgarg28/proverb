@@ -269,6 +269,10 @@ pub struct Body {
     /// left to search (`types.logical`; issues/narrowing-conversions.md),
     /// sorted.
     pub to_nat: Vec<u32>,
+    /// The `needs` entries and the names of proofs that nothing in the
+    /// source names, by declaring token, sorted: whether a proof found by
+    /// search uses each is elaboration's to say (RFC 0050 U2).
+    pub unwritten: Vec<u32>,
 }
 
 impl CallImpl {
@@ -435,6 +439,8 @@ struct Fcx<'c, 'r> {
     /// the type of each expression checked, when they are kept
     exprs: Vec<(u32, Ty)>,
     pats: Vec<(u32, Ty)>,
+    /// `Body::unwritten`
+    unwritten: Vec<u32>,
     calls: Vec<(u32, FnId, Vec<Ty>)>,
     /// checking the call of `f(..) # (..)`, which records its target
     contract_call: bool,
@@ -658,6 +664,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             result: false,
             exprs: Vec::new(),
             pats: Vec::new(),
+            unwritten: Vec::new(),
             calls: Vec::new(),
             contract_call: false,
             exit_tails: Vec::new(),
@@ -2930,6 +2937,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     to_nat.sort_unstable();
                     to_nat.dedup();
                     to_nat
+                },
+                unwritten: {
+                    let mut unwritten = self.unwritten;
+                    unwritten.sort_unstable();
+                    unwritten
                 },
             }),
             logical: None,
