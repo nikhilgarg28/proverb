@@ -1,0 +1,9 @@
+//~ question: Does `linear` open a logic fn to see its value?
+//~ spec: logic.hole.linear.never
+//~ rfc: 0045
+
+logic fn three() -> Nat { 3 }
+
+logic fn bad(x: Nat, h: @(x < three())) -> @(x <= 2) { _ } //~ error[P0312]: no fact in scope proves
+
+fn main() {}
