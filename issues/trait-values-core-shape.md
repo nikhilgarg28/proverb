@@ -137,3 +137,12 @@ field for the Lean and Rust checkers to agree on), the owner agreed to keep
 it and to amend chapter 25's syntax ("sounds good"). `core.any.open` and the
 core's syntax now write `open p: U as <S.., a..> { s }`. RFC 0022's text is
 left as accepted; this entry and the changelog record the change.
+
+### 2026-12-10, owner, project thread (kernel constant and logical snapshots)
+
+Two decision cards from the Lean build (PR 172). The kernel's opaque type of
+a run-time trait value type is an opaque definition whose body is never
+unfolded, not a trusted constant ("Opaque definition, no new trust"). The
+snapshot of a logical trait value has the unit type, as every permission's
+does, and not the opaque type ("Unit, like every permission");
+`core.any.held` and `core.any.kernel` are amended to say so.
