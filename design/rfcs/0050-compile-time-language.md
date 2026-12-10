@@ -1,6 +1,6 @@
 # RFC 0050: Language changes for compile time
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/compile-time-language.md
 - **Supersedes:** none
 
@@ -38,7 +38,7 @@ RFC 0014's other half, proof search (H1 to H9), is not here. The owner's
 later decisions and RFCs 0036 and 0047 replaced it; see
 [What is not carried over](#6-what-is-not-carried-over-from-rfc-0014).
 
-Nothing here is implemented. The compiler still accepts globs and gated
+The owner accepted this RFC on 2026-12-10. Nothing here is implemented. The compiler still accepts globs and gated
 fields and reports no unused name. The package examples are paper
 examples and have not been run.
 
@@ -498,8 +498,7 @@ under `litmus/`. What this RFC requires of them:
 - The only way to silence one is to fix it, or `_` where U2 allows it.
   There is no attribute that allows a warning.
 
-These four points are decision W1. If the owner prefers, they move to
-`design/diagnostics.md` when acceptance is recorded.
+These four points are decision W1.
 
 ### 5. Examples that change
 
@@ -636,11 +635,12 @@ import has a target, which is today's "cannot resolve" error.
 
 The decisions are in `issues/compile-time-language.md`. The owner chose
 G1, C1′ and U2 in December 2026 as RFC 0014 stated them, U1 as a warning
-on 2026-12-10, and approved this RFC's changes to C1′ the same day. After
-the review of 2026-12-10 three points are new or changed and await the
-owner: C1′a is reversed (literal and pattern fields stay gateable), G5
-(the pattern warning) and W1 (what a source warning is). G2 to G4 and U2a
-are as drafted. Each blocks only the build below.
+on 2026-12-10, and approved this RFC's changes to C1′ the same day. The
+review of 2026-12-10 reversed C1′a (literal and pattern fields stay
+gateable) and added C1′b, G5 (the pattern warning) and W1 (what a source
+warning is); the owner accepted the RFC with those changes, and with G2
+to G4 and U2a as drafted, on 2026-12-10. No question is left open. W1's
+four points stay in this RFC.
 
 Implementation sequence, once accepted. Each step is its own build pull
 request and is measured with `cargo xtask bench --record` before and
