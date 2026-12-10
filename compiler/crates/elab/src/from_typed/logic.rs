@@ -48,6 +48,10 @@ pub(super) struct Scope<'s> {
     /// component of the result's snapshot.
     pub parts: Vec<(t::LocalId, c::Tm)>,
     binders: Vec<Option<t::LocalId>>,
+    /// `logic.match.refine`: in an arm of a `match` on a logical variable,
+    /// the variable, the depth of `binders` there and the arm's
+    /// constructor at that depth.
+    refined: Vec<(t::LocalId, usize, c::Tm)>,
     /// In a logic fn's body: the fn, for structural recursion
     /// (`logic.fn.total.nested`).
     this: Option<This>,
@@ -138,6 +142,7 @@ impl<'s> Scope<'s> {
             names,
             parts: vec![],
             binders: vec![],
+            refined: vec![],
             this: None,
             ih: vec![],
             next_id: None,
@@ -156,8 +161,15 @@ impl<'s> Scope<'s> {
 
     /// The binder of local `x` where a term stands.
     fn local_at(&self, x: t::LocalId) -> Option<c::Tm> {
-        let i = self.binders.iter().rev().position(|b| *b == Some(x))?;
-        Some(c::Tm::Bound { i: i as u32 })
+        let i = self.binders.iter().rev().position(|b| *b == Some(x));
+        // An arm's constructor stands for the variable it refines, unless
+        // a binder of the arm shadows it.
+        if let Some((_, depth, v)) = self.refined.iter().rev().find(|(y, _, _)| *y == x)
+            && i.is_none_or(|i| self.binders.len() - 1 - i < *depth)
+        {
+            return Some(super::holes::shift(v, (self.binders.len() - depth) as u32));
+        }
+        Some(c::Tm::Bound { i: i? as u32 })
     }
 
     fn under<T>(&mut self, b: Option<t::LocalId>, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
@@ -462,6 +474,8 @@ impl Types<'_> {
                 body: Box::new(result.clone()),
             },
         };
+        // A scrutinee that is a variable of the logic (`logic.match.refine`).
+        let refined = named_local(scrutinee).filter(|x| s.local_at(*x).is_some());
         let mut minors = vec![];
         for (ctor, fields) in &adt.ctors {
             // The first arm that covers the constructor.
@@ -569,18 +583,24 @@ impl Types<'_> {
                     r += 1;
                 }
             }
-            let body = match &arm.pat.kind {
+            // The constructor at the fields, under `extra` more binders.
+            let n = all.len() as u32;
+            let ctor_at = |extra: u32| {
+                k::apps(
+                    k::c(&format!("{path}.{ctor}"), &[]),
+                    args.iter()
+                        .cloned()
+                        .chain((0..fields.len() as u32).map(|j| c::Tm::Bound {
+                            i: n - 1 - j + extra,
+                        })),
+                )
+            };
+            let arm_body = |s: &mut Scope| match &arm.pat.kind {
                 t::PatKind::Bind {
                     local, sub: None, ..
                 } => {
                     // `x => body`: `x` is the constructor at the fields.
-                    let n = all.len() as u32;
-                    let value = k::apps(
-                        k::c(&format!("{path}.{ctor}"), &[]),
-                        args.iter()
-                            .cloned()
-                            .chain((0..fields.len() as u32).map(|j| c::Tm::Bound { i: n - 1 - j })),
-                    );
+                    let value = ctor_at(0);
                     let ty = whole.clone();
                     s.under(Some(*local), |s| self.term(&arm.body, s))
                         .map(|body| c::Tm::LetE {
@@ -591,6 +611,17 @@ impl Types<'_> {
                 }
                 _ => self.term(&arm.body, s),
             };
+            // `logic.match.refine`: a match on a logical variable checks
+            // each arm with the variable replaced by the arm's constructor,
+            // so a fact the arm states about it is stated at the
+            // constructor.
+            if let Some(x) = refined {
+                s.refined.push((x, s.binders.len(), ctor_at(0)));
+            }
+            let body = arm_body(s);
+            if refined.is_some() {
+                s.refined.pop();
+            }
             s.binders.truncate(s.binders.len() - all.len());
             s.ih.truncate(ihs);
             let mut minor = body?;
@@ -1334,8 +1365,8 @@ impl Types<'_> {
         match &e.kind {
             K::Lit(l) => self.lit(e, l),
             K::Local(x) => {
-                if let Some(i) = s.binders.iter().rev().position(|b| *b == Some(*x)) {
-                    return Ok(c::Tm::Bound { i: i as u32 });
+                if let Some(v) = s.local_at(*x) {
+                    return Ok(v);
                 }
                 if s.logical.contains(x) {
                     return Ok(c::Tm::Var {
@@ -1591,9 +1622,9 @@ impl Types<'_> {
             place = p;
         }
         if let t::ExprKind::Local(x) = &place.kind
-            && let Some(i) = s.binders.iter().rev().position(|b| *b == Some(*x))
+            && let Some(v) = s.local_at(*x)
         {
-            return Ok(c::Tm::Bound { i: i as u32 });
+            return Ok(v);
         }
         // a field of a model is the model's field: a logic fn's parameter
         // of a run-time struct type is that struct's model
