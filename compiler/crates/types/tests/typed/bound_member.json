@@ -59,10 +59,10 @@
 {
   "path": 0,
   "paths": [
-    "bound_member::impl#0",
+    "bound_member::impl#d3eb7e62",
     "bound_member::Assurance",
     "bound_member::Proved",
-    "bound_member::impl#0::bound"
+    "bound_member::impl#d3eb7e62::bound"
   ],
   "file": 0,
   "node": 47,
@@ -163,7 +163,7 @@
 {
   "path": 0,
   "paths": [
-    "bound_member::impl#0::bound"
+    "bound_member::impl#d3eb7e62::bound"
   ],
   "file": 0,
   "node": 66,
@@ -407,7 +407,7 @@
     "bound_member::call",
     "bound_member::add",
     "bound_member::Proved",
-    "bound_member::impl#0"
+    "bound_member::impl#d3eb7e62"
   ],
   "file": 0,
   "node": 163,
@@ -588,7 +588,7 @@
     "bound_member::hole",
     "bound_member::add",
     "bound_member::Proved",
-    "bound_member::impl#0"
+    "bound_member::impl#d3eb7e62"
   ],
   "file": 0,
   "node": 230,

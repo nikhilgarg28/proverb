@@ -143,10 +143,10 @@
 {
   "path": 0,
   "paths": [
-    "type_bindings::impl#0",
+    "type_bindings::impl#0efcdefa",
     "type_bindings::Source",
     "type_bindings::Words",
-    "type_bindings::impl#0::get"
+    "type_bindings::impl#0efcdefa::get"
   ],
   "file": 0,
   "node": 53,
@@ -189,7 +189,7 @@
 {
   "path": 0,
   "paths": [
-    "type_bindings::impl#1",
+    "type_bindings::impl#7dbae8df",
     "type_bindings::Wide",
     "type_bindings::Words"
   ],
@@ -221,7 +221,7 @@
 {
   "path": 0,
   "paths": [
-    "type_bindings::impl#2",
+    "type_bindings::impl#7aaf575c",
     "type_bindings::Source",
     "type_bindings::Pack",
     "type_bindings::Wrap"
@@ -350,7 +350,7 @@
 {
   "path": 0,
   "paths": [
-    "type_bindings::impl#0::get",
+    "type_bindings::impl#0efcdefa::get",
     "type_bindings::Words"
   ],
   "file": 0,
@@ -622,7 +622,7 @@
     "type_bindings::ok",
     "type_bindings::Words",
     "type_bindings::duplicate",
-    "type_bindings::impl#0"
+    "type_bindings::impl#0efcdefa"
   ],
   "file": 0,
   "node": 180,
