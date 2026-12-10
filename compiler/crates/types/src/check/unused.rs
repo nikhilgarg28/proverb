@@ -38,19 +38,26 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .locals
             .iter()
             .filter(|(_, l)| match l.origin {
-                // a `needs` entry or a proof may be used by a proof that
-                // search finds; elaboration knows
-                Origin::Receiver | Origin::Need | Origin::Result => false,
-                Origin::Param => !fixed,
+                Origin::Receiver | Origin::Result => false,
+                Origin::Param | Origin::Need => !fixed,
                 Origin::Let | Origin::Alias | Origin::Match => true,
             })
             .map(|(decl, l)| {
                 let used = used.binary_search(decl).is_ok();
-                (l.span, l.name.clone(), l.origin, l.ty, used)
+                (*decl, l.span, l.name.clone(), l.origin, l.ty, used)
             })
             .collect();
-        found.sort_by_key(|(span, ..)| span.start);
-        for (span, name, origin, ty, used) in found {
+        found.sort_by_key(|(_, span, ..)| span.start);
+        for (decl, span, name, origin, ty, used) in found {
+            // a `needs` entry or a proof may be used by a proof that
+            // search finds: elaboration says whether one is
+            if !used && !name.starts_with('_') && (origin == Origin::Need || self.proof(ty)) {
+                self.unwritten.push(decl);
+                continue;
+            }
+            if origin == Origin::Need {
+                continue;
+            }
             // a pattern name that is also the matched enum's variant (G5),
             // used or not
             if origin != Origin::Param
@@ -93,22 +100,26 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// Whether a value of `ty` may be used without being named: a proof,
-    /// which search may use, or a permission, which a call may take from
-    /// scope.
+    /// Whether a value of `ty` is a proof.
+    fn proof(&mut self, ty: crate::Ty) -> bool {
+        let ty = self.final_type(ty);
+        matches!(self.kind(ty), Kind::Proof)
+    }
+
+    /// Whether a value of `ty` is a permission, which a call may take from
+    /// scope without its being named.
     fn implicit(&mut self, ty: crate::Ty) -> bool {
         let ty = self.final_type(ty);
         matches!(
             self.kind(ty),
-            Kind::Proof
-                | Kind::Std(
-                    crate::ty::Std::Alive
-                        | crate::ty::Std::Deed
-                        | crate::ty::Std::Abort
-                        | crate::ty::Std::Heap
-                        | crate::ty::Std::Globals,
-                    _
-                )
+            Kind::Std(
+                crate::ty::Std::Alive
+                    | crate::ty::Std::Deed
+                    | crate::ty::Std::Abort
+                    | crate::ty::Std::Heap
+                    | crate::ty::Std::Globals,
+                _
+            )
         )
     }
 
