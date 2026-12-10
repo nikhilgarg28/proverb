@@ -1,6 +1,9 @@
 //! The `linear` procedure of the hole search (`logic.hole.linear`, RFC
-//! 0047): a comparison over `Nat` from the comparisons in scope, by linear
-//! arithmetic over the integers.
+//! 0047): a comparison over `Nat` or `Int` from the comparisons in scope,
+//! by linear arithmetic over the integers. An `Int` `x` is read as two
+//! `Nat` atoms, `x = pos x - neg x` (`Lin.ipos`, `Lin.ineg`): its
+//! comparisons become comparisons of sums of parts, and a compound `Int`
+//! term brings the equations of its parts in terms of its operands'.
 //!
 //! The goal's negation and the facts reached from its ations are read as
 //! rows `Σ e_j x_j <= r` over atoms `x_j`; `!=` facts and `Nat` `a - b`
@@ -119,6 +122,8 @@ fn numeral(t: &c::Tm) -> Option<Z> {
                 ("PSigma.mk", inner) if inner.len() == 4 => numeral(inner[2]),
                 _ => None,
             },
+            ("Nat.succ", args) if args.len() == 1 => Some(numeral(args[0])? + 1),
+            ("Lin.ipos" | "Lin.ineg", _) => numeral(&int_part_value(t)?),
             _ => None,
         },
     }
@@ -126,6 +131,81 @@ fn numeral(t: &c::Tm) -> Option<Z> {
 
 fn is_nat(t: &c::Tm) -> bool {
     matches!(t, c::Tm::Const { name, levels } if name == "Nat" && levels.is_empty())
+}
+
+fn is_int(t: &c::Tm) -> bool {
+    matches!(t, c::Tm::Const { name, levels } if name == "Int" && levels.is_empty())
+}
+
+fn add(a: c::Tm, b: c::Tm) -> c::Tm {
+    apps(konst("Nat.add"), [a, b])
+}
+
+/// An `Int` `x` as two naturals, `x = pos - neg`: `Lin.ipos x` and
+/// `Lin.ineg x`. They stay as written, so that every statement is the
+/// lemmas' own: a part of a constructor or an integer constant's snapshot is
+/// read as its value ([`numeral`], [`int_part_value`]), never rewritten.
+fn int_parts(x: &c::Tm) -> (c::Tm, c::Tm) {
+    (
+        apps(konst("Lin.ipos"), [x.clone()]),
+        apps(konst("Lin.ineg"), [x.clone()]),
+    )
+}
+
+/// `x` itself, or the value of an integer constant's snapshot
+/// `PSigma.fst (PSigma.mk x p)`.
+fn int_value(x: &c::Tm) -> &c::Tm {
+    match spine(x) {
+        Some(("PSigma.fst", args))
+            if args.len() == 3
+                && is_int(args[0])
+                && let Some(("PSigma.mk", inner)) = spine(args[2])
+                && inner.len() == 4 =>
+        {
+            int_value(inner[2])
+        }
+        _ => x,
+    }
+}
+
+/// A part of an `Int` constructor, `Lin.ipos (Int.ofNat a)` and the rest:
+/// the natural it is, which the kernel reaches by computing.
+fn int_part_value(t: &c::Tm) -> Option<c::Tm> {
+    let (part, args) = spine(t)?;
+    let [x] = args.as_slice() else {
+        return None;
+    };
+    let (ctor, inner) = spine(int_value(x))?;
+    let [a] = inner.as_slice() else {
+        return None;
+    };
+    match (part, ctor) {
+        ("Lin.ipos", "Int.ofNat") => Some((*a).clone()),
+        ("Lin.ipos", "Int.negSucc") | ("Lin.ineg", "Int.ofNat") => Some(num(0)),
+        ("Lin.ineg", "Int.negSucc") => Some(succ((*a).clone())),
+        _ => None,
+    }
+}
+
+/// `pos a + neg b` and `pos b + neg a`: `a <= b` on `Int` is the first at
+/// most the second on `Nat` (`Lin.le_pn`), and so on for `<` and `=`.
+fn int_sides(a: &c::Tm, b: &c::Tm) -> (c::Tm, c::Tm) {
+    let ((pa, na), (pb, nb)) = (int_parts(a), int_parts(b));
+    (add(pa, nb), add(pb, na))
+}
+
+/// An equation `s = t` on `Nat` as its two `<=` facts.
+fn eq_facts(s: c::Tm, t: c::Tm, e: c::Tm, out: &mut Vec<Fact>) {
+    out.push(Fact::Le(
+        s.clone(),
+        t.clone(),
+        apps(konst("Nat.le_of_eq'"), [s.clone(), t.clone(), e.clone()]),
+    ));
+    out.push(Fact::Le(
+        t.clone(),
+        s.clone(),
+        apps(konst("Nat.ge_of_eq'"), [s, t, e]),
+    ));
 }
 
 /// `fun j : Nat => if j == i0 then v0 else if .. else default`, by
@@ -741,7 +821,8 @@ fn refute(p: &mut Proof<'_>, mut rows: Vec<Row>) -> Result<c::Tm, GaveUp> {
 fn comparisons(h: &c::Tm, prop: &c::Tm) -> Vec<Fact> {
     let mut out = vec![];
     match prop {
-        c::Tm::Pi { domain, body } if matches!(&**body, c::Tm::Const { name, .. } if name == "False") => {
+        c::Tm::Pi { domain, body } if matches!(&**body, c::Tm::Const { name, .. } if name == "False") =>
+        {
             match spine(domain) {
                 Some(("Nat.le", args)) if args.len() == 2 => {
                     let (s, t) = (args[0].clone(), args[1].clone());
@@ -754,6 +835,21 @@ fn comparisons(h: &c::Tm, prop: &c::Tm) -> Vec<Fact> {
                 Some(("Eq", args)) if args.len() == 3 && is_nat(args[0]) => {
                     out.push(Fact::Ne(args[1].clone(), args[2].clone(), h.clone()));
                 }
+                // `!(a <= b)`, `!(a < b)`, `!(a = b)` on `Int`, by its parts.
+                Some((name @ ("Int.le" | "Int.lt"), args)) if args.len() == 2 => {
+                    let (a, b) = (args[0].clone(), args[1].clone());
+                    let (l, r) = int_sides(&a, &b);
+                    let (lemma, s, t) = match name {
+                        "Int.le" => ("Lin.not_le_pn", succ(r), l),
+                        _ => ("Lin.not_lt_pn", r, l),
+                    };
+                    out.push(Fact::Le(s, t, apps(konst(lemma), [a, b, h.clone()])));
+                }
+                Some(("Eq", args)) if args.len() == 3 && is_int(args[0]) => {
+                    let (a, b) = (args[1].clone(), args[2].clone());
+                    let (l, r) = int_sides(&a, &b);
+                    out.push(Fact::Ne(l, r, apps(konst("Lin.ne_pn"), [a, b, h.clone()])));
+                }
                 _ => {}
             }
         }
@@ -762,17 +858,21 @@ fn comparisons(h: &c::Tm, prop: &c::Tm) -> Vec<Fact> {
                 out.push(Fact::Le(args[0].clone(), args[1].clone(), h.clone()));
             }
             Some(("Eq", args)) if args.len() == 3 && is_nat(args[0]) => {
-                let (s, t) = (args[1].clone(), args[2].clone());
-                out.push(Fact::Le(
-                    s.clone(),
-                    t.clone(),
-                    apps(konst("Nat.le_of_eq'"), [s.clone(), t.clone(), h.clone()]),
-                ));
-                out.push(Fact::Le(
-                    t.clone(),
-                    s.clone(),
-                    apps(konst("Nat.ge_of_eq'"), [s, t, h.clone()]),
-                ));
+                eq_facts(args[1].clone(), args[2].clone(), h.clone(), &mut out);
+            }
+            Some((name @ ("Int.le" | "Int.lt"), args)) if args.len() == 2 => {
+                let (a, b) = (args[0].clone(), args[1].clone());
+                let (l, r) = int_sides(&a, &b);
+                let (lemma, l) = match name {
+                    "Int.le" => ("Lin.le_pn", l),
+                    _ => ("Lin.lt_pn", succ(l)),
+                };
+                out.push(Fact::Le(l, r, apps(konst(lemma), [a, b, h.clone()])));
+            }
+            Some(("Eq", args)) if args.len() == 3 && is_int(args[0]) => {
+                let (a, b) = (args[1].clone(), args[2].clone());
+                let (l, r) = int_sides(&a, &b);
+                eq_facts(l, r, apps(konst("Lin.eq_pn"), [a, b, h.clone()]), &mut out);
             }
             _ => {}
         },
@@ -814,9 +914,10 @@ fn fact_atoms(f: &Fact) -> Vec<c::Tm> {
     out
 }
 
-/// The facts reached from `start`'s atoms over `candidates`, then each
-/// atom's own facts: an integer snapshot's bound (`PSigma.snd`) and
-/// `to_nat(a - b) + b = a` where `b <= a`.
+/// The facts reached from `start`'s atoms over `candidates`, and each
+/// reached atom's own facts, until no new atom is reached: an integer
+/// snapshot's bound (`PSigma.snd`), `to_nat(a - b) + b = a` where `b <= a`,
+/// and the equations of an `Int` term's parts ([`int_facts`]).
 fn reach(
     k: &c::kernel::Kernel<'_>,
     l: &[(String, c::LogicalTy)],
@@ -825,93 +926,214 @@ fn reach(
 ) -> Result<Vec<Fact>, GaveUp> {
     let mut reached: Vec<c::Tm> = vec![];
     let mut taken: Vec<Fact> = vec![];
-    for f in start {
-        for a in fact_atoms(&f) {
+    let note = |f: &Fact, reached: &mut Vec<c::Tm>| {
+        for a in fact_atoms(f) {
             if !reached.contains(&a) {
                 reached.push(a);
             }
         }
+    };
+    for f in start {
+        note(&f, &mut reached);
         taken.push(f);
     }
     // A goal with no atoms (`False`) reaches every comparison in scope.
     if reached.is_empty() {
         for f in &candidates {
-            for a in fact_atoms(f) {
-                if !reached.contains(&a) {
-                    reached.push(a);
-                }
-            }
+            note(f, &mut reached);
         }
     }
     let mut rest = candidates;
+    let mut done = 0;
+    let mut ints: Vec<c::Tm> = vec![];
     loop {
-        let mut changed = false;
-        let mut left = vec![];
-        for f in rest {
-            let atoms = fact_atoms(&f);
-            if atoms.iter().any(|a| reached.contains(a)) {
-                if taken.len() >= FACTS {
-                    return Err(GaveUp::Cap("facts", FACTS));
-                }
-                for a in atoms {
-                    if !reached.contains(&a) {
-                        reached.push(a);
+        loop {
+            let mut changed = false;
+            let mut left = vec![];
+            for f in rest {
+                let atoms = fact_atoms(&f);
+                if atoms.iter().any(|a| reached.contains(a)) {
+                    if taken.len() >= FACTS {
+                        return Err(GaveUp::Cap("facts", FACTS));
                     }
+                    note(&f, &mut reached);
+                    taken.push(f);
+                    changed = true;
+                } else {
+                    left.push(f);
                 }
-                taken.push(f);
-                changed = true;
-            } else {
-                left.push(f);
+            }
+            rest = left;
+            if !changed {
+                break;
             }
         }
-        rest = left;
-        if !changed {
+        if done == reached.len() {
             break;
         }
-    }
-    // Each reached atom's own facts.
-    for a in reached {
-        if let Some(("PSigma.fst", args)) = spine(&a)
-            && let [ty, fam, r] = args.as_slice()
-            && let c::Tm::Lam { body, .. } = fam
-            && let Some(("Nat.le", le_args)) = spine(body)
-            && let [c::Tm::Bound { i: 0 }, bound @ c::Tm::Nat { .. }] = le_args.as_slice()
-            && let c::Tm::App { f, .. } = &a
-            && let Some(levels) = head_levels(f)
-        {
-            let snd = apps(
-                c::kernel::c("PSigma.snd", &levels),
-                [(*ty).clone(), (*fam).clone(), (*r).clone()],
-            );
-            taken.push(Fact::Le(a.clone(), (*bound).clone(), snd));
-        }
-        if let Some(("Int.toNat", args)) = spine(&a)
-            && let [d, h0] = args.as_slice()
-            && let Some(("Int.subNatNat", ab)) = spine(d)
-            && let [m, s] = ab.as_slice()
-            && let Some(h) = super::search::order_le(k, l, s, m)
-        {
-            let sum = apps(konst("Nat.add"), [a.clone(), (*s).clone()]);
-            let eq = apps(
-                konst("Int.toNat_subNatNat_add"),
-                [(*m).clone(), (*s).clone(), (*h0).clone(), h],
-            );
-            taken.push(Fact::Le(
-                sum.clone(),
-                (*m).clone(),
-                apps(
-                    konst("Nat.le_of_eq'"),
-                    [sum.clone(), (*m).clone(), eq.clone()],
-                ),
-            ));
-            taken.push(Fact::Le(
-                (*m).clone(),
-                sum.clone(),
-                apps(konst("Nat.ge_of_eq'"), [sum, (*m).clone(), eq]),
-            ));
+        // Each newly reached atom's own facts.
+        while done < reached.len() {
+            let a = reached[done].clone();
+            done += 1;
+            let mut own = vec![];
+            nat_facts(k, l, &a, &mut own);
+            if let Some(("Lin.ipos" | "Lin.ineg", args)) = spine(&a)
+                && let [x] = args.as_slice()
+                && !ints.contains(x)
+            {
+                ints.push((*x).clone());
+                int_facts(x, &mut own);
+            }
+            for f in own {
+                note(&f, &mut reached);
+                taken.push(f);
+            }
         }
     }
     Ok(taken)
+}
+
+/// A `Nat` atom's own facts: an integer snapshot's bound and
+/// `to_nat(a - b) + b = a` where `b <= a`.
+fn nat_facts(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    a: &c::Tm,
+    taken: &mut Vec<Fact>,
+) {
+    if let Some(("PSigma.fst", args)) = spine(a)
+        && let [ty, fam, r] = args.as_slice()
+        && let c::Tm::Lam { body, .. } = fam
+        && let Some(("Nat.le", le_args)) = spine(body)
+        && let [c::Tm::Bound { i: 0 }, bound @ c::Tm::Nat { .. }] = le_args.as_slice()
+        && let c::Tm::App { f, .. } = a
+        && let Some(levels) = head_levels(f)
+    {
+        let snd = apps(
+            c::kernel::c("PSigma.snd", &levels),
+            [(*ty).clone(), (*fam).clone(), (*r).clone()],
+        );
+        taken.push(Fact::Le(a.clone(), (*bound).clone(), snd));
+    }
+    if let Some(("Int.toNat", args)) = spine(a)
+        && let [d, h0] = args.as_slice()
+        && let Some(("Int.subNatNat", ab)) = spine(d)
+        && let [m, s] = ab.as_slice()
+        && let Some(h) = super::search::order_le(k, l, s, m)
+    {
+        let sum = add(a.clone(), (*s).clone());
+        let eq = apps(
+            konst("Int.toNat_subNatNat_add"),
+            [(*m).clone(), (*s).clone(), (*h0).clone(), h],
+        );
+        eq_facts(sum, (*m).clone(), eq, taken);
+    }
+}
+
+/// The facts of an `Int` term `x`'s parts (`Lin.*_pn`): a sum's,
+/// difference's, negation's and multiple's by a numeral are equations of
+/// its operands' parts; `m - n` of naturals', of `m` and `n`; a signed
+/// snapshot's are its bound (`Lin.mag_pos`, `Lin.mag_neg`).
+fn int_facts(x: &c::Tm, out: &mut Vec<Fact>) {
+    let (px, nx) = int_parts(x);
+    let lit = |t: &c::Tm| match spine(int_value(t)) {
+        Some(("Int.ofNat", a)) if a.len() == 1 && numeral(a[0]).is_some() => Some(a[0].clone()),
+        _ => None,
+    };
+    // A constructor's parts are naturals by computing (`Eq.refl`).
+    for part in [&px, &nx] {
+        if numeral(part).is_none()
+            && let Some(v) = int_part_value(part)
+        {
+            eq_facts(part.clone(), v.clone(), refl_nat(v), out);
+        }
+    }
+    match spine(x) {
+        Some((op @ ("Int.add" | "Int.sub"), args)) if args.len() == 2 => {
+            let (a, b) = (args[0].clone(), args[1].clone());
+            let ((pa, na), (pb, nb)) = (int_parts(&a), int_parts(&b));
+            let (lemma, left, right) = match op {
+                "Int.add" => ("Lin.add_pn", add(na, nb), add(pa, pb)),
+                _ => ("Lin.sub_pn", add(na, pb), add(pa, nb)),
+            };
+            eq_facts(
+                add(px, left),
+                add(right, nx),
+                apps(konst(lemma), [a, b]),
+                out,
+            );
+        }
+        Some(("Int.neg", args)) if args.len() == 1 => {
+            let a = args[0].clone();
+            let (pa, na) = int_parts(&a);
+            eq_facts(px, na, apps(konst("Lin.negate_pos"), [a.clone()]), out);
+            eq_facts(nx, pa, apps(konst("Lin.negate_neg"), [a]), out);
+        }
+        Some(("Int.mul", args)) if args.len() == 2 => {
+            let (a, b) = (args[0].clone(), args[1].clone());
+            let (k, t, right) = match (lit(&a), lit(&b)) {
+                (Some(k), _) => (k, b, false),
+                (None, Some(k)) => (k, a, true),
+                (None, None) => return,
+            };
+            let (pt, nt) = int_parts(&t);
+            let mul = |u: c::Tm| apps(konst("Nat.mul"), [k.clone(), u]);
+            let (lp, ln) = if right {
+                ("Lin.mul_pos_r", "Lin.mul_neg_r")
+            } else {
+                ("Lin.mul_pos", "Lin.mul_neg")
+            };
+            eq_facts(px, mul(pt), apps(konst(lp), [k.clone(), t.clone()]), out);
+            eq_facts(nx, mul(nt), apps(konst(ln), [k.clone(), t]), out);
+        }
+        Some(("Int.subNatNat", args)) if args.len() == 2 => {
+            let (m, n) = (args[0].clone(), args[1].clone());
+            eq_facts(
+                add(px, n.clone()),
+                add(m.clone(), nx),
+                apps(konst("Lin.subNatNat_pn"), [m, n]),
+                out,
+            );
+        }
+        Some(("PSigma.fst", args))
+            if args.len() == 3
+                && is_int(args[0])
+                && let c::Tm::Lam { body, .. } = args[1]
+                && let Some(("Nat.le", le_args)) = spine(body)
+                && let [mag, bound @ c::Tm::Nat { .. }] = le_args.as_slice()
+                && let Some(("Int.rec", rec_args)) = spine(mag)
+                && let [_, on, neg, c::Tm::Bound { i: 0 }] = rec_args.as_slice()
+                && is_identity(on)
+                && is_identity(neg)
+                && let c::Tm::App { f, .. } = x
+                && let Some(levels) = head_levels(f) =>
+        {
+            let snd = apps(
+                c::kernel::c("PSigma.snd", &levels),
+                [args[0].clone(), args[1].clone(), args[2].clone()],
+            );
+            let bound = (*bound).clone();
+            out.push(Fact::Le(
+                px,
+                bound.clone(),
+                apps(
+                    konst("Lin.mag_pos"),
+                    [x.clone(), bound.clone(), snd.clone()],
+                ),
+            ));
+            out.push(Fact::Le(
+                nx,
+                succ(bound.clone()),
+                apps(konst("Lin.mag_neg"), [x.clone(), bound, snd]),
+            ));
+        }
+        _ => {}
+    }
+}
+
+/// `fun n => n`.
+fn is_identity(t: &c::Tm) -> bool {
+    matches!(t, c::Tm::Lam { body, .. } if **body == c::Tm::Bound { i: 0 })
 }
 
 fn head_levels(t: &c::Tm) -> Option<Vec<u32>> {
@@ -1124,7 +1346,8 @@ fn one_case(facts: Vec<Fact>, fresh: &mut usize) -> Result<c::Tm, GaveUp> {
 }
 
 /// A proof of `goal` by `linear`, or why not. Goals: `a <= b` (so also
-/// `a < b`), `a = b` and `!(a = b)` on `Nat`, and `False`.
+/// `a < b`), `a = b` and `!(a = b)` on `Nat`, the same and `a < b` on
+/// `Int`, and `False`.
 pub(super) fn prove(
     k: &c::kernel::Kernel<'_>,
     l: &[(String, c::LogicalTy)],
@@ -1172,7 +1395,7 @@ pub(super) fn prove(
             let [ty, _, _] = args.as_slice() else {
                 return Err(GaveUp::NotImplied);
             };
-            if !is_nat(ty) {
+            if !is_nat(ty) && !is_int(ty) {
                 return Err(GaveUp::NotImplied);
             }
             fresh += 1;
@@ -1193,6 +1416,26 @@ pub(super) fn prove(
                 let p = le_goal(x, y, &mut fresh)?;
                 let q = le_goal(y, x, &mut fresh)?;
                 apps(konst("Nat.le_antisymm'"), [x.clone(), y.clone(), p, q])
+            }
+            // On `Int`, the same goal over the parts (`Lin.pn_le` and the
+            // rest).
+            Some((name @ ("Int.le" | "Int.lt"), args)) if args.len() == 2 => {
+                let (x, y) = (args[0].clone(), args[1].clone());
+                let (l, r) = int_sides(&x, &y);
+                let (lemma, l) = match name {
+                    "Int.le" => ("Lin.pn_le", l),
+                    _ => ("Lin.pn_lt", succ(l)),
+                };
+                let p = le_goal(&l, &r, &mut fresh)?;
+                apps(konst(lemma), [x, y, p])
+            }
+            Some(("Eq", args)) if args.len() == 3 && is_int(args[0]) => {
+                let (x, y) = (args[1].clone(), args[2].clone());
+                let (l, r) = int_sides(&x, &y);
+                let p = le_goal(&l, &r, &mut fresh)?;
+                let q = le_goal(&r, &l, &mut fresh)?;
+                let e = apps(konst("Nat.le_antisymm'"), [l, r, p, q]);
+                apps(konst("Lin.pn_eq"), [x, y, e])
             }
             _ => return Err(GaveUp::NotImplied),
         },
