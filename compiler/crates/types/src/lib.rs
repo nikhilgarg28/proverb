@@ -116,14 +116,18 @@ pub fn check_with_cache(
     threads: usize,
     target: proverb_target::Target,
     cache: &dyn replay::SourceCache,
+    verify: bool,
 ) -> (Checked, SourceReuse) {
-    run(resolved, threads, true, target, Some(cache))
+    run(resolved, threads, true, target, Some((cache, verify)))
 }
 
 #[derive(Default)]
 pub struct SourceReuse {
     pub signatures: replay::Reuse,
     pub bodies: replay::Reuse,
+    /// With verification (`--verify-incremental`, RFC 0056): each function
+    /// whose reused body differs from the one computed afresh.
+    pub differs: Vec<FnId>,
 }
 
 fn run(
@@ -131,8 +135,10 @@ fn run(
     threads: usize,
     locals: bool,
     target: proverb_target::Target,
-    cache: Option<&dyn replay::SourceCache>,
+    cache: Option<(&dyn replay::SourceCache, bool)>,
 ) -> (Checked, SourceReuse) {
+    let verify = cache.is_some_and(|(_, verify)| verify);
+    let cache = cache.map(|(cache, _)| cache);
     let table = cache.map(|_| replay::Revisions::new(resolved, target));
     let incremental = cache.zip(table.as_ref());
     let (mut sigs, signatures) = if incremental.is_some() {
@@ -187,7 +193,7 @@ fn run(
         }
         let key = revisions.body(resolved, signature, id);
         if signature.logic {
-            return (check::check_fn(&cx, id), Some((key, None)));
+            return (check::check_fn(&cx, id), Some((key, Outcome::Logical)));
         }
         let archive = revisions.identities.file(signature.file);
         let Some(slot) = revisions.identities.of(signature.file, signature.node) else {
@@ -205,7 +211,25 @@ fn run(
                 &wire,
             )
         {
-            return (body, Some((key, Some(true))));
+            if verify {
+                // the same bytes as a fresh check, or a reported difference
+                let fresh = check::check_fn(&cx, id);
+                let same = replay::encode_body(
+                    &sigs,
+                    &resolved.world,
+                    &revisions.identities,
+                    decl,
+                    &fresh,
+                )
+                .is_some_and(|fresh| {
+                    replay::encode_body(&sigs, &resolved.world, &revisions.identities, decl, &body)
+                        .is_some_and(|reused| reused == fresh)
+                });
+                if !same {
+                    return (fresh, Some((key, Outcome::Differs)));
+                }
+            }
+            return (body, Some((key, Outcome::Reused)));
         }
         let body = check::check_fn(&cx, id);
         let counted = body.body.is_some() || !body.diags.is_empty();
@@ -214,7 +238,7 @@ fn run(
         {
             cache.write("typed-body", archive, slot, key, wire);
         }
-        (body, counted.then_some((key, Some(false))))
+        (body, counted.then_some((key, Outcome::Computed)))
     });
     let associated_results = in_parallel(sigs.impls.len(), threads, |i| {
         (0..sigs.impls[i].associated.len())
@@ -255,9 +279,16 @@ fn run(
     } else {
         vec![]
     };
-    for (f, (r, status)) in sigs.fns.iter().zip(results) {
-        if let Some((_, Some(hit))) = status {
-            body_reuse.record(hit);
+    let mut differs = Vec::new();
+    for (i, (f, (r, status))) in sigs.fns.iter().zip(results).enumerate() {
+        match status {
+            Some((_, Outcome::Reused)) => body_reuse.record(true),
+            Some((_, Outcome::Computed)) => body_reuse.record(false),
+            Some((_, Outcome::Differs)) => {
+                body_reuse.record(true);
+                differs.push(FnId(i as u32));
+            }
+            _ => {}
         }
         if incremental.is_some() {
             revisions.push(status.map(|(key, _)| key));
@@ -313,8 +344,20 @@ fn run(
         SourceReuse {
             signatures,
             bodies: body_reuse,
+            differs,
         },
     )
+}
+
+/// What became of a body under source artifact reuse.
+#[derive(Clone, Copy)]
+enum Outcome {
+    /// a logical function's body: checked, never stored
+    Logical,
+    Reused,
+    Computed,
+    /// reused, and found different from a fresh check, which is kept
+    Differs,
 }
 
 /// The trait imports that neither a name nor a method call used (RFC 0050
