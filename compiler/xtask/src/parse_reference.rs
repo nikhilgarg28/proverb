@@ -463,7 +463,8 @@ impl Gen {
     }
 
     fn name(&mut self) -> String {
-        self.one(&["a", "b", "x", "value", "n", "it"]).to_string()
+        self.one(&["a", "b", "x", "value", "n", "it", "spec"])
+            .to_string()
     }
 
     fn upper(&mut self) -> String {
@@ -951,7 +952,7 @@ impl Gen {
             String::new()
         };
         let vis = self.vis();
-        let body = match self.pick(16) {
+        let body = match self.pick(18) {
             0..=2 => self.function(),
             3 => format!(
                 "struct {}{} {{ {} }}",
@@ -1037,6 +1038,22 @@ impl Gen {
                 self.name(),
                 self.deeper(|g| g.list(2, |g| g.item()).join(" "))
             ),
+            15 | 16 => {
+                let head = if self.chance(2) {
+                    "spec mod"
+                } else {
+                    "impl mod"
+                };
+                if self.chance(2) {
+                    format!(
+                        "{head} {} {{ {} }}",
+                        self.name(),
+                        self.deeper(|g| g.list(2, |g| g.item()).join(" "))
+                    )
+                } else {
+                    format!("{head} {};", self.name())
+                }
+            }
             _ => format!("mod {};", self.name()),
         };
         format!("{attrs}{vis}{body}")

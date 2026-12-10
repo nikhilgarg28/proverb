@@ -382,7 +382,7 @@ impl Selector<'_> {
                     "path" if !string_value(payload) => {
                         return Err("path expects one string value".into());
                     }
-                    "path" if active && position != Kind::ModItem => {
+                    "path" if active && !position.is_module_declaration() => {
                         return Err("path applies to a module".into());
                     }
                     _ => {}
@@ -601,7 +601,8 @@ impl Selector<'_> {
             && let Some(marker) = test_marker
             && (node.kind() != Kind::FnItem
                 || !(parent == Some(Kind::File)
-                    || parent == Some(Kind::ItemList) && grandparent == Some(Kind::ModItem)))
+                    || parent == Some(Kind::ItemList)
+                        && grandparent.is_some_and(Kind::is_module_declaration)))
         {
             self.error(
                 marker,
