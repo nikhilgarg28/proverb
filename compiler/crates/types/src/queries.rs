@@ -219,6 +219,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         let trait_scope = scope.trait_owner.is_some();
         self.generic_bounds(scope.file, &scope.generics)?;
         let mut bounds = self.bounds(bounds, trait_scope)?;
+        bounds.extend(self.model_images(&bounds));
         bounds.extend(self.model_bounds(&scope.generics, trait_scope)?);
         Ok(Scope {
             parameters: parameters(&scope.generics, trait_scope)?,
@@ -250,6 +251,30 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             });
         }
         Ok(out)
+    }
+    /// A bound on a type parameter is met by its model too: a trait's
+    /// logic members are read over each type's model (`logic.model`), so
+    /// a logic function called at `<T as Model>::M` uses `T`'s bound.
+    fn model_images(&self, bounds: &[core::TraitApplication]) -> Vec<core::TraitApplication> {
+        let Some(model) = self.sigs.model_trait else {
+            return vec![];
+        };
+        let model_name = trait_name(model);
+        bounds
+            .iter()
+            .filter(|b| b.name != model_name && matches!(b.receiver, core::Ty::Param(_)))
+            .map(|b| core::TraitApplication {
+                receiver: core::Ty::Assoc(
+                    model_name.clone(),
+                    Box::new(b.receiver.clone()),
+                    vec![],
+                    vec![],
+                    "M".into(),
+                    vec![],
+                ),
+                ..b.clone()
+            })
+            .collect()
     }
     fn require(&mut self, d: Dependency) {
         self.pending.push(d);

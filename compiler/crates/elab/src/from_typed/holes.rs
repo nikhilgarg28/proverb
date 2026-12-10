@@ -29,7 +29,7 @@ pub(super) fn written(goal: c::Tm, id: u32) -> c::Tm {
 
 /// `t` with each index `i` free at binder depth `d` (`i >= d`) replaced
 /// by `f(i - d, d)`.
-fn map_free(t: &c::Tm, d: u32, f: &dyn Fn(u32, u32) -> c::Tm) -> c::Tm {
+pub(super) fn map_free(t: &c::Tm, d: u32, f: &dyn Fn(u32, u32) -> c::Tm) -> c::Tm {
     let go = |t: &c::Tm| Box::new(map_free(t, d, f));
     let under = |t: &c::Tm| Box::new(map_free(t, d + 1, f));
     let all = |ts: &[c::Tm]| ts.iter().map(|t| map_free(t, d, f)).collect();
@@ -87,6 +87,21 @@ pub(super) fn shift(t: &c::Tm, by: u32) -> c::Tm {
     map_free(t, 0, &|j, d| c::Tm::Bound { i: j + by + d })
 }
 
+/// `t`, found under `by` binders, outside them: none where it names one
+/// of them.
+pub(super) fn unshift(t: &c::Tm, by: u32) -> Option<c::Tm> {
+    let inner = std::cell::Cell::new(false);
+    let out = map_free(t, 0, &|j, d| {
+        if j < by {
+            inner.set(true);
+        }
+        c::Tm::Bound {
+            i: j.saturating_sub(by) + d,
+        }
+    });
+    (!inner.get()).then_some(out)
+}
+
 /// The body `t` of a binder with its variable replaced by `v`.
 pub(super) fn instantiate(t: &c::Tm, v: &c::Tm) -> c::Tm {
     map_free(t, 0, &|j, d| match j {
@@ -106,9 +121,18 @@ pub(super) enum Unfilled {
 /// The value `t` of a definition with its holes filled by the search,
 /// each proposition read with the binders around it as named locals.
 pub(super) fn fill(k: &c::kernel::Kernel<'_>, t: &c::Tm) -> Result<c::Tm, Unfilled> {
+    fill_in(k, &[], t)
+}
+
+/// [`fill`] in the logical context `l`.
+pub(super) fn fill_in(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    t: &c::Tm,
+) -> Result<c::Tm, Unfilled> {
     Walk {
         k,
-        l: vec![],
+        l: l.to_vec(),
         fresh: 0,
     }
     .term(t)

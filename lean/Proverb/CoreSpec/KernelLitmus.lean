@@ -490,12 +490,13 @@ def superCases : List TraitCase :=
                 traits := [strictTrait ["Flag", "Strict"]], expect := "core.check.trait" } ]
 
 /-- `trait Dflt { fn get(x: &Self) -> bool { true } }`: a member with a
-default body, the function `dflt_get<Self: Dflt>`. -/
+default body, the function `dflt_get<Self: ?Discard + Dflt>`: any type may
+implement the trait, so the body's `Self` may be linear. -/
 def dfltTrait (defaults : List (String × String) := [("get", "dflt_get")]) : TraitDecl :=
   { name := "Dflt", interface := .lam (.sort 1) boolTy, defaults
     members := [("get", { params := [("x", .shr, .param "Self")], ret := .owned .bool })] }
 
-def dfltGetSig (ps : List TyParam := [{ name := "Self", bounds := ["Dflt"] }]) : Sig :=
+def dfltGetSig (ps : List TyParam := [{ name := "Self", bounds := ["Dflt"], maybeLinear := true }]) : Sig :=
   { typeParams := ps, params := [("x", .shr, .param "Self")], ret := .owned .bool }
 
 /-- Default member bodies (`core.check.trait`): an implementation that
@@ -513,6 +514,9 @@ def defaultCases : List TraitCase :=
   [ { base with name := "a member called where the implementation uses the default" },
     { base with name := "a default body that does not take Self first"
                 fns := [("pair_get", pairGetSig), ("dflt_get", dfltGetSig [])], expect := "core.check.trait" },
+    { base with name := "a default body whose Self may not be linear"
+                fns := [("pair_get", pairGetSig), ("dflt_get", dfltGetSig [{ name := "Self", bounds := ["Dflt"] }])],
+                expect := "core.check.trait" },
     { base with name := "a default body for something that is not a member"
                 traits := [{ dfltTrait [("get", "dflt_get"), ("other", "dflt_get")] with }], expect := "core.check.trait" },
     { base with name := "an implementation that names no function for a member with no default"
@@ -537,9 +541,9 @@ def pickCase (name : String) (bound : List Bound) (T R : Ty) (x : String) (expec
   { name, traits := [pickTrait], impls := [flagImpl, pickImpl u8, pickImpl (.int 16 false)], sig,
     body := pickOf T R x, expect }
 
-/-- `Pick` whose interface is the argument's snapshot type, so a witness
-is a value of it: the witness is checked at the implementation's argument
-(`core.check.trait`). -/
+/-- `Pick` whose interface is the argument's model type, so a witness is
+a value of it: the witness is checked at the implementation's argument's
+model (`core.check.trait`). -/
 def pickValued (w8 w16 : KTm) (expect : String) (name : String) : TraitCase :=
   { pickCase name [] pair u8 "p" expect (sig := concreteSig) with
     traits := [{ pickTrait with interface := .lam (.sort 1) (.lam (.sort 1) (.bound 0)) }],
@@ -547,10 +551,12 @@ def pickValued (w8 w16 : KTm) (expect : String) (name : String) : TraitCase :=
 
 def traitCases : List TraitCase := [
   { name := "a member called at a concrete receiver", sig := concreteSig, body := getOf pair "p", expect := "ok" },
-  pickValued (intConst 0 8 false) (intConst 0 16 false) "ok"
+  pickValued (.nat 0) (.nat 0) "ok"
     "an implementation's witness has the interface at its argument",
-  pickValued (intConst 0 8 false) (intConst 0 8 false) "core.check.trait"
+  pickValued (apps (c "Int.ofNat") [.nat 0]) (.nat 0) "core.check.trait"
     "an implementation's witness has the interface at another argument",
+  pickValued (intConst 0 8 false) (.nat 0) "core.check.trait"
+    "an implementation's witness has the interface at its argument's snapshot type",
   { pickCase "an implementation's witness of another type" [] pair u8 "p" "core.check.trait"
       (sig := concreteSig) with
     impls := [flagImpl, { pickImpl u8 with witness := c "Nat.zero" }, pickImpl (.int 16 false)] },
