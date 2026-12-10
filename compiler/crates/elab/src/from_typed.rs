@@ -1815,6 +1815,7 @@ impl Types<'_> {
                 },
             },
             t::Ty::Proof(_) => return unsupported(node, "a proof in this position"),
+            t::Ty::Snap(_) => return unsupported(node, "a snapshot"),
         })
     }
 

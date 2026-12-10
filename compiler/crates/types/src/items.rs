@@ -47,6 +47,9 @@ pub struct Generic {
     pub maybe_linear: bool,
     /// `T: Copy`
     pub copy: bool,
+    /// `T: Logical`: its snapshot is itself (`types.logical.snapshot`)
+    #[serde(default)]
+    pub logical: bool,
     pub bound_nodes: Vec<u32>,
     /// The default written after `=` (`gen.param.default`), a node of the
     /// declaring file.
@@ -1506,6 +1509,19 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                     "Nat" => Kind::Nat,
                     "Int" => Kind::LogicInt,
                     "Prop" => Kind::Prop,
+                    "Snap" => {
+                        let arg = match self.args(n).first() {
+                            Some(&t) => t,
+                            None => self.unknown(),
+                        };
+                        let reader = self.reader;
+                        return crate::snap_of(
+                            &mut *self.interner,
+                            |id| declared_class(reader, id).2,
+                            self.generics,
+                            arg,
+                        );
+                    }
                     _ => {
                         self.args(n);
                         return self.unknown();
@@ -1808,6 +1824,7 @@ pub(crate) fn read_generics(
             opaque_index: None,
             maybe_linear: false,
             copy: false,
+            logical: false,
             bound_nodes: p
                 .child(K::Bounds)
                 .into_iter()
@@ -1840,6 +1857,8 @@ pub(crate) fn read_generics(
                             generic.maybe_linear = true;
                         } else if std == "Copy" {
                             generic.copy = true;
+                        } else if std == "Logical" {
+                            generic.logical = true;
                         }
                     }
                     Some(d) if logical_bound(reader, d) => {
@@ -1872,6 +1891,7 @@ pub(crate) fn self_generic() -> Generic {
         opaque_index: None,
         maybe_linear: true,
         copy: false,
+        logical: false,
         bound_nodes: Vec::new(),
         default: None,
         in_contract: false,
@@ -2405,6 +2425,7 @@ fn collect_file(
             opaque_index: None,
             maybe_linear: true,
             copy: false,
+            logical: false,
             bound_nodes: vec![],
             default: None,
             in_contract: false,
@@ -3010,6 +3031,7 @@ fn function(
                     opaque_index: Some(opaque),
                     maybe_linear: false,
                     copy: true,
+                    logical: false,
                     bound_nodes: Vec::new(),
                     default: None,
                     in_contract: false,
