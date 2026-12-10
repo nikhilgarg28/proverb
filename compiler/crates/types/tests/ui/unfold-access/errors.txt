@@ -1,0 +1,51 @@
+error[P0250]: this declaration may not open the body of `triple`
+  --> app/main.prvb:13:43
+   |
+13 | logic fn tripled(n: Nat) -> Nat { unfold!(triple(n)) }
+   |                                           ^^^^^^^^^ opened here
+   |
+   = `triple` may be opened only in the module that declares it and the modules inside it
+help: state the fact you need as a lemma beside the function, and use the lemma here
+
+error[P0250]: this declaration may not open the body of `size`
+  --> app/main.prvb:24:48
+   |
+24 | logic fn size_outside(n: Nat) -> Nat { unfold!(S::size(n)) }
+   |                                                ^^^^^^^^^^ opened here
+   |
+   = an implementation's member may be opened only by a member of an implementation for the same type
+help: state the fact you need as a lemma in the implementation, and use the lemma here
+
+error[P0250]: this declaration may not open the body of `size`
+  --> app/main.prvb:30:52
+   |
+30 |     logic fn from_default(n: Nat) -> Nat { unfold!(S::size(n)) }
+   |                                                    ^^^^^^^^^^ opened here
+   |
+   = a trait's default has no implementation's context
+help: state the fact you need as a lemma in the implementation, and use the lemma here
+
+error[P0250]: this declaration may not open the body of `twice`
+  --> app/main.prvb:46:52
+   |
+46 |     logic fn default_open(n: Nat) -> Nat { unfold!(<S as Measure>::twice(n)) }
+   |                                                    ^^^^^^^^^^^^^^^^^^^^^^^^ opened here
+   |
+   = the implementation takes the trait's default for `twice`, which has no implementation's context
+help: supply the member in the implementation to open it
+
+error[P0250]: this declaration may not open the body of `measure`
+  --> app/main.prvb:50:61
+   |
+50 | logic fn abstract_open<M: Measure>(n: Nat) -> Nat { unfold!(M::measure(n)) }
+   |                                                             ^^^^^^^^^^^^^ opened here
+   |
+   = the call is resolved through a bound, so no implementation's body is known here
+help: open the body where the implementation is known, or use the trait's declared contract
+
+error[P0249]: `plain` has no logical body to open
+  --> app/main.prvb:54:46
+   |
+54 | logic fn plain_open(n: Nat) -> Nat { unfold!(plain(1)) }
+   |                                              ^^^^^^^^ only a logic function's body can be opened; a run-time function's cannot
+
