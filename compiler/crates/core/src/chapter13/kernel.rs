@@ -1285,17 +1285,24 @@ impl<'p> Impls<'p, '_> {
     /// the type its implementation gives, and of a type parameter by the
     /// type a bound in scope fixes it to (`Kernel.normTy`).
     pub fn norm_ty(&self, t: &Ty) -> Ty {
-        let all = |ts: &[Ty]| ts.iter().map(|t| self.norm_ty(t)).collect::<Vec<_>>();
+        self.norm_in(t, &[])
+    }
+
+    /// [`Impls::norm_ty`], with the projections of type parameters being
+    /// replaced now in `seen`: a binding that leads back to one of them
+    /// leaves it as written, so normalizing ends (`Kernel.normTyIn`).
+    fn norm_in(&self, t: &Ty, seen: &[Ty]) -> Ty {
+        let all = |ts: &[Ty]| ts.iter().map(|t| self.norm_in(t, seen)).collect::<Vec<_>>();
         match t {
             Ty::Ptr { target } => Ty::Ptr {
-                target: Box::new(self.norm_ty(target)),
+                target: Box::new(self.norm_in(target, seen)),
             },
             Ty::Array { elem, len } => Ty::Array {
-                elem: Box::new(self.norm_ty(elem)),
+                elem: Box::new(self.norm_in(elem, seen)),
                 len: len.clone(),
             },
             Ty::Slice { elem } => Ty::Slice {
-                elem: Box::new(self.norm_ty(elem)),
+                elem: Box::new(self.norm_in(elem, seen)),
             },
             Ty::Tuple { elems } => Ty::Tuple { elems: all(elems) },
             Ty::Named {
@@ -1310,11 +1317,11 @@ impl<'p> Impls<'p, '_> {
             Ty::FnPtr { modes, params, ret } => Ty::FnPtr {
                 modes: modes.clone(),
                 params: all(params),
-                ret: Box::new(self.norm_ty(ret)),
+                ret: Box::new(self.norm_in(ret, seen)),
             },
             Ty::ExternFn { params, ret } => Ty::ExternFn {
                 params: all(params),
-                ret: Box::new(self.norm_ty(ret)),
+                ret: Box::new(self.norm_in(ret, seen)),
             },
             Ty::Assoc {
                 r#trait,
@@ -1332,16 +1339,21 @@ impl<'p> Impls<'p, '_> {
                 match ts.split_first() {
                     None => kept(),
                     Some((recv @ Ty::Param { .. }, rest)) => {
-                        match self.fixed(recv, r#trait, rest, name) {
-                            Some(u) => self.norm_ty(&u),
-                            None => kept(),
+                        let me = kept();
+                        if seen.contains(&me) {
+                            return me;
+                        }
+                        let seen: Vec<Ty> = seen.iter().cloned().chain([me.clone()]).collect();
+                        match self.fixed(recv, r#trait, rest, name, &seen) {
+                            Some(u) => self.norm_in(&u, &seen),
+                            None => me,
                         }
                     }
                     Some((recv, rest)) => {
                         match self.impl_at(recv, r#trait, rest).and_then(|(m, s)| {
                             lookup(&m.assoc_tys, name.as_str()).map(|u| u.subst(&s, &[]))
                         }) {
-                            Some(u) => self.norm_ty(&u),
+                            Some(u) => self.norm_in(&u, seen),
                             None => kept(),
                         }
                     }
@@ -1354,7 +1366,7 @@ impl<'p> Impls<'p, '_> {
     /// The type a bound in scope on the type parameter `recv` fixes its
     /// associated type `I<args>::name` to, through the supertraits the
     /// bound brings (`Kernel.fixedBy`).
-    fn fixed(&self, recv: &Ty, i: &str, args: &[Ty], name: &str) -> Option<Ty> {
+    fn fixed(&self, recv: &Ty, i: &str, args: &[Ty], name: &str, seen: &[Ty]) -> Option<Ty> {
         let Ty::Param { name: a } = recv else {
             return None;
         };
@@ -1366,7 +1378,10 @@ impl<'p> Impls<'p, '_> {
             .find_map(|c| {
                 let same = c.r#trait == i
                     && c.args.len() == args.len()
-                    && c.args.iter().zip(args).all(|(x, y)| &self.norm_ty(x) == y);
+                    && c.args
+                        .iter()
+                        .zip(args)
+                        .all(|(x, y)| &self.norm_in(x, seen) == y);
                 if same {
                     lookup(&c.bindings, name).cloned()
                 } else {

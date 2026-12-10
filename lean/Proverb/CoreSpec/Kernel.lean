@@ -710,43 +710,59 @@ partial def implAt (P : Program) (recv : Ty) (I : String) (args : List Ty) : Opt
   | _ => none
 
 /-- The type a bound in scope on the type parameter `recv` fixes its
-associated type `I<args>::N` to, through the supertraits the bound brings. -/
-partial def fixedBy (P : Program) (recv : Ty) (I N : String) (args : List Ty) : Option Ty :=
+associated type `I<args>::N` to, through the supertraits the bound brings;
+`seen` as in `normTyIn`. -/
+partial def fixedBy (P : Program) (seen : List Ty) (recv : Ty) (I N : String) (args : List Ty) :
+    Option Ty :=
   match recv with
   | .param a =>
     ((P.scope.filter (·.name == a)).flatMap fun q => q.bounds.flatMap (P.closureAt recv)).findSome? fun c =>
-      if c.trait == I && c.args.length == args.length && c.args.map (normTy P) == args
+      if c.trait == I && c.args.length == args.length && c.args.map (normTyIn P seen) == args
       then c.bindings.lookup N else none
   | _ => none
 
-/-- A type with each associated type of a concrete receiver replaced by
-the type its implementation gives, and of a type parameter by the type a
-bound in scope fixes it to (`core.ty.assoc`, `core.check.trait`). Any other
-associated type of a type parameter stays as written. -/
-partial def normTy (P : Program) : Ty → Ty
-  | .ptr T => .ptr (normTy P T)
-  | .array T n => .array (normTy P T) n
-  | .slice T => .slice (normTy P T)
-  | .tuple Ts => .tuple (Ts.map (normTy P))
-  | .named n ts is => .named n (ts.map (normTy P)) is
-  | .fnPtr ms ps r => .fnPtr ms (ps.map (normTy P)) (normTy P r)
-  | .externFn ps r => .externFn (ps.map (normTy P)) (normTy P r)
+/-- `normTy`, with the projections of type parameters being replaced now in
+`seen`: a binding that leads back to one of them leaves it as written, so
+normalizing ends. -/
+partial def normTyIn (P : Program) (seen : List Ty) : Ty → Ty
+  | .ptr T => .ptr (normTyIn P seen T)
+  | .array T n => .array (normTyIn P seen T) n
+  | .slice T => .slice (normTyIn P seen T)
+  | .tuple Ts => .tuple (Ts.map (normTyIn P seen))
+  | .named n ts is => .named n (ts.map (normTyIn P seen)) is
+  | .fnPtr ms ps r => .fnPtr ms (ps.map (normTyIn P seen)) (normTyIn P seen r)
+  | .externFn ps r => .externFn (ps.map (normTyIn P seen)) (normTyIn P seen r)
   | .assoc I N ts is =>
-    let ts := ts.map (normTy P)
+    let ts := ts.map (normTyIn P seen)
     match ts with
     | recv :: args =>
       match recv with
       | .param _ =>
-        match fixedBy P recv I N args with
-        | some T => normTy P T
-        | none => .assoc I N ts is
+        let me : Ty := .assoc I N ts is
+        if seen.contains me then me
+        else
+          let seen := seen ++ [me]
+          match fixedBy P seen recv I N args with
+          | some T => normTyIn P seen T
+          | none => me
       | _ =>
         match (implAt P recv I args).bind (fun (i, σ) =>
             (i.assocTys.lookup N).map (·.subst σ id id)) with
-        | some T => normTy P T
+        | some T => normTyIn P seen T
         | none => .assoc I N ts is
     | [] => .assoc I N ts is
   | T => T
+
+/-- A type with each associated type of a concrete receiver replaced by
+the type its implementation gives, and of a type parameter by the type a
+bound in scope fixes it to (`core.ty.assoc`, `core.check.trait`). Any other
+associated type of a type parameter stays as written.
+
+The implementation functions here are `partial`: finding an
+implementation and normalizing call on each other, and they end by the
+form rules (`core.check.impl.founded`, RFC 0044) and the `seen` list,
+which is not a measure Lean sees. -/
+partial def normTy (P : Program) (t : Ty) : Ty := normTyIn P [] t
 end
 
 def implOf (P : Program) (recv : Ty) (I : String) (args : List Ty) : Option Impl :=

@@ -515,6 +515,10 @@ def bindingCases : List TraitCase :=
     { base with name := "an associated type of a bound that fixes none stays opaque"
                 fns := [("pair_get", pairGetSig), ("fixed", fixedSig "Flag")], body := retBool true
                 expect := "core.check.copy" },
+    { base with name := "a bound that fixes an associated type to itself"
+                fns := [("pair_get", pairGetSig),
+                  ("fixed", fixedSig { trait := "Flag", bindings := [("Out", outOf (.param "T"))] })]
+                body := retBool true, expect := "core.check.copy" },
     { base with name := "a call where the implementation gives the type the bound fixes"
                 body := fixedCall pair },
     { base with name := "a call where the implementation gives another type than the bound fixes"
