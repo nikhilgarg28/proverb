@@ -1,0 +1,16 @@
+{
+  "question": "May configuration remove one generic parameter of a function?",
+  "spec": [
+    "cfg.placement"
+  ],
+  "rfc": "0050",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\nversion=\"1.0.0\"\n",
+    "app/src/lib.prvb": "pub fn f<T, #[cfg(debug_assertions)] U>(x: T) -> T { x }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "configuration cannot change a signature"
+  }
+}
