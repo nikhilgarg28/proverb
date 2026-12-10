@@ -251,7 +251,7 @@ tables agree with the witnesses is proved in erasure, not in the core.
 | `core.any.close` | `litmus-packages/core-any/shared-open-keeps-content.accept.json`, `litmus-packages/core-any/exclusive-open-forgets-content.reject.json` |
 | `core.any.exit` | `litmus-packages/core-any/borrow-into-payload.accept.json`, `litmus-packages/core-any/consume-before-exit.accept.json`, `litmus-packages/core-any/linear-payload-leaks.reject.json`, `litmus-packages/core-any/hidden-type-leaves-open.reject.json`, `litmus-packages/core-any/held-linear-hidden.reject.json` |
 | `core.any.held` | `litmus-packages/core-any/held-open.accept.json`, `litmus-packages/core-any/held-discard-dropped.accept.json`, `litmus-packages/core-any/held-without-permission-dropped.reject.json` |
-| `core.any.kernel` | `litmus-packages/core-any/equal-snapshots-equal-models.accept.json`, `litmus-packages/core-any/held-without-permission-dropped.reject.json` |
+| `core.any.kernel` | `litmus-packages/core-any/equal-snapshots-equal-models.accept.json`, `litmus-packages/core-any/models-unknown.reject.json` |
 | `core.any.dyn` | `litmus-packages/core-any/construct-and-open.accept.json` |
 | `core.syntax.types` | `litmus-packages/core-any/construct-and-open.accept.json` |
 | `core.syntax.places` | `litmus-packages/core-any/construct-and-open.accept.json`, `litmus-packages/core-any/open-enum-payload.accept.json` |
