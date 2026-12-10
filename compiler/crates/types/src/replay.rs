@@ -456,6 +456,14 @@ fn shift(d: &proverb_syntax::Diagnostic, by: i64) -> Option<proverb_syntax::Diag
     Some(d)
 }
 
+/// A table's entries in the order of their nodes, so that the same
+/// result always encodes to the same bytes (`--verify-incremental`).
+fn sorted<V>(table: &FastMap<u32, V>) -> Vec<(&u32, &V)> {
+    let mut entries: Vec<_> = table.iter().collect();
+    entries.sort_unstable_by_key(|(node, _)| **node);
+    entries
+}
+
 pub(crate) fn encode_body(
     sigs: &Sigs,
     world: &World,
@@ -479,14 +487,12 @@ pub(crate) fn encode_body(
             .then(|| index - decl.index())
     };
     let mut ty = |ty| import_type(&mut arena, from, ty, &mut memo);
-    let exprs = body
-        .exprs
-        .iter()
+    let exprs = sorted(&body.exprs)
+        .into_iter()
         .map(|(&index, &value)| Some((node(index)?, ty(value))))
         .collect::<Option<_>>()?;
-    let pats = body
-        .pats
-        .iter()
+    let pats = sorted(&body.pats)
+        .into_iter()
         .map(|(&index, &value)| Some((node(index)?, ty(value))))
         .collect::<Option<_>>()?;
     let props = body
@@ -504,9 +510,8 @@ pub(crate) fn encode_body(
         .iter()
         .map(|&index| node(index))
         .collect::<Option<Vec<_>>>()?;
-    let locals = body
-        .locals
-        .iter()
+    let locals = sorted(&body.locals)
+        .into_iter()
         .map(|(&index, value)| {
             Some((
                 node(index)?,
@@ -517,9 +522,8 @@ pub(crate) fn encode_body(
             ))
         })
         .collect::<Option<_>>()?;
-    let calls: Vec<EncodedCall> = body
-        .calls
-        .iter()
+    let calls: Vec<EncodedCall> = sorted(&body.calls)
+        .into_iter()
         .map(|(&index, call)| {
             let impls = match &call.impls {
                 Some(impls) => Some(
@@ -540,14 +544,12 @@ pub(crate) fn encode_body(
         })
         .collect::<Option<_>>()?;
     let start = decl.span().start;
-    let call_input_indices = body
-        .call_input_indices
-        .iter()
+    let call_input_indices = sorted(&body.call_input_indices)
+        .into_iter()
         .map(|(&index, inputs)| Some((node(index)?, inputs.clone())))
         .collect::<Option<_>>()?;
-    let lends = body
-        .lends
-        .iter()
+    let lends = sorted(&body.lends)
+        .into_iter()
         .map(|(&index, lending)| Some((node(index)?, node(lending.place)?, lending.mode)))
         .collect::<Option<_>>()?;
     let summaries = checked

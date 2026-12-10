@@ -2180,6 +2180,33 @@ fn a_build_after_a_check_reuses_its_bodies() {
     assert_reuse(&build, "typed-body", typed, 0);
 }
 
+/// `--verify-incremental` checks every reused body again and finds it
+/// the same (RFC 0056).
+#[test]
+fn verified_reuse_agrees_with_a_fresh_check() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"verified\"\n");
+    w.write(
+        "src/other.prvb",
+        "pub struct P { pub x: u32 }\npub fn value(p: P) -> u32 { p.x }",
+    );
+    let main = |value: &str| {
+        w.write(
+            "src/main.prvb",
+            format!(
+                "mod other;\nfn main() -> u32 {{ if other::value(other::P {{ x: {value} }}) == 17u32 {{ 0u32 }} else {{ 1u32 }} }}"
+            ),
+        )
+    };
+    let check = || w.run(&["check", "--verify-incremental", "--timings"]);
+    main("17u32");
+    let cold = success(check());
+    let (_, typed) = reuse_counts(&cold, "typed-body");
+    main("(17u32)");
+    assert_reuse(&success(check()), "typed-body", typed - 1, 1);
+}
+
 #[test]
 fn warm_source_replay_keeps_shifted_functions_and_other_module_signatures() {
     let w = Workspace::new();
