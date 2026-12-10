@@ -1,0 +1,16 @@
+{
+  "question": "Is an undeclared trait impl whose head is an implementation's alias of a type other modules name rejected?",
+  "spec": [
+    "mod.spec.private"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m { pub trait Tag { fn f() -> u32; } }\nimpl mod m {\n    type Hidden = u32;\n    impl Tag for Hidden { fn f() -> u32 { 1 } }\n}\npub fn use_it() -> u32 { <u32 as m::Tag>::f() }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`impl Tag for Hidden`"
+  }
+}

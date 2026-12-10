@@ -72,7 +72,7 @@ pub(crate) fn opaque_type(
     if decl.child(K::WhereClause).is_some() || decl.child(K::Params).is_some() {
         return None;
     }
-    let builtin = |path: Node<'_>| {
+    let builtin = |file, path: Node<'_>| {
         if path.child(K::ValueArgs).is_some()
             || path.children().any(|n| n.child(K::GenericArgs).is_some())
         {
@@ -83,18 +83,27 @@ pub(crate) fn opaque_type(
             .filter(|n| n.kind() == K::PathSeg)
             .last()?
             .child(K::Ident)?;
-        let Def::Builtin(i) = resolved_at(resolved, item.file, token.index())? else {
+        let Def::Builtin(i) = resolved_at(resolved, file, token.index())? else {
             return None;
         };
         Some(proverb_resolve::names::BUILTIN[i as usize].0)
     };
-    for bound in decl
+    // an open struct's classes are written in its spec
+    let (class_file, class_node) = resolved.world.attributed(adt.item);
+    for bound in resolved
+        .world
+        .file(class_file)
+        .parsed
+        .tree
+        .node(class_node)
         .child(K::Bounds)?
         .children()
         .filter(|n| n.kind() == K::Bound)
     {
-        if !matches!(builtin(bound.child(K::PathType)?)?, "Logical" | "Copy")
-            || bound.child(K::Bang).is_some()
+        if !matches!(
+            builtin(class_file, bound.child(K::PathType)?)?,
+            "Logical" | "Copy"
+        ) || bound.child(K::Bang).is_some()
             || bound.child(K::Question).is_some()
         {
             return None;
@@ -106,7 +115,7 @@ pub(crate) fn opaque_type(
     };
     let source_type = field.child(K::PathType)?;
     let name = format!("$source opaque type {}", adt.item.0);
-    let representation = match builtin(source_type) {
+    let representation = match builtin(item.file, source_type) {
         Some("Nat") => c("Nat"),
         Some("Int") => c("Int"),
         _ if !asset_family => {

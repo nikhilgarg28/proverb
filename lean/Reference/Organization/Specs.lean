@@ -52,6 +52,8 @@ structure Entry where
 structure Generic where
   name : String
   bounds : List Term := []
+  /-- the default written after `=` -/
+  default : Option Term := none
   deriving BEq, Repr, FromJson, ToJson, Inhabited
 
 /-- A resolved function signature. -/
@@ -108,6 +110,8 @@ structure Item where
   ext : Bool := false
   /-- derives and classes written on it -/
   attributes : List String := []
+  /-- a struct's generic parameters, with their classes, bounds and defaults -/
+  generics : List Generic := []
   deriving BEq, Repr, FromJson, ToJson, Inhabited
 
 /-- A name written in the spec outside a function body (`mod.spec.closed`). -/
@@ -231,7 +235,8 @@ def Sig.normal (defs : List Definition) (s : Sig) : Sig :=
   let σ := s.binders.zipIdx.map fun (n, i) => (n, s!"#{i}")
   let t := fun (x : Term) => (x.expand defs).rename σ
   { s with
-    generics := s.generics.map fun g => { name := "", bounds := g.bounds.map t }
+    generics := s.generics.map fun g =>
+      { name := "", bounds := g.bounds.map t, default := g.default.map t }
     params := s.params.map fun p => { p with name := "", ty := t p.ty }
     results := s.results.map fun p => { p with name := "", ty := t p.ty }
     needs := s.needs.map fun e => { e with prop := t e.prop }
@@ -281,10 +286,16 @@ def violations (m : Module) : List Violation := Id.run do
         | .function, some a, some b =>
           if !restates m.definitions a b then out := out ++ [v "mod.spec.restate" i.name]
         | .struct, _, _ =>
-          let listed := s.fields
-          let prefixOk := listed.length <= i.fields.length &&
-            (i.fields.take listed.length) == listed
-          if !prefixOk || !i.attributes.isEmpty then
+          -- the same generic parameters, up to their names, then the
+          -- listed fields first
+          let header : Item → Sig := fun x =>
+            { generics := x.generics, params := x.fields.map (fun f => Param.mk f.name "" f.ty) }
+          let (a, b) := ((header s).normal m.definitions, (header i).normal m.definitions)
+          let listed := a.params
+          let prefixOk := listed.length <= b.params.length &&
+            (b.params.take listed.length) == listed
+          let names := s.fields.map (·.name) == (i.fields.take s.fields.length).map (·.name)
+          if a.generics != b.generics || !prefixOk || !names || !i.attributes.isEmpty then
             out := out ++ [v "mod.spec.fields" i.name]
         | _, _, _ => pure ()
   -- declared `impl`s and the blocks that restate them

@@ -623,6 +623,25 @@ pub fn load(
         eprintln!("{}", crate::denied_warnings(warnings.len()));
         return Err(Failure::reported());
     }
+    // a crate with a module that has no implementation is checked, and
+    // produces no artifact (`mod.spec.complete`)
+    if options.mode != crate::build_options::Mode::Check || options.test_build {
+        let incomplete = resolved.incomplete_modules();
+        for (file, at, name) in &incomplete {
+            let d = Diagnostic::new(
+                proverb_resolve::codes::INCOMPLETE_CRATE,
+                format!("the module `{name}` has no implementation"),
+                *at,
+                "a spec with open items",
+            )
+            .note("a crate with a module that has no implementation is checked, and is not built, tested, run or used as a dependency")
+            .help(format!("write `impl mod {name}`, or check the crate with `proverb check`"));
+            report_source(&resolved, file.0 as usize, &d, options.json);
+        }
+        if !incomplete.is_empty() {
+            return Err(Failure::reported());
+        }
+    }
     source_entry(&resolved, &checked, options)?;
     if options.chapter13 {
         let main = root_main(&resolved, &checked)

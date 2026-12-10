@@ -412,6 +412,21 @@ impl Resolved {
         specs::implementation_trait(&self.world, module, trait_id)
     }
 
+    /// `mod.spec.private` for the `impl` blocks written inside an
+    /// implementation and declared by no spec, each given with whether its
+    /// implementing type, as type checking reads it, has as its outermost
+    /// constructor a type declared inside an implementation.
+    pub fn private_impls(&self, blocks: &[(FileId, u32, bool)]) -> Vec<(FileId, Diagnostic)> {
+        specs::private_impls(&self.world, &self.files, blocks)
+    }
+
+    /// The outermost modules whose spec has an open item and that have no
+    /// implementation (`mod.spec.complete`): where each is declared, and its
+    /// name. A crate that has one is not built, tested or run.
+    pub fn incomplete_modules(&self) -> Vec<(FileId, Span, String)> {
+        specs::incomplete_modules(&self.world)
+    }
+
     /// Whether a file is written inside an implementation (`mod.spec`).
     pub fn inside_implementation(&self, file: FileId) -> bool {
         specs::inside_implementation(&self.world, file)

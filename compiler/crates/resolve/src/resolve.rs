@@ -654,10 +654,11 @@ impl<'w> R<'w> {
                     if it.kind == ItemKind::Interface {
                         continue;
                     }
-                    let f = self.w.file(it.file);
-                    let decl = f.parsed.tree.node(it.node);
+                    // an open struct's classes are written in its spec
+                    let (file, node) = self.w.attributed(id);
+                    let decl = self.w.file(file).parsed.tree.node(node);
                     crate::package::is_perm_record(decl) || decl.child(Kind::Bounds).is_some_and(|bs| {
-                        let mut r = Self::imported_file(self.w, it.file);
+                        let mut r = Self::imported_file(self.w, file);
                         r.type_namespace = true;
                         bs.children().flat_map(|b| b.children()).filter(|b| b.kind() == Kind::PathType)
                             .any(|p| matches!(r.path(&r.segments(p), absolute_path(p)), Def::Builtin(i) if BUILTIN[i as usize].0 == "Logical" && BUILTIN[i as usize].1 == "class"))
