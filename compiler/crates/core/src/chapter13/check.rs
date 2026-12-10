@@ -3827,7 +3827,16 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
             op,
             mode: mode @ (Wrapping | Overflowing),
         },
-        [(a, Ty::Int { width: w, signed: true }), (b, tb)],
+        [
+            (
+                a,
+                Ty::Int {
+                    width: w,
+                    signed: true,
+                },
+            ),
+            (b, tb),
+        ],
     ) = (i, ins)
     {
         let w = *w;
