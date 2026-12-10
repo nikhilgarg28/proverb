@@ -1,0 +1,19 @@
+{
+  "question": "Is a destructured type rejected as the witness of a trait value bounded by a trait outside its original bound, even when a blanket impl covers it?",
+  "spec": [
+    "core.any.construct",
+    "gen.any.construct"
+  ],
+  "rfc": "0022",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\ntrait Tag { fn tag(&self) -> u32; }\nimpl<X: Show> Tag for X { fn tag(&self) -> u32 { self.show() } }\n\nfn retag(d: Any<|S: Show| Box<S>>) -> Any<|S: Tag| Box<S>> {\n    let Any::<T>(b) = d;\n    Any(b)\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern) is not implemented; this is paper source for RFC 0022's core rules. `Box` is the RFC's assumed declaration."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`T` was hidden under `Show`, not `Tag`"
+  }
+}
