@@ -1,0 +1,7 @@
+//~ question: Does `linear` read an implication in scope?
+//~ spec: logic.hole.linear.never
+//~ rfc: 0047
+
+logic fn contra(x: Nat, h: @(x >= 5 ==> x === 0)) -> @(x <= 4) { _ } //~ error[P0312]: no fact in scope proves
+
+fn main() {}
