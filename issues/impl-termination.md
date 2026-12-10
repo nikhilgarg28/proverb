@@ -1,7 +1,8 @@
 # Termination of implementations by their form
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner’s acceptance of RFC 0044 on 2026-12-09, recorded on PR #158
 - **Blocks:** RFC 0044; removing the size-change analysis from the type checker and Core
 - **Rules:** `core.check.impl.founded`, `core.check.impl.founded.assoc`, `core.check.trait.acyclic`, `gen.derive.impl`
 
@@ -31,3 +32,10 @@ proposes it.
 The owner chose the syntactic rule over the size-change analysis, for
 compile time, with no built-in exceptions for `ModelOf` or derive. The
 RFC was written as a draft.
+
+### 2026-12-09, acceptance
+
+The owner accepted RFC 0044 with every recommended option, T1 (a) to
+T7 (a). The size-change analysis and the per-call termination checks
+go; implementations, associated type definitions, required traits and
+derives are checked by their form alone, with no built-in exceptions.
