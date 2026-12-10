@@ -1,0 +1,10 @@
+//~ exit 0
+// `linear` over constants past `i128`: a `u128` snapshot's bound is
+// 2^128 - 1, and one more is 2^128 (`logic.hole.linear`).
+fn next(a: u128, b: u128) -> u32
+    needs(@(a + 1 <= b))
+    gives(@(a + 2 <= 340282366920938463463374607431768211455 + 1))
+{
+    0
+}
+fn main() -> u32 { next(1, 2) }
