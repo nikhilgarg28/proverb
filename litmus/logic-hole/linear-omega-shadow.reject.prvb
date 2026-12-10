@@ -1,0 +1,10 @@
+//~ question: Does `linear` find refutations that need the omega test's shadows?
+//~ spec: logic.hole.linear.method
+//~ rfc: 0045
+
+// No integers satisfy both, but rational ones do, and `linear` searches no
+// case distinction on the atoms' values.
+logic fn none(x: Nat, y: Nat, a: @(27 <= 11 * x + 13 * y && 11 * x + 13 * y <= 45),
+    b: @(7 * x + 10 <= 9 * y + 14 && 9 * y <= 7 * x + 10)) -> @false { _ } //~ error[P0312]: no fact in scope proves
+
+fn main() {}
