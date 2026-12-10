@@ -709,6 +709,19 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         if checked.lock().is_ok_and(|c| c.contains(&key)) {
             return Ok(());
         }
+        // no query runs over a trait that requires itself, or one whose
+        // implementations define an associated type against the rule: each
+        // is reported, and working it out might not end
+        for d in &key {
+            if let Dependency::Trait(id) = d {
+                if self.sigs.self_requiring_traits.contains(id) {
+                    return Err("a trait requires itself".into());
+                }
+                if self.sigs.invalid_associated_traits.contains(id) {
+                    return Err("an associated type defined against its rule".into());
+                }
+            }
+        }
         matching::check_coherence(&self.program.generics.impls)?;
         declarations::check(&self.program)?;
         if let Ok(mut c) = checked.lock() {
@@ -1440,8 +1453,16 @@ mod tests {
             files: vec![("main.prvb".into(), text.into())],
         }]);
         assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-        let sigs = crate::items::collect(&resolved, 1);
+        let mut sigs = crate::items::collect(&resolved, 1);
         assert!(sigs.diags.is_empty(), "{:?}", sigs.diags);
+        let founded = crate::founded::check(
+            &Reader {
+                resolved: &resolved,
+            },
+            &sigs,
+        );
+        sigs.invalid_associated_traits = founded.rejected;
+        sigs.self_requiring_traits = founded.self_requiring;
         let scope = sigs.fns.iter().find(|f| f.name == "query").unwrap();
         let mut types = Types::new(&sigs.interner);
         let normalized = normalize(
@@ -1498,13 +1519,12 @@ mod tests {
             "trait Missing {} impl Family for char where char:Missing { type Out=u32; }",
             "impl<T: Family> Family for (T,) { type Out=<((T,),) as Family>::Out; }",
         ] {
-            assert!(
-                query(&format!(
-                    "{source} {invalid} fn query() -> <bool as Family>::Out;"
-                ))
-                .is_err(),
-                "{invalid}"
-            );
+            // refused, or the projection of a trait with a definition
+            // against its rule, which is not worked out
+            let result = query(&format!(
+                "{source} {invalid} fn query() -> <bool as Family>::Out;"
+            ));
+            assert!(matches!(result, Err(_) | Ok(Kind::Error)), "{invalid}");
         }
     }
     #[test]
