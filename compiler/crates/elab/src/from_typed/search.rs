@@ -97,26 +97,37 @@ fn facts(l: &[(String, c::LogicalTy)]) -> Vec<(c::Tm, c::Tm)> {
             }
         }
         // A comparison decided `false` is its negation, by the decider's
-        // `refute` lemma; `x != 0` is also `1 <= x` on `Nat`.
+        // `refute` lemma (which is read on as a fact itself); `x != 0` is
+        // also `1 <= x` on `Nat`.
         if let c::Tm::IsBool { t: d, value: false } = &t
-            && let Some(("Nat.beq", _, args)) = spine(d)
+            && let Some((name, _, args)) = spine(d)
             && let &[x, y] = args.as_slice()
         {
-            let eq = c::kernel::eq(konst("Nat"), x.clone(), y.clone());
-            let ne = apps(konst("Nat.beq.refute"), [x.clone(), y.clone(), p.clone()]);
-            if matches!(y, c::Tm::Nat { n } if n == "0") {
-                out.push((
-                    apps(konst("Nat.pos_of_ne_zero'"), [x.clone(), ne.clone()]),
-                    apps(konst("Nat.le"), [c::Tm::Nat { n: "1".into() }, x.clone()]),
-                ));
-            }
-            out.push((
-                ne,
-                c::Tm::Pi {
-                    domain: Box::new(eq),
+            let prop = match name {
+                "Nat.ble" => Some(apps(konst("Nat.le"), [x.clone(), y.clone()])),
+                "Int.ble" => Some(apps(konst("Int.le"), [x.clone(), y.clone()])),
+                "Int.blt" => Some(apps(konst("Int.lt"), [x.clone(), y.clone()])),
+                "Nat.beq" => Some(c::kernel::eq(konst("Nat"), x.clone(), y.clone())),
+                "Int.beq" => Some(c::kernel::eq(konst("Int"), x.clone(), y.clone())),
+                _ => None,
+            };
+            if let Some(prop) = prop {
+                let ne = apps(
+                    konst(&format!("{name}.refute")),
+                    [x.clone(), y.clone(), p.clone()],
+                );
+                if name == "Nat.beq" && matches!(y, c::Tm::Nat { n } if n == "0") {
+                    out.push((
+                        apps(konst("Nat.pos_of_ne_zero'"), [x.clone(), ne.clone()]),
+                        apps(konst("Nat.le"), [c::Tm::Nat { n: "1".into() }, x.clone()]),
+                    ));
+                }
+                let not = c::Tm::Pi {
+                    domain: Box::new(prop),
                     body: Box::new(konst("False")),
-                },
-            ));
+                };
+                split(ne, not, depth, out);
+            }
         }
         // `!(b < a)`, the fact `!a` of `a || b`, is also `a <= b`.
         if let Some(d) = negation(&t)
@@ -257,8 +268,10 @@ pub(super) fn derive(
         .or_else(|| congruence(k, l, goal))
         .or_else(|| refine(k, l, goal))
         .or_else(|| contradiction(k, l, goal))
+        .or_else(|| absurd(k, l, goal))
         .or_else(|| complete(k, l, goal))
         .or_else(|| intro(k, l, goal))
+        .or_else(|| cases(k, l, goal))
     {
         return Some(t);
     }
@@ -1385,4 +1398,123 @@ fn linear_le(
         ],
     );
     k.has_type(l, &proof, &goal).then_some(proof)
+}
+
+/// The goal by cases on a fact that is a logical `if` (`logic.if`): the
+/// fact `h : Bool.rec M F T c (refl c)` (the `if` on the decider `c`,
+/// each branch under the decision) gives, in each case of `c`, that
+/// branch's proposition and the decision, and the goal is derived in both
+/// without `h`, so a search splits on each such fact at most once.
+fn cases(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm) -> Option<c::Tm> {
+    use super::holes::shift;
+    for (h, b) in l.iter().rev() {
+        let c::LogicalTy::Ty { r#type } = b else {
+            continue;
+        };
+        let Some(("Bool.rec", [1], args)) = spine(r#type) else {
+            continue;
+        };
+        let [m, f, t, d, e] = args.as_slice() else {
+            continue;
+        };
+        let rest: Vec<_> = l.iter().filter(|(y, _)| y != h).cloned().collect();
+        // The case of `d` at `b`, from its branch `fun e: d = b => P`.
+        let branch = |minor: &c::Tm| -> Option<c::Tm> {
+            let c::Tm::Lam { domain, body } = minor else {
+                return None;
+            };
+            let (x, y) = (format!("$case{}", l.len()), format!("$fact{}", l.len()));
+            let fact = super::holes::instantiate(body, &c::Tm::Var { x: x.clone() });
+            let mut inner = rest.clone();
+            inner.push((
+                x.clone(),
+                c::LogicalTy::Ty {
+                    r#type: (**domain).clone(),
+                },
+            ));
+            inner.push((
+                y.clone(),
+                c::LogicalTy::Ty {
+                    r#type: fact.clone(),
+                },
+            ));
+            let p = derive(
+                k,
+                &inner,
+                &c::LogicalTy::Ty {
+                    r#type: goal.clone(),
+                },
+            )?;
+            let under = c::Tm::Lam {
+                domain: Box::new(fact),
+                body: Box::new(abstract_var(&p, &y, 0)?),
+            };
+            Some(c::Tm::Lam {
+                domain: domain.clone(),
+                body: Box::new(abstract_var(&under, &x, 0)?),
+            })
+        };
+        let (Some(no), Some(yes)) = (branch(f), branch(t)) else {
+            continue;
+        };
+        // `fun x: Bool => (e: d = x) -> Bool.rec M F T x e -> goal`
+        let motive = c::Tm::Lam {
+            domain: Box::new(c::kernel::bool_ty()),
+            body: Box::new(c::Tm::Pi {
+                domain: Box::new(c::kernel::eq(
+                    c::kernel::bool_ty(),
+                    shift(d, 1),
+                    c::Tm::Bound { i: 0 },
+                )),
+                body: Box::new(c::Tm::Pi {
+                    domain: Box::new(apps(
+                        c::kernel::c("Bool.rec", &[1]),
+                        [
+                            shift(m, 2),
+                            shift(f, 2),
+                            shift(t, 2),
+                            c::Tm::Bound { i: 1 },
+                            c::Tm::Bound { i: 0 },
+                        ],
+                    )),
+                    body: Box::new(shift(goal, 3)),
+                }),
+            }),
+        };
+        let proof = apps(
+            c::kernel::c("Bool.rec", &[0]),
+            [
+                motive,
+                no,
+                yes,
+                (*d).clone(),
+                (*e).clone(),
+                c::Tm::Var { x: h.clone() },
+            ],
+        );
+        return Some(proof);
+    }
+    None
+}
+
+/// Any goal from facts `n : P -> False` and `p : P` both in scope (the
+/// negation of a comparison its decider refuted, and the comparison).
+fn absurd(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm) -> Option<c::Tm> {
+    for (n, b) in facts(l) {
+        let Some(p) = negation(&b) else {
+            continue;
+        };
+        let Some(proof) = fact(k, l, &c::LogicalTy::Ty { r#type: p.clone() }) else {
+            continue;
+        };
+        let falsity = c::kernel::app(n, proof);
+        if *goal == konst("False") {
+            return Some(falsity);
+        }
+        return Some(apps(
+            c::kernel::c("False.elim", &[0]),
+            [goal.clone(), falsity],
+        ));
+    }
+    None
 }

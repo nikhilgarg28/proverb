@@ -1114,6 +1114,9 @@ impl Types<'_> {
                 self.hole(e.node, goal, "", s)
             }
             K::ApplyProof { proof, args } => Ok(self.apply_proof(e, proof, args, s)?.0),
+            // A field of a logical local or binder read in logic is that
+            // field: logic moves nothing.
+            K::Use { place, .. } if self.rooted_in_binder(place, s) => self.term(place, s),
             _ => unsupported(e.node, "this logical form"),
         }
     }
@@ -2639,6 +2642,8 @@ impl Types<'_> {
         match self.d.ty(ty) {
             t::Ty::Int(i) => Ok(k::c(if self.int(*i).1 { "Int" } else { "Nat" }, &[])),
             t::Ty::Bool => Ok(k::c("Bool", &[])),
+            // as Core models it (`Kernel::model_of_ty`)
+            t::Ty::Tuple(ts) if ts.is_empty() => Ok(k::unit_ty()),
             _ => self.logical_type(node, ty),
         }
     }
