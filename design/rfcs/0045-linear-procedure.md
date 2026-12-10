@@ -46,8 +46,11 @@ See `logic.hole.linear` and its sub-rules in `spec/05-logic.md`. In short:
   is refuted by `Lin.farkas`, because atoms are non-negative.
 - **Never.** No opening of definitions, library lemmas, quantifiers,
   products of atoms, or `||`/`==>` facts.
-- **Failure.** The error names the goal, lists the facts considered and
-  suggests `by`.
+- **Failure.** The error names the goal, lists the facts considered, says
+  why it stopped (a named cap was reached; non-linear terms were read as
+  atoms; an inexact elimination would need integer case splits; or the
+  facts do not imply the goal) and suggests `by`. The caps are generous:
+  ordinary code should not reach them.
 
 ## Rules
 
@@ -72,7 +75,7 @@ See `logic.hole.linear` and its sub-rules in `spec/05-logic.md`. In short:
 | Erasure and runtime behavior | None. Proofs are erased. |
 | Modules, compilation and caching | Bounded cost per hole; the caps bound compile time. |
 | C interoperability | None. |
-| Diagnostics | A failed hole lists the facts `linear` considered. |
+| Diagnostics | A failed hole lists the facts `linear` considered and the reason it stopped. |
 | Trust model and Lean model | The certificate is checked by both kernels. The normal-form and Farkas lemmas are proved in Lean and exported to the prelude. The search is untrusted. |
 
 ## Alternatives
@@ -95,5 +98,6 @@ stops at fixed caps.
 
 ## Unresolved questions
 
-- D2, the omega shadows: recommendation not to search them yet.
+- D2, the omega shadows: decided 2026-12-10, not searched for now; the
+  failure says when they would have been needed. Optimization later.
 - D3, order of work: `Nat` first, then signed `Int` atoms.
