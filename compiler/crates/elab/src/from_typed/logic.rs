@@ -240,6 +240,22 @@ fn pi(domain: c::Tm, body: c::Tm) -> c::Tm {
 }
 
 impl Types<'_> {
+    /// The type parameter whose bound meets a bound at `ty`: `ty` itself,
+    /// or the parameter whose model `<a as Model>::M` is, since a bound
+    /// `a: I` is over `a`'s model (`core.check.trait`).
+    fn bound_param(&self, ty: t::TyId) -> Option<&str> {
+        match self.d.ty(ty) {
+            t::Ty::Param(a) => Some(a),
+            t::Ty::Assoc { r#trait, args, .. } if self.d.path_of(*r#trait) == super::MODEL => {
+                match args.first().map(|a| self.d.ty(*a)) {
+                    Some(t::Ty::Param(a)) => Some(a),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
     /// `<X as Model>::M` at a concrete `X`: `X`, which logic reads as its
     /// structural model (a type's own `Model` impl is refused).
     fn concrete_model(&self, ty: t::TyId) -> Option<t::TyId> {
@@ -715,7 +731,7 @@ impl Types<'_> {
                 }
             }
             Some(t::ImplRef::Bound(_, ty)) => {
-                let t::Ty::Param(a) = self.d.ty(*ty) else {
+                let Some(a) = self.bound_param(*ty) else {
                     return unsupported(node, "a bound on something other than a type parameter");
                 };
                 let mut args = vec![c::Tm::Var {
@@ -1588,7 +1604,7 @@ impl Types<'_> {
                         out.push(w.clone());
                     }
                     t::ImplRef::Bound(by, ty) if self.d.path_of(by.r#trait) == tr.as_str() => {
-                        let t::Ty::Param(a) = self.d.ty(*ty) else {
+                        let Some(a) = self.bound_param(*ty) else {
                             return unsupported(
                                 node,
                                 "a bound on something other than a type parameter",

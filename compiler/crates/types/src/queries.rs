@@ -218,11 +218,63 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         }
         let trait_scope = scope.trait_owner.is_some();
         self.generic_bounds(scope.file, &scope.generics)?;
+        let mut bounds = self.bounds(bounds, trait_scope)?;
+        bounds.extend(self.model_images(&bounds));
+        bounds.extend(self.model_bounds(&scope.generics, trait_scope)?);
         Ok(Scope {
             parameters: parameters(&scope.generics, trait_scope)?,
-            bounds: self.bounds(bounds, trait_scope)?,
+            bounds,
             ..Scope::default()
         })
+    }
+    /// Every type has a model (`logic.model`): a type parameter in scope
+    /// implements `Model`, so its projection `<T as Model>::M` is a type.
+    fn model_bounds(
+        &mut self,
+        generics: &[Generic],
+        trait_scope: bool,
+    ) -> Result<Vec<core::TraitApplication>> {
+        let Some(model) = self.sigs.model_trait else {
+            return Ok(vec![]);
+        };
+        let mut out = vec![];
+        for (index, p) in generics.iter().enumerate() {
+            if p.opaque_index.is_some() || p.kind != GenericKind::Type {
+                continue;
+            }
+            self.require(Dependency::Trait(model));
+            out.push(core::TraitApplication {
+                name: trait_name(model),
+                receiver: core::Ty::Param(parameter(trait_scope, index as u32)),
+                types: vec![],
+                indices: vec![],
+            });
+        }
+        Ok(out)
+    }
+    /// A bound on a type parameter is met by its model too: a trait's
+    /// logic members are read over each type's model (`logic.model`), so
+    /// a logic function called at `<T as Model>::M` uses `T`'s bound.
+    fn model_images(&self, bounds: &[core::TraitApplication]) -> Vec<core::TraitApplication> {
+        let Some(model) = self.sigs.model_trait else {
+            return vec![];
+        };
+        let model_name = trait_name(model);
+        bounds
+            .iter()
+            .filter(|b| b.name != model_name && matches!(b.receiver, core::Ty::Param(_)))
+            .map(|b| core::TraitApplication {
+                receiver: core::Ty::Assoc(
+                    model_name.clone(),
+                    Box::new(b.receiver.clone()),
+                    vec![],
+                    vec![],
+                    "M".into(),
+                    vec![],
+                ),
+                ..b.clone()
+            })
+            .collect()
     }
     fn require(&mut self, d: Dependency) {
         self.pending.push(d);
@@ -1135,7 +1187,10 @@ pub(crate) fn extend_method_bounds(
         let tr = sigs.traits.get(&id).ok_or("unavailable trait header")?;
         let decl = reader.tree(tr.file).node(tr.node);
         if decl.child(K::WhereClause).is_some() {
-            return Err("unrepresented trait prerequisites".into());
+            // A `where` clause may require a trait of any type, which the
+            // checked program below cannot state: the closure is bounded
+            // by size instead (`core.check.impl.founded`).
+            return close_bounds(sigs, store, available, CLOSURE_LIMIT);
         }
         let inherited = decl
             .child(K::Bounds)
@@ -1175,8 +1230,25 @@ pub(crate) fn extend_method_bounds(
         });
     }
     termination::check(&builder.program)?;
+    close_bounds(sigs, store, available, usize::MAX)
+}
+
+/// The most requirements a closure over `where` clauses collects.
+const CLOSURE_LIMIT: usize = 256;
+
+/// Adds what each available bound requires (supertraits and `where`
+/// clauses, whatever their receiver), transitively, up to `limit` bounds.
+fn close_bounds(
+    sigs: &Sigs,
+    store: &mut impl Store,
+    available: &mut Vec<TraitApplication>,
+    limit: usize,
+) -> Result<()> {
     let mut next = 0;
     while next < available.len() {
+        if available.len() > limit {
+            return Err("requirements without end".into());
+        }
         let bound = &available[next];
         next += 1;
         let tr = &sigs.traits[&bound.interface];

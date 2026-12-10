@@ -105,6 +105,15 @@ pub struct TraitRef {
     pub args: Vec<TyId>,
 }
 
+/// A `where` predicate whose receiver is not a type parameter,
+/// `ModelOf<Self>: Sum<ModelOf<Rhs>>`; a parameter's own bounds are on
+/// its `TyParam`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WhereBound {
+    pub ty: TyId,
+    pub bound: TraitRef,
+}
+
 /// A logical parameter `y: A`, with an optional default.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LogicalParam {
@@ -158,6 +167,9 @@ pub struct LocalDecl {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FnDecl {
     pub type_params: Vec<TyParam>,
+    /// Its `where` predicates on types other than its parameters.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wheres: Vec<WhereBound>,
     /// The generic logical group, each with its default (RFC 0027).
     pub generic: Vec<(LocalId, Option<Expr>)>,
     pub params: Vec<Param>,
@@ -239,6 +251,9 @@ pub struct PermDecl {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TraitDecl {
     pub type_params: Vec<TyParam>,
+    /// Its `where` predicates on types other than its parameters.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wheres: Vec<WhereBound>,
     pub supertraits: Vec<TraitRef>,
     pub assocs: Vec<String>,
     /// Members, by the path of their declaration.
@@ -276,6 +291,9 @@ pub struct AssocValue {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ImplDecl {
     pub type_params: Vec<TyParam>,
+    /// Its `where` predicates on types other than its parameters.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wheres: Vec<WhereBound>,
     pub r#trait: Option<TraitRef>,
     pub self_ty: TyId,
     pub assoc_tys: Vec<(String, TyId)>,
@@ -611,6 +629,13 @@ pub enum ExprKind {
     Unfold {
         call: Box<Expr>,
     },
+    /// `h(a, ..)`: the proof `h` of a `forall` applied to terms, each at
+    /// its model type; the type is `Proof(t)`, `terms[t]` a hole at
+    /// `Prop`, which elaboration reads from `h`'s proposition.
+    ApplyProof {
+        proof: Box<Expr>,
+        args: Vec<Expr>,
+    },
     Assume(Box<Expr>),
     Model(Box<Expr>),
     Snap(Box<Expr>),
@@ -845,6 +870,7 @@ mod tests {
             tys: vec![Ty::Bool, Ty::Tuple(vec![])],
             terms: vec![],
             kind: DeclKind::Fn(FnDecl {
+                wheres: vec![],
                 type_params: vec![],
                 generic: vec![],
                 params: vec![],

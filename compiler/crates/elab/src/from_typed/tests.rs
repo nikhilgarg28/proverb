@@ -245,6 +245,7 @@ impl B {
             terms: b.terms,
             kind: t::DeclKind::Fn(t::FnDecl {
                 type_params: vec![],
+                wheres: vec![],
                 generic: vec![],
                 params,
                 needs: vec![],
@@ -1664,6 +1665,7 @@ fn a_trait_and_its_implementation_reach_core() {
         terms: vec![],
         kind: t::DeclKind::Trait(t::TraitDecl {
             type_params: vec![],
+            wheres: vec![],
             supertraits: vec![],
             assocs: vec![],
             members: vec![("size".into(), member)],
@@ -1685,6 +1687,7 @@ fn a_trait_and_its_implementation_reach_core() {
         tys: b.tys,
         terms: vec![],
         kind: t::DeclKind::Fn(t::FnDecl {
+            wheres: vec![],
             type_params: vec![t::TyParam {
                 name: "Self".into(),
                 bounds: vec![t::TraitRef {
@@ -1726,6 +1729,7 @@ fn a_trait_and_its_implementation_reach_core() {
         terms: vec![],
         kind: t::DeclKind::Impl(t::ImplDecl {
             type_params: vec![],
+            wheres: vec![],
             r#trait: Some(t::TraitRef {
                 r#trait: size_trait,
                 args: vec![],
@@ -2266,6 +2270,7 @@ fn a_model_supertrait_or_bound_asks_nothing() {
         terms: vec![],
         kind: t::DeclKind::Trait(t::TraitDecl {
             type_params: vec![],
+            wheres: vec![],
             supertraits: vec![t::TraitRef {
                 r#trait: model,
                 args: vec![],
@@ -2288,6 +2293,7 @@ fn a_model_supertrait_or_bound_asks_nothing() {
         terms: vec![],
         kind: t::DeclKind::Impl(t::ImplDecl {
             type_params: vec![],
+            wheres: vec![],
             r#trait: Some(t::TraitRef {
                 r#trait: eqish,
                 args: vec![],
