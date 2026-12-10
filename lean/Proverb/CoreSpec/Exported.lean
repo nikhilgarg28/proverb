@@ -49,7 +49,9 @@ private def aliases : Std.HashMap Name String :=
   [(`Proverb.CoreSpec.NatLemmas.modGo, "Nat.modGo"), (`Proverb.CoreSpec.NatLemmas.divGo, "Nat.divGo"),
    (`Proverb.CoreSpec.NatLemmas.natMod, "Nat.mod"), (`Proverb.CoreSpec.NatLemmas.natDiv, "Nat.div"),
    (`Nat.mod, "Nat.mod"), (`Nat.div, "Nat.div"),
-   (`Proverb.CoreSpec.NatLemmas.ofBits, "Int.ofBits")].foldl (fun m (n, s) => m.insert n s) {}
+   (`Proverb.CoreSpec.NatLemmas.ofBits, "Int.ofBits"), (`Proverb.CoreSpec.NatLemmas.pow2', "pow2"),
+   (`Proverb.CoreSpec.NatLemmas.bitwiseGo, "Nat.bitwiseGo"), (`Proverb.CoreSpec.NatLemmas.natLand, "Nat.land"),
+   (`Proverb.CoreSpec.NatLemmas.natLor, "Nat.lor"), (`Proverb.CoreSpec.NatLemmas.natXor, "Nat.xor")].foldl (fun m (n, s) => m.insert n s) {}
 
 private def levelNat (l : Level) : M Nat := do
   match l.normalize.toNat with

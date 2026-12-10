@@ -3914,6 +3914,86 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
             values: vec![value, over],
         });
     }
+    // `x & y`, `x | y` and `x ^ y` are `Nat.land`, `Nat.lor` and `Nat.xor`
+    // of the operands, below `2^W` as both operands are (`Nat.land_lt` and
+    // the rest).
+    if let (
+        I::Arith {
+            op: op @ (A::And | A::Or | A::Xor),
+            mode: Wrapping,
+        },
+        [(a, ta), (b, tb)],
+    ) = (i, ins)
+    {
+        let w = unsigned(ta)?;
+        if unsigned(tb)? != w {
+            return None;
+        }
+        let (f, lemma) = match op {
+            A::And => ("Nat.land", "Nat.land_lt"),
+            A::Or => ("Nat.lor", "Nat.lor_lt"),
+            _ => ("Nat.xor", "Nat.xor_lt"),
+        };
+        let (domain, range) = crate::runtime_model::integer_snapshot(w, false).ok()?;
+        let below = |v: &str| {
+            let m = int_model(w, false, v);
+            apps(
+                c("Nat.ble.sound", &[]),
+                [
+                    app(c("Nat.succ", &[]), m.clone()),
+                    pow2(w),
+                    apps(
+                        c("Nat.ble.complete", &[]),
+                        [
+                            m,
+                            nat(u128::MAX >> (128 - w.min(128))),
+                            apps(
+                                c("PSigma.snd", &[1, 0]),
+                                [embed(&domain), embed(&range), var(v)],
+                            ),
+                        ],
+                    ),
+                ],
+            )
+        };
+        let (x, y) = (int_model(w, false, a), int_model(w, false, b));
+        let e = apps(c(f, &[]), [x.clone(), y.clone()]);
+        let pf = apps(c(lemma, &[]), [nat(w as u128), x, y, below(a), below(b)]);
+        return fitting(w, e, pf);
+    }
+    // `x >> n` is `x / 2^n`, which fits as `x` does (`Nat.div_le`).
+    if let (
+        I::Arith {
+            op: A::Shr,
+            mode: Wrapping,
+        },
+        [(a, ta), (n, tn)],
+    ) = (i, ins)
+    {
+        let w = unsigned(ta)?;
+        let wn = unsigned(tn)?;
+        let (domain, range) = crate::runtime_model::integer_snapshot(w, false).ok()?;
+        let x = int_model(w, false, a);
+        let p = app(c("pow2", &[]), int_model(wn, false, n));
+        let e = apps(c("Nat.div", &[]), [x.clone(), p.clone()]);
+        let fits = apps(
+            c("Nat.le_trans", &[]),
+            [
+                e.clone(),
+                x.clone(),
+                nat(u128::MAX >> (128 - w.min(128))),
+                apps(c("Nat.div_le", &[]), [x, p]),
+                apps(
+                    c("PSigma.snd", &[1, 0]),
+                    [embed(&domain), embed(&range), var(a)],
+                ),
+            ],
+        );
+        return Some(apps(
+            c("PSigma.mk", &[1, 0]),
+            [embed(&domain), embed(&range), e, fits],
+        ));
+    }
     // A wrapping operation's result is the mathematical one modulo `2^W`;
     // an overflowing one's is that with whether it differs from the
     // mathematical one.
