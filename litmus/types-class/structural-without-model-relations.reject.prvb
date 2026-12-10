@@ -1,0 +1,6 @@
+//~ question: Is `Structural` rejected when the model's own equality is not derived?
+//~ spec: types.class.structural
+//~ rfc: 0052
+
+#[derive(Model, Literal, Structural)]
+struct Pair { a: u8, b: u8 } //~ error[P0261]: `PartialEq` and `Eq` must be derived

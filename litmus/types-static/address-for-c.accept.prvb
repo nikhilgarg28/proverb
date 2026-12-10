@@ -1,0 +1,10 @@
+//~ question: Does `as_ptr` give the address of static data, with the fact that it is never freed?
+//~ spec: types.static.read
+//~ rfc: 0052
+
+static TABLE: [u8; 4] = [9, 8, 7, 6];
+
+fn start() -> Ptr<u8> {
+    let t: Static<[u8]> = TABLE;
+    t.as_ptr()
+}
