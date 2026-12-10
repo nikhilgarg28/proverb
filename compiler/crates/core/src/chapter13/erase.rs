@@ -181,7 +181,8 @@ pub fn erased_body(k: &Kernel<'_>, s: &Stmt) -> Chk<()> {
             Rule::FnEraseBody,
             "a loop in an erased body",
         )),
-        Stmt::Abort => Err(CoreError::new(Rule::FnEraseBody, "abort in an erased body")),
+        Stmt::Absurd { .. } => Ok(()),
+        Stmt::Abort { .. } => Err(CoreError::new(Rule::FnEraseBody, "abort in an erased body")),
         Stmt::RetPlaces { .. } => Err(CoreError::new(
             Rule::FnEraseSignature,
             "an erased function yields no places",
@@ -231,7 +232,11 @@ fn callees<'s>(s: &'s Stmt, out: &mut Vec<&'s Callee>) {
 
 /// `erasedAcyclic`: repeatedly remove an erased function that calls no
 /// erased function still left; any left over call each other in a cycle.
-pub fn erased_acyclic<'a>(impls: &'a [super::Impl], fns: &[(&'a str, &Stmt)]) -> Chk<()> {
+pub fn erased_acyclic<'a>(
+    traits: &'a [super::TraitDecl],
+    impls: &'a [super::Impl],
+    fns: &[(&'a str, &Stmt)],
+) -> Chk<()> {
     let mut left: Vec<(&str, Vec<&str>)> = fns
         .iter()
         .map(|(name, body)| {
@@ -242,11 +247,18 @@ pub fn erased_acyclic<'a>(impls: &'a [super::Impl], fns: &[(&'a str, &Stmt)]) ->
                 .flat_map(|c| -> Vec<&'a str> {
                     match c {
                         Callee::Fn { g } => fns.iter().filter(|e| e.0 == g).map(|e| e.0).collect(),
-                        // A member call stands for every implementation's function.
+                        // A member call stands for every implementation's
+                        // function and the trait's default.
                         Callee::Member { r#trait, m, .. } => impls
                             .iter()
                             .filter(|i| &i.r#trait == r#trait)
                             .filter_map(|i| lookup(&i.members, m.as_str()))
+                            .chain(
+                                traits
+                                    .iter()
+                                    .filter(|t| &t.name == r#trait)
+                                    .filter_map(|t| lookup(&t.defaults, m.as_str())),
+                            )
                             .filter_map(|g| fns.iter().find(|e| e.0 == g).map(|e| e.0))
                             .collect(),
                     }

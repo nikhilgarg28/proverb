@@ -89,6 +89,10 @@ fn closed(t: &Tm) -> bool {
             shape_closed(s) && values.iter().all(closed)
         }
         Tm::ShapeTy { s } => shape_closed(s),
+        Tm::Cases { s, t, r, arms } => {
+            shape_closed(s) && closed(t) && closed(r) && arms.iter().all(closed)
+        }
+        Tm::Model { t, r } => closed(t) && closed(r),
         _ => true,
     }
 }
@@ -134,7 +138,16 @@ fn raw(t: &Tm) -> String {
         }
         Tm::IsBool { t, value } => format!("@({} === {value})", term(t)),
         Tm::ShapeTy { s } => format!("Snap({})", shape(s)),
+        Tm::Cases { t, r, arms, .. } => format!(
+            "cases {} : {} {{{}}}",
+            atom(t),
+            atom(r),
+            commas(arms.iter().map(term))
+        ),
+        Tm::Model { t, r } => format!("model {} : {}", atom(t), atom(r)),
         Tm::Unrepresented { what } => format!("unrepresented({what})"),
+        Tm::Hole { id } => format!("?{id}"),
+        Tm::Now { id, x } => format!("now{id}({x})"),
     }
 }
 
@@ -168,6 +181,12 @@ pub fn logical_ty(a: &LogicalTy) -> String {
         LogicalTy::Perm { name, indices } => {
             format!("{name}({})", commas(indices.iter().map(term)))
         }
+        LogicalTy::Root { r } => match r {
+            crate::chapter13::RootPerm::Abort => "Abort",
+            crate::chapter13::RootPerm::Heap => "Heap",
+            crate::chapter13::RootPerm::Globals => "Globals",
+        }
+        .into(),
         LogicalTy::None => "none".into(),
     }
 }
@@ -534,10 +553,9 @@ pub fn stmt(out: &mut String, d: usize, mut s: &Stmt) {
             Stmt::Case { o, h, arms } => {
                 line(out, d, &format!("case {} as {h} of {{", operand(o)));
                 for (v, (xs, body)) in arms {
-                    let head = if xs.is_empty() {
-                        v.clone()
-                    } else {
-                        format!("{v}({})", xs.join(", "))
+                    let head = match xs {
+                        None => v.clone(),
+                        Some(xs) => format!("{v}({})", xs.join(", ")),
                     };
                     arm(out, d, &head, body);
                 }
@@ -652,8 +670,12 @@ pub fn stmt(out: &mut String, d: usize, mut s: &Stmt) {
                 line(out, d, &format!("return places {text}"));
                 return;
             }
-            Stmt::Abort => {
-                line(out, d, "abort");
+            Stmt::Abort { k } => {
+                line(out, d, &format!("abort &{k}"));
+                return;
+            }
+            Stmt::Absurd { t } => {
+                line(out, d, &format!("absurd {}", term(t)));
                 return;
             }
             Stmt::EndE { x, rest } => (format!("end {x};"), rest),
@@ -704,12 +726,29 @@ fn arm(out: &mut String, d: usize, head: &str, body: &Stmt) {
     line(out, d + 1, "}");
 }
 
+/// `I`, or `I<T, ..>` with its arguments.
+pub fn bound(b: &Bound) -> String {
+    if b.args.is_empty() {
+        b.r#trait.clone()
+    } else {
+        format!(
+            "{}<{}>",
+            b.r#trait,
+            commas(b.args.iter().map(ty).collect::<Vec<_>>())
+        )
+    }
+}
+
 fn ty_param(p: &TyParam) -> String {
     let mut bounds: Vec<&str> = Vec::new();
     if p.maybe_linear {
         bounds.push("?Discard");
     }
-    bounds.extend(p.bounds.iter().map(String::as_str));
+    if p.copy {
+        bounds.push("Copy");
+    }
+    let named: Vec<String> = p.bounds.iter().map(bound).collect();
+    bounds.extend(named.iter().map(String::as_str));
     if bounds.is_empty() {
         p.name.clone()
     } else {
@@ -748,9 +787,9 @@ fn result(r: &FnResult) -> String {
 
 fn op_mode(m: OpMode) -> &'static str {
     match m {
-        OpMode::Checked => "checked",
         OpMode::Proved => "proved",
         OpMode::Wrapping => "wrapping",
+        OpMode::Overflowing => "overflowing",
     }
 }
 
@@ -784,6 +823,23 @@ fn intrinsic(i: Intrinsic) -> String {
         Intrinsic::Neg { mode: m } => format!("neg {}", op_mode(m)),
         Intrinsic::Convert { mode: m } => format!("convert {}", op_mode(m)),
         Intrinsic::Drop => "drop".into(),
+        Intrinsic::Bits { op } => match op {
+            BitsOp::CountOnes => "count_ones",
+            BitsOp::CountZeros => "count_zeros",
+            BitsOp::LeadingZeros => "leading_zeros",
+            BitsOp::TrailingZeros => "trailing_zeros",
+            BitsOp::RotateLeft => "rotate_left",
+            BitsOp::RotateRight => "rotate_right",
+            BitsOp::SwapBytes => "swap_bytes",
+        }
+        .into(),
+        Intrinsic::Bytes { op } => match op {
+            BytesOp::ToLe => "to_le_bytes",
+            BytesOp::ToBe => "to_be_bytes",
+            BytesOp::FromLe => "from_le_bytes",
+            BytesOp::FromBe => "from_be_bytes",
+        }
+        .into(),
     }
 }
 
@@ -858,11 +914,19 @@ fn definition(x: &Definition) -> String {
     )
 }
 
+/// `#[drop(f)]`: the type's `Drop` implementation's `drop` is `f`.
+fn drop_attr(drop: &Option<String>) -> String {
+    drop.as_ref()
+        .map_or(String::new(), |f| format!("#[drop({f})]\n"))
+}
+
 fn struct_decl(s: &StructDecl) -> String {
     format!(
-        "{}{}struct {}{} {{ {} }}\n",
+        "{}{}{}{}struct {}{} {{ {} }}\n",
         if s.plain { "#[plain]\n" } else { "" },
         if s.linear { "#[linear]\n" } else { "" },
+        if s.copy { "#[copy]\n" } else { "" },
+        drop_attr(&s.drop),
         s.name,
         generics(
             s.type_params.iter().map(ty_param).collect(),
@@ -881,8 +945,10 @@ fn enum_decl(e: &EnumDecl) -> String {
         }
     });
     format!(
-        "{}enum {}{} {{ {} }}\n",
+        "{}{}{}enum {}{} {{ {} }}\n",
         if e.plain { "#[plain]\n" } else { "" },
+        if e.copy { "#[copy]\n" } else { "" },
+        drop_attr(&e.drop),
         e.name,
         generics(e.type_params.iter().map(ty_param).collect(), vec![]),
         commas(variants)
@@ -890,8 +956,16 @@ fn enum_decl(e: &EnumDecl) -> String {
 }
 
 fn trait_decl(t: &TraitDecl) -> String {
+    let supers = if t.supers.is_empty() {
+        String::new()
+    } else {
+        format!(
+            ": {}",
+            t.supers.iter().map(bound).collect::<Vec<_>>().join(" + ")
+        )
+    };
     let mut out = format!(
-        "trait {}{} {{\n",
+        "trait {}{}{supers} {{\n",
         t.name,
         generics(t.params.clone(), vec![])
     );
@@ -908,13 +982,17 @@ fn trait_decl(t: &TraitDecl) -> String {
             line(&mut out, 1, l);
         }
     }
+    for (m, f) in &t.defaults {
+        line(&mut out, 1, &format!("default {m} = {f};"));
+    }
     out.push_str("}\n");
     out
 }
 
 fn impl_decl(i: &Impl) -> String {
     let mut out = format!(
-        "impl {}{} for {} {{\n",
+        "impl{} {}{} for {} {{\n",
+        generics(i.type_params.iter().map(ty_param).collect(), vec![]),
         i.r#trait,
         generics(i.args.iter().map(ty).collect(), vec![]),
         ty(&i.ty)
@@ -970,7 +1048,6 @@ pub fn program(p: &Program) -> String {
             .map(|(n, l)| format!("{}perm {n};\n", if *l { "linear " } else { "" })),
     );
     decls.extend(p.records.iter().map(record));
-    decls.extend(p.roots.iter().map(|n| format!("root {n};\n")));
     decls.extend(p.structs.iter().map(struct_decl));
     decls.extend(p.enums.iter().map(enum_decl));
     decls.extend(p.traits.iter().map(trait_decl));

@@ -16,36 +16,19 @@ error[P0200]: a hole can only stand for a proof
   |                                      ^ a value is required here
 help: write the logical value that this function returns
 
-error[P0200]: this block discards its final value
- --> app/main.prvb:4:45
-  |
-4 | logic fn discarded_result(n: Nat) -> Nat { n; }
-  |                                      --- the function requires this result
-  |                                             ^ the semicolon discards this value
-help: remove the final semicolon to return the value
-
 error[P0200]: this logical expression does not have the required type
- --> app/main.prvb:9:60
+ --> app/main.prvb:8:90
   |
-9 | logic fn wrong_generic<A: Logical + Copy>(value: A) -> A { 42 }
-  |                                                            ^^ type does not match
+8 | logic fn mixed_arguments<A: Logical + Copy, B: Logical + Copy>(f: A -> B, x: B) -> B { f(x) }
+  |                                                                                          ^ type does not match
   |
-  = the expression is `42`
-help: check the logical parameter and result types of the values used here
-
-error[P0200]: this logical expression does not have the required type
-  --> app/main.prvb:10:90
-   |
-10 | logic fn mixed_arguments<A: Logical + Copy, B: Logical + Copy>(f: A -> B, x: B) -> B { f(x) }
-   |                                                                                          ^ type does not match
-   |
-   = the expression is `x`
+  = the expression is `x`
 help: check the logical parameter and result types of the values used here
 
 error[P0312]: cannot establish `gives(@(r === model(n)))`
-  --> app/main.prvb:12:39
+  --> app/main.prvb:10:39
    |
-12 | fn broken_promise(n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) using unfold!(model(n)); 7 }
+10 | fn broken_promise(n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) using unfold!(model(n)); 7 }
    |                                       ^^^^^^^^^^^^^^^^^^^^^^^^ this guarantee must hold on every return path
    |                                                                ------------------------------------------------------ checked against the values returned by this body
    |
@@ -53,9 +36,9 @@ error[P0312]: cannot establish `gives(@(r === model(n)))`
 help: check the returned value and the declared guarantee
 
 error[P0312]: cannot establish `gives(@(r === model(n)))`
-  --> app/main.prvb:13:42
+  --> app/main.prvb:11:42
    |
-13 | fn stale_promise(mut n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) using unfold!(model(n)); n = 7; n }
+11 | fn stale_promise(mut n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) using unfold!(model(n)); n = 7; n }
    |                                          ^^^^^^^^^^^^^^^^^^^^^^^^ this guarantee must hold on every return path
    |                                                                   ------------------------------------------------------------- checked against the values returned by this body
    |
@@ -63,39 +46,39 @@ error[P0312]: cannot establish `gives(@(r === model(n)))`
 help: check the returned value and the declared guarantee
 
 error[P0300]: the compiler cannot translate a conditional typed contract to the core yet
-  --> app/main.prvb:14:46
+  --> app/main.prvb:12:46
    |
-14 | fn guarded_promise(n: u32) -> (r: u32) gives(@(r === model(n)) if 42) { n }
+12 | fn guarded_promise(n: u32) -> (r: u32) gives(@(r === model(n)) if 42) { n }
    |                                              ^^^^^^^^^^^^^^^^^^^^^^^ written here
    |
    = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic
    = the function is left out of the core program; the rest is still checked
 
 error[P0319]: cannot open `Secret::value(n)` here
-  --> app/main.prvb:18:107
+  --> app/main.prvb:16:107
    |
-18 | logic fn not_an_impl(n: Nat) -> @(Secret::value(n) === n) { rewrite Secret::value(n) => (n) using unfold!(Secret::value(n)); _ }
+16 | logic fn not_an_impl(n: Nat) -> @(Secret::value(n) === n) { rewrite Secret::value(n) => (n) using unfold!(Secret::value(n)); _ }
    |                                                                                                           ^^^^^^^^^^^^^^^^ opening a member requires an implementation of the same receiver constructor
-  ::: app/main.prvb:17:24
+  ::: app/main.prvb:15:24
    |
-17 | impl Secret { logic fn value(n: Nat) -> Nat { n } }
+15 | impl Secret { logic fn value(n: Nat) -> Nat { n } }
    |                        ----- `value` is defined in module `app`
    |
    = this proof is in module `app`
 help: use a declared lemma, or put this proof in an implementation and module allowed to open the body
 
 error[P0312]: a rewrite's replacement contains the term being replaced
-  --> app/main.prvb:20:18
+  --> app/main.prvb:18:18
    |
-20 |     rewrite n => n + 1 using h;
+18 |     rewrite n => n + 1 using h;
    |             - the term being replaced
    |                  ^^^^^ this replacement would reintroduce the original term
 help: use an equation whose right side does not contain its left side
 
 error[P0312]: cannot prove `b != 0`
- --> app/main.prvb:5:39
+ --> app/main.prvb:4:39
   |
-5 | fn ratio(a: u32, b: u32) -> u32 { a / b }
+4 | fn ratio(a: u32, b: u32) -> u32 { a / b }
   |                                       ^ this divisor must be nonzero
   |
   = the facts available at this division do not establish that the divisor is nonzero

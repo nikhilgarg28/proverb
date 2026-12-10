@@ -13,9 +13,11 @@ fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t
 
 fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
 
+fn takes_true<; p: True>() -> (result: val bool);
+
 #[erased]
 fn main<; x: Asset Bool, a: Bool, b: Bool>(; perm k: Deed(Bool, @1c38616e, x, Charter.join Bool @1c38616e a b)) -> (result: val (); k2: Deed(Bool, @1c38616e, x, Charter.join Bool @1c38616e a b)) {
-    abort
+    abort &k
 }
 
 @ce3899f3 := (_: Bool) -> Eq.{1} Bool (#6 (#6 #2 #1) #0) (#6 #2 (#6 #1 #0))

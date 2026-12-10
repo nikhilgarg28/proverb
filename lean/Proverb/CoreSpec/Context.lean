@@ -55,6 +55,9 @@ def RPlace.prefixOf [DecidableEq Tm] (a b : RPlace Tm) : Bool :=
 structure Inst (Tm LT : Type) where
   types : List (String × CTy Tm LT) := []
   terms : List (String × Tm) := []
+  /-- The type parameters `types` instantiate, whose bounds say which
+  dictionaries the logical variables of each stand for. -/
+  params : List (TyParam Tm LT) := []
 
 def Inst.bind (σ : Inst Tm LT) (x : String) (t : Tm) : Inst Tm LT :=
   { σ with terms := (x, t) :: σ.terms }
@@ -82,6 +85,10 @@ def CTy.substAll (types : List (String × CTy Tm LT)) (tm : Tm → Tm) (lt : LT 
   | t :: ts => CTy.subst types tm lt t :: substAll types tm lt ts
 termination_by structural ts => ts
 end
+
+/-- A bound with the type parameters in its arguments replaced. -/
+def Bound.subst (b : Bound Tm LT) (types : List (String × CTy Tm LT)) : Bound Tm LT :=
+  { b with args := b.args.map (CTy.subst types id id) }
 
 /-- `core.ctx.unsized`. -/
 def CTy.unsized : CTy Tm LT → Bool
@@ -120,6 +127,9 @@ structure Logic (Tm LT : Type) where
   isPerm : LT → Bool
   /-- A permission that must be used exactly once (`core.ctx`). -/
   isLinear : LT → Bool
+  /-- The root permission type `Abort` (`perm.root`), which `abort`
+  borrows (`core.check.abort`). -/
+  isAbort : LT → Bool
   /-- The type of a permission's snapshot. -/
   permSnap : LT → LT
   subst : Inst Tm LT → LT → LT
@@ -157,6 +167,18 @@ structure Logic (Tm LT : Type) where
   /-- `@(t === V(y..))`, for a value of the enum or `bool` type: the fact an
   arm of a `case` starts with, its payload named (`core.check.case`). -/
   variantEq : CTy Tm LT → Tm → String → List Tm → LT
+  /-- `@False`, what `absurd` takes a proof of (`core.check.absurd`). -/
+  falseProp : LT
+  /-- The model of a snapshot of the unsigned integer type of the width
+  given, a natural: what an index stands for in a path and in the
+  propositions below (`core.check.element`). -/
+  indexModel : Nat → Tm → Tm
+  /-- The value a primitive operation computes, over its parameters `x..`
+  of the types given, where the logic states it (`core.check.prim`): a
+  comparison's is its decider, a `Bool` that is `true` exactly when the
+  comparison holds of the operands' models. `none` leaves the result a
+  fresh variable. -/
+  primValue : Intrinsic → List (String × CTy Tm LT) → List String → Option Tm
   /-- `@(i < len)` (`core.check.element`). -/
   inBounds : Tm → Tm → LT
   /-- `@(lo <= hi && hi <= len)` -/
@@ -181,6 +203,15 @@ def withPath (t : Tm) : List (RProj Tm) → Tm → Tm
   | [], v => v
   | j :: π, v => K.withPart t j (withPath (K.part t j) π v)
 
+/-- The content of the result `r` of a call of a function with the
+signature `fs`, its parameters bound by `σ`: the value a primitive
+operation computes, where the logic states one, and otherwise `r`
+(`core.check.call`, `core.check.prim`). -/
+def callResult (fs : FnSig Tm LT) (σ : Inst Tm LT) (r : String) : Tm :=
+  match fs.intrinsic.bind (K.primValue · (fs.params.map fun p => (p.1, p.2.2)) (fs.needs.map (·.name))) with
+  | some v => K.substTm σ v
+  | none => K.var r
+
 /-- The fields of a struct value as arguments for the sibling names its
 field types mention (`core.check.unpack`). -/
 def siblings (t : Tm) (fields : List (String × CTy Tm LT)) : Inst Tm LT :=
@@ -204,7 +235,8 @@ structure Decls (Tm LT : Type) where
   /-- The signature of a function, a primitive operation or a trait member;
   a member's has Self and the trait's arguments replaced. -/
   sig : Callee Tm LT → Option (FnSig Tm LT)
-  implements : CTy Tm LT → String → Prop
+  /-- The type implements the trait at the bound's arguments. -/
+  implements : CTy Tm LT → Bound Tm LT → Prop
   copy : CTy Tm LT → Prop
   /-- `core.ctx.own.cell`: discarded with no action. -/
   plain : CTy Tm LT → Prop
@@ -560,11 +592,13 @@ inductive IndicesOk (L : List (String × LT)) : Inst Tm LT → List Tm → List 
   | cons {σ σ' t ts y A ps} : K.hasType L t (K.subst σ A) →
       IndicesOk L (σ.bind y t) ts ps σ' → IndicesOk L σ (t :: ts) ((y, A) :: ps) σ'
 
-def Instantiates (L : List (String × LT)) (typeParams : List TyParam) (generic : List (String × LT))
+def Instantiates (L : List (String × LT)) (typeParams : List (TyParam Tm LT)) (generic : List (String × LT))
     (f : Target Tm LT) (σ : Inst Tm LT) : Prop :=
   f.types.length = typeParams.length ∧
-  (∀ e ∈ typeParams.zip f.types, ∀ I ∈ e.1.bounds, D.implements e.2 I) ∧
-  IndicesOk K L { types := (typeParams.map TyParam.name).zip f.types } f.indices generic σ
+  (∀ e ∈ typeParams.zip f.types, ∀ b ∈ e.1.bounds,
+    D.implements e.2 (b.subst ((typeParams.map TyParam.name).zip f.types))) ∧
+  IndicesOk K L { types := (typeParams.map TyParam.name).zip f.types, params := typeParams }
+    f.indices generic σ
 
 mutual
 /-- `p` names the resolved place `rp`, of type `T` with content `c`
@@ -583,16 +617,18 @@ inductive PlaceOk : State Tm LT → Place Tm LT → RPlace Tm → CTy Tm LT → 
       PlaceOk S (.field p f) (rp.push (.field f)) (K.substTy (K.siblings t fs) U)
         (.whole (K.part t (.field f)))
   /-- `core.check.element`. -/
-  | elem {S p rp T t U n o w sg i pr} :
+  | elem {S p rp T t U n o w i pr} :
       PlaceOk S p rp T (.whole t) → K.elems T t = some (U, n) →
-      OperandOk S o (.int w sg) i S → K.hasType S.logic pr (K.inBounds i n) →
-      PlaceOk S (.elem p o pr) (rp.push (.elem i)) U (.whole (K.part t (.elem i)))
-  | range {S p rp T t U n o1 o2 w sg lo hi pr} :
+      OperandOk S o (.int w false) i S →
+      K.hasType S.logic pr (K.inBounds (K.indexModel w i) n) →
+      PlaceOk S (.elem p o pr) (rp.push (.elem (K.indexModel w i))) U
+        (.whole (K.part t (.elem (K.indexModel w i))))
+  | range {S p rp T t U n o1 o2 w lo hi pr} :
       PlaceOk S p rp T (.whole t) → K.elems T t = some (U, n) →
-      OperandOk S o1 (.int w sg) lo S → OperandOk S o2 (.int w sg) hi S →
-      K.hasType S.logic pr (K.rangeIn lo hi n) →
-      PlaceOk S (.range p o1 o2 pr) (rp.push (.range lo hi)) (.slice U)
-        (.whole (K.part t (.range lo hi)))
+      OperandOk S o1 (.int w false) lo S → OperandOk S o2 (.int w false) hi S →
+      K.hasType S.logic pr (K.rangeIn (K.indexModel w lo) (K.indexModel w hi) n) →
+      PlaceOk S (.range p o1 o2 pr) (rp.push (.range (K.indexModel w lo) (K.indexModel w hi))) (.slice U)
+        (.whole (K.part t (.range (K.indexModel w lo) (K.indexModel w hi))))
   /-- `p@V`, valid where the variant is known. -/
   | payload {S p rp T t vs V Us} :
       PlaceOk S p rp T (.whole t) → (rp, V) ∈ S.known →

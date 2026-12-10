@@ -12,10 +12,10 @@ open Proverb.CoreSpec Proverb.CoreSpec.Kernel Proverb.CoreSpec.Kernel.KernelLitm
 def main : IO UInt32 := do
   Lean.initSearchPath (← Lean.findSysroot)
   let env ← Lean.importModules #[{ module := `Init }] {}
-  let base := Pointers.withPointers (DeedLitmus.withWitnesses (Deeds.withDeeds { env }))
+  let base := Integers.withIntegers (Pointers.withPointers (DeedLitmus.withWitnesses (Deeds.withDeeds { env })))
   let P := withDecls base
   let mut bad := 0
-  for t in cases do
+  for t in cases ++ arithCases ++ elemCases do
     let (got, rule) := match checkFn P t.sig t.body with
       | .ok _ => ("ok", "ok")
       | .error e => (toString e, e.rule)
@@ -29,14 +29,112 @@ def main : IO UInt32 := do
     let ok := rule == t.expect
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} trait members, {t.name}: {got}"
-  for t in staticCases ++ primCases ++ joinCases ++ dropCases ++ clearCases do
+  for t in staticCases ++ primCases ++ joinCases ++ dropCases ++ clearCases ++ consumeCases ++ copyCases ++ dropDefCases do
     let (got, rule) := match (traitProgram P t).check with
       | .ok _ => ("ok", "ok")
       | .error e => (toString e, e.rule)
     let ok := rule == t.expect
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} statics and primitives, {t.name}: {got}"
-  let total := cases.length + traitCases.length + staticCases.length + primCases.length + joinCases.length + dropCases.length + clearCases.length
+  for t in filledCases do
+    let (got, rule) := match checkFn P t.sig t.body with
+      | .ok _ => ("ok", "ok")
+      | .error e => (toString e, e.rule)
+    let ok := rule == t.expect
+    unless ok do bad := bad + 1
+    IO.println s!"{if ok then "ok  " else "FAIL"} holes filled, {t.name}: {got}"
+  for t in fillCases do
+    let got := fillFn P t.sig t.body
+    let ok := match got, t.expect with
+      | .ok fs, .ok want => fs.length == want.length && (fs.zip want).all fun ((a, b) : (Nat × KTm) × (Nat × KTm)) => a.1 == b.1 && toString (Lean.toJson a.2) == toString (Lean.toJson b.2)
+      | .error e, .error r => e.rule == r
+      | _, _ => false
+    unless ok do bad := bad + 1
+    let shown := match got with
+      | .ok fs => s!"fills {fs.map fun (e : Nat × KTm) => (e.1, toString (Lean.toJson e.2))}"
+      | .error e => toString e
+    IO.println s!"{if ok then "ok  " else "FAIL"} holes, {t.name}: {shown}"
+  -- termination by form (RFC 0044) and finite types (RFC 0045), each
+  -- check on its own: not exported, since the compiler's chapter 13
+  -- checker does not run them yet
+  let wrap (T : Ty) : Ty := .named "Wrap" [T] []
+  let tp : Ty := .param "T"
+  let src : Bound := { trait := "Src" }
+  let impl0 : Impl := { ty := wrap tp, trait := "Tr", witness := .var "w" }
+  let formCases : List (String × Program × String) := [
+    ("bound on a part", { P with impls := [{ impl0 with typeParams := [{ name := "T", bounds := [{ trait := "Tr" }] }] }] }, "ok"),
+    ("bound on a fresh parameter", { P with impls := [{ impl0 with typeParams := [{ name := "T" }, { name := "U", bounds := [{ trait := "Tr" }] }] }] }, "core.check.impl.founded"),
+    ("head names an associated type", { P with impls := [{ impl0 with ty := .assoc "Src" "Item" [tp] [], typeParams := [{ name := "T" }] }] }, "core.check.impl.founded"),
+    ("associated type of a part", { P with impls := [{ impl0 with typeParams := [{ name := "T", bounds := [src] }], assocTys := [("N", .assoc "Src" "Item" [tp] [])] }] }, "ok"),
+    ("associated type of a larger type", { P with impls := [{ impl0 with typeParams := [{ name := "T" }], assocTys := [("N", .assoc "Tr" "N" [wrap (wrap tp)] [])] }] }, "core.check.impl.founded.assoc"),
+    ("nested associated type", { P with impls := [{ impl0 with typeParams := [{ name := "T" }], assocTys := [("N", .assoc "Tr" "N" [.assoc "Src" "Item" [tp] []] [])] }] }, "core.check.impl.founded.assoc")]
+  for (name, Q, want) in formCases do
+    let rule := match Q.foundedOk with | .ok _ => "ok" | .error e => e.rule
+    let ok := rule == want
+    unless ok do bad := bad + 1
+    IO.println s!"{if ok then "ok  " else "FAIL"} termination by form, {name}: {rule}"
+  let chain (held : Ty) : StructDecl := { name := "Chain", fields := [("next", held)] }
+  let pairDecl : StructDecl := { name := "Pair", typeParams := [{ name := "A" }, { name := "B" }], fields := [("a", .param "A"), ("b", .param "B")] }
+  let boxed : StructDecl := { name := "Boxed", typeParams := [{ name := "T" }], fields := [("at", .ptr (.param "T"))] }
+  let holder : StructDecl := { name := "Holder", typeParams := [{ name := "T" }], fields := [("out", .assoc "Shape" "Out" [.param "T"] [])] }
+  let finiteCases : List (String × Program × String) := [
+    ("holds itself", { P with structs := [chain (.named "Chain" [] [])] }, "types.decl.finite"),
+    ("behind a pointer", { P with structs := [chain (.ptr (.named "Chain" [] []))] }, "ok"),
+    ("through an argument", { P with structs := [pairDecl, chain (.named "Pair" [u8, .named "Chain" [] []] [])] }, "types.decl.finite"),
+    ("argument behind a pointer", { P with structs := [boxed, chain (.named "Boxed" [.named "Chain" [] []] [])] }, "ok"),
+    ("through an associated type", { P with structs := [holder], impls := [{ ty := u8, trait := "Shape", witness := .var "w", assocTys := [("Out", .named "Holder" [u8] [])] }] }, "types.decl.finite"),
+    ("associated type elsewhere", { P with structs := [holder], impls := [{ ty := u8, trait := "Shape", witness := .var "w", assocTys := [("Out", u8)] }] }, "ok")]
+  for (name, Q, want) in finiteCases do
+    let rule := match Q.finiteOk with | .ok _ => "ok" | .error e => e.rule
+    let ok := rule == want
+    unless ok do bad := bad + 1
+    IO.println s!"{if ok then "ok  " else "FAIL"} finite types, {name}: {rule}"
+  -- `cases` on an enum value reduces to its variant's arm on the payload,
+  -- and on a variable it is a term of the result type.
+  let nat := KTm.const "Nat" []
+  let opt := Shape.enum "Opt" (.cons "None" (.record "Opt::None" .nil)
+    (.cons "Some" (.record "Opt::Some" (.cons "0" (.scalar nat) .nil)) .nil))
+  let casesOf (t : KTm) := KTm.cases opt t nat
+    (.cons (.nat 0) (.cons (.lam nat (.app (.app (.const "Nat.add" []) (.bound 0)) (.nat 1))) .nil))
+  let eqTy (a b : KTm) := KTy.ty (.app (.app (.app (.const "Eq" [1]) nat) a) b)
+  let refl (a : KTm) := KTm.app (.app (.const "Eq.refl" [1]) nat) a
+  let some5 := KTm.variant opt "Some" (.cons (.nat 5) .nil)
+  let none := KTm.variant opt "None" .nil
+  let casesChecks : List (String × Bool) := [
+    ("cases on Some", (check P [] (refl (.nat 6)) (eqTy (casesOf some5) (.nat 6))).toBool),
+    ("cases on None", (check P [] (refl (.nat 0)) (eqTy (casesOf none) (.nat 0))).toBool),
+    ("cases on Some is not 5", !(check P [] (refl (.nat 5)) (eqTy (casesOf some5) (.nat 5))).toBool),
+    ("cases on a variable", (check P [("o", .snap opt)] (casesOf (.var "o")) (.ty nat)).toBool)]
+  -- `model t : R` of struct and enum values reduces to the model
+  -- inductive's constructors at the fields' models, nested ones too.
+  let kpi (d b : Proverb.ProofKernel.Term) := Proverb.ProofKernel.Term.pi d b
+  let kapp (f a : Proverb.ProofKernel.Term) := Proverb.ProofKernel.Term.app f a
+  let kc (n : String) := Proverb.ProofKernel.Term.constant n []
+  let optT (t : Proverb.ProofKernel.Term) := kapp (kc "Opt.model") t
+  let Pm := { P with inductives := P.inductives ++ [
+    { name := "Opt.model", params := 1, type := kpi (.sort 1) (.sort 1),
+      ctors := [{ name := "Opt.model.None", type := kpi (.sort 1) (optT (.bound 0)) },
+        { name := "Opt.model.Some", type := kpi (.sort 1) (kpi (.bound 0) (optT (.bound 1))) }] },
+    { name := "Pair.model", params := 0, type := .sort 1,
+      ctors := [{ name := "Pair.model.mk", type := kpi (kc "Nat") (kpi (optT (kc "Nat")) (kc "Pair.model")) }] }] }
+  let pair := Shape.record "Pair" (.cons "a" (.scalar nat) (.cons "b" opt .nil))
+  let optNat := KTm.app (.const "Opt.model" []) nat
+  let pairM := KTm.const "Pair.model" []
+  let someM (v : KTm) := KTm.app (.app (.const "Opt.model.Some" []) nat) v
+  let eqAt (T a b : KTm) := KTy.ty (.app (.app (.app (.const "Eq" [1]) T) a) b)
+  let reflAt (T a : KTm) := KTm.app (.app (.const "Eq.refl" [1]) T) a
+  let pairV := KTm.record pair (.cons (.nat 1) (.cons some5 .nil))
+  let pairWant := KTm.app (.app (.const "Pair.model.mk" []) (.nat 1)) (someM (.nat 5))
+  let casesChecks := casesChecks ++ [
+    ("model of Some", (check Pm [] (reflAt optNat (someM (.nat 5))) (eqAt optNat (.model some5 optNat) (someM (.nat 5)))).toBool),
+    ("model of a nested struct", (check Pm [] (reflAt pairM pairWant) (eqAt pairM (.model pairV pairM) pairWant)).toBool),
+    ("model of a variable", (check Pm [("o", .snap pair)] (.model (.var "o") pairM) (.ty pairM)).toBool),
+    ("model under a binder", (check Pm [] (.lam (.shapeTy pair) (.model (.bound 0) pairM)) (.ty (.pi (.shapeTy pair) pairM))).toBool),
+    ("model at the wrong type", !(check Pm [("o", .snap pair)] (.model (.var "o") optNat) (.ty optNat)).toBool)]
+  for (name, ok) in casesChecks do
+    unless ok do bad := bad + 1
+    IO.println s!"{if ok then "ok  " else "FAIL"} {name}"
+  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + staticCases.length + primCases.length + joinCases.length + dropCases.length + clearCases.length + consumeCases.length + copyCases.length + dropDefCases.length + 9
   IO.println s!"\n{total - bad} of {total} programs behave as specified"
   -- The model's deed litmus programs: its checker on its own syntax, and
   -- this checker on the same programs in chapter 13 form.
@@ -125,7 +223,7 @@ def main : IO UInt32 := do
   IO.println s!"\n{total - differ} of {total} deed litmus programs get the model's verdict in chapter 13 form"
   -- The JSON form: each program read back from its text is the same
   -- program and gets the same result, message included.
-  let shared := Pointers.withPointers (DeedLitmus.withWitnesses (Deeds.withDeeds { env }))
+  let shared := Integers.withIntegers (Pointers.withPointers (DeedLitmus.withWitnesses (Deeds.withDeeds { env })))
   let all := DeedLitmus.programs shared ++ KernelLitmus.programs shared
   let mut lost := 0
   for (name, P) in all do
@@ -138,4 +236,4 @@ def main : IO UInt32 := do
       lost := lost + 1
       IO.println s!"FAIL {name}: the program read back from JSON differs"
   IO.println s!"{all.length - lost} of {all.length} programs survive the JSON form"
-  pure (if bad == 0 && differ == 0 && lost == 0 && all.length == total + cases.length + traitCases.length + staticCases.length + primCases.length + joinCases.length + dropCases.length + clearCases.length then 0 else 1)
+  pure (if bad == 0 && differ == 0 && lost == 0 && all.length == total + filledCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + staticCases.length + primCases.length + joinCases.length + dropCases.length + clearCases.length + consumeCases.length + copyCases.length + dropDefCases.length then 0 else 1)

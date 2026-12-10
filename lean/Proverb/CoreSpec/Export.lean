@@ -42,7 +42,22 @@ instance : FromJson Const where
     if let .ok o := j.getObjVal? "str" then return .str (← o.getObjValAs? String "value")
     throw "not a constant"
 
-deriving instance ToJson, FromJson for ArithOp, CmpOp, OpMode, Intrinsic, Mode, Len, CTy, Place, Operand, Arg, LArg, Callee,
+deriving instance ToJson, FromJson for RootPerm, ArithOp, CmpOp, OpMode, BitsOp, BytesOp, Intrinsic, Mode, Len, CTy
+
+/-- A bound with no arguments is written as its trait's name. -/
+instance {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (Bound Tm L) where
+  toJson b := if b.args.isEmpty then Lean.toJson b.trait
+    else Lean.Json.mkObj [("trait", Lean.toJson b.trait), ("args", Lean.toJson b.args)]
+
+instance {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (Bound Tm L) where
+  fromJson? j := match j.getStr? with
+    | .ok trait => pure { trait }
+    | .error _ => do
+      let trait ← j.getObjValAs? String "trait"
+      let args ← j.getObjValAs? (List (CTy Tm L)) "args"
+      pure { trait, args }
+
+deriving instance ToJson, FromJson for Place, Operand, Arg, LArg, Callee,
   Target, RVal, Stmt, NeedsParam, TyParam, Result, FnSig
 
 namespace Kernel
@@ -74,7 +89,13 @@ partial def KTm.toJson : KTm → Json
     tagged "variant" [("s", s.toJson), ("v", v), ("values", Json.arr (vs.toList.map KTm.toJson).toArray)]
   | .isBool t b => tagged "isBool" [("t", t.toJson), ("value", b)]
   | .shapeTy s => tagged "shapeTy" [("s", s.toJson)]
+  | .cases s t R arms =>
+    tagged "cases" [("s", s.toJson), ("t", t.toJson), ("r", R.toJson),
+      ("arms", Json.arr (arms.toList.map KTm.toJson).toArray)]
+  | .model t R => tagged "model" [("t", t.toJson), ("r", R.toJson)]
   | .unrepresented what => tagged "unrepresented" [("what", what)]
+  | .hole id => tagged "hole" [("id", id)]
+  | .now id x => tagged "now" [("id", id), ("x", x)]
 partial def Shape.toJson : Shape → Json
   | .scalar A => tagged "scalar" [("type", A.toJson)]
   | .record n fs =>
@@ -112,7 +133,13 @@ partial def KTm.fromJson (j : Json) : Except String KTm := do
     return .variant (← Shape.fromJson (← v.getObjVal? "s")) (← v.getObjValAs? String "v") (.ofList values)
   | "isBool" => return .isBool (← tm "t") (← v.getObjValAs? Bool "value")
   | "shapeTy" => return .shapeTy (← Shape.fromJson (← v.getObjVal? "s"))
+  | "cases" =>
+    let arms ← (← v.getObjValAs? (Array Json) "arms").toList.mapM KTm.fromJson
+    return .cases (← Shape.fromJson (← v.getObjVal? "s")) (← tm "t") (← tm "r") (.ofList arms)
+  | "model" => return .model (← tm "t") (← tm "r")
   | "unrepresented" => return .unrepresented (← v.getObjValAs? String "what")
+  | "hole" => return .hole (← v.getObjValAs? Nat "id")
+  | "now" => return .now (← v.getObjValAs? Nat "id") (← v.getObjValAs? String "x")
   | other => throw s!"no term constructor {other}"
 partial def Shape.fromJson (j : Json) : Except String Shape := do
   let .obj kvs := j | throw "a shape is an object"
@@ -142,6 +169,7 @@ deriving instance ToJson, FromJson for KTy, StructDecl, EnumDecl, TraitDecl, Imp
 
 /-- A program without the kernel's environment. -/
 structure Exported where
+  inductives : List ProofKernel.Inductive := []
   definitions : List ProofKernel.Definition := []
   structs : List StructDecl := []
   enums : List EnumDecl := []
@@ -152,20 +180,19 @@ structure Exported where
   fns : List (String × FnSig KTm KTy) := []
   trusted : List (String × FnSig KTm KTy) := []
   erasedFns : List (String × FnSig KTm KTy × Option (Stmt KTm KTy)) := []
-  roots : List String := []
   bodies : List (String × Stmt KTm KTy) := []
   statics : List StaticDecl := []
   deriving ToJson, FromJson
 
 def Program.exported (P : Program) : Exported :=
-  { definitions := P.definitions, structs := P.structs, enums := P.enums, traits := P.traits, impls := P.impls
+  { inductives := P.inductives, definitions := P.definitions, structs := P.structs, enums := P.enums, traits := P.traits, impls := P.impls
     perms := P.perms, records := P.records, fns := P.fns, trusted := P.trusted
-    erasedFns := P.erasedFns, roots := P.roots, bodies := P.bodies, statics := P.statics }
+    erasedFns := P.erasedFns, bodies := P.bodies, statics := P.statics }
 
 def Exported.program (env : Lean.Environment) (E : Exported) : Program :=
-  { env, definitions := E.definitions, structs := E.structs, enums := E.enums, traits := E.traits, impls := E.impls
+  { env, inductives := E.inductives, definitions := E.definitions, structs := E.structs, enums := E.enums, traits := E.traits, impls := E.impls
     perms := E.perms, records := E.records, fns := E.fns, trusted := E.trusted
-    erasedFns := E.erasedFns, roots := E.roots, bodies := E.bodies, statics := E.statics }
+    erasedFns := E.erasedFns, bodies := E.bodies, statics := E.statics }
 
 /-- The declarations of `E` after those of `prelude`. The prelude is the
 part every program of a corpus shares (the deed rules, the `Charter`
@@ -177,6 +204,7 @@ def Exported.own (E prelude : Exported) : Except String Exported := do
     then pure (xs.drop ys.length)
     else throw s!"the program's {kind} do not begin with the prelude's"
   return {
+    inductives := ← rest "inductives" E.inductives prelude.inductives
     definitions := ← rest "definitions" E.definitions prelude.definitions
     structs := ← rest "structs" E.structs prelude.structs
     enums := ← rest "enums" E.enums prelude.enums
@@ -187,13 +215,13 @@ def Exported.own (E prelude : Exported) : Except String Exported := do
     fns := ← rest "fns" E.fns prelude.fns
     trusted := ← rest "trusted" E.trusted prelude.trusted
     erasedFns := ← rest "erasedFns" E.erasedFns prelude.erasedFns
-    roots := ← rest "roots" E.roots prelude.roots
     bodies := ← rest "bodies" E.bodies prelude.bodies
     statics := ← rest "statics" E.statics prelude.statics }
 
 /-- A program's own declarations after the prelude's. -/
 def Exported.after (E prelude : Exported) : Exported :=
-  { definitions := prelude.definitions ++ E.definitions
+  { inductives := prelude.inductives ++ E.inductives
+    definitions := prelude.definitions ++ E.definitions
     structs := prelude.structs ++ E.structs
     enums := prelude.enums ++ E.enums
     traits := prelude.traits ++ E.traits
@@ -203,7 +231,6 @@ def Exported.after (E prelude : Exported) : Exported :=
     fns := prelude.fns ++ E.fns
     trusted := prelude.trusted ++ E.trusted
     erasedFns := prelude.erasedFns ++ E.erasedFns
-    roots := prelude.roots ++ E.roots
     bodies := prelude.bodies ++ E.bodies
     statics := prelude.statics ++ E.statics }
 
@@ -222,6 +249,10 @@ structure Fixture where
   accept : Bool
   error : Option CoreError := none
   program : Exported
+  /-- For a program elaboration fills in (`elab.hole`): what each hole and
+  current value resolves to, by function and id. The verdict is then the
+  fill's. -/
+  fills : Option (List (String × List (Nat × KTm))) := none
   deriving ToJson, FromJson
 
 /-- The program's own declarations, with its verdict. -/
@@ -230,6 +261,13 @@ def fixture (prelude : Exported) (name : String) (P : Program) : Except String F
   return match P.check with
   | .ok _ => { name, accept := true, program }
   | .error e => { name, accept := false, error := some e, program }
+
+/-- A program to fill in, with its fill's verdict and what it resolves to. -/
+def fillFixture (prelude : Exported) (name : String) (P : Program) : Except String Fixture := do
+  let program ← P.exported.own prelude
+  return match P.fill with
+  | .ok fs => { name, accept := true, program, fills := some fs }
+  | .error e => { name, accept := false, error := some e, program, fills := some [] }
 
 end Kernel
 end Proverb.CoreSpec

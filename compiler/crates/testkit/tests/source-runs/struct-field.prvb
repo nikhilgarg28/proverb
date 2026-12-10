@@ -1,0 +1,7 @@
+// A struct built and one field read.
+struct Pair { a: u32, b: u32 }
+
+fn main() -> u32 {
+    let p = Pair { a: 7, b: 9 };
+    p.b
+}

@@ -8,7 +8,7 @@ struct Pair { a: bool, b: bool }
 enum Opt { None, Some(bool) }
 
 trait Flag {
-    interface := fun _: Sort 1 => Bool;
+    interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
     type Out;
     fn get(x: &Self) -> (result: val bool);
 }
@@ -25,12 +25,14 @@ fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t
 
 fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
 
+fn takes_true<; p: True>() -> (result: val bool);
+
 fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
 #[intrinsic(div proved)]
-fn op<; pf: Not (Eq.{1} (PSigma.{1, 0} Nat (fun _: Nat => Nat.le #0 255)) a1 @1ed3f4f7)>(a0: u8, a1: u8) -> (result: val u8);
+fn op(a0: u8, a1: u8; pf: (_: Eq.{1} Nat (PSigma.fst.{1, 0} Nat (fun _: Nat => Nat.le #0 255) a1) 0) -> False) -> (result: val u8);
 
 fn main() -> (result: val bool) {
     return (true)
@@ -205,7 +207,3 @@ fn main() -> (result: val bool) {
 @b36fb64a := PSigma.mk.{1, 1} Bool @19b4388e Bool.false @85b720f5
 @9e8ea419 := PSigma.mk.{1, 1} ((_: Bool) -> Sort 0) @e6a075d4 (fun _: Bool => Eq.{1} Bool #0 #0) @b36fb64a
 @1c38616e := PSigma.mk.{1, 1} ((_: Bool) -> (_: Bool) -> Bool) @523b1d0e @ae177031 @9e8ea419
-@95f59df2 := fun _: Nat.le 0 (Nat.add 0 #0) => Nat.le.step 0 (Nat.add 0 #1) #0
-@0f6ad77d := fun _: Nat => @95f59df2
-@869daa86 := Nat.rec.{0} (fun _: Nat => Nat.le 0 (Nat.add 0 #0)) (Nat.le.refl 0) @0f6ad77d 255
-@1ed3f4f7 := PSigma.mk.{1, 0} Nat (fun _: Nat => Nat.le #0 255) 0 @869daa86

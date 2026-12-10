@@ -1,0 +1,146 @@
+//! The typed trees handed to elaboration (`proverb-typed`).
+
+use proverb_resolve::{PackageSource, resolve};
+use proverb_types::{check_with_locals, typed_out};
+use std::fs;
+use std::path::PathBuf;
+
+fn here() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+/// Each `tests/typed/*.prvb` is one package; its trees, or why a
+/// declaration has none, are recorded beside it as `.json`. Run with
+/// `BLESS=1` to record what is produced now.
+#[test]
+fn typed_trees_are_as_recorded() {
+    let mut wrong = Vec::new();
+    let mut cases: Vec<PathBuf> = fs::read_dir(here().join("tests/typed"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "prvb"))
+        .collect();
+    cases.sort();
+    assert!(!cases.is_empty());
+    for case in cases {
+        // A file is a package of one module, as a script is (RFC 0026).
+        let resolved = resolve(vec![PackageSource::read(&case).unwrap()]);
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = check_with_locals(&resolved, 1);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let mut out = String::new();
+        for (_, tree) in typed_out::emit_all(&resolved, &checked) {
+            match tree {
+                Ok(decl) => out += &serde_json::to_string_pretty(&decl).unwrap(),
+                Err(why) => out += &format!("no tree: node {}: {}", why.node, why.what),
+            }
+            out.push('\n');
+        }
+        let recorded = case.with_extension("json");
+        if std::env::var_os("BLESS").is_some() {
+            fs::write(&recorded, &out).unwrap();
+        } else if fs::read_to_string(&recorded).unwrap_or_default() != out {
+            wrong.push(format!("{}: differs; produced:\n{out}", recorded.display()));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// How much of the accepted litmus corpus has trees: the count of
+/// declarations with one, then each reason a declaration has none with
+/// its count, recorded in `tests/typed/coverage.txt`. It moves as the
+/// emitter grows; record with `BLESS=1`.
+#[test]
+fn litmus_coverage_is_as_recorded() {
+    let mut programs = Vec::new();
+    fn walk(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
+        let mut entries: Vec<PathBuf> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.to_string_lossy().ends_with(".accept.prvb") {
+                out.push(path);
+            }
+        }
+    }
+    walk(&here().join("../../../litmus"), &mut programs);
+    let mut trees = 0usize;
+    let mut reasons = std::collections::BTreeMap::<String, usize>::new();
+    for path in programs {
+        let text = fs::read_to_string(&path).unwrap();
+        let resolved = resolve(PackageSource::from_example(&text));
+        if resolved.errors() > 0 {
+            continue;
+        }
+        let checked = check_with_locals(&resolved, 1);
+        if checked.errors() > 0 {
+            continue;
+        }
+        for (_, tree) in typed_out::emit_all(&resolved, &checked) {
+            match tree {
+                Ok(_) => trees += 1,
+                Err(why) => {
+                    // `TYPED_WHY=<reason>` prints where each declaration with that reason stops
+                    if std::env::var("TYPED_WHY").is_ok_and(|w| w == why.what) {
+                        eprintln!("{}: node {}", path.display(), why.node);
+                    }
+                    *reasons.entry(why.what).or_default() += 1
+                }
+            }
+        }
+    }
+    let mut out = format!("trees: {trees}\n");
+    let mut by_count: Vec<_> = reasons.into_iter().collect();
+    by_count.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    for (what, n) in by_count {
+        out += &format!("{n}: {what}\n");
+    }
+    let recorded = here().join("tests/typed/coverage.txt");
+    if std::env::var_os("BLESS").is_some() {
+        fs::write(&recorded, &out).unwrap();
+    } else {
+        assert_eq!(fs::read_to_string(&recorded).unwrap_or_default(), out);
+    }
+}
+
+/// What of the standard library has a typed tree, and why the rest has
+/// none. Elaboration takes the standard library's trees once.
+#[test]
+fn std_coverage_is_as_recorded() {
+    let resolved = resolve(PackageSource::from_example("fn main() {}"));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let mut trees = 0usize;
+    let mut reasons = std::collections::BTreeMap::<String, Vec<String>>::new();
+    for (file, name, tree) in typed_out::emit_std_named(&resolved, &checked) {
+        match tree {
+            Ok(_) => trees += 1,
+            Err(why) => {
+                // `TYPED_WHY=<reason>` prints each declaration with it, and where it stops
+                if std::env::var("TYPED_WHY").is_ok_and(|w| w == why.what) {
+                    let f = resolved.world.file(proverb_resolve::FileId(file));
+                    let at = f.parsed.tree.node(why.node);
+                    eprintln!("{name}: {}", at.text(&f.text).lines().next().unwrap_or(""));
+                }
+                reasons.entry(why.what).or_default().push(String::new())
+            }
+        }
+    }
+    let mut out = format!("trees: {trees}\n");
+    let mut by_count: Vec<_> = reasons.into_iter().map(|(w, v)| (w, v.len())).collect();
+    by_count.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    for (what, n) in by_count {
+        out += &format!("{n}: {what}\n");
+    }
+    let recorded = here().join("tests/typed/std-coverage.txt");
+    if std::env::var_os("BLESS").is_some() {
+        fs::write(&recorded, &out).unwrap();
+    } else {
+        assert_eq!(fs::read_to_string(&recorded).unwrap_or_default(), out);
+    }
+}

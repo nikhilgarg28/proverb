@@ -11,7 +11,7 @@ logic fn annotated(p:ModelOf<Pair>)->Nat { let q:ModelOf<Pair>=p; q.n }
 logic fn outer(p:ModelOf<Pair>)->ModelOf<Wrap<Pair>> -> Nat { |w:ModelOf<Wrap<Pair>>| w.value.n }
 logic fn logical_id<A:Logical + Copy>(a:A)->A { a }
 logic fn generic_called(p:ModelOf<Pair>)->Nat { logical_id<ModelOf<Pair>>(p).n }
-logic fn exact(p:ModelOf<Pair>)->@(number(p) === p.n) { unfold!(number(p)) }
+logic fn exact(p:ModelOf<Pair>)->@(number(p) === p.n) { prove!(number(p) === unfold!(number(p))) }
 struct Carrier<T> { value:T }
 trait View {
     logic fn view(p:ModelOf<Self>)->ModelOf<Self>;

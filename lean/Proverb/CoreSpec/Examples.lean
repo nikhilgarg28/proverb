@@ -32,6 +32,8 @@ def toy : Logic String LTy where
   isLinear
     | .perm _ => true
     | _ => false
+  -- No example aborts.
+  isAbort _ := false
   permSnap _ := .snap
   subst _ A := A
   substTm _ t := t
@@ -62,6 +64,9 @@ def toy : Logic String LTy where
   repeated t n := "[" ++ t ++ "; " ++ toString n ++ "]"
   isVariant t v := .prop (t ++ " is " ++ v)
   variantEq _ t v _ := .prop (t ++ " is " ++ v)
+  falseProp := .prop "false"
+  indexModel _ i := i
+  primValue _ _ _ := none
   inBounds i n := .prop (i ++ " < " ++ n)
   rangeIn lo hi n := .prop (lo ++ " <= " ++ hi ++ " <= " ++ n)
   ne i j := .prop (i ++ " != " ++ j)
@@ -571,8 +576,8 @@ example : ¬ FnChecks toy decls pickSig (callBoth []) := by
   cases ha with | «mut» hp2 _ _ _ ha =>
   cases ha
   cases hl
-  obtain ⟨_, _, _, _, _, _, _, hq1, _, ho1, _, rfl, _⟩ := hp1.elem_inv
-  obtain ⟨_, _, _, _, _, _, _, hq2, _, ho2, _, rfl, _⟩ := hp2.elem_inv
+  obtain ⟨_, _, _, _, _, _, hq1, _, ho1, _, rfl, _⟩ := hp1.elem_inv
+  obtain ⟨_, _, _, _, _, _, hq2, _, ho2, _, rfl, _⟩ := hp2.elem_inv
   obtain ⟨rfl, _, _⟩ := hq1.loc_inv
   obtain ⟨rfl, _, _⟩ := hq2.loc_inv
   obtain ⟨_, _, hi, _, _⟩ := ho1.copy_inv

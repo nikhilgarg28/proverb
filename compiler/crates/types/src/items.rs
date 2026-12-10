@@ -48,6 +48,14 @@ pub struct Generic {
     /// `T: Copy`
     pub copy: bool,
     pub bound_nodes: Vec<u32>,
+    /// The default written after `=` (`gen.param.default`), a node of the
+    /// declaring file.
+    #[serde(default)]
+    pub default: Option<u32>,
+    /// A function's parameter that a `needs` or `gives` entry mentions: a
+    /// call's inference does not fix it (`gen.param.default.call`).
+    #[serde(default)]
+    pub in_contract: bool,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -81,6 +89,8 @@ pub struct AdtSig {
     pub foreign: bool,
     pub item: ItemId,
     pub kind: AdtKind,
+    /// declared `struct Name(T, ..);`, with fields `0`, `1`, ..
+    pub tuple: bool,
     pub name: String,
     pub file: FileId,
     pub generics: Vec<Generic>,
@@ -130,9 +140,21 @@ pub struct AssociatedSig {
     pub discard: bool,
     /// The declaration supplies an erased type in its checked logical witness.
     pub logical: bool,
+    /// The member's own logical parameters, `type Bound<p: Prop>`.
+    #[serde(default)]
+    pub indices: Vec<AssociatedIndex>,
     pub indexed: bool,
     pub bounds: Vec<TraitApplication>,
     pub value: Option<Ty>,
+}
+
+/// A logical parameter of an associated type member.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct AssociatedIndex {
+    pub name: String,
+    /// the token that declares it
+    pub decl: u32,
+    pub ty: Ty,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -159,6 +181,10 @@ pub struct FnSig {
     pub generics: Vec<Generic>,
     /// Opaque logical results of sealed, trusted std declarations.
     pub logical_results: Vec<Generic>,
+    /// The type each logical parameter in `generics` is a value of, its
+    /// first bound (`p: Prop`), in the same order; `None` for others.
+    #[serde(default)]
+    pub logical_tys: Vec<Option<Ty>>,
     /// `self`, `&self` or `&mut self`, and the deed of `self`
     pub receiver: Option<(Mode, u32)>,
     /// The argument in an explicit `self: T` receiver. The method owner stays `Self`.
@@ -172,6 +198,11 @@ pub struct FnSig {
     /// Deed record outputs, with types in this signature's scope.
     #[serde(default)]
     pub record_gives: Vec<RecordEntry>,
+    /// The permission entries of `needs`, then of `gives`, each with its
+    /// position in its clause and its type in this signature's scope
+    /// (`fn.contract`).
+    #[serde(default)]
+    pub contract_tys: Vec<RecordEntry>,
     /// the result's type, whatever mode it is returned with: an accessor's
     /// body ends in a place of that type
     pub ret: Ty,
@@ -185,6 +216,9 @@ pub struct FnSig {
     pub self_ty: Option<Ty>,
     pub trait_owner: Option<ItemId>,
     pub bounds: Vec<TraitApplication>,
+    /// The references in the signature that took defaults.
+    #[serde(default)]
+    pub filled: Vec<Filled>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -289,7 +323,12 @@ pub type SelectedMethod = (FnId, Option<ImplId>);
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Sigs {
     #[serde(skip)]
+    pub(crate) checked_programs: crate::queries::CheckedPrograms,
+    #[serde(skip)]
     pub(crate) invalid_associated_traits: std::collections::HashSet<ItemId>,
+    /// The traits that require themselves (`core.check.trait.acyclic`):
+    /// no query runs over a program that holds one.
+    pub(crate) self_requiring_traits: std::collections::HashSet<ItemId>,
     #[serde(skip)]
     pub(crate) short_heads: std::sync::Arc<crate::associated::HeadIndex>,
     pub target: proverb_target::Target,
@@ -297,6 +336,15 @@ pub struct Sigs {
     #[serde(skip)]
     pub foreign_aliases: FastMap<ItemId, Ty>,
     pub interner: Interner,
+    /// std's `Model` trait (language item `model`), whose `M` is a type's
+    /// structural model where no implementation replaces it
+    /// (`types.logical.model.replace`)
+    #[serde(skip)]
+    pub model_trait: Option<ItemId>,
+    /// std's `List` (lang item `list`): the model of array and slice
+    /// contents
+    #[serde(skip)]
+    pub list_adt: Option<ItemId>,
     pub adts: FastMap<ItemId, AdtSig>,
     pub fns: Vec<FnSig>,
     pub traits: FastMap<ItemId, TraitSig>,
@@ -327,6 +375,10 @@ pub struct Sigs {
     /// each type alias, by where it is declared
     #[serde(skip)]
     pub aliases: FastMap<ItemId, (FileId, u32)>,
+    /// The default of each type parameter that declares one, lowered in its
+    /// declaration's scope, by its file and the token that declares it.
+    #[serde(skip)]
+    pub defaults: FastMap<(FileId, u32), Ty>,
     /// the errors found in declarations, with their files
     #[serde(skip)]
     pub diags: Vec<(FileId, Diagnostic)>,
@@ -408,11 +460,22 @@ mod local_functions {
     }
 }
 
-/// The logical types of the standard library: a generic parameter bounded
-/// by one is a logical parameter, and a field of one holds no data.
-const LOGICAL_STD: &[&str] = &[
-    "Nat", "Int", "Prop", "Seq", "Set", "Lifetime", "AllocId", "Addr", "Asset", "Bool",
-];
+/// Whether a name of `std` with no source is a logical type: a generic
+/// parameter bounded by one is a logical parameter, and a field of one
+/// holds no data. The built-in ones are the types of `std::logical`
+/// (`mod.std.builtin`); a declared one says so with `#[derive(Logical)]`.
+fn logical_std(def: Option<Def>) -> bool {
+    match def {
+        Some(Def::Builtin(i)) => {
+            let (_, module, standing) = BUILTIN[i as usize];
+            module == "logical" && standing == Standing::Type
+        }
+        // Provisional: a name std is still to declare, `#[derive(Logical)]`
+        // once it is.
+        Some(Def::Planned(i)) => PLANNED[i as usize].0 == "AllocId",
+        _ => false,
+    }
+}
 
 /// The name of a name of `std` declared with no source, what it is, and
 /// whether it is declared by rule (`mod.std.builtin`) rather than still to
@@ -515,6 +578,23 @@ pub(crate) struct Lower<'a, 'r, S: Store> {
     pub aliases: &'a FastMap<ItemId, (FileId, u32)>,
     /// aliases being expanded, against a cycle
     pub expanding: Vec<ItemId>,
+    /// Where a written reference took a default, for the notes of later
+    /// diagnostics (`gen.param.default.call`).
+    pub filled: Option<&'a mut Vec<Filled>>,
+}
+
+/// A written type reference whose missing trailing arguments took their
+/// defaults (`gen.param.default.type`).
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Filled {
+    pub file: FileId,
+    /// the reference as written
+    pub at: Span,
+    /// the type it stands for
+    pub full: Ty,
+    /// each argument taken from a default: its position, its parameter's
+    /// name, and the type
+    pub args: Vec<(usize, String, Ty)>,
 }
 
 impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
@@ -586,10 +666,47 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 .help("a reference that is a value is a library type, such as `Ref<k, T>`");
                 self.error(d)
             }
-            // logical types, function pointers, closures: not this stage's
-            K::ProofType | K::FnType | K::ClosureType | K::ArrowType => self.unknown(),
+            // the proposition is outside the type's identity; it is typed
+            // where the proof is checked
+            K::ProofType => self.mk(Kind::Proof),
+            K::ArrowType => {
+                let mut parts = n.children().filter(|c| is_type_node(c.kind()));
+                let (Some(a), Some(b)) = (parts.next(), parts.next()) else {
+                    return self.unknown();
+                };
+                let a = self.ty(a);
+                let b = self.ty(b);
+                self.mk(Kind::Arrow(a, b))
+            }
+            // function pointers, closures: not this stage's yet
+            K::FnType | K::ClosureType => self.unknown(),
             _ => self.unknown(),
         }
+    }
+
+    /// `ModelOf<T>`, which std is still to declare as `<T as Model>::M`:
+    /// that projection of std's `Model` (language item `model`).
+    fn model_of(&mut self, n: Node<'r>) -> Ty {
+        let args = self.args(n);
+        let world = &self.reader.resolved.world;
+        let (Some(id), [arg]) = (world.lang_item("model"), args.as_slice()) else {
+            return self.unknown();
+        };
+        let item = world.item(id);
+        let member = self
+            .reader
+            .tree(item.file)
+            .node(item.node)
+            .child(K::ItemList)
+            .into_iter()
+            .flat_map(|l| l.children())
+            .find(|m| m.kind() == K::TypeItem)
+            .and_then(|m| m.child(K::Ident));
+        let Some(member) = member else {
+            return self.unknown();
+        };
+        let list = self.interner.mk_list(&[*arg]);
+        self.mk(Kind::Associated(id, member.index(), list))
     }
 
     fn qualified_type(&mut self, n: Node<'r>) -> Ty {
@@ -674,6 +791,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                     | K::ProofType
                     | K::FnType
                     | K::ClosureType
+                    | K::ArrowType
                     | K::QualifiedType => self.ty(c),
                     // a literal or an expression: a const or logical argument
                     _ => self.unknown(),
@@ -681,6 +799,109 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 .collect(),
             None => Vec::new(),
         }
+    }
+
+    /// Fill the missing trailing arguments of a reference to `owner` with
+    /// its parameters' defaults, each lowered where it is declared and with
+    /// the earlier arguments in place of their parameters
+    /// (`gen.param.default.type`). For a trait, `receiver` is `Self`.
+    /// Returns the first parameter left without an argument, which is
+    /// unknown.
+    pub(crate) fn fill_defaults(
+        &mut self,
+        owner: ItemId,
+        params: &[Generic],
+        args: &mut Vec<Ty>,
+        receiver: Option<Ty>,
+    ) -> Option<usize> {
+        let file = self.reader.resolved.world.item(owner).file;
+        let mut scope = Vec::new();
+        if receiver.is_some() {
+            scope.push(self_generic());
+        }
+        scope.extend(params.iter().cloned());
+        let mut missing = None;
+        while args.len() < params.len() {
+            let i = args.len();
+            let p = &params[i];
+            let Some(node) = p.default else {
+                missing = missing.or(Some(i));
+                args.push(self.interner.mk(Kind::Unknown));
+                continue;
+            };
+            let default = self.reader.tree(file).node(node);
+            // the default's own errors are reported at its declaration
+            let mut scratch = Vec::new();
+            let self_param = receiver.map(|_| self.interner.mk(Kind::Param(0)));
+            let mut inner = Lower {
+                heads: self.heads,
+                reader: self.reader,
+                interner: &mut *self.interner,
+                file,
+                generics: &scope,
+                scoped_indices: None,
+                self_ty: self_param,
+                diags: &mut scratch,
+                aliases: self.aliases,
+                expanding: std::mem::take(&mut self.expanding),
+                trait_context: None,
+                short_queries: vec![],
+                filled: None,
+            };
+            let ty = match (p.kind, p.opaque_index) {
+                (_, Some(expected)) => inner.index_argument(default, expected),
+                (GenericKind::Type, _) => inner.ty(default),
+                _ => inner.unknown(),
+            };
+            self.expanding = inner.expanding;
+            let earlier: Vec<Ty> = receiver.into_iter().chain(args.iter().copied()).collect();
+            let ty = self.interner.subst(ty, &earlier);
+            args.push(ty);
+        }
+        missing
+    }
+
+    /// Record that the reference written at `at` took defaults from `from`
+    /// on, standing for `full`.
+    fn note_filled(&mut self, at: Span, params: &[Generic], args: &[Ty], from: usize, full: Ty) {
+        if from >= args.len() {
+            return;
+        }
+        let file = self.file;
+        if let Some(filled) = self.filled.as_deref_mut() {
+            filled.push(Filled {
+                file,
+                at,
+                full,
+                args: params[from..]
+                    .iter()
+                    .zip(&args[from..])
+                    .enumerate()
+                    .map(|(i, (p, &t))| (from + i, p.name.clone(), t))
+                    .collect(),
+            });
+        }
+    }
+
+    /// The error for a reference with too few or too many arguments.
+    fn wrong_count(&mut self, name: &str, params: &[Generic], given: usize, at: Span) {
+        let wanted = params.iter().filter(|p| p.default.is_none()).count();
+        let all = params.len();
+        let takes = if wanted == all {
+            format!("{all} generic argument{}", if all == 1 { "" } else { "s" })
+        } else {
+            format!("{wanted} to {all} generic arguments")
+        };
+        let d = Diagnostic::new(
+            codes::WRONG_COUNT,
+            format!(
+                "`{name}` takes {takes}, and {given} {} given",
+                if given == 1 { "is" } else { "are" }
+            ),
+            at,
+            format!("{given} here"),
+        );
+        self.diags.push((self.file, d));
     }
 
     pub(crate) fn applied_data(&mut self, id: ItemId, written: Option<Node<'r>>, at: Span) -> Ty {
@@ -705,25 +926,23 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         };
         let wanted = parameters.len();
         let mut args = args;
-        if args.len() != wanted && !args.is_empty() {
-            let d = Diagnostic::new(
-                codes::WRONG_COUNT,
-                format!(
-                    "`{}` takes {wanted} generic argument{}, and {} {} given",
-                    item.name,
-                    if wanted == 1 { "" } else { "s" },
-                    args.len(),
-                    if args.len() == 1 { "is" } else { "are" }
-                ),
-                written.map_or(at, |a| a.span()),
-                format!("{} here", args.len()),
-            );
-            self.diags.push((self.file, d));
+        let given = args.len();
+        let reference = written.map_or(at, |a| Span::new(at.start, a.span().end));
+        let list = written.map_or(at, |a| a.span());
+        if given > wanted {
+            self.wrong_count(&item.name, &parameters, given, list);
+            args.truncate(wanted);
+        } else if self
+            .fill_defaults(id, &parameters, &mut args, None)
+            .is_some()
+        {
+            self.wrong_count(&item.name, &parameters, given, list);
         }
         args.resize_with(wanted, || self.interner.mk(Kind::Unknown));
-        args.truncate(wanted);
         let l = self.interner.mk_list(&args);
-        self.mk(Kind::Adt(id, l))
+        let full = self.mk(Kind::Adt(id, l));
+        self.note_filled(reference, &parameters, &args, given, full);
+        full
     }
 
     pub(crate) fn index_argument(&mut self, arg: Node<'r>, expected: ItemId) -> Ty {
@@ -795,10 +1014,10 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             if self.reader.resolved.world.item(interface).kind != ItemKind::Interface {
                 continue;
             }
-            let arguments = if let Some(written) = last_args(path)
+            let parameters = generics_of(self.reader, interface);
+            let mut arguments = if let Some(written) = last_args(path)
                 && self.generics.iter().any(|p| p.kind == GenericKind::Logical)
             {
-                let parameters = generics_of(self.reader, interface);
                 written
                     .children()
                     .filter(|argument| !argument.is_token())
@@ -808,6 +1027,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             } else {
                 self.args(path)
             };
+            self.trait_defaults(interface, &parameters, &mut arguments, receiver);
             out.push(TraitApplication {
                 interface,
                 receiver,
@@ -815,6 +1035,22 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             });
         }
         out
+    }
+
+    /// The defaults of a written trait reference's missing arguments
+    /// (`gen.param.default.type`). The count of a trait reference's
+    /// arguments is not checked by this stage yet; a missing argument
+    /// without a default stays unknown.
+    pub(crate) fn trait_defaults(
+        &mut self,
+        interface: ItemId,
+        parameters: &[Generic],
+        arguments: &mut Vec<Ty>,
+        receiver: Ty,
+    ) {
+        if arguments.len() < parameters.len() {
+            self.fill_defaults(interface, parameters, arguments, Some(receiver));
+        }
     }
 
     pub(crate) fn trait_argument(&mut self, node: Node<'r>, parameter: Option<&Generic>) -> Ty {
@@ -840,11 +1076,33 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             self.unknown()
         }
     }
-    fn bounds(&mut self) -> Vec<TraitApplication> {
+    /// The trait bounds of a declaration: its generic parameters' bounds,
+    /// then the predicates of its `where` clause, whatever their receiver
+    /// (`gen.trait.assoc-bound`).
+    fn bounds(&mut self, decl: Node<'r>) -> Vec<TraitApplication> {
         let mut out = vec![];
         for (i, p) in self.generics.iter().enumerate() {
             let receiver = self.interner.mk(Kind::Param(i as u32));
             out.extend(self.requirements(receiver, &p.bound_nodes));
+        }
+        for predicate in decl
+            .child(K::WhereClause)
+            .into_iter()
+            .flat_map(|w| w.children())
+            .filter(|w| w.kind() == K::WherePred)
+        {
+            let Some(receiver) = predicate.children().find(|c| is_type_node(c.kind())) else {
+                continue;
+            };
+            let receiver = self.ty(receiver);
+            let nodes = predicate
+                .child(K::Bounds)
+                .into_iter()
+                .flat_map(|b| b.children())
+                .filter(|b| b.kind() == K::Bound)
+                .map(|b| b.index())
+                .collect::<Vec<_>>();
+            out.extend(self.requirements(receiver, &nodes));
         }
         out
     }
@@ -901,7 +1159,34 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             } else {
                 vec![]
             };
+            // the member's own logical parameters, `type Bound<p: Prop>`:
+            // each one's name, declaring token and type
+            let indices = member
+                .child(K::Generics)
+                .into_iter()
+                .flat_map(|g| g.children())
+                .filter(|c| !c.is_token())
+                .filter_map(|p| {
+                    let name = p.child(K::Ident)?;
+                    let ty = match p
+                        .child(K::Bounds)
+                        .into_iter()
+                        .flat_map(|b| b.children())
+                        .filter(|b| b.kind() == K::Bound)
+                        .find_map(|b| b.child(K::PathType))
+                    {
+                        Some(bound) => self.ty(bound),
+                        None => self.unknown(),
+                    };
+                    Some(AssociatedIndex {
+                        name: name.text(self.reader.text(self.file)).into(),
+                        decl: name.index(),
+                        ty,
+                    })
+                })
+                .collect();
             out.push(AssociatedSig {
+                indices,
                 name: token.text(self.reader.text(self.file)).into(),
                 node: member.index(),
                 token: token.index(),
@@ -920,11 +1205,15 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         if self.short_queries.contains(&(self.file, path.index())) {
             return self.unknown();
         }
+        // only an associated type with logical parameters takes arguments,
+        // its index terms, outside its identity (`A::Bound<{P}>`)
+        let segs: Vec<Node<'r>> = path.children().filter(|n| n.kind() == K::PathSeg).collect();
+        let indexed = segs.len() == 2 && segs[1].child(K::GenericArgs).is_some();
         if path.child(K::ValueArgs).is_some()
-            || path
-                .children()
-                .filter(|n| n.kind() == K::PathSeg)
-                .any(|s| s.child(K::GenericArgs).is_some() || s.child(K::ValueArgs).is_some())
+            || segs.iter().enumerate().any(|(i, s)| {
+                s.child(K::ValueArgs).is_some()
+                    || (s.child(K::GenericArgs).is_some() && !(indexed && i == 1))
+            })
         {
             return self.unknown();
         }
@@ -1036,9 +1325,35 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                         .is_some_and(|t| t.text(self.reader.text(item.file)) == name)
                 });
             let Some(member) = member else { continue };
-            if member.child(K::Generics).is_some() || member.child(K::Params).is_some() {
+            let logical_parameters = logical_parameters_only(self.reader, item.file, member);
+            if indexed && member.child(K::Generics).is_none() && member.child(K::Params).is_none() {
+                // a member with no parameters takes no index terms
+                self.short_queries.pop();
+                let given = segs[1]
+                    .child(K::GenericArgs)
+                    .map_or(0, |a| a.children().filter(|c| !c.is_token()).count());
+                let at = segs[1]
+                    .child(K::GenericArgs)
+                    .map_or(last.span(), |a| a.span());
+                self.wrong_count(name, &[], given, at);
+                return self.mk(Kind::Error);
+            }
+            if (member.child(K::Generics).is_some() || member.child(K::Params).is_some())
+                && !(logical_parameters && indexed)
+                || indexed && !logical_parameters
+            {
                 self.short_queries.pop();
                 return self.unknown();
+            }
+            if indexed {
+                let declared = read_generics(self.reader, item.file, member, &[]);
+                let args = segs[1].child(K::GenericArgs).unwrap();
+                let given = args.children().filter(|c| !c.is_token()).count();
+                if given != declared.len() {
+                    self.short_queries.pop();
+                    self.wrong_count(name, &declared, given, args.span());
+                    return self.mk(Kind::Error);
+                }
             }
             let parts = std::iter::once(app.receiver)
                 .chain(app.arguments)
@@ -1186,6 +1501,18 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 };
                 self.mk(k)
             }
+            Some(Def::Builtin(i)) if BUILTIN[i as usize].1 == "logical" => {
+                let k = match BUILTIN[i as usize].0 {
+                    "Nat" => Kind::Nat,
+                    "Int" => Kind::LogicInt,
+                    "Prop" => Kind::Prop,
+                    _ => {
+                        self.args(n);
+                        return self.unknown();
+                    }
+                };
+                self.mk(k)
+            }
             Some(Def::Builtin(i)) if BUILTIN[i as usize].0 == "Ptr" => {
                 let s = Std::Ptr;
                 let mut args = self.args(n);
@@ -1193,6 +1520,17 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 let l = self.interner.mk_list(&args);
                 self.mk(Kind::Std(s, l))
             }
+            Some(Def::Builtin(i)) if BUILTIN[i as usize].1 == "perm" => {
+                let s = match BUILTIN[i as usize].0 {
+                    "Abort" => Std::Abort,
+                    "Heap" => Std::Heap,
+                    _ => Std::Globals,
+                };
+                self.args(n);
+                let l = self.interner.mk_list(&[]);
+                self.mk(Kind::Std(s, l))
+            }
+            Some(Def::Planned(i)) if PLANNED[i as usize].0 == "ModelOf" => self.model_of(n),
             Some(Def::Builtin(_)) | Some(Def::Planned(_)) => {
                 // walk the arguments for their errors
                 self.args(n);
@@ -1258,8 +1596,12 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             );
             return self.error(d);
         }
-        let args = self.args(at);
+        let mut args = self.args(at);
         let decl = self.reader.tree(file).node(node);
+        let declared = read_generics(self.reader, file, decl, &[]);
+        if args.len() < declared.len() {
+            self.fill_defaults(id, &declared, &mut args, None);
+        }
         let Some(target) = decl.children().find(|c| {
             !c.is_token() && !matches!(c.kind(), K::Generics | K::Vis | K::Attr | K::Bounds)
         }) else {
@@ -1280,6 +1622,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             expanding: std::mem::take(&mut self.expanding),
             trait_context: None,
             short_queries: vec![],
+            filled: None,
         };
         let ty = inner.ty(target);
         self.expanding = inner.expanding;
@@ -1294,7 +1637,7 @@ fn logical_bound(reader: &Reader<'_>, mut def: Def) -> bool {
     loop {
         match def {
             Def::Builtin(_) | Def::Planned(_) => {
-                return std_name(Some(def)).is_some_and(|(n, _, _)| LOGICAL_STD.contains(&n));
+                return logical_std(Some(def));
             }
             Def::Local(l) => return l.kind == proverb_resolve::LocalKind::Generic,
             Def::Item(id) => {
@@ -1356,6 +1699,89 @@ fn opaque_index_type(reader: &Reader<'_>, mut def: Def) -> Option<ItemId> {
 }
 
 /// The generic parameters of a declaration, after those of `outer`.
+/// The default a generic parameter declares after `=`.
+pub(crate) fn generic_default(p: Node<'_>) -> Option<Node<'_>> {
+    if !matches!(p.kind(), K::GenericParam | K::ConstParam) {
+        return None;
+    }
+    p.children()
+        .skip_while(|c| c.kind() != K::Eq)
+        .find(|c| !c.is_token())
+}
+
+/// The logical parameters of an associated type member, `type Bound<p:
+/// Prop>`, for the index terms a projection of it is written with: each
+/// with its file, the span of its name and its type.
+pub(crate) fn index_parameters<S: Store>(
+    lower: &mut Lower<'_, '_, S>,
+    interface: ItemId,
+    member_token: u32,
+) -> Vec<(FileId, Span, Ty)> {
+    let item = lower.reader.resolved.world.item(interface);
+    let file = item.file;
+    let tree = lower.reader.tree(file);
+    let Some(member) = tree
+        .node(item.node)
+        .child(K::ItemList)
+        .into_iter()
+        .flat_map(|l| l.children())
+        .find(|m| {
+            m.kind() == K::TypeItem && m.child(K::Ident).is_some_and(|t| t.index() == member_token)
+        })
+    else {
+        return Vec::new();
+    };
+    let Some(generics) = member.child(K::Generics) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    // a parameter's errors are reported at its declaration
+    let mut scratch = Vec::new();
+    let mut inner = Lower {
+        heads: lower.heads,
+        reader: lower.reader,
+        interner: &mut *lower.interner,
+        file,
+        generics: &[],
+        scoped_indices: None,
+        self_ty: None,
+        diags: &mut scratch,
+        aliases: lower.aliases,
+        expanding: Vec::new(),
+        trait_context: None,
+        short_queries: vec![],
+        filled: None,
+    };
+    for p in generics.children().filter(|c| !c.is_token()) {
+        let Some(name) = p.child(K::Ident) else {
+            continue;
+        };
+        let ty = match p
+            .child(K::Bounds)
+            .into_iter()
+            .flat_map(|b| b.children())
+            .filter(|b| b.kind() == K::Bound)
+            .find_map(|b| b.child(K::PathType))
+        {
+            Some(bound) => inner.ty(bound),
+            None => inner.unknown(),
+        };
+        out.push((file, name.span(), ty));
+    }
+    out
+}
+
+/// Whether an associated type member declares only logical parameters,
+/// `type Bound<p: Prop>`: its arguments are index terms, outside its
+/// identity.
+pub(crate) fn logical_parameters_only(reader: &Reader<'_>, file: FileId, member: Node<'_>) -> bool {
+    member.child(K::Params).is_none()
+        && member.child(K::Generics).is_some()
+        && read_generics(reader, file, member, &[])
+            .iter()
+            .all(|g| g.kind == GenericKind::Logical)
+}
+
 pub(crate) fn read_generics(
     reader: &Reader<'_>,
     file: FileId,
@@ -1389,6 +1815,8 @@ pub(crate) fn read_generics(
                 .filter(|b| b.kind() == K::Bound)
                 .map(|b| b.index())
                 .collect(),
+            default: generic_default(p).map(|d| d.index()),
+            in_contract: false,
         };
         if p.kind() == K::GenericParam
             && let Some(bounds) = p.child(K::Bounds)
@@ -1406,7 +1834,7 @@ pub(crate) fn read_generics(
                 match def {
                     Some(Def::Builtin(_)) | Some(Def::Planned(_)) => {
                         let std = std_name(def).map_or("", |(n, _, _)| n);
-                        if LOGICAL_STD.contains(&std) {
+                        if logical_std(def) {
                             generic.kind = GenericKind::Logical;
                         } else if std == "Discard" && question {
                             generic.maybe_linear = true;
@@ -1433,6 +1861,21 @@ pub(crate) fn read_generics(
         out.push(generic);
     }
     out
+}
+
+/// The `Self` of a trait, its parameter 0 inside it.
+pub(crate) fn self_generic() -> Generic {
+    Generic {
+        decl: u32::MAX,
+        name: "Self".into(),
+        kind: GenericKind::Type,
+        opaque_index: None,
+        maybe_linear: true,
+        copy: false,
+        bound_nodes: Vec::new(),
+        default: None,
+        in_contract: false,
+    }
 }
 
 fn generics_of(reader: &Reader<'_>, id: ItemId) -> Vec<Generic> {
@@ -1471,6 +1914,81 @@ pub(crate) fn declared_class(reader: &Reader<'_>, id: ItemId) -> (bool, bool, bo
     (copy, not_discard, logical, Some(bounds.span()))
 }
 
+/// The arguments of the derives of a declaration (`gen.derive.args`): a
+/// derive that generates a type, `Model`, takes `derive(..)`, the derives
+/// of the generated type; any other derive takes none.
+fn derive_arguments(
+    reader: &Reader<'_>,
+    file: FileId,
+    decl: Node<'_>,
+    diags: &mut Vec<(FileId, Diagnostic)>,
+) {
+    if let Some(bounds) = decl.child(K::Bounds) {
+        derive_list_arguments(reader, file, bounds, diags);
+    }
+}
+
+/// The arguments of the derives of one list, and of the lists in them.
+fn derive_list_arguments(
+    reader: &Reader<'_>,
+    file: FileId,
+    list: Node<'_>,
+    diags: &mut Vec<(FileId, Diagnostic)>,
+) {
+    let text = reader.text(file);
+    for bound in list.children().filter(|b| b.kind() == K::Bound) {
+        let (Some(path), Some(args)) = (bound.child(K::PathType), bound.child(K::DeriveArgs))
+        else {
+            continue;
+        };
+        for arg in args.children().filter(|a| a.kind() == K::DeriveArg) {
+            derive_list_arguments(reader, file, arg, diags);
+        }
+        let Some(last) = last_segment(path) else {
+            continue;
+        };
+        let name = last.text(text);
+        let generates = matches!(
+            reader.def(file, last.index()),
+            Some(Def::Item(id)) if reader.resolved.world.is_std_item(id, "logical", "Model")
+        );
+        if !generates {
+            diags.push((
+                file,
+                Diagnostic::new(
+                    codes::DERIVE_ARGUMENT,
+                    format!("`{name}` takes no arguments"),
+                    args.span(),
+                    "arguments of a derive that takes none",
+                )
+                .note("only a derive that generates a type, such as `Model`, takes arguments: `derive(..)`, the derives of the type it generates")
+                .help(format!("write `{name}` alone")),
+            ));
+            continue;
+        }
+        for arg in args.children().filter(|a| a.kind() == K::DeriveArg) {
+            let Some(word) = arg.child(K::Ident) else {
+                continue;
+            };
+            if word.text(text) != "derive" {
+                diags.push((
+                    file,
+                    Diagnostic::new(
+                        codes::DERIVE_ARGUMENT,
+                        format!("`{name}` takes `derive(..)`, not `{}`", word.text(text)),
+                        word.span(),
+                        "not an argument of this derive",
+                    )
+                    .note(format!(
+                        "`{name}(derive(..))` names the derives of the type `{name}` generates"
+                    ))
+                    .help(format!("write `{name}(derive(..))`")),
+                ));
+            }
+        }
+    }
+}
+
 /// The mode a parameter's or a result's type node is written with, and the
 /// node of the type itself.
 pub(crate) fn mode_of(n: Node<'_>) -> (Mode, Option<Node<'_>>) {
@@ -1501,9 +2019,9 @@ fn logical_type_node(reader: &Reader<'_>, file: FileId, n: Node<'_>) -> bool {
             let def = reader.def(file, last.index());
             match def {
                 Some(Def::Builtin(_)) | Some(Def::Planned(_)) => {
-                    std_name(def).is_some_and(|(name, standing, _)| {
-                        LOGICAL_STD.contains(&name) || standing == Standing::Family
-                    })
+                    logical_std(def)
+                        || std_name(def)
+                            .is_some_and(|(_, standing, _)| standing == Standing::Family)
                 }
                 Some(Def::Item(id)) => {
                     let item = reader.resolved.world.item(id);
@@ -1564,7 +2082,8 @@ pub(crate) fn collect_with_cache(
         items_of[item.file.0 as usize].push(ItemId(n as u32));
     }
     // runs of files, a few for each thread, so that each run is worth an
-    // interner of its own
+    // interner of its own. How the files are cut into runs does not change
+    // the merged signatures: `merge` imports them file by file.
     let threads = match threads {
         0 => std::thread::available_parallelism().map_or(1, |t| t.get()),
         t => t,
@@ -1614,6 +2133,7 @@ pub(crate) fn collect_with_cache(
             sigs
         }),
         aliases,
+        |id| world.item(id).file,
     );
     sigs.short_heads = heads;
     let reader = Reader { resolved };
@@ -1641,6 +2161,7 @@ pub(crate) fn collect_with_cache(
             expanding: Vec::new(),
             trait_context: None,
             short_queries: vec![],
+            filled: None,
         };
         let target = lower.ty(target);
         sigs.foreign_aliases.insert(id, target);
@@ -1672,6 +2193,8 @@ pub(crate) fn collect_with_cache(
             || !f.record_gives.is_empty()
             || f.params.iter().any(|p| has_deed_record(p.ty));
     }
+    sigs.model_trait = resolved.world.lang_item("model");
+    sigs.list_adt = resolved.world.lang_item("list");
     (sigs, reuse)
 }
 
@@ -1739,6 +2262,7 @@ fn collect_file(
         let decl = tree.node(item.node);
         let generics = read_generics(&reader, file, decl, &[]);
         let (copy, not_discard, logical, class_span) = declared_class(&reader, id);
+        derive_arguments(&reader, file, decl, &mut sigs.diags);
         let args: Vec<Ty> = (0..generics.len() as u32)
             .map(|i| sigs.interner.mk(Kind::Param(i)))
             .collect();
@@ -1757,6 +2281,7 @@ fn collect_file(
             expanding: Vec::new(),
             trait_context: None,
             short_queries: vec![],
+            filled: None,
         };
         let mut fields = Vec::new();
         let mut variants = Vec::new();
@@ -1776,6 +2301,27 @@ fn collect_file(
                             ty: lower.ty(tnode),
                             vis: reader.resolved.world.visibility_of(file, f).min(item.vis),
                             span: name.span(),
+                            logical,
+                            proof: tnode.kind() == K::ProofType,
+                        });
+                    }
+                }
+                // `struct Name(T, ..);`: fields `0`, `1`, .. (`types.struct.tuple`)
+                K::TupleFieldList => {
+                    for (i, f) in c
+                        .children()
+                        .filter(|f| f.kind() == K::TupleField)
+                        .enumerate()
+                    {
+                        let Some(tnode) = f.children().find(|x| is_type_node(x.kind())) else {
+                            continue;
+                        };
+                        let logical = logical_type_node(lower.reader, file, tnode);
+                        fields.push(FieldSig {
+                            name: i.to_string(),
+                            ty: lower.ty(tnode),
+                            vis: reader.resolved.world.visibility_of(file, f).min(item.vis),
+                            span: f.span(),
                             logical,
                             proof: tnode.kind() == K::ProofType,
                         });
@@ -1804,13 +2350,14 @@ fn collect_file(
                 _ => {}
             }
         }
-        let bounds = lower.bounds();
+        let bounds = lower.bounds(decl);
         sigs.adts.insert(
             id,
             AdtSig {
                 foreign: decl.child(K::Extern).is_some(),
                 item: id,
                 kind,
+                tuple: decl.child(K::TupleFieldList).is_some(),
                 name: item.name.clone(),
                 file,
                 generics,
@@ -1859,6 +2406,8 @@ fn collect_file(
             maybe_linear: true,
             copy: false,
             bound_nodes: vec![],
+            default: None,
+            in_contract: false,
         }];
         outer.extend(generics.clone());
         let self_ty = sigs.interner.mk(Kind::Param(0));
@@ -1914,6 +2463,7 @@ fn collect_file(
             expanding: vec![],
             trait_context: None,
             short_queries: vec![],
+            filled: None,
         };
         let app = TraitApplication {
             interface: id,
@@ -1921,7 +2471,7 @@ fn collect_file(
             arguments,
         };
         lower.trait_context = Some(app.clone());
-        let mut bounds = lower.bounds();
+        let mut bounds = lower.bounds(decl);
         let inherited = decl
             .child(K::Bounds)
             .into_iter()
@@ -1967,6 +2517,7 @@ fn collect_file(
             expanding: Vec::new(),
             trait_context: None,
             short_queries: vec![],
+            filled: None,
         };
         let ty = lower.ty(tnode);
         sigs.values.insert(id, ty);
@@ -2016,7 +2567,19 @@ fn collect_file(
 /// The signatures of the files, in their order, as one: each file's types
 /// moved into one interner, and its functions and `impl` blocks numbered
 /// after those of the files before it.
-fn merge(parts: impl IntoIterator<Item = Sigs>, aliases: FastMap<ItemId, (FileId, u32)>) -> Sigs {
+/// Merge the signatures collected in runs of files, given in file order.
+///
+/// Each run's types are imported into the merged interner one file at a
+/// time, in file order, and within a file in one fixed order (structs and
+/// enums, functions, implementations, traits, then constants and statics),
+/// and every map is filled in that order. The merged signatures, the number
+/// of every type included, are therefore the same however the files were
+/// cut into runs, and so however many threads collected them.
+fn merge(
+    parts: impl IntoIterator<Item = Sigs>,
+    aliases: FastMap<ItemId, (FileId, u32)>,
+    file_of: impl Fn(ItemId) -> FileId,
+) -> Sigs {
     let mut out = Sigs::default();
     for part in parts {
         let fn_base = out.fns.len() as u32;
@@ -2026,102 +2589,175 @@ fn merge(parts: impl IntoIterator<Item = Sigs>, aliases: FastMap<ItemId, (FileId
         let into = &mut out.interner;
         let mut mv = |t: Ty| into.import(from, t, &mut memo);
         let mut adts: Vec<(ItemId, AdtSig)> = part.adts.into_iter().collect();
-        adts.sort_by_key(|(id, _)| id.0);
-        for (id, mut adt) in adts {
-            for b in &mut adt.bounds {
-                b.receiver = mv(b.receiver);
-                for t in &mut b.arguments {
+        adts.sort_by_key(|(id, adt)| (adt.file.0, id.0));
+        let mut traits: Vec<(ItemId, TraitSig)> = part.traits.into_iter().collect();
+        traits.sort_by_key(|(id, t)| (t.file.0, id.0));
+        let mut values: Vec<(ItemId, Ty)> = part.values.into_iter().collect();
+        values.sort_by_key(|(id, _)| (file_of(*id).0, id.0));
+        let mut fns = part.fns;
+        let mut impls = part.impls;
+        let mut files: Vec<FileId> = adts
+            .iter()
+            .map(|(_, a)| a.file)
+            .chain(fns.iter().map(|f| f.file))
+            .chain(impls.iter().map(|i| i.file))
+            .chain(traits.iter().map(|(_, t)| t.file))
+            .chain(values.iter().map(|(id, _)| file_of(*id)))
+            .collect();
+        files.sort_by_key(|f| f.0);
+        files.dedup();
+        // Runs collect their files in order, so each list is in file order
+        // and is walked once.
+        let (mut a, mut n, mut i, mut t, mut v) = (0, 0, 0, 0, 0);
+        for file in files {
+            while let Some((_, adt)) = adts.get_mut(a).filter(|(_, adt)| adt.file == file) {
+                for b in &mut adt.bounds {
+                    b.receiver = mv(b.receiver);
+                    for t in &mut b.arguments {
+                        *t = mv(*t);
+                    }
+                }
+                for f in &mut adt.fields {
+                    f.ty = mv(f.ty);
+                }
+                for v in &mut adt.variants {
+                    for t in &mut v.payload {
+                        *t = mv(*t);
+                    }
+                }
+                a += 1;
+            }
+            while let Some(f) = fns.get_mut(n).filter(|f| f.file == file) {
+                for p in &mut f.params {
+                    p.ty = mv(p.ty);
+                }
+                for entry in f
+                    .record_needs
+                    .iter_mut()
+                    .chain(&mut f.record_gives)
+                    .chain(&mut f.contract_tys)
+                {
+                    entry.ty = mv(entry.ty);
+                }
+                f.ret = mv(f.ret);
+                for filled in &mut f.filled {
+                    filled.full = mv(filled.full);
+                    for (_, _, t) in &mut filled.args {
+                        *t = mv(*t);
+                    }
+                }
+                f.self_ty = f.self_ty.map(&mut mv);
+                f.written_receiver = f.written_receiver.map(&mut mv);
+                for t in f.logical_tys.iter_mut().flatten() {
                     *t = mv(*t);
                 }
-            }
-            for f in &mut adt.fields {
-                f.ty = mv(f.ty);
-            }
-            for v in &mut adt.variants {
-                for t in &mut v.payload {
-                    *t = mv(*t);
+                for b in &mut f.bounds {
+                    b.receiver = mv(b.receiver);
+                    for t in &mut b.arguments {
+                        *t = mv(*t);
+                    }
                 }
+                f.owner = f.owner.map(|o| ImplId(o.0 + impl_base));
+                n += 1;
             }
+            while let Some(imp) = impls.get_mut(i).filter(|imp| imp.file == file) {
+                imp.self_ty = mv(imp.self_ty);
+                if let Some(args) = &mut imp.interface_args {
+                    for arg in args {
+                        *arg = mv(*arg);
+                    }
+                }
+                for b in &mut imp.bounds {
+                    b.receiver = mv(b.receiver);
+                    for t in &mut b.arguments {
+                        *t = mv(*t);
+                    }
+                }
+                for a in &mut imp.associated {
+                    a.value = a.value.map(&mut mv);
+                    for index in &mut a.indices {
+                        index.ty = mv(index.ty);
+                    }
+                    for b in &mut a.bounds {
+                        b.receiver = mv(b.receiver);
+                        for argument in &mut b.arguments {
+                            *argument = mv(*argument);
+                        }
+                    }
+                }
+                for m in &mut imp.methods {
+                    m.0 += fn_base;
+                }
+                i += 1;
+            }
+            while let Some((_, tr)) = traits.get_mut(t).filter(|(_, tr)| tr.file == file) {
+                for b in &mut tr.bounds {
+                    b.receiver = mv(b.receiver);
+                    for t in &mut b.arguments {
+                        *t = mv(*t);
+                    }
+                }
+                for a in &mut tr.associated {
+                    a.value = a.value.map(&mut mv);
+                    for index in &mut a.indices {
+                        index.ty = mv(index.ty);
+                    }
+                    for b in &mut a.bounds {
+                        b.receiver = mv(b.receiver);
+                        for argument in &mut b.arguments {
+                            *argument = mv(*argument);
+                        }
+                    }
+                }
+                for m in &mut tr.methods {
+                    m.0 += fn_base;
+                }
+                t += 1;
+            }
+            while let Some((_, ty)) = values.get_mut(v).filter(|(id, _)| file_of(*id) == file) {
+                *ty = mv(*ty);
+                v += 1;
+            }
+        }
+        assert!(
+            (a, n, i, t, v)
+                == (
+                    adts.len(),
+                    fns.len(),
+                    impls.len(),
+                    traits.len(),
+                    values.len()
+                ),
+            "a run's signatures are in file order"
+        );
+        // One insertion at a time, never `extend`: a map's layout, and so
+        // the order it is walked in, depends on how much it reserved.
+        for (id, adt) in adts {
             out.adts.insert(id, adt);
         }
-        for mut f in part.fns {
-            for p in &mut f.params {
-                p.ty = mv(p.ty);
-            }
-            for entry in f.record_needs.iter_mut().chain(&mut f.record_gives) {
-                entry.ty = mv(entry.ty);
-            }
-            f.ret = mv(f.ret);
-            f.self_ty = f.self_ty.map(&mut mv);
-            f.written_receiver = f.written_receiver.map(&mut mv);
-            for b in &mut f.bounds {
-                b.receiver = mv(b.receiver);
-                for t in &mut b.arguments {
-                    *t = mv(*t);
-                }
-            }
-            f.owner = f.owner.map(|o| ImplId(o.0 + impl_base));
-            out.fns.push(f);
+        out.fns.extend(fns);
+        out.impls.extend(impls);
+        for (id, tr) in traits {
+            out.traits.insert(id, tr);
         }
-        for mut imp in part.impls {
-            imp.self_ty = mv(imp.self_ty);
-            if let Some(args) = &mut imp.interface_args {
-                for arg in args {
-                    *arg = mv(*arg);
-                }
-            }
-            for b in &mut imp.bounds {
-                b.receiver = mv(b.receiver);
-                for t in &mut b.arguments {
-                    *t = mv(*t);
-                }
-            }
-            for a in &mut imp.associated {
-                a.value = a.value.map(&mut mv);
-                for b in &mut a.bounds {
-                    b.receiver = mv(b.receiver);
-                    for argument in &mut b.arguments {
-                        *argument = mv(*argument);
-                    }
-                }
-            }
-            for m in &mut imp.methods {
-                m.0 += fn_base;
-            }
-            out.impls.push(imp);
+        for (id, ty) in values {
+            out.values.insert(id, ty);
         }
-        for (id, mut t) in part.traits {
-            for b in &mut t.bounds {
-                b.receiver = mv(b.receiver);
-                for t in &mut b.arguments {
-                    *t = mv(*t);
-                }
-            }
-            for a in &mut t.associated {
-                a.value = a.value.map(&mut mv);
-                for b in &mut a.bounds {
-                    b.receiver = mv(b.receiver);
-                    for argument in &mut b.arguments {
-                        *argument = mv(*argument);
-                    }
-                }
-            }
-            for m in &mut t.methods {
-                m.0 += fn_base;
-            }
-            out.traits.insert(id, t);
-        }
-        for (local, f) in part.local_fns {
+        let mut local_fns: Vec<_> = part.local_fns.into_iter().collect();
+        local_fns.sort_by_key(|((file, node), _)| (file.0, *node));
+        for (local, f) in local_fns {
             out.local_fns.insert(local, FnId(f.0 + fn_base));
         }
-        for (item, f) in part.fn_of_item {
+        let mut fn_of_item: Vec<_> = part.fn_of_item.into_iter().collect();
+        fn_of_item.sort_by_key(|(item, f)| (f.0, item.0));
+        for (item, f) in fn_of_item {
             out.fn_of_item.insert(item, FnId(f.0 + fn_base));
         }
-        for (item, t) in part.values {
-            let t = mv(t);
-            out.values.insert(item, t);
+        let mut interface_fns: Vec<_> = part.interface_fns.into_iter().collect();
+        interface_fns.sort_by_key(|(id, _)| (file_of(*id).0, id.0));
+        for (id, names) in interface_fns {
+            out.interface_fns.insert(id, names);
         }
-        out.interface_fns.extend(part.interface_fns);
         out.diags.extend(part.diags);
     }
     for (i, imp) in out.impls.iter().enumerate() {
@@ -2216,6 +2852,7 @@ fn implementation(
         expanding: Vec::new(),
         trait_context: None,
         short_queries: vec![],
+        filled: None,
     };
     let self_ty = match ty_node {
         Some(t) => lower.ty(t),
@@ -2233,7 +2870,9 @@ fn implementation(
                     .map(|p| p.kind)
                     .collect()
             });
-            let args = lower.args(path);
+            let mut args = lower.args(path);
+            let declared = generics_of(reader, *id);
+            lower.trait_defaults(*id, &declared, &mut args, self_ty);
             if args.len() != parameters.len() || parameters.contains(&GenericKind::Const) {
                 None
             } else {
@@ -2257,7 +2896,7 @@ fn implementation(
         }),
         _ => None,
     };
-    let bounds = lower.bounds();
+    let bounds = lower.bounds(n);
     let associated = lower.associated(n, None);
     // A class is derived by the compiler, never implemented
     // (`types.class.derive.compiler`).
@@ -2333,7 +2972,22 @@ fn function(
     trait_context: Option<TraitApplication>,
 ) -> FnId {
     let text = reader.text(file);
-    let generics = read_generics(reader, file, n, outer);
+    let mut generics = read_generics(reader, file, n, outer);
+    // the parameters a `needs` or `gives` entry mentions
+    let tree = reader.tree(file);
+    for clause in n
+        .children()
+        .filter(|c| matches!(c.kind(), K::Needs | K::Gives))
+    {
+        for token in (clause.index()..clause.end_index()).map(|i| tree.node(i)) {
+            if let Some(Def::Local(local)) = reader.def(file, token.index())
+                && local.kind == LocalKind::Generic
+                && let Some(g) = generics.iter_mut().find(|g| g.decl == local.decl)
+            {
+                g.in_contract = true;
+            }
+        }
+    }
     let mut logical_results = Vec::new();
     if reader
         .resolved
@@ -2357,6 +3011,8 @@ fn function(
                     maybe_linear: false,
                     copy: true,
                     bound_nodes: Vec::new(),
+                    default: None,
+                    in_contract: false,
                 });
             }
         }
@@ -2388,6 +3044,7 @@ fn function(
                 matches!(reader.def(file, token.index()), Some(Def::Item(id))
                 if reader.resolved.world.item(id).kind == ItemKind::Perm)
             });
+    let mut filled = Vec::new();
     let mut lower = Lower {
         heads: &sigs.short_heads,
         reader,
@@ -2401,6 +3058,7 @@ fn function(
         expanding: Vec::new(),
         trait_context,
         short_queries: vec![],
+        filled: Some(&mut filled),
     };
     let mut receiver = None;
     let mut written_receiver = None;
@@ -2532,7 +3190,7 @@ fn function(
                         Kind::Std(Std::Alive | Std::Deed, _)
                     )
                 }));
-    let bounds = lower.bounds();
+    let bounds = lower.bounds(n);
     let mut record_entries = |clause| {
         contract_entries(n, clause)
             .enumerate()
@@ -2563,6 +3221,29 @@ fn function(
     };
     let record_needs = record_entries(K::Needs);
     let record_gives = record_entries(K::Gives);
+    // every permission entry's type; what is wrong with one is reported
+    // where it is checked, not here
+    let contract_tys = [K::Needs, K::Gives]
+        .into_iter()
+        .flat_map(|clause| contract_entries(n, clause).enumerate())
+        .filter_map(|(position, entry)| {
+            if entry.child(K::ProofType).is_some() || entry.child(K::If).is_some() {
+                return None;
+            }
+            let annotation = entry
+                .child(K::RefType)
+                .or_else(|| entry.child(K::PathType))?;
+            let (mode, path) = mode_of(annotation);
+            let path = path?;
+            let ty = lower.ty(path);
+            Some(RecordEntry {
+                position,
+                node: entry.index(),
+                mode,
+                ty,
+            })
+        })
+        .collect();
     let unit_needs = contract_entries(n, K::Needs)
         .enumerate()
         .filter_map(|(position, entry)| {
@@ -2571,6 +3252,16 @@ fn function(
                 node: entry.index(),
                 mode: unit_need(entry)?,
             })
+        })
+        .collect();
+    let logical_tys = generics
+        .iter()
+        .map(|g| {
+            if g.kind != GenericKind::Logical || g.opaque_index.is_some() {
+                return None;
+            }
+            let bound = reader.tree(file).node(*g.bound_nodes.first()?);
+            Some(lower.ty(bound.child(K::PathType)?))
         })
         .collect();
     let id = FnId(sigs.fns.len() as u32);
@@ -2583,12 +3274,14 @@ fn function(
         visibility_file: file,
         generics,
         logical_results,
+        logical_tys,
         receiver,
         written_receiver,
         params,
         unit_needs,
         record_needs,
         record_gives,
+        contract_tys,
         ret,
         ret_mode,
         ret_span,
@@ -2598,6 +3291,7 @@ fn function(
         self_ty,
         trait_owner: None,
         bounds,
+        filled,
     });
     id
 }

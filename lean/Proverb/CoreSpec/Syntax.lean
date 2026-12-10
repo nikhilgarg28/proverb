@@ -169,9 +169,11 @@ inductive Stmt (Tm LT : Type) where
   | destruct (p : Place Tm LT) (rest : Stmt Tm LT)
   /-- `pack p using (t..); s` -/
   | pack (p : Place Tm LT) (proofs : List Tm) (rest : Stmt Tm LT)
-  /-- `case o of { V(x..) => s | .. }`, by value on an enum tag or a bool. The
-  fact that the scrutinee is `V` is bound to `h` in each arm. -/
-  | case (o : Operand Tm LT) (h : String) (arms : List (String × List String × Stmt Tm LT))
+  /-- `case o of { V(x..) => s | V => s | .. }`, by value on an enum tag or
+  a bool. The fact that the scrutinee is `V` is bound to `h` in each arm. An
+  arm with a binder list (`some xs`, even `V()`) moves `o`; `V =>` (`none`)
+  leaves it (RFC 0034). -/
+  | case (o : Operand Tm LT) (h : String) (arms : List (String × Option (List String) × Stmt Tm LT))
   /-- `case M p of { V => s | .. }`, on the tag of a place, `M` being `&` or
   `&mut`; the payload is `p@V` in each arm. -/
   | casePlace (exclusive : Bool) (p : Place Tm LT) (h : String) (arms : List (String × Stmt Tm LT))
@@ -192,7 +194,12 @@ inductive Stmt (Tm LT : Type) where
   | ret (o : Operand Tm LT) (gives : List (LArg Tm LT))
   /-- `return places (p..; t..)` -/
   | retPlaces (ps : List (Place Tm LT)) (gives : List (LArg Tm LT))
-  | abort
+  /-- `abort &k`: the permission `k`, of the root type `Abort`, borrowed
+  (`ops.abort.authority`, `core.check.abort`). -/
+  | abort (k : String)
+  /-- `absurd t`: `t` proves `False`, so no run reaches this point
+  (`core.check.absurd`, `logic.unreachable`). -/
+  | absurd (t : Tm)
   /-- `end x; s` -/
   | endE (x : String) (rest : Stmt Tm LT)
   /-- `clear p; s` (RFC 0032): the plain value in `p` ends; `p` is moved-out. -/
@@ -218,12 +225,24 @@ structure NeedsParam (LT : Type) where
   perm : Bool := false
   after : Option LT := none
 
+/-- A bound `I<U..>`: a trait and its arguments after the receiver, which
+may name the bounded parameter and the others in scope (`core.check.trait`). -/
+structure Bound (Tm LT : Type) where
+  trait : String
+  args : List (CTy Tm LT) := []
+  deriving Inhabited
+
+instance {Tm LT : Type} : Coe String (Bound Tm LT) := ⟨fun trait => { trait }⟩
+
 /-- A type parameter with the traits that bound it. -/
-structure TyParam where
+structure TyParam (Tm LT : Type) where
   name : String
-  bounds : List String := []
+  bounds : List (Bound Tm LT) := []
   /-- Marked `?Discard` (`types.param.discard`): no `drop` exists for it. -/
   maybeLinear : Bool := false
+  /-- Bounded `Copy` (`types.param.copy`): its values may be copied
+  (`core.check.generic`). -/
+  copy : Bool := false
 
 /-- `R ::= val T | & T | &mut T | (B T, ..)` (`core.syntax.functions`): an
 owned result, or the places an accessor yields, each with its mode. `& T` is
@@ -231,6 +250,12 @@ one place. -/
 inductive Result (Tm LT : Type) where
   | owned (ty : CTy Tm LT)
   | places (components : List (Bool × CTy Tm LT))
+
+/-- The root permission types (`perm.root`, RFC 0003): declared by the
+specification, not by a program. -/
+inductive RootPerm where
+  | abort | heap | globals
+  deriving Repr, DecidableEq, Inhabited
 
 /-- A binary arithmetic or bitwise operation. -/
 inductive ArithOp where
@@ -241,12 +266,27 @@ inductive CmpOp where
   | eq | ne | lt | le | gt | ge
   deriving Repr, DecidableEq, Inhabited
 
-/-- How a primitive operation meets a result it cannot represent: a checked
-operation aborts, a proved one takes a proof that it does not happen, and a
-wrapping one gives the result modulo `2^width` (`core.check.prim`). -/
+/-- How a primitive operation meets a result it cannot represent
+(`core.check.prim`): a proved one takes a proof that it does not happen, a
+wrapping one gives the result modulo `2^width`, and an overflowing one gives
+that result and whether it differs from the exact one. No primitive tests
+at run time and none aborts (`ops.no-test`, RFC 0003). -/
 inductive OpMode where
-  | checked | proved | wrapping
+  | proved | wrapping | overflowing
   deriving Repr, DecidableEq, Inhabited
+
+/-- The operations on an integer's `W`-bit representation
+(`ops.int.bit-methods`, `ops.int.rotate`): counts return `u32`; a rotation
+takes a `u32` count; all are total. -/
+inductive BitsOp where
+  | countOnes | countZeros | leadingZeros | trailingZeros | rotateLeft | rotateRight | swapBytes
+  deriving Repr, DecidableEq, Inhabited, BEq
+
+/-- An integer of width `W` to or from `[u8; W/8]`, least or most
+significant byte first (`ops.int.bytes`). -/
+inductive BytesOp where
+  | toLe | toBe | fromLe | fromBe
+  deriving Repr, DecidableEq, Inhabited, BEq
 
 /-- The primitive operation a bodyless function is (`core.check.prim`).
 Elaboration sets it from the standard library item's language attribute,
@@ -261,14 +301,24 @@ inductive Intrinsic where
   /-- `drop<T>(move p)` (`core.ctx.drop`): ends a whole value of a type that
   is `Discard` and not plain. -/
   | drop
+  /-- A total operation on an integer's bits (`ops.int.bit-methods`,
+  `ops.int.rotate`). -/
+  | bits (op : BitsOp)
+  /-- An integer to or from its bytes (`ops.int.bytes`). -/
+  | bytes (op : BytesOp)
   deriving Repr, DecidableEq, Inhabited
+
+/-- The operation takes a proof that its result is exact. -/
+def Intrinsic.proved : Intrinsic → Bool
+  | .arith _ .proved | .neg .proved | .convert .proved => true
+  | _ => false
 
 /-- `fn f<a: I + .., y: A..>(x: M T, ..; z: A, ..) -> (R; w: A, ..)`
 (`core.syntax.functions`). A function that implements `Scope::enter` or
 `Scope::exit` says so (`core.check.enter`), and so does a function with the
 C ABI (`core.check.fn-address`, `core.check.foreign`). -/
 structure FnSig (Tm LT : Type) where
-  typeParams : List TyParam := []
+  typeParams : List (TyParam Tm LT) := []
   generic : List (String × LT) := []
   params : List (String × Mode × CTy Tm LT) := []
   needs : List (NeedsParam LT) := []

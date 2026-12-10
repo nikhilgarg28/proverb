@@ -68,6 +68,19 @@ kernel, `L |- t : A`, where `L` is a logical context. A term never has a
 permission type and never mentions a permission variable, except to read
 its snapshot.
 
+Two terms are the core's own, because they read the snapshot encoding.
+`cases t : R {a1, .., an}` eliminates `t`, a snapshot of an enum, into the
+type `R`: each arm `ai`, in variant order, is a function of the variant's
+payload components to `R`. `model t : R` is the structural model
+([types.logical.model.structural](02-types.md)) of `t`, a snapshot of a
+struct or enum, as a value of `R`, an inductive type whose constructors
+are the variants in order (one for a struct), each taking the models of
+the variant's fields: an integer's value, any other scalar itself, a
+nested struct or enum's model at the constructor's field type. Elaboration
+declares that inductive type for each struct and enum whose model it
+represents. The shape of `t` is read from `L`, or for a variable the term
+binds, from the binder's snapshot type.
+
 r[core.syntax.steps]
 A permission step `g` is one of: the deed rules; the construction or
 taking apart of a logical struct or enum that contains a permission; `cast`
@@ -121,7 +134,8 @@ s ::= var x: T; s                             declare a place, uninitialized
     | continue L(t..) | break L(t..)
     | return (o..; t..)                       return an owned result
     | return places (p..; t..)                 yield accessor components without moving them
-    | abort
+    | abort &k                                end the process; k is a permission of type Abort
+    | absurd t                                t proves False; no run reaches this point
     | end x; s                                the local x leaves scope; it must be moved-out or plain
     | hold x = M p apart (t..); s             hold the place p by mode M; x names it until released
     | hold x = f(arg..; a..) -> (y..) apart (t..); s
@@ -161,7 +175,10 @@ mixed with borrowed components is not admitted. This result description is
 not a value type containing references.
 
 The first logical group `y: A` is generic (it may appear in types). A type
-parameter lists the traits that bound it. The
+parameter lists the traits that bound it, each as `I<U..>` with the
+trait's arguments after the receiver, which may name the parameter and the
+others in scope; a trait's supertraits are written the same way over `Self`
+and the trait's parameters. The
 group after the semicolon is the `needs` block; a permission there has a
 mode. The result's logical group is the `gives` block, whose types may
 mention the parameters, the result, and `final x` for each `&mut x`. A
@@ -176,7 +193,9 @@ r[core.syntax.decls]
 functions and trusted declarations; logic functions and logical types;
 traits, each with its members' declarations; implementations, each
 naming the trait, the type and the function or term for each member;
-and statics.
+and statics. The kernel admits the logical types and definitions in
+order before anything else is checked, so a program with one it does not
+admit is rejected at that declaration.
 
 ```
 trait I<a..>: I' + .. { type N; fn m..; logic fn l..; }
@@ -260,7 +279,16 @@ A type is *plain* when a
 value of it may be discarded with no action: a primitive, a pointer, a
 function pointer, or a struct, enum, tuple or array of plain types that is not declared `!Discard`,
 does not implement `Drop`, and contains no permission. A union is plain
-only if every payload is. A type parameter is never plain.
+only if every payload is. A type parameter is plain only when it is bounded
+`Copy`.
+
+A type is *Copy* when a value of it may be copied: a primitive, a pointer,
+a function pointer, a tuple or array of Copy types, a type parameter
+bounded `Copy`, or a struct or enum declared `Copy` whose fields or
+payloads are Copy at its arguments. A Copy type has no cleanup: a program
+that declares a struct or enum `Copy` and `!Discard`, or `Copy` with a
+`Drop` implementation, or a type parameter both `Copy` and `?Discard`, is
+rejected (`core.check.copy`).
 
 r[core.ctx.drop]
 `drop<T>(move p)` is a primitive that ends a whole value. It exists for a
@@ -664,7 +692,8 @@ hold must be restored before its owner can resume access.
 
 r[core.check.drop-def]
 The `drop` method of a `Drop` implementation is written with `&mut self`
-and checked as a function that takes `self` by value. At each return the
+for the type at its own type parameters, each with the bounds the type
+declares and no others, and checked as a function that takes `self` by value. At each return the
 place `self` is open or whole; elaboration then drops every field that is
 still whole, in declaration order, and a field of a linear type must
 already be moved-out. The return rule for `&mut` parameters does not apply
@@ -673,6 +702,18 @@ moved-out only after any explicit enclosing `!Discard` obligation has been
 consumed. After that consumption, plain remaining fields may be ended
 without runtime cleanup; nonplain fields retain their obligations.
 
+r[core.check.abort]
+`abort &k` requires a permission `k` in `L` of the root type `Abort`
+(`perm.root`, `ops.abort.authority`), not held by `&mut`. It borrows `k`
+and does not consume it.
+
+r[core.check.absurd]
+`absurd t` requires `t : @False` by the kernel. It ends the path as a
+result of type `!` does; nothing is compiled for it. A loop that no
+`break` leaves declares an exit parameter `@False`, which no `break` can
+supply, so the statement after it is `absurd` of that parameter. Source
+`unreachable(p)` (`logic.unreachable`) lowers to `absurd p`.
+
 r[core.check.end]
 `end x` requires `G(x)` to be moved-out, or `x` to be plain, and no hold in
 force on `x` or a part of it. It also accepts an open place whose enclosing
@@ -680,10 +721,56 @@ obligation was explicitly consumed and whose remaining fields are plain
 or moved-out. An outstanding enclosing linear obligation always rejects.
 
 r[core.check.prim]
-Each primitive operation has a signature in `D` like a function. A proved
-operation has a proof parameter (`div(o1, o2; t)` with `t : @(o2 !== 0)`). A
-checked operation has none and may abort (`add(o1, o2)`); its result's
-content is the mathematical result.
+Each primitive operation has a signature in `D` like a function. No
+primitive tests at run time or aborts (`ops.no-test`). A proved operation
+has a proof parameter (`div(o1, o2; t)` with `t : @(o2 !== 0)`), and its
+result's content is the mathematical result. A wrapping operation has none
+and gives the result modulo `2^W`; an overflowing one has none and gives
+that result with a `bool` that says whether it differs from the
+mathematical one. `+`, `-`, `*`, `<<`, negation and a conversion take each
+mode; division and remainder are only proved, since a zero divisor has no
+wrapped result; `&`, `|`, `^` and `>>` are only wrapping, which for them is
+exact. A comparison's result's content is its decider applied to the
+operands' models, a `Bool` that is `true` exactly when the comparison
+holds (`Nat.ble (a + 1) b` for `a < b` on unsigned operands, `Int.blt a b`
+on signed ones, `Bool.not` of the equality decider for `!=`), and `!` on a
+`bool` is `Bool.not` of its operand, so each arm of a `case` on the result
+knows the comparison's outcome; the prelude's reflection lemmas turn such a
+fact into the comparison or its negation. The prelude's lemmas are checked
+definitions like any other: some are written as terms, and others are
+proved with Lean's tactics and exported with the library definitions they
+use, so both kernels check every term and no axiom enters. A proved `+`, `*` or `<<` on
+unsigned operands gives the snapshot of its exact result, whose fit in the
+type follows from the operation's proof parameter; the results of other
+operations are fresh variables for now.
+
+The type of a proved operation's proof parameter is the obligation the
+core states for the operation from its operand types, the proposition of
+`ops.by.prop` over the operands' models, up to the kernel's conversion: a
+proof of anything else is rejected. A `<` on `Nat` is stated as
+`Nat.le (Nat.succ a) b` and `!p` as `p -> False`. Over a signed type,
+order and arithmetic are the kernel prelude's computing definitions
+`Int.le`, `Int.lt`, `Int.add`, `Int.sub` and `Int.mul`, and a result `r`
+fits width `W` as `Int.le MIN r && Int.lt r (Int.ofNat 2^(W-1))`, with
+`MIN` the numeral `Int.negSucc (2^(W-1) - 1)`. A shift's amount `n` is
+unsigned, and `2^n` is the prelude's `pow2 n`: an unsigned `a << n` owes
+`Nat.mul a (pow2 n) < 2^W` and a signed one owes that
+`Int.mul a (Int.ofNat (pow2 n))` fits. A conversion from a signed type
+owes `Int.le 0 x` to an unsigned type at least as wide, that and
+`Int.lt x (Int.ofNat 2^Wt)` to a narrower unsigned one, and that `x` fits
+`Wt` to a narrower signed one. A conversion that cannot fail owes nothing
+and is never proved.
+
+The bit and byte operations of [ops.int.bit-methods](06-operations.md),
+[ops.int.rotate](06-operations.md) and [ops.int.bytes](06-operations.md)
+are total, have no mode and no proof parameter, and act on the `W` bits
+of their integer operand, signed or not. `count_ones`, `count_zeros`,
+`leading_zeros` and `trailing_zeros` take one integer and give a `u32`;
+`rotate_left` and `rotate_right` take an integer and a `u32` count and give
+the integer's type; `swap_bytes` gives its operand's type. `to_le_bytes`
+and `to_be_bytes` take an integer of width `W` and give `[u8; W/8]`, and
+`from_le_bytes` and `from_be_bytes` take `[u8; W/8]` and give an integer
+of width `W`.
 
 r[core.check.foreign]
 The core checker validates every defined C-ABI function against the
@@ -727,9 +814,48 @@ An abstract receiver uses its declared bound (including supertraits);
 a concrete receiver uses the independently checked unique implementation
 and must satisfy its bounds and logical-index constraints. The member's
 own generic arguments are checked too. Runtime members, logical members,
-laws and defaults share this selection. The kernel checks logical calls
+laws and defaults share this selection. An implementation `impl<a..>`
+applies to a receiver and arguments its head matches, with each of `a..`
+taking the type it matches and each of their bounds holding there; every
+`a` occurs in the head. Two implementations of one trait whose heads unify,
+with their parameters renamed apart, are rejected, so at most one applies.
+Each function an implementation names takes `a..` first, as declared, and
+then the member's own parameters. A trait's supertraits are implemented for every type
+that implements it: an implementation of `I` for `T` is accepted only where
+each supertrait of `I` holds for `T` under the implementation's own
+parameters and bounds, and no trait is its own supertrait. A member with a
+default body names in the trait the function that is the body, over `Self: I`
+and the trait's parameters and then the member's own; `Self` there may be
+linear, since any type may implement the trait, so the body never drops a
+`Self` value; an implementation that
+names no function for the member uses it at its receiver and arguments.
+A trait's logical members are its interface, a family of types over the
+receiver's model type, the model types of the trait's arguments and of its
+associated types, in that order: in logic a run-time value is its model
+([types.logical.model.structural](02-types.md)), so an integer is seen as
+`Nat` or `Int`, any other scalar and a logical type as themselves, and a
+struct or enum as the inductive type its declaration names as its model
+(the one `model t : R` reads into, at its type arguments' models). A type
+parameter `a`, and an associated type of one, brings three logical
+variables: its snapshot type `a`, its model type `a::model`, and the model
+function `a::model_of : a -> a::model`; logic reads a value of `a` as
+`a::model_of` of its snapshot. Instantiating `a` at `T` replaces them by
+`T`'s snapshot type, model type and `fun x => model x : M` (the identity
+where the two types agree), so that at `u32` the model of a value is its
+`Nat`. A struct or enum whose declaration names no model, or a type that
+holds one, is seen by its snapshot type. An implementation's function has
+its member's signature with `Self` and the trait's parameters replaced:
+its parameter and result types are the same, and each of its generic
+parameters, `needs` and `gives` entries converts to the member's under the
+entries before it, so an implementation may state its contract with logic
+fns unfolded ([gen.trait.contract](07-generics.md)). A bound
+brings a variable of the interface at the bounded parameter, and an
+implementation gives a witness, which is checked to have the interface at
+its receiver, arguments and associated types. The kernel checks logical calls
 against their declarations and checks their definitions under the ordinary
 totality rules; an implementation is not evidence for its own unproved law.
+The interface and its witnesses exist only in the core: a program never
+names them, and no diagnostic mentions them.
 
 r[core.check.static]
 `static X` is a place of the static's type whose content is the term of its
@@ -795,8 +921,8 @@ The remaining forms step as follows.
 | `[o, ..]`, `[o; n]`, `(o, ..)` | Evaluate the operands; store their cells in order |
 | `return` | Pop the frame; deliver the result |
 | `end x` | Free the block of `x` |
-| A checked primitive | Compute; on overflow, go to the abort state |
-| `abort` | Go to the abort state |
+| A primitive | Compute: a proved one the mathematical result, a wrapping one the result modulo `2^W`, an overflowing one that and whether it differs |
+| `abort &k` | Go to the abort state |
 
 r[core.dyn.stuck]
 A state is *stuck* when no step applies and it is neither a return from the

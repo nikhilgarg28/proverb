@@ -1,0 +1,25 @@
+struct Pair(u16, bool);
+struct Wrap<T>(T);
+
+fn flip(p: Pair) -> Pair {
+    Pair(p.0, !p.1)
+}
+
+fn first(p: Pair) -> u16 {
+    let Pair(a, _) = p;
+    a
+}
+
+fn unwrap_or_zero(w: Wrap<Option<u32>>) -> u32 {
+    match w {
+        Wrap(Some(n)) => n,
+        Wrap(None) => 0u32,
+    }
+}
+
+struct Triple(u8, u8, u8);
+
+fn ends(t: Triple) -> u8 {
+    let Triple(a, .., z) = t;
+    a + z
+}

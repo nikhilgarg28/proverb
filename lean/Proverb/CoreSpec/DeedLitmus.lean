@@ -406,7 +406,7 @@ def recordProgram (base : Program) (which : DeedRecordCase) : Program :=
         .endE "holder"]).foldr (· ·) (.jump "after" [])
       .join "after" [] []
         ((if which == .escaped then .unpack (.loc "holder") else id) finish)
-        (.case (.const (.bool true)) "which" [("true", [], arm), ("false", [], arm)])
+        (.case (.const (.bool true)) "which" [("true", none, arm), ("false", none, arm)])
     else seq (setup ++ operations)
   { base with
     structs := [{ name := "Holder", indices := ["x"], plain := true
@@ -581,8 +581,9 @@ def recordCallCases : List (String × RecordCallCase × Bool) :=
 private def unitCarrier : Ty := .logical (.ty (Kernel.c "PUnit" [1]))
 private def unitImpl : Impl :=
   { ty := unitCarrier, trait := "Charter", witness := unitCharter }
-/-- The rules at the type parameter `R: Charter`. -/
-private def atR : At := { C := v "R", W := v (dictName "R" "Charter") }
+/-- The rules at the type parameter `R: Charter`: the charter is `R`'s model
+(`core.check.trait`). -/
+private def atR : At := { C := v (modelName "R"), W := v (dictName "R" "Charter") }
 private def charterParam : List TyParam := [{ name := "R", bounds := ["Charter"] }]
 
 /-- `GenericLitmus.runtimeDeedInstanceProgram`: the generic function
@@ -749,7 +750,7 @@ def sharedProgram (base : Program) (test : RecordBorrowCase) : Program :=
   let output : S → S := .var "output" u32
   let constant : S → S := .assign (.loc "output") (.use number)
   let arms (yes no : S) : S :=
-    .case (.const (.bool true)) "which" [("true", [], yes), ("false", [], no)]
+    .case (.const (.bool true)) "which" [("true", none, yes), ("false", none, no)]
   let on (steps : List (S → S)) (last : S := .jump "after" []) : S := steps.foldr (· ·) last
   -- `output` is written on a path to the join, so the join lists it.
   let choose (yes no : S) : S → S := fun rest =>
@@ -790,7 +791,7 @@ def sharedProgram (base : Program) (test : RecordBorrowCase) : Program :=
         (on [validate "loan", constant]),
        release "loan"]
     | .abortLoan =>
-      [output, hold "loan", choose .abort (on [validate "loan", constant]), release "loan"]
+      [output, hold "loan", choose (.abort "ab") (on [validate "loan", constant]), release "loan"]
     | .matchedRelease | .asymmetricRelease =>
       [output, constant, hold "loan", choose (on [release "loan"])
         (on (if test == .matchedRelease then [release "loan"] else []))]
@@ -808,7 +809,10 @@ def sharedProgram (base : Program) (test : RecordBorrowCase) : Program :=
     structs := [{ name := "WrappedCarrier", typeParams := charterParam, fields := [("value", u32)] },
                 { name := "Fields", indices := ["x"], plain := true
                   fields := [("permission", .logical (deed c.C c.W (v "x") star))] }]
-    fns := [("main", mainSig), ("inspect", inspect)]
+    -- The abort borrows the root permission `Abort` (`core.check.abort`).
+    fns := [("main", if test == .abortLoan then
+                { mainSig with needs := [{ name := "ab", mode := .shr, ty := .root .abort, perm := true }] }
+              else mainSig), ("inspect", inspect)]
     bodies := [("main", (start ++ readRecord ++ finish).foldr (· ·) (.ret (.copy (.loc "output")) [])),
                ("inspect", inspectBody)] }
 

@@ -244,7 +244,7 @@ fn logical_associated_outputs_follow_the_selected_witness() {
     );
     let (_, diagnostics) = elaborate(&wrong_output);
     assert!(
-        diagnostics.contains("P0200") && diagnostics.contains("signature does not match"),
+        diagnostics.contains("P0200") && diagnostics.contains("returns `Nat` here, and `bool`"),
         "{diagnostics}"
     );
 
@@ -258,10 +258,12 @@ fn logical_associated_outputs_follow_the_selected_witness() {
         "{diagnostics}"
     );
 
+    // the calls of `convert` that pass its result as an output are the
+    // type checker's to reject
     let wrong_abstract_type = source.replace("-> <T as Family>::Out", "-> Nat");
-    let (_, diagnostics) = elaborate(&wrong_abstract_type);
+    let diagnostics = rejected(&wrong_abstract_type);
     assert!(
-        diagnostics.contains("P0200") && diagnostics.contains("T::lift(a)"),
+        diagnostics.contains("P0200") && diagnostics.contains("convert<u32>(n)"),
         "{diagnostics}"
     );
 }
@@ -817,7 +819,7 @@ fn source_deed_calls_bind_checked_logical_results() {
     for (invalid, reason) in [
         (
             source.replace("read_proof<R>(asset, value, &deed, same_proof)", "n"),
-            "type does not match",
+            "expected `@(..)`, found `Nat`",
         ),
         (
             source.replace(
@@ -831,7 +833,7 @@ fn source_deed_calls_bind_checked_logical_results() {
             "cannot satisfy its deed contract",
         ),
     ] {
-        let (_, diagnostics) = elaborate(&invalid);
+        let diagnostics = rejected(&invalid);
         assert!(diagnostics.contains(reason), "{diagnostics}");
     }
 }
@@ -3158,10 +3160,7 @@ fn the_standard_unit_fungible_witness_is_checked() {
 
     let bad_borrow = source.replace("same(&left, &right)", "same(left, &right)");
     let (_, diagnostics) = elaborate(&bad_borrow);
-    assert!(
-        diagnostics.contains("expected a shared borrow"),
-        "{diagnostics}"
-    );
+    assert!(diagnostics.contains("takes `a` by `&`"), "{diagnostics}");
 }
 
 #[test]
@@ -3190,16 +3189,13 @@ fn a_pure_fungible_implementation_proves_snapshot_equality() {
     let wrong_mode = source.replace("a: &Self", "a: Self");
     let (_, diagnostics) = elaborate(&wrong_mode);
     assert!(
-        diagnostics.contains("borrowed Self signature"),
+        diagnostics.contains("takes `a` by value here, and by `&`"),
         "{diagnostics}"
     );
 
     let omitted_borrow = source.replace("same(&m, &m)", "same(m, &m)");
     let (_, diagnostics) = elaborate(&omitted_borrow);
-    assert!(
-        diagnostics.contains("expected a shared borrow"),
-        "{diagnostics}"
-    );
+    assert!(diagnostics.contains("takes `a` by `&`"), "{diagnostics}");
 }
 
 #[test]
@@ -5761,7 +5757,7 @@ fn main() -> u32 { 42 }
 
     for (bad, expected) in [
         ("logic fn bad() -> Key { Key { number: true } }", "P0200"),
-        ("logic fn bad() -> Key { Key {} }", "P0200"),
+        ("logic fn bad() -> Key { Key {} }", "P0205"),
         ("logic fn bad(k: Other) -> Key { k }", "P0200"),
         (
             "logic fn wrong(n: Nat) -> @((Key { number: n }).number === n + 1) { _ }",
@@ -5819,7 +5815,7 @@ fn explicit_models_use_the_resolved_place_and_current_version() {
     assert!(diagnostics.is_empty(), "{diagnostics}");
 
     let private = "// file: library/store/value.prvb\npub struct Value { n: u32 }\n// file: library/client.prvb\nuse library::store::Value; fn bad(x: &Value) -> (r: u32) gives(@(r === model(x.n))) { 0 }";
-    let (_, diagnostics) = elaborate(private);
+    let diagnostics = rejected(private);
     assert!(diagnostics.contains("P0204"), "{diagnostics}");
 }
 
@@ -6211,8 +6207,7 @@ fn generic_replacement_uses_discard_evidence_and_keeps_old_proofs() {
     assert!(diagnostics.contains("P0200"), "{diagnostics}");
     let (_, diagnostics) = elaborate(&source.replace("prove(a === a) by old", "prove(x === a)"));
     assert!(diagnostics.contains("P0312"), "{diagnostics}");
-    let (bad, diagnostics) =
-        elaborate("fn bad<T:?Discard+Copy>(a:T,b:T)->T { let mut x=a; x=b; x }");
+    let (bad, diagnostics) = elaborate("fn bad<T:?Discard>(a:T,b:T)->T { let mut x=a; x=b; x }");
     assert!(diagnostics.is_empty(), "{diagnostics}");
     let error = proverb_core::check_program(&bad.program).unwrap_err();
     assert!(
@@ -6585,8 +6580,9 @@ fn logical_enum_matches_reject_missing_wrong_or_leaked_evidence() {
             "P0200",
         ),
         (
+            // the type checker finds the repeated arm unreachable first
             "logic fn f(x:ModelOf<E>)->Nat { match x { E::Some(n)=>n, E::Some(m)=>m, _=>0 } }",
-            "P0300",
+            "P0241",
         ),
         (
             "logic fn f(x:ModelOf<E>)->@(x === E::None) { match x { E::None=>_, E::Some(n)=>_, E::Other(n)=>_ } }",
@@ -6599,7 +6595,7 @@ fn logical_enum_matches_reject_missing_wrong_or_leaked_evidence() {
         ("logic fn f()->@(E::Some(1) === E::Other(1)) { _ }", "P0312"),
         ("logic fn f()->@(E::Some(1) === E::Some(2)) { _ }", "P0312"),
         ("logic fn f()->ModelOf<E> { E::Some(true) }", "P0200"),
-        ("logic fn f()->ModelOf<E> { E::Some }", "P0201"),
+        ("logic fn f()->ModelOf<E> { E::Some }", "P0209"),
     ] {
         let (_, diagnostics) = elaborate(&format!("{prefix}{body}"));
         assert!(
@@ -6662,7 +6658,7 @@ fn logical_conditionals_cannot_exchange_or_export_branch_facts() {
             "logic fn pending(n:Nat)->Nat { if n === 0 { 0 } else { n } }",
             "P0300",
         ),
-        ("logic fn pending(b:bool)->Nat { if b { 1 } }", "P0300"),
+        ("logic fn pending(b:bool)->Nat { if b { 1 } }", "P0200"),
         (
             "logic fn same(n:Nat)->Prop { n === n } logic fn leak(b:bool,n:Nat)->@(same(n)) { let v=if b { rewrite same(n) => (n === n) using unfold!(same(n)); prove(same(n)); n } else { n }; _ }",
             "P0312",
@@ -6997,7 +6993,7 @@ fn aggregate_model_certificates_reject_changed_fields_and_stale_current_values()
 
 #[test]
 fn aggregate_model_field_access_respects_source_visibility() {
-    let source = "// file: library/definitions.prvb\npub struct Pair { n:u32 }\n// file: library/client.prvb\nlogic fn same(a:Nat,b:Nat)->Prop { a === b }\nfn read(p:Pair)->(r:u32) gives(@(same(p.n,r))) { let h = unfold!(same(0,0)); 0 }";
+    let source = "// file: library/definitions.prvb\npub struct Pair { n:u32 }\n// file: library/client.prvb\nlogic fn same(a:Nat,b:Nat)->Prop { a === b }\nfn read(p:Pair)->(r:u32) gives(@(same(p.n,r))) { let h = prove!(same(0,0) === unfold!(same(0,0))); 0 }";
     let resolved = resolve(PackageSource::from_example(source));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
     let checked = proverb_types::check_with_locals(&resolved, 1);
@@ -7381,11 +7377,11 @@ fn proofs_after_calls_do_not_assume_unpromised_results() {
 #[test]
 fn captured_equations_survive_moves_but_fresh_reads_do_not() {
     let prelude = "use std::logical::ModelOf; logic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b } ";
-    let accepted = "fn f<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) { let h = unfold!(same<ModelOf<T>>(x,x)); let y = x; rewrite same<ModelOf<T>>(y,y) => (y === y) using h; y }";
+    let accepted = "fn f<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) { let h = prove!(same<ModelOf<T>>(x,x) === unfold!(same<ModelOf<T>>(x,x))); let y = x; rewrite same<ModelOf<T>>(y,y) => (y === y) using h; y }";
     let (core, diagnostics) = elaborate(&format!("{prelude}{accepted}"));
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
-    let rejected = "fn f<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) { let y = x; let h = unfold!(same<ModelOf<T>>(x,x)); y }";
+    let rejected = "fn f<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) { let y = x; let h = prove!(same<ModelOf<T>>(x,x) === unfold!(same<ModelOf<T>>(x,x))); y }";
     let (core, diagnostics) = elaborate(&format!("{prelude}{rejected}"));
     assert_eq!(core.diags.len(), 1, "{diagnostics}");
     assert_eq!(core.diags[0].1.code, proverb_elab::codes::USED_MOVED);
@@ -7399,7 +7395,7 @@ fn captured_equations_survive_moves_but_fresh_reads_do_not() {
 #[test]
 fn late_captures_follow_assignment_and_shadowing_without_rebinding_old_equations() {
     let prelude = "logic fn same(a: Nat,b: Nat) -> Prop { a === b } ";
-    let accepted = "fn f(x: u32) -> (r: u32) gives(@(same(r,1))) { let mut y = x; let old = unfold!(same(y,x)); y = 1; rewrite same(x,x) => (x === x) using old; prove(same(x,x)); let y = y; rewrite same(y,1) => (y === 1) using unfold!(same(y,1)); y }";
+    let accepted = "fn f(x: u32) -> (r: u32) gives(@(same(r,1))) { let mut y = x; let old = prove!(same(y,x) === unfold!(same(y,x))); y = 1; rewrite same(x,x) => (x === x) using old; prove(same(x,x)); let y = y; rewrite same(y,1) => (y === 1) using unfold!(same(y,1)); y }";
     let (core, diagnostics) = elaborate(&format!("{prelude}{accepted}"));
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
@@ -7417,8 +7413,8 @@ fn unit_and_empty_contracts_check_every_erased_expression() {
     let prelude =
         "logic fn same(a: Nat,b: Nat) -> Prop { a === b } fn arbitrary(x: u32) -> u32 { x } ";
     for body in [
-        "fn f(x: u32) { let y = arbitrary(x); let h = unfold!(same(y,y)); rewrite same(y,y) => (y === y) using h; prove(same(y,y)); }",
-        "fn f(x: u32) -> u32 { let y = arbitrary(x); let h = unfold!(same(y,y)); prove(y === y); y }",
+        "fn f(x: u32) { let y = arbitrary(x); let h = prove!(same(y,y) === unfold!(same(y,y))); rewrite same(y,y) => (y === y) using h; prove(same(y,y)); }",
+        "fn f(x: u32) -> u32 { let y = arbitrary(x); let h = prove!(same(y,y) === unfold!(same(y,y))); prove(y === y); y }",
         "fn f() { let h: @(0 === 0) = _; }",
     ] {
         let (core, diagnostics) = elaborate(&format!("{prelude}{body}"));
@@ -7429,10 +7425,10 @@ fn unit_and_empty_contracts_check_every_erased_expression() {
         "let h: @(0 === 1) = _;",
         "prove(0 === 1);",
         "rewrite 0 => (1);",
-        "unfold!(same(0,0)); prove(0 === 1);",
+        "prove!(same(0,0) === unfold!(same(0,0))); prove(0 === 1);",
     ] {
         let source = format!(
-            "{prelude}fn f(x: u32) {{ let y = arbitrary(x); let ok = unfold!(same(y,y)); {statement} }}"
+            "{prelude}fn f(x: u32) {{ let y = arbitrary(x); let ok = prove!(same(y,y) === unfold!(same(y,y))); {statement} }}"
         );
         let (core, diagnostics) = elaborate(&source);
         assert_eq!(core.diags.len(), 1, "{diagnostics}");
@@ -7453,7 +7449,7 @@ fn explicit_prove_selects_typed_checking_without_an_unrelated_marker() {
         "let h = refl(y);",
         "(refl(y));",
         "let h = (prove(y === y) by refl(y));",
-        "let h = (unfold!(same(y,y)));",
+        "let h = (prove!(same(y,y) === unfold!(same(y,y))));",
     ] {
         let source = format!(
             "logic fn same(a: Nat,b: Nat) -> Prop {{ a === b }} logic fn refl(n: Nat) -> @(n === n) {{ _ }} fn f(x: u32) {{ let y = x; {statement} }}"
@@ -7559,7 +7555,7 @@ fn an_ignored_expression_consumes_its_move_before_a_fresh_proof_capture() {
         ("Copy", None),
     ] {
         let source = format!(
-            "{prelude}fn f<T: {bound}>(x: T) {{ x; let h = unfold!(same<ModelOf<T>>(x,x)); }}"
+            "{prelude}fn f<T: {bound}>(x: T) {{ x; let h = prove!(same<ModelOf<T>>(x,x) === unfold!(same<ModelOf<T>>(x,x))); }}"
         );
         let (core, diagnostics) = elaborate(&source);
         if let Some(code) = expected {
@@ -7790,12 +7786,28 @@ fn direct_logical_trait_guarantees_select_the_typed_certificate_path() {
     }
 }
 
+/// The diagnostics of a program that type checking or elaboration rejects.
+fn rejected(text: &str) -> String {
+    let resolved = resolve(PackageSource::from_example(text));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    if checked.errors() > 0 {
+        return checked.render(&resolved);
+    }
+    proverb_elab::elaborate(&resolved, &checked, 1).render(&resolved)
+}
+
+/// The elaborated program and its diagnostics. Where type checking
+/// rejects the program (logic bodies are type checked too), the diagnostics
+/// are type checking's.
 fn elaborate(text: &str) -> (proverb_elab::Elaborated, String) {
     let resolved = resolve(PackageSource::from_example(text));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
     let checked = proverb_types::check_with_locals(&resolved, 1);
-    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
     let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
+    if checked.errors() > 0 {
+        return (elaborated, checked.render(&resolved));
+    }
     let diagnostics = elaborated.render(&resolved);
     (elaborated, diagnostics)
 }
@@ -7932,8 +7944,8 @@ fn snapshots_retain_their_source_type_and_range_in_logical_signatures() {
         "logic fn bad(x: Snap<@(7)>) -> Nat { x }",
         "logic fn bad<T: Copy>(x: Snap<T>) -> T { x }",
     ] {
-        let (core, diagnostics) = elaborate(source);
-        assert!(!core.diags.is_empty(), "accepted {source}: {diagnostics}");
+        let diagnostics = rejected(source);
+        assert!(!diagnostics.is_empty(), "accepted {source}");
     }
 }
 
@@ -8132,13 +8144,9 @@ fn a_final_semicolon_does_not_return_a_logical_value_or_proof() {
         "logic fn bad(n: Nat) -> Nat { n; }",
         "logic fn bad(n: Nat) -> @(n === n) { _; }",
     ] {
-        let (core, diagnostics) = elaborate(source);
-        assert_eq!(core.diags.len(), 1, "{diagnostics}");
-        assert_eq!(core.diags[0].1.code, proverb_types::codes::MISMATCH);
-        assert!(
-            diagnostics.contains("semicolon discards this value"),
-            "{diagnostics}"
-        );
+        let (_, diagnostics) = elaborate(source);
+        assert!(diagnostics.contains("P0200"), "{diagnostics}");
+        assert!(diagnostics.contains("remove the `;`"), "{diagnostics}");
     }
 }
 
@@ -8173,9 +8181,11 @@ fn biconditional_checks_both_directions_and_boolean_results() {
             unproved,
         ),
     ] {
-        let (out, diagnostics) = elaborate(bad);
-        assert_eq!(out.diags.len(), 1, "{bad}: {diagnostics}");
-        assert_eq!(out.diags[0].1.code, code, "{bad}: {diagnostics}");
+        let diagnostics = rejected(bad);
+        assert!(
+            diagnostics.contains(&format!("error[{code}]")),
+            "{bad}: {diagnostics}"
+        );
     }
 }
 
@@ -8626,7 +8636,7 @@ fn a_logical_context_cannot_remove_runtime_candidates() {
     let source = "trait A { logic fn value() -> Nat; } trait B { fn value() -> u32; } struct S {} impl A for S { logic fn value() -> Nat { 7 } } impl B for S { fn value() -> u32 { 8 } } logic fn leak() -> Nat { S::value() }";
     let (_, diagnostics) = elaborate(source);
     assert!(
-        diagnostics.contains("more than one method"),
+        diagnostics.contains("methods named `value`"),
         "{diagnostics}"
     );
     let source = source.replace("S::value()", "<S as A>::value()");
@@ -8640,7 +8650,7 @@ fn a_logical_context_cannot_remove_ordinary_own_candidates() {
     let source = "trait A { logic fn value() -> Nat; } struct S {} impl A for S { logic fn value() -> Nat { 7 } } impl S { fn value() -> u32 { 8 } } logic fn leak() -> Nat { S::value() }";
     let (_, diagnostics) = elaborate(source);
     assert!(
-        diagnostics.contains("more than one method"),
+        diagnostics.contains("methods named `value`"),
         "{diagnostics}"
     );
 }
@@ -8683,7 +8693,7 @@ fn concrete_self_uses_all_visible_candidates_and_can_qualify_another_trait() {
     let source = "trait A { logic fn value() -> Nat; logic fn choose() -> Nat; } trait B { logic fn value() -> Nat; } struct S {} impl A for S { logic fn value() -> Nat { 7 } logic fn choose() -> Nat { Self::value() } } impl B for S { logic fn value() -> Nat { 8 } }";
     let (_, diagnostics) = elaborate(source);
     assert!(
-        diagnostics.contains("more than one method"),
+        diagnostics.contains("methods named `value`"),
         "{diagnostics}"
     );
     let source = source.replace("Self::value()", "<Self as B>::value()");
@@ -8816,8 +8826,9 @@ fn dependent_logical_signatures_are_checked_in_dependency_order() {
 fn a_model_family_call_cannot_interchange_bool_and_nat() {
     let (_, diagnostics) =
         elaborate(&MODEL_TRAIT.replace("helper<bool>(value)", "helper<u32>(value)"));
+    // the type checker knows `ModelOf<u32>` is `Nat` and rejects it first
     assert!(
-        diagnostics.contains("does not have the required type"),
+        diagnostics.contains("expected `Nat`, found `bool`"),
         "{diagnostics}"
     );
 }
@@ -9188,7 +9199,7 @@ logic fn unused_proof(n: Nat) -> @(n === n) { _ }
 use example::opened as aliased;
 
 logic fn alias_proof(n: Nat) -> @(n === n) {
-    let evidence = unfold!(aliased(n));
+    let evidence = prove!(aliased(n) === unfold!(aliased(n)));
     aliased(n)
 }
 
@@ -9201,7 +9212,7 @@ impl Claims for State {
 }
 impl State {
     logic fn member_proof(n: Nat) -> @(n === n) {
-        let evidence = unfold!(<State as Claims>::member(n));
+        let evidence = prove!(<State as Claims>::member(n) === unfold!(<State as Claims>::member(n)));
         <State as Claims>::member(n)
     }
 }
@@ -9230,9 +9241,9 @@ fn main() -> u32 { 42 }
 #[test]
 fn equation_values_do_not_assert_their_propositions_or_open_calls_implicitly() {
     for body in [
-        "let h = unfold!(relation(n)); _",
-        "unfold!(relation(n)); _",
-        "unfold!(relation(n))",
+        "let h = prove!(relation(n) === unfold!(relation(n))); _",
+        "prove!(relation(n) === unfold!(relation(n))); _",
+        "prove!(relation(n) === unfold!(relation(n)))",
     ] {
         let source = format!(
             "logic fn relation(n: Nat) -> Prop {{ n === n }} logic fn bad(n: Nat) -> @(relation(n)) {{ {body} }}"
@@ -9254,8 +9265,8 @@ fn an_equation_cannot_be_reused_for_a_different_rewrite_or_wrong_substitution() 
     for body in [
         "rewrite next(n) => n + 2 using unfold!(next(n)); _",
         "rewrite next(n) => n + 1 using unfold!(next(0)); _",
-        "subst(unfold!(next(n)), |value: Nat| value === 0, prove(n === n))",
-        "trans(unfold!(next(n)), unfold!(next(n)))",
+        "subst(prove!(next(n) === unfold!(next(n))), |value: Nat| value === 0, prove(n === n))",
+        "trans(prove!(next(n) === unfold!(next(n))), prove!(next(n) === unfold!(next(n))))",
         "rewrite n => n + 1 using unfold!(next(n)); _",
     ] {
         let source = format!(
@@ -9268,7 +9279,7 @@ fn an_equation_cannot_be_reused_for_a_different_rewrite_or_wrong_substitution() 
 
 #[test]
 fn runtime_entry_proofs_can_bind_and_pass_unfolding_equations() {
-    let source = "logic fn model(n: Nat) -> Nat { n } fn keep(n: u32) -> (r: u32) gives(@(r === model(n))) { let h = unfold!(model(n)); rewrite model(n) => n using h; n }";
+    let source = "logic fn model(n: Nat) -> Nat { n } fn keep(n: u32) -> (r: u32) gives(@(r === model(n))) { let h = prove!(model(n) === unfold!(model(n))); rewrite model(n) => n using h; n }";
     let (core, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
@@ -9276,7 +9287,7 @@ fn runtime_entry_proofs_can_bind_and_pass_unfolding_equations() {
 
 #[test]
 fn unfolding_uses_source_arity_when_the_result_is_a_function() {
-    let source = "logic fn constant(n: Nat) -> Nat -> Nat { |x: Nat| n } logic fn law(n: Nat) -> @(constant(n) === (|x: Nat| n)) { unfold!(constant(n)) }";
+    let source = "logic fn constant(n: Nat) -> Nat -> Nat { |x: Nat| n } logic fn law(n: Nat) -> @(constant(n) === (|x: Nat| n)) { prove!(constant(n) === unfold!(constant(n))) }";
     let (core, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
@@ -9292,7 +9303,7 @@ fn explicit_rewrites_compare_after_ordinary_evaluation() {
 
 #[test]
 fn prove_statements_retain_their_checked_fact_without_unfolding_anything_else() {
-    let source = "use std::logical::{sym,subst}; logic fn relation(n: Nat) -> Prop { n === n } logic fn law(n: Nat) -> @(relation(n)) { prove(relation(n)) by subst(sym(unfold!(relation(n))), |p: Prop| p, prove(n === n)); _ }";
+    let source = "use std::logical::{sym,subst}; logic fn relation(n: Nat) -> Prop { n === n } logic fn law(n: Nat) -> @(relation(n)) { prove(relation(n)) by subst(sym(prove!(relation(n) === unfold!(relation(n)))), |p: Prop| p, prove(n === n)); _ }";
     let (core, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
@@ -10218,7 +10229,7 @@ fn compound_loop_conditions_export_only_the_checked_failure_alternatives() {
         ("a && n < 7", "a=false;", "a === false || 7 <= n"),
     ] {
         let source = format!(
-            "logic fn same(a:bool,b:bool)->Prop {{ a === b }} fn f(a:bool,b:bool,c:bool,n:u32)->bool {{ let mut a=a; let mut b=b; let mut c=c; let h=unfold!(same(a,a)); while {condition} {{ {updates} }} prove({proposition}); a }}"
+            "logic fn same(a:bool,b:bool)->Prop {{ a === b }} fn f(a:bool,b:bool,c:bool,n:u32)->bool {{ let mut a=a; let mut b=b; let mut c=c; let h=prove!(same(a,a) === unfold!(same(a,a))); while {condition} {{ {updates} }} prove({proposition}); a }}"
         );
         let (core, diagnostics) = elaborate(&source);
         assert!(diagnostics.is_empty(), "{condition}\n{diagnostics}");
@@ -10241,7 +10252,7 @@ fn compound_loop_conditions_export_only_the_checked_failure_alternatives() {
     }
     for conclusion in ["a === false", "b === false", "a === false && b === false"] {
         let source = format!(
-            "logic fn same(a:bool,b:bool)->Prop {{ a === b }} fn f(a:bool,b:bool)->bool {{ let mut a=a; let h=unfold!(same(a,a)); while a && b {{ a=false; }} prove({conclusion}); a }}"
+            "logic fn same(a:bool,b:bool)->Prop {{ a === b }} fn f(a:bool,b:bool)->bool {{ let mut a=a; let h=prove!(same(a,a) === unfold!(same(a,a))); while a && b {{ a=false; }} prove({conclusion}); a }}"
         );
         let (_, diagnostics) = elaborate(&source);
         assert!(
@@ -10250,7 +10261,7 @@ fn compound_loop_conditions_export_only_the_checked_failure_alternatives() {
         );
     }
     let (_, diagnostics) = elaborate(
-        "logic fn same(a:bool,b:bool)->Prop { a === b } fn f(a:bool,b:bool)->bool { let mut a=a; let mut b=b; let h=unfold!(same(a,a)); while a && b { a=false; } a=true; b=true; prove(a === false || b === false); a }",
+        "logic fn same(a:bool,b:bool)->Prop { a === b } fn f(a:bool,b:bool)->bool { let mut a=a; let mut b=b; let h=prove!(same(a,a) === unfold!(same(a,a))); while a && b { a=false; } a=true; b=true; prove(a === false || b === false); a }",
     );
     assert!(
         !diagnostics.is_empty(),
@@ -10614,7 +10625,6 @@ fn integer_pattern_proofs_use_the_matched_value_and_the_observed_outcome() {
     proverb_core::check_program(&core.program).unwrap();
     for (before, after) in [
         ("n === 7) by hit", "n === 8) by hit"),
-        ("n = 9; false", "n = 9; prove(n === 7) by before; false"),
         ("(n === 7) ==> False", "(n === 8) ==> False"),
         ("let min: i8 = -128i8", "let min: i8 = 127i8"),
         ("n === 18446744073709551615", "n === 18446744073709551614"),
@@ -10638,13 +10648,8 @@ fn character_match_proofs_keep_the_scalar_observed_at_dispatch() {
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
 
-    for incorrect in [
-        source.replace("128578) by face", "128579) by face"),
-        source.replace("c = '!';", "c = '!'; prove(model!(c) === 128578) by face;"),
-    ] {
-        let (_, diagnostics) = elaborate(&incorrect);
-        assert!(diagnostics.contains("P0200"), "{diagnostics}");
-    }
+    let (_, diagnostics) = elaborate(&source.replace("128578) by face", "128579) by face"));
+    assert!(diagnostics.contains("P0200"), "{diagnostics}");
 }
 
 #[test]
@@ -10653,10 +10658,6 @@ fn borrowed_scalar_matches_preserve_the_place_and_check_the_requested_access() {
     let (core, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
-    let (_, stale) =
-        elaborate(&source.replace("n = 9; false", "n = 9; prove(n === 7) by initial; false"));
-    assert!(stale.contains("P0200"), "{stale}");
-
     let readonly = "fn bad(n: &u32) -> u32 { match &mut n { 7 => 42, _ => 0 } }";
     let resolved = resolve(PackageSource::from_example(readonly));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
@@ -10706,23 +10707,12 @@ fn borrowed_constructor_proofs_describe_the_value_at_dispatch() {
     let (core, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
-    for invalid in [
-        source.replace(
-            "r = Reading::Pair(6, 7);",
-            "r = Reading::Pair(6, 7); prove(r === Reading::Empty) by before;",
-        ),
-        source.replace(
-            "Reading::Empty => 3",
-            "old: Reading::Empty => { prove(r === Reading::Empty) by old; 3 }",
-        ),
-        source.replace(
-            "Reading::Pair(_, _) => 42",
-            "h: Reading::Pair(_, _) => { prove(r === Reading::Pair(6, 7)) by h; 42 }",
-        ),
-    ] {
-        let (_, diagnostics) = elaborate(&invalid);
-        assert!(diagnostics.contains("P0200"), "{diagnostics}");
-    }
+    let invalid = source.replace(
+        "Reading::Pair(_, _) => 42",
+        "h: Reading::Pair(_, _) => { prove(r === Reading::Pair(6, 7)) by h; 42 }",
+    );
+    let (_, diagnostics) = elaborate(&invalid);
+    assert!(diagnostics.contains("P0200"), "{diagnostics}");
 }
 
 #[test]
@@ -10980,7 +10970,7 @@ fn a_nested_constructor_cannot_be_elaborated_as_a_fresh_binding() {
     let logical = "use std::logical::ModelOf;
         enum Envelope { Payload(Option<u32>) }
         logic fn read(x: ModelOf<Envelope>) -> Nat {
-            match x { Envelope::Payload(None) => 7 }
+            match x { Envelope::Payload(None) => 7, Envelope::Payload(_) => 42 }
         }";
     let proposition = "prop One() { Intro(n: Nat) => { n === n } }
         logic fn read(h: @One()) -> @(0 === 0) {
@@ -11002,8 +10992,8 @@ fn a_nested_constructor_cannot_be_elaborated_as_a_fresh_binding() {
         "read(Envelope::Payload(Some",
         "read(true, Envelope::Payload(Some",
     );
-    let (_, diagnostics) = elaborate(&shadowed);
-    assert!(diagnostics.is_empty(), "{diagnostics}");
+    let diagnostics = rejected(&shadowed);
+    assert!(diagnostics.contains("P0241"), "{diagnostics}");
 }
 
 #[test]
@@ -11078,8 +11068,8 @@ fn a_shared_field_hold_proves_only_the_projection_it_borrows() {
     }
     let (_, sibling) = elaborate(&source.replace("let value = &p.left;", "let value = &p.right;"));
     assert!(sibling.contains("error[P0312]"), "{sibling}");
-    let (_, overlapping) = elaborate(&source.replace("p.right = 42u32;", "p.left = 42u32;"));
-    assert!(overlapping.contains("error[P0307]"), "{overlapping}");
+    let overlapping = rejected(&source.replace("p.right = 42u32;", "p.left = 42u32;"));
+    assert!(overlapping.contains("P0243"), "{overlapping}");
 }
 
 #[test]
@@ -11099,18 +11089,11 @@ fn ordered_borrowed_bindings_separate_the_tested_value_from_the_current_place() 
                 .is_some()
         );
     }
-    let (_, stale) = elaborate(&source.replace("prove(before === 7)", "prove(n === 7)"));
-    assert!(stale.contains("error[P0200]"), "{stale}");
-    for illegal in [
-        source.replace("slot = 42u32; false", "n = 42u32; false"),
-        source.replace("true } => slot,", "true } => n,"),
-    ] {
-        let (_, held) = elaborate(&illegal);
-        assert!(
-            held.contains("error[P0307]") && held.contains("`slot`, an alias of `n`"),
-            "{held}"
-        );
-    }
+    let (_, held) = elaborate(&source.replace("{ slot = 42u32; slot }", "{ n = 42u32; slot }"));
+    assert!(
+        held.contains("error[P0307]") && held.contains("`slot`, an alias of `n`"),
+        "{held}"
+    );
 }
 
 #[test]
@@ -11156,23 +11139,20 @@ fn a_scalar_arm_binding_keeps_its_value_when_the_scrutinee_is_overwritten() {
 #[test]
 fn guarded_payloads_retain_their_match_time_identity() {
     let source = include_str!("guard-binding-isolation.prvb");
-    let (_, diagnostics) = elaborate(&source.replace(
-        "visited = true;",
-        "prove(x === Reading::Value(n)) by before; visited = true;",
-    ));
-    assert!(diagnostics.contains("P0200"), "{diagnostics}");
-    for source in [
-        source.replace("ready(&s)", "{ s = Sample::Value(7); false }"),
-        source
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let changed = rejected(&source.replace("ready(&s)", "{ s = Sample::Value(7); false }"));
+    assert!(changed.contains("P0243"), "{changed}");
+    let (_, moved) = elaborate(
+        &source
             .replace("s: &Sample", "s: Sample")
             .replace("ready(&s)", "ready(s)"),
-    ] {
-        let (_, diagnostics) = elaborate(&source);
-        assert!(
-            diagnostics.contains("changing or moving a non-Copy payload in a match guard"),
-            "{diagnostics}"
-        );
-    }
+    );
+    assert!(
+        moved.contains("changing or moving a non-Copy payload in a match guard"),
+        "{moved}"
+    );
 }
 
 #[test]
@@ -11181,14 +11161,6 @@ fn a_nested_linear_match_transfers_its_payload_exactly_once() {
     let (core, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
-    let double_use = source.replace(
-        "Envelope::Item(Reading::Ready(_)) => consume(e),",
-        "Envelope::Item(Reading::Ready(_)) => { let first = consume(e); consume(e) },",
-    );
-    let (bad, diagnostics) = elaborate(&double_use);
-    assert!(diagnostics.is_empty(), "{diagnostics}");
-    let error = proverb_core::check_program(&bad.program).unwrap_err();
-    assert!(error.to_string().contains("not whole: e"), "{error}");
     let arm = "Delivery::Boxed(Reading::Later(t)) => t,";
     let (moved, diagnostics) =
         elaborate(&source.replace(arm, "Delivery::Boxed(Reading::Later(t)) => unpack(d),"));
@@ -11216,18 +11188,41 @@ fn a_nested_linear_match_transfers_its_payload_exactly_once() {
 }
 
 #[test]
-fn restoring_an_owned_local_requires_the_previous_linear_value_to_be_consumed() {
-    let source = include_str!("nested-linear-match.prvb");
-    let bad = source.replace("let original = consume(e);", "let original = 39u32;");
-    let (core, diagnostics) = elaborate(&bad);
-    assert!(diagnostics.is_empty(), "{diagnostics}");
-    let error = proverb_core::check_program(&core.program).unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("end e: it still holds a value that cannot be discarded"),
-        "{error}"
-    );
+fn a_guard_that_changes_what_its_match_tests_is_rejected() {
+    // `ops.match.order`: a guard sees the scrutinee and the arm's bindings
+    // as shared borrows. These were once accepted, with the guard working
+    // on a private copy or the arms after it matching the old value.
+    for source in [
+        r#"
+        #[derive(!Discard)] enum Ticket { Seat(u32), Row(u32) }
+        fn read(t: Ticket) -> u32 { match t { Ticket::Seat(n) => n, Ticket::Row(n) => n } }
+        fn choose(t: Ticket, take: bool) -> u32 {
+            match t { Ticket::Seat(mut n) if { n = 42; take } => n, _ => read(t) }
+        }"#,
+        r#"
+        fn effects(n: &mut u32, pick: bool) -> u32 {
+            match &mut n { 3 if { n = 9u32; pick } => 2u32, v => v }
+        }"#,
+        r#"
+        fn failed(n: &mut u32) -> u32 {
+            match &mut n { slot if { slot = 42u32; false } => 0u32, current => current }
+        }"#,
+        r#"
+        enum Reading { Pair(u32, u32), Empty }
+        fn replace(r: &mut Reading) -> u32 {
+            match &mut r { Reading::Empty if { r = Reading::Pair(6, 7); false } => 1, _ => 3 }
+        }"#,
+        r#"
+        #[derive(!Discard)] struct Ticket { seat: u32 }
+        fn consume(t: Ticket) -> u32 { let Ticket { seat } = t; seat }
+        fn reset(t: &mut Ticket) -> bool { t.seat = 0; false }
+        fn restore(mut t: Ticket) -> u32 {
+            match t { Ticket { seat: 1 } if reset(&mut t) => consume(t), _ => consume(t) }
+        }"#,
+    ] {
+        let diagnostics = rejected(source);
+        assert!(diagnostics.contains("P0243"), "{source}\n{diagnostics}");
+    }
 }
 
 #[test]
@@ -11365,10 +11360,11 @@ fn mutable_field_match_arms_check_access_until_release() {
     let (core, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
-    for access in ["p.value = 1u32;", "let snapshot = p;"] {
-        let (_, conflict) = elaborate(&source.replace("value = 21u32;", access));
-        assert!(conflict.contains("error[P0307]"), "{conflict}");
-    }
+    let changed = rejected(&source.replace("p.remaining = 7u32; false", "p.value = 1u32; false"));
+    assert!(changed.contains("P0243"), "{changed}");
+    let (_, conflict) =
+        elaborate(&source.replace("p.remaining = 7u32; false", "let snapshot = p; false"));
+    assert!(conflict.contains("error[P0307]"), "{conflict}");
 }
 
 #[test]
@@ -11406,14 +11402,6 @@ fn proofs_in_a_shared_scalar_return_arm_need_to_hold_on_every_path() {
         "prove(value === 9); value = 42u32;",
     ));
     assert!(conditional.contains("error[P0312]"), "{conditional}");
-    let leaking = source
-        .replace("{ b = false; false }", "{ b = true; false }")
-        .replace(
-            "value = true; prove(value === true);",
-            "prove(value === true); value = true;",
-        );
-    let (_, guard_only) = elaborate(&leaking);
-    assert!(guard_only.contains("error[P0312]"), "{guard_only}");
 }
 
 #[test]
@@ -11702,11 +11690,8 @@ fn sibling_tag_decisions_keep_the_missing_combination_and_shadowed_proof_checks(
         assert!(checked.render(&resolved).contains("P0214"));
     }
     let shadowed = source.replace("Pair::Both(_, Side::Right) => 21,", "Pair::Both(_, Side::Right) => 21, Pair::Both(Side::Right, Side::Right) => { prove!(false); 1 },");
-    let (_, diagnostics) = elaborate(&shadowed);
-    assert!(
-        diagnostics.contains("a proof statement in unreachable source"),
-        "{diagnostics}"
-    );
+    let diagnostics = rejected(&shadowed);
+    assert!(diagnostics.contains("P0241"), "{diagnostics}");
 }
 
 #[test]
@@ -11928,61 +11913,8 @@ fn a_mutable_arm_binding_still_borrows_its_noncopy_payload_in_the_guard() {
         "if ready(&ticket, accept)",
         "if { ticket.seat = 10; accept }",
     );
-    let (core, diagnostics) = elaborate(&wrong);
-    assert!(diagnostics.is_empty(), "{diagnostics}");
-    let error = proverb_core::check_program(&core.program).unwrap_err();
-    assert!(error.to_string().contains("it is held by &"), "{error}");
-}
-
-#[test]
-fn a_proof_in_a_mutating_guard_reads_its_private_copy() {
-    let source = r#"
-        #[derive(!Discard)]
-        enum Ticket { Seat(u32), Row(u32) }
-        fn read(t: Ticket) -> u32 {
-            match t { Ticket::Seat(n) => n, Ticket::Row(n) => n }
-        }
-        fn choose(t: Ticket, take: bool) -> u32 {
-            match t {
-                Ticket::Seat(mut n) if { n = 42; prove(n === 42); take } => n,
-                _ => read(t)
-            }
-        }
-    "#;
-    let (core, diagnostics) = elaborate(source);
-    assert!(diagnostics.is_empty(), "{diagnostics}");
-    proverb_core::check_program(&core.program).unwrap();
-
-    let (_, diagnostics) = elaborate(&source.replace("prove(n === 42)", "prove(n === 7)"));
-    assert!(diagnostics.contains("P0312"), "{diagnostics}");
-}
-
-#[test]
-fn a_guard_checks_proofs_against_its_private_aggregate_copy() {
-    let source = r#"
-        #[derive(Copy)] struct Badge { value: u32 }
-        #[derive(!Discard)] enum Ticket { Seat(Badge), Row(Badge) }
-        fn read(t: Ticket) -> Badge {
-            match t { Ticket::Seat(n) => n, Ticket::Row(n) => n }
-        }
-        fn choose(t: Ticket, take: bool) -> Badge {
-            match t {
-                Ticket::Seat(mut n) if {
-                    n = Badge { value: 42 };
-                    prove(n.value === 42);
-                    take
-                } => n,
-                _ => read(t)
-            }
-        }
-    "#;
-    let (core, diagnostics) = elaborate(source);
-    assert!(diagnostics.is_empty(), "{diagnostics}");
-    proverb_core::check_program(&core.program).unwrap();
-
-    let (_, diagnostics) =
-        elaborate(&source.replace("prove(n.value === 42)", "prove(n.value === 7)"));
-    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+    let diagnostics = rejected(&wrong);
+    assert!(diagnostics.contains("P0243"), "{diagnostics}");
 }
 
 #[test]

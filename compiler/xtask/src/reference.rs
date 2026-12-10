@@ -431,6 +431,11 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
         Kind::Var(_) => "_".to_string(),
         Kind::Unknown => "unknown".to_string(),
         Kind::Error => "error".to_string(),
+        Kind::Nat => "Nat".to_string(),
+        Kind::LogicInt => "Int".to_string(),
+        Kind::Prop => "Prop".to_string(),
+        Kind::Proof => "proof".to_string(),
+        Kind::Arrow(a, b) => format!("({} -> {})", ty_text(v, w, a), ty_text(v, w, b)),
     }
 }
 
@@ -488,7 +493,7 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
                 ty_text(v, w, f.ret)
             ),
         );
-        let Some(body) = &checked.bodies[i] else {
+        let Some(body) = checked.bodies[i].as_ref().or(checked.logical[i].as_ref()) else {
             continue;
         };
         let v = View {
@@ -508,6 +513,30 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
                     ty_text(v, w, l.ty)
                 ),
             );
+        }
+    }
+    // the logical code of declarations other than functions: struct field
+    // types and associated values with indices
+    let structs = checked
+        .structs
+        .iter()
+        .map(|(item, body)| (sigs.adts[item].file, body));
+    let associated = sigs
+        .impls
+        .iter()
+        .zip(&checked.associated)
+        .flat_map(|(imp, bodies)| bodies.iter().flatten().map(move |body| (imp.file, body)));
+    for (file, body) in structs.chain(associated) {
+        if w.beside_std(file) && !alone {
+            continue;
+        }
+        let fa = out.files.entry(file_key(w, file)).or_default();
+        let v = View {
+            global: &sigs.interner,
+            local: &body.local,
+        };
+        for (n, t) in &body.exprs {
+            fa.uses.insert(*n, format!("expr {}", ty_text(v, w, *t)));
         }
     }
     for (i, ft) in checked.files.iter().enumerate() {

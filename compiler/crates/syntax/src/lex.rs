@@ -77,6 +77,23 @@ pub fn string_value(token: &str) -> Option<String> {
     Some(text)
 }
 
+/// Return the value of a character or byte token: `'a'`, `'\\n'`, `b'a'`.
+pub fn char_value(token: &str) -> Option<char> {
+    let byte = token.starts_with('b');
+    let body = token
+        .strip_prefix('b')
+        .unwrap_or(token)
+        .strip_prefix('\'')?
+        .strip_suffix('\'')?;
+    if let Some(escape) = body.strip_prefix('\\') {
+        let (consumed, value) = decode_escape(escape, byte);
+        return (consumed == escape.len()).then_some(value.ok()?);
+    }
+    let mut chars = body.chars();
+    let c = chars.next()?;
+    chars.next().is_none().then_some(c)
+}
+
 /// Decode the character after the opening backslash and report how much
 /// input to consume even on an error, so the lexer can highlight the escape.
 fn decode_escape(rest: &str, byte: bool) -> (usize, Result<char, &'static str>) {

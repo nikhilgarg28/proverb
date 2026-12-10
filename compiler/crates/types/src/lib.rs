@@ -10,11 +10,17 @@ mod associated;
 mod check;
 pub mod codes;
 mod coherence;
+mod defaults;
+mod finite;
 mod foreign;
+mod founded;
 pub mod items;
+mod members;
+mod projection;
 mod queries;
 pub mod replay;
 pub mod ty;
+pub mod typed_out;
 
 pub use check::{Body, BodyCall, BodyLocal, Lending};
 pub use items::{
@@ -25,8 +31,9 @@ pub use queries::{
 };
 pub use ty::{IntTy, Kind, List, Std, Ty, View};
 
+use crate::ty::FastMap;
 use items::Reader;
-use proverb_resolve::{FileId, Resolved, in_parallel};
+use proverb_resolve::{FileId, ItemId, Resolved, in_parallel};
 use proverb_syntax::{Diagnostic, Source, Span};
 
 /// What type checking found in one file.
@@ -47,6 +54,17 @@ pub struct Checked {
     /// one per function of `sigs`: the types found in its body, if they
     /// were kept and it has a body that was checked
     pub bodies: Vec<Option<Body>>,
+    /// one per function of `sigs`: for a function whose body is not checked
+    /// as runtime code, the types found in its signature's logical code,
+    /// if they were kept and it has any
+    pub logical: Vec<Option<Body>>,
+    /// one per implementation of `sigs`, one per associated type of it:
+    /// the types found in the logical code of its value, if they were kept
+    /// and it has any (`type Bound<p: Prop> = @p;`)
+    pub associated: Vec<Vec<Option<Body>>>,
+    /// for each struct whose field types hold logical code, the types found
+    /// in it (`small: @(n < 100)`), if they were kept
+    pub structs: FastMap<ItemId, Body>,
     /// Present for bodies checked with source artifact reuse.
     pub revisions: Vec<Option<replay::Revision>>,
 }
@@ -120,9 +138,13 @@ fn run(
     };
     sigs.target = target;
     let reader = Reader { resolved };
-    let (cycle_errors, rejected) = associated::cycles(&reader, &sigs);
-    sigs.diags.extend(cycle_errors);
-    sigs.invalid_associated_traits = rejected;
+    // termination by form (RFC 0044): no other analysis runs
+    let founded = founded::check(&reader, &sigs);
+    sigs.diags.extend(founded.diags);
+    sigs.invalid_associated_traits = founded.rejected;
+    sigs.self_requiring_traits = founded.self_requiring;
+    sigs.diags.extend(finite::check(&reader, &sigs));
+    defaults::lower(&reader, &mut sigs);
     let foreign = foreign::Values::new(&sigs);
     let reference = |name| {
         sigs.adts.iter().find_map(|(&id, declaration)| {
@@ -172,6 +194,16 @@ fn run(
         }
         (body, counted.then_some((key, Some(false))))
     });
+    let associated_results = in_parallel(sigs.impls.len(), threads, |i| {
+        (0..sigs.impls[i].associated.len())
+            .map(|k| check::check_associated(&cx, ImplId(i as u32), k))
+            .collect::<Vec<_>>()
+    });
+    let mut struct_items: Vec<ItemId> = sigs.adts.keys().copied().collect();
+    struct_items.sort_by_key(|id| id.0);
+    let struct_results = in_parallel(struct_items.len(), threads, |i| {
+        check::check_struct(&cx, struct_items[i])
+    });
     let mut files: Vec<FileTypes> = resolved
         .world
         .files
@@ -185,11 +217,15 @@ fn run(
         .into_iter()
         .chain(own_clashes(&cx.reader, &sigs))
         .chain(coherence::check(&cx.reader, &sigs))
+        .chain(members::check(&cx.reader, &sigs))
+        .chain(founded::requirements(&cx.reader, &sigs))
+        .chain(defaults::check(&cx.reader, &sigs))
         .chain(foreign::types(&cx.reader, &foreign))
     {
         files[file.0 as usize].diags.push(d);
     }
     let mut bodies = Vec::with_capacity(results.len());
+    let mut logical = Vec::with_capacity(results.len());
     let mut body_reuse = replay::Reuse::default();
     let mut revisions = if incremental.is_some() {
         Vec::with_capacity(results.len())
@@ -208,6 +244,27 @@ fn run(
         }
         files[f.file.0 as usize].locals.extend(r.locals);
         bodies.push(r.body);
+        logical.push(r.logical);
+    }
+    let mut associated = Vec::with_capacity(associated_results.len());
+    for results in associated_results {
+        let mut bodies = Vec::with_capacity(results.len());
+        for r in results {
+            for (file, d) in r.diags {
+                files[file.0 as usize].diags.push(d);
+            }
+            bodies.push(r.logical);
+        }
+        associated.push(bodies);
+    }
+    let mut structs = FastMap::default();
+    for (item, r) in struct_items.iter().zip(struct_results) {
+        for (file, d) in r.diags {
+            files[file.0 as usize].diags.push(d);
+        }
+        if let Some(body) = r.logical {
+            structs.insert(*item, body);
+        }
     }
     for f in &mut files {
         f.diags.sort_by_key(|d| d.primary.span.start);
@@ -220,6 +277,9 @@ fn run(
             files,
             sigs,
             bodies,
+            logical,
+            associated,
+            structs,
             revisions,
         },
         SourceReuse {
@@ -268,7 +328,7 @@ impl Checked {
 
 /// Whether values of a type may be used by value any number of times.
 /// `None`: not known here.
-fn copy(sigs: &Sigs, adt: &AdtSig, t: Ty) -> Option<bool> {
+fn copy(sigs: &Sigs, generics: &[items::Generic], t: Ty) -> Option<bool> {
     let i = &sigs.interner;
     match i.global_kind(t) {
         Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char => Some(true),
@@ -277,11 +337,11 @@ fn copy(sigs: &Sigs, adt: &AdtSig, t: Ty) -> Option<bool> {
         Kind::Tuple(l) => i
             .global_list(l)
             .iter()
-            .map(|t| copy(sigs, adt, *t))
+            .map(|t| copy(sigs, generics, *t))
             .try_fold(true, |all, c| c.map(|c| all && c)),
-        Kind::Array(e, _) => copy(sigs, adt, e),
+        Kind::Array(e, _) => copy(sigs, generics, e),
         Kind::Adt(id, _) => sigs.adts.get(&id).map(|a| a.copy),
-        Kind::Param(p) => adt.generics.get(p as usize).map(|g| g.copy),
+        Kind::Param(p) => generics.get(p as usize).map(|g| g.copy),
         _ => None,
     }
 }
@@ -306,6 +366,8 @@ fn linear(sigs: &Sigs, t: Ty) -> Option<bool> {
             any
         }
         Kind::Array(e, _) | Kind::Slice(e) => linear(sigs, e),
+        // logical values are copied and dropped freely
+        Kind::Nat | Kind::LogicInt | Kind::Prop | Kind::Proof | Kind::Arrow(..) => Some(false),
         // linear when declared so, or when a `?Discard` parameter is given a
         // linear type (`types.class.discard.param`)
         Kind::Adt(id, l) => {
@@ -334,8 +396,45 @@ fn linear(sigs: &Sigs, t: Ty) -> Option<bool> {
 
 /// What the class a struct or enum declares requires of its fields
 /// (`types.class.copy`, `types.class.discard.fields`).
+/// A parameter bounded both `Copy` and `?Discard`: a `Copy` value is
+/// always dropped freely (`types.class.copy`).
+fn copy_parameters(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+    let mut seen = std::collections::BTreeSet::new();
+    let lists = sigs
+        .adts
+        .values()
+        .map(|a| (a.file, &a.generics))
+        .chain(sigs.traits.values().map(|t| (t.file, &t.generics)))
+        .chain(sigs.impls.iter().map(|i| (i.file, &i.generics)))
+        .chain(sigs.fns.iter().map(|f| (f.file, &f.generics)));
+    for (file, generics) in lists {
+        for g in generics {
+            if g.copy && g.maybe_linear && g.decl != u32::MAX {
+                seen.insert((file.0, g.decl, g.name.clone()));
+            }
+        }
+    }
+    seen.into_iter()
+        .map(|(file, decl, name)| {
+            let file = FileId(file);
+            let span = reader.tree(file).node(decl).span();
+            (
+                file,
+                Diagnostic::new(
+                    codes::COPY_FIELD,
+                    format!("`{name}` is bounded both `Copy` and `?Discard`"),
+                    span,
+                    "a `Copy` parameter is always discardable",
+                )
+                .note("a `Copy` value is copied and dropped freely, so it cannot be linear")
+                .help("remove `Copy`, or remove `?Discard`"),
+            )
+        })
+        .collect()
+}
+
 fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
-    let mut out = Vec::new();
+    let mut out = copy_parameters(reader, sigs);
     let mut adts: Vec<&AdtSig> = sigs.adts.values().collect();
     adts.sort_by_key(|a| a.item.0);
     for adt in adts {
@@ -352,12 +451,12 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                     .map(move |t| (v.name.as_str(), v.span, *t, false))
             }))
             .collect();
-        let shown = |t: Ty| show(reader, sigs, adt, t);
+        let shown = |t: Ty| show(reader, sigs, &adt.generics, t);
         if adt.copy {
             for (name, span, ty, logical) in &parts {
                 let bad = if *logical {
                     Some("holds a non-copyable logical value or permission".to_string())
-                } else if copy(sigs, adt, *ty) == Some(false) {
+                } else if copy(sigs, &adt.generics, *ty) == Some(false) {
                     Some(format!("is `{}`, which is not `Copy`", shown(*ty)))
                 } else {
                     None
@@ -390,6 +489,34 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
             sigs.impls_of.get(&adt.item).into_iter().flatten().find(
                 |i| matches!(&sigs.impls[i.0 as usize].interface, Some((_, n)) if n == "Drop"),
             );
+        // a `Copy` value is duplicated and dropped freely, so it has no
+        // `drop` to run and is never linear (`types.class.copy`)
+        if adt.copy && (adt.not_discard || drops.is_some()) {
+            let (other, conflict) = if adt.not_discard {
+                ("`!Discard`", "declared `!Discard`")
+            } else {
+                ("`Drop`", "implements `Drop`")
+            };
+            let also = if adt.not_discard {
+                "be declared"
+            } else {
+                "implement"
+            };
+            out.push((
+                adt.file,
+                Diagnostic::new(
+                    codes::COPY_FIELD,
+                    format!("`{}` is declared `Copy` and also {conflict}", adt.name),
+                    adt.class_span,
+                    "declared `Copy` here",
+                )
+                .note(format!(
+                    "a `Copy` value is copied and dropped freely, so its type cannot also {also} {other}"
+                ))
+                .help(format!("remove `Copy`, or remove {other}")),
+            ));
+            continue;
+        }
         match (linear_parts.first(), adt.not_discard, drops) {
             (Some((name, span, ty, _)), false, None) => {
                 let what = if adt.kind == AdtKind::Enum {
@@ -456,6 +583,71 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                 out.push((adt.file, d));
             }
             _ => {}
+        }
+    }
+    out.extend(associated_classes(reader, sigs));
+    out
+}
+
+/// An implementation's associated value has the classes its trait declares
+/// (`gen.assoc.discard`): it is `Copy` where the trait asks for `Copy`, and
+/// discardable unless the trait declares it `?Discard`.
+fn associated_classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+    let mut out = vec![];
+    for imp in &sigs.impls {
+        let Some((proverb_resolve::Def::Item(interface), _)) = &imp.interface else {
+            continue;
+        };
+        let Some(tr) = sigs.traits.get(interface) else {
+            continue;
+        };
+        for a in &imp.associated {
+            let Some(value) = a.value else { continue };
+            let Some(declared) = tr.associated.iter().find(|d| d.name == a.name) else {
+                continue;
+            };
+            let missing = queries::associated_value_classes(
+                reader,
+                sigs,
+                &sigs.interner,
+                (imp.file, &imp.generics, &imp.bounds),
+                value,
+                declared.copy,
+                declared.discard,
+            );
+            // what the trait solver cannot represent is left to the core
+            let failure = match missing {
+                Ok(Some(queries::Class::Copy)) => {
+                    Some(("is not `Copy`", format!("`{}` is declared `Copy`", a.name)))
+                }
+                Ok(Some(queries::Class::Discard)) => Some((
+                    "is linear",
+                    format!("`{}` is not declared `?Discard`", a.name),
+                )),
+                Ok(None) | Err(_) => None,
+            };
+            let Some((what, why)) = failure else { continue };
+            let tree = reader.tree(imp.file);
+            let member = tree.node(a.node);
+            let span = member
+                .children()
+                .find(|c| items::is_type_node(c.kind()))
+                .map_or(member.span(), |t| t.span());
+            let shown = show(reader, sigs, &imp.generics, value);
+            let d = Diagnostic::new(
+                codes::GENERIC_REQUIREMENT,
+                format!("`{shown}` {what}, and {why}"),
+                span,
+                format!("`{shown}` {what}"),
+            );
+            let at = reader.tree(tr.file).node(declared.node).span();
+            let d = if tr.file == imp.file {
+                d.also(at, "declared here")
+            } else {
+                let f = reader.resolved.world.file(tr.file);
+                d.related(&Source::new(&f.path, &f.text), at, "declared here")
+            };
+            out.push((imp.file, d));
         }
     }
     out
@@ -530,24 +722,32 @@ fn adt_name_end(reader: &Reader<'_>, adt: &AdtSig) -> u32 {
         .map_or(item.name_span.end, |g| g.span().end)
 }
 
-fn show(reader: &Reader<'_>, sigs: &Sigs, adt: &AdtSig, t: Ty) -> String {
-    let i = &sigs.interner;
+fn show(reader: &Reader<'_>, sigs: &Sigs, generics: &[items::Generic], t: Ty) -> String {
+    show_in(reader, &sigs.interner, generics, t)
+}
+
+/// A type as it is written, read from `store`.
+pub(crate) fn show_in(
+    reader: &Reader<'_>,
+    i: &impl ty::Store,
+    generics: &[items::Generic],
+    t: Ty,
+) -> String {
     let list = |l| -> Vec<String> {
-        i.global_list(l)
-            .iter()
-            .map(|t| show(reader, sigs, adt, *t))
+        (0..i.len(l))
+            .map(|j| show_in(reader, i, generics, i.at(l, j)))
             .collect()
     };
-    match i.global_kind(t) {
+    match i.kind(t) {
         Kind::Int(n) => n.name().to_string(),
         Kind::Float(w) => format!("f{w}"),
         Kind::Bool => "bool".to_string(),
         Kind::Char => "char".to_string(),
         Kind::Str => "str".to_string(),
         Kind::Tuple(l) => format!("({})", list(l).join(", ")),
-        Kind::Array(e, Some(n)) => format!("[{}; {n}]", show(reader, sigs, adt, e)),
-        Kind::Array(e, None) => format!("[{}; _]", show(reader, sigs, adt, e)),
-        Kind::Slice(e) => format!("[{}]", show(reader, sigs, adt, e)),
+        Kind::Array(e, Some(n)) => format!("[{}; {n}]", show_in(reader, i, generics, e)),
+        Kind::Array(e, None) => format!("[{}; _]", show_in(reader, i, generics, e)),
+        Kind::Slice(e) => format!("[{}]", show_in(reader, i, generics, e)),
         Kind::Adt(id, l) => {
             let name = &reader.resolved.world.item(id).name;
             let args = list(l);
@@ -557,11 +757,39 @@ fn show(reader: &Reader<'_>, sigs: &Sigs, adt: &AdtSig, t: Ty) -> String {
                 format!("{name}<{}>", args.join(", "))
             }
         }
+        Kind::Std(s, l) if list(l).is_empty() => s.name().to_string(),
         Kind::Std(s, l) => format!("{}<{}>", s.name(), list(l).join(", ")),
-        Kind::Param(p) => adt
-            .generics
+        Kind::Nat => "Nat".to_string(),
+        Kind::LogicInt => "Int".to_string(),
+        Kind::Prop => "Prop".to_string(),
+        Kind::Proof => "@(..)".to_string(),
+        Kind::Arrow(a, b) => format!(
+            "{} -> {}",
+            show_in(reader, i, generics, a),
+            show_in(reader, i, generics, b)
+        ),
+        Kind::Param(p) => generics
             .get(p as usize)
             .map_or_else(|| "_".to_string(), |g| g.name.clone()),
+        // `<X as Tr<B..>>::N`
+        Kind::Associated(tr, member, l) => {
+            let parts = list(l);
+            let world = &reader.resolved.world;
+            let item = world.item(tr);
+            let name = reader
+                .tree(item.file)
+                .node(member)
+                .text(reader.text(item.file));
+            let Some((receiver, args)) = parts.split_first() else {
+                return "_".to_string();
+            };
+            let tr = if args.is_empty() {
+                item.name.clone()
+            } else {
+                format!("{}<{}>", item.name, args.join(", "))
+            };
+            format!("<{receiver} as {tr}>::{name}")
+        }
         _ => "_".to_string(),
     }
 }

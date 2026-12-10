@@ -1,0 +1,13 @@
+{
+  "question": "May a bound grow the other arguments when its receiver is smaller than the implementing type?",
+  "spec": [
+    "core.check.impl.founded"
+  ],
+  "rfc": "0044",
+  "issue": "issues/impl-termination.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Descend<D> {}\nstruct Wrap<T> { value: T }\nstruct Leaf {}\nimpl<D, T: Descend<Wrap<D>>> Descend<D> for Wrap<T> {}\nimpl<D> Descend<D> for Leaf {}\n"
+  }
+}

@@ -297,15 +297,17 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   | use {S S1 o T t} : OperandOk K D S o T t S1 → RValOk S (.use o) T t S1
   /-- `core.check.call`, and `core.check.prim` for a primitive operation. A
   function implementing `Scope::enter` is called only by `enter`, and one
-  implementing `Scope::exit` only by `exitCall`. The result's content and
-  each place passed by `&mut` are fresh variables. -/
+  implementing `Scope::exit` only by `exitCall`. Each place passed by
+  `&mut` is a fresh variable, and so is the result's content, except that a
+  primitive operation's is the value the logic states for it
+  (`Logic.callResult`). -/
   | call {S S2 S3 S4 f args largs binds us fs σ σ' ws used pu R r} :
       Passes K D S f args largs us fs σ S2 ws used pu →
       fs.scopeEnter = false → fs.scopeExit = false → fs.ret = .owned R →
       WritesAll K D S2 ws S3 → S3.fresh r →
-      GivesOk K (S3.addLogic [(r, K.snap (K.substTy σ R))]) (σ.bind fs.result (K.var r))
+      GivesOk K (S3.addLogic [(r, K.snap (K.substTy σ R))]) (σ.bind fs.result (K.callResult fs σ r))
         binds fs.gives S4 σ' →
-      RValOk S (.call f args largs binds us) (K.substTy σ R) (K.var r) S4
+      RValOk S (.call f args largs binds us) (K.substTy σ R) (K.callResult fs σ r) S4
   /-- `core.check.enter.pinned`: `exit` takes the pinned permission by value, with
   `&x` for the hold it is pinned to, and only the function the same
   implementation names for `exit`. -/
@@ -603,18 +605,29 @@ def armFacts (T : CTy Tm LT) (t : Tm) (h v : String) (Us : List (CTy Tm LT)) :
   let ys := payloadNames h Us.length
   (ys.zip Us).map (fun e => (e.1, K.snap e.2)) ++ [(h, K.variantEq T t v (ys.map K.var))]
 
+/-- The permission fields of a payload, each a permission variable named by
+its payload name, whose snapshot is that name's logical value (RFC 0034). -/
+def armPerms (h : String) (Us : List (CTy Tm LT)) : List (String × PermVar Tm LT) :=
+  ((payloadNames h Us.length).zip Us).filterMap fun e =>
+    match e.2 with
+    | .logical A => if K.isPerm A then some (e.1, { ty := A, snap := K.var e.1 }) else none
+    | _ => none
+
 /-- The state an arm of a `case` by value starts in (`core.check.case`). The
-operand is moved only in an arm that binds a payload field; the runtime
-fields are new locals whose contents are the payload's names. -/
+operand is moved only in an arm written with a binder list, even an empty
+one (RFC 0034); the runtime fields are new locals whose contents are the
+payload's names, and the permission fields enter `L`. -/
 def armState (S S1 : State Tm LT) (T : CTy Tm LT) (t : Tm) (h v : String)
-    (binds : List String) (Us : List (CTy Tm LT)) : State Tm LT :=
-  if binds = [] then S.addLogic (armFacts K T t h v Us)
-  else
+    (binds : Option (List String)) (Us : List (CTy Tm LT)) : State Tm LT :=
+  match binds with
+  | none => S.addLogic (armFacts K T t h v Us)
+  | some binds =>
     let runtime := ((payloadNames h Us.length).zip Us).filter fun e => !e.2.isLogical
     { S1 with
       locals := S1.locals ++ (binds.zip runtime).map fun e =>
         (e.1, { ty := e.2.2, content := .whole (K.var e.2.1) })
-      logic := S1.logic ++ armFacts K T t h v Us }
+      logic := S1.logic ++ armFacts K T t h v Us
+      perms := S1.perms ++ armPerms K h Us }
 
 /-- The judgement `D; J; G; L |- s : R` (chapter 13, "Checking
 statements"); `R` is the current function's signature. -/
@@ -710,11 +723,11 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   | case {J S S1 o T t h arms vs} :
       OperandOk K D S o T t S1 → D.variants T = some vs →
       arms.map Prod.fst = vs.map Prod.fst → S.fresh h →
+      (∀ a ∈ arms, ∀ Us, vs.lookup a.1 = some Us → ∀ xs, a.2.1 = some xs →
+        xs.length = (Us.filter fun U => !U.isLogical).length ∧ xs.Nodup ∧
+          h ∉ xs ∧ ∀ x ∈ xs, S1.fresh x) →
       (∀ a ∈ arms, ∀ Us, vs.lookup a.1 = some Us →
-        a.2.1 = [] ∨ (a.2.1.length = (Us.filter fun U => !U.isLogical).length ∧ a.2.1.Nodup ∧
-          h ∉ a.2.1 ∧ ∀ x ∈ a.2.1, S1.fresh x)) →
-      (∀ a ∈ arms, ∀ Us, vs.lookup a.1 = some Us →
-        ∀ y ∈ payloadNames h Us.length, S.fresh y ∧ y ∉ a.2.1) →
+        ∀ y ∈ payloadNames h Us.length, S.fresh y ∧ y ∉ a.2.1.getD []) →
       (∀ a ∈ arms, ∀ Us, vs.lookup a.1 = some Us →
         Checks J (armState K S S1 T t h a.1 a.2.1 Us) a.2.2) →
       Checks J S (.case o h arms)
@@ -798,7 +811,12 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
         gives sig.gives S3 →
       NoLinear K S3 →
       Checks J S (.retPlaces ps gives)
-  | abort {J S} : Checks J S .abort
+  /-- `core.check.abort`: `abort &k` borrows a permission of type `Abort`. -/
+  | abort {J S k pv} :
+      S.perms.lookup k = some pv → K.isAbort pv.ty = true → ¬ S.permHeld k true →
+      Checks J S (.abort k)
+  /-- `core.check.absurd`: a path that ends in a proof of `False`. -/
+  | absurd {J S t} : K.hasType S.logic t K.falseProp → Checks J S (.absurd t)
   /-- `core.check.end`. -/
   | endE {J S x l s} :
       S.lookup x = some l → l.access = .owned → Discardable D l.ty l.content →

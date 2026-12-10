@@ -19,6 +19,8 @@ pub const INTERFACE_MEMBER: Code = Code(112);
 
 pub const UNDECIDED_QUALIFIER: Code = Code(114);
 pub const TRUSTED_DECLARATION: Code = Code(115);
+pub const MISPLACED_DEFAULT: Code = Code(116);
+pub const PATTERN_BINDINGS: Code = Code(119);
 
 /// Every code this crate reports.
 pub const ALL: &[Code] = &[
@@ -37,4 +39,6 @@ pub const ALL: &[Code] = &[
     INTERFACE_MEMBER,
     UNDECIDED_QUALIFIER,
     TRUSTED_DECLARATION,
+    PATTERN_BINDINGS,
+    MISPLACED_DEFAULT,
 ];

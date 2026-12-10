@@ -8,7 +8,7 @@ struct Pair { a: bool, b: bool }
 enum Opt { None, Some(bool) }
 
 trait Flag {
-    interface := fun _: Sort 1 => Bool;
+    interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
     type Out;
     fn get(x: &Self) -> (result: val bool);
 }
@@ -26,6 +26,8 @@ fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
 fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
 
 fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn takes_true<; p: True>() -> (result: val bool);
 
 fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)

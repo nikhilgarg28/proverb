@@ -1,0 +1,12 @@
+{
+  "question": "Do closures, quantifiers, ranges, casts, method calls, indexing and tuples read as expressions?",
+  "spec": [
+    "syntax.expr"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(v: &[u32], a: u32) -> u64 {\n    let g = |x: u32| -> u32 { x + 1 };\n    let r = 0..v.len();\n    let t = (g(a), v[0], -(a as i64));\n    t.0 as u64\n}\nlogic fn all_small(n: Nat) -> bool { forall |j: Nat| j < n ==> j + 1 <= n }\n"
+  }
+}

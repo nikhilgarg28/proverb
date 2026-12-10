@@ -1,0 +1,17 @@
+{
+  "question": "May a written model be defined through the model of a larger type?",
+  "spec": [
+    "core.check.impl.founded.assoc"
+  ],
+  "rfc": "0044",
+  "issue": "issues/impl-termination.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::logical::{Model, ModelOf};\npub struct Wrap<T> { v: T }\nimpl<T> Model for Wrap<T> {\n    type M = ModelOf<Wrap<Wrap<T>>>;\n    logic fn model(s: Snap<Self>) -> M { .. }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "is not smaller than"
+  }
+}

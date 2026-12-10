@@ -1,0 +1,42 @@
+error[P0205]: `Pair` has 2 fields, and 1 is given
+ --> app/main.prvb:8:9
+  |
+8 |     Pair(1u16)
+  |         ^^^^^^ 1 given
+
+error[P0205]: `Pair` has 2 fields; the pattern names 1 and has no `..`
+  --> app/main.prvb:12:9
+   |
+12 |     let Pair(a) = p;
+   |         ^^^^^^^ 1 here
+
+error[P0205]: `Triple` has 3 fields; the pattern names 4
+  --> app/main.prvb:17:9
+   |
+17 |     let Triple(a, b, .., c, d) = t;
+   |         ^^^^^^^^^^^^^^^^^^^^^^ 4 here
+
+error[P0204]: the field `0` of `Meters` is visible only in its file
+  --> app/main.prvb:22:19
+   |
+22 |     units::Meters(3u32)
+   |                   ^^^^ `0` is not visible here
+  ::: app/units/units.prvb:1:19
+   |
+ 1 | pub struct Meters(u32);
+   |                   --- declared with no visibility, so for its file alone
+
+error[P0209]: `Nonzero` holds a proof in field 1, so it is not a function
+  --> app/main.prvb:26:13
+   |
+26 |     let f = Nonzero;
+   |             ^^^^^^^ used as a function
+help: pass a closure that builds it, proving the field there
+
+error[P0214]: `Wrap(None)` is not matched by the `match` on `Wrap<Option<u32>>`
+  --> app/main.prvb:45:5
+   |
+45 |     match w {
+   |     ^^^^^ a value no arm matches
+help: add an arm for `Wrap(None)`, or `_ => ..` for every value not matched
+

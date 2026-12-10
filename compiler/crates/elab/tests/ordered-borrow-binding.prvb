@@ -1,23 +1,15 @@
 logic fn key(n: Nat) -> Nat { n }
 
-fn failed_guard(n: &mut u32) -> u32 {
-    match &mut n {
-        slot if { slot = 42u32; false } => 0u32,
-        42 => 0u32,
-        current => current,
-    }
-}
-
 fn selected_guard(n: &mut u32) -> u32 {
     match &mut n {
         0 => 0u32,
-        slot if { slot = 42u32; true } => slot,
+        slot if slot == 2u32 => { slot = 42u32; slot },
         _ => 0u32,
     }
 }
 
 fn borrow_bool(b: &mut bool) -> bool {
-    match &mut b { true if { b = false; false } => false, slot => { slot = true; slot } }
+    match &mut b { false => false, slot => { slot = true; slot } }
 }
 
 fn read(n: &u32) -> (r: u32) gives(@(key(r) === key(n))) {
@@ -28,7 +20,7 @@ fn read(n: &u32) -> (r: u32) gives(@(key(r) === key(n))) {
 fn check(mut n: u32) -> u32 {
     let before = n;
     match &mut n {
-        slot if { slot = 42u32; false } => 0u32,
+        slot if slot == 42u32 => 0u32,
         h: 7 => { prove(before === 7) by h; n },
         current => current,
     }
@@ -46,7 +38,7 @@ fn branch_exit(mut n:u32) -> u32 {
     loop {
         match &mut n {
             1 => { n = 42u32; break; },
-            slot if { if slot == 0u32 { slot = 42u32; return slot; } false } => 0u32,
+            slot if { if slot == 0u32 { return 42u32; } false } => 0u32,
             current => { current = 42u32; break; },
         };
     }
@@ -62,10 +54,9 @@ fn main() -> u32 {
     let mut m = 2u32;
     let mut b = true;
     let mut c = 'q';
-    if failed_guard(&mut n) == 42u32 && n == 42u32 &&
-        selected_guard(&mut m) == 42u32 && m == 42u32 &&
+    if selected_guard(&mut m) == 42u32 && m == 42u32 &&
         borrow_bool(&mut b) && b && letter(&mut c) == 'z' && c == 'z' &&
-        check(7) == 42u32 && branch_exit(0) == 42u32 && branch_exit(7) == 42u32 &&
+        check(7) == 7u32 && branch_exit(0) == 42u32 && branch_exit(7) == 42u32 &&
         fallthrough(&mut n) == 42u32 {
         read(&n)
     } else { 0u32 }

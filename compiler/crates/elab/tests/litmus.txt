@@ -62,6 +62,15 @@ logic-facts/negated-condition-no-break.accept.prvb: core accepts
 logic-facts/short-circuit-fact.accept.prvb: core accepts
 logic-fn/create-is-not-a-term.reject.prvb: P0230
 logic-hole/hole-does-not-instantiate.reject.prvb: 1 left out
+logic-hole/linear-combination.accept.prvb: P0312
+logic-hole/linear-multi-hop.accept.prvb: P0312
+logic-hole/linear-nat-sub-split.accept.prvb: P0312 P0312
+logic-hole/linear-ne-split.accept.prvb: P0312
+logic-hole/linear-no-unfold.reject.prvb: P0312
+logic-hole/linear-nonlinear.reject.prvb: P0312
+logic-hole/linear-omega-shadow.reject.prvb: P0312
+logic-hole/linear-or-fact.reject.prvb: P0312
+logic-hole/linear-tightening.accept.prvb: P0312
 logic-kept/kept-fact-in-while.accept.prvb: 1 left out
 logic-kept/kept-fact-not-reassigned.reject.prvb: 1 left out
 logic-prop/forall-applied.accept.prvb: 1 left out
@@ -201,6 +210,9 @@ type-numeric/variant-order.accept.prvb: 6 left out
 type-numeric/zero-counts.accept.prvb: 3 left out
 type-numeric/zero-counts.reject.prvb: 1 left out
 types-class/not-discard-dropped.reject.prvb: core rejects
+types-finite/associated-elsewhere.accept.prvb: 1 left out
+types-finite/behind-pointer.accept.prvb: 3 left out
+types-finite/pointer-argument.accept.prvb: 1 left out
 types-float/float-arithmetic-fact.reject.prvb: 1 left out
 types-logical/model-of-opaque-element.accept.prvb: 1 left out
 types-logical/snapshot-grants-nothing.reject.prvb: 1 left out

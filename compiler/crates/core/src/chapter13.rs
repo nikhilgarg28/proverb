@@ -92,9 +92,40 @@ pub enum Tm {
     ShapeTy {
         s: Shape,
     },
+    /// `cases t : R`, case analysis of `t`, a value of the enum shape `s`,
+    /// into the type `r`: each arm, in variant order, a function of its
+    /// variant's payload to `r`.
+    Cases {
+        s: Shape,
+        t: Box<Tm>,
+        r: Box<Tm>,
+        arms: Vec<Tm>,
+    },
+    /// `model t : r`, the model of `t`, a snapshot of a struct or enum
+    /// value, as a value of `r`, an inductive type whose constructors
+    /// correspond to the variants in order (one for a struct), each taking
+    /// the models of the variant's fields: an integer's value, any other
+    /// scalar itself, a struct or enum field's model at the constructor's
+    /// field type.
+    Model {
+        t: Box<Tm>,
+        r: Box<Tm>,
+    },
     /// A term of a type that is not represented.
     Unrepresented {
         what: String,
+    },
+    /// A proof left for the checker to find (`elab.hole`): elaboration
+    /// writes the term found in its place, so a checked program has none.
+    Hole {
+        id: u32,
+    },
+    /// The content of local `x` where the term stands (`logic.capture`):
+    /// elaboration writes that content in its place, so a checked program
+    /// has none.
+    Now {
+        id: u32,
+        x: String,
     },
 }
 
@@ -121,10 +152,30 @@ pub enum Shape {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum LogicalTy {
-    Ty { r#type: Tm },
-    Snap { s: Shape },
-    Perm { name: String, indices: Vec<Tm> },
+    Ty {
+        r#type: Tm,
+    },
+    Snap {
+        s: Shape,
+    },
+    Perm {
+        name: String,
+        indices: Vec<Tm>,
+    },
+    /// A root permission type (`perm.root`), declared by the specification.
+    Root {
+        r: RootPerm,
+    },
     None,
+}
+
+/// The root permission types (`perm.root`, RFC 0003).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RootPerm {
+    Abort,
+    Heap,
+    Globals,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -375,6 +426,10 @@ pub enum RVal {
     },
 }
 
+/// A by-value `case` arm after its variant: the binder list, if written
+/// (`V(x..)`, even `V()`, moves the operand; `None` is `V =>`), and the body.
+pub type CaseArm = (Option<Vec<String>>, Stmt);
+
 /// `s` of `core.syntax.statements`. A statement holds the rest of its block.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -418,11 +473,13 @@ pub enum Stmt {
         proofs: Vec<Tm>,
         rest: Box<Stmt>,
     },
-    /// `case o of { V(x..) => s | .. }`; `h` names the fact in each arm.
+    /// `case o of { V(x..) => s | V => s | .. }`; `h` names the fact in each
+    /// arm. An arm with a binder list (`Some`, even empty: `V()`) moves `o`;
+    /// `V =>` (`None`) leaves it (RFC 0034).
     Case {
         o: Operand,
         h: String,
-        arms: Vec<(String, (Vec<String>, Stmt))>,
+        arms: Vec<(String, CaseArm)>,
     },
     CasePlace {
         exclusive: bool,
@@ -473,7 +530,16 @@ pub enum Stmt {
         ps: Vec<Place>,
         gives: Vec<LArg>,
     },
-    Abort,
+    /// `abort &k`: the permission `k`, of the root type `Abort`, borrowed
+    /// (`ops.abort.authority`, `core.check.abort`).
+    Abort {
+        k: String,
+    },
+    /// `absurd t`: `t` proves `False`, so no run reaches this point
+    /// (`core.check.absurd`, `logic.unreachable`).
+    Absurd {
+        t: Tm,
+    },
     EndE {
         x: String,
         rest: Box<Stmt>,
@@ -527,14 +593,91 @@ pub struct NeedsParam {
     pub after: Option<LogicalTy>,
 }
 
+/// A bound `I<U..>`: a trait and its arguments after the receiver, which
+/// may name the bounded parameter and the others in scope
+/// (`core.check.trait`). One with no arguments is written as the trait's
+/// name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bound {
+    pub r#trait: String,
+    pub args: Vec<Ty>,
+}
+
+impl Bound {
+    pub fn new(r#trait: impl Into<String>) -> Bound {
+        Bound {
+            r#trait: r#trait.into(),
+            args: vec![],
+        }
+    }
+
+    /// The bound with type parameters in its arguments replaced.
+    pub fn subst(&self, types: &[(String, Ty)]) -> Bound {
+        Bound {
+            r#trait: self.r#trait.clone(),
+            args: self.args.iter().map(|t| t.subst(types, &[])).collect(),
+        }
+    }
+}
+
+impl std::fmt::Display for Bound {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&print::bound(self))
+    }
+}
+
+impl From<&str> for Bound {
+    fn from(t: &str) -> Bound {
+        Bound::new(t)
+    }
+}
+
+impl From<String> for Bound {
+    fn from(t: String) -> Bound {
+        Bound::new(t)
+    }
+}
+
+impl Serialize for Bound {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        if self.args.is_empty() {
+            return s.serialize_str(&self.r#trait);
+        }
+        let mut st = s.serialize_struct("Bound", 2)?;
+        st.serialize_field("trait", &self.r#trait)?;
+        st.serialize_field("args", &self.args)?;
+        st.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for Bound {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Bound, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Form {
+            Name(String),
+            Full { r#trait: String, args: Vec<Ty> },
+        }
+        Ok(match Form::deserialize(d)? {
+            Form::Name(t) => Bound::new(t),
+            Form::Full { r#trait, args } => Bound { r#trait, args },
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TyParam {
     pub name: String,
-    pub bounds: Vec<String>,
+    pub bounds: Vec<Bound>,
     /// Marked `?Discard` (`types.param.discard`): no `drop` exists for it.
     #[serde(default)]
     pub maybe_linear: bool,
+    /// Bounded `Copy` (`types.param.copy`): its values may be copied
+    /// (`core.check.generic`).
+    #[serde(default)]
+    pub copy: bool,
 }
 
 /// An owned result, or the places an accessor yields with their modes
@@ -599,15 +742,17 @@ pub enum CmpOp {
     Ge,
 }
 
-/// How a primitive operation meets a result it cannot represent: a checked
-/// operation aborts, a proved one takes a proof that it does not happen,
-/// and a wrapping one gives the result modulo `2^width` (`core.check.prim`).
+/// How a primitive operation meets a result it cannot represent
+/// (`core.check.prim`): a proved one takes a proof that it does not happen,
+/// a wrapping one gives the result modulo `2^width`, and an overflowing one
+/// gives that result and whether it differs from the exact one. No
+/// primitive tests at run time and none aborts (`ops.no-test`, RFC 0003).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum OpMode {
-    Checked,
     Proved,
     Wrapping,
+    Overflowing,
 }
 
 /// The primitive operation a bodyless function is (`core.check.prim`).
@@ -634,6 +779,58 @@ pub enum Intrinsic {
     /// `drop<T>(move p)` (`core.ctx.drop`): ends a whole value of a type
     /// that is `Discard` and not plain.
     Drop,
+    /// A total operation on an integer's bits (`ops.int.bit-methods`,
+    /// `ops.int.rotate`).
+    Bits {
+        op: BitsOp,
+    },
+    /// An integer to or from its bytes (`ops.int.bytes`).
+    Bytes {
+        op: BytesOp,
+    },
+}
+
+/// The operations on an integer's `W`-bit representation
+/// (`ops.int.bit-methods`, `ops.int.rotate`): counts return `u32`; a
+/// rotation takes a `u32` count; all are total.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BitsOp {
+    CountOnes,
+    CountZeros,
+    LeadingZeros,
+    TrailingZeros,
+    RotateLeft,
+    RotateRight,
+    SwapBytes,
+}
+
+/// An integer of width `W` to or from `[u8; W/8]`, least or most
+/// significant byte first (`ops.int.bytes`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BytesOp {
+    ToLe,
+    ToBe,
+    FromLe,
+    FromBe,
+}
+
+impl Intrinsic {
+    /// The operation takes a proof that its result is exact.
+    pub fn proved(self) -> bool {
+        matches!(
+            self,
+            Intrinsic::Arith {
+                mode: OpMode::Proved,
+                ..
+            } | Intrinsic::Neg {
+                mode: OpMode::Proved
+            } | Intrinsic::Convert {
+                mode: OpMode::Proved
+            }
+        )
+    }
 }
 
 /// An enum: each variant with its payload types, which may mention the
@@ -648,6 +845,19 @@ pub struct EnumDecl {
     /// plain when this holds and every payload is plain.
     #[serde(default)]
     pub plain: bool,
+    /// Declared `Copy` (`types.class.copy`). The enum is Copy when this
+    /// holds and every payload is Copy.
+    #[serde(default)]
+    pub copy: bool,
+    /// The `drop` method of its `Drop` implementation
+    /// (`core.check.drop-def`).
+    #[serde(default)]
+    pub drop: Option<String>,
+    /// The inductive type elaboration declares as its structural model
+    /// (`core.syntax.terms`), over the models of its type arguments: what
+    /// its values are in a trait's logical members (`core.check.trait`).
+    #[serde(default)]
+    pub model: Option<String>,
 }
 
 /// A struct; a field's type may mention the type parameters and indices.
@@ -665,6 +875,19 @@ pub struct StructDecl {
     /// obligation until `destruct`.
     #[serde(default)]
     pub linear: bool,
+    /// Declared `Copy` (`types.class.copy`). The struct is Copy when this
+    /// holds and every field is Copy.
+    #[serde(default)]
+    pub copy: bool,
+    /// The `drop` method of its `Drop` implementation
+    /// (`core.check.drop-def`).
+    #[serde(default)]
+    pub drop: Option<String>,
+    /// The inductive type elaboration declares as its structural model
+    /// (`core.syntax.terms`), over the models of its type arguments: what
+    /// its values are in a trait's logical members (`core.check.trait`).
+    #[serde(default)]
+    pub model: Option<String>,
 }
 
 /// A trait as the logic sees it: the family of the types of its logical
@@ -680,16 +903,31 @@ pub struct TraitDecl {
     /// Its associated types (`core.ty.assoc`).
     #[serde(default)]
     pub assocs: Vec<String>,
+    /// `trait I: I' + ..`: its supertraits, which every implementer also
+    /// implements and every bound `a: I` brings (`core.check.trait`).
+    #[serde(default)]
+    pub supers: Vec<Bound>,
     /// Its runtime members, the receiver written as the type parameter
     /// `Self` (`core.syntax.decls`).
     #[serde(default)]
     pub members: Vec<(String, FnSig)>,
+    /// For a member with a default body, the function that is its body: it
+    /// takes `Self: I` and the trait's parameters first, then the member's
+    /// own; an implementation that names no function for the member uses
+    /// it at its receiver and arguments (`core.check.trait`).
+    #[serde(default)]
+    pub defaults: Vec<(String, String)>,
 }
 
 /// An implementation: the term it gives for the trait's family at the type.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Impl {
+    /// `impl<a..>`: the parameters its receiver and arguments are written
+    /// in. Each occurs in the receiver or an argument, and each of its
+    /// functions takes them first, by these names (`core.syntax.decls`).
+    #[serde(default)]
+    pub type_params: Vec<TyParam>,
     pub ty: Ty,
     pub r#trait: String,
     pub witness: Tm,
@@ -715,10 +953,25 @@ pub struct PermRecord {
     pub fields: Vec<(String, LogicalTy)>,
 }
 
+/// The kernel's prelude as the Lean model exports it
+/// (`litmus-chapter13/prelude.json`): what every program is checked after
+/// (`Program::after`).
+pub fn prelude() -> &'static Program {
+    static PRELUDE: std::sync::OnceLock<Program> = std::sync::OnceLock::new();
+    PRELUDE.get_or_init(|| {
+        serde_json::from_str(include_str!("../../../../litmus-chapter13/prelude.json"))
+            .expect("the exported prelude reads as a program")
+    })
+}
+
 /// A program, without the kernel's own prelude (`Kernel.Exported`).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Program {
+    /// The logical inductive types (RFC 0031), admitted before the
+    /// definitions.
+    #[serde(default)]
+    pub inductives: Vec<crate::proof_kernel::Inductive>,
     pub definitions: Vec<Definition>,
     pub structs: Vec<StructDecl>,
     pub enums: Vec<EnumDecl>,
@@ -733,8 +986,6 @@ pub struct Program {
     /// Erased functions that must have a body; they call each other with
     /// no cycle (`fn.erase.body`).
     pub erased_fns: Vec<(String, (FnSig, Option<Stmt>))>,
-    /// Root permission types (`perm.root`).
-    pub roots: Vec<String>,
     pub bodies: Vec<(String, Stmt)>,
     #[serde(default)]
     pub statics: Vec<StaticDecl>,
@@ -754,12 +1005,24 @@ pub struct StaticDecl {
 }
 
 impl Program {
+    /// The program with the holes and current values of each body written
+    /// in as `fills` resolves them (`elab.hole`).
+    pub fn filled(mut self, fills: &Fills) -> Program {
+        for (name, fs) in fills {
+            if let Some(b) = self.bodies.iter_mut().find(|b| b.0 == *name) {
+                b.1.fill(fs);
+            }
+        }
+        self
+    }
+
     /// The program's own declarations after those of a prelude.
     pub fn after(self, prelude: &Program) -> Program {
         fn join<T: Clone>(first: &[T], rest: Vec<T>) -> Vec<T> {
             first.iter().cloned().chain(rest).collect()
         }
         Program {
+            inductives: join(&prelude.inductives, self.inductives),
             definitions: join(&prelude.definitions, self.definitions),
             structs: join(&prelude.structs, self.structs),
             enums: join(&prelude.enums, self.enums),
@@ -770,7 +1033,6 @@ impl Program {
             fns: join(&prelude.fns, self.fns),
             trusted: join(&prelude.trusted, self.trusted),
             erased_fns: join(&prelude.erased_fns, self.erased_fns),
-            roots: join(&prelude.roots, self.roots),
             bodies: join(&prelude.bodies, self.bodies),
             statics: join(&prelude.statics, self.statics),
         }
@@ -786,6 +1048,27 @@ pub struct Fixture {
     pub accept: bool,
     pub error: Option<error::CoreError>,
     pub program: Program,
+    /// For a program elaboration fills in (`elab.hole`): what each hole
+    /// and current value resolves to, by function and id. The verdict is
+    /// then the fill's.
+    #[serde(default)]
+    pub fills: Option<Fills>,
+}
+
+/// What each hole and current value resolves to (`elab.hole`): by
+/// function, each id with its term.
+pub type Fills = Vec<(String, Vec<(u32, Tm)>)>;
+
+impl Fixture {
+    /// The fixture's program after `prelude`, with what its fill resolves
+    /// written in: the program a later stage receives.
+    pub fn whole(self, prelude: &Program) -> Program {
+        let p = self.program.after(prelude);
+        match &self.fills {
+            Some(fs) => p.filled(fs),
+            None => p,
+        }
+    }
 }
 
 /// An `i128` as a decimal string in JSON.
@@ -921,6 +1204,8 @@ pub mod check;
 pub mod context;
 pub mod erase;
 pub mod error;
+pub mod fill;
+pub mod founded;
 pub mod kernel;
 pub mod print;
 

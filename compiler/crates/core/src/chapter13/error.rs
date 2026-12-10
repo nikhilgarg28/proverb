@@ -25,6 +25,10 @@ pub enum Rule {
     CheckCallPointer,
     #[serde(rename = "core.check.call.part")]
     CheckCallPart,
+    #[serde(rename = "core.check.abort")]
+    CheckAbort,
+    #[serde(rename = "core.check.absurd")]
+    CheckAbsurd,
     #[serde(rename = "core.check.case")]
     CheckCase,
     #[serde(rename = "core.check.clear")]
@@ -81,6 +85,10 @@ pub enum Rule {
     CheckTake,
     #[serde(rename = "core.check.trait")]
     CheckTrait,
+    #[serde(rename = "core.check.impl.founded")]
+    CheckImplFounded,
+    #[serde(rename = "core.check.impl.founded.assoc")]
+    CheckImplFoundedAssoc,
     #[serde(rename = "core.check.unpack")]
     CheckUnpack,
     #[serde(rename = "core.ctx")]
@@ -89,6 +97,8 @@ pub enum Rule {
     CtxDrop,
     #[serde(rename = "core.ctx.unsized")]
     CtxUnsized,
+    #[serde(rename = "core.syntax.decls")]
+    SyntaxDecls,
     #[serde(rename = "core.syntax.functions")]
     SyntaxFunctions,
     #[serde(rename = "core.syntax.places")]
@@ -97,8 +107,12 @@ pub enum Rule {
     SyntaxStatements,
     #[serde(rename = "core.syntax.terms")]
     SyntaxTerms,
+    #[serde(rename = "elab.hole")]
+    ElabHole,
     #[serde(rename = "fn.erase")]
     FnErase,
+    #[serde(rename = "types.decl.finite")]
+    TypesDeclFinite,
     #[serde(rename = "fn.erase.body")]
     FnEraseBody,
     #[serde(rename = "fn.erase.signature")]
@@ -117,6 +131,8 @@ impl Rule {
             Rule::CheckCall => "core.check.call",
             Rule::CheckCallPointer => "core.check.call-pointer",
             Rule::CheckCallPart => "core.check.call.part",
+            Rule::CheckAbort => "core.check.abort",
+            Rule::CheckAbsurd => "core.check.absurd",
             Rule::CheckCase => "core.check.case",
             Rule::CheckClear => "core.check.clear",
             Rule::CheckConstruct => "core.check.construct",
@@ -145,14 +161,19 @@ impl Rule {
             Rule::CheckStatic => "core.check.static",
             Rule::CheckTake => "core.check.take",
             Rule::CheckTrait => "core.check.trait",
+            Rule::CheckImplFounded => "core.check.impl.founded",
+            Rule::CheckImplFoundedAssoc => "core.check.impl.founded.assoc",
+            Rule::TypesDeclFinite => "types.decl.finite",
             Rule::CheckUnpack => "core.check.unpack",
             Rule::Ctx => "core.ctx",
             Rule::CtxDrop => "core.ctx.drop",
             Rule::CtxUnsized => "core.ctx.unsized",
+            Rule::SyntaxDecls => "core.syntax.decls",
             Rule::SyntaxFunctions => "core.syntax.functions",
             Rule::SyntaxPlaces => "core.syntax.places",
             Rule::SyntaxStatements => "core.syntax.statements",
             Rule::SyntaxTerms => "core.syntax.terms",
+            Rule::ElabHole => "elab.hole",
             Rule::FnErase => "fn.erase",
             Rule::FnEraseBody => "fn.erase.body",
             Rule::FnEraseSignature => "fn.erase.signature",
@@ -218,6 +239,15 @@ impl CoreError {
     /// The error as one of the function `f`'s.
     pub fn in_decl(mut self, f: &str) -> Self {
         self.decl = f.to_string();
+        self
+    }
+
+    /// The error as the declaration `d`'s, unless a declaration already
+    /// owns it (`CoreError.orDecl`).
+    pub fn or_decl(mut self, d: &str) -> Self {
+        if self.decl.is_empty() {
+            self.decl = d.to_string();
+        }
         self
     }
 }

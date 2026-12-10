@@ -90,6 +90,12 @@ pub struct TyParam {
     pub name: String,
     pub bounds: Vec<TraitRef>,
     pub default: Option<TyId>,
+    /// `T: ?Discard`: a value of the parameter may have no drop.
+    #[serde(default)]
+    pub maybe_linear: bool,
+    /// `T: Copy`: a value of the parameter is copied, not moved.
+    #[serde(default)]
+    pub copy: bool,
 }
 
 /// `Trait<T..>` as a bound or an implemented trait.
@@ -97,6 +103,15 @@ pub struct TyParam {
 pub struct TraitRef {
     pub r#trait: PathId,
     pub args: Vec<TyId>,
+}
+
+/// A `where` predicate whose receiver is not a type parameter,
+/// `ModelOf<Self>: Sum<ModelOf<Rhs>>`; a parameter's own bounds are on
+/// its `TyParam`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WhereBound {
+    pub ty: TyId,
+    pub bound: TraitRef,
 }
 
 /// A logical parameter `y: A`, with an optional default.
@@ -152,14 +167,26 @@ pub struct LocalDecl {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FnDecl {
     pub type_params: Vec<TyParam>,
+    /// Its `where` predicates on types other than its parameters.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wheres: Vec<WhereBound>,
     /// The generic logical group, each with its default (RFC 0027).
     pub generic: Vec<(LocalId, Option<Expr>)>,
     pub params: Vec<Param>,
     pub needs: Vec<Need>,
     pub ret: TyId,
-    /// The name of the result in `gives`.
+    /// The name of the result in `gives`, `-> (r: T)`.
     pub result: Option<LocalId>,
+    /// The names of the result's parts, `-> (q: u32, rem: u32)`: the
+    /// result is the tuple of them, and `gives` may name each one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub result_parts: Vec<LocalId>,
     pub gives: Vec<Give>,
+    /// A logic fn's measure, `#[decreases(e)]` (`logic.fn.total`): a
+    /// `Nat` or `Int` over its parameters that each recursive call makes
+    /// smaller.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decreases: Option<Expr>,
     pub attrs: FnAttrs,
     /// Every binding of the body, parameters first, in source order.
     pub locals: Vec<LocalDecl>,
@@ -180,7 +207,24 @@ pub struct StructDecl {
     pub fields: Vec<FieldDecl>,
     /// Declared `struct Name(..)` (RFC 0025): fields `0`, `1`, ..
     pub tuple: bool,
+    /// Where a field's type names fields, `small: @(n < 100)`: one local
+    /// per field, in order, which the terms of the field types read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locals: Vec<LocalDecl>,
     pub logical: bool,
+    /// Declared `Copy`; a value is copied when its fields are `Copy` at
+    /// its arguments.
+    #[serde(default)]
+    pub copy: bool,
+    /// Declared `!Discard`: a value is never dropped implicitly.
+    #[serde(default)]
+    pub linear: bool,
+    /// Implements `Drop`.
+    #[serde(default)]
+    pub drops: bool,
+    /// The `drop` method of its `Drop` implementation.
+    #[serde(default)]
+    pub drop: Option<PathId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -188,6 +232,18 @@ pub struct EnumDecl {
     pub type_params: Vec<TyParam>,
     pub variants: Vec<(String, Vec<FieldDecl>)>,
     pub logical: bool,
+    /// Declared `Copy`, as for a struct.
+    #[serde(default)]
+    pub copy: bool,
+    /// Declared `!Discard`, as for a struct.
+    #[serde(default)]
+    pub linear: bool,
+    /// Implements `Drop`.
+    #[serde(default)]
+    pub drops: bool,
+    /// The `drop` method of its `Drop` implementation.
+    #[serde(default)]
+    pub drop: Option<PathId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -200,19 +256,56 @@ pub struct PermDecl {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TraitDecl {
     pub type_params: Vec<TyParam>,
+    /// Its `where` predicates on types other than its parameters.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wheres: Vec<WhereBound>,
     pub supertraits: Vec<TraitRef>,
     pub assocs: Vec<String>,
     /// Members, by the path of their declaration.
     pub members: Vec<(String, PathId)>,
+    /// The associated types declared with more than a name: indices,
+    /// classes or bounds.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assoc_decls: Vec<AssocDecl>,
+}
+
+/// An associated type's declaration: `type Bound<p: Prop>: Copy;`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AssocDecl {
+    pub name: String,
+    /// Its logical parameters, by name, with their types.
+    pub indices: Vec<(String, TyId)>,
+    /// Declared `Copy`.
+    pub copy: bool,
+    /// Declared `?Discard`.
+    pub maybe_linear: bool,
+    /// Its trait bounds; `Self::Name` is the receiver of each.
+    pub bounds: Vec<TraitRef>,
+}
+
+/// An implementation's value of an associated type with indices,
+/// `type Bound<p: Prop> = @p;`: the indices are locals of the value.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AssocValue {
+    pub name: String,
+    pub indices: Vec<LocalId>,
+    pub locals: Vec<LocalDecl>,
+    pub value: TyId,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ImplDecl {
     pub type_params: Vec<TyParam>,
+    /// Its `where` predicates on types other than its parameters.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wheres: Vec<WhereBound>,
     pub r#trait: Option<TraitRef>,
     pub self_ty: TyId,
     pub assoc_tys: Vec<(String, TyId)>,
     pub members: Vec<(String, PathId)>,
+    /// The values of the associated types with indices.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assoc_values: Vec<AssocValue>,
 }
 
 /// What an expression is in the logic's eyes.
@@ -254,6 +347,44 @@ pub enum UseMode {
     Copy,
 }
 
+/// The closed set of logical operators (chapter 5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LogicOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Neg,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    /// `===`
+    StrictEq,
+    /// `!==`
+    StrictNe,
+    And,
+    Or,
+    /// On a proposition, and on a `bool` (its negation, a `bool`).
+    Not,
+    Implies,
+    Iff,
+    /// `&`, `|`, `^` on `Nat` and `Int`: the set operations on their bits
+    /// (`ops.trait.logic`)
+    BitAnd,
+    BitOr,
+    BitXor,
+    /// `a << n` is `a * pow2(n)`, `a >> n` the floor of `a / pow2(n)`
+    Shl,
+    Shr,
+    /// `!a` on an `Int`: `-a - 1`
+    Complement,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Quantifier {
@@ -265,10 +396,17 @@ pub enum Quantifier {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ImplRef {
-    /// A declared implementation at these type arguments.
-    Impl { path: PathId, args: Vec<TyId> },
-    /// The bound of a type parameter in scope.
-    Bound { param: String, r#trait: PathId },
+    /// A declared implementation at these type arguments, with what
+    /// meets each of its own bounds, in declaration order.
+    Impl {
+        path: PathId,
+        args: Vec<TyId>,
+        impls: Vec<ImplRef>,
+    },
+    /// A bound in scope, or one it implies: the requirement as met, in the
+    /// caller's terms (`T: Ord` met by `T: Ord`, or by a bound whose
+    /// trait has `Ord` as a supertrait).
+    Bound(TraitRef, TyId),
     /// One the compiler provides: a tuple's classes, a tuple scope
     /// (RFC 0030), a closure type's trait (RFC 0024).
     Builtin { r#trait: PathId, ty: TyId },
@@ -306,6 +444,16 @@ pub struct Arm {
     pub pat: Pat,
     pub guard: Option<Expr>,
     pub body: Expr,
+}
+
+/// A link of an `if` or `while` condition (`ops.match.if-let`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Link {
+    /// A Boolean expression: the chain goes on when it is true.
+    Test(Expr),
+    /// `let pat = value`: the chain goes on when the value matches.
+    Let { pat: Pat, value: Expr },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -368,10 +516,25 @@ pub enum ExprKind {
     },
     Closure(Box<Closure>),
 
-    // Calls: a method, an operator and an overloaded form are all `Call`.
+    /// An operator on primitive operands (`ops.split`): the operation the
+    /// compiler provides, named by the operator rather than by a path.
+    Prim {
+        op: PrimOp,
+        args: Vec<Expr>,
+        /// The proof of its obligation given with `by` (RFC 0036), role
+        /// `Proof`; `None` when it is found (a hole).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        proof: Option<Box<Expr>>,
+    },
+
+    // Calls: a method, an overloaded operator and an overloaded form are
+    // all `Call`.
     Call {
         callee: Callee,
         args: Vec<Expr>,
+        /// One per entry of the callee's `needs`, in order.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        needs: Vec<Entry>,
     },
     CallPtr {
         f: Box<Expr>,
@@ -393,7 +556,14 @@ pub enum ExprKind {
         then: Block,
         els: Option<Box<Expr>>,
     },
-    /// Also `if let`, `let .. else` and `while let`, written out.
+    /// `if` whose condition has a `let` link (`ops.match.if-let`):
+    /// the links run in order, and the first that fails runs `els`. A
+    /// `let` link's bindings are in scope in the later links and `then`.
+    IfLet {
+        links: Vec<Link>,
+        then: Block,
+        els: Option<Box<Expr>>,
+    },
     Match {
         scrutinee: Box<Expr>,
         arms: Vec<Arm>,
@@ -407,6 +577,14 @@ pub enum ExprKind {
         cond: Box<Expr>,
         body: Block,
     },
+    /// `while` whose condition has a `let` link (`ops.match.while-let`):
+    /// the links run before each iteration, and the first that fails
+    /// leaves the loop.
+    WhileLet {
+        label: Option<String>,
+        links: Vec<Link>,
+        body: Block,
+    },
     For {
         label: Option<String>,
         pat: Pat,
@@ -414,8 +592,8 @@ pub enum ExprKind {
         next: Callee,
         body: Block,
     },
-    /// `with<K> (h, ..) as P { body }` (RFC 0030): one head or several.
-    With {
+    /// `using<K> (h, ..) as P { body }` (RFC 0030): one head or several.
+    Using {
         key: Option<Pat>,
         heads: Vec<Expr>,
         pat: Option<Pat>,
@@ -438,27 +616,88 @@ pub enum ExprKind {
     Abort,
 
     // Logical forms.
+    /// An operator of the logic, used where the role is `Term` or `Prop`;
+    /// never a trait call. Operand types are as typed.
+    LogicOp {
+        op: LogicOp,
+        args: Vec<Expr>,
+    },
     Quant {
         quantifier: Quantifier,
         binders: Vec<LocalId>,
         body: Box<Expr>,
     },
     Prove(Box<Expr>),
+    /// `unfold!(f(args))` (RFC 0046): a term of the call's type, one
+    /// layer of the callee's body at the arguments (its role the call's).
+    /// `call` is the logic call term. Written in a declaration's body or
+    /// signature, it also licenses opening that application where a proof
+    /// is converted (`logic.unfold.open`).
     Unfold {
-        item: PathId,
-        body: Box<Expr>,
+        call: Box<Expr>,
+    },
+    /// `h(a, ..)`: the proof `h` of a `forall` applied to terms, each at
+    /// its model type; the type is `Proof(t)`, `terms[t]` a hole at
+    /// `Prop`, which elaboration reads from `h`'s proposition.
+    ApplyProof {
+        proof: Box<Expr>,
+        args: Vec<Expr>,
     },
     Assume(Box<Expr>),
     Model(Box<Expr>),
     Snap(Box<Expr>),
+    /// `final!(x)`: the model of what `x` holds when its exclusive borrow
+    /// ends.
     Final(LocalId),
     Take(Box<Expr>),
+    /// `_` where a proof is expected: the proof is found later (the
+    /// kernel fills it). Its type is the proof type expected.
+    Hole,
     /// The chapter 20 forms (`assert!`, `debug!`, `held!`, format
     /// strings), lowered by elaboration.
     Builtin {
         name: String,
         args: Vec<Expr>,
     },
+}
+
+/// What a call passes for one entry of the callee's `needs`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Entry {
+    /// A proposition with nothing written: the callee's proposition at
+    /// the call's arguments, proved later (the kernel fills it).
+    Hole,
+    /// A proof written at the call (role `Proof`).
+    Given(Box<Expr>),
+    /// A permission, with its exact type at this call: the value consumed
+    /// or borrowed is chosen from what is in scope.
+    Perm { ty: TyId, mode: Mode },
+}
+
+/// A primitive operator (`ops.split`): binary `+ - * / % << >> & | ^`
+/// and comparisons, unary `!` and `-`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PrimOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Shl,
+    Shr,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Not,
+    Neg,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -558,10 +797,16 @@ pub enum Ty {
         indices: Vec<TermId>,
     },
     Param(String),
+    /// `<args[0] as Trait<args[1..]>>::Name`. An associated type with
+    /// logical parameters (`A::Bound<{P}>`) has its index terms, outside
+    /// type identity; at a call they are the callee's, read from its
+    /// signature, and left empty here.
     Assoc {
         r#trait: PathId,
         name: String,
         args: Vec<TyId>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        indices: Vec<TermId>,
     },
     FnPtr {
         modes: Vec<Mode>,
@@ -632,13 +877,16 @@ mod tests {
             tys: vec![Ty::Bool, Ty::Tuple(vec![])],
             terms: vec![],
             kind: DeclKind::Fn(FnDecl {
+                wheres: vec![],
                 type_params: vec![],
                 generic: vec![],
                 params: vec![],
                 needs: vec![],
                 ret: unit,
                 result: None,
+                result_parts: Vec::new(),
                 gives: vec![],
+                decreases: None,
                 attrs: FnAttrs::default(),
                 locals: vec![],
                 body: Some(Block {

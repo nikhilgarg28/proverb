@@ -1,0 +1,2 @@
+pub struct Meters(u32);
+pub fn meters(n: u32) -> Meters { Meters(n) }

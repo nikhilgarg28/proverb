@@ -5226,6 +5226,17 @@ impl<'a> Lw<'a> {
             K::QuantExpr | K::TakeExpr | K::WitnessExpr | K::Hole => {
                 Err(ny(e.span(), "here", "logical code and permissions"))
             }
+            // `operand` hands a unit or diverging expression back here: one
+            // this match does not lower (a `for`, retired with ops.for) is
+            // not supported, rather than passed back and forth.
+            _ if {
+                let ty = self.ty_of(e)?;
+                matches!(self.tys.kind(ty), Kind::Never)
+                    || matches!(self.core_ty(ty, e.span())?, CTy::Unit)
+            } =>
+            {
+                Err(ny(e.span(), "here", "this expression"))
+            }
             _ => {
                 let o = self.operand(e)?;
                 self.discard_operand(e, o)
@@ -6141,7 +6152,7 @@ impl<'a> Lw<'a> {
             && scrut.kind() != K::RefExpr
             && self
                 .ty_of(subject)
-                .is_ok_and(|ty| self.tys.kind(ty) == Kind::Unknown)
+                .is_ok_and(|ty| matches!(self.tys.kind(ty), Kind::Unknown | Kind::Proof))
         {
             self.proof_event(ProofEvent::Statement(e.index()), e.span())?;
             self.emit(Stmt::EliminateFalse);

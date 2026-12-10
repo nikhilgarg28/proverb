@@ -785,7 +785,7 @@ impl Gen {
             18 => format!(
                 "prove!({}) by {}",
                 g.expr(),
-                g.one(&["compute", "h", "lemma(x)"])
+                g.one(&["compute", "linear", "h", "lemma(x)", "linear(x)"])
             ),
             19 => format!("unfold!({}({}))", g.name(), g.name()),
             20 => format!(
@@ -812,7 +812,7 @@ impl Gen {
             34 if g.chance(50) => format!(
                 "({} by {}){}",
                 g.expr(),
-                g.one(&["h", "_", "compute", "f(h)", "{ h }"]),
+                g.one(&["h", "_", "compute", "linear", "linear.x", "f(h)", "{ h }"]),
                 g.one(&["", " + 1", " by g"])
             ),
             31 => {

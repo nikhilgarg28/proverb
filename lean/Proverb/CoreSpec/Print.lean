@@ -89,7 +89,11 @@ partial def raw : KTm → String
   | .variant s v vs => shape s ++ "::" ++ v ++ "(" ++ commas (vs.toList.map term) ++ ")"
   | .isBool t b => "@(" ++ term t ++ " === " ++ toString b ++ ")"
   | .shapeTy s => "Snap(" ++ shape s ++ ")"
+  | .cases _ t R arms => "cases " ++ atom t ++ " : " ++ atom R ++ " {" ++ commas (arms.toList.map term) ++ "}"
+  | .model t R => "model " ++ atom t ++ " : " ++ atom R
   | .unrepresented w => "unrepresented(" ++ w ++ ")"
+  | .hole i => s!"?{i}"
+  | .now i x => s!"now{i}({x})"
 /-- An application, its head and its arguments in order. -/
 partial def spine : KTm → List KTm → String
   | .app f a, args => spine f (a :: args)
@@ -113,6 +117,9 @@ def kty : KTy → String
   | .snap s => "Snap(" ++ shape s ++ ")"
   | .perm n .nil => n
   | .perm n is => n ++ "(" ++ commas (is.toList.map term) ++ ")"
+  | .root .abort => "Abort"
+  | .root .heap => "Heap"
+  | .root .globals => "Globals"
   | .none => "none"
 
 /-- A kernel term, as a term of the logic. -/
@@ -241,7 +248,7 @@ partial def stmt (d : Nat) : Stmt KTm KTy → String
   | .case o h arms =>
       indent d ++ "case " ++ operand o ++ " as " ++ h ++ " of {\n"
         ++ String.join (arms.map fun (v, xs, s) =>
-          arm (v ++ (match xs with | [] => "" | _ => "(" ++ commas xs ++ ")")) s)
+          arm (v ++ (match xs with | none => "" | some xs => "(" ++ commas xs ++ ")")) s)
         ++ indent d ++ "}\n"
   | .casePlace x p h arms =>
       indent d ++ "case " ++ (if x then "&mut " else "&") ++ place p ++ " as " ++ h ++ " of {\n"
@@ -260,7 +267,8 @@ partial def stmt (d : Nat) : Stmt KTm KTy → String
   | .break l as => indent d ++ "break " ++ l ++ "(" ++ commas (as.map larg) ++ ")\n"
   | .ret o gs => indent d ++ "return " ++ groups [operand o] (gs.map larg) ++ "\n"
   | .retPlaces ps gs => indent d ++ "return places " ++ groups (ps.map place) (gs.map larg) ++ "\n"
-  | .abort => indent d ++ "abort\n"
+  | .abort k => indent d ++ "abort &" ++ k ++ "\n"
+  | .absurd t => indent d ++ "absurd " ++ term t ++ "\n"
   | .endE x s => line ("end " ++ x ++ ";") s
   | .clear p s => line ("clear " ++ place p ++ ";") s
   | .hold x m p ap s =>
@@ -275,8 +283,13 @@ where
   arm (head : String) (s : Stmt KTm KTy) : String :=
     indent (d + 1) ++ head ++ " => {\n" ++ stmt (d + 2) s ++ indent (d + 1) ++ "}\n"
 
-def tyParam (p : CoreSpec.TyParam) : String :=
-  let bounds := (if p.maybeLinear then ["?Discard"] else []) ++ p.bounds
+/-- `I`, or `I<T, ..>` with its arguments. -/
+def bound (b : Kernel.Bound) : String :=
+  if b.args.isEmpty then b.trait else b.trait ++ "<" ++ commas (b.args.map ty) ++ ">"
+
+def tyParam (p : Kernel.TyParam) : String :=
+  let bounds := (if p.maybeLinear then ["?Discard"] else []) ++ (if p.copy then ["Copy"] else [])
+    ++ p.bounds.map bound
   match bounds with
   | [] => p.name
   | _ => p.name ++ ": " ++ " + ".intercalate bounds
@@ -293,9 +306,9 @@ def result : CoreSpec.Result KTm KTy → String
   | .places cs => "(" ++ commas (cs.map fun (x, t) => (if x then "&mut " else "&") ++ ty t) ++ ")"
 
 def opMode : CoreSpec.OpMode → String
-  | .checked => "checked"
   | .proved => "proved"
   | .wrapping => "wrapping"
+  | .overflowing => "overflowing"
 
 def intrinsic : CoreSpec.Intrinsic → String
   | .arith op m => (match op with
@@ -307,6 +320,12 @@ def intrinsic : CoreSpec.Intrinsic → String
   | .neg m => "neg " ++ opMode m
   | .convert m => "convert " ++ opMode m
   | .drop => "drop"
+  | .bits op => match op with
+      | .countOnes => "count_ones" | .countZeros => "count_zeros" | .leadingZeros => "leading_zeros"
+      | .trailingZeros => "trailing_zeros" | .rotateLeft => "rotate_left" | .rotateRight => "rotate_right"
+      | .swapBytes => "swap_bytes"
+  | .bytes op => match op with
+      | .toLe => "to_le_bytes" | .toBe => "to_be_bytes" | .fromLe => "from_le_bytes" | .fromBe => "from_be_bytes"
 
 /-- The attribute lines of a signature's flags. -/
 def flags (s : CoreSpec.FnSig KTm KTy) : String :=
@@ -334,28 +353,36 @@ def definition (x : ProofKernel.Definition) : String :=
   (if x.opaqueBody then "opaque def " else "def ") ++ x.name ++ ": " ++ kterm x.type ++ " := "
     ++ kterm x.value ++ "\n"
 
+/-- `#[drop(f)]`: the type's `Drop` implementation's `drop` is `f`. -/
+def dropAttr : Option String → String
+  | some f => "#[drop(" ++ f ++ ")]\n"
+  | none => ""
+
 def structDecl (s : Kernel.StructDecl) : String :=
   (if s.plain then "#[plain]\n" else "") ++ (if s.linear then "#[linear]\n" else "")
+    ++ (if s.copy then "#[copy]\n" else "") ++ dropAttr s.drop
     ++ "struct " ++ s.name ++ generics (s.typeParams.map tyParam) s.indices ++ " { "
     ++ commas (s.fields.map fun (f, t) => f ++ ": " ++ ty t) ++ " }\n"
 
 def enumDecl (e : Kernel.EnumDecl) : String :=
-  (if e.plain then "#[plain]\n" else "")
-    ++ "enum " ++ e.name ++ generics (e.typeParams.map tyParam) [] ++ " { "
+  (if e.plain then "#[plain]\n" else "") ++ (if e.copy then "#[copy]\n" else "")
+    ++ dropAttr e.drop ++ "enum " ++ e.name ++ generics (e.typeParams.map tyParam) [] ++ " { "
     ++ commas (e.variants.map fun (v, ts) => match ts with
       | [] => v
       | _ => v ++ "(" ++ commas (ts.map ty) ++ ")") ++ " }\n"
 
 def traitDecl (t : Kernel.TraitDecl) : String :=
-  "trait " ++ t.name ++ generics t.params [] ++ " {\n"
+  "trait " ++ t.name ++ generics t.params []
+    ++ (if t.supers.isEmpty then "" else ": " ++ " + ".intercalate (t.supers.map bound)) ++ " {\n"
     ++ indent 1 ++ "interface := " ++ term t.interface ++ ";\n"
     ++ String.join (t.assocs.map fun n => indent 1 ++ "type " ++ n ++ ";\n")
     ++ String.join (t.members.map fun (m, s) =>
       String.join (((signature "fn" m s ++ ";").splitOn "\n").map fun l => indent 1 ++ l ++ "\n"))
+    ++ String.join (t.defaults.map fun (m, f) => indent 1 ++ "default " ++ m ++ " = " ++ f ++ ";\n")
     ++ "}\n"
 
 def implDecl (i : Kernel.Impl) : String :=
-  "impl " ++ i.trait ++ generics (i.args.map ty) [] ++ " for " ++ ty i.ty ++ " {\n"
+  "impl" ++ generics (i.typeParams.map tyParam) [] ++ " " ++ i.trait ++ generics (i.args.map ty) [] ++ " for " ++ ty i.ty ++ " {\n"
     ++ indent 1 ++ "witness := " ++ term i.witness ++ ";\n"
     ++ String.join (i.assocTys.map fun (n, t) => indent 1 ++ "type " ++ n ++ " = " ++ ty t ++ ";\n")
     ++ String.join (i.members.map fun (m, f) => indent 1 ++ m ++ " = " ++ f ++ ";\n")
@@ -412,7 +439,6 @@ def program (P : Kernel.Exported) : String :=
     P.definitions.map definition
     ++ P.perms.map (fun (n, l) => (if l then "linear " else "") ++ "perm " ++ n ++ ";\n")
     ++ P.records.map record
-    ++ P.roots.map (fun n => "root " ++ n ++ ";\n")
     ++ P.structs.map structDecl
     ++ P.enums.map enumDecl
     ++ P.traits.map traitDecl
