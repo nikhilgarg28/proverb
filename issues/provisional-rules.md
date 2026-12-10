@@ -21,6 +21,7 @@ been confirmed.
 | `perm.tuple` | Tuples of permissions are needed shared only |
 | `ops.using.order` | Exits and drops interleaved in reverse order of declaration |
 | `ops.using.key` | The key named by a tuple pattern, `using (k, name) = e;` |
+| `logic.unreachable.logic` | `unreachable!()` in logical code is a hole for `False` at the expected type (agent 2 and agent 3, 2026-12-10) |
 | `life.lend` | `lend` and `lend_mut` trusted rather than written with one-field views; the rule *Lend held* is stated in words |
 | `gen.trait.assoc-bound` | A bound on an associated type of a trait built on |
 | `gen.derive.shape` | The shape types and the view of a value as its shape |
