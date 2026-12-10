@@ -5,23 +5,23 @@
 use std::iter::Iterator;
 use std::logical::ModelOf;
 
-struct Countdown { n: u32 }
+struct Countdown { n: usize }
 
 impl Iterator for Countdown {
-    type Item = u32;
+    type Item = usize;
     type Needs = ();
-    logic fn step(b: ModelOf<Self>, item: ModelOf<Option<u32>>, a: ModelOf<Self>) -> Prop {
+    logic fn step(b: ModelOf<Self>, item: ModelOf<Option<usize>>, a: ModelOf<Self>) -> Prop {
         if b.n === 0 { item === None && a === b }
         else { item === Some(b.n) && a.n + 1 === b.n }
     }
     // the count only goes down
     logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop { n.n <= o.n }
     logic fn within_start(o: ModelOf<Self>) -> @(o.n <= o.n) { _ }
-    logic fn within_step(o: ModelOf<Self>, b: ModelOf<Self>, item: ModelOf<Option<u32>>,
+    logic fn within_step(o: ModelOf<Self>, b: ModelOf<Self>, item: ModelOf<Option<usize>>,
         a: ModelOf<Self>, w: @(b.n <= o.n),
         s: @(if b.n === 0 { item === None && a === b } else { item === Some(b.n) && a.n + 1 === b.n }))
         -> @(a.n <= o.n) { _ }
-    fn next(&mut self) -> (item: Option<u32>)
+    fn next(&mut self) -> (item: Option<usize>)
         needs(&())
         gives(@(if self.n === 0 { item === None && final!(self) === self }
                 else { item === Some(self.n) && final!(self).n + 1 === self.n }))
