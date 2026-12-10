@@ -1490,3 +1490,33 @@ declares the parameter and where an impl with one is selected (the
 declarations carry no `closed` list yet), the `Closed` results of an
 accessor's `gives`, and the rule that a trait member's own parameters are
 not `Closed`.
+
+## 2026-12-10: the kernel's type of a trait value (`core.any.kernel`)
+
+`shapeOfTy` gives a trait value type its opaque kernel type: the constant
+`Any#<skeleton>` applied to the snapshot types of the parts the skeleton
+abstracts. `anySkeleton` writes the type with every largest part that
+mentions no binder replaced by a hole, one hole per occurrence, so
+`Any<|S: Show| Box<(X, S)>>` at `X = u32` and the closed
+`Any<|S: Show| Box<(u32, S)>>` share a constant. `Program.withAnyTypes`
+adds one definition per skeleton the program writes, before the logical
+declarations are admitted; a skeleton does not change under substitution,
+so those are all the constants checking needs. A trait value has no model
+declaration, so its model is its snapshot (`modelImage`, `modelFn` fall
+back to the identity), which is "equal snapshots have equal models".
+
+Choices to confirm with the owner:
+- The constant is an opaque *definition* with body `PUnit`
+  (`opaqueBody := true`), not an axiom: the kernel never unfolds it, so
+  nothing is known of its values, and no trust is added. The Rust kernel
+  must treat `opaqueBody` the same way.
+- A hole is passed as the abstracted type's snapshot type, so two
+  abstracted types with one snapshot type give one kernel type. Nothing
+  can be done with either value, so this identifies nothing observable.
+
+Not yet: a trait value type with a logical binder, or whose
+binder-mentioning part has an index term, a logical type or a parameter
+array length, has no kernel type here (its snapshot is unrepresented, as
+all were in slice 1); abstracting terms needs their types. The exported
+program does not carry the added definitions yet (nothing with a trait
+value is exported).
