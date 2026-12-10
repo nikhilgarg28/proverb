@@ -210,6 +210,9 @@ type-numeric/variant-order.accept.prvb: 6 left out
 type-numeric/zero-counts.accept.prvb: 3 left out
 type-numeric/zero-counts.reject.prvb: 1 left out
 types-class/not-discard-dropped.reject.prvb: core rejects
+types-finite/associated-elsewhere.accept.prvb: 1 left out
+types-finite/behind-pointer.accept.prvb: 3 left out
+types-finite/pointer-argument.accept.prvb: 1 left out
 types-float/float-arithmetic-fact.reject.prvb: 1 left out
 types-logical/model-of-opaque-element.accept.prvb: 1 left out
 types-logical/snapshot-grants-nothing.reject.prvb: 1 left out

@@ -1056,7 +1056,11 @@ partial def lowerShape (inds : List ProofKernel.Inductive) (L : List (String × 
 /-- A shape with its kernel types, for `EnumModel.modelTerm`. -/
 partial def lowered (inds : List ProofKernel.Inductive) (L : List (String × KTy)) (names : List String) (bound : List (Option Shape)) :
     Shape → Except String EnumModel.Lowered
-  | s@(.scalar _) => return .scalar (← lowerShape inds L names bound s)
+  | s@(.scalar A) => do
+    let modelOf ← match A with
+      | .var x => if names.contains (modelFnName x) then some <$> lower inds L names bound (.var (modelFnName x)) else pure none
+      | _ => pure none
+    return .scalar (← lowerShape inds L names bound s) modelOf
   | s@(.record n fs) => do
     let fields ← fs.toList.mapM fun e => lowered inds L names bound e.2
     return .record (← lowerShape inds L names bound s) fields (RuntimeModel.marker { name := n }).1
