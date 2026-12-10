@@ -539,7 +539,14 @@ pub(crate) fn encode_body(
                 call.function,
                 call.arguments.iter().copied().map(&mut ty).collect(),
                 impls,
-                call.contract.iter().map(|&(n, t)| (n, ty(t))).collect(),
+                // an entry's node is counted from its callee's declaration
+                call.contract
+                    .iter()
+                    .map(|&(n, t)| {
+                        let at = sigs.fns.unrecorded().get(call.function.0 as usize)?.node;
+                        Some((n.checked_sub(at)?, ty(t)))
+                    })
+                    .collect::<Option<Vec<_>>>()?,
             ))
         })
         .collect::<Option<_>>()?;
@@ -749,7 +756,10 @@ pub(crate) fn decode_body(
                     arguments,
                     contract: contract
                         .into_iter()
-                        .map(|(n, t)| Some((n, ty(t)?)))
+                        .map(|(n, t)| {
+                            let at = sigs.fns.unrecorded()[function.0 as usize].node;
+                            Some((n.checked_add(at)?, ty(t)?))
+                        })
                         .collect::<Option<_>>()?,
                     impls,
                 },
