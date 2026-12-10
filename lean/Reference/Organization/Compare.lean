@@ -43,6 +43,10 @@ private def compareCase (input : Json) : Except String Json := do
       let localRefs := query.refs.filter (fun ref => owner ref.declaring == query.origin)
       (publicSurface query.roots localRefs query.impls).filter (fun decl => !(reachable.contains (owner decl)))
     return toJson ((exposed.map owner).eraseDups)
+  | "unusedImports" =>
+    let entries ← input.getObjValAs? (List ImportEntry) "entries"
+    let uses ← input.getObjValAs? (List BindingUse) "uses"
+    return toJson (unusedImports entries uses)
   | kind => throw s!"unknown organization query: {kind}"
 
 def compareCases (input : Json) : Except String Json := do

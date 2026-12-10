@@ -59,12 +59,31 @@ pub struct FileNames {
     /// the names a glob of the module would have supplied, by glob: they
     /// are named in the glob's error
     glob_names: Vec<(usize, String)>,
+    /// the module-level import entries the file used, by leaf (U1)
+    used_imports: Vec<usize>,
+    /// the file's block-level trait imports nothing named
+    trait_imports: Vec<TraitImport>,
+}
+
+/// An import of a trait that no name used (U1): it is used if a method call
+/// in its scope goes through the trait, which only type checking knows.
+/// Otherwise its warning is reported.
+#[derive(Clone)]
+pub struct TraitImport {
+    pub file: FileId,
+    /// the block it is imported in; none for a module-level import, whose
+    /// scope is every file of the module
+    pub within: Option<Span>,
+    pub trait_id: ItemId,
+    pub warning: Diagnostic,
 }
 
 pub struct Resolved {
     pub world: World,
     /// one per file of `world.files`
     pub files: Vec<FileNames>,
+    /// the trait imports no name used, for type checking to judge (U1)
+    pub trait_imports: Vec<TraitImport>,
 }
 
 /// Run `work(i)` for each `i` below `n` on `threads` threads (0: as many
@@ -209,11 +228,33 @@ fn resolve_world(mut world: World, threads: usize) -> Resolved {
         files[glob.file.0 as usize].diags.push(d);
     }
     exposure::report(&world, &mut files);
+    // U1: each module-level entry that nothing used, read or named
+    let mut used = std::mem::take(&mut world.imports.read);
+    for f in &files {
+        for &origin in &f.used_imports {
+            used[origin] = true;
+        }
+    }
+    let mut trait_imports = Vec::new();
+    let notes = std::mem::take(&mut world.imports.notes);
+    for (note, used) in notes.into_iter().zip(used) {
+        if let Some(note) = note.filter(|n| !used && !world.beside_std(n.file)) {
+            let diags = &mut files[note.file.0 as usize].diags;
+            note.report(&world, None, diags, &mut trait_imports);
+        }
+    }
+    for f in &mut files {
+        trait_imports.append(&mut f.trait_imports);
+    }
     for (names, file) in files.iter_mut().zip(&world.files) {
         names.diags.extend(file.parsed.diags.iter().cloned());
         names.diags.sort_by_key(|d| d.primary.span.start);
     }
-    Resolved { world, files }
+    Resolved {
+        world,
+        files,
+        trait_imports,
+    }
 }
 
 fn legacy_std_files() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
@@ -382,8 +423,22 @@ impl Resolved {
         out
     }
 
+    /// The errors: diagnostics that reject the program.
     pub fn errors(&self) -> usize {
-        self.files.iter().map(|f| f.diags.len()).sum()
+        self.files
+            .iter()
+            .flat_map(|f| &f.diags)
+            .filter(|d| !d.is_warning())
+            .count()
+    }
+
+    /// The warnings, which reject nothing.
+    pub fn warnings(&self) -> usize {
+        self.files
+            .iter()
+            .flat_map(|f| &f.diags)
+            .filter(|d| d.is_warning())
+            .count()
     }
 
     /// Every use and what it names, one to a line: for tests and for

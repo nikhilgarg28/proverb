@@ -636,9 +636,89 @@ fn help_and_invalid_options() {
 }
 
 #[test]
+fn unused_imports_warn_and_are_reported_again_when_reused() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "\
+mod math {
+    pub fn add(a: u32, b: u32) -> u32 { a + b }
+    pub fn sub(a: u32, b: u32) -> u32 { a - b }
+}
+mod shapes {
+    pub trait Area { fn area(&self) -> u32; }
+    pub trait Square { fn square(&self) -> u32; }
+    pub struct Box2 { pub w: u32 }
+    impl Area for Box2 { fn area(&self) -> u32 { self.w } }
+    impl Square for Box2 { fn square(&self) -> u32 { self.w } }
+}
+use crate::math::{add, sub};
+use crate::shapes::{Area, Box2};
+use crate::shapes::Square as _;
+
+fn main() -> u32 {
+    let b = Box2 { w: 3u32 };
+    {
+        use crate::math::sub as minus;
+        use crate::math::add as plus;
+        minus(add(b.area(), 2u32), 1u32)
+    }
+}
+",
+    );
+    let file = w.0.join("main.prvb").display().to_string();
+    let expected = "\
+warning[W0001]: `sub` is imported and never used
+  --> main.prvb:12:24
+   |
+12 | use crate::math::{add, sub};
+   |                        ^^^ unused import
+help: remove the import
+   |
+12 | use crate::math::{add};
+
+warning[W0001]: `plus` is imported and never used
+  --> main.prvb:20:33
+   |
+20 |         use crate::math::add as plus;
+   |                                 ^^^^ unused import
+help: remove the import
+   |
+20 | 
+
+warning[W0001]: the import of `Square` as `_` is never used
+  --> main.prvb:14:30
+   |
+14 | use crate::shapes::Square as _;
+   |                              ^ no method call goes through this trait
+help: remove the import
+   |
+14 | 
+
+3 warnings
+Checked main.prvb
+";
+    // the second run reuses the first one's result, and reports its
+    // warnings again
+    for _ in 0..2 {
+        let out = success(w.run(&["check", &file]));
+        assert_eq!(text(&out).replace(&file, "main.prvb"), expected);
+    }
+    let out = w.run(&["check", "--deny-warnings", &file]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        text(&out).ends_with(
+            "3 warnings\nerror: the source has warnings, and --deny-warnings makes them fail the build\n"
+        ),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
 fn cli_diagnostic_pages_are_executable_examples() {
     let w = Workspace::new();
-    for page in ["P0113", "P0902", "P0903", "P0904", "P0905"] {
+    for page in ["P0113", "W0001", "P0902", "P0903", "P0904", "P0905"] {
         success(w.run(&["explain", page]));
         let text = fs::read_to_string(root().join(format!("diagnostics/{page}.md"))).unwrap();
         let mut examples = 0;

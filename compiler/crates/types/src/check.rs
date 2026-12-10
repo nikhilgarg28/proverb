@@ -234,6 +234,8 @@ pub struct FnResult {
     /// For a function whose body is not checked as runtime code: the types
     /// found in the logical code of its signature, when asked to keep them.
     pub logical: Option<Body>,
+    /// the function each call of the body calls, by the call's node
+    pub callees: Vec<(u32, FnId)>,
 }
 
 /// The types found in one body, for the stages after this one: of each
@@ -2836,6 +2838,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             call_contracts.push(Vec::new());
         }
         calls.extend(comparison_calls);
+        let callees = calls.iter().map(|(node, f, _)| (*node, *f)).collect();
         let mut locals: Vec<(Span, String, String)> = Vec::new();
         let all: Vec<(Span, String, Ty, Mode)> = self
             .locals
@@ -2899,6 +2902,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         FnResult {
             diags: self.diags,
             locals,
+            callees,
             body: body.map(|(exprs, pats, locals, calls)| Body {
                 local: self.tys.into_local(),
                 exprs,
