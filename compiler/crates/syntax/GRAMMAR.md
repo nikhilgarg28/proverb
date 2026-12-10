@@ -187,7 +187,7 @@ atom        = literal | `_` | path
             | format
 template    = `` ` `` template-code `` ` ``
 template-code = expr       -- in the result position of a macro whose result
-                           -- is written `Expr<..>` or `Result<Expr<..>, ..>`
+                           -- is written `Expr<..>`
               | (token | splice | template)*    -- anywhere else, for now
 splice      = `$` name | `$` `(` expr `)`       -- only inside a template
 format      = `f"` ( text | `{` expr (`:` format-spec)? `}` )* `"`
