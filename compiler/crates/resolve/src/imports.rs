@@ -363,10 +363,14 @@ impl ImportNote {
         if leaf.reexport || leaf.glob {
             return None;
         }
-        let name = imports.iter().flatten().next()?.name;
-        let trait_id = imports[1]
-            .as_ref()
-            .and_then(|i| trait_id(world, i.binding.def));
+        let name = match imports {
+            [Some(i), _] | [None, Some(i)] => i.name,
+            [None, None] => return None,
+        };
+        let trait_id = match &imports[1] {
+            Some(i) => trait_id(world, i.binding.def),
+            None => None,
+        };
         let at = leaf.span();
         Some(Self {
             file: leaf.file,
@@ -548,8 +552,9 @@ struct ResolvedLeaf<'s> {
     uses: Vec<Use>,
     /// of a glob: what its path names
     target: Option<Def>,
-    /// the imports its path read
-    reads: Reads,
+    /// the imports its path read, when it read any: rarely, so boxed to
+    /// keep the result small
+    reads: Option<Box<Reads>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -804,31 +809,28 @@ impl ImportIndex {
         let mut first = None;
         let mut ambiguous = false;
         let mut see = |b: Binding| {
-            if !b.audience.permits(world, file) {
-                return;
-            }
             match first {
                 None => first = Some(b.def),
                 Some(d) if d != b.def => ambiguous = true,
                 Some(_) => {}
             }
+            first == Some(b.def)
         };
-        each_direct(world, module, name, ty, &mut see);
+        each_direct(world, module, name, ty, &mut |b: Binding| {
+            if b.audience.permits(world, file) {
+                see(b);
+            }
+        });
         let imported = self
             .names(module)
             .and_then(|names| names.get(name))
             .map_or(&[][..], |b| &b[usize::from(ty)]);
-        for (_, binding) in imported {
-            see(*binding);
-        }
-        // the entries that bind what was found are used (U1)
-        if let Some(def) = first {
-            used.extend(
-                imported
-                    .iter()
-                    .filter(|(_, b)| b.def == def && b.audience.permits(world, file))
-                    .map(|(origin, _)| *origin),
-            );
+        for (origin, binding) in imported {
+            // an entry that binds what is found is used (U1); a lookup
+            // that turns out ambiguous is an error whatever it marks
+            if binding.audience.permits(world, file) && see(*binding) {
+                used.push(*origin);
+            }
         }
         match first {
             None => Lookup::Missing,
@@ -862,7 +864,7 @@ impl ImportIndex {
             imports: [None, None],
             uses: Vec::with_capacity(leaf.path.len()),
             target: None,
-            reads: Reads::default(),
+            reads: None,
         };
         let module_skip = if lexical.is_none() { skip } else { None };
         let here = leaf.module(world);
@@ -1027,7 +1029,7 @@ impl ImportIndex {
             }
         }
         if !(reads.module.is_empty() && reads.block.is_empty() && reads.outer.is_empty()) {
-            result.reads = reads.clone();
+            result.reads = Some(Box::new(reads.clone()));
         }
         Ok(result)
     }
@@ -1127,7 +1129,7 @@ impl ImportIndex {
             match result.expect("every leaf is resolved") {
                 Ok(result) => {
                     output.uses.extend(result.uses);
-                    for &read in &result.reads.module {
+                    for &read in result.reads.iter().flat_map(|r| &r.module) {
                         index.read[read] = true;
                     }
                     index.notes[origin] = ImportNote::of(world, leaf, &result.imports);
@@ -1462,12 +1464,14 @@ impl BlockImports {
                 }
             };
             output.uses.extend(result.uses);
-            output.used_imports.extend(&result.reads.module);
-            for &read in &result.reads.block {
-                scope.used.get_mut()[read] = true;
-            }
-            for &(depth, read) in &result.reads.outer {
-                outer[depth].used.borrow_mut()[read] = true;
+            if let Some(reads) = &result.reads {
+                output.used_imports.extend(&reads.module);
+                for &read in &reads.block {
+                    scope.used.get_mut()[read] = true;
+                }
+                for &(depth, read) in &reads.outer {
+                    outer[depth].used.borrow_mut()[read] = true;
+                }
             }
             scope.notes[origin] = ImportNote::of(world, leaf, &result.imports);
             if leaf.glob {
