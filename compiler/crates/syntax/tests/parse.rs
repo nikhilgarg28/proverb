@@ -295,7 +295,7 @@ fn a_message_as_json_says_what_the_text_says() {
     assert_eq!(
         json,
         concat!(
-            r#"{"code":"P0015","message":"type arguments follow the name directly, with no `::`","file":"a.prvb","#,
+            r#"{"code":"P0015","severity":"error","message":"type arguments follow the name directly, with no `::`","file":"a.prvb","#,
             r#""primary":{"start":16,"end":18,"line":2,"column":8,"end_line":2,"end_column":10,"label":"not needed"},"#,
             r#""secondary":[],"related":[],"notes":[],"help":[{"text":"remove the `::`","edits":[{"start":16,"end":18,"line":2,"column":8,"end_line":2,"end_column":10,"replacement":""}]}]}"#
         )

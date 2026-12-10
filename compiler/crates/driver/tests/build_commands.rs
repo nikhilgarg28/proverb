@@ -428,8 +428,14 @@ fn source_entry_rejects_obligations_and_unsupported_results() {
         w.write("main.prvb", source);
         let out = w.run(&["check", "--executable", "--json", "main.prvb"]);
         assert!(!out.status.success(), "{source}");
-        let d: Value = serde_json::from_slice(&out.stdout).unwrap();
-        assert_eq!(d["code"], "P0902", "{source}: {d}");
+        // the errors, after any warning (an unused `x`)
+        let codes: Vec<Value> = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .filter(|d| d["severity"] != "warning")
+            .map(|d| d["code"].clone())
+            .collect();
+        assert_eq!(codes, ["P0902"], "{source}");
     }
     w.write("main.prvb", "fn main() gives(@(true)) {}");
     success(w.run(&["check", "--executable", "main.prvb"]));
@@ -636,9 +642,148 @@ fn help_and_invalid_options() {
 }
 
 #[test]
+fn unused_imports_warn_and_are_reported_again_when_reused() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "\
+mod math {
+    pub fn add(a: u32, b: u32) -> u32 { a + b }
+    pub fn sub(a: u32, b: u32) -> u32 { a - b }
+}
+mod shapes {
+    pub trait Area { fn area(&self) -> u32; }
+    pub trait Square { fn square(&self) -> u32; }
+    pub struct Box2 { pub w: u32 }
+    impl Area for Box2 { fn area(&self) -> u32 { self.w } }
+    impl Square for Box2 { fn square(&self) -> u32 { self.w } }
+}
+use crate::math::{add, sub};
+use crate::shapes::{Area, Box2};
+use crate::shapes::Square as _;
+
+fn main() -> u32 {
+    let b = Box2 { w: 3u32 };
+    {
+        use crate::math::sub as minus;
+        use crate::math::add as plus;
+        minus(add(b.area(), 2u32), 1u32)
+    }
+}
+",
+    );
+    let file = w.0.join("main.prvb").display().to_string();
+    let expected = "\
+warning[W0001]: `sub` is imported and never used
+  --> main.prvb:12:24
+   |
+12 | use crate::math::{add, sub};
+   |                        ^^^ unused import
+help: remove the import
+   |
+12 | use crate::math::{add};
+
+warning[W0001]: `plus` is imported and never used
+  --> main.prvb:20:33
+   |
+20 |         use crate::math::add as plus;
+   |                                 ^^^^ unused import
+help: remove the import
+   |
+20 | 
+
+warning[W0001]: the import of `Square` as `_` is never used
+  --> main.prvb:14:30
+   |
+14 | use crate::shapes::Square as _;
+   |                              ^ no method call goes through this trait
+help: remove the import
+   |
+14 | 
+
+3 warnings
+Checked main.prvb
+";
+    // the second run reuses the first one's result, and reports its
+    // warnings again
+    for _ in 0..2 {
+        let out = success(w.run(&["check", &file]));
+        assert_eq!(text(&out).replace(&file, "main.prvb"), expected);
+    }
+    let out = w.run(&["check", "--deny-warnings", &file]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        text(&out).ends_with(
+            "3 warnings\nerror: the source has warnings, and --deny-warnings makes them fail the build\n"
+        ),
+        "{}",
+        text(&out)
+    );
+}
+
+/// `issues/configuration-in-every-key.md`: an item checked in one
+/// configuration is reused by another that selects the same text, and an
+/// item whose selected text differs is checked again.
+#[test]
+fn configurations_share_the_items_they_select_alike() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"shared\"\n");
+    let source = |gated: &str| {
+        format!(
+            "fn same(x: u32) -> u32 {{ x }}\n\
+             fn other(x: u32) -> u32 {{ x }}\n\
+             fn gated() -> u32 {{\n    #[cfg(debug_assertions)] {gated}\n    1u32\n}}\n\
+             fn main() -> u32 {{ same(other(gated())) }}\n"
+        )
+    };
+    let reuse = |profile: &str| {
+        let out = w.run(&["check", "--profile", profile, "--timings-json", "time.json"]);
+        let t: Value = serde_json::from_slice(&fs::read(w.0.join("time.json")).unwrap()).unwrap();
+        let stage = |name: &str| {
+            t["stages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["stage"] == name)
+                .map(|s| {
+                    (
+                        s["reused"].as_u64().unwrap(),
+                        s["recomputed"].as_u64().unwrap(),
+                    )
+                })
+        };
+        (out, stage("typed-body"))
+    };
+    w.write("src/main.prvb", source("let y: u32 = 2u32;"));
+    let (out, _) = reuse("dev");
+    success(out);
+    // release selects the same text in every body but `gated`
+    let (out, bodies) = reuse("release");
+    success(out);
+    let (reused, recomputed) = bodies.unwrap();
+    assert_eq!(recomputed, 1, "only `gated` differs: {reused} reused");
+    assert!(reused >= 3);
+    // a body that is wrong only where it is selected
+    w.write("src/main.prvb", source("let y: bool = 2u32;"));
+    let (out, _) = reuse("release");
+    success(out);
+    let (out, _) = reuse("dev");
+    assert!(
+        !out.status.success() && text(&out).contains("P02"),
+        "{}",
+        text(&out)
+    );
+    let (out, _) = reuse("release");
+    success(out);
+}
+
+#[test]
 fn cli_diagnostic_pages_are_executable_examples() {
     let w = Workspace::new();
-    for page in ["P0113", "P0902", "P0903", "P0904", "P0905"] {
+    for page in [
+        "P0023", "P0113", "W0001", "W0002", "W0003", "P0902", "P0903", "P0904", "P0905",
+    ] {
         success(w.run(&["explain", page]));
         let text = fs::read_to_string(root().join(format!("diagnostics/{page}.md"))).unwrap();
         let mut examples = 0;
@@ -925,7 +1070,7 @@ fn explicit_modules_and_cfg_are_checked_from_manifest_roots() {
         "src/lib.prvb",
         "mod codec;\n#[cfg(false)] mod absent;\n#[cfg(extra)] mod missing;\n\
          pub fn value() -> u32 { codec::value() }\n\
-         struct S { #[cfg(false)] omitted: Missing, value: u32 }\n\
+         struct S { value: u32 }\n\
          fn cfg_value() -> bool {\n\
             #[cfg(false)] missing();\n\
             let s = S { #[cfg(false)] omitted: missing(), value: 1u32 };\n\
@@ -1674,7 +1819,7 @@ fn inline_modules_and_path_attributes_use_logical_identities() {
     w.write("Proverb.toml", "[package]\nname = \"paths\"\n");
     w.write(
         "src/lib.prvb",
-        "#[when(true, path = \"chosen.prvb\")]\nmod source;\n\
+        "#[cfg_attr(true, path = \"chosen.prvb\")]\nmod source;\n\
          mod inline {\n\
             mod child;\n\
             fn helper() -> u32 { crate::source::value() }\n\
@@ -1778,10 +1923,10 @@ fn cfg_selects_list_elements_and_validates_the_remaining_form() {
     w.write(
         "src/main.prvb",
         r#"
-#[when(all(), when(true, derive(Copy)))]
-struct Pair { #[cfg(false)] gone: Missing, kept: u32 }
-enum Shape { Value(#[cfg(false)] Missing, u32), #[cfg(false)] Hidden(Missing) }
-fn pick(#[cfg(false)] gone: Missing, x: u32) -> u32 { x }
+#[cfg_attr(all(), cfg_attr(true, derive(Copy)))]
+struct Pair { kept: u32 }
+enum Shape { Value(u32) }
+fn pick(x: u32) -> u32 { x }
 fn main() -> u32 {
     let p = Pair { #[cfg(false)] gone: missing(), kept: pick(#[cfg(false)] missing(), 7u32) };
     let shape = Shape::Value(#[cfg(false)] missing(), p.kept);
@@ -1816,7 +1961,7 @@ fn main() {
             "unknown configuration option",
         ),
         (
-            "#[when(false, decreases(1))] fn main() {}",
+            "#[cfg_attr(false, decreases(1))] fn main() {}",
             "unsupported conditional attribute",
         ),
         (

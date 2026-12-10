@@ -664,7 +664,7 @@ partial def function : P String := do
   if ← eat "Arrow" then ret
   repeat
     if ← at_ "Where" then whereClause
-    else if (← atAttribute) && ((← atWord 2 "cfg") || (← atWord 2 "when")) then
+    else if (← atAttribute) && ((← atWord 2 "cfg") || (← atWord 2 "cfg_attr")) then
       let saved ← get
       let start := (← tok 0).start
       attributes

@@ -1,9 +1,36 @@
+warning[W0002]: the parameter `value` is never used
+  --> app/main.prvb:17:26
+   |
+17 | fn require_item<I: Step>(value: <I as Step>::Item) {}
+   |                          ^^^^^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+17 | fn require_item<I: Step>(_value: <I as Step>::Item) {}
+
+warning[W0003]: `wrong` is never used
+  --> app/main.prvb:21:66
+   |
+21 | fn wrong_generic<I: Step>(source: I) { for value in source { let wrong: bool = value; } }
+   |                                                                  ^^^^^ unused name
+help: begin the name with `_`, or remove it
+   |
+21 | fn wrong_generic<I: Step>(source: I) { for value in source { let _wrong: bool = value; } }
+
 error[P0200]: expected `bool`, found `<I as Iterator>::Item`
   --> app/main.prvb:21:80
    |
 21 | fn wrong_generic<I: Step>(source: I) { for value in source { let wrong: bool = value; } }
    |                                                                         ---- annotated as `bool`
    |                                                                                ^^^^^ this is `<I as Iterator>::Item`
+
+warning[W0003]: `wrong` is never used
+  --> app/main.prvb:22:76
+   |
+22 | fn wrong_converted<C: IntoIterator>(source: C) { for value in source { let wrong: bool = value; } }
+   |                                                                            ^^^^^ unused name
+help: begin the name with `_`, or remove it
+   |
+22 | fn wrong_converted<C: IntoIterator>(source: C) { for value in source { let _wrong: bool = value; } }
 
 error[P0200]: expected `bool`, found `<<C as Consume>::IntoIter as Iterator>::Item`
   --> app/main.prvb:22:90
@@ -12,12 +39,57 @@ error[P0200]: expected `bool`, found `<<C as Consume>::IntoIter as Iterator>::It
    |                                                                                   ---- annotated as `bool`
    |                                                                                          ^^^^^ this is `<<C as Consume>::IntoIter as Iterator>::Item`
 
+warning[W0003]: `n` is never used
+  --> app/main.prvb:23:58
+   |
+23 | fn concrete(source: Numbers) { for value in source { let n: u32 = value; } }
+   |                                                          ^ unused name
+help: begin the name with `_`, or remove it
+   |
+23 | fn concrete(source: Numbers) { for value in source { let _n: u32 = value; } }
+
+warning[W0003]: `n` is never used
+  --> app/main.prvb:24:58
+   |
+24 | fn converted(source: Values) { for value in source { let n: u32 = value; } }
+   |                                                          ^ unused name
+help: begin the name with `_`, or remove it
+   |
+24 | fn converted(source: Values) { for value in source { let _n: u32 = value; } }
+
+warning[W0003]: `wrong` is never used
+  --> app/main.prvb:25:63
+   |
+25 | fn wrong_concrete(source: Values) { for value in source { let wrong: bool = value; } }
+   |                                                               ^^^^^ unused name
+help: begin the name with `_`, or remove it
+   |
+25 | fn wrong_concrete(source: Values) { for value in source { let _wrong: bool = value; } }
+
 error[P0200]: expected `bool`, found `u32`
   --> app/main.prvb:25:77
    |
 25 | fn wrong_concrete(source: Values) { for value in source { let wrong: bool = value; } }
    |                                                                      ---- annotated as `bool`
    |                                                                             ^^^^^ this is `u32`
+
+warning[W0003]: `b` is never used
+  --> app/main.prvb:37:58
+   |
+37 | fn direct_wins(source: Both) { for value in source { let b: bool = value; } }
+   |                                                          ^ unused name
+help: begin the name with `_`, or remove it
+   |
+37 | fn direct_wins(source: Both) { for value in source { let _b: bool = value; } }
+
+warning[W0003]: `wrong` is never used
+  --> app/main.prvb:38:61
+   |
+38 | fn wrong_priority(source: Both) { for value in source { let wrong: u32 = value; } }
+   |                                                             ^^^^^ unused name
+help: begin the name with `_`, or remove it
+   |
+38 | fn wrong_priority(source: Both) { for value in source { let _wrong: u32 = value; } }
 
 error[P0200]: expected `u32`, found `bool`
   --> app/main.prvb:38:74
@@ -26,12 +98,30 @@ error[P0200]: expected `u32`, found `bool`
    |                                                                    --- annotated as `u32`
    |                                                                          ^^^^^ this is `bool`
 
+warning[W0003]: `wrong` is never used
+  --> app/main.prvb:39:64
+   |
+39 | fn block_head(source: Numbers) { for value in { source } { let wrong: bool = value; } }
+   |                                                                ^^^^^ unused name
+help: begin the name with `_`, or remove it
+   |
+39 | fn block_head(source: Numbers) { for value in { source } { let _wrong: bool = value; } }
+
 error[P0200]: expected `bool`, found `u32`
   --> app/main.prvb:39:78
    |
 39 | fn block_head(source: Numbers) { for value in { source } { let wrong: bool = value; } }
    |                                                                       ---- annotated as `bool`
    |                                                                              ^^^^^ this is `u32`
+
+warning[W0003]: `value` is never used
+  --> app/main.prvb:42:39
+   |
+42 | fn missing(source: NoIteration) { for value in source {} }
+   |                                       ^^^^^ unused name
+help: begin the name with `_`, or remove it
+   |
+42 | fn missing(source: NoIteration) { for _value in source {} }
 
 error[P0225]: cannot iterate over `NoIteration`
   --> app/main.prvb:42:48
@@ -40,6 +130,15 @@ error[P0225]: cannot iterate over `NoIteration`
    |                                                ^^^^^^ this loop needs an iterator or a value that converts into one
 help: implement `std::iter::Iterator` or `std::iter::Consume` for the loop head
 
+warning[W0003]: `value` is never used
+  --> app/main.prvb:44:44
+   |
+44 | fn unrelated<I: Iterator>(source: I) { for value in source {} }
+   |                                            ^^^^^ unused name
+help: begin the name with `_`, or remove it
+   |
+44 | fn unrelated<I: Iterator>(source: I) { for _value in source {} }
+
 error[P0225]: cannot iterate over `I`
   --> app/main.prvb:44:53
    |
@@ -47,12 +146,39 @@ error[P0225]: cannot iterate over `I`
    |                                                     ^^^^^^ this loop needs an iterator or a value that converts into one
 help: implement `std::iter::Iterator` or `std::iter::Consume` for the loop head
 
+warning[W0003]: `item` is never used
+  --> app/main.prvb:55:69
+   |
+55 | fn eligible(source: Conditional<Ready>) { for value in source { let item: Ready = value; } }
+   |                                                                     ^^^^ unused name
+help: begin the name with `_`, or remove it
+   |
+55 | fn eligible(source: Conditional<Ready>) { for value in source { let _item: Ready = value; } }
+
+warning[W0003]: `value` is never used
+  --> app/main.prvb:56:50
+   |
+56 | fn unmet(source: Conditional<NoIteration>) { for value in source {} }
+   |                                                  ^^^^^ unused name
+help: begin the name with `_`, or remove it
+   |
+56 | fn unmet(source: Conditional<NoIteration>) { for _value in source {} }
+
 error[P0225]: cannot iterate over `Conditional<NoIteration>`
   --> app/main.prvb:56:59
    |
 56 | fn unmet(source: Conditional<NoIteration>) { for value in source {} }
    |                                                           ^^^^^^ this loop needs an iterator or a value that converts into one
 help: implement `std::iter::Iterator` or `std::iter::Consume` for the loop head
+
+warning[W0003]: `wrong` is never used
+  --> app/main.prvb:62:36
+   |
+62 |     for source in { source } { let wrong: bool = source; }
+   |                                    ^^^^^ unused name
+help: begin the name with `_`, or remove it
+   |
+62 |     for source in { source } { let _wrong: bool = source; }
 
 error[P0200]: expected `bool`, found `<I as Iterator>::Item`
   --> app/main.prvb:62:50

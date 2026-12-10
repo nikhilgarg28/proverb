@@ -11,6 +11,7 @@ use crate::codes;
 mod by;
 pub(crate) mod chain;
 mod patterns;
+mod unused;
 pub(crate) mod usefulness;
 use crate::items::{
     AdtKind, AdtSig, Filled, FnId, FnSig, Generic, GenericKind, ImplId, Lower, Mode, Reader, Sigs,
@@ -144,6 +145,10 @@ struct Local {
 enum Origin {
     Param,
     Receiver,
+    /// a `needs` entry
+    Need,
+    /// a named result
+    Result,
     /// `let x = e;` or a pattern of one
     Let,
     /// `let x = &p;`
@@ -197,6 +202,8 @@ pub struct FnResult {
     /// For a function whose body is not checked as runtime code: the types
     /// found in the logical code of its signature, when asked to keep them.
     pub logical: Option<Body>,
+    /// the function each call of the body calls, by the call's node
+    pub callees: Vec<(u32, FnId)>,
 }
 
 /// The types found in one body, for the stages after this one: of each
@@ -576,11 +583,13 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     });
     if logic {
         fcx.logical(|s| s.body(body, f.ret, why));
+        fcx.unused_locals(decl);
         let mut result = fcx.finish();
         result.logical = result.body.take();
         return result;
     }
     fcx.body(body, f.ret, why);
+    fcx.unused_locals(decl);
     fcx.finish()
 }
 
@@ -1671,7 +1680,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     mode,
                     span: name.span(),
                     deferred: false,
-                    origin: Origin::Param,
+                    origin: Origin::Need,
                 },
             );
         }
@@ -1710,7 +1719,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         mode: Mode::Val,
                         span: name.span(),
                         deferred: false,
-                        origin: Origin::Param,
+                        origin: Origin::Result,
                     },
                 );
             }
@@ -2793,6 +2802,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             call_contracts.push(Vec::new());
         }
         calls.extend(comparison_calls);
+        let callees = calls.iter().map(|(node, f, _)| (*node, *f)).collect();
         let mut locals: Vec<(Span, String, String)> = Vec::new();
         let all: Vec<(Span, String, Ty, Mode)> = self
             .locals
@@ -2856,6 +2866,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         FnResult {
             diags: self.diags,
             locals,
+            callees,
             body: body.map(|(exprs, pats, locals, calls)| Body {
                 local: self.tys.into_local(),
                 exprs,
@@ -3856,7 +3867,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             format!("{doing} here"),
         );
         d = match (mode, origin) {
-            (Mode::Shr, Origin::Param) => d
+            (Mode::Shr, Origin::Param | Origin::Need) => d
                 .also(span, "taken by `&`")
                 .help(format!("take `{name}` by `&mut` to change it")),
             (Mode::Shr, Origin::Receiver) => d

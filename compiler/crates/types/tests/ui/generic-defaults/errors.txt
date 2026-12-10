@@ -10,11 +10,29 @@ help: convert it with `as u8`, which aborts when the value does not fit; `u8::tr
   |
 6 | fn narrow(p: Pair<bool>) -> u8 { p.b as u8 }
 
+warning[W0002]: the parameter `p` is never used
+ --> app/main.prvb:7:9
+  |
+7 | fn bare(p: Pair) -> u32 { 0u32 }
+  |         ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+  |
+7 | fn bare(_p: Pair) -> u32 { 0u32 }
+
 error[P0201]: `Pair` takes 1 to 2 generic arguments, and 0 are given
  --> app/main.prvb:7:12
   |
 7 | fn bare(p: Pair) -> u32 { 0u32 }
   |            ^^^^ 0 here
+
+warning[W0002]: the parameter `p` is never used
+ --> app/main.prvb:8:9
+  |
+8 | fn wide(p: Pair<bool, u8, u8>) -> u32 { 0u32 }
+  |         ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+  |
+8 | fn wide(_p: Pair<bool, u8, u8>) -> u32 { 0u32 }
 
 error[P0201]: `Pair` takes 1 to 2 generic arguments, and 3 are given
  --> app/main.prvb:8:16
@@ -53,6 +71,24 @@ error[P0225]: `Slow`, the default of `M`, does not satisfy `Mode`
    |               - `M` requires `Mode`
    |                         ^^^^ not known to satisfy `Mode`
 help: a default is checked with the parameters before it abstract under their bounds; choose a default that meets the bound
+
+warning[W0003]: `x` is never used
+  --> app/main.prvb:29:9
+   |
+29 |     let x: Option<u16> = none();
+   |         ^ unused name
+help: begin the name with `_`, or remove it
+   |
+29 |     let _x: Option<u16> = none();
+
+warning[W0003]: `z` is never used
+  --> app/main.prvb:31:9
+   |
+31 |     let z: Option<u8> = y;
+   |         ^ unused name
+help: begin the name with `_`, or remove it
+   |
+31 |     let _z: Option<u8> = y;
 
 error[P0200]: `T` of `a` and `T` of `b` are one type, and their defaults differ: `u8` and `u16`
   --> app/main.prvb:38:13

@@ -860,7 +860,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// Whether values of `ty` must be used exactly once
     /// (`types.class.discard`): a type declared `!Discard`, or built of one.
-    fn linear_ty(&mut self, ty: Ty) -> bool {
+    pub(super) fn linear_ty(&mut self, ty: Ty) -> bool {
         match self.kind(ty) {
             Kind::Tuple(l) => {
                 let parts = self.tys.list(l).to_vec();

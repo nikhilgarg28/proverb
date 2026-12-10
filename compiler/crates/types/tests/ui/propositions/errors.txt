@@ -28,3 +28,12 @@ error[P0206]: `!` is not defined for `u8`
    |
    = in logical code, `!` negates a proposition and complements an `Int`; a `Nat` has no complement
 
+warning[W0002]: the parameter `x` is never used
+  --> app/main.prvb:37:14
+   |
+37 | fn trivially(x: u32, t: @true) needs(f: @false) {}
+   |              ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+37 | fn trivially(_x: u32, t: @true) needs(f: @false) {}
+
