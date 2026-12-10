@@ -1,7 +1,8 @@
 # Static data: `Static<T>`, `Literal` and `Structural`
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner's acceptance of RFC 0052 on 2026-12-10, recorded below
 - **Blocks:** the revision of the macros RFC (RFC 0016), whose parameters, options and attribute values are stated with these classes
 - **Rules:** `types.class.literal`, `types.class.structural`, `types.static`, `types.static.form`, `types.static.read`, `static.class`, `const.item`, `text.static`, `text.lit.trait`
 
@@ -114,3 +115,12 @@ mode in both.
 `#[derive(Structural)]` implies no other derive. `Model`, `PartialEq`,
 `Eq` and the model's relations are written out, and a missing one is
 reported with what to add. With this S10 to S14 are all answered.
+
+### 2026-12-10, accepted
+
+After going through S10 to S14 one at a time, the owner was asked in the
+project conversation to accept RFC 0052 and answered "sure". RFC 0052 is
+accepted with S1 to S6 and S8 to S14 as the tables and the log above
+record them. S7 (logical types as `Literal`) and function pointers and
+closures as `Literal` (the deferred half of S4) stay open and block
+nothing. The build follows the RFC's implementation sequence.

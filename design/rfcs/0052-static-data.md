@@ -1,6 +1,6 @@
 # RFC 0052: Static data: `Static<T>`, `Literal` and `Structural`
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/static-data.md
 - **Supersedes:** none
 
@@ -416,12 +416,16 @@ other derive (S14). A struct with a proof or logical field cannot be
 `Literal`, so a refined type cannot yet be a constant; that goes with
 S7.
 
+The owner accepted this RFC on 2026-12-10 with S1 to S14 as recorded in
+the issue. S7 and the function-pointer half of S4 stay open and are not
+settled by the acceptance.
+
 Not in this RFC: operations on handles beyond `get` and comparison, such
 as a part of a `Static<str>` as a `Static<str>` or an array handle as a
 slice handle after it is formed. They are library functions over the same
 type and can be added without a language change.
 
-Implementation sequence, once accepted: (1) the two classes in the Lean
+Implementation sequence: (1) the two classes in the Lean
 type model and the type checker, with the derive checks; (2) `Static<T>`
 in `std::mem` with the formation rule in the type checker and its typed
 tree node, elaborated to an address constant with the `StaticAt` fact;
