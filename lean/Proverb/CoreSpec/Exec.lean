@@ -1094,14 +1094,64 @@ def freshNames (S : State Tm LT) : Nat → M Tm (List String)
     let xs ← freshNames (S.addLogic [(x, K.snap .never)]) n
     pure (x :: xs)
 
-/-- `Unwinds`: every hold in force is released, innermost first. -/
-def unwinds (S : State Tm LT) : M Tm (State Tm LT) :=
+/-- The open trait value places in a content, outermost first, other than
+those opened with owned access (`core.any.exit`). -/
+def anyOpens (c : Content Tm LT) (p : Place Tm LT) : List (Place Tm LT) :=
+  match c with
+  | .opened fs _ => fs.attach.flatMap fun (e : { x // x ∈ fs }) =>
+      have : sizeOf e.1.2.2 < 1 + sizeOf fs + 1 := by
+        have h := List.sizeOf_lt_of_mem e.2
+        have h2 : sizeOf e.1.2.2 < sizeOf e.1 := by
+          rcases e with ⟨⟨a, b, c⟩, _⟩
+          simp
+          omega
+        omega
+      anyOpens e.1.2.2 (.field p e.1.1)
+  | .anyOpen m _ _ c => (if m == .val then [] else [p]) ++ anyOpens c (.anyPayload p)
+  | _ => []
+termination_by sizeOf c
+
+/-- `Unwinds.close`: the open trait value at `p` is closed as `pack` closes
+it, when its payload is whole and no hold is on it. -/
+def closeOpen? (S : State Tm LT) (p : Place Tm LT) : M Tm (Option (State Tm LT)) := do
+  let (rp, T, c) ← place K D O S p
+  match c with
+  | .anyOpen m t _ (.whole _) =>
+    if m != .val && S.held.all fun e => !(rp.push .any).prefixOf e.1 then
+      let x ← fresh S
+      let t' := if m == .shr then t else K.var x
+      let S1 ← writes K D O S rp (.whole t')
+      pure (some (S1.addLogic [(x, K.snap T)]))
+    else pure none
+  | _ => pure none
+
+/-- Every open trait value that may be closed now is closed; closing one may
+make the place it is in closable. `fuel` is the number of open places. -/
+def closeOpens (S : State Tm LT) : Nat → M Tm (State Tm LT)
+  | 0 => pure S
+  | fuel + 1 => do
+    let ps := S.locals.flatMap fun e => anyOpens e.2.content (.loc e.1)
+    let mut next := none
+    for p in ps do
+      if next.isNone then next ← closeOpen? K D O S p
+    match next with
+    | some S1 => closeOpens S1 fuel
+    | none => pure S
+
+def openCount (S : State Tm LT) : Nat :=
+  (S.locals.flatMap fun e => anyOpens e.2.content (.loc e.1)).length
+
+/-- `Unwinds`: every hold in force is released, innermost first, and each
+trait value place left open is closed as soon as it may be. -/
+def unwinds (S : State Tm LT) : M Tm (State Tm LT) := do
+  let S ← closeOpens K D O S (openCount S)
   S.holds.reverse.foldlM (init := S) fun S h => do
     let zs ←
       match h.kind with
       | .path => pure []
       | .accessor _ finals _ _ => freshNames K S finals.length
-    releases K D O S h.name zs
+    let S1 ← releases K D O S h.name zs
+    closeOpens K D O S1 (openCount S1)
 
 /-- `Rooted`, with the holds the root goes through. `fuel` bounds the chain
 of holds. -/
@@ -1137,6 +1187,12 @@ def yields (sig : FnSig Tm LT) (S : State Tm LT) : List (Place Tm LT) → List (
     let .whole t := c | throw (err "core.check.accessor.pass" "a yielded place is not whole")
     need (O.convTy S.logic [] T U) (err "core.check.accessor.pass" "a yielded place has another type")
     let hs1 ← rooted sig S (S.holds.length + 1) rp ex
+    need ((S.opened.map Prod.fst).all fun a => !mentionsName K T a)
+      (err "core.any.exit" "the type of a place returned from an open trait value mentions an opened name")
+    need (!ex || match rp.root with
+        | .loc x => (S.lookup x).all fun l => !l.content.sharedOpenOn rp.path
+        | .stat _ => true)
+      (err "core.any.exit" "a place of a trait value opened with read access is returned by &mut")
     let (ts, rps, hs) ← yields sig S ps cs
     pure (t :: ts, (rp, ex) :: rps, hs1 ++ hs)
   | _, _ => throw (err "core.check.accessor.pass" "the places yielded differ in number from the result")
@@ -1493,8 +1549,8 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let (ts, rps, hs) ← yields K D O sig S ps cs
     need (S.holds.all fun h => hs.contains h.name)
       (err "core.check.hold.exit" "a hold is in force that the yielded places are not rooted in")
-    need (S.locals.all fun e => !e.2.content.hasAnyOpen)
-      (err "core.any.exit" "a trait value is still open at a return; pack it first")
+    need (S.locals.all fun e => e.2.access != .owned || !e.2.content.hasAnyOpen)
+      (err "core.any.exit" "an owned trait value is still open at a return; pack it first")
     need (S.locals.all fun e => e.2.access != .owned || discardable O e.2.ty e.2.content)
       (err "core.check.return" "a local is neither moved-out nor plain")
     let fvs ← freshNames K S cs.length
@@ -1502,6 +1558,8 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let S1 ← writesAll K D O S0
       ((rps.zip fvs).filterMap fun e => if e.1.2 then some (e.1.1, K.var e.2) else none)
     let S2 ← unwinds K D O S1
+    need (S2.locals.all fun e => !e.2.content.hasAnyOpen)
+      (err "core.any.exit" "a trait value left open at a return is not whole when the returned holds are released")
     need (closedGives K S2 sig.closed gs sig.gives)
       (err "core.any.witness" "the term returned for a Closed result is not closed")
     leaves K O sig S2
