@@ -459,11 +459,43 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         ),
         true,
     );
+    // Division and remainder are the prelude's definitions: on numerals
+    // the Rust kernel computes them natively and Lean's unfolds them.
     for (operation, a, b2, value) in [
-        ("Nat.div", 17, 5, 3),
-        ("Nat.mod", 17, 5, 2),
-        ("Nat.div", 17, 0, 0),
-        ("Nat.mod", 17, 0, 17),
+        ("Nat.div", "17", "5", "3"),
+        ("Nat.mod", "17", "5", "2"),
+        ("Nat.div", "17", "0", "0"),
+        ("Nat.mod", "17", "0", "17"),
+        ("Nat.div", "0", "9", "0"),
+        ("Nat.mod", "8", "9", "8"),
+        (
+            "Nat.div",
+            "18446744073709551615",
+            "7",
+            "2635249153387078802",
+        ),
+        ("Nat.mod", "18446744073709551615", "7", "1"),
+        (
+            "Nat.div",
+            "340282366920938463463374607431768211455",
+            "4294967296",
+            "79228162514264337593543950335",
+        ),
+        (
+            "Nat.mod",
+            "340282366920938463463374607431768211455",
+            "4294967296",
+            "4294967295",
+        ),
+    ] {
+        let mut req = r(
+            refl(c("Nat"), n(value)),
+            eq(c("Nat"), apps(c(operation), [n(a), n(b2)]), n(value)),
+        );
+        req.definitions = prelude::quotient_definitions();
+        add(&format!("numeral {operation} {a} {b2} computes"), req, true);
+    }
+    for (operation, a, b2, value) in [
         ("Nat.land", 12, 10, 8),
         ("Nat.lor", 12, 10, 14),
         ("Nat.xor", 12, 10, 6),
@@ -1217,8 +1249,6 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         "Nat.add",
         "Nat.mul",
         "Nat.sub",
-        "Nat.div",
-        "Nat.mod",
         "Nat.land",
         "Nat.lor",
         "Nat.xor",
