@@ -9,17 +9,31 @@ impl std::lifetime::Ref	typed trees: a declaration with a logical or const param
 impl std::lifetime::RefMut	typed trees: a declaration with a logical or const parameter
 impl std::lifetime::State	uses: it uses `std::lifetime::State::cases`, which is not covered
 impl std::lifetime::impl#4	uses: it uses `std::lifetime::impl#4::comm`, which is not covered
-impl std::ops::impl#0	uses: it uses `std::ops::impl#0::fail`, which is not covered
+impl std::logical::impl#3	uses: it uses `std::logical::impl#3::sum`, which is not covered
+impl std::logical::impl#4	uses: it uses `std::logical::impl#4::difference`, which is not covered
+impl std::logical::impl#5	uses: it uses `std::logical::impl#5::product`, which is not covered
+impl std::logical::impl#6	uses: it uses `std::logical::impl#6::quotient`, which is not covered
+impl std::logical::impl#7	uses: it uses `std::logical::impl#7::remainder`, which is not covered
+impl std::logical::impl#8	uses: it uses `std::logical::impl#8::intersection`, which is not covered
+impl std::logical::impl#9	uses: it uses `std::logical::impl#9::unite`, which is not covered
+impl std::logical::impl#10	uses: it uses `std::logical::impl#10::symmetric_difference`, which is not covered
+impl std::logical::impl#11	uses: it uses `std::logical::impl#11::shift_left`, which is not covered
+impl std::logical::impl#12	uses: it uses `std::logical::impl#12::shift_right`, which is not covered
+impl std::logical::impl#13	uses: it uses `std::logical::impl#13::sum`, which is not covered
+impl std::logical::impl#14	uses: it uses `std::logical::impl#14::difference`, which is not covered
+impl std::logical::impl#15	uses: it uses `std::logical::impl#15::product`, which is not covered
+impl std::logical::impl#16	uses: it uses `std::logical::impl#16::quotient`, which is not covered
+impl std::logical::impl#17	uses: it uses `std::logical::impl#17::remainder`, which is not covered
+impl std::logical::impl#18	uses: it uses `std::logical::impl#18::negation`, which is not covered
+impl std::logical::impl#19	uses: it uses `std::logical::impl#19::intersection`, which is not covered
+impl std::logical::impl#20	uses: it uses `std::logical::impl#20::unite`, which is not covered
+impl std::logical::impl#21	uses: it uses `std::logical::impl#21::symmetric_difference`, which is not covered
+impl std::logical::impl#22	uses: it uses `std::logical::impl#22::shift_left`, which is not covered
+impl std::logical::impl#23	uses: it uses `std::logical::impl#23::shift_right`, which is not covered
+impl std::logical::impl#24	uses: it uses `std::logical::impl#24::complement`, which is not covered
+impl std::ops::impl#0	elaboration: an implementation without an associated type is not supported yet
 impl std::ops::impl#1	elaboration: a logical member at a type without a model is not supported yet
-impl std::ops::impl#5	uses: it uses `std::ops::impl#5::next`, which is not covered
-impl std::ops::impl#6	uses: it uses `std::ops::impl#6::next`, which is not covered
-impl std::ops::impl#8	uses: it uses `std::ops::impl#8::within_start`, which is not covered
-impl std::ops::impl#9	uses: it uses `std::ops::impl#9::within_start`, which is not covered
-impl std::ops::impl#10	uses: it uses `std::ops::impl#10::within_start`, which is not covered
-impl std::ops::impl#11	uses: it uses `std::ops::impl#11::within_start`, which is not covered
-impl std::ops::impl#12	uses: it uses `std::ops::impl#12::within_start`, which is not covered
-impl std::ops::impl#13	uses: it uses `std::ops::impl#13::within_start`, which is not covered
-impl std::option::Option	uses: it uses `std::option::Option::get`, which is not covered
+impl std::option::Option	uses: it uses `std::option::Option::unwrap`, which is not covered
 impl std::option::impl#1	uses: it uses `std::option::impl#1::eq`, which is not covered
 impl std::option::impl#2	uses: it needs `std::option::impl#1`, its type's implementation of a supertrait, which is not covered
 impl std::option::impl#3	uses: it needs `std::option::impl#1`, its type's implementation of a supertrait, which is not covered
