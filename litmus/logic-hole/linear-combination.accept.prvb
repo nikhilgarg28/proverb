@@ -1,5 +1,5 @@
 //~ question: Does `linear` combine facts with numeral multipliers?
-//~ spec: logic.hole.linear.method
+//~ spec: logic.hole.linear.method, logic.hole.linear.certificate
 //~ rfc: 0047
 
 logic fn bound(x: Nat, y: Nat, a: @(2 * x + y <= 10), b: @(y >= 4)) -> @(x <= 3) { _ }
