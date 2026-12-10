@@ -7,6 +7,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "struct Tmp { fd: i32 }\nimpl Drop for Tmp {\n    type Needs = ();\n    type NeedsMut = ();\n    type Gives = ();\n    fn drop(&mut self) {}\n}\nfn forget<T>(x: T) {}\npub fn client(t: Tmp) { forget(t); }\n"
+    "app/src/lib.prvb": "struct Tmp { fd: i32 }\nimpl Drop for Tmp {\n    type Needs = ();\n    type NeedsMut = ();\n    type Gives = ();\n    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}\n}\nfn forget<T>(x: T) {}\npub fn client(t: Tmp) { forget(t); }\n"
   }
 }

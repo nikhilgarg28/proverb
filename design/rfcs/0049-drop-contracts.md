@@ -1,6 +1,6 @@
 # RFC 0049: Borrowed permissions in two modes, and `drop` with a contract
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/drop-needs-and-gives.md
 - **Supersedes:** none
 
@@ -34,8 +34,10 @@ owner cut it on 2026-12-10 as not worth a language feature. It is
 recorded under Alternatives with what it would have bought.
 
 This is a specification proposal. Nothing here has been run: every
-example is a paper example. It depends on RFC 0003 (accepted) for
-`Fungible`, lookup by type and roots. In the core, lending several places
+example is a paper example. It depends on RFC 0003 for `Fungible`, lookup by type and
+roots; the owner accepted RFC 0003 on 2026-12-08, and the pull request
+that records it (#114) has not merged, so this tree still shows it as a
+draft. In the core, lending several places
 as one argument depends on RFC 0024's tuples of places (proposed).
 
 ## Motivation
@@ -105,8 +107,8 @@ trait Iterator {
     fn next(&mut self) -> Option<Item> needs(&Needs, &mut NeedsMut);
 }
 
-impl<I: Iterator, F: FnMut1<I::Item>> Iterator for Map<I, F> {
-    type Item = F::Output;
+impl<I: Iterator, F: Pred<I::Item>> Iterator for Filter<I, F> {
+    type Item = I::Item;
     type Needs = (I::Needs, F::Needs);
     type NeedsMut = (I::NeedsMut, F::NeedsMut);
     ..
@@ -118,9 +120,22 @@ fn total<I: Iterator<Item = u32>>(it: I) -> u32 needs(&I::Needs, &mut I::NeedsMu
 A mode is not part of a type in Proverb, so one associated type cannot
 say "this shared, that mutably". Two can. The same shape is used by every
 trait that leaves borrowed permissions to its implementations:
-`Iterator`, the traits closures implement, `Allocator` and `Drop`. A
-closure may now borrow a permission mutably; it is passed at each call,
-not captured, so the closure's own receiver mode does not matter.
+`Iterator`, `Allocator`, `Drop`, and the one-method traits the library
+declares for closures to implement, such as `Pred`. A closure may now
+borrow a permission mutably; it is passed at each call, not captured, so
+the closure's own receiver mode does not matter. A permission its body
+uses both ways goes in `NeedsMut` only.
+
+Tuples of permissions are equal up to their parts: `(A)` is `A`, nesting
+does not count and `()` components vanish. Otherwise an adapter over two
+parts that need nothing would have `Needs = ((), ())`, which is not `()`,
+and a bound such as `F::Needs = ()` would fail for it.
+
+An implementation restates the trait's contract exactly, as
+`gen.trait.contract` already requires: `needs(&Needs, &mut NeedsMut)`,
+by those names or with its definitions in their place. Nothing is left
+out and nothing is flattened, so a positional `#` list has the same
+shape at every call. In the body the parts are separate permissions.
 
 Costs, stated plainly:
 
@@ -147,7 +162,7 @@ impl Drop for File {
     type Needs = (Fs, Abort);
     type NeedsMut = ();
     type Gives = ();
-    fn drop(&mut self) needs(&Fs, &Abort) { close_fd(self.fd) }
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { close_fd(self.fd) }
 }
 
 fn save(path: &str, bytes: &[u8]) -> Result<(), IoError> needs(&Fs, &Abort) {
@@ -172,6 +187,14 @@ fn sneaky(f: File) {}             // rejected: f is dropped here and its drop ne
   consume. A function's parameters and locals are dropped before its
   `gives` block is checked, so what a guard's drop gives can be what the
   function gives.
+- **Order.** Runtime values are dropped newest first, as today.
+  Permissions are not in that order: at a scope's end the runtime values
+  go first and each drop may use any permission still in scope, including
+  one bound after the value. Only then are the scope's leftover
+  permissions let go. Without this, `let e = entry(); let mut j =
+  journal();` would lose `j` before `e`'s drop could borrow it. What a
+  drop gives at the end of an inner block belongs to the enclosing scope
+  (`values.drop.order`, decision N5).
 - **`drop` is not called by name.** `x.drop()` would leave `x` to be
   dropped again. `std::mem::drop(x)` takes the value and lets it go, with
   `needs(&T::Needs, &mut T::NeedsMut) gives(T::Gives)`.
@@ -221,7 +244,11 @@ fn sneaky(f: File) {}             // rejected: f is dropped here and its drop ne
   owner review). This RFC asks for one addition to "exactly": a `Drop`
   bound on a parameter the type marks `?Discard`. Rust needs the strict
   rule because an implementation that applies to some instances would
-  silently not run for the others. Here the others are linear.
+  silently not run for the others. Here the others are linear. For that
+  to hold, the added bound may constrain the parameter's three types only
+  to `()`: with `Drop<Needs = Fs>` an instance at `u32` would miss the
+  implementation and still be `Discard` by its fields, which is an
+  implementation chosen by an associated type.
 - **A borrowing value is dropped while its lifetime is alive.** `Needs`
   may hold `Alive(k)`. A value of such a type that is still held when
   `Alive(k)` is gone cannot be dropped, and the error says so.
@@ -238,20 +265,21 @@ fn sneaky(f: File) {}             // rejected: f is dropped here and its drop ne
 ## Rules
 
 The proposed text is [chapter 49](../../spec/49-proposed-drop-contracts.md).
-All 29 cases are paper examples. 25 parse today and 4 await an associated-type equality in a bound (`Drop<Gives = ()>`), and none has been checked for its verdict.
+All 36 cases are paper examples. 31 parse today and 5 await an associated-type equality in a bound (`Drop<Gives = ()>`), and none has been checked for its verdict.
 `values.drop.before-gives` only permits, so it has no rejected case of its own.
 
 | Rule | Examples |
 |---|---|
-| `perm.tuple.parts` | `litmus-packages/permission-modes/mut-tuple-from-parts.accept.json`, `litmus-packages/permission-modes/mut-tuple-one-for-two.reject.json`, `litmus-packages/permission-modes/mut-tuple-abstract-forwarded.accept.json` |
-| `gen.trait.perm.modes` | `litmus-packages/permission-modes/iterator-mutates.accept.json`, `litmus-packages/permission-modes/closure-borrows-mut.accept.json`, `litmus-packages/permission-modes/generic-omits-mut.reject.json`, `litmus-packages/permission-modes/adapter-parts-collide.reject.json` |
-| `values.drop.contract` | `litmus-packages/drop-contracts/file-dropped.accept.json`, `litmus-packages/drop-contracts/mut-need-held.accept.json`, `litmus-packages/drop-contracts/impl-omits-gives.reject.json` |
+| `perm.tuple.parts` | `litmus-packages/permission-modes/mut-tuple-from-parts.accept.json`, `litmus-packages/permission-modes/mut-tuple-abstract-forwarded.accept.json`, `litmus-packages/permission-modes/mut-tuple-one-for-two.reject.json`, `litmus-packages/permission-modes/shared-and-mut-collide.reject.json`, `litmus-packages/permission-modes/adapter-parts-collide.reject.json` |
+| `gen.trait.perm.modes` | `litmus-packages/permission-modes/iterator-mutates.accept.json`, `litmus-packages/permission-modes/closure-borrows-mut.accept.json`, `litmus-packages/permission-modes/generic-omits-mut.reject.json`, `litmus-packages/permission-modes/impl-omits-entry.reject.json` |
+| `values.drop.contract` | `litmus-packages/drop-contracts/file-dropped.accept.json`, `litmus-packages/drop-contracts/mut-need-held.accept.json`, `litmus-packages/drop-contracts/gives-not-restated.reject.json`, `litmus-packages/drop-contracts/drop-by-name.reject.json` |
 | `values.drop.call` | `litmus-packages/drop-contracts/file-dropped.accept.json`, `litmus-packages/drop-contracts/mut-need-held.accept.json`, `litmus-packages/drop-contracts/guard-gives.accept.json`, `litmus-packages/drop-contracts/need-not-held.reject.json`, `litmus-packages/drop-contracts/mut-need-shared-held.reject.json`, `litmus-packages/drop-contracts/lifetime-ended.reject.json`, `litmus-packages/drop-contracts/generic-gives-abandoned.reject.json` |
+| `values.drop.order` | `litmus-packages/drop-contracts/permission-bound-later.accept.json`, `litmus-packages/drop-contracts/need-given-away.reject.json` |
 | `values.drop.before-gives` | `litmus-packages/drop-contracts/guard-gives.accept.json` |
 | `values.drop.discard` | `litmus-packages/drop-contracts/empty-drop-is-discard.accept.json`, `litmus-packages/drop-contracts/discard-meets-drop-bound.accept.json`, `litmus-packages/drop-contracts/file-as-discard-argument.reject.json`, `litmus-packages/drop-contracts/tuple-of-file.reject.json` |
 | `values.drop.fields` | `litmus-packages/drop-contracts/written-drop-covers-field.accept.json`, `litmus-packages/drop-contracts/field-not-declared.reject.json`, `litmus-packages/drop-contracts/written-drop-misses-field.reject.json` |
 | `values.drop.derive` | `litmus-packages/drop-contracts/derived-option.accept.json`, `litmus-packages/drop-contracts/derive-forwards-mut.accept.json`, `litmus-packages/drop-contracts/derive-same-type-fields.accept.json`, `litmus-packages/drop-contracts/derive-linear-gives.reject.json` |
-| `values.drop.param` | `litmus-packages/drop-contracts/generic-drop-bound.accept.json`, `litmus-packages/drop-contracts/generic-without-needs.reject.json`, `litmus-packages/drop-contracts/conditional-impl-linear.reject.json` |
+| `values.drop.param` | `litmus-packages/drop-contracts/generic-drop-bound.accept.json`, `litmus-packages/drop-contracts/generic-without-needs.reject.json`, `litmus-packages/drop-contracts/conditional-impl-linear.reject.json`, `litmus-packages/drop-contracts/impl-bound-equality.reject.json`, `litmus-packages/drop-contracts/impl-adds-other-bound.reject.json` |
 
 ## Interactions
 
@@ -313,22 +341,22 @@ All 29 cases are paper examples. 25 parse today and 4 await an associated-type e
 The owner's choices are in
 [drop-needs-and-gives](../../issues/drop-needs-and-gives.md): N1
 (containers stay as RFC 0003 left them, decided), N2 (the relaxed bound
-rule), N3 (a `&mut` tuple from its parts, decided: yes) and N4 (defaults
-for associated types, deferred). Each says what it blocks.
+rule), N3 (a `&mut` tuple from its parts, decided: yes), N4 (defaults
+for associated types, deferred), N5 (drop order against permissions) and
+N6 (permission tuples equal up to their parts). Each says what it
+blocks.
 
 Not decided by this RFC, and to be settled before it is accepted or
 listed as out of scope by the owner:
 
-- A static whose type's `drop` has needs. Statics are not dropped today,
-  so nothing changes, but a value moved out of one is.
 - A closure that captures a value whose `drop` has needs. By
   `values.drop.discard` the closure is linear. Whether a closure should
   instead get a derived `Drop` is open.
-- Drop order against permission locals. Locals are dropped newest first.
-  A permission bound after the value that needs it is still in scope at
-  the value's drop only if permissions are not "dropped" in that order.
-  The chapter assumes a `Discard` permission stays usable to the end of
-  its scope.
+- `derive(Drop)` merges by field type, not by permission. Two fields of
+  different types whose drops borrow one permission mutably derive an
+  implementation nobody can call, and the type writes its `drop` by
+  hand. A derive that merged by permission would need the set rule of
+  needs lists.
 - Destructuring a value of a type that implements `Drop` only for some
   instances.
 - A `Discard` permission given by an implicit drop goes unused without a
@@ -343,11 +371,12 @@ inserted drops; the three-way `Discard` rule; `derive(Drop)`. Verification is by
 here, by differential tests of the model against the compiler, and by
 weakening each rule to see its rejected case pass.
 
-An adversarial review was done on 2026-12-10 by a separate agent, on the
-earlier draft that included needs lists. It reported fifteen findings;
-the issue's log lists them and what was done with each. Its findings on
-`drop` are answered in this text. This rewrite, which replaces the list
-by two associated types and adds `perm.tuple.parts`, has not been
-reviewed afresh, so the RFC is
-`draft` again until it has. The review was a
-reading, with no model and no implementation behind it.
+Two adversarial reviews were done on 2026-12-10, each by a separate agent
+that read the proposal and the affected rules: one of the earlier draft
+with needs lists (fifteen findings) and one of this text (eleven). The
+issue's log lists the findings and what was done with each. Both were
+readings, with no model and no implementation behind them. The fixes to
+the second review's findings, among them `values.drop.order` and the
+equality of permission tuples, have not themselves been reviewed. The
+soundness of lending a tuple of places rests on RFC 0024, which is not
+in this tree.

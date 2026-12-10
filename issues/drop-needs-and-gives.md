@@ -18,9 +18,11 @@ conversation.
 | # | Question | Options | Recommended |
 |---|---|---|---|
 | N1 | Does a container get a `Drop`? Blocks how `Vec` is ended | (a) No, as `mem.alloc.heap` says: it is ended by a call that takes the allocator, since an allocator is a runtime value and `drop` takes none. (b) Revisit with RFC 0020, by storing in the container what freeing needs, or by a logical permission that stands for the allocator | **Decided 2026-12-10: (a).** (b) is a separate decision, with the container design |
-| N2 | May a `Drop` implementation bound by `Drop` a parameter the type marks `?Discard`? Blocks `values.drop.param`, `Box`, `Option` and every derive on a generic type | (a) Yes, that one addition to the bounds the type declares. (b) No: keep the core-conformance check (R1g of `witness-table-dictionaries`) exact, and declare such types with `T: ?Discard + Drop`, so they cannot hold a linear value | (a) |
+| N2 | May a `Drop` implementation bound by `Drop` a parameter the type marks `?Discard`? Blocks `values.drop.param`, `Box`, `Option` and every derive on a generic type | (a) Yes, that one addition to the bounds the type declares, with the parameter's `Needs`, `NeedsMut` and `Gives` constrained to `()` at most. (b) No: keep the core-conformance check (R1g of `witness-table-dictionaries`) exact, and declare such types with `T: ?Discard + Drop`, so they cannot hold a linear value | (a) |
 | N3 | May a `&mut` tuple of fungible permissions in a `needs` block be discharged from separate permissions, relaxing `perm.tuple.mut`? Blocks a `NeedsMut` of more than one permission, and a derived `Drop` over fields whose drops borrow mutably | (a) Defer: `NeedsMut` is one permission or `()`, and `derive(Drop)` requires its fields' `NeedsMut` to be `()`. (b) Relax it in this RFC | **Decided 2026-12-10: (b)**, as `perm.tuple.parts`, and with it `NeedsMut` on `Iterator`, the closure traits and `Allocator` (`gen.trait.perm.modes`) |
 | N4 | Should associated types have defaults, so an implementation of `Drop` writes only the types it uses? Blocks nothing, but every implementation of `Iterator`, a closure trait, `Allocator` or `Drop` writes `type NeedsMut = ();` without it | (a) Defer to its own proposal. (b) Add here | (a), soon |
+| N5 | When are a scope's permissions let go, against the drops of its runtime values? Blocks `values.drop.order` and the verdict of any program that binds a permission after the value whose drop needs it | (a) After: runtime values are dropped newest first and each drop may use any permission of the scope; leftover permissions go last. (b) In declaration order with everything else: `let e = entry(); let mut j = journal();` is then rejected, and the user reorders or drops by hand | (a). Permissions erase, so their order has no run-time meaning |
+| N6 | Are permission tuples equal up to their parts, so that `(A)` is `A` and `((), ())` is `()`? Blocks `perm.tuple.parts`, `values.drop.discard` and bounds such as `F::Needs = ()` on adapters | (a) Yes. (b) No: tuples are compared as written, and an adapter over parts that need nothing does not satisfy `Needs = ()` | (a). It is a type equality that only permission tuples have |
 
 ## Log
 
@@ -105,3 +107,25 @@ whether `Iterator`, closures and `Allocator` should have `NeedsMut` as
 
 Accepted by the owner as a known gap: parts that borrow one permission
 mutably, or one shared and one mutably, cannot be combined.
+
+### 2026-12-10, second adversarial review
+
+A separate agent read the rewritten RFC, chapter 49 and the rules they
+lean on, and reported eleven findings. It ran nothing but
+`cargo xtask context`.
+
+| # | Finding | Answer |
+|---|---|---|
+| 1 | Rules that exclude "linear" types let a type whose drop has needs through: `forget<T>(x: T)` accepted `File` | `values.drop.discard` now reads every such rule as "not `Discard`"; rows added |
+| 2 | An implementation bounded by `Drop<Needs = Fs>` passes `u32` by, and the instance is `Discard` by its fields: selection by an associated type | `values.drop.param`: the added bound constrains the three types to `()` only |
+| 3 | `gen.trait.contract` requires an exact restatement; the draft let implementations omit and flatten entries | Implementations restate `needs(&Needs, &mut NeedsMut)` exactly |
+| 4 | Drop order against permission locals, and where `Gives` lands at a block end or a join, changed verdicts and was unstated | `values.drop.order` (N5) |
+| 5 | No normal form for permission tuples: is `((), ())` the same as `()`? | Equal up to parts (N6) |
+| 6 | `derive(Drop)`: recursive types make a cyclic `Needs`; a parameter inside `Maybe<T>` got no bound; merging is by field type, not permission | Recursive types rejected by the derive; the bound goes on every parameter that occurs in a field type; the last is stated as a limit |
+| 7 | A closure using a permission both ways put it in both types; "the traits closures implement" are not standard traits | In `NeedsMut` only; wording fixed |
+| 8 | RFC 0003 is `draft` in this tree; RFC 0024 is not in it | Said so in the RFC |
+| 9 | `perm.tuple.parts`: `()` components, collisions with other entries, whole places | Rewritten |
+| 10 | Rows missing from the revision table | Added |
+| 11 | Four weak examples and four missing rejected cases | Fixed and added |
+
+N5 and N6 are the consequences that are the owner's to decide.

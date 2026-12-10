@@ -7,7 +7,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::perm::Fungible;\n#[derive(Logical, !Discard)]\nstruct Seal;\nimpl Fungible for Seal { logic fn same(a: &Self, b: &Self) -> @(snap(a) === snap(b)) { _ } }\nstruct Guard { slot: u32 }\nimpl Drop for Guard {\n    type Needs = ();\n    type NeedsMut = ();\n    type Gives = Seal;\n    fn drop(&mut self) gives(Seal) { .. }\n}\n#[derive(Drop)]\nstruct Vault { g: Guard }\n"
+    "app/src/lib.prvb": "use std::perm::Fungible;\n#[derive(Logical, !Discard)]\nstruct Seal;\nimpl Fungible for Seal { logic fn same(a: &Self, b: &Self) -> @(snap(a) === snap(b)) { _ } }\nstruct Guard { slot: u32 }\nimpl Drop for Guard {\n    type Needs = ();\n    type NeedsMut = ();\n    type Gives = Seal;\n    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { .. }\n}\n#[derive(Drop)]\nstruct Vault { g: Guard }\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

@@ -7,7 +7,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "trait Source {\n    type Needs: ?Discard + Fungible;\n    type NeedsMut: ?Discard + Fungible;\n    fn next(&mut self) -> u32 needs(&Needs, &mut NeedsMut);\n}\npub fn two<S: Source>(s: &mut S) -> u32 needs(&S::Needs) { s.next() + s.next() }\n"
+    "app/src/lib.prvb": "use std::perm::Fungible;\ntrait Source {\n    type Needs: ?Discard + Fungible;\n    type NeedsMut: ?Discard + Fungible;\n    fn next(&mut self) -> u32 needs(&Needs, &mut NeedsMut);\n}\npub fn two<S: Source>(s: &mut S) -> u32 needs(&S::Needs) { s.next() + s.next() }\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
