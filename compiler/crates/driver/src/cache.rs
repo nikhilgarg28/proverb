@@ -18,7 +18,12 @@ type Digest = [u8; 32];
 
 pub struct TargetCache {
     directory: PathBuf,
-    context: Digest,
+    /// What every configuration of the same packages and target shares:
+    /// the per-item stages, whose keys already cover each item's selected
+    /// text, so a configuration that selects the same item reuses it
+    /// (`issues/configuration-in-every-key.md`).
+    shared: PathBuf,
+    shared_context: Digest,
     source: Mutex<BTreeMap<(&'static str, usize), SourceArchive>>,
 }
 
@@ -67,14 +72,14 @@ pub fn parse(root: &Path, file: &Path, source: &str) -> (Parsed, bool) {
 impl TargetCache {
     pub fn source_memo(&self) -> CheckMemo {
         CheckMemo::new(
-            self.context,
-            self.read("source-core.json").unwrap_or_default(),
+            self.shared_context,
+            self.read_shared("source-core.json").unwrap_or_default(),
         )
     }
 
     pub fn save_source_memo(&self, memo: CheckMemo) {
         if memo.checked != 0 {
-            self.write("source-core.json", &memo.receipts());
+            self.write_shared("source-core.json", &memo.receipts());
         }
     }
 
@@ -91,6 +96,8 @@ impl TargetCache {
             &(options.target, options.test_build, options.needs_entry()),
         );
         encode(&mut hash, &units.len());
+        // the configuration of each unit, kept apart from everything else
+        let mut configuration = blake3::Hasher::new();
         for (unit, edges) in units.iter().zip(edges) {
             // Use encoded path bytes to preserve all supported local path names.
             encode(
@@ -104,12 +111,12 @@ impl TargetCache {
                 ),
             );
             for atoms in [&unit.configuration.declared, &unit.configuration.enabled] {
-                encode(&mut hash, &atoms.len());
+                encode(&mut configuration, &atoms.len());
                 for atom in atoms {
                     use proverb_syntax::configuration::Atom;
                     match atom {
-                        Atom::Flag(flag) => encode(&mut hash, &(flag,)),
-                        Atom::Value(key, value) => encode(&mut hash, &(key, value)),
+                        Atom::Flag(flag) => encode(&mut configuration, &(flag,)),
+                        Atom::Value(key, value) => encode(&mut configuration, &(key, value)),
                     }
                 }
             }
@@ -118,14 +125,21 @@ impl TargetCache {
                 encode(&mut hash, &(alias, id.0, public));
             }
         }
+        let shared_context = *hash.finalize().as_bytes();
+        let mut hash = blake3::Hasher::new();
+        hash.update(&shared_context);
+        hash.update(configuration.finalize().as_bytes());
         let context = *hash.finalize().as_bytes();
-        let directory = resolution
-            .cache_root
-            .join("v1")
-            .join(blake3::Hash::from(context).to_hex().as_str());
+        let at = |digest: Digest| {
+            resolution
+                .cache_root
+                .join("v1")
+                .join(blake3::Hash::from(digest).to_hex().as_str())
+        };
         Some(Self {
-            directory,
-            context,
+            directory: at(context),
+            shared: at(shared_context),
+            shared_context,
             source: Mutex::default(),
         })
     }
@@ -136,13 +150,16 @@ impl TargetCache {
         threads: usize,
         timings: &mut Timings,
     ) -> Result<proverb_erase::Checked<'a>, proverb_erase::Error> {
-        let mut memo = CheckMemo::new(self.context, self.read("core.json").unwrap_or_default());
+        let mut memo = CheckMemo::new(
+            self.shared_context,
+            self.read_shared("core.json").unwrap_or_default(),
+        );
         let result = timings.measure("core-check+erase-prepare", || {
             proverb_erase::Checked::with_memo(program, threads, &mut memo)
         });
         timings.reuse("core-check", memo.reused, memo.checked);
         if result.is_ok() && memo.checked != 0 {
-            self.write("core.json", &memo.receipts());
+            self.write_shared("core.json", &memo.receipts());
         }
         result
     }
@@ -154,6 +171,17 @@ impl TargetCache {
     pub fn write(&self, name: &str, value: &impl Serialize) {
         if let Ok(bytes) = serde_json::to_vec(value) {
             write(&self.directory.join(name), &bytes);
+        }
+    }
+
+    /// A whole-program memo of per-item receipts, shared by configurations.
+    fn read_shared<T: DeserializeOwned>(&self, name: &str) -> Option<T> {
+        serde_json::from_slice(&read(&self.shared.join(name))?).ok()
+    }
+
+    fn write_shared(&self, name: &str, value: &impl Serialize) {
+        if let Ok(bytes) = serde_json::to_vec(value) {
+            write(&self.shared.join(name), &bytes);
         }
     }
 
@@ -188,8 +216,18 @@ impl TargetCache {
             .join(key.to_hex().as_str())
     }
 
+    /// The stages keyed by what an item is, whatever the configuration:
+    /// their revisions hash the item's selected text, its bindings and the
+    /// target. Machine code stays with its configuration.
+    const SHARED_STAGES: [&str; 3] = ["module-signatures", "typed-body", "lowered-body"];
+
     fn source_archive(&self, stage: &str, module: usize) -> PathBuf {
-        self.directory.join(stage).join(module.to_string())
+        let directory = if Self::SHARED_STAGES.contains(&stage) {
+            &self.shared
+        } else {
+            &self.directory
+        };
+        directory.join(stage).join(module.to_string())
     }
 
     pub fn publish_source_artifacts(&self) {
@@ -227,7 +265,9 @@ impl TargetCache {
                 wire.extend_from_slice(bytes);
             }
             let path = self.source_archive(stage, module);
-            if fs::create_dir_all(self.directory.join(stage)).is_ok()
+            if path
+                .parent()
+                .is_some_and(|parent| fs::create_dir_all(parent).is_ok())
                 && write_checked_file(&temporary, &wire).is_ok()
             {
                 let _ = fs::rename(&temporary, path);
