@@ -1087,6 +1087,23 @@ impl CheckedLogicEnv {
         Ok(self.kernel.output(term))
     }
 
+    /// The weak head normal form of an open term under a checked telescope
+    /// that unfolds no named definition: beta, let, iota and primitive
+    /// steps only. A proof-search convenience, not a certificate.
+    pub fn whnf_opaque_in_context<'a>(
+        &mut self,
+        domains: impl IntoIterator<Item = &'a Term>,
+        term: &Term,
+    ) -> Result<Term> {
+        let mut context = self.checked_context(domains)?;
+        let term = self.kernel.input(term)?;
+        self.kernel.infer(&mut context, term)?;
+        let old = std::mem::replace(&mut self.kernel.preserve_definitions, true);
+        let result = self.kernel.whnf(&mut context, term);
+        self.kernel.preserve_definitions = old;
+        result.map(|term| self.kernel.output(term))
+    }
+
     /// The universe level of an open type under a checked telescope.
     pub fn sort_in_context<'a>(
         &mut self,
