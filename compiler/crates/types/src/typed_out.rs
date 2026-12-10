@@ -723,6 +723,7 @@ impl<'a> Emit<'a> {
             result,
             result_parts,
             gives,
+            decreases: None,
             attrs: t::FnAttrs {
                 lang: self.lang_item(decl),
                 ..t::FnAttrs::default()

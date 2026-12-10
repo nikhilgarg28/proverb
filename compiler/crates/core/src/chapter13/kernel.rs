@@ -1865,7 +1865,7 @@ impl<'p> Kernel<'p> {
         out
     }
 
-    fn with_env<T>(
+    pub fn with_env<T>(
         &self,
         f: impl FnOnce(&mut CheckedLogicEnv) -> Result<T, String>,
     ) -> Result<T, String> {
