@@ -252,17 +252,11 @@ impl<'a> ProofCache<'a> {
     /// A function's text with the revisions of what its typed body read
     /// (RFC 0056): what its proofs start from, besides the definitions
     /// admitted before them.
-    pub fn source(
-        &self,
-        checked: &Checked,
-        resolved: &Resolved,
-        function: FnId,
-    ) -> Option<Revision> {
+    pub fn source(&self, checked: &Checked, function: FnId) -> Option<Revision> {
         let current = self.current?;
-        let f = &checked.sigs.fns[function.0 as usize];
-        let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
+
         let mut hash = Hasher::new();
-        hash.update(&current.content(f.file, decl));
+        hash.update(&checked.content(function)?);
         hash.update(&current.list(checked.body_keys(function)?)?);
         Some(*hash.finalize().as_bytes())
     }

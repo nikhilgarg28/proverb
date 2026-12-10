@@ -86,6 +86,8 @@ pub struct Incremental {
     layouts: replay::Revision,
     impl_equalities: bool,
     body_keys: Vec<Option<Vec<keys::Key>>>,
+    /// each function's content hash, where its body was checked
+    contents: Vec<Option<replay::Revision>>,
 }
 
 impl Checked {
@@ -100,6 +102,12 @@ impl Checked {
             incremental.layouts,
             incremental.impl_equalities,
         ))
+    }
+
+    /// The content hash of function `id`'s text, if its body was checked
+    /// with source artifact reuse.
+    pub fn content(&self, id: FnId) -> Option<replay::Revision> {
+        *self.incremental.as_ref()?.contents.get(id.0 as usize)?
     }
 
     /// The keys function `id`'s typed body was stored under, if it was.
@@ -233,6 +241,7 @@ fn run(
         // the keys of the stored entry this body was reused from or added
         // as, for the stages after it (RFC 0056)
         let mut used: Option<Vec<keys::Key>> = None;
+        let mut text: Option<replay::Revision> = None;
         let mut body = || {
             let id = FnId(i as u32);
             let Some((cache, revisions)) = incremental else {
@@ -245,6 +254,7 @@ fn run(
                 return (check::check_fn(&cx, id), None);
             }
             let content = revisions.content(resolved, signature.file, decl);
+            text = Some(content);
             // the key of the stages still keyed by numbering
             let key = revisions.body(resolved, signature, id, content);
             if signature.logic {
@@ -355,7 +365,7 @@ fn run(
             (body, counted.then_some((key, Outcome::Computed)))
         };
         let (result, status) = body();
-        (result, status, used)
+        (result, status, used, text)
     });
     let associated_results = in_parallel(sigs.impls.len(), threads, |i| {
         (0..sigs.impls[i].associated.len())
@@ -398,8 +408,10 @@ fn run(
     };
     let mut differs = Vec::new();
     let mut body_keys = Vec::with_capacity(results.len());
-    for (i, (f, (r, status, used))) in sigs.fns.iter().zip(results).enumerate() {
+    let mut contents = Vec::with_capacity(results.len());
+    for (i, (f, (r, status, used, text))) in sigs.fns.iter().zip(results).enumerate() {
         body_keys.push(used);
+        contents.push(text);
         match status {
             Some((_, Outcome::Reused)) => body_reuse.record(true),
             Some((_, Outcome::Computed)) => body_reuse.record(false),
@@ -468,6 +480,7 @@ fn run(
                 layouts,
                 impl_equalities,
                 body_keys,
+                contents,
             }),
         },
         SourceReuse {
