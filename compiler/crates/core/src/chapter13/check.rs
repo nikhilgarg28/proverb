@@ -3641,6 +3641,9 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
         || !sig.needs.iter().all(|q| !q.perm && q.mode == Mode::Val)
         || sig.erased
         || !sig.generic.is_empty()
+        // what the operation gives is its result's content, not a trusted
+        // statement
+        || !sig.gives.is_empty()
     {
         return false;
     }
@@ -3837,8 +3840,7 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
                 let over = past(&s);
                 (s, over)
             }
-            // `x - y` modulo `2^W` is `(2^W + x) - y`, as `y < 2^W`; the
-            // numeral comes first, as `Nat.add` recurses on its second.
+            // `x - y` modulo `2^W` is `(x + 2^W) - y`, as `y < 2^W`.
             A::Sub if w == wb => {
                 let over = apps(
                     c("Nat.ble", &[]),
@@ -3846,7 +3848,7 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
                 );
                 let s = apps(
                     c("Nat.sub", &[]),
-                    [apps(c("Nat.add", &[]), [lim.clone(), x]), y],
+                    [apps(c("Nat.add", &[]), [x, lim.clone()]), y],
                 );
                 (s, over)
             }
