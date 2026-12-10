@@ -209,8 +209,7 @@
     "std::perm::Abort",
     "contract_perms::guarded",
     "contract_perms::Asserted",
-    "contract_perms::impl#0",
-    "contract_perms::Assurance"
+    "contract_perms::impl#0"
   ],
   "file": 0,
   "node": 96,
@@ -230,15 +229,6 @@
         "path": 3,
         "args": [],
         "indices": []
-      }
-    },
-    {
-      "assoc": {
-        "trait": 5,
-        "name": "Token",
-        "args": [
-          2
-        ]
       }
     }
   ],
@@ -334,7 +324,7 @@
               "needs": [
                 {
                   "perm": {
-                    "ty": 3,
+                    "ty": 1,
                     "mode": "shr"
                   }
                 }

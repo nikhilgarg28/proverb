@@ -74,6 +74,9 @@ enum VarKind {
 struct Var {
     kind: VarKind,
     bound: Option<Ty>,
+    /// a type parameter of a logic function: a runtime value given for
+    /// it is its model, whatever its type
+    model: bool,
 }
 
 /// Why an expression is expected to have a type: a place to point at, and
@@ -279,6 +282,10 @@ pub struct Lending {
 pub struct BodyCall {
     pub function: FnId,
     pub arguments: Vec<Ty>,
+    /// The type of each permission entry of the callee's contract at this
+    /// call, by the entry's node: its type at the call's arguments, with
+    /// the projections known here replaced by their values.
+    pub contract: Vec<(u32, Ty)>,
     /// What meets each bound of the callee, in the order of its
     /// `bounds`; `None` when this stage could not find it.
     pub impls: Option<Vec<CallImpl>>,
@@ -653,6 +660,7 @@ pub(crate) fn check_associated(cx: &Cx<'_>, id: ImplId, k: usize) -> FnResult {
         visibility_file: imp.file,
         generics: imp.generics.clone(),
         logical_results: Vec::new(),
+        logical_tys: Vec::new(),
         receiver: None,
         written_receiver: None,
         params: Vec::new(),
@@ -753,6 +761,7 @@ pub(crate) fn check_struct(cx: &Cx<'_>, item: ItemId) -> FnResult {
         visibility_file: adt.file,
         generics: adt.generics.clone(),
         logical_results: Vec::new(),
+        logical_tys: Vec::new(),
         receiver: None,
         written_receiver: None,
         params: Vec::new(),
@@ -895,7 +904,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     fn fresh(&mut self, kind: VarKind) -> Ty {
-        self.vars.push(Var { kind, bound: None });
+        self.vars.push(Var {
+            kind,
+            bound: None,
+            model: false,
+        });
         self.mk(Kind::Var(self.vars.len() as u32 - 1))
     }
 
@@ -1413,8 +1426,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // type is expected, as a generic parameter's, it is the model's
         // (`types.logical.model.structural`)
         let found = match ety {
-            Some(ety) if self.logic && self.unknown_var(ety) => {
-                self.scalar_model(found).unwrap_or(found)
+            Some(ety) if self.logic && self.unknown_var(ety) && !self.logic_result(n) => {
+                let any = matches!(self.tys.kind(self.shallow(ety)), Kind::Var(i) if self.vars[i as usize].model);
+                self.scalar_model(found, any).unwrap_or(found)
             }
             _ => found,
         };
@@ -1787,14 +1801,55 @@ impl<'c, 'r> Fcx<'c, 'r> {
         matches!(self.tys.kind(t), Kind::Var(i) if self.vars[i as usize].kind == VarKind::Any)
     }
 
+    /// Whether `n` is a call of a logic function, or an operator that is
+    /// one: its value is logical already, not a runtime value to model.
+    fn logic_result(&self, n: Node<'r>) -> bool {
+        let index = n.index();
+        self.calls
+            .iter()
+            .rev()
+            .any(|(at, fid, _)| *at == index && self.cx.sigs.fns[fid.0 as usize].logic)
+    }
+
     /// The model of a runtime scalar: `Int` for a signed integer, `Nat`
-    /// for an unsigned one and a `char`; `None` for any other type.
-    fn scalar_model(&mut self, t: Ty) -> Option<Ty> {
+    /// for an unsigned one and a `char`; with `abstract_too`, that of a
+    /// parameter or a projection too; `None` for any other type. A
+    /// constructor's type arguments stay runtime types, as its value's
+    /// model is the constructor over their models.
+    fn scalar_model(&mut self, t: Ty, abstract_too: bool) -> Option<Ty> {
         let t = self.shallow(t);
         match self.tys.kind(t) {
             Kind::Int(_) | Kind::Char => self.number(t),
+            _ if !abstract_too => None,
+            // a parameter's or a projection's value is its model,
+            // `<T as Model>::M` (`types.logical.model`); a projection of
+            // `Model` itself is a model already
+            // a logic function's own parameters are logical types
+            // already: their values are themselves
+            Kind::Param(_) if self.f.logic => None,
+            Kind::Param(_) => self.model_projection(t),
+            Kind::Associated(id, ..) if Some(id) != self.cx.sigs.model_trait => {
+                self.model_projection(t)
+            }
             _ => None,
         }
+    }
+
+    /// `<t as Model>::M`, as far as it is known here.
+    fn model_projection(&mut self, t: Ty) -> Option<Ty> {
+        let model = self.cx.sigs.model_trait?;
+        let member = self
+            .cx
+            .sigs
+            .traits
+            .get(&model)?
+            .associated
+            .iter()
+            .find(|a| a.name == "M")?
+            .token;
+        let l = self.tys.mk_list(&[t]);
+        let p = self.mk(Kind::Associated(model, member, l));
+        Some(self.resolved_type(p))
     }
 
     /// A runtime value whose model is not computed here yet: a struct,
@@ -1862,8 +1917,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         self.unknown()
                     };
                 }
-                // on a model this stage does not compute, the operator is
-                // its trait's member (`ops.trait.logic`), not checked yet
+                // on any other logical type, the operator is its trait's
+                // member (`ops.trait.logic`)
+                if self.numbers(lt, rt).is_none()
+                    && let Some(t) = self.logic_operator(n, op, lt, rt)
+                {
+                    return t;
+                }
                 if self.model_pending(lt) || self.model_pending(rt) {
                     return self.unknown();
                 }
@@ -1891,6 +1951,55 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             _ => self.runtime_binary(n, l, r, op, span),
         }
+    }
+
+    /// `a + b` in logical code on operands other than numbers: a call of
+    /// the member of the operator's trait, `Sum::sum(a, b)`
+    /// (`ops.trait.logic`). `None` when the standard library does not
+    /// declare the trait.
+    fn logic_operator(&mut self, n: Node<'r>, op: &str, lt: Ty, rt: Ty) -> Option<Ty> {
+        let item = match op {
+            "+" => "logic.sum",
+            "-" => "logic.difference",
+            "*" => "logic.product",
+            "/" => "logic.quotient",
+            "%" => "logic.remainder",
+            "&" => "logic.intersection",
+            "|" => "logic.union",
+            "^" => "logic.symmetric_difference",
+            "<<" => "logic.shift_left",
+            ">>" => "logic.shift_right",
+            _ => return None,
+        };
+        self.logic_member(n, item, &[lt, rt])
+    }
+
+    /// A call of the one member of the operator trait that is the language
+    /// item `item`, on operands of these types, each its model; `None`
+    /// when the standard library does not declare the trait.
+    fn logic_member(&mut self, n: Node<'r>, item: &str, operands: &[Ty]) -> Option<Ty> {
+        let sigs = self.cx.sigs;
+        let interface = self.cx.reader.resolved.world.lang_item(item)?;
+        let &[fid] = sigs.traits.get(&interface)?.methods.as_slice() else {
+            return None;
+        };
+        let f = &sigs.fns[fid.0 as usize];
+        if f.params.len() != operands.len() {
+            return None;
+        }
+        let targs = self.instantiate(f);
+        for (i, (&t, p)) in operands.iter().zip(&f.params).enumerate() {
+            // a runtime operand is its model (`types.logical.model.structural`)
+            let t = self.scalar_model(t, true).unwrap_or(t);
+            // `Self`, then the trait's parameters, `Rhs`
+            if let Some(&v) = targs.get(i) {
+                self.unify(v, t);
+            }
+            let formal = self.tys.subst(p.ty, &targs);
+            self.unify(formal, t);
+        }
+        self.calls.push((n.index(), fid, targs.clone()));
+        Some(self.tys.subst(f.ret, &targs))
     }
 
     /// The right operand of a comparison in logical code, against the left
@@ -2126,11 +2235,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         let mut calls = std::mem::take(&mut self.calls);
         let mut call_impls: Vec<Option<Vec<CallImpl>>> = Vec::with_capacity(calls.len());
+        let mut call_contracts: Vec<Vec<(u32, Ty)>> = Vec::with_capacity(calls.len());
         for (node, fid, arguments) in &mut calls {
             for t in arguments.iter_mut() {
                 *t = self.final_type(*t);
             }
             let callee = &self.cx.sigs.fns[fid.0 as usize];
+            let mut contract = Vec::new();
+            if self.cx.locals {
+                for e in &callee.contract_tys {
+                    let t = self.tys.subst(e.ty, arguments);
+                    contract.push((e.node, self.resolved_type(t)));
+                }
+            }
+            call_contracts.push(contract);
             let span = self.cx.reader.tree(self.file).node(*node).span();
             if callee.bounds.is_empty() {
                 call_impls.push(Some(Vec::new()));
@@ -2178,7 +2296,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 // what the solver cannot represent may still be met
                 // directly: by the caller's own requirements, or by the
                 // implementation whose head is the requirement itself
-                Err(_) if self.cx.locals => {
+                Err(_e) if self.cx.locals => {
                     if let Some(picked) = self.direct_evidence(&required, 0) {
                         let found = self.call_impls(&required, &picked, 0);
                         if let Some(found) = &found {
@@ -2199,6 +2317,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         for (_, member, arguments) in &comparison_calls {
             let impls = self.member_impls(*member, arguments);
             call_impls.push(impls);
+            call_contracts.push(Vec::new());
         }
         calls.extend(comparison_calls);
         let mut locals: Vec<(Span, String, String)> = Vec::new();
@@ -2246,12 +2365,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let calls = calls
                 .into_iter()
                 .zip(call_impls)
-                .map(|((node, function, arguments), impls)| {
+                .zip(call_contracts)
+                .map(|(((node, function, arguments), impls), contract)| {
                     (
                         node,
                         BodyCall {
                             function,
                             arguments,
+                            contract,
                             impls,
                         },
                     )
@@ -2411,8 +2532,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         Some(picked)
     }
 
-    /// The requirements the caller assumes: its bounds, and the
-    /// supertraits of each, transitively.
+    /// The requirements the caller assumes: its bounds, and what each
+    /// requires (supertraits and `where` clauses), transitively.
     fn assumed_requirements(&mut self) -> Vec<TraitApplication> {
         let mut out: Vec<TraitApplication> = Vec::new();
         let mut todo: Vec<TraitApplication> = self.f.bounds.clone();
@@ -2424,21 +2545,44 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let args: Vec<Ty> = std::iter::once(b.receiver)
                     .chain(b.arguments.iter().copied())
                     .collect();
+                // its supertraits and its `where` clauses, whatever their
+                // receiver (`gen.trait.assoc-bound`)
                 for sup in &t.bounds {
-                    if self.tys.kind(sup.receiver) == Kind::Param(0) {
-                        todo.push(TraitApplication {
-                            interface: sup.interface,
-                            receiver: self.tys.subst(sup.receiver, &args),
-                            arguments: sup
-                                .arguments
-                                .iter()
-                                .map(|t| self.tys.subst(*t, &args))
-                                .collect(),
-                        });
-                    }
+                    todo.push(TraitApplication {
+                        interface: sup.interface,
+                        receiver: self.tys.subst(sup.receiver, &args),
+                        arguments: sup
+                            .arguments
+                            .iter()
+                            .map(|t| self.tys.subst(*t, &args))
+                            .collect(),
+                    });
                 }
             }
             out.push(b);
+        }
+        // a bound on a type parameter is met by its model too: a trait's
+        // logic members are read over each type's model (`logic.model`),
+        // so a logic function called with `<T as Model>::M` uses `T`'s
+        if let Some(model) = self.cx.sigs.model_trait {
+            let params: Vec<TraitApplication> = out
+                .iter()
+                .filter(|b| {
+                    b.interface != model && matches!(self.tys.kind(b.receiver), Kind::Param(_))
+                })
+                .cloned()
+                .collect();
+            let mut images = Vec::with_capacity(params.len());
+            for b in params {
+                if let Some(receiver) = self.model_projection(b.receiver) {
+                    images.push(TraitApplication { receiver, ..b });
+                }
+            }
+            for b in images {
+                if !out.contains(&b) {
+                    out.push(b);
+                }
+            }
         }
         out
     }
@@ -2469,6 +2613,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             &required,
         ) {
             Ok(crate::queries::CallEvidence::Satisfied(_, picked)) => {
+                self.call_impls(&required, &picked, 0)
+            }
+            // as for a call: what the solver cannot represent may still be
+            // met directly
+            Err(_) => {
+                let picked = self.direct_evidence(&required, 0)?;
                 self.call_impls(&required, &picked, 0)
             }
             _ => None,
@@ -3909,7 +4059,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .iter()
             .map(|g| {
                 if g.kind == GenericKind::Type || g.opaque_index.is_some() {
-                    self.fresh(VarKind::Any)
+                    let v = self.fresh(VarKind::Any);
+                    self.vars.last_mut().unwrap().model = f.logic;
+                    v
                 } else {
                     self.unknown()
                 }
@@ -4652,6 +4804,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     fn call_value(&mut self, callee: Node<'r>, at: Node<'r>, args: &[Node<'r>]) -> Ty {
         let t = self.check(callee, None);
+        // a proof of a `forall` applied to values: a proof of its body at
+        // them, whose proposition the kernel finds (`logic.prop.forall`)
+        if self.tys.kind(t) == Kind::Proof {
+            let was = std::mem::replace(&mut self.logic, true);
+            for a in args {
+                let t = self.check(*a, None);
+                self.absorb(t);
+            }
+            self.logic = was;
+            return t;
+        }
         if matches!(
             self.tys.kind(t),
             Kind::Int(_)
@@ -6369,6 +6532,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         }
                         return int;
                     }
+                    // on any other logical type, its trait's member
+                    if !matches!(
+                        self.kind(t),
+                        Kind::Prop | Kind::Bool | Kind::Var(_) | Kind::Unknown | Kind::Error
+                    ) && let Some(t) = self.logic_member(n, "logic.complement", &[t])
+                    {
+                        return t;
+                    }
                     if self.model_pending(t) {
                         return self.unknown();
                     }
@@ -6391,7 +6562,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     if matches!(self.kind(t), Kind::Unknown | Kind::Error) {
                         return t;
                     }
-                    // `Negation` on a model not computed here (`ops.trait.logic`)
+                    // on any other logical type, its trait's member
+                    // (`ops.trait.logic`)
+                    if self.number(t).is_none()
+                        && let Some(t) = self.logic_member(n, "logic.negation", &[t])
+                    {
+                        return t;
+                    }
                     if self.model_pending(t) {
                         return self.unknown();
                     }

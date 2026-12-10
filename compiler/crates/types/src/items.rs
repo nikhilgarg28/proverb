@@ -181,6 +181,10 @@ pub struct FnSig {
     pub generics: Vec<Generic>,
     /// Opaque logical results of sealed, trusted std declarations.
     pub logical_results: Vec<Generic>,
+    /// The type each logical parameter in `generics` is a value of, its
+    /// first bound (`p: Prop`), in the same order; `None` for others.
+    #[serde(default)]
+    pub logical_tys: Vec<Option<Ty>>,
     /// `self`, `&self` or `&mut self`, and the deed of `self`
     pub receiver: Option<(Mode, u32)>,
     /// The argument in an explicit `self: T` receiver. The method owner stays `Self`.
@@ -1066,11 +1070,33 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             self.unknown()
         }
     }
-    fn bounds(&mut self) -> Vec<TraitApplication> {
+    /// The trait bounds of a declaration: its generic parameters' bounds,
+    /// then the predicates of its `where` clause, whatever their receiver
+    /// (`gen.trait.assoc-bound`).
+    fn bounds(&mut self, decl: Node<'r>) -> Vec<TraitApplication> {
         let mut out = vec![];
         for (i, p) in self.generics.iter().enumerate() {
             let receiver = self.interner.mk(Kind::Param(i as u32));
             out.extend(self.requirements(receiver, &p.bound_nodes));
+        }
+        for predicate in decl
+            .child(K::WhereClause)
+            .into_iter()
+            .flat_map(|w| w.children())
+            .filter(|w| w.kind() == K::WherePred)
+        {
+            let Some(receiver) = predicate.children().find(|c| is_type_node(c.kind())) else {
+                continue;
+            };
+            let receiver = self.ty(receiver);
+            let nodes = predicate
+                .child(K::Bounds)
+                .into_iter()
+                .flat_map(|b| b.children())
+                .filter(|b| b.kind() == K::Bound)
+                .map(|b| b.index())
+                .collect::<Vec<_>>();
+            out.extend(self.requirements(receiver, &nodes));
         }
         out
     }
@@ -2318,7 +2344,7 @@ fn collect_file(
                 _ => {}
             }
         }
-        let bounds = lower.bounds();
+        let bounds = lower.bounds(decl);
         sigs.adts.insert(
             id,
             AdtSig {
@@ -2439,7 +2465,7 @@ fn collect_file(
             arguments,
         };
         lower.trait_context = Some(app.clone());
-        let mut bounds = lower.bounds();
+        let mut bounds = lower.bounds(decl);
         let inherited = decl
             .child(K::Bounds)
             .into_iter()
@@ -2616,6 +2642,9 @@ fn merge(
                 }
                 f.self_ty = f.self_ty.map(&mut mv);
                 f.written_receiver = f.written_receiver.map(&mut mv);
+                for t in f.logical_tys.iter_mut().flatten() {
+                    *t = mv(*t);
+                }
                 for b in &mut f.bounds {
                     b.receiver = mv(b.receiver);
                     for t in &mut b.arguments {
@@ -2861,7 +2890,7 @@ fn implementation(
         }),
         _ => None,
     };
-    let bounds = lower.bounds();
+    let bounds = lower.bounds(n);
     let associated = lower.associated(n, None);
     // A class is derived by the compiler, never implemented
     // (`types.class.derive.compiler`).
@@ -3155,7 +3184,7 @@ fn function(
                         Kind::Std(Std::Alive | Std::Deed, _)
                     )
                 }));
-    let bounds = lower.bounds();
+    let bounds = lower.bounds(n);
     let mut record_entries = |clause| {
         contract_entries(n, clause)
             .enumerate()
@@ -3219,6 +3248,16 @@ fn function(
             })
         })
         .collect();
+    let logical_tys = generics
+        .iter()
+        .map(|g| {
+            if g.kind != GenericKind::Logical || g.opaque_index.is_some() {
+                return None;
+            }
+            let bound = reader.tree(file).node(*g.bound_nodes.first()?);
+            Some(lower.ty(bound.child(K::PathType)?))
+        })
+        .collect();
     let id = FnId(sigs.fns.len() as u32);
     sigs.fns.push(FnSig {
         name: name.map_or_else(String::new, |n| n.text(text).to_string()),
@@ -3229,6 +3268,7 @@ fn function(
         visibility_file: file,
         generics,
         logical_results,
+        logical_tys,
         receiver,
         written_receiver,
         params,

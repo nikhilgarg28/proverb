@@ -12,6 +12,36 @@ only the current rules; the history lives here.
   for its marker traits. `mod.std.builtin` and the prelude table of
   `mod.prelude` say so; nothing else changes.
 
+### Trait interfaces over model types (`core.check.trait`)
+
+- A trait's logical members see each type by its model: an
+  implementation's witness has the interface at the model types of its
+  receiver, arguments and associated types, so `impl Add for u32` states
+  `add_ok` over `Nat`. Structs and enums name their model inductive.
+- A type parameter brings a model type variable and a model function
+  besides its snapshot type, which instantiation replaces by the argument's
+  model type and model, so a member contract over `ModelOf<Self>` holds at
+  `u32` as a statement about `Nat`.
+- An implementation's function matches its member's contract up to
+  conversion, so it may restate the contract with logic fns unfolded
+  (`gen.trait.contract.restate`, RFC 0041).
+
+### Termination of implementations by their form ([RFC 0044](design/rfcs/0044-impl-termination.md))
+
+- An implementation's bounds, and the projections in its associated type
+  definitions, must be below its head: a smaller receiver, or a receiver
+  no larger and a smaller whole goal (`core.check.impl.founded`,
+  `core.check.impl.founded.assoc`). No projection appears in a bound or
+  head, and a bound fixes an associated type only to types built from the
+  head's parameters.
+- The traits a trait requires, through supertraits and `where` clauses,
+  form no cycle (`core.check.trait.acyclic`).
+- A derived implementation is bounded `P: Tr` for each parameter its
+  fields mention (`gen.derive.impl`); a type's structural model is
+  indexed by its own parameters.
+- The size-change analysis is gone: trait resolution needs no
+  termination check beyond these forms.
+
 ### Core forms for abort, absurd and proved-primitive obligations ([RFC 0038](design/rfcs/0038-core-abort-absurd-prim-bounds.md))
 
 - `abort &k` borrows the root permission `Abort`; `absurd t` ends a path
