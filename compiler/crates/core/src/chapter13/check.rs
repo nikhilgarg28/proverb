@@ -3982,6 +3982,9 @@ pub fn check_program_with(p: &Program, search: Option<&dyn Search>) -> Chk<super
     if let Some(e) = k.admission_error() {
         return Err(CoreError::new(Rule::SyntaxDecls, e));
     }
+    // termination by form (RFC 0044) and finite types (RFC 0045)
+    super::founded::founded_ok(p)?;
+    super::founded::finite_ok(p)?;
     copy_decls_ok(p)?;
     for (name, sig) in &p.fns {
         if let Some(i) = sig.intrinsic {
