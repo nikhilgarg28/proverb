@@ -289,6 +289,73 @@ pub(super) fn derive(
     l: &[(String, c::LogicalTy)],
     a: &c::LogicalTy,
 ) -> Option<c::Tm> {
+    derive_here(k, l, a).or_else(|| forward_step(k, l, a))
+}
+
+/// The name of a fact [`forward_step`] adds.
+const FORWARD: &str = "$forward";
+
+/// The goal with the facts that one modus ponens step adds: for each fact
+/// `h : p -> q` in scope (a conjunction's part included) and a fact
+/// `a : p` there, the fact `q`, as `(fun (x: q) => ..) (h a)`. Once per
+/// search, and only where the facts are syntactically the premise, so it
+/// costs a scan where the other steps have failed.
+fn forward_step(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    a: &c::LogicalTy,
+) -> Option<c::Tm> {
+    if l.iter().any(|(x, _)| x.starts_with(FORWARD)) {
+        return None;
+    }
+    let known = facts(l);
+    let mut added: Vec<(c::Tm, c::Tm)> = vec![];
+    for (h, t) in &known {
+        let c::Tm::Pi { domain, body } = t else {
+            continue;
+        };
+        let Some(q) = super::holes::unshift(body, 1) else {
+            continue;
+        };
+        if q == konst("False")
+            || known.iter().any(|(_, u)| *u == q)
+            || added.iter().any(|(_, u)| *u == q)
+        {
+            continue;
+        }
+        let Some((p, _)) = known.iter().find(|(_, u)| u == &**domain) else {
+            continue;
+        };
+        added.push((apps(h.clone(), [p.clone()]), q));
+    }
+    if added.is_empty() {
+        return None;
+    }
+    let names: Vec<String> = (0..added.len()).map(|i| format!("{FORWARD}{i}")).collect();
+    let mut wider = l.to_vec();
+    for (x, (_, q)) in names.iter().zip(&added) {
+        wider.push((x.clone(), c::LogicalTy::Ty { r#type: q.clone() }));
+    }
+    let mut t = derive_here(k, &wider, a)?;
+    // each added fact bound to its proof, innermost last
+    for (x, (proof, q)) in names.iter().zip(&added).rev() {
+        let body = abstract_var(&t, x, 0)?;
+        t = c::Tm::App {
+            f: Box::new(c::Tm::Lam {
+                domain: Box::new(q.clone()),
+                body: Box::new(body),
+            }),
+            a: Box::new(proof.clone()),
+        };
+    }
+    Some(t)
+}
+
+fn derive_here(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    a: &c::LogicalTy,
+) -> Option<c::Tm> {
     let c::LogicalTy::Ty { r#type: goal } = a else {
         return fact(k, l, a);
     };
@@ -296,6 +363,13 @@ pub(super) fn derive(
     if let c::Tm::LetE { value, body, .. } = goal {
         let goal = super::holes::instantiate(body, value);
         return derive(k, l, &c::LogicalTy::Ty { r#type: goal });
+    }
+    // A `match` goal on a known value is its arm: the recursor reduces by
+    // iota, unfolding no definition.
+    if spine(goal).is_some_and(|(h, _, _)| h.ends_with(".rec"))
+        && let Some(arm) = k.reduce_head(l, goal)
+    {
+        return derive(k, l, &c::LogicalTy::Ty { r#type: arm });
     }
     if let Some(t) = fact(k, l, a)
         .or_else(|| equation(k, l, goal))
@@ -312,6 +386,7 @@ pub(super) fn derive(
         .or_else(|| complete(k, l, goal))
         .or_else(|| intro(k, l, goal))
         .or_else(|| cases(k, l, goal))
+        .or_else(|| bool_split(k, l, goal))
     {
         return Some(t);
     }
@@ -1303,6 +1378,85 @@ fn cases(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm) 
         return Some(proof);
     }
     None
+}
+
+/// A goal `X = v` on `Bool` by cases on a `Bool` atom `b` of `X` that a
+/// fact in scope states something of (`b = true` in it) and that no fact
+/// decides yet: the goal from `b = false`, and from `b = true`, joined by
+/// `Bool.rec` at `fun x => b = x -> goal` and `Eq.refl b`. A connective's
+/// value under one of its operands' cases (`!r` from what `r` means).
+fn bool_split(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::Tm,
+) -> Option<c::Tm> {
+    use super::holes::shift;
+    let Some(("Eq", [1], args)) = spine(goal) else {
+        return None;
+    };
+    let [ty, x, _] = args.as_slice() else {
+        return None;
+    };
+    if **ty != c::kernel::bool_ty() {
+        return None;
+    }
+    fn atoms<'t>(t: &'t c::Tm, out: &mut Vec<&'t c::Tm>) {
+        match spine(t) {
+            Some(("Bool.not" | "Bool.and" | "Bool.or", _, args)) => {
+                for a in args {
+                    atoms(a, out);
+                }
+            }
+            Some(("Bool.true" | "Bool.false", _, _)) => {}
+            _ => out.push(t),
+        }
+    }
+    let mut found = vec![];
+    atoms(x, &mut found);
+    let facts = facts(l);
+    let is = |b: &c::Tm, v: bool| c::kernel::eq(c::kernel::bool_ty(), b.clone(), bool_const(v));
+    let b = found.into_iter().find(|b| {
+        let (yes, no) = (is(b, true), is(b, false));
+        !facts.iter().any(|(_, u)| *u == yes || *u == no)
+            && facts.iter().any(|(_, u)| occurs(&yes, u))
+    })?;
+    let branch = |v: bool| -> Option<c::Tm> {
+        let h = format!("$split{}", l.len());
+        let mut inner = l.to_vec();
+        inner.push((h.clone(), c::LogicalTy::Ty { r#type: is(b, v) }));
+        let p = derive(
+            k,
+            &inner,
+            &c::LogicalTy::Ty {
+                r#type: goal.clone(),
+            },
+        )?;
+        Some(c::Tm::Lam {
+            domain: Box::new(is(b, v)),
+            body: Box::new(abstract_var(&p, &h, 0)?),
+        })
+    };
+    let (no, yes) = (branch(false)?, branch(true)?);
+    // `fun x: Bool => b = x -> goal`
+    let motive = c::Tm::Lam {
+        domain: Box::new(c::kernel::bool_ty()),
+        body: Box::new(c::Tm::Pi {
+            domain: Box::new(c::kernel::eq(
+                c::kernel::bool_ty(),
+                shift(b, 1),
+                c::Tm::Bound { i: 0 },
+            )),
+            body: Box::new(shift(goal, 2)),
+        }),
+    };
+    let refl = apps(
+        c::kernel::c("Eq.refl", &[1]),
+        [c::kernel::bool_ty(), b.clone()],
+    );
+    Some(apps(
+        c::kernel::c("Bool.rec", &[0]),
+        [motive, no, yes, b.clone(), refl],
+    ))
 }
 
 /// Any goal from facts `n : P -> False` and `p : P` both in scope (the
