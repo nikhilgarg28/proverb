@@ -1,0 +1,13 @@
+{
+  "question": "Is a child of a spec written as a nested spec and completed by a nested implementation?",
+  "spec": [
+    "mod.spec.items",
+    "mod.spec"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod outer {\n    pub spec mod inner { pub fn f() -> u32; }\n}\nimpl mod outer {\n    impl mod inner { fn f() -> u32 { 1 } }\n}\n"
+  }
+}

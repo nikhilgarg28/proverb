@@ -23,8 +23,20 @@ pub const TRUSTED_DECLARATION: Code = Code(115);
 pub const MISPLACED_DEFAULT: Code = Code(116);
 pub const PATTERN_BINDINGS: Code = Code(119);
 
+/// Module specs (RFC 0051), one code per rule of chapter 51.
+pub const SPEC_PAIRING: Code = Code(120);
+pub const SPEC_ITEMS: Code = Code(121);
+pub const SPEC_CLOSED: Code = Code(122);
+pub const SPEC_FINAL: Code = Code(123);
+pub const SPEC_RESTATE: Code = Code(124);
+pub const SPEC_PRIVATE: Code = Code(126);
+pub const SPEC_COMPLETE: Code = Code(127);
+
 /// The warnings of this crate (`Wnnnn`), which reject nothing.
 pub const UNUSED_IMPORT: Code = Code::warning(1);
+/// A module whose spec has open items and no implementation
+/// (`mod.spec.complete`).
+pub const INCOMPLETE_MODULE: Code = Code::warning(6);
 
 /// Every code this crate reports.
 pub const ALL: &[Code] = &[
@@ -46,5 +58,13 @@ pub const ALL: &[Code] = &[
     TRUSTED_DECLARATION,
     PATTERN_BINDINGS,
     MISPLACED_DEFAULT,
+    SPEC_PAIRING,
+    SPEC_ITEMS,
+    SPEC_CLOSED,
+    SPEC_FINAL,
+    SPEC_RESTATE,
+    SPEC_PRIVATE,
+    SPEC_COMPLETE,
     UNUSED_IMPORT,
+    INCOMPLETE_MODULE,
 ];

@@ -48,6 +48,11 @@ pub const TRAIT_REQUIRES_ITSELF: Code = Code(247);
 pub const INFINITE_SIZE: Code = Code(248);
 pub const UNFOLD_NOT_OPENABLE: Code = Code(249);
 pub const UNFOLD_ACCESS: Code = Code(250);
+/// RFC 0051 `mod.spec.restate`: an implementation's copy of an open
+/// function, or a restating `impl` block, differs from the spec
+pub const SPEC_RESTATE: Code = Code(251);
+/// RFC 0051 `mod.spec.fields`: an open struct's listed fields differ
+pub const SPEC_FIELDS: Code = Code(252);
 /// RFC 0050 U2: a parameter nothing uses
 pub const UNUSED_PARAMETER: Code = Code::warning(2);
 /// RFC 0050 U2: a local name nothing uses
@@ -98,6 +103,8 @@ pub const ALL: &[Code] = &[
     INFINITE_SIZE,
     UNFOLD_NOT_OPENABLE,
     UNFOLD_ACCESS,
+    SPEC_RESTATE,
+    SPEC_FIELDS,
     UNUSED_PARAMETER,
     UNUSED_LOCAL,
     BINDING_NAMED_AS_VARIANT,

@@ -390,6 +390,9 @@ fn run(
     let emit_function = |i: usize| {
         (!unlowered_std(sigs.fns[i].file) || source_std.functions[i])
             && !unused_imports.contains(&FnId(i as u32))
+            // a spec's open declaration: the module's function is the
+            // implementation's copy (RFC 0051)
+            && sigs.fns[i].restated_by.is_none()
     };
     let mut adts: Vec<(&ItemId, &proverb_types::AdtSig)> = sigs.adts.iter().collect();
     adts.sort_by_key(|(id, _)| id.0);

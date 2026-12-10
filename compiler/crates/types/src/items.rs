@@ -239,6 +239,17 @@ pub struct FnSig {
     /// The references in the signature that took defaults.
     #[serde(default)]
     pub filled: Vec<Filled>,
+    /// For an open function of a spec, the implementation's copy that
+    /// completes it (`mod.spec.restate`, RFC 0051). Its signature is
+    /// compared with the copy's; it is neither checked as a body nor
+    /// emitted, and the module's item is the copy.
+    #[serde(default)]
+    pub restated_by: Option<FnId>,
+    /// For the implementation's copy of an open function or member of a
+    /// spec, the spec's declaration it restates: the reverse of
+    /// `restated_by`.
+    #[serde(default)]
+    pub restates: Option<FnId>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -608,6 +619,50 @@ impl<'r> Reader<'r> {
     pub fn node(&self, file: FileId, node: u32) -> proverb_syntax::Node<'r> {
         crate::record::record(crate::record::Dep::At(file, node));
         self.resolved.world.file(file).parsed.tree.node(node)
+    }
+
+    /// Whether `at` is in a spec outside every function body, where
+    /// `mod.spec.closed` applies (RFC 0051). It reads only the file.
+    pub fn in_spec_signature(&self, file: FileId, at: Span) -> bool {
+        // Most files hold no spec: answer them without recording, since a
+        // body's check depends on its own file already.
+        if self.resolved.world.spec_blocks.is_empty() || !self.resolved.world.is_spec_block(file) {
+            return false;
+        }
+        crate::record::record(crate::record::Dep::File(file));
+        self.resolved.in_spec_signature(file, at)
+    }
+
+    /// For a field of an open struct of a spec, whether the spec lists it;
+    /// `None` for any other struct (`mod.spec.fields`). It reads the
+    /// struct and the spec's file.
+    pub fn listed_in_spec(&self, item: ItemId, field: &str) -> Option<bool> {
+        crate::record::record(crate::record::Dep::Item(item));
+        let &(spec, _) = self.resolved.world.spec_declarations.get(&item)?;
+        crate::record::record(crate::record::Dep::File(spec));
+        self.resolved.listed_in_spec(item, field)
+    }
+
+    /// Whether a file is written inside an implementation (`mod.spec`).
+    /// The answer follows the chain of files that declare it, which a
+    /// change of the file's own module declaration changes.
+    pub fn inside_implementation(&self, file: FileId) -> bool {
+        crate::record::record(crate::record::Dep::File(file));
+        self.resolved.inside_implementation(file)
+    }
+
+    /// Whether a trait is out of reach of the spec of a file's module
+    /// (`mod.spec.closed`): declared inside an implementation, or brought
+    /// into scope only by imports written inside one. The answer depends
+    /// on the imports of every file of the module, and on the trait.
+    pub fn implementation_trait(&self, file: FileId, trait_id: ItemId) -> Option<&'static str> {
+        let world = &self.resolved.world;
+        let module = world.file(file).module;
+        for &f in &world.module(module).files {
+            crate::record::record(crate::record::Dep::File(f));
+        }
+        crate::record::record(crate::record::Dep::Item(trait_id));
+        self.resolved.implementation_trait(module, trait_id)
     }
 
     /// What the name at a token refers to.
@@ -2113,7 +2168,15 @@ fn generics_of(reader: &Reader<'_>, id: ItemId) -> Vec<Generic> {
 /// `Logical`; and where the class is written.
 pub(crate) fn declared_class(reader: &Reader<'_>, id: ItemId) -> (bool, bool, bool, Option<Span>) {
     let item = reader.resolved().world.item(id);
-    let decl = reader.node(item.file, item.node);
+    // An open struct of a spec has its classes where the spec writes them
+    // (`mod.spec.fields`, RFC 0051).
+    let specs = &reader.unrecorded().world.spec_declarations;
+    let (file, node) = if specs.is_empty() {
+        (item.file, item.node)
+    } else {
+        specs.get(&id).copied().unwrap_or((item.file, item.node))
+    };
+    let decl = reader.node(file, node);
     // A permission record is logical without saying so.
     let (mut copy, mut not_discard, mut logical) =
         (false, false, proverb_resolve::package::is_perm_record(decl));
@@ -2126,7 +2189,7 @@ pub(crate) fn declared_class(reader: &Reader<'_>, id: ItemId) -> (bool, bool, bo
             continue;
         };
         match last_segment(path)
-            .and_then(|n| reader.def(item.file, n.index()))
+            .and_then(|n| reader.def(file, n.index()))
             .and_then(|d| std_name(Some(d)))
             .map(|(name, _, _)| name)
         {
@@ -2368,6 +2431,10 @@ pub(crate) fn collect_with_cache(
         |id| world.item(id).file,
     );
     sigs.short_heads = heads;
+    // module specs: restating `impl` blocks join their declared `impl`s
+    if crate::specs::fold(&mut sigs, resolved) {
+        index_impls(&mut sigs);
+    }
     let reader = Reader::new(resolved);
     let mut ids: Vec<_> = sigs.aliases.keys().copied().collect();
     ids.sort_by_key(|id| id.0);
@@ -2468,6 +2535,62 @@ fn check_class_arguments(sigs: &mut Sigs, reader: &Reader<'_>, file_id: FileId) 
             ));
         }
     }
+}
+
+/// The fields an open struct of a spec lists, with their types in the
+/// struct's scope (`mod.spec.fields`, RFC 0051): the struct's item is the
+/// implementation's copy, so the spec's declaration is read here.
+pub(crate) fn listed_fields(
+    reader: &Reader<'_>,
+    sigs: &mut Sigs,
+    id: ItemId,
+    file: FileId,
+    node: u32,
+) -> Vec<(String, Ty, Span)> {
+    let decl = reader.tree(file).node(node);
+    let text = reader.text(file);
+    let generics = read_generics(reader, file, decl, &[]);
+    let args: Vec<Ty> = (0..generics.len() as u32)
+        .map(|i| sigs.interner.mk(Kind::Param(i)))
+        .collect();
+    let l = sigs.interner.mk_list(&args);
+    let self_ty = sigs.interner.mk(Kind::Adt(id, l));
+    let heads = sigs.short_heads.clone();
+    let mut diags = Vec::new();
+    let mut lower = Lower {
+        heads: &heads,
+        reader,
+        interner: &mut sigs.interner,
+        file,
+        generics: &generics,
+        scoped_indices: None,
+        self_ty: Some(self_ty),
+        diags: &mut diags,
+        aliases: &sigs.aliases,
+        expanding: Vec::new(),
+        trait_context: None,
+        short_queries: vec![],
+        filled: None,
+        equalities: Vec::new(),
+    };
+    let mut out = Vec::new();
+    for f in decl
+        .child(K::FieldList)
+        .into_iter()
+        .flat_map(|c| c.children())
+        .filter(|f| f.kind() == K::Field)
+    {
+        let (Some(name), Some(tnode)) = (
+            f.child(K::Ident),
+            f.children().find(|x| is_type_node(x.kind())),
+        ) else {
+            continue;
+        };
+        out.push((name.text(text).to_string(), lower.ty(tnode), name.span()));
+    }
+    // the spec's declaration is lowered only here
+    sigs.diags.extend(diags);
+    out
 }
 
 /// Add the signatures of one file to `sigs`.
@@ -3018,6 +3141,19 @@ fn merge(
         }
         out.diags.extend(part.diags);
     }
+    index_impls(&mut out);
+    out.aliases = aliases;
+    out
+}
+
+/// What the `impl`s are found by: each trait's and each type's, and the
+/// methods of each type by name. Built once the `impl`s are all known, and
+/// again when module specs fold some together (RFC 0051).
+pub(crate) fn index_impls(out: &mut Sigs) {
+    out.impls_of_trait = Default::default();
+    out.impls_of = Default::default();
+    out.adt_methods = Default::default();
+    out.primitive_methods = Default::default();
     for (i, imp) in out.impls.iter().enumerate() {
         if let Some((Def::Item(trait_id), _)) = imp.interface.as_ref() {
             out.impls_of_trait
@@ -3077,8 +3213,6 @@ fn merge(
             }
         }
     }
-    out.aliases = aliases;
-    out
 }
 
 fn implementation(
@@ -3557,6 +3691,8 @@ fn function(
         bounds,
         equalities,
         filled,
+        restated_by: None,
+        restates: None,
     });
     id
 }
