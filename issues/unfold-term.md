@@ -1,7 +1,8 @@
 # `unfold!` names a body, not an equation
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner's acceptance of RFC 0046 on 2026-12-10, with U1 (a) and U2 (a), recorded on PR #160
 - **Blocks:** RFC 0046; std's `Range` impls without copied bodies; migration of std's `unfold!` uses and `*_ok_eq` lemmas
 - **Rules:** `logic.unfold.application`, `logic.unfold.scope`, `logic.unfold.open`, `logic.unfold.signature`, `logic.unfold.privacy`
 
@@ -58,3 +59,9 @@ chapter 22 and the examples. The main changes:
   tested.
 
 RFC marked proposed.
+
+### 2026-12-10, acceptance
+
+The owner accepted RFC 0046 as recommended: U1 (a), no dedicated equation
+form; U2 (a), facts both open and fold. Recorded on PR #160. The build
+goes to agents 2 (typer) and 3 (elaboration), then std.
