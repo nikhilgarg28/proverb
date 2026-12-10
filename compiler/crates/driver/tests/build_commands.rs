@@ -2146,7 +2146,7 @@ fn warm_source_proofs_replay_after_runtime_edits_and_observe_opened_bodies() {
             "src/laws.prvb",
             format!(
                 "logic fn same(n: Nat) -> Nat {{ {definition} }}\n\
-                 logic fn law(n: Nat) -> @(same(n) === n) {{ unfold!(same(n)) }}\n\
+                 logic fn law(n: Nat) -> @(same(n) === n) {{ prove!(same(n) === unfold!(same(n))) }}\n\
                  fn proven(n: u32) -> (r: u32) gives(@(r === same(n))) {{\n\
                      rewrite same(n) => (n) using unfold!(same(n)); n\n\
                  }}"

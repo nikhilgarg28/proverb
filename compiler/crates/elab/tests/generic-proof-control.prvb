@@ -8,7 +8,7 @@ fn early<T: ?Discard>(x: T,choose: bool) -> (r: T)
     gives(@(same<ModelOf<T>>(x,r))) {
     if choose {
         let result = identity<T>(x);
-        let equation = unfold!(same<ModelOf<T>>(result,result));
+        let equation = prove!(same<ModelOf<T>>(result,result) === unfold!(same<ModelOf<T>>(result,result)));
         rewrite same<ModelOf<T>>(result,result) => (result === result) using equation;
         prove(same<ModelOf<T>>(result,result));
         return result;

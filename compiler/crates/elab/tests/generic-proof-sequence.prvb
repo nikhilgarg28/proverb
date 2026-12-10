@@ -6,7 +6,7 @@ fn identity<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) {
 }
 fn forward<T: Copy>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) {
     let first = identity<T>(x);
-    let equation = unfold!(same<ModelOf<T>>(first,first));
+    let equation = prove!(same<ModelOf<T>>(first,first) === unfold!(same<ModelOf<T>>(first,first)));
     rewrite same<ModelOf<T>>(first,first) => (first === first) using equation;
     prove(same<ModelOf<T>>(first,first));
     let second = identity<T>(first);

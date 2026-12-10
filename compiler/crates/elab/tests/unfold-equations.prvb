@@ -2,48 +2,48 @@ use std::logical::{sym, trans, congr, subst};
 logic fn next(n: Nat) -> Nat { n + 1 }
 logic fn wrapper(n: Nat) -> Nat { next(n) }
 logic fn relation(n: Nat) -> Prop { n === n }
-logic fn returned(n: Nat) -> @(next(n) === n + 1) { unfold!(next(n)) }
-logic fn stored(n: Nat) -> @(next(n) === n + 1) { let h = unfold!(next(n)); h }
-logic fn escaped(n: Nat) -> @(next(n) === n + 1) { let h = { unfold!(next(n)) }; h }
-logic fn folded(n: Nat) -> @(n + 1 === next(n)) { sym(unfold!(next(n))) }
+logic fn returned(n: Nat) -> @(next(n) === n + 1) { prove!(next(n) === unfold!(next(n))) }
+logic fn stored(n: Nat) -> @(next(n) === n + 1) { let h = prove!(next(n) === unfold!(next(n))); h }
+logic fn escaped(n: Nat) -> @(next(n) === n + 1) { let h = { prove!(next(n) === unfold!(next(n))) }; h }
+logic fn folded(n: Nat) -> @(n + 1 === next(n)) { sym(prove!(next(n) === unfold!(next(n)))) }
 logic fn composed(n: Nat) -> @(wrapper(n) === n + 1) {
-    trans(unfold!(wrapper(n)), unfold!(next(n)))
+    trans(prove!(wrapper(n) === unfold!(wrapper(n))), prove!(next(n) === unfold!(next(n))))
 }
 logic fn congruent(n: Nat) -> @(next(n) + 1 === (n + 1) + 1) {
-    congr(unfold!(next(n)), |value: Nat| value + 1)
+    congr(prove!(next(n) === unfold!(next(n))), |value: Nat| value + 1)
 }
 logic fn proposition_equation(n: Nat) -> @(relation(n) === (n === n)) {
-    unfold!(relation(n))
+    prove!(relation(n) === unfold!(relation(n)))
 }
 logic fn substituted(n: Nat) -> @(relation(n)) {
-    subst(sym(unfold!(relation(n))), |p: Prop| p, prove(n === n))
+    subst(sym(prove!(relation(n) === unfold!(relation(n)))), |p: Prop| p, prove(n === n))
 }
 logic fn inline_rewrite(n: Nat) -> @(relation(n)) {
     rewrite relation(n) => (n === n) using unfold!(relation(n));
     _
 }
 logic fn named_rewrite(n: Nat) -> @(relation(n)) {
-    let h = unfold!(relation(n));
+    let h = prove!(relation(n) === unfold!(relation(n)));
     rewrite relation(n) => (n === n) using h;
     _
 }
 logic fn reverse_rewrite(n: Nat) -> @(n + 1 === next(n)) {
-    rewrite n + 1 => next(n) using sym(unfold!(next(n)));
+    rewrite n + 1 => next(n) using sym(prove!(next(n) === unfold!(next(n))));
     _
 }
 logic fn helper(n: Nat, h: @(relation(n) === (n === n))) -> @(relation(n)) {
     subst(sym(h), |p: Prop| p, prove(n === n))
 }
-logic fn forwarded(n: Nat) -> @(relation(n)) { helper(n, unfold!(relation(n))) }
+logic fn forwarded(n: Nat) -> @(relation(n)) { helper(n, prove!(relation(n) === unfold!(relation(n)))) }
 logic fn evaluated_arguments() -> @(next(1) === 2) {
     rewrite next(0 + 1) => 2 using unfold!(next(0 + 1));
     _
 }
 logic fn retained_prove_fact(n: Nat) -> @(relation(n)) {
-    prove(relation(n)) by subst(sym(unfold!(relation(n))), |p: Prop| p, prove(n === n));
+    prove(relation(n)) by subst(sym(prove!(relation(n) === unfold!(relation(n)))), |p: Prop| p, prove(n === n));
     _
 }
 logic fn constant(n: Nat) -> Nat -> Nat { |x: Nat| n }
 logic fn function_result(n: Nat) -> @(constant(n) === (|x: Nat| n)) {
-    unfold!(constant(n))
+    prove!(constant(n) === unfold!(constant(n)))
 }

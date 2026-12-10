@@ -27,7 +27,7 @@ fn bound<T: Size>(t: T) -> T needs(@(twice(t) === 2)) { t }
 fn again<T: Size>(t: T) -> T needs(@(twice(t) === 2)) { bound(t) }
 
 fn unfolded<T: Size>(t: T) -> T needs(@(T::size(t) === 1)) {
-    let h = unfold!(twice(t));
+    let h = prove!(twice(t) === unfold!(twice(t)));
     t
 }
 
