@@ -1505,8 +1505,9 @@ so those are all the constants checking needs. A trait value has no model
 declaration, so its model is its snapshot (`modelImage`, `modelFn` fall
 back to the identity), which is "equal snapshots have equal models".
 
-Choices to confirm with the owner:
-- The constant is an opaque *definition* with body `PUnit`
+Choices:
+- (Confirmed by the owner on a decision card, 2026-12-10: "Opaque
+  definition, no new trust".) The constant is an opaque *definition* with body `PUnit`
   (`opaqueBody := true`), not an axiom: the kernel never unfolds it, so
   nothing is known of its values, and no trust is added. The Rust kernel
   must treat `opaqueBody` the same way.
