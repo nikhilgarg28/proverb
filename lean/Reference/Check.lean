@@ -65,6 +65,8 @@ structure BSt where
   (`gen.param.default.call`). -/
   callDefaults : Array (Ty × Option Ty × Nat) := #[]
   errors : Array (String × Nat) := #[]
+  /-- the warnings (`unusedLocals`), which reject nothing -/
+  warnings : Array (String × Nat) := #[]
   errorNodes : Array Nat := #[]
   /-- the loops around, innermost first: for `loop`, the variable of its
   value -/
@@ -3673,7 +3675,7 @@ def unusedLocals : B Unit := do
       if let .adt key _ := t then
         if let some a := w.adts[key]? then
           if a.kind == "EnumItem" && a.variants.any (·.1 == f.text d) then
-            modify fun st => { st with errors := st.errors.push ("W0005", f.line d) }
+            modify fun st => { st with warnings := st.warnings.push ("W0005", f.line d) }
             continue
     if (f.text d).startsWith "_" || used.contains d then continue
     let code := match l.origin with
@@ -3685,7 +3687,7 @@ def unusedLocals : B Unit := do
       | .param i => pure ((s.generics[i]?).any (genericMaybeLinear tf))
       | _ => linearTy t
     if maybeLinear || implicitTy w t then continue
-    modify fun st => { st with errors := st.errors.push (code, f.line d) }
+    modify fun st => { st with warnings := st.warnings.push (code, f.line d) }
 
 /-- The types found in one function's body, or why it was not checked. -/
 def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
@@ -4535,7 +4537,7 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
       let uses := st.exprs.map (fun (n, t) => (n, "expr " ++ t.text)) ++
         st.locals.toArray.map (fun (d, l) =>
           (d, "local " ++ (if l.mutable then "mut " else "") ++ l.mode.text ++ l.ty.text))
-      out := out.modify s.file fun r => { r with uses := r.uses ++ uses, errors := r.errors ++ st.errors }
+      out := out.modify s.file fun r => { r with uses := r.uses ++ uses, errors := r.errors ++ st.errors, warnings := r.warnings ++ st.warnings }
   -- the logical code of struct field types
   for (_, a) in w.adts.toList do
     let f := w.files[a.file]!.src
@@ -4547,7 +4549,7 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
         { r with skipped := r.skipped.push (a.node, stop, f.line a.node, f.line (stop - 1), why, false) }
     | some (.ok st) =>
       let uses := st.exprs.map (fun (n, t) => (n, "expr " ++ t.text))
-      out := out.modify a.file fun r => { r with uses := r.uses ++ uses, errors := r.errors ++ st.errors }
+      out := out.modify a.file fun r => { r with uses := r.uses ++ uses, errors := r.errors ++ st.errors, warnings := r.warnings ++ st.warnings }
   -- the logical code of associated values with indices
   for i in w.instances do
     let f := w.files[i.file]!.src
@@ -4562,7 +4564,7 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
           { r with skipped := r.skipped.push (m, stop, f.line m, f.line (stop - 1), why, false) }
       | some (.ok st) =>
         let uses := st.exprs.map (fun (n, t) => (n, "expr " ++ t.text))
-        out := out.modify i.file fun r => { r with uses := r.uses ++ uses, errors := r.errors ++ st.errors }
+        out := out.modify i.file fun r => { r with uses := r.uses ++ uses, errors := r.errors ++ st.errors, warnings := r.warnings ++ st.warnings }
   let keep := (List.range files.size).filter fun i => alone || !files[i]!.standard
   return (keep.toArray.map (out[·]!), #[])
 

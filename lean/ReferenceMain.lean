@@ -97,7 +97,8 @@ def typesCase (kinds : Array String) (tokens : Array Bool) (std : SPackage) (c :
   let files := results.map fun r => Json.mkObj
     [("package", jstr r.pkg), ("path", jstr r.path),
      ("uses", Json.arr (r.uses.map fun (t, d) => Json.arr #[toJson t, jstr d])),
-     ("errors", Json.arr (r.errors.map fun (code, line) => Json.arr #[jstr code, toJson line])),
+     -- the comparison reads warnings with the errors, by code
+     ("errors", Json.arr ((r.errors ++ r.warnings).map fun (code, line) => Json.arr #[jstr code, toJson line])),
      ("skipped", Json.arr (r.skipped.map fun (a, b, l1, l2, why, includeRoot) =>
         Json.arr (#[toJson a, toJson b, toJson l1, toJson l2, jstr why] ++
           if includeRoot then #[Json.bool true] else #[])))]
