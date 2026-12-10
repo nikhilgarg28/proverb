@@ -16,10 +16,13 @@ use proverb_syntax::identity::{head, is_declaration, ordinal, ordinals};
 pub type Identity = [u8; 32];
 
 /// The identity of every declaration of every file, by file and node.
+#[derive(Default)]
 pub struct Identities {
     files: Vec<FastMap<u32, Identity>>,
     /// each file's own identity: its package, module path and path
     roots: Vec<Identity>,
+    /// each file's module's identity: its package and module path
+    modules: Vec<Identity>,
     /// where each identity is declared now
     located: FastMap<Identity, (FileId, u32)>,
     /// the item declared at a file's node
@@ -34,17 +37,32 @@ impl Identities {
     pub fn new(world: &World) -> Self {
         let mut files = Vec::with_capacity(world.files.len());
         let mut roots = Vec::with_capacity(world.files.len());
+        let mut modules = Vec::with_capacity(world.files.len());
         for file in &world.files {
             let module = world.module(file.module);
             let package = &world.packages[module.package.0 as usize].name;
+            // the file by its name alone: the path it was read from
+            // differs between machines and between the ways the standard
+            // library is found, and a module's files have distinct names
+            let name = std::path::Path::new(&file.path)
+                .file_name()
+                .map_or(file.path.clone(), |name| {
+                    name.to_string_lossy().into_owned()
+                });
             let mut hash = Hasher::new();
             for part in std::iter::once(package)
                 .chain(&module.path)
-                .chain(std::iter::once(&file.path))
+                .chain(std::iter::once(&name))
             {
                 hash.update(&(part.len() as u64).to_le_bytes());
                 hash.update(part.as_bytes());
             }
+            let mut module_hash = Hasher::new();
+            for part in std::iter::once(package).chain(&module.path) {
+                module_hash.update(&(part.len() as u64).to_le_bytes());
+                module_hash.update(part.as_bytes());
+            }
+            modules.push(*module_hash.finalize().as_bytes());
             let root = *hash.finalize().as_bytes();
             let counted;
             let table = match &file.parsed.ordinals {
@@ -84,11 +102,60 @@ impl Identities {
         Self {
             files,
             roots,
+            modules,
             located,
             items,
             file_at,
             by_item,
         }
+    }
+
+    /// What tells apart declarations that share a written name, such as
+    /// two functions of one name in different blocks: the first 8 hex
+    /// digits of the declaration's identity, so the mark of one
+    /// declaration never changes when another is added (RFC 0056).
+    pub fn mark(&self, file: FileId, node: u32) -> String {
+        let identity = self
+            .of(file, node)
+            .expect("every declaration has an identity");
+        identity[..4].iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    /// The mark of a declaration written at the top of a file, by its
+    /// module rather than its file, so that it stays when the declaration
+    /// moves to another file of the module (the standard library's
+    /// integer implementations are one generated file or one file per
+    /// type). Declarations nested deeper take [`Identities::mark`].
+    pub fn module_mark(&self, world: &World, file: FileId, node: u32) -> String {
+        let identity = self
+            .of(file, node)
+            .expect("every declaration has an identity");
+        let source = world.file(file);
+        let decl = source.parsed.tree.node(node);
+        let head = head(decl, &source.text);
+        let at = |within: &Identity| {
+            let mut hash = Hasher::new();
+            hash.update(within);
+            hash.update(&[decl.kind() as u8]);
+            hash.update(&(head.len() as u64).to_le_bytes());
+            hash.update(head.as_bytes());
+            let counted;
+            let table = match &source.parsed.ordinals {
+                Some(table) => table.as_slice(),
+                None => {
+                    counted = ordinals(&source.parsed.tree, &source.text);
+                    counted.as_slice()
+                }
+            };
+            hash.update(&ordinal(table, decl.span().start).to_le_bytes());
+            *hash.finalize().as_bytes()
+        };
+        let chosen = if at(&self.roots[file.0 as usize]) == identity {
+            at(&self.modules[file.0 as usize])
+        } else {
+            identity
+        };
+        chosen[..4].iter().map(|b| format!("{b:02x}")).collect()
     }
 
     /// Where the declaration with this identity is now, if it exists.

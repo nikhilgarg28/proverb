@@ -99,7 +99,7 @@
 {
   "path": 0,
   "paths": [
-    "assoc_values::impl#0",
+    "assoc_values::impl#dc32e1e5",
     "assoc_values::Assurance",
     "assoc_values::Proved"
   ],
@@ -176,7 +176,7 @@
 {
   "path": 0,
   "paths": [
-    "assoc_values::impl#1",
+    "assoc_values::impl#e765052b",
     "assoc_values::Assurance",
     "assoc_values::Tested"
   ],
