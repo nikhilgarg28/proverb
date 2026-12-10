@@ -154,6 +154,16 @@ impl Case {
             .collect()
     }
 
+    fn into_erased(arms: Vec<Self>) -> Vec<Arm> {
+        arms.into_iter()
+            .map(|a| Arm {
+                variant: a.variant,
+                binds: a.binds,
+                body: a.body.into_erased(),
+            })
+            .collect()
+    }
+
     fn erase(arms: &[Self]) -> Vec<Arm> {
         arms.iter()
             .map(|a| Arm {
@@ -310,6 +320,22 @@ impl Code {
             _ => return Err(fail()),
         })
     }
+    /// [`Code::erase`], moving the statements out instead of copying
+    /// them, for code that is not kept.
+    pub fn into_erased(self) -> Stmt {
+        match self {
+            Self::Leaf(s) => s,
+            Self::Block(code) => Stmt::Block(code.into_iter().map(Self::into_erased).collect()),
+            Self::Ite(o, a, b) => {
+                Stmt::Ite(o, Box::new(a.into_erased()), Box::new(b.into_erased()))
+            }
+            Self::Case(o, arms) => Stmt::CaseE(o, Case::into_erased(arms)),
+            Self::CasePlace(m, p, arms) => Stmt::CasePlace(m, p, Case::into_erased(arms)),
+            Self::Loop(l, b) => Stmt::Loop(l, Box::new(b.into_erased())),
+            Self::Scope(_, b) | Self::Located(_, b) => b.into_erased(),
+        }
+    }
+
     pub fn erase(&self) -> Stmt {
         match self {
             Self::Leaf(s) => s.clone(),
