@@ -1085,7 +1085,60 @@ impl Types<'_> {
                 };
                 self.hole(e.node, goal, "", s)
             }
+            K::ApplyProof { proof, args } => Ok(self.apply_proof(e, proof, args, s)?.0),
             _ => unsupported(e.node, "this logical form"),
+        }
+    }
+
+    /// `h(a..)`: the proof `h` of a universal statement applied to terms
+    /// (`logic.forall`), with its proposition, `h`'s at the arguments. A
+    /// `Nat` argument where the statement quantifies over `Int` is that
+    /// `Int`.
+    fn apply_proof(
+        &self,
+        e: &t::Expr,
+        proof: &t::Expr,
+        args: &[t::Expr],
+        s: &mut Scope,
+    ) -> R<(c::Tm, c::Tm)> {
+        let mut value = self.term(proof, s)?;
+        let mut ty = self.proof_type(proof, &value, s)?;
+        for a in args {
+            let c::Tm::Pi { domain, body } = ty else {
+                return unsupported(e.node, "a proof applied to more arguments than it takes");
+            };
+            let mut t = self.term(a, s)?;
+            if *domain == k::c("Int", &[]) && self.sort(a.node, a.ty)? == Sort::Nat {
+                t = k::int_of_nat(t);
+            }
+            ty = super::holes::instantiate(&body, &t);
+            value = k::app(value, t);
+        }
+        Ok((value, ty))
+    }
+
+    /// The proposition of the proof `e`, whose term is `value`: its type's
+    /// when the typer states it, else read from the lemma or proof it
+    /// applies.
+    fn proof_type(&self, e: &t::Expr, value: &c::Tm, s: &mut Scope) -> R<c::Tm> {
+        let t::Ty::Proof(p) = self.d.ty(e.ty) else {
+            return unsupported(e.node, "a proof of this type");
+        };
+        if !matches!(self.d.term(*p).kind, t::ExprKind::Hole) {
+            return self.term(self.d.term(*p), s);
+        }
+        match &e.kind {
+            t::ExprKind::Call { callee, .. } => self
+                .call_result(self.d.path_of(callee.item), value)
+                .map_or_else(
+                    || unsupported(e.node, "a lemma whose result is not known yet"),
+                    Ok,
+                ),
+            t::ExprKind::ApplyProof { proof, args } => Ok(self.apply_proof(e, proof, args, s)?.1),
+            _ => match self.entry_type(e.node, e.ty, s)? {
+                (c::LogicalTy::Ty { r#type }, false) => Ok(r#type),
+                _ => unsupported(e.node, "a permission in logic"),
+            },
         }
     }
 
@@ -1479,15 +1532,7 @@ impl Types<'_> {
     /// value's logical type.
     fn arg_type(&self, a: &t::Expr, t: &c::Tm, s: &mut Scope) -> R<c::Tm> {
         match self.d.ty(a.ty) {
-            t::Ty::Proof(p) => match (&self.d.term(*p).kind, &a.kind) {
-                (t::ExprKind::Hole, t::ExprKind::Call { callee, .. }) => self
-                    .call_result(self.d.path_of(callee.item), t)
-                    .map_or_else(
-                        || unsupported(a.node, "a lemma whose result is not known yet"),
-                        Ok,
-                    ),
-                _ => self.term(self.d.term(*p), s),
-            },
+            t::Ty::Proof(_) => self.proof_type(a, t, s),
             _ => self.logical_type(a.node, a.ty),
         }
     }
@@ -1917,16 +1962,8 @@ impl Types<'_> {
             t::ExprKind::Unfold { call } => self.unfold(call, s)?,
             _ => {
                 let value = self.term(e, s)?;
-                let ty = match (self.d.ty(e.ty), &e.kind) {
-                    (t::Ty::Proof(p), t::ExprKind::Call { callee, .. })
-                        if matches!(self.d.term(*p).kind, t::ExprKind::Hole) =>
-                    {
-                        let path = self.d.path_of(callee.item);
-                        let Some(ty) = self.call_result(path, &value) else {
-                            return unsupported(e.node, "a call of this lemma");
-                        };
-                        ty
-                    }
+                let ty = match self.d.ty(e.ty) {
+                    t::Ty::Proof(_) => self.proof_type(e, &value, s)?,
                     _ => match self.entry_type(e.node, e.ty, s)? {
                         (c::LogicalTy::Ty { r#type }, false) => r#type,
                         _ => return unsupported(e.node, "a permission in logic"),
