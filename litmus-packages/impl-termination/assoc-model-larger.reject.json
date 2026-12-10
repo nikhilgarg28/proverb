@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::logical::{Model, ModelOf};\npub struct Wrap<T> { v: T }\nimpl<T> Model for Wrap<T> {\n    type M = ModelOf<Wrap<Wrap<T>>>;\n    logic fn model(s: Snap<Self>) -> M { .. }\n}\n"
+    "app/src/lib.prvb": "use std::logical::{Model, ModelOf};\npub struct Wrap<T> { v: T }\nimpl<T> Model for Wrap<T> {\n    type M = ModelOf<Wrap<Wrap<T>>>;\n    logic fn model(s: Snap<Self>) -> M { model(s) }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
