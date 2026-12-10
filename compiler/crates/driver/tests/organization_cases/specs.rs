@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 /// The rule each diagnostic code of the compiler reports for module specs.
 pub(crate) const RULES: &[(&str, &str)] = &[
-    ("P0120", "mod.spec"),
+    ("P0125", "mod.spec"),
     ("P0121", "mod.spec.items"),
     ("P0122", "mod.spec.closed"),
     ("P0123", "mod.spec.final"),
