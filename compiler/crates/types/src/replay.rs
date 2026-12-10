@@ -5,7 +5,7 @@
 use crate::check::{Body, BodyCall, BodyLocal, FnResult, Lending};
 use crate::identity::{Identities, Identity};
 use crate::ty::{FastMap, Interner, Ty, Types, View, import_type};
-use crate::{FnId, FnSig, ImplId, Mode, Sigs};
+use crate::{FnId, ImplId, Mode, Sigs};
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, Resolved, Use, World};
 use proverb_syntax::{Kind, Node, Span};
 use serde::{Deserialize, Serialize};
@@ -48,10 +48,7 @@ impl Reuse {
 
 pub struct Revisions {
     bodies: Revision,
-    layout: Revision,
     standard: Vec<bool>,
-    modules: Vec<(Revision, Vec<ItemId>)>,
-    function_headers: Vec<Option<Revision>>,
     pub(crate) identities: std::sync::Arc<Identities>,
     pub(crate) units: Units,
     /// the standard library's texts by path (`Dep::Std`)
@@ -217,7 +214,6 @@ fn project(
     uses: &[Use],
     anchor: u32,
     semantic: &mut Hasher,
-    anchored: &mut Hasher,
     dependencies: &mut Vec<ItemId>,
     skipped: &mut Vec<(u32, u32, u32)>,
     names: Names<'_>,
@@ -228,22 +224,13 @@ fn project(
         anchor
     };
     semantic.update(&[0, node.kind() as u8]);
-    anchored.update(&node.index().to_le_bytes());
-    anchored.update(&node.span().start.to_le_bytes());
-    // A named function's signature stores header positions. Its body's
-    // end can move without moving any of them.
-    if node.kind() != Kind::FnItem || node.child(Kind::Ident).is_none() {
-        anchored.update(&node.span().end.to_le_bytes());
-    }
     if node.is_token() {
         bytes(semantic, node.text(text).as_bytes());
         let uses = uses_in(uses, node.index(), node.end_index());
         let count = (uses.len() as u64).to_le_bytes();
         semantic.update(&count);
-        anchored.update(&count);
         for name in uses {
             binding(semantic, name, anchor, names);
-            binding(anchored, name, 0, Names::Numbers);
             if let Def::Item(item) | Def::Variant(item, _) = name.def {
                 dependencies.push(item);
             }
@@ -260,7 +247,6 @@ fn project(
                 uses,
                 anchor,
                 semantic,
-                anchored,
                 dependencies,
                 skipped,
                 names,
@@ -449,7 +435,6 @@ impl Revisions {
                 items[item.file.0 as usize].insert(item.node, i);
             }
         }
-        let mut modules = Vec::with_capacity(world.files.len());
         let mut shared_headers = Vec::new();
         let mut standard = Vec::with_capacity(world.files.len());
         let mut std = Hasher::new();
@@ -474,13 +459,10 @@ impl Revisions {
             if standard[index] {
                 // Embedded std is fixed by the compiler and target cache
                 // context. Its numeric declaration identities are in layout.
-                modules.push(([0; 32], vec![]));
                 units.at.push(at);
                 continue;
             }
             let names = &resolved.files[index];
-            let mut anchored = Hasher::new();
-            let mut module_dependencies = Vec::new();
             for decl in file.parsed.tree.root().children() {
                 if decl.kind() == Kind::TraitItem
                     && let Some(members) = decl.child(Kind::ItemList)
@@ -507,13 +489,11 @@ impl Revisions {
                     &names.uses,
                     decl.index(),
                     &mut header,
-                    &mut anchored,
                     &mut dependencies,
                     &mut skipped,
                     by_identity,
                 );
                 let key = finish(header);
-                anchored.update(&key);
                 if decl.kind() == Kind::FnItem
                     && decl.child(Kind::Logic).is_none()
                     && let Some(id) = items[index].get(&decl.index())
@@ -532,8 +512,7 @@ impl Revisions {
                     .identity
                     .push(identities.of(FileId(index as u32), decl.index()));
                 units.own.push(key);
-                named.push(dependencies.clone());
-                module_dependencies.extend(dependencies);
+                named.push(dependencies);
             }
             // a local function's header is part of its enclosing function's
             // text (`Place::Body`); these keep the older keys sound
@@ -546,16 +525,13 @@ impl Revisions {
                     &names.uses,
                     index,
                     &mut header,
-                    &mut anchored,
                     &mut shared_headers,
                     &mut Vec::new(),
                     Names::Numbers,
                 );
                 let key = finish(header);
                 environment.update(&key);
-                anchored.update(&key);
             }
-            modules.push((finish(anchored), module_dependencies));
             units.at.push(at);
         }
         // the units each unit's header names
@@ -577,6 +553,29 @@ impl Revisions {
                 to
             })
             .collect();
+        // A spec's open declaration and the implementation's copy that
+        // completes it are one declaration (`mod.spec`): each one's
+        // revision holds the other's, and a declaration gaining or losing
+        // its counterpart is a change to it.
+        let mut edges = edges;
+        let mut completions: Vec<_> = world.completions.iter().collect();
+        completions.sort_unstable();
+        for (&(file, node), &(spec_file, spec_node)) in completions {
+            let unit = |file: FileId, node: u32| match units.place(&standard, file, node)? {
+                Place::Unit(unit) => Some(unit),
+                _ => None,
+            };
+            if let (Some(copy), Some(spec)) = (unit(file, node), unit(spec_file, spec_node))
+                && copy != spec
+            {
+                for (from, to) in [(copy, spec), (spec, copy)] {
+                    let list = &mut edges[from as usize];
+                    if let Err(at) = list.binary_search(&to) {
+                        list.insert(at, to);
+                    }
+                }
+            }
+        }
         units.close(&edges);
         // Alias expansion, layout and method selection can consult these
         // shared declarations indirectly. Include their referenced headers.
@@ -587,10 +586,7 @@ impl Revisions {
         }
         Self {
             bodies: finish(environment),
-            layout,
             standard,
-            modules,
-            function_headers,
             identities,
             units,
             std: finish(std),
@@ -617,61 +613,6 @@ impl Revisions {
     /// The whole program as the older keys see it.
     pub(crate) fn environment(&self) -> Revision {
         self.bodies
-    }
-
-    pub(crate) fn signature_shard(&self, start: usize, end: usize) -> Revision {
-        let mut hash = Hasher::new();
-        hash.update(if self.standard[start..end].iter().all(|std| *std) {
-            &self.layout
-        } else {
-            &self.bodies
-        });
-        write(&mut hash, &(start, end));
-        for (module, dependencies) in &self.modules[start..end] {
-            hash.update(module);
-            for id in dependencies {
-                if let Some(header) = self.function_headers[id.0 as usize] {
-                    hash.update(&header);
-                }
-            }
-        }
-        finish(hash)
-    }
-
-    /// The key of the stages still keyed by numbering (lowered bodies,
-    /// proof results): the body's `content` with the whole program.
-    pub(crate) fn body(
-        &self,
-        resolved: &Resolved,
-        signature: &FnSig,
-        id: FnId,
-        content: Revision,
-    ) -> Revision {
-        let mut hash = Hasher::new();
-        if self.standard[signature.file.0 as usize] {
-            hash.update(&self.layout);
-            write(&mut hash, &(signature.file, signature.node, id));
-            return finish(hash);
-        }
-        hash.update(&self.bodies);
-        hash.update(&signature.file.0.to_le_bytes());
-        hash.update(&id.0.to_le_bytes());
-        hash.update(&content);
-        let decl = resolved
-            .world
-            .file(signature.file)
-            .parsed
-            .tree
-            .node(signature.node);
-        let used = &resolved.files[signature.file.0 as usize].uses;
-        for name in uses_in(used, decl.index(), decl.end_index()) {
-            if let Def::Item(item) = name.def
-                && let Some(revision) = self.function_headers[item.0 as usize]
-            {
-                hash.update(&revision);
-            }
-        }
-        finish(hash)
     }
 
     /// What a declaration is on its own (RFC 0056): its text, its tree's
@@ -1220,4 +1161,170 @@ pub(crate) fn decode_body(
             .collect::<Option<_>>()?,
         logical,
     })
+}
+
+/// The signatures of one file, filed by its text and the keys of what
+/// collecting them read (RFC 0056). Items and files in the stored
+/// signatures are written by identity.
+pub(crate) struct Shard<'a> {
+    current: &'a crate::keys::Current<'a>,
+    identities: std::sync::Arc<Identities>,
+    file: FileId,
+    content: Revision,
+    archive: Identity,
+}
+
+const STAGE: &str = "module-signatures";
+
+impl<'a> Shard<'a> {
+    pub(crate) fn new(
+        resolved: &Resolved,
+        current: &'a crate::keys::Current<'a>,
+        file: FileId,
+    ) -> Self {
+        let identities = current.shared_identities();
+        let root = resolved.world.file(file).parsed.tree.root();
+        Self {
+            current,
+            archive: identities.file(file),
+            identities,
+            file,
+            content: current.content(file, root),
+        }
+    }
+
+    pub(crate) fn lookup(&self, cache: &dyn SourceCache) -> Option<Sigs> {
+        let lists = cache
+            .read(STAGE, self.archive, self.archive, lists_at(self.content))
+            .and_then(|wire| crate::keys::decode_lists(&wire))?;
+        lists.iter().find_map(|list| {
+            let revision = self.current.list(list)?;
+            let wire = cache.read(
+                STAGE,
+                self.archive,
+                self.archive,
+                entry_at(self.content, revision),
+            )?;
+            self.decode(&wire)
+        })
+    }
+
+    pub(crate) fn store(&self, cache: &dyn SourceCache, sigs: &Sigs, deps: &[crate::record::Dep]) {
+        let Some(keys) = self.current.file_keys(deps, self.file) else {
+            return;
+        };
+        let (Some(revision), Some(wire)) = (self.current.list(&keys), self.encode(sigs)) else {
+            return;
+        };
+        let mut lists = cache
+            .read(STAGE, self.archive, self.archive, lists_at(self.content))
+            .and_then(|wire| crate::keys::decode_lists(&wire))
+            .unwrap_or_default();
+        if !lists.contains(&keys) {
+            lists.push(keys);
+            if let Some(bytes) = crate::keys::encode_lists(&lists) {
+                cache.write(
+                    STAGE,
+                    self.archive,
+                    self.archive,
+                    lists_at(self.content),
+                    bytes,
+                );
+            }
+        }
+        cache.write(
+            STAGE,
+            self.archive,
+            self.archive,
+            entry_at(self.content, revision),
+            wire,
+        );
+    }
+
+    pub(crate) fn encode(&self, sigs: &Sigs) -> Option<Vec<u8>> {
+        let writer = IdWriter {
+            identities: self.identities.clone(),
+            table: Vec::new(),
+            index: FastMap::default(),
+        };
+        let (payload, writer) =
+            proverb_resolve::package::codec::with(writer, || postcard::to_allocvec(sigs).ok());
+        postcard::to_allocvec(&(writer.table, payload?)).ok()
+    }
+
+    fn decode(&self, wire: &[u8]) -> Option<Sigs> {
+        let (table, payload): (Vec<(bool, Identity)>, Vec<u8>) = postcard::from_bytes(wire).ok()?;
+        let reader = IdReader {
+            identities: self.identities.clone(),
+            table,
+        };
+        proverb_resolve::package::codec::with(reader, || postcard::from_bytes(&payload).ok()).0
+    }
+}
+
+/// Writes each file and item as an index into a table of identities.
+struct IdWriter {
+    identities: std::sync::Arc<Identities>,
+    table: Vec<(bool, Identity)>,
+    index: FastMap<(bool, Identity), u32>,
+}
+
+impl IdWriter {
+    fn add(&mut self, entry: (bool, Identity)) -> u32 {
+        let next = self.table.len() as u32;
+        *self.index.entry(entry).or_insert_with(|| {
+            self.table.push(entry);
+            next
+        })
+    }
+}
+
+impl proverb_resolve::package::codec::Codec for IdWriter {
+    fn into_any(self: Box<Self>) -> Box<dyn std::any::Any> {
+        self
+    }
+    fn write_file(&mut self, file: FileId) -> Option<u32> {
+        let identity = self.identities.file(file);
+        Some(self.add((true, identity)))
+    }
+    fn write_item(&mut self, item: ItemId) -> Option<u32> {
+        let identity = self.identities.item_identity(item)?;
+        Some(self.add((false, identity)))
+    }
+    fn read_file(&mut self, _: u32) -> Option<FileId> {
+        None
+    }
+    fn read_item(&mut self, _: u32) -> Option<ItemId> {
+        None
+    }
+}
+
+/// Reads each file and item from its identity in the stored table.
+struct IdReader {
+    identities: std::sync::Arc<Identities>,
+    table: Vec<(bool, Identity)>,
+}
+
+impl proverb_resolve::package::codec::Codec for IdReader {
+    fn into_any(self: Box<Self>) -> Box<dyn std::any::Any> {
+        self
+    }
+    fn write_file(&mut self, _: FileId) -> Option<u32> {
+        None
+    }
+    fn write_item(&mut self, _: ItemId) -> Option<u32> {
+        None
+    }
+    fn read_file(&mut self, index: u32) -> Option<FileId> {
+        match self.table.get(index as usize)? {
+            (true, identity) => self.identities.file_of(identity),
+            _ => None,
+        }
+    }
+    fn read_item(&mut self, index: u32) -> Option<ItemId> {
+        match self.table.get(index as usize)? {
+            (false, identity) => self.identities.item_of(identity),
+            _ => None,
+        }
+    }
 }

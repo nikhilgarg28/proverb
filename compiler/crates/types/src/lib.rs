@@ -175,6 +175,9 @@ pub struct SourceReuse {
     /// With verification (`--verify-incremental`, RFC 0056): each function
     /// whose reused body differs from the one computed afresh.
     pub differs: Vec<FnId>,
+    /// With verification: each file whose reused signatures differ from
+    /// those collected afresh.
+    pub signatures_differ: Vec<FileId>,
 }
 
 fn run(
@@ -192,10 +195,14 @@ fn run(
     let identities = std::sync::Arc::new(identity::Identities::new(&resolved.world));
     let table = cache.map(|_| replay::Revisions::new(resolved, target, identities.clone()));
     let incremental = cache.zip(table.as_ref());
-    let (mut sigs, signatures) = if incremental.is_some() {
-        items::collect_with_cache(resolved, threads, incremental)
+    let (mut sigs, signatures, signatures_differ) = if incremental.is_some() {
+        items::collect_with_cache(resolved, threads, incremental, verify)
     } else {
-        (items::collect(resolved, threads), replay::Reuse::default())
+        (
+            items::collect(resolved, threads),
+            replay::Reuse::default(),
+            Vec::new(),
+        )
     };
     sigs.target = target;
     sigs.identities = identities.clone();
@@ -256,7 +263,8 @@ fn run(
             let content = revisions.content(resolved, signature.file, decl);
             text = Some(content);
             // the key of the stages still keyed by numbering
-            let key = revisions.body(resolved, signature, id, content);
+            // what the stages after this one find the body by
+            let key = content;
             if signature.logic {
                 // checked each build, but what it read keys its proofs
                 let (body, deps) = record::scoped(|| {
@@ -487,6 +495,7 @@ fn run(
             signatures,
             bodies: body_reuse,
             differs,
+            signatures_differ,
         },
     )
 }

@@ -234,23 +234,16 @@ impl TargetCache {
             .join(key.to_hex().as_str())
     }
 
-    /// The stages keyed by what an item is, whatever the configuration:
-    /// their revisions hash the item's selected text, its bindings and the
-    /// target. Machine code stays with its configuration.
-    const SHARED_STAGES: [&str; 3] = ["module-signatures", "typed-body", "lowered-body"];
-
     /// The stages whose entries are filed by what they recorded (RFC
     /// 0056): one identity keeps an entry for each text and each set of
     /// revisions its dependencies had.
-    const SEVERAL_STAGES: [&str; 1] = ["typed-body"];
+    const SEVERAL_STAGES: [&str; 3] = ["module-signatures", "typed-body", "lowered-body"];
 
     /// Archives are addressed by their file's identity (RFC 0056), so a
     /// module added elsewhere never moves another module's archive.
     fn source_archive(&self, stage: &str, archive: &Identity) -> PathBuf {
         let directory = if Self::SEVERAL_STAGES.contains(&stage) {
             &self.items
-        } else if Self::SHARED_STAGES.contains(&stage) {
-            &self.shared
         } else {
             &self.directory
         };

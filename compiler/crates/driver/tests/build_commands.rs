@@ -2371,11 +2371,13 @@ fn warm_source_replay_keeps_shifted_functions_and_other_module_signatures() {
         "src/other.prvb",
         "pub fn value() -> u32 { let value = 170u32; value }",
     );
+    // a module's signatures are filed by its text (RFC 0056): an edited
+    // body collects its own module again, and only that one
     assert_reuse(
         &success(check()),
         "module-signatures",
-        modules_already_cached + modules_recomputed,
-        0,
+        modules_already_cached + modules_recomputed - 1,
+        1,
     );
 }
 
