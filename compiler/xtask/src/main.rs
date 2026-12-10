@@ -590,6 +590,7 @@ fn check(root: &Path) -> bool {
         .chain(proverb_resolve::codes::ALL)
         .chain(proverb_types::codes::ALL)
         .chain(proverb_elab::codes::ALL)
+        .chain([proverb_elab::from_typed::UNUSED_NEED].iter())
         .chain(
             [
                 proverb_syntax::Code(900),

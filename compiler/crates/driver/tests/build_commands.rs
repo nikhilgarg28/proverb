@@ -782,7 +782,8 @@ fn configurations_share_the_items_they_select_alike() {
 fn cli_diagnostic_pages_are_executable_examples() {
     let w = Workspace::new();
     for page in [
-        "P0023", "P0113", "W0001", "W0002", "W0003", "W0005", "P0902", "P0903", "P0904", "P0905",
+        "P0023", "P0113", "W0001", "W0002", "W0003", "W0004", "W0005", "P0902", "P0903", "P0904",
+        "P0905",
     ] {
         success(w.run(&["explain", page]));
         let text = fs::read_to_string(root().join(format!("diagnostics/{page}.md"))).unwrap();
