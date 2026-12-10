@@ -7,7 +7,7 @@
   "entry": "app",
   "files": {
     "app/proverb.toml": "[package]\nname = \"app\"\n",
-    "app/main.prvb": "struct S {}\ntrait P { logic fn p() -> Prop; logic fn law() -> @(Self::p()); }\nimpl P for S { logic fn p() -> Prop { let h = Self::law(); 0 === 0 } logic fn law() -> @(Self::p()) { rewrite Self::p() => (0 === 0) using unfold!(Self::p()); _ } }\n"
+    "app/main.prvb": "struct S {}\ntrait P { logic fn p() -> Prop; logic fn law() -> @(Self::p()); }\nimpl P for S { logic fn p() -> Prop { let h = Self::law(); 0 === 0 } logic fn law() -> @(Self::p()) { rewrite Self::p() => (0 === 0) using prove!(Self::p() === unfold!(Self::p())); _ } }\n"
   },
   "error": {
     "path": "app/main.prvb",

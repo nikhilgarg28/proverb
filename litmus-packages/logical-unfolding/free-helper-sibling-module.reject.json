@@ -10,7 +10,7 @@
     "app/Proverb.toml": "[package]\nname = \"app\"\n",
     "app/src/lib.prvb": "mod a;\nmod b;\n",
     "app/src/a.prvb": "pub logic fn p(n: Nat) -> Prop { n === n }\n",
-    "app/src/b.prvb": "use crate::a::p;\nlogic fn law(n: Nat) -> @(p(n)) { rewrite p(n) => (n === n) using unfold!(p(n)); _ }\n"
+    "app/src/b.prvb": "use crate::a::p;\nlogic fn law(n: Nat) -> @(p(n)) { rewrite p(n) => (n === n) using prove!(p(n) === unfold!(p(n))); _ }\n"
   },
   "error": {
     "path": "app/src/b.prvb",

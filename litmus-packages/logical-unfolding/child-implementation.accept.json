@@ -11,6 +11,6 @@
     "app/Proverb.toml": "[package]\nname = \"app\"\n",
     "app/src/lib.prvb": "mod owner;\n",
     "app/src/owner.prvb": "mod child;\npub struct S {}\nimpl S { pub logic fn p(n: Nat) -> Prop { n === n } }\n",
-    "app/src/owner/child.prvb": "use crate::owner::S;\nimpl S { logic fn law(n: Nat) -> @(S::p(n)) { rewrite S::p(n) => (n === n) using unfold!(S::p(n)); _ } }\n"
+    "app/src/owner/child.prvb": "use crate::owner::S;\nimpl S { logic fn law(n: Nat) -> @(S::p(n)) { rewrite S::p(n) => (n === n) using prove!(S::p(n) === unfold!(S::p(n))); _ } }\n"
   }
 }

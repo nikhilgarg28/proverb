@@ -9,6 +9,6 @@
   "files": {
     "app/proverb.toml": "[package]\nname = \"app\"\n",
     "app/owner/main.prvb": "pub struct S {}\nimpl S { pub logic fn p(n: Nat) -> Prop { n === n } }\n",
-    "app/owner/child/main.prvb": "use app::owner::S;\ntrait Law { logic fn law(n: Nat) -> @(S::p(n)); }\nimpl Law for S { logic fn law(n: Nat) -> @(S::p(n)) { rewrite S::p(n) => (n === n) using unfold!(S::p(n)); _ } }\n"
+    "app/owner/child/main.prvb": "use app::owner::S;\ntrait Law { logic fn law(n: Nat) -> @(S::p(n)); }\nimpl Law for S { logic fn law(n: Nat) -> @(S::p(n)) { rewrite S::p(n) => (n === n) using prove!(S::p(n) === unfold!(S::p(n))); _ } }\n"
   }
 }

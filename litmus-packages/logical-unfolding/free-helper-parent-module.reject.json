@@ -7,7 +7,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "[package]\nname = \"app\"\n",
-    "app/src/lib.prvb": "mod child;\nuse crate::child::p;\nlogic fn law(n: Nat) -> @(p(n)) { rewrite p(n) => (n === n) using unfold!(p(n)); _ }\n",
+    "app/src/lib.prvb": "mod child;\nuse crate::child::p;\nlogic fn law(n: Nat) -> @(p(n)) { rewrite p(n) => (n === n) using prove!(p(n) === unfold!(p(n))); _ }\n",
     "app/src/child.prvb": "pub logic fn p(n: Nat) -> Prop { n === n }\n"
   },
   "error": {

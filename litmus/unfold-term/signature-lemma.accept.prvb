@@ -1,0 +1,27 @@
+//~ question: Can a lemma's signature write `unfold!` in place of the body it states?
+//~ spec: logic.unfold.signature
+//~ rfc: 0046
+
+use std::logical::ModelOf;
+
+struct Pair { a: u32, b: u32 }
+
+impl Pair {
+    logic fn ordered(p: ModelOf<Pair>) -> Prop { p.a <= p.b }
+    pub logic fn ordered_eq(p: ModelOf<Pair>) -> @(Self::ordered(p) === unfold!(Self::ordered(p))) { _ }
+}
+
+fn gap(p: Pair, h: @(Pair::ordered(p))) -> u32 {
+    let e = Pair::ordered_eq(p);         // e: ordered(p) === (p.a <= p.b), as the caller sees it
+    rewrite Pair::ordered(p) => p.a <= p.b using e;
+    p.b - p.a
+}
+
+fn main() -> u32 {
+    let p = Pair { a: 3, b: 5 };
+    let e = Pair::ordered_eq(p);
+    rewrite Pair::ordered(p) => p.a <= p.b using e;
+    gap(p, _)
+}
+
+//~ run: main() => 2
