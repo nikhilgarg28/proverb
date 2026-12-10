@@ -3,7 +3,7 @@
 // The methods of `isize`, a 64-bit integer (`types.primitive`). `isize` itself
 // is declared by `mod.std.builtin`.
 
-use std::logical::{pow2, shl, shr, count_finite, widen};
+use std::logical::{pow, pow_int, pow2, shl, shr, count_finite, widen};
 use std::ops::{Assurance, Add, Sub, Mul, Div, Rem, Shl, Shr, BitAnd, BitOr, BitXor, Neg, Not,
     AddAssign, SubAssign, MulAssign, DivAssign, RemAssign, ShlAssign, ShrAssign,
     BitAndAssign, BitOrAssign, BitXorAssign};
@@ -69,6 +69,30 @@ impl isize {
         gives(@((self * b < 0 - pow2(63) ==> r === -9223372036854775808)
             && (self * b >= pow2(63) ==> r === 9223372036854775807)
             && (0 - pow2(63) <= self * b && self * b < pow2(63) ==> r === self * b)))
+    { .. }
+
+    // Powers (`ops.int.variants`): `pow` needs the result to fit, like `*`.
+    pub fn pow(self, exp: u32) -> (r: isize)
+        needs(@(0 - pow2(63) <= pow_int(self, exp) && pow_int(self, exp) < pow2(63)))
+        gives(@(r === pow_int(self, exp)))
+    { .. }
+    pub fn wrapping_pow(self, exp: u32) -> (r: isize)
+        gives(@(r === ((pow_int(self, exp) + pow2(63)) % pow2(64) + pow2(64)) % pow2(64) - pow2(63)))
+    { .. }
+    pub fn checked_pow(self, exp: u32) -> (r: Option<isize>)
+        gives(@(match r {
+            Some(v) => v === pow_int(self, exp),
+            None => pow_int(self, exp) < 0 - pow2(63) || pow_int(self, exp) >= pow2(63),
+        }))
+    { .. }
+    pub fn overflowing_pow(self, exp: u32) -> (r: isize, o: bool)
+        gives(@(r === ((pow_int(self, exp) + pow2(63)) % pow2(64) + pow2(64)) % pow2(64) - pow2(63)
+            && (o <==> pow_int(self, exp) < 0 - pow2(63) || pow_int(self, exp) >= pow2(63))))
+    { .. }
+    pub fn saturating_pow(self, exp: u32) -> (r: isize)
+        gives(@((pow_int(self, exp) < 0 - pow2(63) ==> r === -9223372036854775808)
+            && (pow_int(self, exp) >= pow2(63) ==> r === 9223372036854775807)
+            && (0 - pow2(63) <= pow_int(self, exp) && pow_int(self, exp) < pow2(63) ==> r === pow_int(self, exp))))
     { .. }
 
     pub fn wrapping_neg(self) -> (r: isize)

@@ -3,7 +3,7 @@
 // The methods of `i128`, a 128-bit integer (`types.primitive`). `i128` itself
 // is declared by `mod.std.builtin`.
 
-use std::logical::{pow2, shl, shr, count_finite, widen};
+use std::logical::{pow, pow_int, pow2, shl, shr, count_finite, widen};
 use std::ops::{Assurance, Add, Sub, Mul, Div, Rem, Shl, Shr, BitAnd, BitOr, BitXor, Neg, Not,
     AddAssign, SubAssign, MulAssign, DivAssign, RemAssign, ShlAssign, ShrAssign,
     BitAndAssign, BitOrAssign, BitXorAssign};
@@ -69,6 +69,30 @@ impl i128 {
         gives(@((self * b < 0 - pow2(127) ==> r === -170141183460469231731687303715884105728)
             && (self * b >= pow2(127) ==> r === 170141183460469231731687303715884105727)
             && (0 - pow2(127) <= self * b && self * b < pow2(127) ==> r === self * b)))
+    { .. }
+
+    // Powers (`ops.int.variants`): `pow` needs the result to fit, like `*`.
+    pub fn pow(self, exp: u32) -> (r: i128)
+        needs(@(0 - pow2(127) <= pow_int(self, exp) && pow_int(self, exp) < pow2(127)))
+        gives(@(r === pow_int(self, exp)))
+    { .. }
+    pub fn wrapping_pow(self, exp: u32) -> (r: i128)
+        gives(@(r === ((pow_int(self, exp) + pow2(127)) % pow2(128) + pow2(128)) % pow2(128) - pow2(127)))
+    { .. }
+    pub fn checked_pow(self, exp: u32) -> (r: Option<i128>)
+        gives(@(match r {
+            Some(v) => v === pow_int(self, exp),
+            None => pow_int(self, exp) < 0 - pow2(127) || pow_int(self, exp) >= pow2(127),
+        }))
+    { .. }
+    pub fn overflowing_pow(self, exp: u32) -> (r: i128, o: bool)
+        gives(@(r === ((pow_int(self, exp) + pow2(127)) % pow2(128) + pow2(128)) % pow2(128) - pow2(127)
+            && (o <==> pow_int(self, exp) < 0 - pow2(127) || pow_int(self, exp) >= pow2(127))))
+    { .. }
+    pub fn saturating_pow(self, exp: u32) -> (r: i128)
+        gives(@((pow_int(self, exp) < 0 - pow2(127) ==> r === -170141183460469231731687303715884105728)
+            && (pow_int(self, exp) >= pow2(127) ==> r === 170141183460469231731687303715884105727)
+            && (0 - pow2(127) <= pow_int(self, exp) && pow_int(self, exp) < pow2(127) ==> r === pow_int(self, exp))))
     { .. }
 
     pub fn wrapping_neg(self) -> (r: i128)
