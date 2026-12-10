@@ -1,0 +1,25 @@
+//~ exit 4
+// A tail `if` whose `gives` names `final!(self)`: the join carries it, and
+// the search splits the logical `if` of the `gives` on its condition.
+pub struct C { n: u32 }
+impl C {
+    fn bump(&mut self) -> (r: bool)
+        gives(@(if self.n < 10 {
+            r === true && final!(self).n === self.n + 1
+        } else {
+            r === false && final!(self) === self
+        }))
+    {
+        if self.n < 10 {
+            self.n = self.n + 1;
+            true
+        } else {
+            false
+        }
+    }
+}
+fn main() -> u32 {
+    let mut c = C { n: 3 };
+    let b = c.bump();
+    if b { c.n } else { 0 }
+}
