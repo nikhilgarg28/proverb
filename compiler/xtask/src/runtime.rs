@@ -105,7 +105,9 @@ pub fn compare(root: &Path, count: usize, backend: &str) -> bool {
 /// model cannot run (it reaches a declaration with no body) is reported and
 /// skipped.
 /// `corpus`: a chapter 13 corpus directory, `litmus-chapter13/` by default.
-pub fn compare_core(root: &Path, corpus: Option<&Path>) -> bool {
+/// `evaluator_only` leaves the compiled programs out: the Lean runs and the
+/// compiler's evaluator are compared, which takes seconds.
+pub fn compare_core(root: &Path, corpus: Option<&Path>, evaluator_only: bool) -> bool {
     use proverb_core::chapter13::{Fixture, Program};
     let runner = root.join("lean/.lake/build/bin/core-run");
     if !runner.is_file() {
@@ -168,7 +170,8 @@ pub fn compare_core(root: &Path, corpus: Option<&Path>) -> bool {
             }
         }
     }
-    let (mut ran, mut skipped, mut bad, mut through_shared) = (0, 0, 0, 0);
+    let (mut ran, mut skipped, mut bad, mut through_shared, mut evaluated, mut bounded) =
+        (0, 0, 0, 0, 0, 0);
     for line in String::from_utf8_lossy(&output.stdout).lines() {
         let v: serde_json::Value = match serde_json::from_str(line) {
             Ok(v) => v,
@@ -197,6 +200,9 @@ pub fn compare_core(root: &Path, corpus: Option<&Path>) -> bool {
             ("erased", ""),
             ("erasedShared", " through shared bodies"),
             ("erasedThreshold", " under the size threshold"),
+            // The same IR run on values that are trees: the reference of
+            // the compiler's own evaluator (`proverb-eval`).
+            ("tree", " on values that are trees"),
         ] {
             let erased = v[key].as_str().unwrap_or("missing");
             if erased != want {
@@ -254,7 +260,45 @@ pub fn compare_core(root: &Path, corpus: Option<&Path>) -> bool {
                 proverb_testkit::run_ir_native(ir, true, true)
             }),
         ];
+        // The compiler's own evaluator runs only code erased for its exact
+        // types: the first policy.
+        if let Some((_, Ok(ir))) = policies.first() {
+            let (got, used) = proverb_eval::run_main_counted(ir, proverb_eval::Budget::default());
+            let used = serde_json::json!([used.steps, used.bytes, used.depth]);
+            if got != want {
+                eprintln!("{name}: Lean {want}, the compiler's evaluator {got}");
+                bad += 1;
+            }
+            // What a run counts against its bounds is part of the language
+            // (`macro.fn.code`): the evaluator and its reference agree on
+            // it, and on which bound a run meets first. The reference keeps
+            // the counts only of a run that returns.
+            if got.starts_with("returns") && v["treeUsed"] != used {
+                eprintln!(
+                    "{name}: Lean's run on trees uses {} (steps, bytes, nested calls), the compiler's evaluator {used}",
+                    v["treeUsed"]
+                );
+                bad += 1;
+            }
+            for (i, budget) in proverb_eval::tight().into_iter().enumerate() {
+                let got = proverb_eval::run_main(ir, budget);
+                let lean = v["treeTight"][i].as_str().unwrap_or("missing");
+                if got != lean {
+                    eprintln!(
+                        "{name}: under {budget:?} Lean's run on trees {lean}, the compiler's evaluator {got}"
+                    );
+                    bad += 1;
+                }
+                if lean.starts_with("over") {
+                    bounded += 1;
+                }
+            }
+            evaluated += 1;
+        }
         for (policy, got) in &policies {
+            if evaluator_only {
+                break;
+            }
             for (label, run) in backends {
                 let got = got.as_ref().map_err(Clone::clone).and_then(run);
                 if got.as_deref() != Ok(want) {
@@ -265,7 +309,7 @@ pub fn compare_core(root: &Path, corpus: Option<&Path>) -> bool {
         }
     }
     println!(
-        "chapter 13 runtime: {ran} programs compared with the Lean run ({through_shared} also through shared generic bodies), {skipped} skipped, {bad} disagreements"
+        "chapter 13 runtime: {ran} programs compared with the Lean run ({through_shared} also through shared generic bodies, {evaluated} also by the compiler's evaluator, where {bounded} runs under tight bounds met a bound), {skipped} skipped, {bad} disagreements"
     );
     bad == 0 && ran > 0
 }

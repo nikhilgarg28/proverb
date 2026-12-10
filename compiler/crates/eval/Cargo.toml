@@ -1,0 +1,9 @@
+[package]
+name = "proverb-eval"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+proverb-erase = { path = "../erase" }
+proverb-codegen = { path = "../codegen" }

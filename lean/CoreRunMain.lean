@@ -1,5 +1,6 @@
 import Proverb.CoreSpec.Run
 import Proverb.CoreSpec.IRRun
+import Proverb.CoreSpec.TreeRun
 import Proverb.CoreSpec.Export
 
 /-!
@@ -14,7 +15,12 @@ Each line also carries `erased`: how the run of the program's erased IR
 its function's shared body, and `erasedThreshold` with the generic
 functions whose bodies have at most `n` statements specialized, `n` being
 the second argument.
-`cargo xtask diff-run --core` compares the two, and both with the
+`tree` is how the run of the same erased IR on values that are trees
+(`CoreSpec.TreeRun`, the reference of the compiler's own evaluator) ends,
+`treeUsed` the steps that run took and the most bytes and nested calls it
+had in progress, and `treeTight` how it ends under each
+of the tight bounds `TreeRun.tight`.
+`cargo xtask diff-run --core` compares them, and all with the
 compiled programs.
 -/
 open Lean Proverb.CoreSpec Proverb.CoreSpec.Kernel Proverb.CoreSpec.Run
@@ -50,8 +56,15 @@ def main (args : List String) : IO UInt32 := do
     let erase := fun policy => match Erase.link P policy with
       | .ok ir => render (IRRun.run ir)
       | .error e => s!"not erased: {e.message}"
+    let (tree, used, tight) := match Erase.link P .alwaysSpecialize with
+      | .ok ir =>
+        let (out, used) := TreeRun.runCounted ir
+        (TreeRun.render out, [used.steps, used.bytes, used.depth],
+          TreeRun.tight.map fun b => TreeRun.render (TreeRun.run ir b))
+      | .error e => (s!"not erased: {e.message}", [], [])
     let line := Json.mkObj [("name", f.name), ("outcome", render (run P "main")),
       ("erased", erase .alwaysSpecialize), ("erasedShared", erase .alwaysShare),
+      ("tree", tree), ("treeUsed", toJson used), ("treeTight", toJson tight),
       ("erasedThreshold", erase (.threshold n))]
     IO.println line.compress
   return 0

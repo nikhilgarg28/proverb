@@ -111,7 +111,11 @@ fn main() -> ExitCode {
                 .position(|a| a == "--corpus")
                 .and_then(|i| args.get(i + 1))
                 .map(|d| root.join(d));
-            runtime::compare_core(&root, corpus.as_deref())
+            runtime::compare_core(
+                &root,
+                corpus.as_deref(),
+                flag(&args, "--backend").as_deref() == Some("evaluator"),
+            )
         }
         Some("pipeline") => pipeline::pipeline(&root),
         Some("diff-run") => runtime::compare(
@@ -178,6 +182,8 @@ fn usage() -> bool {
          \x20 diff-source-fact-scope [--fuzz <n>] arithmetic proof scopes against Lean\n\
          \x20 diff-unfolding         logical body access against Lean\n\
          \x20 diff-run [--fuzz <n>] [--backend all|c|cranelift|llvm]  execution against Lean\n\
+         \x20 diff-run --core [--corpus <dir>] [--backend evaluator]  runs of Core programs against Lean;\n\
+         \x20                                   `evaluator` leaves out the compiled programs\n\
          \x20 check-core <file>         the core checker on one serialized program\n\
          \x20 lean-compare <stage> [--only <text>] [--verbose]\n\
          \x20                           a stage against its Lean reference (parse, resolve, types, place, erase)\n\

@@ -1,0 +1,948 @@
+//! The compiler's own run of erased code: how the code of a macro is
+//! evaluated (`macro.fn.code`).
+//!
+//! The reference is `lean/Proverb/CoreSpec/TreeRun.lean`, and this file
+//! follows it rule for rule; `cargo xtask diff-run --core` compares the two
+//! with each other and with the compiled programs.
+//!
+//! A value is a tree ([`Val`]): a scalar, or a struct, an enum or an array
+//! of values. Every local of a call in progress is a cell holding one
+//! value, and a pointer is the index of a cell and a path into its value
+//! ([`Ref`]). There are no bytes and no addresses, so nothing a program
+//! does here can depend on a layout, apart from the constants `SizeOf` and
+//! `AlignOf` and the bytes a call's locals are charged for.
+//!
+//! Only code erased for its exact types is run
+//! (`Specialization::AlwaysSpecialize`). The forms a shared generic body
+//! uses to move values of a size it does not know are refused, and so is
+//! every form the erasure of chapter 13 does not produce.
+//!
+//! # The bounds
+//!
+//! * steps: one for each call entered, one for each turn of a loop, and
+//!   one for each scalar of a struct, enum or array that a read copies or
+//!   that an array of one repeated value is made of;
+//! * bytes: the sizes, by the backends' layout rule, of the locals of the
+//!   calls in progress;
+//! * depth: the calls in progress.
+//!
+//! Every scalar that exists was made by a step or is written in the
+//! program, and a call costs its locals and not their sizes (storage
+//! nothing was written to is [`Val::Empty`], whatever its type). So the
+//! time and the memory of a run are bounded by its steps and the size of
+//! the program.
+//!
+//! # What is assumed of the program
+//!
+//! The program passed Core's checks. A pointer therefore never outlives
+//! the call whose local it names; the cells of a call that returned are
+//! reused, and a program that broke this rule would read another call's
+//! local. That is a wrong answer, never memory unsafety: this crate has no
+//! `unsafe`.
+
+mod prim;
+
+use proverb_codegen::native_layout::{self, Layout};
+use proverb_erase::{
+    Arg, Index, IntegerValue, LocalId, Mode, Op, Operand, Overflow, Place, Program, Proj, Root,
+    Stmt, StmtId, Type, TypeId, Value,
+};
+
+/// One step of a path into a value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// A field of a struct of `of` fields.
+    Field {
+        index: u32,
+        of: u32,
+    },
+    Element(u64),
+    Payload {
+        variant: u32,
+        field: u32,
+    },
+}
+
+/// A place: a cell and a path into its value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ref {
+    pub cell: usize,
+    pub path: Vec<Step>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Val {
+    /// Storage nothing was written to.
+    Empty,
+    /// An integer in the form of its type (see `prim`).
+    Int(u128),
+    Bool(bool),
+    Char(u32),
+    Unit,
+    /// The address of a function: its index.
+    Fn(usize),
+    Ref(Box<Ref>),
+    /// A slice: `len` elements from `lo` of the array at a place.
+    Slice(Box<Ref>, u64, u64),
+    Struct(Vec<Val>),
+    Enum(u32, Vec<Val>),
+    Array(Vec<Val>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bound {
+    Steps,
+    Bytes,
+    Depth,
+}
+
+/// Why a run ended without a value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stop {
+    Abort,
+    /// Undefined behaviour, or a form this run refuses.
+    Stuck(String),
+    Over(Bound),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Budget {
+    pub steps: u64,
+    pub bytes: u64,
+    pub depth: u32,
+}
+
+impl Default for Budget {
+    /// The bounds of `macro.fn.code`.
+    fn default() -> Self {
+        Budget {
+            steps: 10_000_000,
+            bytes: 256 << 20,
+            depth: 512,
+        }
+    }
+}
+
+type Run<T> = Result<T, Stop>;
+
+fn stuck<T>(why: impl Into<String>) -> Run<T> {
+    Err(Stop::Stuck(why.into()))
+}
+
+fn refused<T>(form: &str) -> Run<T> {
+    stuck(format!(
+        "{form}: a form of code shared between types, which this run refuses"
+    ))
+}
+
+static EMPTY: Val = Val::Empty;
+
+/// The scalars in a value.
+fn scalars(v: &Val) -> u64 {
+    match v {
+        Val::Struct(vs) | Val::Enum(_, vs) | Val::Array(vs) => vs.iter().map(scalars).sum(),
+        _ => 1,
+    }
+}
+
+/// What copying a value costs: its scalars if it is a struct, an enum or
+/// an array, and nothing if it is a scalar.
+fn weight(v: &Val) -> u64 {
+    match v {
+        Val::Struct(_) | Val::Enum(..) | Val::Array(_) => scalars(v),
+        _ => 0,
+    }
+}
+
+/// What an operation needs to know of a scalar's type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Int { bits: u32, signed: bool },
+    Bool,
+    Char,
+    Other,
+}
+
+/// What is fixed for a function: the bytes of its locals, and which of
+/// them are parameters passed by reference.
+struct Shape {
+    bytes: u64,
+    by_reference: Vec<bool>,
+}
+
+#[derive(Clone, Copy)]
+struct Frame {
+    function: usize,
+    /// The cell of the function's first local.
+    base: usize,
+}
+
+enum Flow {
+    Normal,
+    Return(Val),
+    Break(usize),
+    Continue(usize),
+}
+
+pub struct Machine<'p> {
+    p: &'p Program,
+    layouts: Vec<Layout>,
+    shapes: Vec<Shape>,
+    /// The statics, then the locals of each call in progress.
+    cells: Vec<Val>,
+    /// What is left of each bound.
+    left: Budget,
+    /// The least that was ever left of the bytes and of the depth.
+    low: Budget,
+}
+
+impl<'p> Machine<'p> {
+    /// A machine with the program's statics stored.
+    pub fn new(p: &'p Program, budget: Budget) -> Run<Self> {
+        let layouts = native_layout::layouts(p).map_err(Stop::Stuck)?;
+        let shapes = p
+            .functions
+            .iter()
+            .map(|f| {
+                let mut by_reference = vec![false; f.locals.len()];
+                for param in &f.params {
+                    by_reference[param.local.0] = param.mode != Mode::Value;
+                }
+                Shape {
+                    bytes: f
+                        .locals
+                        .iter()
+                        .map(|l| u64::from(layouts[l.ty.0].size))
+                        .sum(),
+                    by_reference,
+                }
+            })
+            .collect();
+        let mut m = Machine {
+            p,
+            layouts,
+            shapes,
+            cells: Vec::new(),
+            left: budget,
+            low: budget,
+        };
+        for s in &p.statics {
+            let v = m.initial(s.ty, &mut s.init.iter())?;
+            m.cells.push(v);
+        }
+        Ok(m)
+    }
+
+    /// What the run has used of a budget it was given: its steps, and the
+    /// most bytes and the most nested calls it had in progress at once.
+    pub fn used(&self, of: Budget) -> Budget {
+        Budget {
+            steps: of.steps - self.left.steps,
+            bytes: of.bytes - self.low.bytes,
+            depth: of.depth - self.low.depth,
+        }
+    }
+
+    /// Call a function that takes no arguments.
+    pub fn call(&mut self, function: usize) -> Run<Val> {
+        self.call_fn(function, &[], None)
+    }
+
+    fn spend(&mut self, n: u64) -> Run<()> {
+        match self.left.steps.checked_sub(n) {
+            Some(left) => {
+                self.left.steps = left;
+                Ok(())
+            }
+            None => Err(Stop::Over(Bound::Steps)),
+        }
+    }
+
+    fn kind(&self, t: TypeId) -> Kind {
+        match self.p.types[t.0] {
+            Type::U32 => Kind::Int {
+                bits: 32,
+                signed: false,
+            },
+            Type::Integer { bits, signed } => Kind::Int { bits, signed },
+            Type::Bool => Kind::Bool,
+            Type::Char => Kind::Char,
+            _ => Kind::Other,
+        }
+    }
+
+    /// The value of a static: its initializer's constants, one for each
+    /// scalar of its type in order.
+    fn initial<'a>(&self, t: TypeId, init: &mut impl Iterator<Item = &'a Operand>) -> Run<Val> {
+        match &self.p.types[t.0] {
+            Type::Struct(s) => self.p.structs[*s]
+                .fields
+                .iter()
+                .map(|f| self.initial(f.ty, init))
+                .collect::<Run<_>>()
+                .map(Val::Struct),
+            Type::Array(u, n) => (0..*n)
+                .map(|_| self.initial(*u, init))
+                .collect::<Run<_>>()
+                .map(Val::Array),
+            Type::Unit => Ok(Val::Unit),
+            _ => match init.next() {
+                None => Ok(Val::Empty),
+                Some(Operand::Read(_)) => stuck("a static initialized by a read"),
+                Some(o) => Ok(self.constant(o).0),
+            },
+        }
+    }
+
+    /// A constant operand's value and kind.
+    fn constant(&self, o: &Operand) -> (Val, Kind) {
+        let usize = Kind::Int {
+            bits: 64,
+            signed: false,
+        };
+        match o {
+            Operand::Function(g) => (Val::Fn(*g), Kind::Other),
+            Operand::U32(n) => (
+                Val::Int(u128::from(*n)),
+                Kind::Int {
+                    bits: 32,
+                    signed: false,
+                },
+            ),
+            Operand::Integer {
+                bits,
+                signed,
+                value,
+            } => {
+                let raw = match value {
+                    IntegerValue::Signed(v) => *v as u128,
+                    IntegerValue::Unsigned(v) => *v,
+                };
+                (
+                    Val::Int(prim::form(*bits, *signed, raw)),
+                    Kind::Int {
+                        bits: *bits,
+                        signed: *signed,
+                    },
+                )
+            }
+            Operand::Bool(b) => (Val::Bool(*b), Kind::Bool),
+            Operand::Char(c) => (Val::Char(*c), Kind::Char),
+            Operand::Unit => (Val::Unit, Kind::Other),
+            Operand::SizeOf(t) => (Val::Int(u128::from(self.layouts[t.0].size)), usize),
+            Operand::AlignOf(t) => (Val::Int(u128::from(self.layouts[t.0].align)), usize),
+            Operand::Read(_) => unreachable!("a read is not a constant"),
+        }
+    }
+
+    // --- places ---
+
+    /// The part of a cell's value at a path.
+    fn part(&self, r: &Ref) -> Run<&Val> {
+        let Some(mut v) = self.cells.get(r.cell) else {
+            return stuck("a pointer to a local whose call has ended");
+        };
+        for step in &r.path {
+            v = match (step, v) {
+                (Step::Field { index, .. }, Val::Struct(vs)) => match vs.get(*index as usize) {
+                    Some(u) => u,
+                    None => return stuck("no such field"),
+                },
+                // A field of a struct nothing was written to.
+                (Step::Field { .. }, Val::Empty) => &EMPTY,
+                (Step::Field { .. }, _) => return stuck("a field of a value that is not a struct"),
+                (Step::Element(i), Val::Array(vs)) => match vs.get(*i as usize) {
+                    Some(u) => u,
+                    None => return stuck("an element past the end"),
+                },
+                (Step::Element(_), Val::Empty) => {
+                    return stuck("an element of an array that was not written");
+                }
+                (Step::Element(_), _) => {
+                    return stuck("an element of a value that is not an array");
+                }
+                (Step::Payload { variant, field }, Val::Enum(holds, vs)) => {
+                    if holds != variant {
+                        return stuck("a payload of a variant the value does not hold");
+                    }
+                    match vs.get(*field as usize) {
+                        Some(u) => u,
+                        None => return stuck("no such payload field"),
+                    }
+                }
+                (Step::Payload { .. }, _) => {
+                    return stuck("a payload of a value that is not an enum");
+                }
+            };
+        }
+        Ok(v)
+    }
+
+    /// Replace the part of a cell's value at a path.
+    fn write(&mut self, r: &Ref, new: Val) -> Run<()> {
+        let Some(mut v) = self.cells.get_mut(r.cell) else {
+            return stuck("a pointer to a local whose call has ended");
+        };
+        for step in &r.path {
+            v = match step {
+                Step::Field { index, of } => {
+                    // The first write to a field of a struct makes its fields.
+                    if matches!(v, Val::Empty) {
+                        *v = Val::Struct(vec![Val::Empty; *of as usize]);
+                    }
+                    let Val::Struct(vs) = v else {
+                        return stuck("a field of a value that is not a struct");
+                    };
+                    match vs.get_mut(*index as usize) {
+                        Some(u) => u,
+                        None => return stuck("no such field"),
+                    }
+                }
+                Step::Element(i) => match v {
+                    Val::Array(vs) => match vs.get_mut(*i as usize) {
+                        Some(u) => u,
+                        None => return stuck("an element past the end"),
+                    },
+                    Val::Empty => return stuck("an element of an array that was not written"),
+                    _ => return stuck("an element of a value that is not an array"),
+                },
+                Step::Payload { variant, field } => match v {
+                    Val::Enum(holds, vs) => {
+                        if holds != variant {
+                            return stuck("a payload of a variant the value does not hold");
+                        }
+                        match vs.get_mut(*field as usize) {
+                            Some(u) => u,
+                            None => return stuck("no such payload field"),
+                        }
+                    }
+                    _ => return stuck("a payload of a value that is not an enum"),
+                },
+            };
+        }
+        *v = new;
+        Ok(())
+    }
+
+    /// Where a local is: its own cell, or for a parameter passed by
+    /// reference the caller's place.
+    fn local(&self, fr: Frame, l: LocalId) -> Run<Ref> {
+        let cell = fr.base + l.0;
+        if self.shapes[fr.function].by_reference[l.0] {
+            match &self.cells[cell] {
+                Val::Ref(r) => Ok((**r).clone()),
+                _ => stuck("a parameter by reference that was not passed"),
+            }
+        } else {
+            Ok(Ref {
+                cell,
+                path: Vec::new(),
+            })
+        }
+    }
+
+    fn local_type(&self, fr: Frame, l: LocalId) -> TypeId {
+        self.p.functions[fr.function].locals[l.0].ty
+    }
+
+    /// A count held in an integer of a type.
+    fn count(&self, v: &Val, t: TypeId) -> Run<u64> {
+        match (v, self.kind(t)) {
+            (Val::Int(n), Kind::Int { signed, .. }) => {
+                if signed && (*n as i128) < 0 {
+                    return stuck("a negative count");
+                }
+                u64::try_from(*n).or_else(|_| stuck("a count past any sequence"))
+            }
+            _ => stuck("a count that is not an integer"),
+        }
+    }
+
+    fn index(&self, fr: Frame, ix: &Index) -> Run<u64> {
+        match ix {
+            Index::Literal(n) => Ok(*n),
+            Index::Local(l) => {
+                self.count(self.part(&self.local(fr, *l)?)?, self.local_type(fr, *l))
+            }
+            Index::Deref(l) => {
+                let Type::Pointer(t) = self.p.types[self.local_type(fr, *l).0] else {
+                    return stuck("an index through a value that is not a pointer");
+                };
+                match self.part(&self.local(fr, *l)?)? {
+                    Val::Ref(r) => self.count(self.part(r)?, t),
+                    _ => stuck("an index through a value that is not a pointer"),
+                }
+            }
+        }
+    }
+
+    /// The array an array or slice place names, the first of its elements
+    /// the place reaches, how many it reaches, and their type.
+    fn sequence(&self, r: Ref, t: TypeId) -> Run<(Ref, u64, u64, TypeId)> {
+        match self.p.types[t.0] {
+            Type::Array(u, n) => Ok((r, 0, n, u)),
+            Type::Slice(u) => match self.part(&r)? {
+                Val::Slice(base, lo, n) => Ok(((**base).clone(), *lo, *n, u)),
+                _ => stuck("a slice that was not written"),
+            },
+            _ => stuck("an element of a value that is neither an array nor a slice"),
+        }
+    }
+
+    /// Where a place is, and its type.
+    fn place(&self, fr: Frame, p: &Place) -> Run<(Ref, TypeId)> {
+        let (mut r, mut t) = match p.root {
+            Root::Local(l) => (self.local(fr, l)?, self.local_type(fr, l)),
+            Root::Static(s) => (
+                Ref {
+                    cell: s,
+                    path: Vec::new(),
+                },
+                self.p.statics[s].ty,
+            ),
+        };
+        for proj in &p.path {
+            match (proj, &self.p.types[t.0]) {
+                (Proj::Deref, Type::Pointer(u)) => {
+                    let Val::Ref(to) = self.part(&r)? else {
+                        return stuck("the pointee of a value that is not a pointer");
+                    };
+                    r = (**to).clone();
+                    t = *u;
+                }
+                (Proj::Field(i), Type::Struct(s)) => {
+                    let fields = &self.p.structs[*s].fields;
+                    let Some(f) = fields.get(*i) else {
+                        return stuck("no such field");
+                    };
+                    r.path.push(Step::Field {
+                        index: *i as u32,
+                        of: fields.len() as u32,
+                    });
+                    t = f.ty;
+                }
+                (Proj::Element(ix), _) => {
+                    let (base, lo, n, u) = self.sequence(r, t)?;
+                    let i = self.index(fr, ix)?;
+                    if i >= n {
+                        return stuck("an element past the end");
+                    }
+                    r = base;
+                    r.path.push(Step::Element(lo + i));
+                    t = u;
+                }
+                (Proj::Payload { variant, field }, Type::Enum(e)) => {
+                    let Some(v) = self.p.enums[*e].variants.get(*variant) else {
+                        return stuck("no such variant");
+                    };
+                    let Some(u) = v.fields.get(*field) else {
+                        return stuck("no such payload field");
+                    };
+                    r.path.push(Step::Payload {
+                        variant: *variant as u32,
+                        field: *field as u32,
+                    });
+                    t = *u;
+                }
+                _ => return stuck("a projection the place's type does not have"),
+            }
+        }
+        Ok((r, t))
+    }
+
+    // --- values ---
+
+    /// An operand's value and kind. A read copies: it costs the weight of
+    /// what it copies.
+    fn operand(&mut self, fr: Frame, o: &Operand) -> Run<(Val, Kind)> {
+        let Operand::Read(p) = o else {
+            return Ok(self.constant(o));
+        };
+        // A read of a local that is not a parameter by reference, the
+        // common case, makes no path.
+        let (v, t) = match (p.root, p.path.is_empty()) {
+            (Root::Local(l), true) if !self.shapes[fr.function].by_reference[l.0] => {
+                (&self.cells[fr.base + l.0], self.local_type(fr, l))
+            }
+            _ => {
+                let (r, t) = self.place(fr, p)?;
+                (self.part(&r)?, t)
+            }
+        };
+        let cost = weight(v);
+        let v = v.clone();
+        self.spend(cost)?;
+        Ok((v, self.kind(t)))
+    }
+
+    fn of_prim(out: prim::Out) -> Run<Val> {
+        match out {
+            prim::Out::Int(v) => Ok(Val::Int(v)),
+            prim::Out::Bool(b) => Ok(Val::Bool(b)),
+            prim::Out::Abort => Err(Stop::Abort),
+            prim::Out::Undefined(why) => stuck(why),
+        }
+    }
+
+    fn value(&mut self, fr: Frame, dest: TypeId, v: &Value) -> Run<Val> {
+        match v {
+            Value::Use(o) => Ok(self.operand(fr, o)?.0),
+            Value::Prim(op, mode, a, b) => {
+                let (a, ka) = self.operand(fr, a)?;
+                let (b, _) = self.operand(fr, b)?;
+                // An operation's width is its operands'; a flag's result
+                // is a `bool`.
+                let width = if *mode == Overflow::Flag {
+                    ka
+                } else {
+                    self.kind(dest)
+                };
+                if op.is_comparison() {
+                    return match (a, b) {
+                        (Val::Int(x), Val::Int(y)) => {
+                            let signed = matches!(ka, Kind::Int { signed: true, .. });
+                            Ok(Val::Bool(prim::compare(*op, signed, x, y)))
+                        }
+                        (Val::Char(x), Val::Char(y)) => {
+                            Ok(Val::Bool(prim::compare(*op, false, x.into(), y.into())))
+                        }
+                        (Val::Bool(x), Val::Bool(y)) => {
+                            Ok(Val::Bool(prim::compare(*op, false, x.into(), y.into())))
+                        }
+                        _ => stuck("a comparison of operands of another type"),
+                    };
+                }
+                match (width, a, b) {
+                    (Kind::Int { bits, signed }, Val::Int(x), Val::Int(y)) => {
+                        Self::of_prim(prim::arith(*op, *mode, bits, signed, x, y))
+                    }
+                    (_, Val::Bool(x), Val::Bool(y)) => match op {
+                        Op::BitAnd => Ok(Val::Bool(x && y)),
+                        Op::BitOr => Ok(Val::Bool(x || y)),
+                        Op::BitXor => Ok(Val::Bool(x != y)),
+                        _ => stuck("arithmetic on booleans"),
+                    },
+                    _ => stuck("arithmetic on operands of another type"),
+                }
+            }
+            Value::Count(op, o) => match self.operand(fr, o)? {
+                (Val::Int(x), Kind::Int { bits, .. }) => {
+                    Ok(Val::Int(prim::count(*op, bits, x).into()))
+                }
+                _ => stuck("a bit count of an operand of another type"),
+            },
+            Value::Not(o) => match (self.kind(dest), self.operand(fr, o)?.0) {
+                (Kind::Int { bits, signed }, Val::Int(x)) => {
+                    Ok(Val::Int(prim::not(bits, signed, x)))
+                }
+                (_, Val::Bool(x)) => Ok(Val::Bool(!x)),
+                _ => stuck("a complement of an operand of another type"),
+            },
+            Value::Neg(mode, o) => {
+                let (v, k) = self.operand(fr, o)?;
+                let width = if *mode == Overflow::Flag {
+                    k
+                } else {
+                    self.kind(dest)
+                };
+                match (width, v) {
+                    (Kind::Int { bits, signed }, Val::Int(x)) => {
+                        Self::of_prim(prim::neg(*mode, bits, signed, x))
+                    }
+                    _ => stuck("a negation of an operand of another type"),
+                }
+            }
+            Value::Convert(mode, o, t) => match (self.kind(*t), self.operand(fr, o)?) {
+                (Kind::Int { bits, signed }, (Val::Int(x), Kind::Int { signed: from, .. })) => {
+                    Self::of_prim(prim::convert(*mode, from, x, bits, signed))
+                }
+                _ => stuck("a conversion of an operand of another type"),
+            },
+            Value::Call(g, args) => self.call_fn(*g, args, Some(fr)),
+            Value::CallPtr(o, args) => match self.operand(fr, o)?.0 {
+                Val::Fn(g) => self.call_fn(g, args, Some(fr)),
+                _ => stuck("a call through a value that is not a function address"),
+            },
+            Value::Struct(_, os) => Ok(Val::Struct(self.operands(fr, os)?)),
+            Value::Enum(_, variant, os) => Ok(Val::Enum(*variant as u32, self.operands(fr, os)?)),
+            Value::Address(p) => Ok(Val::Ref(Box::new(self.place(fr, p)?.0))),
+            Value::Array(os) => Ok(Val::Array(self.operands(fr, os)?)),
+            Value::ArrayRepeat(o) => {
+                let Type::Array(_, n) = self.p.types[dest.0] else {
+                    return stuck("a repeated array assigned to a non-array");
+                };
+                let v = self.operand(fr, o)?.0;
+                self.spend(n.saturating_mul(scalars(&v)))?;
+                Ok(Val::Array(vec![v; n as usize]))
+            }
+            Value::Range(p, lo, hi) => {
+                let (r, t) = self.place(fr, p)?;
+                let (base, first, n, _) = self.sequence(r, t)?;
+                let lo = self.index(fr, lo)?;
+                let hi = self.index(fr, hi)?;
+                if lo > hi || hi > n {
+                    return stuck("a range outside its sequence");
+                }
+                Ok(Val::Slice(Box::new(base), first + lo, hi - lo))
+            }
+            Value::Len(p, _) => {
+                let (r, t) = self.place(fr, p)?;
+                Ok(Val::Int(self.sequence(r, t)?.2.into()))
+            }
+            Value::Slot(..) => refused("slot"),
+            Value::SlotMark => refused("slotMark"),
+            Value::Offset(..) => refused("offset"),
+            Value::PointerCast(..) => refused("pointerCast"),
+            Value::Load(_) => stuck("load: a form the erasure of chapter 13 does not produce"),
+            Value::CharConversion(_) => {
+                stuck("charConversion: a form the erasure of chapter 13 does not produce")
+            }
+            Value::FloatBitConversion(_) => {
+                stuck("floatBitConversion: a form the erasure of chapter 13 does not produce")
+            }
+        }
+    }
+
+    fn operands(&mut self, fr: Frame, os: &[Operand]) -> Run<Vec<Val>> {
+        os.iter().map(|o| Ok(self.operand(fr, o)?.0)).collect()
+    }
+
+    // --- calls and statements ---
+
+    fn call_fn(&mut self, g: usize, args: &[Arg], caller: Option<Frame>) -> Run<Val> {
+        self.spend(1)?;
+        let p = self.p;
+        let Some(f) = p.functions.get(g) else {
+            return stuck("no such function");
+        };
+        let Some(body) = f.body else {
+            return stuck(format!("a call of {}, which has no body", f.name));
+        };
+        if f.params.len() != args.len() {
+            return stuck("a call with the wrong number of arguments");
+        }
+        let bytes = self.shapes[g].bytes;
+        if self.left.depth == 0 {
+            return Err(Stop::Over(Bound::Depth));
+        }
+        if self.left.bytes < bytes {
+            return Err(Stop::Over(Bound::Bytes));
+        }
+        self.left.depth -= 1;
+        self.left.bytes -= bytes;
+        self.low.depth = self.low.depth.min(self.left.depth);
+        self.low.bytes = self.low.bytes.min(self.left.bytes);
+        let fr = Frame {
+            function: g,
+            base: self.cells.len(),
+        };
+        self.cells
+            .extend(f.locals.iter().map(|l| match p.types[l.ty.0] {
+                Type::Unit => Val::Unit,
+                _ => Val::Empty,
+            }));
+        for (param, arg) in f.params.iter().zip(args) {
+            let Some(caller) = caller else {
+                return stuck("a call with the wrong number of arguments");
+            };
+            self.cells[fr.base + param.local.0] = match arg {
+                Arg::Value(o) => self.operand(caller, o)?.0,
+                Arg::Shared(place) | Arg::Mutable(place) => {
+                    Val::Ref(Box::new(self.place(caller, place)?.0))
+                }
+            };
+        }
+        let flow = self.exec(fr, body)?;
+        self.cells.truncate(fr.base);
+        self.left.depth += 1;
+        self.left.bytes += bytes;
+        match flow {
+            Flow::Return(v) => Ok(v),
+            _ => stuck(format!("{} ended without returning", f.name)),
+        }
+    }
+
+    fn exec(&mut self, fr: Frame, id: StmtId) -> Run<Flow> {
+        let p = self.p;
+        match &p.functions[fr.function].statements[id.0] {
+            Stmt::Block(ids) => {
+                for id in ids {
+                    match self.exec(fr, *id)? {
+                        Flow::Normal => {}
+                        flow => return Ok(flow),
+                    }
+                }
+                Ok(Flow::Normal)
+            }
+            Stmt::Assign(place, v) => {
+                // A whole local that is not a parameter by reference, the
+                // common case, makes no path.
+                if let Some(l) = place.as_local()
+                    && !self.shapes[fr.function].by_reference[l.0]
+                {
+                    let v = self.value(fr, self.local_type(fr, l), v)?;
+                    self.cells[fr.base + l.0] = v;
+                    return Ok(Flow::Normal);
+                }
+                let (r, t) = self.place(fr, place)?;
+                let v = self.value(fr, t, v)?;
+                self.write(&r, v)?;
+                Ok(Flow::Normal)
+            }
+            Stmt::If(o, a, b) => match self.operand(fr, o)?.0 {
+                Val::Bool(true) => self.exec(fr, *a),
+                Val::Bool(false) => self.exec(fr, *b),
+                _ => stuck("a branch on a value that is not a boolean"),
+            },
+            Stmt::Case(o, arms) => {
+                let Val::Enum(v, fields) = self.operand(fr, o)?.0 else {
+                    return stuck("a case on a value with no tag");
+                };
+                let Some(arm) = arms.iter().find(|a| a.variant == v as usize) else {
+                    return stuck("no arm for the variant");
+                };
+                for (x, u) in arm.binds.iter().zip(fields) {
+                    let r = self.local(fr, *x)?;
+                    self.write(&r, u)?;
+                }
+                self.exec(fr, arm.body)
+            }
+            Stmt::CasePlace(place, arms) => {
+                // Only the tag is read: nothing is copied.
+                let r = self.place(fr, place)?.0;
+                let Val::Enum(v, _) = self.part(&r)? else {
+                    return stuck("a case on a value with no tag");
+                };
+                let Some(arm) = arms.iter().find(|a| a.variant == *v as usize) else {
+                    return stuck("no arm for the variant");
+                };
+                self.exec(fr, arm.body)
+            }
+            Stmt::Loop(l, body) => loop {
+                self.spend(1)?;
+                match self.exec(fr, *body)? {
+                    Flow::Normal => {}
+                    Flow::Continue(k) if k == *l => {}
+                    Flow::Break(k) if k == *l => return Ok(Flow::Normal),
+                    flow => return Ok(flow),
+                }
+            },
+            Stmt::Break(l) => Ok(Flow::Break(*l)),
+            Stmt::Continue(l) => Ok(Flow::Continue(*l)),
+            Stmt::Return(o) => Ok(Flow::Return(self.operand(fr, o)?.0)),
+            Stmt::Abort => Err(Stop::Abort),
+            Stmt::End(_) => Ok(Flow::Normal),
+            Stmt::CopyBytes(..) => refused("copyBytes"),
+            Stmt::SlotRelease(_) => refused("slotRelease"),
+            Stmt::CaseMove(..) => {
+                stuck("caseMove: a form the erasure of chapter 13 does not produce")
+            }
+            Stmt::CaseShared(..) => {
+                stuck("caseShared: a form the erasure of chapter 13 does not produce")
+            }
+            Stmt::Store(..) => stuck("store: a form the erasure of chapter 13 does not produce"),
+            Stmt::Assert(_) => stuck("assert: a form the erasure of chapter 13 does not produce"),
+            Stmt::Unreachable => {
+                stuck("unreachable: a form the erasure of chapter 13 does not produce")
+            }
+        }
+    }
+}
+
+/// The stack of the thread a run is made on. A run nests one frame of this
+/// crate for each statement inside a statement and each call in progress,
+/// which the depth bound and the program's text bound; the memory is
+/// reserved, and used only as far as a run goes.
+const STACK_BYTES: usize = 1 << 30;
+
+/// Run a function that takes no arguments on a thread of its own: its
+/// result, and what the run used.
+pub fn run(p: &Program, function: usize, budget: Budget) -> (Run<Val>, Budget) {
+    let nothing = Budget {
+        steps: 0,
+        bytes: 0,
+        depth: 0,
+    };
+    let on_thread = || {
+        let mut m = match Machine::new(p, budget) {
+            Ok(m) => m,
+            Err(stop) => return (Err(stop), nothing),
+        };
+        let result = m.call(function);
+        (result, m.used(budget))
+    };
+    std::thread::scope(|s| {
+        match std::thread::Builder::new()
+            .stack_size(STACK_BYTES)
+            .spawn_scoped(s, on_thread)
+        {
+            Ok(thread) => thread
+                .join()
+                .unwrap_or_else(|_| (stuck("the run panicked"), nothing)),
+            Err(e) => (stuck(format!("no thread for the run: {e}")), nothing),
+        }
+    })
+}
+
+/// The bounds `TreeRun.tight` of the reference: one tight bound each.
+pub fn tight() -> [Budget; 3] {
+    let b = Budget::default();
+    [
+        Budget { steps: 12, ..b },
+        Budget { bytes: 24, ..b },
+        Budget { depth: 2, ..b },
+    ]
+}
+
+/// How the run of `main` ends, as the compiled program's test harness
+/// prints it.
+pub fn run_main(p: &Program, budget: Budget) -> String {
+    run_main_counted(p, budget).0
+}
+
+/// How the run of `main` ends, and what it used.
+pub fn run_main_counted(p: &Program, budget: Budget) -> (String, Budget) {
+    let Some(main) = p.functions.iter().position(|f| f.name == "main") else {
+        let nothing = Budget {
+            steps: 0,
+            bytes: 0,
+            depth: 0,
+        };
+        return ("stuck: no function main".into(), nothing);
+    };
+    let (result, used) = run(p, main, budget);
+    let text = match result {
+        Ok(v) => {
+            let mut out = Vec::new();
+            leaves(p, p.functions[main].result, &v, &mut out);
+            match out[..] {
+                [(Val::Int(n), Type::Integer { bits, signed: true })] => {
+                    format!("returns {}", prim::form(*bits, true, *n) as i128)
+                }
+                [(Val::Int(n), _)] => format!("returns {n}"),
+                [(Val::Bool(b), _)] => format!("returns {b}"),
+                [] => "returns ()".into(),
+                _ => "stuck: a result the harness cannot observe".into(),
+            }
+        }
+        Err(Stop::Abort) => "aborts".into(),
+        Err(Stop::Stuck(why)) => format!("stuck: {why}"),
+        Err(Stop::Over(Bound::Steps)) => "over the bound on steps".into(),
+        Err(Stop::Over(Bound::Bytes)) => "over the bound on bytes".into(),
+        Err(Stop::Over(Bound::Depth)) => "over the bound on nested calls".into(),
+    };
+    (text, used)
+}
+
+/// The scalars of a result with their types, in order.
+fn leaves<'a>(p: &'a Program, t: TypeId, v: &'a Val, out: &mut Vec<(&'a Val, &'a Type)>) {
+    match (v, &p.types[t.0]) {
+        (Val::Struct(vs), Type::Struct(s)) => {
+            for (v, f) in vs.iter().zip(&p.structs[*s].fields) {
+                leaves(p, f.ty, v, out);
+            }
+        }
+        (Val::Unit, _) => {}
+        (v, t) => out.push((v, t)),
+    }
+}
