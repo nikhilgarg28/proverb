@@ -1,0 +1,36 @@
+8 |     let mut sub = |t: &mut _| Box::new(term(t));
+fragments: 7 definitions, admitted once in 467.7 us
+eq n=1: assembled accepted 9.8 us | fragments written out accepted 55.7 us
+eq n=2: assembled accepted 23.5 us | fragments written out accepted 85.9 us
+eq n=4: assembled accepted 44.6 us | fragments written out accepted 187.3 us
+eq n=8: assembled accepted 120.8 us | fragments written out accepted 311.7 us
+eq n=16: assembled accepted 402.7 us | fragments written out accepted 960.4 us
+clone n=1: assembled accepted 41.6 us | fragments written out accepted 63.5 us
+clone n=2: assembled accepted 93.0 us | fragments written out accepted 126.6 us
+clone n=4: assembled accepted 282.7 us | fragments written out accepted 353.5 us
+clone n=8: assembled accepted 1241.7 us | fragments written out accepted 2660.2 us
+clone n=16: assembled accepted 8160.6 us | fragments written out accepted 9207.6 us
+eq-shared n=1: assembled accepted 18.6 us
+eq-shared n=2: assembled accepted 33.5 us
+eq-shared n=4: assembled accepted 83.3 us
+eq-shared n=8: assembled accepted 256.9 us
+eq-shared n=16: assembled accepted 983.8 us
+eq-shared n=32: assembled accepted 4133.8 us
+eq-shared n=64: assembled accepted 21312.2 us
+eq-shared n=128: assembled accepted 191259.9 us
+clone-shared n=1: assembled accepted 37.9 us (+ 33.7 us for the struct's 2 definitions)
+clone-named n=1: assembled accepted 33.7 us (+ 26.8 us for the struct's 2 definitions)
+clone-shared n=2: assembled accepted 64.7 us (+ 44.9 us for the struct's 3 definitions)
+clone-named n=2: assembled accepted 53.0 us (+ 43.7 us for the struct's 3 definitions)
+clone-shared n=4: assembled accepted 162.3 us (+ 75.7 us for the struct's 5 definitions)
+clone-named n=4: assembled accepted 115.9 us (+ 81.2 us for the struct's 5 definitions)
+clone-shared n=8: assembled accepted 427.0 us (+ 159.0 us for the struct's 9 definitions)
+clone-named n=8: assembled accepted 291.2 us (+ 150.6 us for the struct's 9 definitions)
+clone-shared n=16: assembled accepted 1873.7 us (+ 292.9 us for the struct's 17 definitions)
+clone-named n=16: assembled accepted 838.0 us (+ 287.2 us for the struct's 17 definitions)
+clone-shared n=32: assembled accepted 7162.6 us (+ 611.3 us for the struct's 33 definitions)
+clone-named n=32: assembled accepted 2837.5 us (+ 576.8 us for the struct's 33 definitions)
+clone-shared n=64: assembled accepted 63798.2 us (+ 1179.3 us for the struct's 65 definitions)
+clone-named n=64: assembled accepted 11377.3 us (+ 1186.2 us for the struct's 65 definitions)
+clone-shared n=128: assembled accepted 330547.9 us (+ 2306.4 us for the struct's 129 definitions)
+swapped laws rejected by the Rust kernel: true

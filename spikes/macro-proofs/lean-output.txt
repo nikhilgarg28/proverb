@@ -1,0 +1,35 @@
+fragments: 7 definitions, 702 nodes, Lean kernel true, 657.155885 us to admit all of them
+eq n=1: assembled 25 nodes, goal 27 nodes, Lean kernel true -76.440325 us | fragments written out 361 nodes, true 196.745315 us
+eq n=2: assembled 57 nodes, goal 47 nodes, Lean kernel true -37.323545 us | fragments written out 703 nodes, true 314.495475 us
+eq n=4: assembled 145 nodes, goal 87 nodes, Lean kernel true 137.870215 us | fragments written out 1411 nodes, true 697.583335 us
+eq n=8: assembled 417 nodes, goal 167 nodes, Lean kernel true 236.282775 us | fragments written out 2923 nodes, true 1502.911735 us
+eq n=16: assembled 1345 nodes, goal 327 nodes, Lean kernel true 736.496035 us | fragments written out 6331 nodes, true 3248.703375 us
+clone n=1: assembled 103 nodes, goal 91 nodes, Lean kernel true 97.682475 us | fragments written out 289 nodes, true 234.383255 us
+clone n=2: assembled 263 nodes, goal 183 nodes, Lean kernel true 229.685075 us | fragments written out 635 nodes, true 459.306075 us
+clone n=4: assembled 943 nodes, goal 517 nodes, Lean kernel true 751.687495 us | fragments written out 1687 nodes, true 1098.139335 us
+clone n=8: assembled 4583 nodes, goal 2121 nodes, Lean kernel true 3894.543535 us | fragments written out 6071 nodes, true 4954.132555 us
+clone n=16: assembled 27703 nodes, goal 11761 nodes, Lean kernel true 20298.273175 us | fragments written out 30679 nodes, true 26414.708515 us
+eq-shared n=1: assembled 48 nodes, goal 27 nodes, Lean kernel true 316.993735 us
+eq-shared n=2: assembled 95 nodes, goal 47 nodes, Lean kernel true 300.821475 us
+eq-shared n=4: assembled 189 nodes, goal 87 nodes, Lean kernel true 113.113315 us
+eq-shared n=8: assembled 377 nodes, goal 167 nodes, Lean kernel true 299.328255 us
+eq-shared n=16: assembled 753 nodes, goal 327 nodes, Lean kernel true 791.847295 us
+eq-shared n=32: assembled 1505 nodes, goal 647 nodes, Lean kernel true 1449.976755 us
+eq-shared n=64: assembled 3009 nodes, goal 1287 nodes, Lean kernel true 2588.378675 us
+eq-shared n=128: assembled 6017 nodes, goal 2567 nodes, Lean kernel true 5271.122315 us
+clone-shared n=1: 2 definitions for the struct, assembled 88 nodes, goal 45 nodes, Lean kernel true 491.973975 us
+clone-named n=1: assembled 55 nodes, goal 45 nodes, Lean kernel true 403.311815 us
+clone-shared n=2: 3 definitions for the struct, assembled 153 nodes, goal 84 nodes, Lean kernel true 210.417975 us
+clone-named n=2: assembled 129 nodes, goal 81 nodes, Lean kernel true 162.246835 us
+clone-shared n=4: 5 definitions for the struct, assembled 283 nodes, goal 162 nodes, Lean kernel true 434.920875 us
+clone-named n=4: assembled 355 nodes, goal 177 nodes, Lean kernel true 442.943315 us
+clone-shared n=8: 9 definitions for the struct, assembled 543 nodes, goal 318 nodes, Lean kernel true 973.873235 us
+clone-named n=8: assembled 1119 nodes, goal 465 nodes, Lean kernel true 1409.459595 us
+clone-shared n=16: 17 definitions for the struct, assembled 1063 nodes, goal 630 nodes, Lean kernel true 3554.073135 us
+clone-named n=16: assembled 3895 nodes, goal 1425 nodes, Lean kernel true 4999.698415 us
+clone-shared n=32: 33 definitions for the struct, assembled 2103 nodes, goal 1254 nodes, Lean kernel true 7993.069075 us
+clone-named n=32: assembled 14439 nodes, goal 4881 nodes, Lean kernel true 14783.092455 us
+clone-shared n=64: 65 definitions for the struct, assembled 4183 nodes, goal 2502 nodes, Lean kernel true 16321.276575 us
+clone-named n=64: assembled 55495 nodes, goal 17937 nodes, Lean kernel true 57665.736435 us
+clone-shared n=128: 129 definitions for the struct, assembled 8343 nodes, goal 4998 nodes, Lean kernel true 47186.891355 us
+swapped laws rejected by the Lean kernel: true
