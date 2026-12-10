@@ -11,8 +11,8 @@ run time by the witness each construction stores, so one `open` runs the
 member of whichever implementation the value was built with.
 
 `TraitValueTests.lean` checks each by the executable checker and runs the
-accepted ones. They are not yet exported to `litmus-chapter13/`: the
-compiler's chapter 13 checker does not read trait values yet.
+accepted ones. They are exported to `litmus-chapter13/` with the other
+chapter 13 programs, where the compiler's checker is compared on them.
 -/
 namespace Proverb.CoreSpec.Kernel.TraitValueLitmus
 open Proverb.CoreSpec Proverb.CoreSpec.Kernel
@@ -365,5 +365,8 @@ def program (P : Program) (t : Case) : Program :=
   { P with
     fns := P.fns ++ t.fns.map (fun f => (f.1, f.2.1)) ++ [("main", { params := [], ret := .owned u32 })]
     bodies := P.bodies ++ t.fns.map (fun f => (f.1, f.2.2)) ++ [("main", t.body)] }
+
+def programs (base : Program) : List (String × Program) :=
+  cases.map fun t => (s!"trait values, {t.name}", program base t)
 
 end Proverb.CoreSpec.Kernel.TraitValueLitmus

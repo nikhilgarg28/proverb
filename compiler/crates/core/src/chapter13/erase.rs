@@ -19,7 +19,7 @@ fn place_ok(p: &Place) -> bool {
     match p {
         Place::Loc { .. } => true,
         Place::Stat { .. } => false,
-        Place::Field { p, .. } | Place::Payload { p, .. } => place_ok(p),
+        Place::Field { p, .. } | Place::Payload { p, .. } | Place::AnyPayload { p } => place_ok(p),
         Place::Elem { p, index, .. } => place_ok(p) && operand_ok(index),
         Place::Range { p, lo, hi, .. } => place_ok(p) && operand_ok(lo) && operand_ok(hi),
     }
@@ -127,6 +127,10 @@ fn erased_rval(k: &Kernel<'_>, r: &RVal) -> Chk<()> {
         | RVal::Array { elems: os, .. } => no_static(os.iter().all(operand_ok)),
         RVal::Repeated { o, .. } => no_static(operand_ok(o)),
         RVal::Len { p } => no_static(place_ok(p)),
+        RVal::AnyMk { .. } => Err(CoreError::new(
+            Rule::FnEraseBody,
+            "a trait value is not built in an erased body yet",
+        )),
     }
 }
 
@@ -192,6 +196,10 @@ pub fn erased_body(k: &Kernel<'_>, s: &Stmt) -> Chk<()> {
             "an accessor call in an erased body",
         )),
         Stmt::Enter { .. } => Err(CoreError::new(Rule::FnEraseBody, "enter in an erased body")),
+        Stmt::OpenAny { .. } | Stmt::AnyHold { .. } => Err(CoreError::new(
+            Rule::FnEraseBody,
+            "a trait value is not opened or built in an erased body yet",
+        )),
     }
 }
 
@@ -220,6 +228,7 @@ fn callees<'s>(s: &'s Stmt, out: &mut Vec<&'s Callee>) {
             out.push(&f.callee);
             callees(rest, out)
         }
+        Stmt::OpenAny { body: rest, .. } | Stmt::AnyHold { rest, .. } => callees(rest, out),
         Stmt::Case { arms, .. } => arms.iter().for_each(|a| callees(&a.1.1, out)),
         Stmt::CasePlace { arms, .. } => arms.iter().for_each(|a| callees(&a.1, out)),
         Stmt::Join { body, rest, .. } | Stmt::Loop { body, rest, .. } => {
