@@ -70,6 +70,7 @@ logic-hole/linear-no-unfold.reject.prvb: P0312
 logic-hole/linear-nonlinear.reject.prvb: P0312
 logic-hole/linear-omega-shadow.reject.prvb: P0312
 logic-hole/linear-or-fact.reject.prvb: P0312
+logic-hole/linear-pow-numerals.accept.prvb: 1 left out
 logic-hole/linear-tightening.accept.prvb: P0312
 logic-kept/kept-fact-in-while.accept.prvb: 1 left out
 logic-kept/kept-fact-not-reassigned.reject.prvb: 1 left out
