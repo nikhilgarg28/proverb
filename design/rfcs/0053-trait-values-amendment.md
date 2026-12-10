@@ -1,6 +1,6 @@
 # RFC 0053: Trait values: tables, inferred layout, and what a value may hide
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/trait-values-amendment.md
 - **Supersedes:** none
 
@@ -24,8 +24,10 @@ accepted:
 3. **What a value may hide.** One notion, an *open name*, replaces "`using`
    key" in `gen.any.keys` and `gen.any.prebuilt`. It closes the gap recorded
    in [issues/trait-values-amendment.md](../../issues/trait-values-amendment.md).
-   `Prebuilt` may also bound a const parameter, a logical parameter and a
-   logical result. Two consequences of tables are stated with it: a
+   RFC 0012's class `Prebuilt` is renamed `Closed`, since it now also
+   bounds const parameters, logical parameters and logical results, which
+   have no dictionary to build; the rule `gen.any.prebuilt` becomes
+   `gen.any.closed`. Two consequences of tables are stated with it: a
    destructured type is hidden again only under its own bound's traits
    (`gen.any.construct`), and a logical trait value hides what a trait
    value may hide (`gen.any.held`).
@@ -111,8 +113,8 @@ witness.
 ### Open names and closed types
 
 An **open name** is a type variable, a const parameter or a logical
-variable, with two exceptions: a parameter whose bound includes `Prebuilt`,
-and a logical result that its function declares `Prebuilt`. The definition
+variable, with two exceptions: a parameter whose bound includes `Closed`,
+and a logical result that its function declares `Closed`. The definition
 is by exclusion, so no binding form can be missed. These are all open:
 
 - a `using` key, and a parameter of a closure such as `k` in
@@ -137,18 +139,22 @@ Some open names are local to a block. The others are open in effect: a
 function cannot know what its caller put in a parameter, and it cannot know
 that a variable a call returned is not equal to a key.
 
-### `Prebuilt`
+### `Closed`
 
-`Prebuilt` is the class of closed types and closed values. A bound requests
+`Closed` is RFC 0012's `Prebuilt` under a new name: the class of closed
+types and closed values. `Prebuilt` is no longer a name of the language.
+Until acceptance the rule keeps its accepted identifier,
+`gen.any.prebuilt`, in this RFC's tables and cases; on acceptance it is
+renamed `gen.any.closed`. A bound requests
 it on a type parameter, as in RFC 0012, or on a const or logical parameter.
-A function may also declare a named logical result `Prebuilt`:
+A function may also declare a named logical result `Closed`:
 
 ```
-fn wrap<C: Show + Prebuilt>(c: C) -> AnyShow { AnyShow(Box::new(c)) }
+fn wrap<C: Show + Closed>(c: C) -> AnyShow { AnyShow(Box::new(c)) }
 
-fn new_arena() -> (a: AllocId + Prebuilt, arena: Arena<a>)      // a trusted primitive: the identity is fresh
+fn new_arena() -> (a: AllocId + Closed, arena: Arena<a>)      // a trusted primitive: the identity is fresh
 
-fn make<a: AllocId + Prebuilt, A: Allocator<a> + Prebuilt>(alloc: A) -> Pool {
+fn make<a: AllocId + Closed, A: Allocator<a> + Closed>(alloc: A) -> Pool {
     Any((Box::new(alloc), VecIn::new()))
 }
 
@@ -162,7 +168,7 @@ On a parameter it is checked where the declaration is instantiated: the
 argument is closed. On a result it is checked in the function's body: each
 value returned for it is closed. A trusted declaration that declares one is
 trusted for it, like the rest of its contract. A trait method's own
-parameters are not bounded `Prebuilt`: a method reached through a member
+parameters are not bounded `Closed`: a method reached through a member
 table has one compiled body, so it could not be compiled once per argument.
 A trait's parameters, an implementation's and a function's may be.
 
@@ -188,19 +194,19 @@ type AnyShowK<k: Lifetime> = Any<|S: Show| Box<S>>;
 fn alias<k: Lifetime>(r: Ref<k, Set<u32>>) -> AnyShowK<k> { .. }        // rejected: the expanded type does not mention k
 fn keep<k: Lifetime>(r: Ref<k, Set<u32>>)
     -> Any<|S: Handler<Needs = Alive(k)>| Box<S>> { .. }               // accepted: the type mentions k
-fn make<a: AllocId + Prebuilt, A: Allocator<a> + Prebuilt>(alloc: A) -> Pool { .. }   // accepted: a is closed
+fn make<a: AllocId + Closed, A: Allocator<a> + Closed>(alloc: A) -> Pool { .. }   // accepted: a is closed
 fn rewrap(p: Pool) -> Pool { let Any::<b, B>(x) = p; Any(x) }          // accepted: b and B are exactly destructured
 ```
 
 What this rejects beyond the gaps: a function that hides a logical name it
-could have hidden safely. It bounds the parameter or the result `Prebuilt`,
+could have hidden safely. It bounds the parameter or the result `Closed`,
 or shows the name in the trait value type.
 
 A logical trait value (`gen.any.held`) follows the same rules. RFC 0012
 exempted it from `gen.any.prebuilt` because it has no dictionaries; but a
 `Held` that hides a key escapes its block as a trait value does. So
 `logic fn mk<C: Show>(h: Held<Box<C>>) -> Held<AnyShow>`, accepted by RFC
-0012, now needs `C: Show + Prebuilt`.
+0012, now needs `C: Show + Closed`.
 
 ### Hiding a destructured type again
 
@@ -270,14 +276,14 @@ Every table and record a trait value refers to is a static:
 - A witness that is exactly a destructured type uses tables the trait value
   it came from already refers to (the section above).
 - Any other witness mentions no open type or const name. Where it mentions
-  a `Prebuilt` parameter, the declaration is compiled once for each list of
-  its `Prebuilt` arguments, in every build profile. Those arguments are
+  a `Closed` parameter, the declaration is compiled once for each list of
+  its `Closed` arguments, in every build profile. Those arguments are
   closed, so the witness is a concrete type there. The declaration may
   still be shared in its other parameters.
 - Code whose type arguments mention a destructured type is shared in those
   arguments, in every build profile, since that type is never known.
 
-So `fn tag<C: Show + Prebuilt, X: Show>(c: C, x: &X) -> AnyShow`, called with
+So `fn tag<C: Show + Closed, X: Show>(c: C, x: &X) -> AnyShow`, called with
 `C = Point` and a destructured `X`, is compiled for `C = Point` as a body
 shared in `X`. Erasure today picks shared or specialized per instance; this
 needs the choice per parameter.
@@ -305,8 +311,9 @@ pull request.
 | `litmus-packages/trait-values/marker-false-claim.reject.json` | Removed with `gen.any.layout.marker` |
 | `litmus-packages/trait-values/user-holder.accept.json` | The `derive` line is removed; it cites `gen.any.layout` only |
 | `litmus-packages/trait-values/erased-only-holder.accept.json` | The `derive` line is removed, a function taking `Any<|S: Show| Handle<S>>` is added, and it cites `gen.any.layout` (logical fields hold nothing inline) |
-| `litmus-packages/trait-values/needs-hides-lifetime.reject.json` | `keep`'s parameter becomes `k: Lifetime + Prebuilt`, so that `gen.any.construct` alone rejects it |
-| `litmus-packages/trait-values/logical-witness-arena.accept.json` | `make`'s parameter becomes `a: AllocId + Prebuilt` |
+| `litmus-packages/trait-values/needs-hides-lifetime.reject.json` | `keep`'s parameter becomes `k: Lifetime + Closed`, so that `gen.any.construct` alone rejects it |
+| `litmus-packages/trait-values/logical-witness-arena.accept.json` | `make`'s parameter becomes `a: AllocId + Closed` |
+| Every case of RFC 0012 that writes `Prebuilt` or cites `gen.any.prebuilt` | Writes `Closed` and cites `gen.any.closed`; outcomes unchanged |
 | `litmus-packages/trait-values/key-as-witness.reject.json`, `key-in-hidden-type.reject.json`, `key-through-signature.reject.json` | Unchanged outcomes; the expected message names the open name, as the new cases do |
 | `litmus-packages/trait-values/inline-hidden-type.reject.json` | Unchanged outcome; the expected message names what holds the hidden type inline |
 
@@ -333,13 +340,13 @@ rejected example, as in RFC 0012. Its examples and the accepted examples of
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | `Prebuilt` may bound a const parameter, a logical parameter and a logical result, and may not bound a trait method's own parameters. The derive `LayoutIndependent(P)` is not added to the language. Trait value bodies are checked with the finite-types relation. |
+| Types and interfaces | `Closed` may bound a const parameter, a logical parameter and a logical result, and may not bound a trait method's own parameters. The derive `LayoutIndependent(P)` is not added to the language. Trait value bodies are checked with the finite-types relation. |
 | Contracts, logic and proofs | None. Models stay opaque (`gen.any.model`); a transparent model is separate design work. |
 | Ownership and permissions | A trait value, or a logical trait value, can no longer hide a key or any other open name through a generic function, a closure parameter, `Self` or an alias. |
 | Erasure and runtime behavior | A trait value carries table addresses and no witness identity. A method call under a destructure is an indirect call. Destructures and the generic code they reach are shared bodies in every profile. |
-| Modules, compilation and caching | A destructure compiles within its package. Declarations are compiled once per list of `Prebuilt` arguments in every profile. |
+| Modules, compilation and caching | A destructure compiles within its package. Declarations are compiled once per list of `Closed` arguments in every profile. |
 | C interoperability | None. A fixed table layout for a bridge is still future work. |
-| Diagnostics | A layout error names the field that holds the hidden type inline. An error for a hidden open name names it, says where it is bound, and suggests showing it in the type or bounding the parameter `Prebuilt`. |
+| Diagnostics | A layout error names the field that holds the hidden type inline. An error for a hidden open name names it, says where it is bound, and suggests showing it in the type or bounding the parameter `Closed`. |
 | Trust model and Lean model | No new trust. The Lean model of trait values is not yet written on the chapter 13 core; it models tables read from the value. The spike `spikes/any-lean/AnyLean/Gen.lean` substitutes only type parameters and should gain logical parameters to check the rule on open names. The claim that every stored table is a static has no model yet. |
 
 ## Alternatives
@@ -357,7 +364,7 @@ from a destructure, still pass through a generic function.
 first draft had. It missed closure parameters, `Self` and call results
 equal to a key; each new binding form would need an entry.
 
-**Open by exclusion with no `Prebuilt` on logical parameters or results.**
+**Open by exclusion with no `Closed` on logical parameters or results.**
 Sound, but RFC 0012's `make` could not be written, and an allocator
 identity created at run time could never be hidden.
 
@@ -365,7 +372,7 @@ identity created at run time could never be hidden.
 another trait.** It needs storage that lives as long as the value, which
 RFC 0012 rejected for compound witnesses.
 
-**Allow `Prebuilt` on a trait method's parameter, callable only on a
+**Allow `Closed` on a trait method's parameter, callable only on a
 concrete receiver.** A per-method exception of the kind Rust's dyn
 compatibility rules are; a free function does the same job.
 
@@ -381,7 +388,7 @@ without changing any accepted program.
   a `dyn Trait` compiles without knowing the implementing types
   ([reference](https://doc.rust-lang.org/reference/types/trait-object.html)).
   Rust admits one non-auto trait per object; here each trait of a bound has
-  its own table address. `T: 'static` is the counterpart of `Prebuilt` for
+  its own table address. `T: 'static` is the counterpart of `Closed` for
   types; Rust has no logical parameters.
 - **Swift.** Existential containers carry type metadata and one witness
   table per protocol; generic code is compiled once over witness tables.
@@ -396,13 +403,10 @@ Decisions are in [issues/trait-values-amendment.md](../../issues/trait-values-am
    beside the tables). It decides whether `Any<|S: Show| Box<S>>` is two
    words or three. It is implementation-defined here; the erasure work
    chooses, and nothing in the language depends on it.
-2. **The name `Prebuilt` on a logical parameter or result.** The name
-   describes dictionaries, and a logical value has none. A rename would
-   cover both uses. Blocks nothing.
-3. **How a class on a logical parameter or result is represented** in the
+2. **How a class on a logical parameter or result is represented** in the
    type checker and the core has not been examined. Blocks the build, not
    acceptance.
-4. **Compiling a declaration per `Prebuilt` argument list while sharing its
+3. **Compiling a declaration per `Closed` argument list while sharing its
    other parameters** is not something erasure does today; its choice is
    per instance. Blocks the build of that case, not acceptance.
 

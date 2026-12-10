@@ -48,7 +48,7 @@ fn leak(v: &mut Vec<AnyShow>, set: &Set<u32>) {
 ```
 
 - **(a) One rule on local names: `using` keys, destructured names, and
-  parameters not bounded `Prebuilt`; `Prebuilt` allowed on logical
+  parameters not bounded `Closed`; `Closed` allowed on logical
   parameters** (chosen).
 - **(b) Count lifetime parameters as keys.** Leaves keys of other logical
   types and destructured logical values.
@@ -60,9 +60,9 @@ lifetime parameter (`life.scope`), a trait's `Self`, and a call result equal
 to a key were not on the list.
 
 - **(a) Every type, const and logical variable is open unless it is a
-  `Prebuilt` parameter or a logical result its function declares
-  `Prebuilt`** (chosen).
-- **(b) The same with no `Prebuilt` on results.** An allocator identity
+  `Closed` parameter or a logical result its function declares
+  `Closed`** (chosen).
+- **(b) The same with no `Closed` on results.** An allocator identity
   created at run time could never be hidden.
 - **(c) Keep a list and extend it.**
 
@@ -75,18 +75,26 @@ to a key were not on the list.
   supertraits** (chosen).
 - **(b) Any trait it satisfies,** with a table built at run time.
 
-### A6. `Prebuilt` on a trait method's own parameters
+### A6. `Closed` on a trait method's own parameters
 
 - **(a) Rejected** (chosen): a method reached through a table has one
   compiled body.
 - **(b) Allowed, callable only on a concrete receiver.**
 
+### A7. The name of the class
+
+`Prebuilt` describes dictionaries built ahead of time; the class now also
+bounds logical parameters and results, which have none.
+
+- **(a) `Closed`** (chosen), with the rule renamed `gen.any.closed`.
+- **(b) Keep `Prebuilt`.** Others considered: `Static`, `Unscoped`,
+  `Escapable`, `Standalone`, `Durable`.
+
 ### Left open by RFC 0053
 
-Where the type record's address lives in a trait value; whether `Prebuilt`
-is the right name on a logical parameter or result; how a class on a
+Where the type record's address lives in a trait value; how a class on a
 logical parameter or result is represented in the compiler; compiling a
-declaration per `Prebuilt` argument list while sharing its other
+declaration per `Closed` argument list while sharing its other
 parameters. None blocks acceptance.
 
 ## Log
@@ -98,7 +106,7 @@ parameters. None blocks acceptance.
 - A2: "Sure that works for me": (a), with (c) possible later.
 - A3: asked whether the general rule loses expressive power; told that it
   rejects RFC 0012's `make` unless a logical parameter can be bounded
-  `Prebuilt`; "sure, that works": (a) with that bound.
+  `Closed`; "sure, that works": (a) with that bound.
 - Also decided, outside this RFC: the model stays opaque for the first
   build, with a transparent model designed separately; the core shape of
   the draft RFC 0022 takes the place-based open, binders by position with
@@ -119,3 +127,8 @@ statics; a trait's `Self`; and "mentions" not defined under aliases. The
 owner then chose A4 (a), A5 (a) and A6 (a) on decision cards. The RFC was
 revised to those and to the remaining findings. The revised text has not
 had a second fresh review.
+
+### 2026-12-10, owner, project thread (A7)
+
+"prebuilt as name isn't resonating with me even now. What else can we
+call it? Closed?" and, after the candidates were listed, "let's do closed."

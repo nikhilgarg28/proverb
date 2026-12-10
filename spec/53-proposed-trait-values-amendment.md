@@ -27,11 +27,12 @@ is removed. Until then chapter 23 is the accepted text.
 
 **`gen.any.layout.marker`** is removed.
 
-**`gen.any.prebuilt`** becomes:
+**`gen.any.prebuilt`** is renamed `gen.any.closed`, the class `Prebuilt` is
+renamed `Closed` wherever chapter 23 writes it, and the rule becomes:
 
 > An *open name* is a type variable, a const parameter or a logical
-> variable, other than a parameter whose bound includes `Prebuilt` and a
-> logical result that its function declares `Prebuilt`. So a `using` key, a
+> variable, other than a parameter whose bound includes `Closed` and a
+> logical result that its function declares `Closed`. So a `using` key, a
 > type or logical value introduced by a destructure, a parameter of a
 > closure, a named logical result of a call, a name bound by a pattern or
 > by matching a proof, a parameter of an enclosing function, implementation
@@ -46,13 +47,13 @@ is removed. Until then chapter 23 is the accepted text.
 > its captures' types and its body mention. A type or logical value is
 > *closed* when it mentions no open name.
 >
-> `Prebuilt` is the class of closed types and closed values. The bound of a
+> `Closed` is the class of closed types and closed values. The bound of a
 > type parameter, a const parameter or a logical parameter may include it,
 > and it is checked where the declaration is instantiated: the argument is
-> closed. A function may declare a named logical result `Prebuilt`; each
+> closed. A function may declare a named logical result `Closed`; each
 > value it returns for that result is then closed, and a trusted declaration
 > that says so is trusted for it. The own parameters of a trait's method
-> are not bounded `Prebuilt`.
+> are not bounded `Closed`.
 >
 > Each type witness `C` given to a constructor is exactly a type introduced
 > by a destructure, or mentions no open name that is a type variable or a
@@ -99,7 +100,7 @@ bound where the constructor is written":
 > read from the trait value. Drop glue for a trait value passes them to the
 > drop glue of its body. Every table and record a trait value refers to is
 > a static. A generic declaration is compiled once for each list of
-> arguments of its parameters whose bound includes `Prebuilt`, in every
+> arguments of its parameters whose bound includes `Closed`, in every
 > build profile; those arguments are closed. Code whose type arguments
 > mention a type introduced by a destructure is shared in those arguments,
 > in every build profile.
