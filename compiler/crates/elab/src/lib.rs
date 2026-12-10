@@ -1197,6 +1197,17 @@ fn run(
     let tables = current
         .as_ref()
         .map(|_| replay::names_revision(resolved, checked, &names));
+    // the functions declared in blocks, by file, in node order
+    let mut local_fns: HashMap<FileId, Vec<(u32, FnId)>> = HashMap::default();
+    if current.is_some() {
+        for &g in sigs.local_fns.unrecorded().values() {
+            let d = &sigs.fns.unrecorded()[g.0 as usize];
+            local_fns.entry(d.file).or_default().push((d.node, g));
+        }
+        for list in local_fns.values_mut() {
+            list.sort_unstable_by_key(|(node, g)| (*node, g.0));
+        }
+    }
     let lowered = proverb_resolve::in_parallel(sigs.fns.len(), threads, |i| {
         let f = &sigs.fns[i];
         let Some(typed) = typed_contracts[i] else {
@@ -1231,16 +1242,14 @@ fn run(
             let identities = &sigs.identities;
             let content = current.content(f.file, decl);
             // functions declared inside the body, which lowering names
-            let own = decl.index()..decl.end_index();
-            let mut nested: Vec<String> = sigs
-                .local_fns
-                .unrecorded()
-                .values()
-                .filter(|g| {
-                    let g = &sigs.fns.unrecorded()[g.0 as usize];
-                    g.file == f.file && own.contains(&g.node)
-                })
-                .filter_map(|g| names.fns.get(g).cloned())
+            let in_file = local_fns
+                .get(&f.file)
+                .map_or(&[][..], |list| list.as_slice());
+            let start = in_file.partition_point(|(node, _)| *node < decl.index());
+            let end = in_file.partition_point(|(node, _)| *node < decl.end_index());
+            let mut nested: Vec<String> = in_file[start..end]
+                .iter()
+                .filter_map(|(_, g)| names.fns.get(g).cloned())
                 .collect();
             nested.sort_unstable();
             Some((
@@ -1902,7 +1911,7 @@ fn run(
                 },
             });
     }
-    let mut proof_cache = cache.map(replay::ProofCache::new);
+    let mut proof_cache = cache.map(|cache| replay::ProofCache::new(cache, current.as_ref()));
     logic::elaborate(
         resolved,
         checked,
