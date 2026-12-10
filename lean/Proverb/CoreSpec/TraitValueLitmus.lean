@@ -132,7 +132,56 @@ def revealSig : Sg :=
   { needs := [{ name := "w", ty := heldTokL, perm := true }], gives := [("k", token)] }
 def unit : S := .ret (.const .unit) []
 
+/-- `fn peek(x: &Any<|S: Named| u32>) -> &u32` and `fn slot(x: &mut ..) ->
+&mut u32`: an accessor that opens its argument and returns the payload,
+leaving the trait value open under the returned borrow (`core.any.exit`). -/
+def peekSig (ex : Bool) : Sg :=
+  { params := [("x", if ex then .mut else .shr, named)], ret := .places [(ex, u32)] }
+def peekBody : S :=
+  .openAny (loc "x") named ["S"] [] <| .retPlaces [.anyPayload (loc "x")] []
+
+/-- `Any<|S: Named| *S>`, whose payload's type mentions the hidden type. -/
+def pointed : Ty := any1 ["Named"] (.ptr (B 0))
+
 def cases : List Case := [
+  { name := "an accessor returns a borrow into the payload"
+    fns := [("peek", peekSig false, peekBody)]
+    body :=
+      build "v" named u8 7 <|
+      .holdCall "h" { callee := .fn "peek" } [.shr (loc "v")] [] [] [] <|
+      .var "n" u32 <| .assign (loc "n") (.use (.copy (loc "h"))) <|
+      .release "h" [] <| ret "n"
+    expect := "ok", result := some 7 },
+  { name := "an accessor returns a &mut borrow into the payload"
+    fns := [("slot", peekSig true, peekBody)]
+    body :=
+      build "v" named u8 7 <|
+      .holdCall "h" { callee := .fn "slot" } [.mut (loc "v")] [] [] [] <|
+      .clear (loc "h") <| .assign (loc "h") (.use (int 9 32 false)) <|
+      .release "h" [] <|
+      .openAny (loc "v") named ["S"] [] <|
+        .var "n" u32 <| .assign (loc "n") (.use (.copy (.anyPayload (loc "v")))) <|
+        .pack (loc "v") [] <| ret "n"
+    expect := "ok", result := some 9 },
+  { name := "a returned borrow whose type mentions the opened type"
+    fns := [("leak",
+      { params := [("x", .shr, pointed)], ret := .places [(false, .ptr (.param "S"))] },
+      .openAny (loc "x") pointed ["S"] [] <| .retPlaces [.anyPayload (loc "x")] [])]
+    body := .ret (int 0 32 false) []
+    expect := "core.any.exit" },
+  { name := "an owned trait value left open at a return of places"
+    fns := [("stale",
+      { params := [("x", .shr, u32)], ret := .places [(false, u32)] },
+      build "v" named u8 1 <|
+      .openAny (loc "v") named ["S"] [] <| .retPlaces [loc "x"] [])]
+    body := .ret (int 0 32 false) []
+    expect := "core.any.exit" },
+  { name := "a plain return while a parameter's trait value is open"
+    fns := [("count",
+      { params := [("x", .shr, named)], ret := .owned u32 },
+      .openAny (loc "x") named ["S"] [] <| .ret (.copy (.anyPayload (loc "x"))) [])]
+    body := .ret (int 0 32 false) []
+    expect := "core.any.exit" },
   { name := "a permission hidden in a logical trait value by a step"
     fns := [("hide", hideSig, .anyHold "x" heldTok [u8] [] "k" (.ret (.const .unit) [.perm "x" .val]))]
     body := .ret (int 0 32 false) []
