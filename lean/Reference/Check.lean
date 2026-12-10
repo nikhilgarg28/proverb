@@ -3765,6 +3765,17 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
           let ty := if whole then parts[k]! else .unknown
           modify fun st => { st with locals := st.locals.insert names[k]! { ty, mode := .val, mutable := false } }
       for p in props do proposition p
+    -- `#[decreases(e)]` (`logic.fn.total`): logical code over the
+    -- parameters, a `Nat` or an `Int`, on a logic function; the one
+    -- attribute holding a node
+    let measure := ((f.nodes s.node).filter (f.kind · == "Attr")).findSome? fun a => (f.nodes a)[0]?
+    if let some m := measure then
+      if !s.logic then report "P0213" m
+      else
+        let t ← logical (expr m none)
+        match ← shallow t with
+        | .error | .unknown => pure ()
+        | _ => if (← number t).isNone then expect m t (some .nat)
     if let some b := runtime then
       if logicBody then
         modify fun st => { st with logic := true }
