@@ -372,13 +372,32 @@ result `e` is below `2^W`, gives the snapshot of `e` itself: its fit,
 Other operations' results stay fresh variables. -/
 def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (proofs : List String) :
     Option KTm :=
-  let exactly (w : Nat) (e : KTm) (pf : String) : KTm :=
+  -- The value `e` of a `W`-bit unsigned result, from `pf : e + 1 <= 2^W`.
+  let fitting (w : Nat) (e : KTm) (pf : KTm) : KTm :=
     let (domain, range) := intParts w false
     let lim := 2 ^ w
     let fits := apps (c "Nat.ble.sound") [e, .nat (lim - 1),
-      apps (c "Nat.ble.complete") [.app (c "Nat.succ") e, .nat lim, .var pf]]
+      apps (c "Nat.ble.complete") [.app (c "Nat.succ") e, .nat lim, pf]]
     apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, e, fits]
+  let exactly (w : Nat) (e : KTm) (pf : String) : KTm := fitting w e (.var pf)
+  -- `s mod 2^W`, which fits by `Nat.mod_lt` at `1 <= 2^W`, decided.
+  let wrapped (w : Nat) (s : KTm) : KTm :=
+    let lim : KTm := .nat (2 ^ w)
+    let positive := apps (c "Nat.ble.sound")
+      [.nat 1, lim, apps (c "Eq.refl" [1]) [c "Bool", c "Bool.true"]]
+    fitting w (apps (c "Nat.mod") [s, lim]) (apps (c "Nat.mod_lt") [s, lim, positive])
   match i, ins, proofs with
+  -- A wrapping operation's result is the mathematical one modulo `2^W`;
+  -- `x - y` is `(2^W + x) - y`, as `y < 2^W`.
+  | .arith op .wrapping, [(a, .int w false), (b, .int w' false)], _ =>
+    let (x, y) := (intModel w false a, intModel w' false b)
+    match op with
+    | .add => if w != w' then none else some (wrapped w (apps (c "Nat.add") [x, y]))
+    | .sub => if w != w' then none else
+      some (wrapped w (apps (c "Nat.sub") [apps (c "Nat.add") [.nat (2 ^ w), x], y]))
+    | .mul => if w != w' then none else some (wrapped w (apps (c "Nat.mul") [x, y]))
+    | .shl => some (wrapped w (apps (c "Nat.mul") [x, .app (c "pow2") y]))
+    | _ => none
   | .arith .add .proved, [(a, .int w false), (b, .int w' false)], [pf] =>
     if w != w' then none else
     some (exactly w (apps (c "Nat.add") [intModel w false a, intModel w false b]) pf)
