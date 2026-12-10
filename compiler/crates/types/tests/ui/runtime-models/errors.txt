@@ -1,0 +1,38 @@
+error[P0200]: expected `Nat`, found `bool`
+  --> app/main.prvb:12:55
+   |
+12 | logic fn bad_payload() -> ModelOf<Opt<u8>> { Opt::Yes(true) }
+   |                                                       ^^^^ this is `bool`
+
+error[P0200]: expected `Nat`, found `bool`
+  --> app/main.prvb:13:60
+   |
+ 7 | struct R<T> { start: T, end: T }
+   |               ----- the field `start` is `Nat`
+...
+13 | logic fn bad_field(b: bool) -> ModelOf<R<u8>> { R { start: b, end: 0 } }
+   |                                                            ^ this is `bool`
+
+error[P0200]: expected `Nat`, found `bool`
+  --> app/main.prvb:14:52
+   |
+ 9 | struct Pair<T>(T, T);
+   |                   - the field `1` is `Nat`
+...
+14 | logic fn bad_pair() -> ModelOf<Pair<u8>> { Pair(1, false) }
+   |                                                    ^^^^^ this is `bool`
+
+error[P0200]: expected `bool`, found `Nat`
+  --> app/main.prvb:15:45
+   |
+15 | logic fn start(r: ModelOf<R<u8>>) -> bool { r.start }
+   |                                      ---- the function returns `bool`
+   |                                             ^^^^^^^ this is `Nat`
+
+error[P0214]: `No` is not matched by the `match` on `<Opt<u8> as Model>::M`
+  --> app/main.prvb:17:5
+   |
+17 |     match o {
+   |     ^^^^^ a value no arm matches
+help: add an arm for `No`, or `_ => ..` for every value not matched
+

@@ -1328,4 +1328,147 @@
     }
   }
 }
-no tree: node 457: a value whose model is not computed yet
+{
+  "path": 0,
+  "paths": [
+    "param_models::bump",
+    "param_models::Span2",
+    "std::logical::Model"
+  ],
+  "file": 0,
+  "node": 432,
+  "tys": [
+    {
+      "adt": {
+        "path": 1,
+        "args": [],
+        "indices": []
+      }
+    },
+    {
+      "tuple": []
+    },
+    {
+      "assoc": {
+        "trait": 2,
+        "name": "M",
+        "args": [
+          0
+        ]
+      }
+    },
+    "nat",
+    {
+      "int": "u32"
+    },
+    "prop",
+    {
+      "proof": 0
+    }
+  ],
+  "terms": [
+    {
+      "node": 455,
+      "ty": 5,
+      "role": "prop",
+      "kind": {
+        "logicOp": {
+          "op": "strictEq",
+          "args": [
+            {
+              "node": 456,
+              "ty": 3,
+              "role": "term",
+              "kind": {
+                "field": {
+                  "base": {
+                    "node": 457,
+                    "ty": 2,
+                    "role": "term",
+                    "kind": {
+                      "final": 0
+                    }
+                  },
+                  "field": "start"
+                }
+              }
+            },
+            {
+              "node": 468,
+              "ty": 3,
+              "role": "term",
+              "kind": {
+                "model": {
+                  "node": 468,
+                  "ty": 4,
+                  "role": "runtime",
+                  "kind": {
+                    "field": {
+                      "base": {
+                        "node": 469,
+                        "ty": 0,
+                        "role": "runtime",
+                        "kind": {
+                          "local": 0
+                        }
+                      },
+                      "field": "start"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "kind": {
+    "fn": {
+      "type_params": [],
+      "generic": [],
+      "params": [
+        {
+          "local": 0,
+          "mode": "mut",
+          "ty": 0
+        }
+      ],
+      "needs": [],
+      "ret": 1,
+      "result": null,
+      "gives": [
+        {
+          "local": 1,
+          "ty": 6
+        }
+      ],
+      "attrs": {
+        "erased": false,
+        "trusted": false,
+        "c_abi": false,
+        "lang": null
+      },
+      "locals": [
+        {
+          "name": "s",
+          "ty": 0,
+          "mutable": false,
+          "node": 438
+        },
+        {
+          "name": "_",
+          "ty": 6,
+          "mutable": false,
+          "node": 450
+        }
+      ],
+      "body": {
+        "node": 476,
+        "ty": 1,
+        "stmts": [],
+        "tail": null
+      }
+    }
+  }
+}
