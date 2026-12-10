@@ -2,29 +2,7 @@ type std::lifetime::Lifetime	elaboration: a logical value of this type is not su
 type std::lifetime::Ref	typed trees: a declaration with a logical or const parameter
 type std::lifetime::RefMut	typed trees: a declaration with a logical or const parameter
 type std::perm::Asset	typed trees: a declaration with bounds on its parameters
-trait std::ops::Assurance	uses: it uses `std::ops::Assurance::weaken`, which is not covered
-trait std::ops::Add	uses: it uses `std::ops::Add::add`, which is not covered
-trait std::ops::Sub	uses: it uses `std::ops::Sub::sub`, which is not covered
-trait std::ops::Mul	uses: it uses `std::ops::Mul::mul`, which is not covered
-trait std::ops::Div	uses: it uses `std::ops::Div::div`, which is not covered
-trait std::ops::Rem	uses: it uses `std::ops::Rem::rem`, which is not covered
-trait std::ops::BitAnd	uses: it uses `std::ops::BitAnd::bitand`, which is not covered
-trait std::ops::BitOr	uses: it uses `std::ops::BitOr::bitor`, which is not covered
-trait std::ops::BitXor	uses: it uses `std::ops::BitXor::bitxor`, which is not covered
-trait std::ops::Shl	uses: it uses `std::ops::Shl::shl`, which is not covered
-trait std::ops::Shr	uses: it uses `std::ops::Shr::shr`, which is not covered
-trait std::ops::Neg	uses: it uses `std::ops::Neg::neg`, which is not covered
-trait std::ops::Not	uses: it uses `std::ops::Not::not`, which is not covered
-trait std::ops::AddAssign	uses: it uses `std::ops::AddAssign::add_assign`, which is not covered
-trait std::ops::SubAssign	uses: it uses `std::ops::SubAssign::sub_assign`, which is not covered
-trait std::ops::MulAssign	uses: it uses `std::ops::MulAssign::mul_assign`, which is not covered
-trait std::ops::DivAssign	uses: it uses `std::ops::DivAssign::div_assign`, which is not covered
-trait std::ops::RemAssign	uses: it uses `std::ops::RemAssign::rem_assign`, which is not covered
-trait std::ops::BitAndAssign	uses: it uses `std::ops::BitAndAssign::bitand_assign`, which is not covered
-trait std::ops::BitOrAssign	uses: it uses `std::ops::BitOrAssign::bitor_assign`, which is not covered
-trait std::ops::BitXorAssign	uses: it uses `std::ops::BitXorAssign::bitxor_assign`, which is not covered
-trait std::ops::ShlAssign	uses: it uses `std::ops::ShlAssign::shl_assign`, which is not covered
-trait std::ops::ShrAssign	uses: it uses `std::ops::ShrAssign::shr_assign`, which is not covered
+trait std::ops::Assurance	uses: it uses `std::ops::Assurance::fail`, which is not covered
 trait std::ops::Index	uses: it uses `std::ops::Index::index`, which is not covered
 trait std::ops::IndexMut	uses: it uses `std::ops::Index`, which is not covered
 impl std::lifetime::Ref	typed trees: a declaration with a logical or const parameter
@@ -395,54 +373,8 @@ fn std::lifetime::end_with_proof	typed trees: a type of the standard library's p
 fn std::logical::bit_not	elaboration: a logic fn without a body is not supported yet
 fn std::logical::bit	elaboration: a logic fn without a body is not supported yet
 fn std::logical::get	typed trees: a type this stage does not check yet
-fn std::ops::Assurance::bound	uses: it uses `std::ops::Assurance`, which is not covered
-fn std::ops::Assurance::weaken	elaboration: a logical member with `gives` or logical parameters is not supported yet
-fn std::ops::Assurance::fail	uses: it uses `std::ops::Assurance`, which is not covered
-fn std::ops::Add::add_ok	uses: it uses `std::ops::Add`, which is not covered
-fn std::ops::Add::add	uses: it uses `std::ops::Assurance`, which is not covered
-fn std::ops::Sub::sub_ok	uses: it uses `std::ops::Sub`, which is not covered
-fn std::ops::Sub::sub	uses: it uses `std::ops::Assurance`, which is not covered
-fn std::ops::Mul::mul_ok	uses: it uses `std::ops::Mul`, which is not covered
-fn std::ops::Mul::mul	uses: it uses `std::ops::Assurance`, which is not covered
-fn std::ops::Div::div_ok	uses: it uses `std::ops::Div`, which is not covered
-fn std::ops::Div::div	uses: it uses `std::ops::Assurance`, which is not covered
-fn std::ops::Rem::rem_ok	uses: it uses `std::ops::Rem`, which is not covered
-fn std::ops::Rem::rem	uses: it uses `std::ops::Assurance`, which is not covered
-fn std::ops::BitAnd::bitand_ok	uses: it uses `std::ops::BitAnd`, which is not covered
-fn std::ops::BitAnd::bitand	uses: it uses `std::ops::Assurance`, which is not covered
-fn std::ops::BitOr::bitor_ok	uses: it uses `std::ops::BitOr`, which is not covered
-fn std::ops::BitOr::bitor	uses: it uses `std::ops::Assurance`, which is not covered
-fn std::ops::BitXor::bitxor_ok	uses: it uses `std::ops::BitXor`, which is not covered
-fn std::ops::BitXor::bitxor	uses: it uses `std::ops::Assurance`, which is not covered
-fn std::ops::Shl::shl_ok	uses: it uses `std::ops::Shl`, which is not covered
-fn std::ops::Shl::shl	uses: it uses `std::ops::Assurance`, which is not covered
-fn std::ops::Shr::shr_ok	uses: it uses `std::ops::Shr`, which is not covered
-fn std::ops::Shr::shr	uses: it uses `std::ops::Assurance`, which is not covered
-fn std::ops::Neg::neg_ok	uses: it uses `std::ops::Neg`, which is not covered
-fn std::ops::Neg::neg	uses: it uses `std::ops::Assurance`, which is not covered
-fn std::ops::Not::not_ok	uses: it uses `std::ops::Not`, which is not covered
-fn std::ops::Not::not_value	uses: it uses `std::ops::Not`, which is not covered
-fn std::ops::Not::not	uses: it uses `std::ops::Assurance`, which is not covered
-fn std::ops::AddAssign::add_assign_ok	uses: it uses `std::ops::AddAssign`, which is not covered
-fn std::ops::AddAssign::add_assign	uses: it uses `std::ops::Assurance`, which is not covered
-fn std::ops::SubAssign::sub_assign_ok	uses: it uses `std::ops::SubAssign`, which is not covered
-fn std::ops::SubAssign::sub_assign	uses: it uses `std::ops::Assurance`, which is not covered
-fn std::ops::MulAssign::mul_assign_ok	uses: it uses `std::ops::MulAssign`, which is not covered
-fn std::ops::MulAssign::mul_assign	uses: it uses `std::ops::Assurance`, which is not covered
-fn std::ops::DivAssign::div_assign_ok	uses: it uses `std::ops::DivAssign`, which is not covered
-fn std::ops::DivAssign::div_assign	uses: it uses `std::ops::Assurance`, which is not covered
-fn std::ops::RemAssign::rem_assign_ok	uses: it uses `std::ops::RemAssign`, which is not covered
-fn std::ops::RemAssign::rem_assign	uses: it uses `std::ops::Assurance`, which is not covered
-fn std::ops::BitAndAssign::bitand_assign_ok	uses: it uses `std::ops::BitAndAssign`, which is not covered
-fn std::ops::BitAndAssign::bitand_assign	uses: it uses `std::ops::Assurance`, which is not covered
-fn std::ops::BitOrAssign::bitor_assign_ok	uses: it uses `std::ops::BitOrAssign`, which is not covered
-fn std::ops::BitOrAssign::bitor_assign	uses: it uses `std::ops::Assurance`, which is not covered
-fn std::ops::BitXorAssign::bitxor_assign_ok	uses: it uses `std::ops::BitXorAssign`, which is not covered
-fn std::ops::BitXorAssign::bitxor_assign	uses: it uses `std::ops::Assurance`, which is not covered
-fn std::ops::ShlAssign::shl_assign_ok	uses: it uses `std::ops::ShlAssign`, which is not covered
-fn std::ops::ShlAssign::shl_assign	uses: it uses `std::ops::Assurance`, which is not covered
-fn std::ops::ShrAssign::shr_assign_ok	uses: it uses `std::ops::ShrAssign`, which is not covered
-fn std::ops::ShrAssign::shr_assign	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::ops::Assurance::weaken	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::ops::Assurance::fail	elaboration: an associated type with index terms is not supported yet
 fn std::ops::Index::in_bounds	uses: it uses `std::ops::Index`, which is not covered
 fn std::ops::Index::index_value	uses: it uses `std::ops::Index`, which is not covered
 fn std::ops::Index::index	typed trees: an accessor
