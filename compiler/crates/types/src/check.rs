@@ -9,8 +9,8 @@
 use crate::codes;
 
 mod by;
-mod macros;
 pub(crate) mod chain;
+mod macros;
 mod patterns;
 mod unused;
 pub(crate) mod usefulness;

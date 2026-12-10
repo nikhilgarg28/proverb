@@ -37,10 +37,14 @@ struct Tables {
 
 impl Tables {
     fn path(&mut self, path: &str) -> PathId {
-        let at = self.paths.iter().position(|p| p == path).unwrap_or_else(|| {
-            self.paths.push(path.to_string());
-            self.paths.len() - 1
-        });
+        let at = self
+            .paths
+            .iter()
+            .position(|p| p == path)
+            .unwrap_or_else(|| {
+                self.paths.push(path.to_string());
+                self.paths.len() - 1
+            });
         PathId(at as u32)
     }
 
@@ -333,9 +337,8 @@ impl<'f> Placer<'f> {
                     // a bound of the macro: met as the use met it
                     return match c.impls.iter().find(|(p, b, _)| p == name && b == bound) {
                         Some((_, _, met)) => Ok(met.clone()),
-                        None => self.refuse(
-                            "a template that relies on what a bound of the macro implies",
-                        ),
+                        None => self
+                            .refuse("a template that relies on what a bound of the macro implies"),
                     };
                 }
                 ImplRef::Bound(self.trait_ref(c, bound)?, self.ty(c, *ty)?)
@@ -407,7 +410,7 @@ impl<'f> Placer<'f> {
             PatKind::Wild => PatKind::Wild,
             PatKind::Bind { local, mode, sub } => PatKind::Bind {
                 local: self.bind(c, *local)?,
-                mode: mode.clone(),
+                mode: *mode,
                 sub: sub
                     .as_ref()
                     .map(|s| Ok(Box::new(self.pat(c, s)?)))
@@ -591,7 +594,7 @@ impl<'f> Placer<'f> {
                 }))
             }
             K::Prim { op, args, proof } => K::Prim {
-                op: op.clone(),
+                op: *op,
                 args: self.exprs(c, args)?,
                 proof: self.boxed_opt(c, proof)?,
             },
@@ -801,10 +804,7 @@ impl<'f> Placer<'f> {
                 body,
             } => K::Quant {
                 quantifier: *quantifier,
-                binders: binders
-                    .iter()
-                    .map(|b| self.bind(c, *b))
-                    .collect::<R<_>>()?,
+                binders: binders.iter().map(|b| self.bind(c, *b)).collect::<R<_>>()?,
                 body: self.boxed(c, body)?,
             },
             K::Prove(p) => K::Prove(self.boxed(c, p)?),

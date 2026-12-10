@@ -83,7 +83,12 @@ pub fn fn_path(resolved: &Resolved, sigs: &Sigs, id: FnId) -> String {
         .iter()
         .find(|(_, g)| **g == id)
         .map(|(item, _)| *item)
-        .filter(|item| matches!(resolved.world.item(*item).kind, ItemKind::Fn | ItemKind::Macro))
+        .filter(|item| {
+            matches!(
+                resolved.world.item(*item).kind,
+                ItemKind::Fn | ItemKind::Macro
+            )
+        })
         && f.owner.is_none()
         && f.trait_owner.is_none()
     {
@@ -4047,14 +4052,10 @@ fn place_macros(
     let mut templates: std::collections::BTreeMap<String, R<t::TypedDecl>> = Default::default();
     for (i, _) in sigs.fns.iter().enumerate().filter(|(_, f)| f.is_macro) {
         let id = FnId(i as u32);
-        let tree = checked
-            .bodies
-            .get(i)
-            .and_then(|b| b.as_ref())
-            .map_or_else(
-                || unsupported_at(sigs.fns[i].node, "a macro whose template was not checked"),
-                |body| emit_fn(resolved, sigs, body, id),
-            );
+        let tree = checked.bodies.get(i).and_then(|b| b.as_ref()).map_or_else(
+            || unsupported_at(sigs.fns[i].node, "a macro whose template was not checked"),
+            |body| emit_fn(resolved, sigs, body, id),
+        );
         templates.insert(fn_path(resolved, sigs, id), tree);
     }
     if templates.is_empty() {

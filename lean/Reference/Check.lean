@@ -1687,6 +1687,47 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
   | "CastExpr" => cast n exp
   | "AssignExpr" => assign n exp
   | "CallExpr" => call n exp
+  | "TemplateExpr" =>
+    -- a template is the whole body of a macro for now, and is checked once,
+    -- here, as code of the type expected of it (`macro.template`)
+    let s := (← read).sig
+    if !s.isMacro then return .error
+    let body := ((f.child s.node "Block").map f.nodes).getD #[]
+    let whole := body.size == 1 && f.kind body[0]! == "ExprStmt" && (f.children body[0]!).contains n
+    if !whole then return .error
+    match parts[0]? with
+    | some code => expr code exp
+    | none => return .error
+  | "Splice" =>
+    -- `$e`: the code a parameter of the macro stands for
+    let some code := parts[0]? | return .error
+    if f.kind code != "PathExpr" then return .error
+    let some last := (pathToks f code).back? | return .error
+    match ← nameOf last with
+    | .loc d _ =>
+      if (← read).sig.params.any (·.decl == d) then expr code exp else return .error
+    | _ => return .error
+  | "BangExpr" =>
+    -- `m!(a, b)`: checked as a call with the macro's signature
+    -- (`macro.use.call`)
+    let some callee := parts[0]? | return .error
+    let some last := (pathToks f callee).back? | do
+      unknownArgs n
+      return .unknown
+    match ← nameOf last with
+    | .item key =>
+      let w := (← read).w
+      match (if w.kinds[key]? == some "MacroItem" then w.fnOf[key]? else none) with
+      | some i => callSig n w.fns[i]! false exp
+      | none =>
+        unknownArgs n
+        return .error
+    | .unresolved =>
+      unknownArgs n
+      return .unknown
+    | _ =>
+      unknownArgs n
+      return .error
   | "MethodCall" => methodCall n exp
   | "FieldExpr" =>
     let t ← fieldOf n
@@ -2657,8 +2698,9 @@ partial def assign (n : Nat) (exp : Option Ty) : B Ty := do
 (`values.modes.call-site`). -/
 partial def args (n : Nat) (params : Array (Mode × Ty)) : B Unit := do
   let f ← file
-  let some a := f.child n "Args" | return
-  let given := f.nodes a
+  -- a use of a macro holds its arguments after its name (`macro.use.call`)
+  let some given := (if f.kind n == "BangExpr" then some ((f.nodes n).extract 1)
+    else (f.child n "Args").map f.nodes) | return
   if given.size != params.size then report "P0201" n
   for i in [0:given.size] do
     let g := given[i]!
@@ -2711,8 +2753,9 @@ partial def contractArgs (n : Nat) (s : FnSig) : B Unit := do
 not known, which a number then takes. -/
 partial def unknownArgs (n : Nat) : B Unit := do
   let f ← file
-  let some a := f.child n "Args" | return
-  for g in f.nodes a do
+  let some given := (if f.kind n == "BangExpr" then some ((f.nodes n).extract 1)
+    else (f.child n "Args").map f.nodes) | return
+  for g in given do
     let inner := if f.kind g == "RefExpr" then (f.nodes g)[0]! else g
     let _ ← expr inner (some .unknown)
 
@@ -2803,6 +2846,10 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
     | .loc d "nested" =>
       if let some i := w.localFns[keyOf w.files[(← read).fi]! d]? then return ← callSig n w.fns[i]! false exp
     | .item key =>
+      if w.kinds[key]? == some "MacroItem" then
+        -- a macro is used as `m!(..)`, not called
+        unknownArgs n
+        return .error
       if let some i := w.fnOf[key]? then return ← callSig n w.fns[i]! false exp
       if let some a := (w.adts[key]?).filter (·.tuple) then
         -- `Name(e, ..)`: a tuple struct built by position (`types.struct.tuple.literal`)

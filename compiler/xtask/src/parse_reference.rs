@@ -951,6 +951,39 @@ impl Gen {
         )
     }
 
+    /// A macro: its result names the kind of its templates, and a template
+    /// holds code with splices. Some forms are wrong on purpose.
+    fn macro_item(&mut self) -> String {
+        let result = self.one(&["Expr<T>", "Expr<u8>", "Stmts", "u8", "Result<Expr<T>, E>"]);
+        let splice = |g: &mut Gen| match g.pick(6) {
+            0 | 1 => "$a".to_string(),
+            2 => format!("$({})", g.expr()),
+            3 => format!("$(m!(`{} + $a`))", g.expr()),
+            4 => "$ a".to_string(),
+            _ => "$ (a)".to_string(),
+        };
+        let template = match self.pick(7) {
+            0 => format!("`{}`", splice(self)),
+            1 => format!("`{} + {}`", splice(self), self.expr()),
+            2 => format!("`{}({}, {})`", self.name(), splice(self), splice(self)),
+            3 => format!("`{}.{}()`", splice(self), self.name()),
+            4 => format!("`{{ let x = {}; x }}`", splice(self)),
+            5 => format!("`{} {}`", splice(self), splice(self)),
+            _ => format!("`{}", splice(self)),
+        };
+        let body = match self.pick(4) {
+            0 | 1 => template,
+            2 => format!("let t = {template}; t"),
+            _ => format!("if {} {{ {template} }} else {{ {template} }}", self.expr()),
+        };
+        format!(
+            "{} fn {}{}(a: Expr<T>) -> {result} {{ {body} }}",
+            self.one(&["macro", "macro", "macro", "pub macro", "macro unsafe"]),
+            self.name(),
+            self.generics(),
+        )
+    }
+
     fn item(&mut self) -> String {
         let attrs = if self.chance(20) {
             self.attribute()
@@ -958,7 +991,7 @@ impl Gen {
             String::new()
         };
         let vis = self.vis();
-        let body = match self.pick(16) {
+        let body = match self.pick(18) {
             0..=2 => self.function(),
             3 => format!(
                 "struct {}{} {{ {} }}",
@@ -1044,7 +1077,8 @@ impl Gen {
                 self.name(),
                 self.deeper(|g| g.list(2, |g| g.item()).join(" "))
             ),
-            _ => format!("mod {};", self.name()),
+            15 => format!("mod {};", self.name()),
+            _ => self.macro_item(),
         };
         format!("{attrs}{vis}{body}")
     }
