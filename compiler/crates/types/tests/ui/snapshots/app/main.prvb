@@ -33,4 +33,15 @@ logic fn moved(s: Snap<Command>) -> Snap<u8> {
         Command::Move(by) => by,
     }
 }
+
+// `Self` of a trait with `Logical` among its supertraits, and a parameter
+// bounded by such a trait, are their own snapshots
+trait Plain: Logical {}
+trait Same: Plain {
+    logic fn own(a: &Self) -> Self { snap!(a) }
+}
+trait Opaque {
+    logic fn not_own(a: &Self) -> Self { snap!(a) }
+}
+logic fn own_through<T: Same + Copy>(x: Snap<T>) -> T { x }
 fn main() {}
