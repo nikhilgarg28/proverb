@@ -1,0 +1,16 @@
+{
+  "question": "Can a module name a set of roots and a function need it as one bare entry beside another?",
+  "spec": [
+    "fn.needs.list.item",
+    "fn.needs.list.entry"
+  ],
+  "rfc": "0049",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub needs Sys = (&Abort, &Heap);\nfn work() needs(Sys, &Globals) {}\nfn main() needs(Abort, Heap, Globals) { work(); }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0049 needs-list and Drop contract grammar is not implemented; this is paper source."
+  }
+}

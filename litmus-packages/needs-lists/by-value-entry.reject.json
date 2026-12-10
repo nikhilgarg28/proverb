@@ -1,0 +1,19 @@
+{
+  "question": "May a needs list hold a permission by value?",
+  "spec": [
+    "fn.needs.list"
+  ],
+  "rfc": "0049",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "needs Sys = (Heap);\nfn f() needs(Sys) {}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0049 needs-list and Drop contract grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a needs list borrows each permission"
+  }
+}

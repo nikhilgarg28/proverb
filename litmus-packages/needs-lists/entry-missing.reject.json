@@ -1,0 +1,19 @@
+{
+  "question": "Is a call rejected when one entry of a known list is not in scope?",
+  "spec": [
+    "fn.needs.list.find"
+  ],
+  "rfc": "0049",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "needs Sys = (&Abort, &Heap);\nfn work() needs(Sys) {}\npub fn client() needs(&Abort) { work(); }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0049 needs-list and Drop contract grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no permission of type `Heap`"
+  }
+}

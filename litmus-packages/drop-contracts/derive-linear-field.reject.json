@@ -1,0 +1,16 @@
+{
+  "question": "Is a derived Drop rejected when a field is linear?",
+  "spec": [
+    "values.drop.derive"
+  ],
+  "rfc": "0049",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[derive(!Discard)]\nstruct Ticket { id: u32 }\n#[derive(Drop)]\nstruct Booking { t: Ticket }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "linear field `t`"
+  }
+}

@@ -40,6 +40,7 @@ predate numbered RFCs without changing their status.
 | [18-proposed-fungible-contracts](18-proposed-fungible-contracts.md) | Proposed contract determination, permissions and capabilities (RFC 0003) |
 | [19-configuration-and-tests](19-configuration-and-tests.md) | Target layout, cfg and testing (RFC 0006) |
 | [20-builtin-forms](20-builtin-forms.md) | Reserved bang syntax and assertion wrappers (RFC 0006) |
+| [49-proposed-needs-lists-and-drop](49-proposed-needs-lists-and-drop.md) | Proposed needs lists and a contract for `drop` (RFC 0049) |
 
 ## Conventions
 

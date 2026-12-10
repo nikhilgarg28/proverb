@@ -1,0 +1,19 @@
+{
+  "question": "Must a Drop implementation define Gives?",
+  "spec": [
+    "values.drop.contract"
+  ],
+  "rfc": "0049",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct Tmp { fd: i32 }\nimpl Drop for Tmp {\n    needs Needs = ();\n    fn drop(&mut self) {}\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0049 needs-list and Drop contract grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "does not define the associated type `Gives`"
+  }
+}
