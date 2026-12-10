@@ -10,7 +10,7 @@ use crate::foreign;
 use crate::identity::{Identities, Identity};
 use crate::record::Dep;
 use crate::replay::{Place, Revision, Revisions};
-use crate::{ImplId, Sigs};
+use crate::{FnId, ImplId, Sigs};
 use blake3::Hasher;
 use proverb_resolve::{FileId, ItemId, Resolved};
 use proverb_syntax::Node;
@@ -19,7 +19,7 @@ use std::sync::OnceLock;
 
 /// A dependency by identity: what a stored result keeps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub(crate) enum Key {
+pub enum Key {
     Whole,
     Fn(Identity),
     Item(Identity),
@@ -37,12 +37,13 @@ pub(crate) enum Key {
 }
 
 /// The revisions of this build, worked out once for each key asked for.
-pub(crate) struct Current<'a> {
+pub struct Current<'a> {
     resolved: &'a Resolved,
     revisions: &'a Revisions,
     sigs: &'a Sigs,
-    foreign: &'a foreign::Values<'a>,
     impl_equalities: bool,
+    /// each function by where it is declared
+    functions: OnceLock<crate::ty::FastMap<(FileId, u32), FnId>>,
     files: Vec<OnceLock<Revision>>,
     imports: Vec<OnceLock<Revision>>,
     impls_of: Vec<OnceLock<Revision>>,
@@ -61,16 +62,18 @@ impl<'a> Current<'a> {
         resolved: &'a Resolved,
         revisions: &'a Revisions,
         sigs: &'a Sigs,
-        foreign: &'a foreign::Values<'a>,
+        layouts: Revision,
         impl_equalities: bool,
     ) -> Self {
+        let derived: [OnceLock<Revision>; 5] = Default::default();
+        let _ = derived[2].set(layouts);
         let items = resolved.world.items.len();
         Self {
             resolved,
             revisions,
             sigs,
-            foreign,
             impl_equalities,
+            functions: OnceLock::new(),
             files: (0..resolved.world.files.len())
                 .map(|_| OnceLock::new())
                 .collect(),
@@ -79,9 +82,40 @@ impl<'a> Current<'a> {
                 .collect(),
             impls_of: (0..items).map(|_| OnceLock::new()).collect(),
             impls_of_trait: (0..items).map(|_| OnceLock::new()).collect(),
-            derived: Default::default(),
+            derived,
             whole: OnceLock::new(),
         }
+    }
+
+    /// The text of a declaration: its content hash (RFC 0056).
+    pub fn content(&self, file: FileId, decl: Node<'_>) -> Revision {
+        self.revisions.content(self.resolved, file, decl)
+    }
+
+    /// The function a key names, if it names one now.
+    pub fn function(&self, key: &Key) -> Option<FnId> {
+        let Key::Fn(identity) = key else { return None };
+        let (file, node) = self.identities().locate(identity)?;
+        self.functions
+            .get_or_init(|| {
+                self.sigs
+                    .fns
+                    .unrecorded()
+                    .iter()
+                    .enumerate()
+                    .map(|(i, f)| ((f.file, f.node), FnId(i as u32)))
+                    .collect()
+            })
+            .get(&(file, node))
+            .copied()
+    }
+
+    /// The item a key names, if it names one now.
+    pub fn item(&self, key: &Key) -> Option<ItemId> {
+        let Key::Item(identity) = key else {
+            return None;
+        };
+        self.identities().item_of(identity)
     }
 
     fn identities(&self) -> &'a Identities {
@@ -123,7 +157,7 @@ impl<'a> Current<'a> {
     /// declaration it read has no identity. A read inside the body's own
     /// declaration is covered by its text; the declaration that holds it
     /// (an implementation or trait, for a member) is always a key.
-    pub(crate) fn keys(&self, deps: &[Dep], file: FileId, decl: Node<'_>) -> Option<Vec<Key>> {
+    pub fn keys(&self, deps: &[Dep], file: FileId, decl: Node<'_>) -> Option<Vec<Key>> {
         let own = decl.index()..decl.end_index();
         let mut keys = Vec::with_capacity(deps.len() + 1);
         for &dep in deps {
@@ -151,7 +185,7 @@ impl<'a> Current<'a> {
 
     /// The revision of a list of keys: none if any key's declaration is
     /// gone.
-    pub(crate) fn list(&self, keys: &[Key]) -> Option<Revision> {
+    pub fn list(&self, keys: &[Key]) -> Option<Revision> {
         let mut hash = Hasher::new();
         for key in keys {
             hash.update(&self.revision(key)?);
@@ -159,7 +193,7 @@ impl<'a> Current<'a> {
         Some(*hash.finalize().as_bytes())
     }
 
-    pub(crate) fn revision(&self, key: &Key) -> Option<Revision> {
+    pub fn revision(&self, key: &Key) -> Option<Revision> {
         let identities = self.identities();
         match key {
             Key::Whole => Some(*self.whole.get_or_init(|| self.whole())),
@@ -278,15 +312,8 @@ impl<'a> Current<'a> {
         match set {
             0 => hash(&(0u8, members(&self.sigs.self_requiring_traits))),
             1 => hash(&(1u8, members(&self.sigs.invalid_associated_traits))),
-            2 => {
-                let mut all: Vec<_> = self
-                    .foreign
-                    .layouts()
-                    .map(|(id, r)| (item(id), r.cloned()))
-                    .collect();
-                all.sort_unstable();
-                hash(&(2u8, all))
-            }
+            // computed once with the extern values (`layouts`)
+            2 => unreachable!("the extern layouts are given"),
             3 => {
                 let mut all: Vec<_> = self
                     .sigs
@@ -308,4 +335,18 @@ impl<'a> Current<'a> {
     fn whole(&self) -> Revision {
         hash(&(self.revisions.environment(), &self.revisions.units.revision))
     }
+}
+
+/// The revision of the extern types' layouts (`Key::Derived(2)`).
+pub(crate) fn layouts(
+    identities: &Identities,
+    world: &proverb_resolve::World,
+    foreign: &foreign::Values<'_>,
+) -> Revision {
+    let mut all: Vec<_> = foreign
+        .layouts()
+        .map(|(id, r)| (identities.item(world, id), r.cloned()))
+        .collect();
+    all.sort_unstable();
+    hash(&(2u8, all))
 }

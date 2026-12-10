@@ -120,7 +120,7 @@ pub fn wide_reads() -> Vec<(String, usize)> {
 /// without repeats. A scope already open around this one is restored, and
 /// receives what `f` recorded too: a memo that runs inside a body is a
 /// part of that body's check.
-pub(crate) fn scoped<R>(f: impl FnOnce() -> R) -> (R, Vec<Dep>) {
+pub fn scoped<R>(f: impl FnOnce() -> R) -> (R, Vec<Dep>) {
     let outer = SCOPE.with(|scope| scope.borrow_mut().replace(Vec::new()));
     let result = f();
     let mut deps = SCOPE

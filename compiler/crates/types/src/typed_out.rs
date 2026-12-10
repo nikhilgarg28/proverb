@@ -113,8 +113,7 @@ pub fn impl_path(resolved: &Resolved, sigs: &Sigs, id: crate::items::ImplId) -> 
     }
     format!(
         "{module}::impl#{}",
-        sigs.identities
-            .module_mark(&resolved.world, imp.file, imp.node)
+        sigs.identities.module_mark(imp.file, imp.node)
     )
 }
 
