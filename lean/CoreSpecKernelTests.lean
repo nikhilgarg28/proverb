@@ -54,6 +54,41 @@ def main : IO UInt32 := do
       | .ok fs => s!"fills {fs.map fun (e : Nat × KTm) => (e.1, toString (Lean.toJson e.2))}"
       | .error e => toString e
     IO.println s!"{if ok then "ok  " else "FAIL"} holes, {t.name}: {shown}"
+  -- termination by form (RFC 0044) and finite types (RFC 0045), each
+  -- check on its own: not exported, since the compiler's chapter 13
+  -- checker does not run them yet
+  let wrap (T : Ty) : Ty := .named "Wrap" [T] []
+  let tp : Ty := .param "T"
+  let src : Bound := { trait := "Src" }
+  let impl0 : Impl := { ty := wrap tp, trait := "Tr", witness := .var "w" }
+  let formCases : List (String × Program × String) := [
+    ("bound on a part", { P with impls := [{ impl0 with typeParams := [{ name := "T", bounds := [{ trait := "Tr" }] }] }] }, "ok"),
+    ("bound on a fresh parameter", { P with impls := [{ impl0 with typeParams := [{ name := "T" }, { name := "U", bounds := [{ trait := "Tr" }] }] }] }, "core.check.impl.founded"),
+    ("head names an associated type", { P with impls := [{ impl0 with ty := .assoc "Src" "Item" [tp] [], typeParams := [{ name := "T" }] }] }, "core.check.impl.founded"),
+    ("associated type of a part", { P with impls := [{ impl0 with typeParams := [{ name := "T", bounds := [src] }], assocTys := [("N", .assoc "Src" "Item" [tp] [])] }] }, "ok"),
+    ("associated type of a larger type", { P with impls := [{ impl0 with typeParams := [{ name := "T" }], assocTys := [("N", .assoc "Tr" "N" [wrap (wrap tp)] [])] }] }, "core.check.impl.founded.assoc"),
+    ("nested associated type", { P with impls := [{ impl0 with typeParams := [{ name := "T" }], assocTys := [("N", .assoc "Tr" "N" [.assoc "Src" "Item" [tp] []] [])] }] }, "core.check.impl.founded.assoc")]
+  for (name, Q, want) in formCases do
+    let rule := match Q.foundedOk with | .ok _ => "ok" | .error e => e.rule
+    let ok := rule == want
+    unless ok do bad := bad + 1
+    IO.println s!"{if ok then "ok  " else "FAIL"} termination by form, {name}: {rule}"
+  let chain (held : Ty) : StructDecl := { name := "Chain", fields := [("next", held)] }
+  let pairDecl : StructDecl := { name := "Pair", typeParams := [{ name := "A" }, { name := "B" }], fields := [("a", .param "A"), ("b", .param "B")] }
+  let boxed : StructDecl := { name := "Boxed", typeParams := [{ name := "T" }], fields := [("at", .ptr (.param "T"))] }
+  let holder : StructDecl := { name := "Holder", typeParams := [{ name := "T" }], fields := [("out", .assoc "Shape" "Out" [.param "T"] [])] }
+  let finiteCases : List (String × Program × String) := [
+    ("holds itself", { P with structs := [chain (.named "Chain" [] [])] }, "types.decl.finite"),
+    ("behind a pointer", { P with structs := [chain (.ptr (.named "Chain" [] []))] }, "ok"),
+    ("through an argument", { P with structs := [pairDecl, chain (.named "Pair" [u8, .named "Chain" [] []] [])] }, "types.decl.finite"),
+    ("argument behind a pointer", { P with structs := [boxed, chain (.named "Boxed" [.named "Chain" [] []] [])] }, "ok"),
+    ("through an associated type", { P with structs := [holder], impls := [{ ty := u8, trait := "Shape", witness := .var "w", assocTys := [("Out", .named "Holder" [u8] [])] }] }, "types.decl.finite"),
+    ("associated type elsewhere", { P with structs := [holder], impls := [{ ty := u8, trait := "Shape", witness := .var "w", assocTys := [("Out", u8)] }] }, "ok")]
+  for (name, Q, want) in finiteCases do
+    let rule := match Q.finiteOk with | .ok _ => "ok" | .error e => e.rule
+    let ok := rule == want
+    unless ok do bad := bad + 1
+    IO.println s!"{if ok then "ok  " else "FAIL"} finite types, {name}: {rule}"
   -- `cases` on an enum value reduces to its variant's arm on the payload,
   -- and on a variable it is a term of the result type.
   let nat := KTm.const "Nat" []
