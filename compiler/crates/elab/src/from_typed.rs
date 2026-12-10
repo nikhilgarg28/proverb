@@ -727,7 +727,15 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             let (body, origins, prims) = match &f.body {
                 Some(b) => {
                     let scope = sig.type_params.clone();
-                    let body = Body::new(tys, f, names, scope, d.node, sig.drop_def)?;
+                    let body = Body::new(
+                        tys,
+                        f,
+                        names,
+                        scope,
+                        d.node,
+                        sig.drop_def,
+                        result_gives(&sig),
+                    )?;
                     let ((s, chain), prims) = body.run(b)?;
                     (Some(s), Origins { chain }, prims)
                 }
@@ -2132,6 +2140,7 @@ enum Frame {
     Join {
         j: String,
         listed: Vec<(String, String)>,
+        params: Vec<(String, c::LogicalTy)>,
         rest: Closed,
     },
     /// A loop: the rest of the block is its exit.
@@ -2144,6 +2153,31 @@ enum Frame {
         exit_params: Vec<(String, c::LogicalTy)>,
         body: Closed,
     },
+}
+
+/// A form whose value comes from more than one arm.
+fn arms(e: &t::Expr) -> bool {
+    matches!(
+        e.kind,
+        t::ExprKind::Block(_)
+            | t::ExprKind::If { .. }
+            | t::ExprKind::IfLet { .. }
+            | t::ExprKind::Match { .. }
+    )
+}
+
+/// The result's name and the `gives` of `sig`, where a join can carry
+/// them: an owned result, and propositions about it and the parameters
+/// alone, no `final` value and nothing left to fill.
+fn result_gives(sig: &c::FnSig) -> Option<(String, Vec<(String, c::LogicalTy)>)> {
+    let ok = matches!(sig.ret, c::FnResult::Owned { .. })
+        && !sig.gives.is_empty()
+        && sig.gives.iter().all(|(_, a)| {
+            matches!(a, c::LogicalTy::Ty { .. })
+                && a.holes().is_empty()
+                && !a.any_var(&|x| x.starts_with("final "))
+        });
+    ok.then(|| (sig.result.clone(), sig.gives.clone()))
 }
 
 fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
@@ -2174,12 +2208,13 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                 Frame::Join {
                     j,
                     listed,
+                    params,
                     rest: (r, rchain),
                 } => (
                     c::Stmt::Join {
                         j,
                         listed,
-                        params: vec![],
+                        params,
                         body: rest,
                         rest: Box::new(r),
                     },
@@ -2314,6 +2349,15 @@ struct Body<'a> {
     /// The number of propositions the function gives: each return proves
     /// them, by holes the checker fills.
     gives: usize,
+    /// The result's name in `gives` and the propositions, where they are
+    /// about the result and the parameters alone (no `final` value): a
+    /// join that carries the result to the return carries them too.
+    result_gives: Option<(String, Vec<(String, c::LogicalTy)>)>,
+    /// The temporary that holds the body's tail value, which it returns.
+    result_temp: Option<String>,
+    /// For a join point the result reaches the return through, its
+    /// parameters: the `gives` at the value each arm jumps with.
+    join_proofs: BTreeMap<String, Vec<(String, c::LogicalTy)>>,
 }
 
 /// The state of the locals `scope` that every flow in `arrivals` agrees on:
@@ -2366,6 +2410,7 @@ impl<'a> Body<'a> {
         scope: Vec<c::TyParam>,
         at: t::NodeId,
         drop_def: bool,
+        result_gives: Option<(String, Vec<(String, c::LogicalTy)>)>,
     ) -> R<Body<'a>> {
         if f.gives
             .iter()
@@ -2417,6 +2462,9 @@ impl<'a> Body<'a> {
             drop_self,
             next_id: 0,
             gives: f.gives.len(),
+            result_gives,
+            result_temp: None,
+            join_proofs: BTreeMap::new(),
         })
     }
 
@@ -2452,6 +2500,7 @@ impl<'a> Body<'a> {
         }
         if self.seg.tail.is_none() {
             let o = match &b.tail {
+                Some(e) if self.result_gives.is_some() && arms(e) => self.result_operand(e)?,
                 Some(e) => self.operand(e)?,
                 None => c::Operand::Const { c: c::Const::Unit },
             };
@@ -2993,7 +3042,13 @@ impl<'a> Body<'a> {
                 children,
             }],
         );
-        self.push(Frame::Join { j, listed, rest });
+        let params = self.join_proofs.remove(&j).unwrap_or_default();
+        self.push(Frame::Join {
+            j,
+            listed,
+            params,
+            rest,
+        });
         self.seg.flow = flow;
         Ok(())
     }
@@ -3041,7 +3096,7 @@ impl<'a> Body<'a> {
             self.end_to(depth)?;
             let flow = self.seg.flow.clone();
             let s = match exit {
-                Exit::Jump(j) => c::Stmt::Jump { j, args: vec![] },
+                Exit::Jump(j) => self.jump(j),
                 Exit::Continue(i) => c::Stmt::Continue {
                     l: self.loops[i].l.clone(),
                     args: vec![],
@@ -3421,6 +3476,7 @@ impl<'a> Body<'a> {
         }
         let j = self.fresh("j");
         let h = self.fresh("h");
+        self.result_join(&j, &dest);
         let base = self.seg.flow.clone();
         let depth = base.scope.len();
         let (((s1, w1), (s2, w2)), arrivals) = self.with_drops(&j, &base.scope, |fx| {
@@ -3459,7 +3515,13 @@ impl<'a> Body<'a> {
                 children,
             }],
         );
-        self.push(Frame::Join { j, listed, rest });
+        let params = self.join_proofs.remove(&j).unwrap_or_default();
+        self.push(Frame::Join {
+            j,
+            listed,
+            params,
+            rest,
+        });
         self.seg.flow = flow;
         Ok(())
     }
@@ -3639,6 +3701,75 @@ impl<'a> Body<'a> {
                 })
             }
         }
+    }
+
+    /// The body's tail `e`, a form with arms, into a temporary whose joins
+    /// carry the `gives` (`Body::join_proofs`), so that each arm proves
+    /// them with its own facts.
+    fn result_operand(&mut self, e: &t::Expr) -> R<c::Operand> {
+        let ty = self.ty(e)?;
+        if ty == c::Ty::Never {
+            return self.operand(e);
+        }
+        let copy = self.copy(&ty);
+        let x = self.temp(ty);
+        self.result_temp = Some(x.clone());
+        let p = c::Place::Loc { x: x.clone() };
+        self.expr_into(e, Dest::Place(p.clone(), e.node))?;
+        Ok(if copy {
+            c::Operand::Copy { p }
+        } else {
+            self.seg.flow.whole.remove(&x);
+            c::Operand::Move { p }
+        })
+    }
+
+    /// Where `dest` is the body's result, make the join point `j` carry
+    /// the `gives` at the result's value there.
+    fn result_join(&mut self, j: &str, dest: &Dest) {
+        let (Dest::Place(c::Place::Loc { x }, _), Some(r), Some((result, gives))) =
+            (dest, &self.result_temp, &self.result_gives)
+        else {
+            return;
+        };
+        if x != r {
+            return;
+        }
+        let (result, gives) = (result.clone(), gives.clone());
+        let mut subst = vec![(
+            result,
+            c::Tm::Now {
+                id: 0,
+                x: x.clone(),
+            },
+        )];
+        let mut params = vec![];
+        for (g, a) in gives {
+            subst[0].1 = c::Tm::Now {
+                id: self.next_id,
+                x: x.clone(),
+            };
+            self.next_id += 1;
+            let y = self.fresh("gives");
+            params.push((y.clone(), a.subst(&subst)));
+            subst.push((g, c::Tm::Var { x: y }));
+        }
+        self.join_proofs.insert(j.to_string(), params);
+    }
+
+    /// A jump to `j`, with a hole for each proof it carries.
+    fn jump(&mut self, j: String) -> c::Stmt {
+        let n = self.join_proofs.get(&j).map_or(0, Vec::len);
+        let args = (0..n)
+            .map(|_| {
+                let id = self.next_id;
+                self.next_id += 1;
+                c::LArg::Term {
+                    t: c::Tm::Hole { id },
+                }
+            })
+            .collect();
+        c::Stmt::Jump { j, args }
     }
 
     fn operands(&mut self, es: &[t::Expr]) -> R<Vec<c::Operand>> {
@@ -4313,6 +4444,7 @@ impl<'a> Body<'a> {
         // The code after the match, and a join point for each arm reached
         // on more than one path.
         let end = self.fresh("j");
+        self.result_join(&end, &dest);
         let base = self.seg.flow.clone();
         let depth = base.scope.len();
         let mut exits = vec![];
@@ -4411,9 +4543,11 @@ impl<'a> Body<'a> {
             return Ok(());
         }
         let (flow, listed) = self.merge(&base.scope, &ends, &written);
+        let params = self.join_proofs.remove(&end).unwrap_or_default();
         self.push(Frame::Join {
             j: end,
             listed,
+            params,
             rest,
         });
         self.seg.flow = flow;
@@ -4460,6 +4594,7 @@ impl<'a> Body<'a> {
         dest: Dest,
     ) -> R<()> {
         let end = self.fresh("j");
+        self.result_join(&end, &dest);
         let je = self.fresh("j");
         let base = self.seg.flow.clone();
         let depth = base.scope.len();
@@ -4527,9 +4662,11 @@ impl<'a> Body<'a> {
             return Ok(());
         }
         let (flow, listed) = self.merge(&base.scope, &ends, &written);
+        let params = self.join_proofs.remove(&end).unwrap_or_default();
         self.push(Frame::Join {
             j: end,
             listed,
+            params,
             rest,
         });
         self.seg.flow = flow;
@@ -4661,6 +4798,7 @@ impl<'a> Body<'a> {
                 self.push(Frame::Join {
                     j: jc,
                     listed,
+                    params: vec![],
                     rest: tree,
                 });
                 self.seg.flow = flow;
@@ -4767,6 +4905,7 @@ impl<'a> Body<'a> {
         self.push(Frame::Join {
             j: jk,
             listed,
+            params: vec![],
             rest: tree,
         });
         self.seg.flow = flow;
@@ -4793,13 +4932,8 @@ impl<'a> Body<'a> {
         self.end_to(inner)?;
         self.end_to(outer)?;
         arrivals.push((end.to_string(), self.seg.flow.clone()));
-        self.end_with(
-            c::Stmt::Jump {
-                j: end.to_string(),
-                args: vec![],
-            },
-            vec![],
-        );
+        let jump = self.jump(end.to_string());
+        self.end_with(jump, vec![]);
         Ok(())
     }
 
