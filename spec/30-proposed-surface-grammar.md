@@ -115,6 +115,10 @@ static      = `static` `mut`? name `:` type `=` expr `;`
 
 A declaration that is cut short, or lacks its name, is an error.
 
+*(change)* The `*` alternative of `use-tree` is parsed but is always
+rejected, by `mod.use.glob` (RFC 0050): there is no glob import. Resolution
+reports it, since its help names what the path refers to.
+
 r[syntax.attr]
 An attribute is `#[..]` before a declaration, a member, a field, a
 variant, a parameter or, under `cfg.placement`, a statement, an expression,
@@ -125,15 +129,17 @@ the ones the specification defines; any other is an error, not ignored:
 |---|---|
 | `#[derive(..)]`, at most one list; a derive may take arguments | `gen.derive`, `gen.derive.args` |
 | `#[cfg(p)]` | `cfg.placement` |
-| `#[when(p, attributes)]` | `cfg.helpers` |
+| `#[cfg_attr(p, attributes)]` | `cfg.helpers` |
 | `#[test]`, `#[test(ignore)]`, `#[test(ignore = "..")]` | `test.declaration`, `test.selection` |
 | `#[path = ".."]` | `mod.path` |
 | `#[decreases(..)]` | `logic.fn.total` |
 | `#[attr(..)]` | RFC 0018's declaration attributes, such as `#[attr(Lang { item: ".." })]` |
 
-*(change)* `#[cfg_attr(p, a)]`, `#[ignore]` and `#[model(derive(..))]` are
-not attributes. Each is an error that names its new form:
-`#[when(p, a)]`, `#[test(ignore)]` and `#[derive(Model(derive(..)))]`.
+*(change)* `#[ignore]` and `#[model(derive(..))]` are not attributes. Each
+is an error that names its new form: `#[test(ignore)]` and
+`#[derive(Model(derive(..)))]`. `#[cfg_attr(p, a)]` keeps its spelling
+(RFC 0016, decision N2, which took back this chapter's `#[when(p, a)]`);
+`when` is not an attribute.
 
 A future accepted RFC adds to this table; until then an attribute outside
 it is rejected where it is written.
@@ -432,13 +438,10 @@ operand of `&&` is checked knowing the left is true; the right operand of
 `text.search`: the example's quantifiers `forall j: Nat. ..` are written
 `forall |j: Nat| ..`, the only spelling of a quantifier.
 
-`cfg.helpers`: its attribute is written `#[when(predicate, attributes...)]`,
-not `#[cfg_attr(predicate, attributes...)]`: "The attribute
-`#[when(predicate, attributes...)]` supplies its listed attributes in place
-when the predicate is true and supplies none when it is false. Supplied
-attributes, including a nested `when`, must use supported syntax
-and be valid for that position." The rest of the rule reads `when` where
-it read `cfg_attr`.
+`cfg.helpers` is unchanged: its attribute is written
+`#[cfg_attr(predicate, attributes...)]`. (This chapter once renamed it
+`#[when(..)]`; RFC 0016's decision N2 took that back, with the same
+meaning.)
 
 `test.selection`: "Mark ignored tests with `#[test(ignore)]` or
 `#[test(ignore = "reason")]`", in place of `#[ignore]` and

@@ -15,7 +15,7 @@ fn configuration(enabled: &[Atom]) -> Configuration {
 #[test]
 fn selection_retains_spans_and_checks_excluded_predicates() {
     let text = r###"
-#[when(true, cfg(false))]
+#[cfg_attr(true, cfg(false))]
 fn absent() { #[cfg(any(true, typo))] missing(); }
 #[cfg(mode = r##"fast"##)]
 fn f(a: u32, #[cfg(false)] b: Missing, c: u32) -> bool {
