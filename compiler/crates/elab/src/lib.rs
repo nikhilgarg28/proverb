@@ -1389,6 +1389,7 @@ fn run(
             opaque_index: None,
             maybe_linear: true,
             copy: false,
+            logical: false,
             bound_nodes: vec![],
             default: None,
             in_contract: false,

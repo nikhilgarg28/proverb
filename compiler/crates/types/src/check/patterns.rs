@@ -88,13 +88,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// read at their models (`shape`).
     fn pattern_kind(&mut self, ty: Ty) -> Kind {
         match self.model_view(ty) {
-            Some((id, l)) => Kind::Adt(id, l),
+            Some((id, l, _)) => Kind::Adt(id, l),
             None => self.kind(ty),
         }
     }
 
     fn shape(&mut self, ty: Ty) -> Shape<Ty> {
-        let Some((id, l)) = self.model_view(ty) else {
+        let Some((id, l, view)) = self.model_view(ty) else {
             return self.own_shape(ty);
         };
         let adt = self.mk(Kind::Adt(id, l));
@@ -104,7 +104,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .map(|t| match cx.kind(t) {
                     // a logical field, not matched here
                     Kind::Var(_) => t,
-                    _ => cx.part_model(t),
+                    _ => cx.part_model(view, t),
                 })
                 .collect()
         };

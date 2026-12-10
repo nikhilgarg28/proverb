@@ -146,6 +146,7 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
         opaque_index: None,
         maybe_linear: true,
         copy: false,
+        logical: false,
         bound_nodes: Vec::new(),
         default: None,
         in_contract: false,
@@ -559,6 +560,10 @@ impl<'a> Emit<'a> {
             Kind::Std(Std::Ptr, l) => {
                 let target = self.view.list(l)[0];
                 t::Ty::Ptr(self.ty_in(at, target, args)?)
+            }
+            Kind::Std(Std::Snap, l) => {
+                let of = self.view.list(l)[0];
+                t::Ty::Snap(self.ty_in(at, of, args)?)
             }
             Kind::Param(i) if args.is_some() => {
                 return args
