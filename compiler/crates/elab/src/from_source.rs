@@ -50,16 +50,16 @@ pub fn chapter13_program(
             }
         }
     }
-    // The list is the standard library's check, made once by its test
-    // (`std_declarations`); a build takes it as given and elaborates the
-    // standard library only as part of the program.
-    for (_, path, tree) in typed_out::emit_std_named(resolved, checked) {
-        if crate::std_coverage::listed(&path).is_some() {
-            continue;
-        }
-        match tree {
-            Ok(d) => decls.push(d),
-            Err(why) => {
+    let std = std_declarations(resolved, checked, pointer_width);
+    for (path, outcome) in std {
+        match (outcome, crate::std_coverage::listed(&path)) {
+            (Ok(d), None) => decls.push(d),
+            (Err(_), Some(_)) => {}
+            // a listed declaration is left out even when it elaborates:
+            // the list also names what the checker rejects, which only its
+            // test (`std_declarations_checked`) finds
+            (Ok(_), Some(_)) => {}
+            (Err((stage, why)), None) => {
                 return Err(Stop {
                     stage: "typed trees",
                     why: format!("the standard library's `{path}`: {}", why.what),
@@ -119,6 +119,46 @@ pub fn std_declarations(
         }
     }
     uses_only_covered(&mut out, &supers);
+    out
+}
+
+/// [`std_declarations`], then the chapter 13 checker over the covered
+/// declarations as one program, filling holes by elaboration's search
+/// (`elab.hole`): a function the checker rejects, a proof its search does
+/// not find among them, is not covered either, nor is what uses it. This
+/// is what `std_not_covered.txt` records; a program reads that list and
+/// never checks the standard library twice to find it.
+pub fn std_declarations_checked(
+    resolved: &Resolved,
+    checked: &proverb_types::Checked,
+    pointer_width: u32,
+) -> Vec<(String, Covered)> {
+    let mut out = std_declarations(resolved, checked, pointer_width);
+    let named = typed_out::emit_std_named(resolved, checked);
+    let supers = supertrait_impls(&named);
+    // Each round leaves out at least one more declaration, or stops.
+    for _ in 0..out.len() {
+        let trees: Vec<_> = out
+            .iter()
+            .filter_map(|(_, o)| o.as_ref().ok())
+            .cloned()
+            .collect();
+        let env = Env::of(pointer_width, &trees);
+        let Ok((program, _)) = elaborate_program_with_origins(&env, &trees) else {
+            break;
+        };
+        let program = program.after(c::prelude());
+        let Err(e) = c::check::check_program_with(&program, Some(&crate::from_typed::FactSearch))
+        else {
+            break;
+        };
+        let key = format!("fn {}", e.decl);
+        let Some((_, outcome)) = out.iter_mut().find(|(k, o)| *k == key && o.is_ok()) else {
+            break;
+        };
+        *outcome = Err(("check", e.to_string()));
+        uses_only_covered(&mut out, &supers);
+    }
     out
 }
 
