@@ -128,6 +128,17 @@ pub struct FnId(pub u32);
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ImplId(pub u32);
 
+/// A bound's binding `Tr<N = U>`: the projection `<X as Tr<..>>::N` is
+/// `U` wherever the bound is assumed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Equality {
+    pub projection: Ty,
+    pub value: Ty,
+    /// the binding: its file and node
+    pub file: FileId,
+    pub node: u32,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TraitApplication {
     pub interface: ItemId,
@@ -167,6 +178,9 @@ pub struct TraitSig {
     pub generics: Vec<Generic>,
     /// Uses the same Self-then-trait parameter scope as member signatures.
     pub bounds: Vec<TraitApplication>,
+    /// what the bounds' bindings fix, `T: Tr<N = U>`
+    #[serde(default)]
+    pub equalities: Vec<Equality>,
     pub methods: Vec<FnId>,
     pub associated: Vec<AssociatedSig>,
 }
@@ -219,6 +233,9 @@ pub struct FnSig {
     pub self_ty: Option<Ty>,
     pub trait_owner: Option<ItemId>,
     pub bounds: Vec<TraitApplication>,
+    /// what the bounds' bindings fix, `T: Tr<N = U>`
+    #[serde(default)]
+    pub equalities: Vec<Equality>,
     /// The references in the signature that took defaults.
     #[serde(default)]
     pub filled: Vec<Filled>,
@@ -303,6 +320,9 @@ pub struct ImplSig {
     pub interface_args: Option<Vec<Ty>>,
     pub generics: Vec<Generic>,
     pub bounds: Vec<TraitApplication>,
+    /// what the bounds' bindings fix, `T: Tr<N = U>`
+    #[serde(default)]
+    pub equalities: Vec<Equality>,
     pub methods: Vec<FnId>,
     pub associated: Vec<AssociatedSig>,
 }
@@ -348,6 +368,11 @@ pub struct Sigs {
     /// contents
     #[serde(skip)]
     pub list_adt: Option<ItemId>,
+    /// std's `unreachable(p: @False) -> !` (lang item `unreachable`), the
+    /// one run-time function logical code may call
+    /// (`logic.unreachable.logic`)
+    #[serde(skip)]
+    pub unreachable: Option<ItemId>,
     pub adts: FastMap<ItemId, AdtSig>,
     pub fns: Vec<FnSig>,
     pub traits: FastMap<ItemId, TraitSig>,
@@ -581,6 +606,8 @@ pub(crate) struct Lower<'a, 'r, S: Store> {
     /// Where a written reference took a default, for the notes of later
     /// diagnostics (`gen.param.default.call`).
     pub filled: Option<&'a mut Vec<Filled>>,
+    /// What the bounds read so far fix, `T: Tr<N = U>`.
+    pub equalities: Vec<Equality>,
 }
 
 /// A written type reference whose missing trailing arguments took their
@@ -780,7 +807,8 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         match written {
             Some(args) => args
                 .children()
-                .filter(|c| !c.is_token())
+                // a binding `N = U` is not an argument
+                .filter(|c| !c.is_token() && c.kind() != K::TypeBinding)
                 .map(|c| match c.kind() {
                     K::PathType
                     | K::NeverType
@@ -847,6 +875,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 trait_context: None,
                 short_queries: vec![],
                 filled: None,
+                equalities: Vec::new(),
             };
             let ty = match (p.kind, p.opaque_index) {
                 (_, Some(expected)) => inner.index_argument(default, expected),
@@ -1020,7 +1049,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             {
                 written
                     .children()
-                    .filter(|argument| !argument.is_token())
+                    .filter(|argument| !argument.is_token() && argument.kind() != K::TypeBinding)
                     .enumerate()
                     .map(|(i, argument)| self.trait_argument(argument, parameters.get(i)))
                     .collect()
@@ -1028,6 +1057,9 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 self.args(path)
             };
             self.trait_defaults(interface, &parameters, &mut arguments, receiver);
+            if let Some(written) = last_args(path) {
+                self.bindings(interface, receiver, &arguments, written);
+            }
             out.push(TraitApplication {
                 interface,
                 receiver,
@@ -1035,6 +1067,78 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             });
         }
         out
+    }
+
+    /// The bindings `N = U` of a bound's trait, written after its
+    /// arguments: each fixes one associated type of the trait, once.
+    fn bindings(&mut self, interface: ItemId, receiver: Ty, arguments: &[Ty], written: Node<'r>) {
+        let item = self.reader.resolved.world.item(interface);
+        let declared = self
+            .reader
+            .tree(item.file)
+            .node(item.node)
+            .child(K::ItemList)
+            .into_iter()
+            .flat_map(|l| l.children())
+            .filter(|m| m.kind() == K::TypeItem)
+            .filter_map(|m| m.child(K::Ident))
+            .collect::<Vec<_>>();
+        let item_text = self.reader.text(item.file);
+        let mut fixed: Vec<(&str, Span)> = Vec::new();
+        for binding in written.children().filter(|c| c.kind() == K::TypeBinding) {
+            let Some(name) = binding.child(K::Ident) else {
+                continue;
+            };
+            let value = match binding.children().find(|c| is_type_node(c.kind())) {
+                Some(t) => self.ty(t),
+                None => self.unknown(),
+            };
+            let text = name.text(self.reader.text(self.file));
+            let Some(member) = declared.iter().find(|m| m.text(item_text) == text) else {
+                let names = declared
+                    .iter()
+                    .map(|m| format!("`{}`", m.text(item_text)))
+                    .collect::<Vec<_>>();
+                let d = Diagnostic::new(
+                    codes::NO_MEMBER,
+                    format!("`{}` has no associated type `{text}`", item.name),
+                    name.span(),
+                    "not an associated type of the trait",
+                );
+                let d = if names.is_empty() {
+                    d.note(format!("`{}` declares no associated types", item.name))
+                } else {
+                    d.note(format!("`{}` declares {}", item.name, names.join(", ")))
+                };
+                self.error(d);
+                continue;
+            };
+            if let Some(&(_, first)) = fixed.iter().find(|(n, _)| *n == text) {
+                self.error(
+                    Diagnostic::new(
+                        codes::WRONG_COUNT,
+                        format!("`{text}` is fixed twice"),
+                        binding.span(),
+                        "fixed again",
+                    )
+                    .also(first, "fixed here")
+                    .help("fix each associated type once"),
+                );
+                continue;
+            }
+            fixed.push((text, binding.span()));
+            let parts = std::iter::once(receiver)
+                .chain(arguments.iter().copied())
+                .collect::<Vec<_>>();
+            let l = self.interner.mk_list(&parts);
+            let projection = self.mk(Kind::Associated(interface, member.index(), l));
+            self.equalities.push(Equality {
+                projection,
+                value,
+                file: self.file,
+                node: binding.index(),
+            });
+        }
     }
 
     /// The defaults of a written trait reference's missing arguments
@@ -1636,6 +1740,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             trait_context: None,
             short_queries: vec![],
             filled: None,
+            equalities: Vec::new(),
         };
         let ty = inner.ty(target);
         self.expanding = inner.expanding;
@@ -1788,6 +1893,7 @@ pub(crate) fn index_parameters<S: Store>(
         trait_context: None,
         short_queries: vec![],
         filled: None,
+        equalities: Vec::new(),
     };
     for p in generics.children().filter(|c| !c.is_token()) {
         let Some(name) = p.child(K::Ident) else {
@@ -2206,6 +2312,7 @@ pub(crate) fn collect_with_cache(
             trait_context: None,
             short_queries: vec![],
             filled: None,
+            equalities: Vec::new(),
         };
         let target = lower.ty(target);
         sigs.foreign_aliases.insert(id, target);
@@ -2239,6 +2346,7 @@ pub(crate) fn collect_with_cache(
     }
     sigs.model_trait = resolved.world.lang_item("model");
     sigs.list_adt = resolved.world.lang_item("list");
+    sigs.unreachable = resolved.world.lang_item("unreachable");
     (sigs, reuse)
 }
 
@@ -2326,6 +2434,7 @@ fn collect_file(
             trait_context: None,
             short_queries: vec![],
             filled: None,
+            equalities: Vec::new(),
         };
         let mut fields = Vec::new();
         let mut variants = Vec::new();
@@ -2509,6 +2618,7 @@ fn collect_file(
             trait_context: None,
             short_queries: vec![],
             filled: None,
+            equalities: Vec::new(),
         };
         let app = TraitApplication {
             interface: id,
@@ -2525,7 +2635,14 @@ fn collect_file(
             .map(|b| b.index())
             .collect::<Vec<_>>();
         bounds.extend(lower.requirements(self_ty, &inherited));
+        let equalities = std::mem::take(&mut lower.equalities);
         let associated = lower.associated(decl, Some(&app));
+        // what the trait's bounds fix holds in its members too
+        for &m in &methods {
+            sigs.fns[m.0 as usize]
+                .equalities
+                .extend(equalities.iter().copied());
+        }
         sigs.traits.insert(
             id,
             TraitSig {
@@ -2533,6 +2650,7 @@ fn collect_file(
                 node: item.node,
                 generics,
                 bounds,
+                equalities,
                 methods,
                 associated,
             },
@@ -2563,6 +2681,7 @@ fn collect_file(
             trait_context: None,
             short_queries: vec![],
             filled: None,
+            equalities: Vec::new(),
         };
         let ty = lower.ty(tnode);
         sigs.values.insert(id, ty);
@@ -2702,6 +2821,10 @@ fn merge(
                         *t = mv(*t);
                     }
                 }
+                for e in &mut f.equalities {
+                    e.projection = mv(e.projection);
+                    e.value = mv(e.value);
+                }
                 f.owner = f.owner.map(|o| ImplId(o.0 + impl_base));
                 n += 1;
             }
@@ -2717,6 +2840,10 @@ fn merge(
                     for t in &mut b.arguments {
                         *t = mv(*t);
                     }
+                }
+                for e in &mut imp.equalities {
+                    e.projection = mv(e.projection);
+                    e.value = mv(e.value);
                 }
                 for a in &mut imp.associated {
                     a.value = a.value.map(&mut mv);
@@ -2741,6 +2868,10 @@ fn merge(
                     for t in &mut b.arguments {
                         *t = mv(*t);
                     }
+                }
+                for e in &mut tr.equalities {
+                    e.projection = mv(e.projection);
+                    e.value = mv(e.value);
                 }
                 for a in &mut tr.associated {
                     a.value = a.value.map(&mut mv);
@@ -2898,6 +3029,7 @@ fn implementation(
         trait_context: None,
         short_queries: vec![],
         filled: None,
+        equalities: Vec::new(),
     };
     let self_ty = match ty_node {
         Some(t) => lower.ty(t),
@@ -2942,6 +3074,7 @@ fn implementation(
         _ => None,
     };
     let bounds = lower.bounds(n);
+    let equalities = std::mem::take(&mut lower.equalities);
     let associated = lower.associated(n, None);
     // A class is derived by the compiler, never implemented
     // (`types.class.derive.compiler`).
@@ -2977,6 +3110,7 @@ fn implementation(
         interface_args,
         generics: generics.clone(),
         bounds,
+        equalities,
         methods: Vec::new(),
         associated,
     });
@@ -3105,6 +3239,7 @@ fn function(
         trait_context,
         short_queries: vec![],
         filled: Some(&mut filled),
+        equalities: Vec::new(),
     };
     let mut receiver = None;
     let mut written_receiver = None;
@@ -3237,6 +3372,7 @@ fn function(
                     )
                 }));
     let bounds = lower.bounds(n);
+    let equalities = std::mem::take(&mut lower.equalities);
     let mut record_entries = |clause| {
         contract_entries(n, clause)
             .enumerate()
@@ -3337,6 +3473,7 @@ fn function(
         self_ty,
         trait_owner: None,
         bounds,
+        equalities,
         filled,
     });
     id

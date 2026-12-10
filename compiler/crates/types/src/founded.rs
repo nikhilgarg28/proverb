@@ -234,6 +234,50 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
                 out.push((imp.file, d));
             }
         }
+        // a binding `N = U` of a bound names no associated type, and only
+        // parameters the implemented type and trait name
+        for e in &imp.equalities {
+            let binding = reader.tree(e.file).node(e.node);
+            let written = binding.text(reader.text(e.file));
+            if names_associated(store, e.value) {
+                out.push((
+                    imp.file,
+                    Diagnostic::new(
+                        codes::UNFOUNDED_QUERY,
+                        format!("the binding `{written}` names an associated type"),
+                        binding.span(),
+                        "in a bound of this implementation",
+                    )
+                    .note(format!(
+                        "an associated type may be any type, larger than `{shown_head}`, so finding this implementation might never end"
+                    ))
+                    .help("fix it to a type written out"),
+                ));
+            } else if let Some(&fresh) = params(store, &imp.generics, &[e.value])
+                .iter()
+                .find(|p| !head_params.contains(p))
+            {
+                let name = imp.generics.get(fresh).map_or("_", |g| g.name.as_str());
+                let implemented = if head.len() > 1 {
+                    format!(
+                        "the implementation of `{}` for `{shown_head}`",
+                        reader.resolved.world.item(*interface).name
+                    )
+                } else {
+                    format!("`{shown_head}`")
+                };
+                out.push((
+                    imp.file,
+                    Diagnostic::new(
+                        codes::UNFOUNDED_QUERY,
+                        format!("the binding `{written}` names `{name}`, which {implemented} does not name"),
+                        binding.span(),
+                        "in a bound of this implementation",
+                    )
+                    .help(format!("fix it to a type `{shown_head}` names")),
+                ));
+            }
+        }
         // the associated types it defines, then the trait's defaults it takes
         let defaults = sigs
             .traits
@@ -581,7 +625,9 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
         let Some(tr) = sigs.traits.get(&app.interface) else {
             continue;
         };
-        if tr.bounds.is_empty() || tr.generics.len() != app.arguments.len() {
+        if (tr.bounds.is_empty() && tr.equalities.is_empty())
+            || tr.generics.len() != app.arguments.len()
+        {
             continue;
         }
         let mut store = crate::ty::Types::new(&sigs.interner);
@@ -617,6 +663,55 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
                 )
                 .note(format!("`{trait_name}` requires `{written}` of every type that implements it"))
                 .help("implement that trait for the type, or bound the implementation's type parameters so that it holds"),
+            ));
+        }
+        // what the trait's bounds fix, `trait A: B<N = U>`, holds of the
+        // implemented type: by its implementations or its own bounds
+        let own = Some(crate::items::ImplId(i as u32));
+        for e in &tr.equalities {
+            let projection = store.subst(e.projection, &head);
+            let value = store.subst(e.value, &head);
+            let fixed = |store: &mut crate::ty::Types<'_>, t: Ty| {
+                let t = crate::projection::direct(sigs, store, own, t);
+                imp.equalities
+                    .iter()
+                    .find(|q| q.projection == t)
+                    .map_or(t, |q| q.value)
+            };
+            let (is, wanted) = (fixed(&mut store, projection), fixed(&mut store, value));
+            if is == wanted {
+                continue;
+            }
+            let trait_name = &reader.resolved.world.item(app.interface).name;
+            let show = |t| crate::show_in(reader, &store, &imp.generics, t);
+            let binding = reader.tree(e.file).node(e.node);
+            let written = binding.text(reader.text(e.file));
+            let message = if matches!(store.kind(is), Kind::Associated(..)) {
+                format!(
+                    "this implementation of `{trait_name}` needs `{}` to be `{}`, which is not known here",
+                    show(projection),
+                    show(wanted)
+                )
+            } else {
+                format!(
+                    "this implementation of `{trait_name}` needs `{}` to be `{}`, and it is `{}`",
+                    show(projection),
+                    show(wanted),
+                    show(is)
+                )
+            };
+            out.push((
+                imp.file,
+                Diagnostic::new(
+                    codes::GENERIC_REQUIREMENT,
+                    message,
+                    header(reader, imp.file, imp.node),
+                    "the requirement is not met here",
+                )
+                .note(format!(
+                    "`{trait_name}` requires `{written}` of every type that implements it"
+                ))
+                .help("define the associated type as the trait requires"),
             ));
         }
     }

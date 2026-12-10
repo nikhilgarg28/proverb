@@ -94,6 +94,8 @@ pub struct Env {
     pub gives: BTreeMap<String, usize>,
     /// The functions that are the language item "abort", by path.
     pub abort_fns: BTreeSet<String>,
+    /// The language item "unreachable": a call of it is Core's `absurd`.
+    pub unreachable_fns: BTreeSet<String>,
     /// The interface of each trait with logical members, by the trait's
     /// path (`core.check.trait`).
     pub interfaces: BTreeMap<String, Interface>,
@@ -258,6 +260,7 @@ impl Env {
             logic_types: BTreeMap::new(),
             gives: BTreeMap::new(),
             abort_fns: BTreeSet::new(),
+            unreachable_fns: BTreeSet::new(),
             interfaces: BTreeMap::new(),
             logic_decls: BTreeSet::new(),
             impl_members: BTreeMap::new(),
@@ -271,6 +274,11 @@ impl Env {
                 && f.attrs.lang.as_deref() == Some(ABORT)
             {
                 env.abort_fns.insert(path.clone());
+            }
+            if let t::DeclKind::Fn(f) = &d.kind
+                && f.attrs.lang.as_deref() == Some(UNREACHABLE)
+            {
+                env.unreachable_fns.insert(path.clone());
             }
             match &d.kind {
                 t::DeclKind::Fn(f) if !f.gives.is_empty() => {
@@ -1948,7 +1956,7 @@ impl Types<'_> {
         let intrinsic = match &f.attrs.lang {
             // `abort` is Core's statement, not a primitive operation
             None => None,
-            Some(item) if item == ABORT => None,
+            Some(item) if item == ABORT || item == UNREACHABLE => None,
             Some(item) => match intrinsic_of_lang_item(item) {
                 Some((i, ty))
                     if f.body.is_none()
@@ -2356,6 +2364,7 @@ enum Frame {
 
 /// The language item that ends the process abnormally (RFC 0018).
 const ABORT: &str = "abort";
+const UNREACHABLE: &str = "unreachable";
 
 /// A form whose value comes from more than one arm.
 fn arms(e: &t::Expr) -> bool {
@@ -3699,6 +3708,25 @@ impl<'a> Body<'a> {
                 }
                 Ok(())
             }
+            // A call of the language item "unreachable" is Core's
+            // `absurd p`: its proof of `False` ends the path
+            // (`core.check.absurd`, `logic.unreachable`).
+            K::Call { callee, args, .. }
+                if self
+                    .tys
+                    .env
+                    .unreachable_fns
+                    .contains(&self.tys.path(callee.item)) =>
+            {
+                let [p] = args.as_slice() else {
+                    return unsupported(e.node, "an `unreachable` call without one proof");
+                };
+                let t = self.logic_term(p)?;
+                if !self.ended() {
+                    self.end_with(c::Stmt::Absurd { t }, vec![]);
+                }
+                Ok(())
+            }
             K::Match { scrutinee, arms } => self.match_(scrutinee, arms, dest),
             K::Matches {
                 scrutinee,
@@ -4489,6 +4517,25 @@ impl<'a> Body<'a> {
                 {
                     c::LArg::Term {
                         t: c::kernel::c("PUnit.unit", &[1]),
+                    }
+                }
+                // A shared entry of a type that is no permission type the
+                // core knows (an associated `Token`) is a logical value of
+                // the callee's signature, as `entry_type` reads it: the
+                // caller's own entry of that type is passed as a term.
+                t::Entry::Perm {
+                    ty,
+                    mode: t::Mode::Shr,
+                } if !self.tys.perm_ty(*ty) => {
+                    match self.perms.iter().find(|(_, u)| u == ty) {
+                        Some((x, _)) => c::LArg::Term {
+                            t: c::Tm::Var {
+                                x: self.names[x.0 as usize].clone(),
+                            },
+                        },
+                        None => {
+                            return unsupported(node, "a permission the caller does not hold");
+                        }
                     }
                 }
                 t::Entry::Perm { ty, mode: m } => match self.perms.iter().find(|(_, u)| u == ty) {
