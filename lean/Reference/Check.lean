@@ -86,6 +86,10 @@ structure BSt where
   guarded : Array (Nat × List String) := #[]
   /-- the last call checked and the function it calls -/
   lastCall : Option (Nat × FnSig) := none
+  /-- each `unfold!` of the body, by its call and the function it calls,
+  for the access rules once the call's types are known
+  (`logic.unfold.lookup`) -/
+  unfolds : Array (Nat × FnSig) := #[]
 
 abbrev B := ReaderT BCx (StateM BSt)
 
@@ -1696,16 +1700,37 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     if let some t := exp then
       if (← shallow t) == .proof then return .proof
     return .unknown
-  | "ProveExpr" | "UnfoldExpr" | "AssumeExpr" =>
+  -- `unfold!(f(args))`: a logical term of `f`'s result type, one layer
+  -- of `f`'s body at `args` (`logic.unfold.application`)
+  | "UnfoldExpr" =>
+    let some c := parts[0]? | return .error
+    if !(← get).logic then
+      report "P0213" n
+      logical (discard <| expr c none)
+      return .error
+    let t ← logical (expr c exp)
+    if f.kind c != "CallExpr" && f.kind c != "MethodCall" then
+      report "P0249" c
+      return .error
+    if let some (m, sig) := (← get).lastCall then
+      if m == c then
+        modify fun st => { st with unfolds := st.unfolds.push (c, sig) }
+        -- a trait member's body is its implementation's, chosen by the
+        -- access rules (`logic.unfold.lookup`)
+        let w := (← read).w
+        let hasBody := sig.traitOwner.isSome ||
+          (sig.logic && (w.files[sig.file]!.src.child sig.node "Block").isSome)
+        if !hasBody then
+          report "P0249" c
+          return .error
+    return t
+  | "ProveExpr" | "AssumeExpr" =>
     logical do
       if f.kind n == "ProveExpr" then
         if let some p := parts[0]? then let _ ← expr p (some .prop)
         if let some w := parts[1]? then
           if f.kind w != "ComputeProof" then let _ ← expr w (some .proof)
-      else if f.kind n == "AssumeExpr" then
-        if let some p := parts[0]? then let _ ← expr p (some .prop)
-      -- `unfold!(f(args))`: the call is logical code
-      else if let some c := parts[0]? then let _ ← expr c none
+      else if let some p := parts[0]? then let _ ← expr p (some .prop)
     -- The proof stage checks its proposition. A proof cannot supply a
     -- concrete runtime value, even when its enclosing body is trusted.
     if let some t := exp then
@@ -3564,6 +3589,61 @@ private def hasTypedDeedPort (s : FnSig) : Bool :=
     | .tuple parts => parts.any isToken
     | ty => isToken ty
 
+/-- A type's outermost constructor, as `logic.unfold.context` compares
+them: none for a parameter or a projection. -/
+def unfoldHead : Ty → Option String
+  | .adt k _ => some ("adt " ++ k)
+  | .tuple ts => some s!"tuple {ts.length}"
+  | .array .. => some "array"
+  | .slice _ => some "slice"
+  | .ptr _ => some "ptr"
+  | .param _ | .assoc .. | .var _ | .unknown | .error | .never | .arrow .. | .proof => none
+  | t => some t.text
+
+/-- Whether file `here` is in the module of file `ancestor` or a module
+inside it. -/
+def inModuleOf (w : World) (ancestor here : Nat) : Bool :=
+  let a := w.files[ancestor]!
+  let h := w.files[here]!
+  a.pkg == h.pkg && a.src.dirs.isPrefixOf h.src.dirs
+
+/-- Whether this declaration may open the body `unfold!` names at call `c`
+(`logic.unfold.lookup`, `.helpers`, `.defaults`, `.generic`): a free logic
+function from its module or a descendant; an implementation's member only
+from a member of an implementation for the same type constructor, in the
+implementation's module or a descendant, and only where the implementation
+is known and supplies the member. -/
+def unfoldAccess (w : World) (s : FnSig) (c : Nat) (callee : FnSig) : B Unit := do
+  let here := (← read).fi
+  let impl? : Option (Option String × Nat) ← match callee.traitOwner, callee.owner with
+    | none, none =>
+      if !inModuleOf w callee.file here then report "P0250" c
+      pure none
+    | some tr, _ =>
+      let args := ((← get).requirements.find? (·.1 == c)).map (·.2.2) |>.getD #[]
+      let receiver ← match callee.bounds[0]? with
+        | some b => some <$> zonk (b.receiver.subst args)
+        | none => pure none
+      match receiver.bind unfoldHead with
+      | none => report "P0250" c; pure none
+      | some head =>
+        match w.instances.find? (fun i => i.application.key == tr &&
+            unfoldHead i.application.receiver == some head) with
+        | none => pure none
+        | some inst =>
+          let src := w.files[inst.file]!.src
+          let supplied := match src.child inst.node "ItemList" with
+            | some l => (src.nodes l).any fun m => src.kind m == "FnItem" &&
+                ((src.child m "Ident").map src.text) == some callee.name
+            | none => false
+          if !supplied then report "P0250" c; pure none
+          else pure (some (some head, inst.file))
+    | none, some t => pure (some (unfoldHead t, callee.file))
+  let some (head, file) := impl? | return
+  let mine := if s.traitOwner.isNone then s.owner.bind unfoldHead else none
+  if !(head.isSome && mine == head) then report "P0250" c
+  else if !inModuleOf w file here then report "P0250" c
+
 /-- What checking a body does once the body is walked: defaults, numbers
 nothing fixed, comparisons, literals and call requirements. -/
 def finishChecks (w : World) (s : FnSig) (sc : TyScope) : B Unit := do
@@ -3627,6 +3707,7 @@ def finishChecks (w : World) (s : FnSig) (sc : TyScope) : B Unit := do
       -- The unsigned-minus error already explains this invalid operand.
       if !(negative && !signed name) && !literalFits name magnitude negative w.pointerBits then
         report "P0207" n
+  for (c, callee) in (← get).unfolds do unfoldAccess w s c callee
   for (n,callee,arguments) in (← get).requirements do
     if (← get).errorNodes.any (fun pos => n ≤ pos && pos < f.elems[n]!.next) then continue
     let actual ← arguments.mapM zonk
@@ -3772,7 +3853,7 @@ def checkStruct (w : World) (a : Adt) : Option (Except String BSt) := do
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0235", "P0236", "P0247", "P0248", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246"]
+   "P0219", "P0220", "P0221", "P0222", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool
