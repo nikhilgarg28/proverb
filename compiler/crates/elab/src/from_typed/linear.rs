@@ -246,6 +246,8 @@ enum Expr {
 struct Atoms {
     terms: Vec<c::Tm>,
     nonlinear: Vec<c::Tm>,
+    /// The numerals written as terms other than literals.
+    numerals: Vec<c::Tm>,
 }
 
 impl Atoms {
@@ -262,6 +264,9 @@ impl Atoms {
 
     fn read(&mut self, t: &c::Tm) -> Result<Expr, GaveUp> {
         if let Some(v) = numeral(t) {
+            if !matches!(t, c::Tm::Nat { .. } | c::Tm::Const { .. }) && !self.numerals.contains(t) {
+                self.numerals.push(t.clone());
+            }
             return Ok(Expr::Lit(t.clone(), v));
         }
         match spine(t) {
@@ -1335,14 +1340,66 @@ fn one_case(facts: Vec<Fact>, fresh: &mut usize) -> Result<c::Tm, GaveUp> {
     })?;
     let body = p.close(body).ok_or(GaveUp::NotImplied)?;
     let env = table(&entries, num(0));
-    Ok(c::Tm::LetE {
+    let body = c::Tm::LetE {
         ty: Box::new(c::Tm::Pi {
             domain: Box::new(nat_ty()),
             body: Box::new(nat_ty()),
         }),
         value: Box::new(env),
         body: Box::new(super::search::abstract_var(&body, &env_name, 0).ok_or(GaveUp::NotImplied)?),
-    })
+    };
+    Ok(share(body, &atoms))
+}
+
+/// `body` with each atom, each numeral written as a term, and each `Int`
+/// they split, written once: a `let` of it over `body`, which names it
+/// everywhere else. Every row and lemma restates its terms, so without
+/// this a certificate repeats each of them once per mention.
+fn share(mut body: c::Tm, atoms: &Atoms) -> c::Tm {
+    let mut shared: Vec<(c::Tm, c::Tm)> = vec![];
+    for t in atoms.terms.iter().chain(&atoms.numerals) {
+        if let Some(("Lin.ipos" | "Lin.ineg", args)) = spine(t)
+            && let [x] = args[..]
+            && !trivial(x)
+            && !shared.iter().any(|(s, _)| s == x)
+        {
+            shared.push((x.clone(), konst("Int")));
+        }
+        if !trivial(t) && !shared.iter().any(|(s, _)| s == t) {
+            shared.push((t.clone(), nat_ty()));
+        }
+    }
+    // Innermost first: a term none of the others still to bind contains,
+    // so that each `let` names the terms within its own value too.
+    while !shared.is_empty() {
+        let i = (0..shared.len())
+            .find(|&i| {
+                !(0..shared.len())
+                    .any(|j| j != i && super::search::occurs(&shared[i].0, &shared[j].0))
+            })
+            .unwrap_or(0);
+        let (t, ty) = shared.swap_remove(i);
+        let Some(named) = super::search::abstract_term(&body, &t, 0) else {
+            continue;
+        };
+        if named == body {
+            continue;
+        }
+        body = c::Tm::LetE {
+            ty: Box::new(ty),
+            value: Box::new(t),
+            body: Box::new(named),
+        };
+    }
+    body
+}
+
+/// A term no larger than its name would be.
+fn trivial(t: &c::Tm) -> bool {
+    matches!(
+        t,
+        c::Tm::Var { .. } | c::Tm::Bound { .. } | c::Tm::Nat { .. } | c::Tm::Const { .. }
+    )
 }
 
 /// A proof of `goal` by `linear`, or why not. Goals: `a <= b` (so also

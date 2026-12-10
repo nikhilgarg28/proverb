@@ -76,6 +76,19 @@ impl<'p> Checked13<'p> {
         Ok(Checked13 { program })
     }
 
+    /// [`Checked13::filling`] on a program after a library checked
+    /// already: the bodies of the functions `checked` names are not
+    /// checked again (`core.syntax.decls`).
+    pub fn filling_after(
+        program: &'p mut c::Program,
+        checked: &dyn Fn(&str) -> bool,
+        search: &dyn c::check::Search,
+    ) -> std::result::Result<Self, c::error::CoreError> {
+        let fills = c::check::check_program_after(program, checked, Some(search))?;
+        *program = std::mem::take(program).filled(&fills);
+        Ok(Checked13 { program })
+    }
+
     pub fn program(&self) -> &'p c::Program {
         self.program
     }

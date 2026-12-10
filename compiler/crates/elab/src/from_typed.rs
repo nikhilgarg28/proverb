@@ -1119,6 +1119,28 @@ pub fn elaborate_program_with_origins(
     env: &Env,
     decls: &[t::TypedDecl],
 ) -> R<(c::Program, Vec<FnOrigins>)> {
+    elaborate_program_over(env, decls, c::prelude())
+}
+
+/// The program of `decls` linked after `library`, a program already
+/// checked with its own declarations (the standard library's, with the
+/// prelude): `decls` are elaborated against it, and only the program's
+/// own declarations follow it. The bodies of `library` are not to be
+/// checked again (`core.syntax.decls`, [`c::check::check_program_after`]).
+pub fn elaborate_program_after(
+    env: &Env,
+    decls: &[t::TypedDecl],
+    library: &c::Program,
+) -> R<(c::Program, Vec<FnOrigins>)> {
+    let (p, origins) = elaborate_program_over(env, decls, library)?;
+    Ok((p.linked_after(library), origins))
+}
+
+fn elaborate_program_over(
+    env: &Env,
+    decls: &[t::TypedDecl],
+    base: &c::Program,
+) -> R<(c::Program, Vec<FnOrigins>)> {
     let mut p = c::Program::default();
     let mut origins = Vec::new();
     let mut prims = BTreeMap::new();
@@ -1201,7 +1223,7 @@ pub fn elaborate_program_with_origins(
     p.inductives.extend(env.model_inductives.iter().cloned());
     p.inductives = inductives_in_order(mem::take(&mut p.inductives));
     if !pending.is_empty() || !sigs.is_empty() {
-        fill_definitions(&mut p, pending, sigs, true)?;
+        fill_definitions(&mut p, pending, sigs, true, base)?;
     }
     p.definitions = in_dependency_order(mem::take(&mut p.definitions));
     // In the order the trait declares them.
@@ -1300,13 +1322,14 @@ pub(crate) fn fill_definitions(
     pending: Vec<Pending>,
     sigs: Vec<PendingSig>,
     strict: bool,
+    base: &c::Program,
 ) -> R<Vec<(String, Unsupported)>> {
     let mut failed: Vec<(String, Unsupported)> = vec![];
     let mut search = c::Program {
         definitions: vec![],
         ..p.clone()
     }
-    .after(c::prelude());
+    .linked_after(base);
     search.fns.clear();
     search.bodies.clear();
     let mut k = c::kernel::Kernel::new(&search);
@@ -1589,7 +1612,7 @@ pub fn unfilled(env: &Env, items: Vec<Elaborated>) -> Vec<(String, String)> {
     }
     p.inductives.extend(env.model_inductives.iter().cloned());
     p.inductives = inductives_in_order(mem::take(&mut p.inductives));
-    match fill_definitions(&mut p, pending, sigs, false) {
+    match fill_definitions(&mut p, pending, sigs, false, c::prelude()) {
         Ok(failed) => failed
             .into_iter()
             .map(|(n, e)| (n, e.to_string()))
