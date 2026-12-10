@@ -1,9 +1,9 @@
-//~ question: Does empty validity rule out a resource with no valid values?
-//~ spec: perm.resource.empty, perm.invariant
-use std::perm::{Resource};
+//~ question: Does empty validity rule out a charter with no valid values?
+//~ spec: perm.charter.empty, perm.invariant
+use std::perm::{Charter};
 #[derive(Logical)]
 struct Impossible {}
-impl Resource for Impossible {
+impl Charter for Impossible {
     logic fn empty() -> Impossible { Impossible {} }
     logic fn join(a: Impossible, b: Impossible) -> Impossible { Impossible {} }
     logic fn valid(a: Impossible) -> Prop { False }

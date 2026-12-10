@@ -6,7 +6,7 @@
   "rfc": "0003",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::perm::{Loc, Resource, Token};\n\n#[derive(Logical)]\nstruct Credits { n: Nat }\n\nimpl Resource for Credits { .. }       // join adds; every value is valid\n\n// Two tokens of the type given are held at the return. One goes back and the other is dropped.\nlogic fn keep_one(pool: Loc<Credits>)\n    needs(a: Token<Credits>(pool, Credits { n: 1 }), b: Token<Credits>(pool, Credits { n: 1 }))\n    gives(Token<Credits>(pool, Credits { n: 1 }))\n{ }\n",
+    "app/main.prvb": "use std::perm::{Asset, Charter, Deed};\n\n#[derive(Logical)]\nstruct Credits { n: Nat }\n\nimpl Charter for Credits { .. }       // join adds; every value is valid\n\n// Two deeds of the type given are held at the return. One goes back and the other is dropped.\nlogic fn keep_one(pool: Asset<Credits>)\n    needs(a: Deed<Credits>(pool, Credits { n: 1 }), b: Deed<Credits>(pool, Credits { n: 1 }))\n    gives(Deed<Credits>(pool, Credits { n: 1 }))\n{ }\n",
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
   }
 }

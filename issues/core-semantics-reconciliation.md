@@ -3,7 +3,7 @@
 - **Kind:** task
 - **Status:** open
 - **Blocks:** completion of core-semantics reconciliation
-- **Rules:** `perm.resource.empty`, `perm.invariant`, `core.sound.statement`
+- **Rules:** `perm.charter.empty`, `perm.invariant`, `core.sound.statement`
 
 ## Goal
 
