@@ -211,7 +211,8 @@ partial def directProjection (w : World) (s : FnSig) : Nat → Ty → Ty
     | t => t
 
 /-- The structural model of a type no `Model` implementation replaces
-(`types.logical.model.structural`); `none` where it is not known here. -/
+(`types.logical.model.structural`); `none` where it is not known here: a
+parameter, a projection, and a runtime struct or enum. -/
 partial def structuralModel (w : World) (s : FnSig) (fuel : Nat) (member : String) (t : Ty) : Option Ty :=
   let parts (ts : List Ty) : Option (List Ty) := ts.mapM (modelOf w s fuel member)
   match t with
@@ -225,8 +226,10 @@ partial def structuralModel (w : World) (s : FnSig) (fuel : Nat) (member : Strin
     let e ← modelOf w s fuel member e
     some (.adt list [e])
   | .adt k ts =>
+    -- a runtime struct's or enum's model stays its projection over its
+    -- runtime arguments, its parts read at their models (RFC 0044 T6)
     match w.adts[k]? with
-    | some a => if hasClass w a.file a.node "Logical" then some t else (parts ts).map (.adt k)
+    | some a => if hasClass w a.file a.node "Logical" then some t else none
     | none => none
   | .nat | .logicInt | .prop | .proof | .arrow .. => some t
   | _ => none
@@ -454,6 +457,48 @@ def logical {α : Type} (k : B α) : B α := do
 def instantiate (gens : Array Generic) : B (Array Ty) :=
   gens.mapM fun _ => fresh
 
+/-- `<S<A..> as Model>::M` for a runtime struct or enum `S` whose model is
+structural (`types.logical.model.structural`, RFC 0044 T6): `S`'s key and
+arguments. -/
+def modelView (t : Ty) : B (Option (String × List Ty)) := do
+  let w := (← read).w
+  match ← shallow (← resolvedType t) with
+  | .assoc key _ [r] =>
+    if w.lang.get? "model" != some key then return none
+    match ← shallow r with
+    | .adt k ts =>
+      match w.adts[k]? with
+      | some a => return if hasClass w a.file a.node "Logical" then none else some (k, ts)
+      | none => return none
+    | _ => return none
+  | _ => return none
+
+/-- The arguments of struct or enum `key` built or matched where `exp` is
+expected: those of its structural model if `exp` is one, with `true`;
+fresh ones otherwise. -/
+def adtArguments (key : String) (gens : Array Generic) (exp : Option Ty) : B (Array Ty × Bool) := do
+  if let some e := exp then
+    if let some (k, ts) ← modelView e then
+      if k == key then return (ts.toArray, true)
+  return (← instantiate gens, false)
+
+/-- A part of a struct or enum as read in its structural model: the
+part's model. -/
+def partModel (t : Ty) : B Ty := do
+  let w := (← read).w
+  match w.lang.get? "model" with
+  | some model => match modelMember w model with
+    | some m => resolvedType (.assoc model m [t])
+    | none => return t
+  | none => return t
+
+/-- What a constructor expects where logical code expects a structural
+model: that model; nothing otherwise. -/
+def modelExpected (exp : Option Ty) : B (Option Ty) := do
+  let some e := exp | return none
+  if !(← get).logic then return none
+  return if (← modelView e).isSome then some e else none
+
 /-- Whether a parameter occurs in an ordinary parameter's type, outside any
 associated type (`fn.contract.determined`). -/
 partial def occurs (i : Nat) : Ty → Bool
@@ -676,8 +721,15 @@ def endValue (f : SFile) (e : Nat) : B (Option ConstValue) := do
     | _ => return none
   | _ => return none
 
-/-- What the values of a type are, for usefulness. -/
-def shapeOf (t : Ty) : B (Usefulness.Shape Ty) := do
+/-- A type as patterns see it: a runtime struct's or enum's structural
+model is matched as the type is (`shapeOf`). -/
+def patternTy (t : Ty) : B Ty := do
+  match ← modelView t with
+  | some (k, ts) => return .adt k ts
+  | none => shallow t
+
+/-- What the values of a type are, for usefulness, as written. -/
+def ownShape (t : Ty) : B (Usefulness.Shape Ty) := do
   match ← shallow t with
   | .bool => return .variants [[], []]
   | .never => return .variants []
@@ -695,6 +747,18 @@ def shapeOf (t : Ty) : B (Usefulness.Shape Ty) := do
     return .single (a.fields.toList.map fun fl =>
       if fl.logical then Ty.unknown else fl.ty.subst args.toArray)
   | _ => return .opaque
+
+/-- What the values of a type are, for usefulness. A runtime struct's or
+enum's structural model is matched as the type is, its parts read at
+their models (RFC 0044 T6). -/
+def shapeOf (t : Ty) : B (Usefulness.Shape Ty) := do
+  let some (k, ts) ← modelView t | ownShape t
+  let models (us : List Ty) : B (List Ty) :=
+    us.mapM fun u => if u == .unknown then pure u else partModel u
+  match ← ownShape (.adt k ts) with
+  | .variants vs => return .variants (← vs.mapM models)
+  | .single us => return .single (← models us)
+  | sh => return sh
 
 /-- The variant a pattern's path names. -/
 def variantOf (f : SFile) (p : Nat) : B (Option (String × Nat)) := do
@@ -780,7 +844,7 @@ partial def lowerPat (p : Nat) (t : Ty) : StateT Bool B Usefulness.Pat := do
       | .single parts => return .ctor .single (← positional subs parts)
       | _ => reported
   | "StructPat" =>
-    let .adt key _ ← shallow t | reported
+    let .adt key _ ← patternTy t | reported
     let .single parts ← shapeOf t | reported
     let some a := (← read).w.adts[key]? | reported
     let mut fields := Array.replicate parts.length Usefulness.Pat.wild
@@ -971,7 +1035,7 @@ partial def droppedPart (p : Nat) (t : Ty) : B (Option Nat) := do
     | .single parts => positionalDropped subs parts
     | _ => return none
   | "StructPat" =>
-    let .adt key _ ← shallow t | return none
+    let .adt key _ ← patternTy t | return none
     let .single parts ← shapeOf t | return none
     let some a := (← read).w.adts[key]? | return none
     let mut named := Array.replicate parts.length false
@@ -1366,7 +1430,7 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     return t
   -- a bare name written as an index term, `A::Bound<p>`
   | "PathExpr" | "PathType" =>
-    let t ← pathValue n
+    let t ← pathValue n (← modelExpected exp)
     expect n t exp
     return t
   | "TupleExpr" =>
@@ -1644,7 +1708,7 @@ partial def literal (n : Nat) (exp : Option Ty) (negative : Bool := false) : B T
   return t
 
 /-- A path used as a value. -/
-partial def pathValue (n : Nat) : B Ty := do
+partial def pathValue (n : Nat) (mexp : Option Ty := none) : B Ty := do
   let f ← file
   let w := (← read).w
   let some last := (pathToks f n).back? | return .error
@@ -1695,8 +1759,10 @@ partial def pathValue (n : Nat) : B Ty := do
     | some a =>
       match a.variants[v]? with
       | some (_, []) =>
-        let args ← instantiate a.generics
-        return .adt key args.toList
+        let (args, model) ← adtArguments key a.generics mexp
+        match model, mexp with
+        | true, some e => return e
+        | _, _ => return .adt key args.toList
       | some _ =>
         -- a variant that holds a payload is written with it
         report "P0209" last
@@ -2426,7 +2492,8 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
       if let some i := w.fnOf[key]? then return ← callSig n w.fns[i]! false exp
       if let some a := (w.adts[key]?).filter (·.tuple) then
         -- `Name(e, ..)`: a tuple struct built by position (`types.struct.tuple.literal`)
-        let vs ← instantiate a.generics
+        let mexp ← modelExpected exp
+        let (vs, model) ← adtArguments key a.generics mexp
         let given := ((f.child n "Args").map f.nodes).getD #[]
         if given.size != a.fields.size then report "P0205" ((f.child n "Args").getD n)
         for (g, i) in given.zipIdx do
@@ -2435,8 +2502,12 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
           | some fl =>
             checkVisibility fl.vis a.file g
             if fl.logical then let _ ← expr g none
-            else let _ ← expr g (some (fl.ty.subst vs))
-        let t := Ty.adt key vs.toList
+            else
+              let u := fl.ty.subst vs
+              let _ ← expr g (some (← if model then partModel u else pure u))
+        let t := match model, mexp with
+          | true, some e => e
+          | _, _ => Ty.adt key vs.toList
         expect n t exp
         return t
       if w.adts.contains key then
@@ -2446,8 +2517,13 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
         return .error
     | .variant key v =>
       if let some a := w.adts[key]? then
-        let vs ← instantiate a.generics
+        let mexp ← modelExpected exp
+        let (vs, model) ← adtArguments key a.generics mexp
         let payload := (a.variants[v]?.map (·.2)).getD []
+        -- a variant of a structural model holds its parts' models
+        let parts ← payload.mapM fun u => do
+          let u := u.subst vs
+          if model then partModel u else pure u
         let mut bad := false
         if let some al := f.child n "Args" then
           for g in f.nodes al do
@@ -2459,16 +2535,20 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
           if let some al := f.child n "Args" then
             let given := f.nodes al
             if given.size != payload.length then report "P0201" n
-            for (g, u) in given.toList.zip (payload ++ List.replicate given.size .unknown) do
+            for (g, u) in given.toList.zip (parts ++ List.replicate given.size .unknown) do
               if f.kind g == "RefExpr" then
                 let _ ← expr (f.nodes g)[0]! none
                 record g .error
-              else let _ ← expr g (some (u.subst vs))
-          let t := Ty.adt key (vs.toList.map fun _ => Ty.error)
+              else let _ ← expr g (some u)
+          let t := match model, mexp with
+            | true, some e => e
+            | _, _ => Ty.adt key (vs.toList.map fun _ => Ty.error)
           expect n t exp
           return t
-        args n (payload.toArray.map fun t => (Mode.val, t.subst vs))
-        let t := Ty.adt key vs.toList
+        args n (parts.toArray.map fun t => (Mode.val, t))
+        let t := match model, mexp with
+          | true, some e => e
+          | _, _ => Ty.adt key vs.toList
         expect n t exp
         return t
     | .member =>
@@ -2797,7 +2877,12 @@ partial def fieldOf (n : Nat) : B Ty := do
   let rt ← resolvedType rt
   let some tok := (f.children n).find? (fun c => f.kind c == "Ident" || f.kind c == "Int") | return .error
   let name := f.text tok
-  match ← shallow rt with
+  -- a field of a structural model is the field's model
+  let view ← modelView rt
+  let rt ← match view with
+    | some (k, ts) => pure (Ty.adt k ts)
+    | none => shallow rt
+  match rt with
   | .tuple ts =>
     match name.toNat? >>= (ts[·]?) with
     | some t => return t
@@ -2810,7 +2895,9 @@ partial def fieldOf (n : Nat) : B Ty := do
       match a.fields.find? (·.name == name) with
       | some fl =>
         checkVisibility fl.vis a.file tok
-        return fl.ty.subst as.toArray
+        let t := fl.ty.subst as.toArray
+        if view.isSome then return ← partModel t
+        return t
       | none =>
         report "P0203" tok
         return .error
@@ -2855,7 +2942,8 @@ partial def structLit (n : Nat) (exp : Option Ty) : B Ty := do
     report "P0209" last
     fields (fun _ => some .unknown)
     return .error
-  let vs ← instantiate a.generics
+  let mexp ← modelExpected exp
+  let (vs, model) ← adtArguments key a.generics mexp
   let mut seen : Std.HashMap String Unit := {}
   for fi in f.nodes n do
     if f.kind fi != "FieldInit" then continue
@@ -2866,6 +2954,7 @@ partial def structLit (n : Nat) (exp : Option Ty) : B Ty := do
     if !(a.fields.any (·.name == name)) then report "P0205" tok
     if let some fl := a.fields.find? (·.name == f.text tok) then checkVisibility fl.vis a.file tok
     let fty := ((a.fields.find? (·.name == f.text tok)).map (·.ty.subst vs)).getD .unknown
+    let fty ← if model && fty != .unknown then partModel fty else pure fty
     match (f.nodes fi)[0]? with
     | some e => let _ ← expr e (some fty)
     | none =>
@@ -2878,7 +2967,9 @@ partial def structLit (n : Nat) (exp : Option Ty) : B Ty := do
   -- Erasure never supplies a field: logical witnesses, proofs and
   -- permissions have exactly the same explicit-presence requirement (T6).
   if a.fields.any (fun fl => !seen.contains fl.name) then report "P0205" n
-  let t := Ty.adt key vs.toList
+  let t := match model, mexp with
+    | true, some e => e
+    | _, _ => Ty.adt key vs.toList
   expect n t exp
   return t
 
@@ -2988,8 +3079,9 @@ partial def pattern (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
         if !(← unify ct t) then report "P0200" n
     | .variant key _ =>
       if let some a := w.adts[key]? then
-        let vs ← instantiate a.generics
-        if !(← unify (.adt key vs.toList) t) then report "P0200" n
+        -- a variant of a structural model is matched at that model
+        let (vs, model) ← adtArguments key a.generics (some t)
+        if !model && !(← unify (.adt key vs.toList) t) then report "P0200" n
     -- a later alternative's name for the first's local (`ops.pat.or`):
     -- the same type in each
     | .loc d _ =>
@@ -3082,34 +3174,38 @@ partial def patternOf (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
       let named := (subs.filter (fun p => f.kind p != "RestPat")).size
       let rest := subs.any (fun p => f.kind p == "RestPat")
       let before := (subs.toList.takeWhile (fun p => f.kind p != "RestPat")).length
-      let positional (payload : List Ty) (vs : Array Ty) : B Unit := do
+      let positional (payload : List Ty) (vs : Array Ty) (model : Bool) : B Unit := do
         for (p, i) in subs.zipIdx do
           if f.kind p == "RestPat" then continue
           let slot := if i < before then some i
             else if payload.length + i >= subs.size then some (payload.length + i - subs.size) else none
-          if let some u := slot.bind (payload[·]?) then pattern p (u.subst vs) mode
+          if let some u := slot.bind (payload[·]?) then
+            -- a part of a structural model is the part's model
+            let u := u.subst vs
+            let u ← if model && u != .unknown then partModel u else pure u
+            pattern p u mode
       let wrong (len : Nat) : Bool := named != len && (!rest || named > len)
       match ← nameOf last with
       | .variant key v =>
         match w.adts[key]? with
         | some a =>
-          let vs ← instantiate a.generics
-          if !(← unify (.adt key vs.toList) t) then report "P0200" n
+          let (vs, model) ← adtArguments key a.generics (some t)
+          if !model && !(← unify (.adt key vs.toList) t) then report "P0200" n
           let payload := (a.variants[v]?.map (·.2)).getD []
           if f.kind n == "TupleStructPat" &&
               ((payload.isEmpty && !subs.isEmpty) || wrong payload.length) then report "P0201" n
           if f.kind n == "PathPat" && !payload.isEmpty then report "P0201" n
-          positional payload vs
+          positional payload vs model
         | none => for p in subs do pattern p .unknown mode
       | .item key =>
         match (w.adts[key]?).filter (·.tuple) with
         | some a =>
           -- `Name(p, ..)`: a tuple struct taken apart by position
-          let vs ← instantiate a.generics
-          if !(← unify (.adt key vs.toList) t) then report "P0200" n
+          let (vs, model) ← adtArguments key a.generics (some t)
+          if !model && !(← unify (.adt key vs.toList) t) then report "P0200" n
           for fl in a.fields do checkVisibility fl.vis a.file last
           if wrong a.fields.size then report "P0205" n
-          positional (a.fields.toList.map fun fl => if fl.logical then Ty.unknown else fl.ty) vs
+          positional (a.fields.toList.map fun fl => if fl.logical then Ty.unknown else fl.ty) vs model
         | none => for p in subs do pattern p .unknown mode
       | _ => for p in subs do pattern p .unknown mode
     | none => for p in subs do pattern p .unknown mode
@@ -3120,12 +3216,15 @@ partial def patternOf (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
       | some last => match ← nameOf last with
         | .item key => match w.adts[key]? with
           | some a =>
-            let vs ← instantiate a.generics
-            if !(← unify (.adt key vs.toList) t) then report "P0200" n
+            let (vs, model) ← adtArguments key a.generics (some t)
+            if !model && !(← unify (.adt key vs.toList) t) then report "P0200" n
             for fp in f.nodes n do
               if let some tok := f.child fp "Ident" then
                 if let some fl := a.fields.find? (·.name == f.text tok) then checkVisibility fl.vis a.file tok
-            pure (some (a.fields.map fun fl => (fl.name, fl.ty.subst vs)))
+            let fields ← a.fields.mapM fun fl => do
+              let u := fl.ty.subst vs
+              return (fl.name, ← if model then partModel u else pure u)
+            pure (some fields)
           | none => pure none
         -- a variant's payload is positional (`types.enum`)
         | .variant .. => do report "P0205" n; pure none
