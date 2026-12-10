@@ -1,0 +1,6 @@
+// A proof of a `forall` is used by applying it (`logic.prop.forall`).
+pub logic fn small(n: Nat) -> Prop { n < 10 }
+pub fn use_it(n: u32, h: @(forall |m: Nat| small(m))) {
+    let _ = h(n);
+}
+pub logic fn app(n: Nat, h: @(forall |m: Nat| small(m))) -> @(small(n)) { h(n) }

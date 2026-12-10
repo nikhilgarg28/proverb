@@ -1129,7 +1129,7 @@ place or literal, or `matches!`. A call states none. -/
 partial def statesProp (f : SFile) (n : Nat) : Bool :=
   match f.kind n with
   | "Lit" | "PathExpr" | "FieldExpr" | "MatchesExpr" | "ChainExpr" => true
-  | "ParenExpr" | "PrefixExpr" =>
+  | "ParenExpr" | "NamedCond" | "PrefixExpr" =>
     match (f.nodes n)[0]? with
     | some c => statesProp f c
     | none => false
@@ -1384,6 +1384,13 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
   match f.kind n with
   | "Lit" => literal n exp
   | "ParenExpr" => exprR parts[0]! exp res
+  | "NamedCond" =>
+    -- `(h: c)`: of the type of `c`; `h` proves it, or its negation under
+    -- `||`, in the later operands of its chain (`logic.facts.flow.named`)
+    let t ← exprR parts[0]! exp res
+    if let some h := f.child n "Ident" then
+      modify fun s => { s with locals := s.locals.insert h { ty := .proof, mode := .val, mutable := false } }
+    return t
   | "ByExpr" =>
     -- `e by p` (`ops.by`)
     let t ← exprR parts[0]! exp res
@@ -2737,6 +2744,15 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
   -- pointer, a function of `std` still to be written
   let ty ← expr callee none
   match ← shallow ty with
+  -- a proof of a `forall` applied to values: a proof of its body at them,
+  -- whose proposition the kernel finds (`logic.prop.forall`)
+  | .proof =>
+    let was := (← get).logic
+    modify fun st => { st with logic := true }
+    unknownArgs n
+    modify fun st => { st with logic := was }
+    expect n .proof exp
+    return .proof
   | .int _ | .float _ | .bool | .char | .str | .tuple _ | .array .. | .adt .. | .ptr _ =>
     report "P0209" ((pathToks f callee).back?.getD callee)
     unknownArgs n

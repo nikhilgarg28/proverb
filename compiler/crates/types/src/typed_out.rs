@@ -161,7 +161,7 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
             _ => own.push(b.clone()),
         }
     }
-    let mut type_params = e.type_params(decl, &scope, &own, false)?;
+    let (mut type_params, wheres) = e.type_params(decl, &scope, &own, false)?;
     type_params.remove(0);
     let mut assoc_decls = Vec::new();
     for a in &tr.associated {
@@ -197,6 +197,7 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
     }
     let kind = t::DeclKind::Trait(t::TraitDecl {
         type_params,
+        wheres,
         supertraits,
         assocs,
         members,
@@ -220,7 +221,7 @@ pub fn emit_impl(
     let empty = Body::default();
     let mut e = Emit::new(resolved, sigs, &empty, &imp.generics, imp.file);
     let path = e.path(impl_path(resolved, sigs, id));
-    let type_params = e.type_params(decl, &imp.generics, &imp.bounds, false)?;
+    let (type_params, wheres) = e.type_params(decl, &imp.generics, &imp.bounds, false)?;
     let r#trait = match &imp.interface {
         None => None,
         Some((Def::Item(interface), _)) => {
@@ -301,6 +302,7 @@ pub fn emit_impl(
     }
     let kind = t::DeclKind::Impl(t::ImplDecl {
         type_params,
+        wheres,
         r#trait,
         self_ty,
         assoc_tys,
@@ -642,7 +644,7 @@ impl<'a> Emit<'a> {
         if !f.record_needs.is_empty() || !f.record_gives.is_empty() {
             return unsupported(decl, "a deed record in `needs` or `gives`");
         }
-        let type_params = self.type_params(decl, &f.generics, &f.bounds, true)?;
+        let (type_params, wheres) = self.type_params(decl, &f.generics, &f.bounds, true)?;
         let tree = &self.resolved.world.file(self.file).parsed.tree;
         // the logical parameters, `<p: Prop>`: locals at their types, which
         // the signature's terms name
@@ -727,6 +729,7 @@ impl<'a> Emit<'a> {
         };
         Ok(t::FnDecl {
             type_params,
+            wheres,
             generic,
             params,
             needs,
@@ -854,7 +857,16 @@ impl<'a> Emit<'a> {
         if matches!(self.view.kind(e.ty), Kind::Unknown | Kind::Error) {
             return unsupported(at, "a permission this stage did not type");
         }
-        let ty = self.ty_in(at, e.ty, args)?;
+        // at a call, its type there, with the projections known there
+        // replaced by their values (`gen.assoc`)
+        let at_call = args.and_then(|_| {
+            let call = self.body.calls.get(&at.index())?;
+            call.contract.iter().find(|(node, _)| *node == e.node)
+        });
+        let ty = match at_call {
+            Some(&(_, ty)) => self.ty(at, ty)?,
+            None => self.ty_in(at, e.ty, args)?,
+        };
         if args.is_some() {
             // at a call, an index term is the callee's
             return Ok((mode(e.mode), ty));
@@ -878,8 +890,9 @@ impl<'a> Emit<'a> {
         generics: &[crate::items::Generic],
         bounds: &[crate::items::TraitApplication],
         logical_ok: bool,
-    ) -> R<Vec<t::TyParam>> {
+    ) -> R<(Vec<t::TyParam>, Vec<t::WhereBound>)> {
         let mut type_params = Vec::new();
+        let mut wheres = Vec::new();
         // a generic's position among the type parameters
         let mut position = Vec::new();
         for g in generics {
@@ -905,7 +918,10 @@ impl<'a> Emit<'a> {
         }
         for b in bounds {
             let Kind::Param(i) = self.view.kind(b.receiver) else {
-                return unsupported(decl, "a bound on a type that is not a parameter");
+                let ty = self.ty(decl, b.receiver)?;
+                let bound = self.trait_ref(decl, b)?;
+                wheres.push(t::WhereBound { ty, bound });
+                continue;
             };
             let r = self.trait_ref(decl, b)?;
             let Some(tp) = position
@@ -918,7 +934,7 @@ impl<'a> Emit<'a> {
             };
             tp.bounds.push(r);
         }
-        Ok(type_params)
+        Ok((type_params, wheres))
     }
 
     fn trait_ref(&mut self, at: Node<'_>, b: &crate::items::TraitApplication) -> R<t::TraitRef> {
@@ -2006,6 +2022,7 @@ impl<'a> Emit<'a> {
             },
             // a call of a logic function in run-time code, a lemma's
             // included, is logical code: its value is a term or a proof
+            K::CallExpr if self.applies_proof(n) => return self.apply_proof(n),
             K::CallExpr | K::MethodCall if self.calls_logic_fn(n) => {
                 let was = std::mem::replace(&mut self.logic, true);
                 let e = self.term(n);
@@ -2096,7 +2113,7 @@ impl<'a> Emit<'a> {
 
     /// `f(..) # (..)`: the call, with the entries written for its `needs`
     /// (`fn.contract`).
-    fn with_givens(&mut self, n: Node<'a>) -> R<t::Expr> {
+    pub(super) fn with_givens(&mut self, n: Node<'a>) -> R<t::Expr> {
         let Some(call) = n.children().find(|c| !c.is_token()) else {
             return unsupported(n, "`#` with no call");
         };
@@ -2347,7 +2364,7 @@ impl<'a> Emit<'a> {
         let mut props = Vec::with_capacity(links.len());
         for link in links {
             props.push(match link {
-                t::Link::Test(c) => self.condition_prop(c)?,
+                t::Link::Test(c) | t::Link::Named { test: c, .. } => self.condition_prop(c)?,
                 t::Link::Let { pat, value } => {
                     let m = self.model_of(value)?;
                     self.arm_prop(node, m, pat, None)?
@@ -2403,6 +2420,28 @@ impl<'a> Emit<'a> {
             if let (P::Not, [a]) = (op, &args[..]) {
                 let inner = self.condition_prop(a)?;
                 return Ok(logic(L::Not, vec![inner]));
+            }
+        }
+        // `a && b` and `a || b`, and a comparison chain, run as `if`s
+        // (`ops.compare.chain.eval`)
+        if let t::ExprKind::If {
+            cond,
+            then,
+            els: Some(els),
+            ..
+        } = &e.kind
+            && then.stmts.is_empty()
+            && let Some(tail) = &then.tail
+        {
+            let joined = match (&tail.kind, &els.kind) {
+                (_, t::ExprKind::Lit(t::Lit::Bool(false))) => Some((L::And, &**tail)),
+                (t::ExprKind::Lit(t::Lit::Bool(true)), _) => Some((L::Or, &**els)),
+                _ => None,
+            };
+            if let Some((op, rest)) = joined {
+                let a = self.condition_prop(cond)?;
+                let b = self.condition_prop(rest)?;
+                return Ok(logic(op, vec![a, b]));
             }
         }
         // `matches!(s, p if g)` states itself over models (`logic.matches`)
@@ -2804,6 +2843,9 @@ impl<'a> Emit<'a> {
             return unsupported(n, "an operator with a missing operand");
         };
         let op = self.operator_token(n).unwrap_or("");
+        if let Some(operands) = self.named_chain(n, op) {
+            return self.runtime_named_chain(n, op, &operands);
+        }
         match op {
             "&&" | "||" => {
                 let lhs = self.value(a)?;
@@ -2835,6 +2877,101 @@ impl<'a> Emit<'a> {
             }
             _ => self.comparison(n, n, op, Operand::Node(a), Operand::Node(b)),
         }
+    }
+
+    /// The operands of a chain of `&&`, `||` or `==>` at `n`, read without
+    /// regard to associativity, when one of them is named
+    /// (`logic.facts.flow.named`); a parenthesized operand is a chain of
+    /// its own.
+    fn named_chain(&self, n: Node<'a>, op: &str) -> Option<Vec<Node<'a>>> {
+        if !matches!(op, "&&" | "||" | "==>") {
+            return None;
+        }
+        fn walk<'a>(this: &Emit<'a>, n: Node<'a>, op: &str, into: &mut Vec<Node<'a>>) {
+            for c in n.children().filter(|c| !c.is_token()) {
+                if c.kind() == K::BinExpr && this.operator_token(c) == Some(op) {
+                    walk(this, c, op, into);
+                } else {
+                    into.push(c);
+                }
+            }
+        }
+        let mut operands = Vec::new();
+        walk(self, n, op, &mut operands);
+        operands
+            .iter()
+            .any(|o| o.kind() == K::NamedCond)
+            .then_some(operands)
+    }
+
+    /// A run-time chain of `&&` or `||` that names an operand, right-nested:
+    /// `(h: a) && b` is `if h: a { b } else { false }`, `(h: a) || b` is
+    /// `if h: a { true } else { b }`, `h` proving `!a` there
+    /// (`logic.facts.flow.named`).
+    fn runtime_named_chain(
+        &mut self,
+        n: Node<'a>,
+        op: &str,
+        operands: &[Node<'a>],
+    ) -> R<t::ExprKind> {
+        let node = t::NodeId(n.index());
+        let bool_ty = self.bool();
+        let mut firsts = Vec::with_capacity(operands.len());
+        let (last, before) = operands.split_last().expect("a chain has operands");
+        for &o in before {
+            let (inner, h) = match o.kind() {
+                K::NamedCond => (
+                    o.children().find(|c| !c.is_token()).unwrap_or(o),
+                    o.child(K::Ident),
+                ),
+                _ => (o, None),
+            };
+            let cond = self.value(inner)?;
+            let name = match h {
+                Some(h) => {
+                    let prop = self.condition_prop(&cond)?;
+                    Some(self.proof_local(h, prop))
+                }
+                None => None,
+            };
+            firsts.push((cond, name));
+        }
+        let constant = |value: bool| t::Expr {
+            node,
+            ty: bool_ty,
+            role: t::Role::Runtime,
+            kind: t::ExprKind::Lit(t::Lit::Bool(value)),
+        };
+        let block = |e: t::Expr| t::Block {
+            node: e.node,
+            ty: e.ty,
+            stmts: Vec::new(),
+            tail: Some(Box::new(e)),
+        };
+        let mut acc = self.value(*last)?;
+        while let Some((cond, name)) = firsts.pop() {
+            let (then, els) = if op == "&&" {
+                (block(acc), constant(false))
+            } else {
+                (block(constant(true)), acc)
+            };
+            let kind = t::ExprKind::If {
+                cond: Box::new(cond),
+                then,
+                els: Some(Box::new(els)),
+                name,
+            };
+            if firsts.is_empty() {
+                return Ok(kind);
+            }
+            acc = t::Expr {
+                node,
+                ty: bool_ty,
+                role: t::Role::Runtime,
+                kind,
+            };
+        }
+        unsupported(n, "a chain with one operand")
     }
 
     /// A comparison, alone or as a link of a chain keyed by `key`: a call
@@ -3375,6 +3512,16 @@ impl<'a> Emit<'a> {
         }
         let mut links = Vec::with_capacity(parts.len());
         for part in parts {
+            if part.kind() == K::NamedCond
+                && let Some(h) = part.child(K::Ident)
+                && let Some(inner) = part.children().find(|c| !c.is_token())
+            {
+                let test = self.value(inner)?;
+                let prop = self.condition_prop(&test)?;
+                let local = self.proof_local(h, prop);
+                links.push(t::Link::Named { local, test });
+                continue;
+            }
             if part.kind() != K::LetExpr {
                 links.push(t::Link::Test(self.value(part)?));
                 continue;
@@ -3448,6 +3595,7 @@ fn is_expr(k: K) -> bool {
         K::Lit
             | K::PathExpr
             | K::ParenExpr
+            | K::NamedCond
             | K::TupleExpr
             | K::ArrayExpr
             | K::RepeatExpr
