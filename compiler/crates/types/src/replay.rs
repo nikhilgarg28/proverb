@@ -46,7 +46,7 @@ impl Reuse {
     }
 }
 
-pub(crate) struct Revisions {
+pub struct Revisions {
     bodies: Revision,
     layout: Revision,
     standard: Vec<bool>,
