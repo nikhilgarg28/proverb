@@ -1732,6 +1732,7 @@ fn a_trait_and_its_implementation_reach_core() {
         kind: t::DeclKind::Impl(t::ImplDecl {
             type_params: vec![],
             wheres: vec![],
+            where_impls: vec![],
             r#trait: Some(t::TraitRef {
                 r#trait: size_trait,
                 args: vec![],
@@ -2296,6 +2297,7 @@ fn a_model_supertrait_or_bound_asks_nothing() {
         kind: t::DeclKind::Impl(t::ImplDecl {
             type_params: vec![],
             wheres: vec![],
+            where_impls: vec![],
             r#trait: Some(t::TraitRef {
                 r#trait: eqish,
                 args: vec![],
