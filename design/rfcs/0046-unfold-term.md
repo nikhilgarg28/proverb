@@ -20,8 +20,8 @@ Three uses follow from that one meaning:
   A goal of that form is proved with nothing more than `_`, so
   `prove!(f(a) === unfold!(f(a)))` gives the equation where it is needed.
 - **Opening and folding a fact.** A proof of `@(f(a))` is accepted where
-  `@(unfold!(f(a)))` is expected, and the reverse. Elaboration inserts
-  the rewrite, so `prove!(unfold!(p(n)))` proves `@(p(n))`.
+  `@(unfold!(f(a)))` is expected, and the reverse, by conversion, so
+  `prove!(unfold!(p(n)))` proves `@(p(n))`.
 - **Signatures.** An `unfold!` in a signature (`needs`, `gives`, a
   logic fn's result) is expanded once, where the signature is declared.
   Callers see the body text, not the call. std's `Range` impls then write
@@ -161,9 +161,11 @@ other, U2). Only an `unfold!` written in the current declaration's own
 source counts: in its body, or in its own signature while its body is
 checked. An expanded signature of another declaration carries no
 `unfold!`, so routing a proof through a callee opens nothing for the
-caller (`open-through-callee.reject`). Elaboration inserts the rewrite
-along the definition's equation; the proof term is explicit and the
-kernel checks it.
+caller (`open-through-callee.reject`). In the chapter 13 core the
+two types are definitionally equal, so the kernel accepts the proof by
+conversion. On the old pipeline, which seals bodies, elaboration inserts a
+rewrite along the sealed equation. Either way the access rule is
+enforced before the kernel, by type checking and elaboration.
 
 ```
 logic fn p(n: Nat) -> Prop { n === n }
