@@ -1,0 +1,12 @@
+{
+  "question": "May configuration choose between two whole items with different signatures, gate an inherent method, and gate a statement?",
+  "spec": [
+    "cfg.placement"
+  ],
+  "rfc": "0050",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\nversion=\"1.0.0\"\n",
+    "app/src/lib.prvb": "#[cfg(unix)]\npub fn page() -> u64 { 4096u64 }\n\n#[cfg(not(unix))]\npub fn page() -> u32 { 4096u32 }\n\npub struct Meter { count: u32 }\n\nimpl Meter {\n    #[cfg(debug_assertions)]\n    pub fn count(&self) -> u32 { self.count }\n}\n\npub fn f(x: u32) -> u32 {\n    #[cfg(debug_assertions)]\n    page();\n    x\n}\n"
+  }
+}
