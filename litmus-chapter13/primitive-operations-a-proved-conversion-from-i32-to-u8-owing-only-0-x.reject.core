@@ -32,7 +32,7 @@ fn pair_get(x: &Pair) -> (result: val bool) {
 }
 
 #[intrinsic(convert proved)]
-fn op(a0: i32; pf: Int.le (Int.ofNat 0) (PSigma.fst.{1, 0} Int @4057ce16 a0)) -> (result: val u8);
+fn op(a0: i32; pf: Int.le (Int.ofNat 0) (PSigma.fst.{1, 0} Int i32.fits a0)) -> (result: val u8);
 
 fn main() -> (result: val bool) {
     return (true)
@@ -207,6 +207,3 @@ fn main() -> (result: val bool) {
 @b36fb64a := PSigma.mk.{1, 1} Bool @19b4388e Bool.false @85b720f5
 @9e8ea419 := PSigma.mk.{1, 1} ((_: Bool) -> Sort 0) @e6a075d4 (fun _: Bool => Eq.{1} Bool #0 #0) @b36fb64a
 @1c38616e := PSigma.mk.{1, 1} ((_: Bool) -> (_: Bool) -> Bool) @523b1d0e @ae177031 @9e8ea419
-@c666469e := Int.rec.{1} (fun _: Int => Nat) (fun _: Nat => #0) (fun _: Nat => #0) #0
-@fe567118 := Nat.le @c666469e 2147483647
-@4057ce16 := fun _: Int => @fe567118

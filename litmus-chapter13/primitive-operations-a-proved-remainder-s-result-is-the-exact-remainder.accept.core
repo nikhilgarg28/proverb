@@ -32,15 +32,15 @@ fn pair_get(x: &Pair) -> (result: val bool) {
 }
 
 #[intrinsic(rem proved)]
-fn op(a0: u8, a1: u8; pf: (_: Eq.{1} Nat (PSigma.fst.{1, 0} Nat (fun _: Nat => Nat.le #0 255) a1) 0) -> False) -> (result: val u8);
+fn op(a0: u8, a1: u8; pf: (_: Eq.{1} Nat (PSigma.fst.{1, 0} Nat u8.fits a1) 0) -> False) -> (result: val u8);
 
-fn sum(a0: u8, a1: u8, a2: u8; pf: Eq.{1} Nat (PSigma.fst.{1, 0} Nat (fun _: Nat => Nat.le #0 255) a2) (Nat.mod (PSigma.fst.{1, 0} Nat (fun _: Nat => Nat.le #0 255) a0) (PSigma.fst.{1, 0} Nat (fun _: Nat => Nat.le #0 255) a1))) -> (result: val u8);
+fn sum(a0: u8, a1: u8, a2: u8; pf: Eq.{1} Nat (PSigma.fst.{1, 0} Nat u8.fits a2) (Nat.mod (PSigma.fst.{1, 0} Nat u8.fits a0) (PSigma.fst.{1, 0} Nat u8.fits a1))) -> (result: val u8);
 
-fn main(x: u8, y: u8; h: (_: Eq.{1} Nat (PSigma.fst.{1, 0} Nat (fun _: Nat => Nat.le #0 255) y) 0) -> False) -> (result: val u8) {
+fn main(x: u8, y: u8; h: (_: Eq.{1} Nat (PSigma.fst.{1, 0} Nat u8.fits y) 0) -> False) -> (result: val u8) {
     var r: u8;
     r := op(copy x, copy y; h);
     var s: u8;
-    s := sum(copy x, copy y, copy r; Eq.refl.{1} Nat (Nat.mod (PSigma.fst.{1, 0} Nat (fun _: Nat => Nat.le #0 255) x) (PSigma.fst.{1, 0} Nat (fun _: Nat => Nat.le #0 255) y)));
+    s := sum(copy x, copy y, copy r; Eq.refl.{1} Nat (Nat.mod (PSigma.fst.{1, 0} Nat u8.fits x) (PSigma.fst.{1, 0} Nat u8.fits y)));
     return (copy s)
 }
 

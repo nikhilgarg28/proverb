@@ -32,7 +32,7 @@ fn pair_get(x: &Pair) -> (result: val bool) {
 }
 
 #[intrinsic(convert proved)]
-fn op(a0: u8; pf: Nat.le (Nat.succ (PSigma.fst.{1, 0} Nat (fun _: Nat => Nat.le #0 255) a0)) 128) -> (result: val i8);
+fn op(a0: u8; pf: Nat.le (Nat.succ (PSigma.fst.{1, 0} Nat u8.fits a0)) 128) -> (result: val i8);
 
 fn main() -> (result: val bool) {
     return (true)
