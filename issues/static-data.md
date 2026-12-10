@@ -27,7 +27,7 @@ is written to:
 | S11 | What a `static mut` requires of its type | `Discard`, as today. Only a `static` requires `Literal`, and a `static mut` never has a handle |
 | S12 | What `Structural` is | A trait over `Eq` with one law: equal models imply identical snapshots. So run-time `==`, model `==` and snapshot `===` coincide. The derive proves it for the structural model; other types prove it by hand. The snapshot of a `Static<T>` is that of its value, without the address |
 | S13 | When the expected type forms a handle | Only when `T` in `Static<T>` is known before the expression is looked at; a handle may sit inside a constant expression; a static cannot name itself |
-| S14 | Whether `#[derive(Structural)]` alone asks for `Model`, `PartialEq`, `Eq` and the model's relations | Open. The RFC writes all of them out |
+| S14 | Whether `#[derive(Structural)]` alone asks for `Model`, `PartialEq`, `Eq` and the model's relations | No. Each is written out, and a missing one is an error that names what to add |
 
 ## Log
 
@@ -108,3 +108,9 @@ no `Static` is expected, since `&str` is not a type. Answer recorded: by
 a `&str` parameter is expected, or named with `let s = &"hi";`, which
 binds an alias of the place (`values.alias`) and not a value. `&` is a
 mode in both.
+
+### 2026-12-10, owner on S14
+
+`#[derive(Structural)]` implies no other derive. `Model`, `PartialEq`,
+`Eq` and the model's relations are written out, and a missing one is
+reported with what to add. With this S10 to S14 are all answered.
