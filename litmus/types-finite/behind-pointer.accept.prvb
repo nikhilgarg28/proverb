@@ -1,0 +1,9 @@
+//~ question: May a type hold its own type behind a pointer?
+//~ spec: types.decl.finite
+//~ rfc: 0045
+
+use std::mem::Ptr;
+
+enum List { Nil, Cons(u32, Ptr<List>) }
+
+struct Tree { left: Option<Ptr<Tree>>, right: Option<Ptr<Tree>> }

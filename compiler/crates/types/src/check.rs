@@ -400,6 +400,11 @@ struct Fcx<'c, 'r> {
     /// checking the operation before a `by`: each type is recorded, for
     /// what it owes (`ops.by.ops`)
     by_operands: bool,
+    /// The type a constructor about to be checked is expected to have,
+    /// where that is the structural model of a runtime struct or enum
+    /// (RFC 0044 T6): its arguments are found there, and its parts read
+    /// at their models.
+    model_expected: Option<Ty>,
     by_types: Vec<(u32, Ty)>,
 }
 
@@ -603,6 +608,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             logic: false,
             logic_literals: Vec::new(),
             by_operands: false,
+            model_expected: None,
             by_types: Vec::new(),
             common: Common {
                 unit: Ty::default(),
@@ -1833,6 +1839,48 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             _ => None,
         }
+    }
+
+    /// `<S<A..> as Model>::M` for a runtime struct or enum `S` whose model
+    /// is structural: the logical type of `S`'s parts at their models,
+    /// indexed by `S`'s own parameters (`types.logical.model.structural`,
+    /// RFC 0044 T6). Its declaration and arguments.
+    fn model_view(&mut self, t: Ty) -> Option<(ItemId, List)> {
+        let t = self.resolved_type(t);
+        let t = self.shallow(t);
+        let Kind::Associated(tr, _, l) = self.tys.kind(t) else {
+            return None;
+        };
+        if Some(tr) != self.cx.sigs.model_trait || self.tys.len(l) != 1 {
+            return None;
+        }
+        let receiver = self.shallow(self.tys.at(l, 0));
+        match self.tys.kind(receiver) {
+            Kind::Adt(id, args) if self.cx.sigs.adts.get(&id).is_some_and(|a| !a.logical) => {
+                Some((id, args))
+            }
+            _ => None,
+        }
+    }
+
+    /// The arguments of a struct or enum `id` built or matched where `ty`
+    /// is expected: those of its structural model if `ty` is one, with
+    /// `true`; fresh ones otherwise.
+    fn adt_arguments(&mut self, id: ItemId, ty: Option<Ty>) -> (Vec<Ty>, bool) {
+        if let Some(ty) = ty
+            && let Some((view, l)) = self.model_view(ty)
+            && view == id
+        {
+            return (self.tys.list(l).to_vec(), true);
+        }
+        let n = self.cx.sigs.adts[&id].generics.len();
+        (self.fresh_args(n), false)
+    }
+
+    /// A part of a struct or enum as read in its structural model: the
+    /// part's model.
+    fn part_model(&mut self, t: Ty) -> Ty {
+        self.model_projection(t).unwrap_or(t)
     }
 
     /// `<t as Model>::M`, as far as it is known here.
@@ -3400,6 +3448,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     fn check_inner(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
         let result = std::mem::take(&mut self.result);
+        if matches!(n.kind(), K::CallExpr | K::StructExpr | K::PathExpr) {
+            self.model_expected = match exp {
+                Some(e) if self.logic && self.model_view(e.ty).is_some() => Some(e.ty),
+                _ => None,
+            };
+        }
         match n.kind() {
             K::Block => {
                 self.result = result;
@@ -3940,6 +3994,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// The type of what a path names, used as a value.
     fn path_value(&mut self, n: Node<'r>) -> Ty {
+        let expected = self.model_expected.take();
         let Some(last) = last_segment(n) else {
             return self.unknown();
         };
@@ -4011,6 +4066,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         );
                         self.not_a_value(last, msg);
                         return self.error_ty();
+                    }
+                    if let Some(t) = expected
+                        && self.adt_arguments(id, Some(t)).1
+                    {
+                        return t;
                     }
                     let args = self.fresh_args(adt.generics.len());
                     let l = self.tys.mk_list(&args);
@@ -4211,6 +4271,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     fn call(&mut self, n: Node<'r>) -> Ty {
+        let expected = self.model_expected.take();
         let Some(callee) = n.children().find(|c| is_expr(c.kind())) else {
             return self.unknown();
         };
@@ -4240,7 +4301,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     (ItemKind::Struct, _)
                         if self.cx.sigs.adts.get(&id).is_some_and(|a| a.tuple) =>
                     {
-                        self.tuple_struct_literal(n, id, &args)
+                        self.tuple_struct_literal(n, id, &args, expected)
                     }
                     (ItemKind::Struct | ItemKind::Enum | ItemKind::Union, _) => {
                         let noun = item.kind.noun();
@@ -4258,18 +4319,24 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let Some(adt) = self.cx.sigs.adts.get(&id) else {
                     return self.unchecked_args(&args);
                 };
-                let targs = self.fresh_args(adt.generics.len());
-                let payload: Vec<Ty> = adt.variants[i as usize]
+                let (targs, model) = self.adt_arguments(id, expected);
+                let mut payload: Vec<Ty> = adt.variants[i as usize]
                     .payload
                     .iter()
                     .map(|t| self.tys.subst(*t, &targs))
                     .collect();
+                if model {
+                    payload = payload.into_iter().map(|t| self.part_model(t)).collect();
+                }
                 let what = format!(
                     "the variant `{}::{}`",
                     adt.name, adt.variants[i as usize].name
                 );
                 let decl = Some((adt.file, adt.variants[i as usize].span));
                 self.payload_args(n, &args, &payload, &what, decl);
+                if model && let Some(t) = expected {
+                    return t;
+                }
                 let l = self.tys.mk_list(&targs);
                 self.mk(Kind::Adt(id, l))
             }
@@ -4807,10 +4874,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // a proof of a `forall` applied to values: a proof of its body at
         // them, whose proposition the kernel finds (`logic.prop.forall`)
         if self.tys.kind(t) == Kind::Proof {
+            // each argument is a term, its type as found: a number nothing
+            // fixes is a `Nat` (`types.logical`)
             let was = std::mem::replace(&mut self.logic, true);
             for a in args {
-                let t = self.check(*a, None);
-                self.absorb(t);
+                self.check(*a, None);
             }
             self.logic = was;
             return t;
@@ -5914,7 +5982,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         let name = name_tok.text(self.text).to_string();
         let shown = self.show(bty);
-        match self.kind(bty) {
+        // a field of a structural model is the field's model
+        let (bkind, model) = match self.model_view(bty) {
+            Some((id, l)) => (Kind::Adt(id, l), true),
+            None => (self.kind(bty), false),
+        };
+        match bkind {
             Kind::Adt(id, l) => {
                 let adt = &self.cx.sigs.adts[&id];
                 if adt.kind != AdtKind::Struct {
@@ -5943,6 +6016,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         }
                         let args = self.tys.list(l).to_vec();
                         let ty = self.tys.subst(adt.fields[i].ty, &args);
+                        if model {
+                            return self.part_model(ty);
+                        }
                         if let Kind::Param(j) = self.tys.kind(adt.fields[i].ty) {
                             self.note_default_field(n, bty, j as usize, ty);
                         }
@@ -6794,6 +6870,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     fn struct_expr(&mut self, n: Node<'r>) -> Ty {
+        let expected = self.model_expected.take();
         let Some(path) = n.child(K::PathExpr) else {
             return self.unknown();
         };
@@ -6843,7 +6920,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             return self.error_ty();
         }
-        let args = self.fresh_args(adt.generics.len());
+        let (args, model) = self.adt_arguments(id, expected);
+        let adt = &self.cx.sigs.adts[&id];
         let mut given: Vec<(String, Span)> = Vec::new();
         for init in &inits {
             let Some(name_tok) = init.child(K::Ident) else {
@@ -6880,7 +6958,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         self.field_init(*init, None);
                         continue;
                     }
-                    let ty = self.tys.subst(adt.fields[i].ty, &args);
+                    let mut ty = self.tys.subst(adt.fields[i].ty, &args);
+                    if model {
+                        ty = self.part_model(ty);
+                    }
                     let exp = Exp {
                         ty,
                         why: Some(Why {
@@ -6939,15 +7020,24 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 ),
             ));
         }
+        if model && let Some(t) = expected {
+            return t;
+        }
         let l = self.tys.mk_list(&args);
         self.mk(Kind::Adt(id, l))
     }
 
     /// `Name(e, ..)`: a tuple struct built by position
     /// (`types.struct.tuple.literal`).
-    fn tuple_struct_literal(&mut self, n: Node<'r>, id: ItemId, args: &[Node<'r>]) -> Ty {
+    fn tuple_struct_literal(
+        &mut self,
+        n: Node<'r>,
+        id: ItemId,
+        args: &[Node<'r>],
+        expected: Option<Ty>,
+    ) -> Ty {
+        let (targs, model) = self.adt_arguments(id, expected);
         let adt = &self.cx.sigs.adts[&id];
-        let targs = self.fresh_args(adt.generics.len());
         if args.len() != adt.fields.len() {
             let given = args.len();
             self.report(Diagnostic::new(
@@ -6977,7 +7067,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.absorb(t);
                 continue;
             }
-            let ty = self.tys.subst(field.ty, &targs);
+            let mut ty = self.tys.subst(field.ty, &targs);
+            if model {
+                ty = self.part_model(ty);
+            }
             let exp = Exp {
                 ty,
                 why: Some(Why {
@@ -6987,6 +7080,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }),
             };
             self.check(a, Some(&exp));
+        }
+        if model && let Some(t) = expected {
+            return t;
         }
         let l = self.tys.mk_list(&targs);
         self.mk(Kind::Adt(id, l))
@@ -7594,23 +7690,31 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let def = self.cx.reader.def(self.file, last.index());
         let (made, payload, what): (Ty, Vec<Ty>, String) = match def {
             Some(Def::Variant(id, i)) => {
-                let Some(adt) = self.cx.sigs.adts.get(&id) else {
+                if !self.cx.sigs.adts.contains_key(&id) {
                     return;
-                };
-                let args = self.fresh_args(adt.generics.len());
-                let payload: Vec<Ty> = adt.variants[i as usize]
+                }
+                // a variant of a structural model holds its parts' models
+                let (args, model) = self.adt_arguments(id, Some(ty));
+                let adt = &self.cx.sigs.adts[&id];
+                let mut payload: Vec<Ty> = adt.variants[i as usize]
                     .payload
                     .iter()
                     .map(|t| self.tys.subst(*t, &args))
                     .collect();
-                let l = self.tys.mk_list(&args);
                 let what = format!("`{}::{}`", adt.name, adt.variants[i as usize].name);
-                (self.mk(Kind::Adt(id, l)), payload, what)
+                let made = if model {
+                    payload = payload.into_iter().map(|t| self.part_model(t)).collect();
+                    ty
+                } else {
+                    let l = self.tys.mk_list(&args);
+                    self.mk(Kind::Adt(id, l))
+                };
+                (made, payload, what)
             }
             Some(Def::Item(id)) if self.cx.sigs.adts.get(&id).is_some_and(|a| a.tuple) => {
+                let (args, model) = self.adt_arguments(id, Some(ty));
                 let adt = &self.cx.sigs.adts[&id];
-                let args = self.fresh_args(adt.generics.len());
-                let fields: Vec<Ty> = adt
+                let mut fields: Vec<Ty> = adt
                     .fields
                     .iter()
                     .map(|f| {
@@ -7621,13 +7725,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         }
                     })
                     .collect();
+                if model {
+                    fields = fields.into_iter().map(|t| self.part_model(t)).collect();
+                }
                 for (i, f) in adt.fields.iter().enumerate() {
                     if p.kind() == K::TupleStructPat && !self.visible(f.vis, adt.file) {
                         self.field_not_visible(last, adt, i);
                     }
                 }
-                let l = self.tys.mk_list(&args);
-                (self.mk(Kind::Adt(id, l)), fields, format!("`{}`", adt.name))
+                let made = if model {
+                    ty
+                } else {
+                    let l = self.tys.mk_list(&args);
+                    self.mk(Kind::Adt(id, l))
+                };
+                (made, fields, format!("`{}`", adt.name))
             }
             Some(Def::Item(id)) => {
                 if let Some(&t) = self.cx.sigs.values.get(&id) {
@@ -7759,9 +7871,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             return;
         };
-        let args = self.fresh_args(adt.generics.len());
-        let l = self.tys.mk_list(&args);
-        let made = self.mk(Kind::Adt(adt.item, l));
+        let (args, model) = self.adt_arguments(adt.item, Some(ty));
+        let made = if model {
+            ty
+        } else {
+            let l = self.tys.mk_list(&args);
+            self.mk(Kind::Adt(adt.item, l))
+        };
         let exp = Exp { ty, why: None };
         self.expect(p, made, Some(&exp));
         let mut named = Vec::new();
@@ -7780,6 +7896,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         && !matches!(self.tys.kind(adt.fields[i].ty), Kind::Std(Std::Alive, _))
                     {
                         self.unknown()
+                    } else if model {
+                        let t = self.tys.subst(adt.fields[i].ty, &args);
+                        self.part_model(t)
                     } else {
                         self.tys.subst(adt.fields[i].ty, &args)
                     };

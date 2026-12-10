@@ -44,6 +44,8 @@ pub const EMPTY_RANGE: Code = Code(242);
 pub const GUARD_CHANGES: Code = Code(243);
 pub const NAMED_BRANCH: Code = Code(244);
 pub const LINEAR_UNBOUND: Code = Code(245);
+pub const TRAIT_REQUIRES_ITSELF: Code = Code(247);
+pub const INFINITE_SIZE: Code = Code(248);
 
 /// Every code this crate reports.
 pub const ALL: &[Code] = &[
@@ -83,4 +85,6 @@ pub const ALL: &[Code] = &[
     GUARD_CHANGES,
     NAMED_BRANCH,
     LINEAR_UNBOUND,
+    TRAIT_REQUIRES_ITSELF,
+    INFINITE_SIZE,
 ];

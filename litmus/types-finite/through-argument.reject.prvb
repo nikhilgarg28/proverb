@@ -1,0 +1,7 @@
+//~ question: Is a struct rejected when it holds itself through a type argument held inline?
+//~ spec: types.decl.finite
+//~ rfc: 0045
+
+struct Pair<A, B> { a: A, b: B }
+
+struct Nested { pair: Pair<u8, Nested> } //~ error[P0248]: `Nested` holds a value of its own type

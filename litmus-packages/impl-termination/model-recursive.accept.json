@@ -8,6 +8,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "enum Chain<T> { End, Link(T, Ptr<Chain<T>>) }\nlogic fn is_end<T>(c: ModelOf<Chain<T>>) -> bool { matches!(c, End) }\n"
+    "app/src/lib.prvb": "use std::logical::ModelOf;\nenum Chain<T> { End, Link(T, Ptr<Chain<T>>) }\nlogic fn is_end<T>(c: ModelOf<Chain<T>>) -> bool { matches!(c, Chain::End) }\n"
   }
 }
