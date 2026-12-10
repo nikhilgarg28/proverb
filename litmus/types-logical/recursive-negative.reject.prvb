@@ -1,0 +1,8 @@
+//~ question: May a logical enum mention itself as the parameter of a logical function type?
+//~ spec: types.logical.recursive
+//~ rfc: 0031
+
+#[derive(Logical)]
+enum Bad { B(Bad -> Prop) } //~ error[P0239]: `Bad` cannot appear inside a function type
+
+fn main() {}
