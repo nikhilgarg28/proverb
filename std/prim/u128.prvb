@@ -67,25 +67,25 @@ impl u128 {
     { .. }
 
     // Shifts by a `u32` that do not abort (`ops.int.variants`,
-    // `ops.int.bits`). The wrapping forms shift by the amount modulo the
-    // width.
+    // `ops.int.shift-methods`). A left shift means `self * 2^n` and a right
+    // shift `floor(self / 2^n)`, for every count; a right shift always fits.
     #[attr(Lang { item: "intrinsic.shl.wrapping.u128" })]
     pub fn wrapping_shl(self, n: u32) -> (r: u128)
-        gives(@(r === shl(self, n % 128) % pow2(128)));
+        gives(@(r === shl(self, n) % pow2(128)));
     pub fn checked_shl(self, n: u32) -> (r: Option<u128>)
-        gives(@(match r { Some(v) => n < 128 && v === shl(self, n) % pow2(128), None => n >= 128 }))
+        gives(@(match r { Some(v) => v === shl(self, n), None => shl(self, n) >= pow2(128) }))
     { .. }
     #[attr(Lang { item: "intrinsic.shl.overflowing.u128" })]
     pub fn overflowing_shl(self, n: u32) -> (r: u128, o: bool)
-        gives(@(r === shl(self, n % 128) % pow2(128) && (o <==> n >= 128)));
+        gives(@(r === shl(self, n) % pow2(128) && (o <==> shl(self, n) >= pow2(128))));
     #[attr(Lang { item: "intrinsic.shr.wrapping.u128" })]
     pub fn wrapping_shr(self, n: u32) -> (r: u128)
-        gives(@(r === shr(self, n % 128)));
+        gives(@(r === shr(self, n)));
     pub fn checked_shr(self, n: u32) -> (r: Option<u128>)
-        gives(@(match r { Some(v) => n < 128 && v === shr(self, n), None => n >= 128 }))
+        gives(@(match r { Some(v) => v === shr(self, n), None => false }))
     { .. }
     pub fn overflowing_shr(self, n: u32) -> (r: u128, o: bool)
-        gives(@(r === shr(self, n % 128) && (o <==> n >= 128)))
+        gives(@(r === shr(self, n) && o === false))
     { .. }
 
     // Bits (`ops.int.bit-methods`).

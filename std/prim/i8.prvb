@@ -85,25 +85,29 @@ impl i8 {
     { .. }
 
     // Shifts by a `u32` that do not abort (`ops.int.variants`,
-    // `ops.int.bits`). The wrapping forms shift by the amount modulo the
-    // width.
+    // `ops.int.shift-methods`). A left shift means `self * 2^n` and a right
+    // shift `floor(self / 2^n)`, for every count; a right shift always fits.
     #[attr(Lang { item: "intrinsic.shl.wrapping.i8" })]
     pub fn wrapping_shl(self, n: u32) -> (r: i8)
-        gives(@(r === ((((self + pow2(8)) % pow2(8)) * pow2((n % 8)) + pow2(7)) % pow2(8) - pow2(7))));
+        gives(@(r === ((self * pow2(n) + pow2(7)) % pow2(8) + pow2(8)) % pow2(8) - pow2(7)));
     pub fn checked_shl(self, n: u32) -> (r: Option<i8>)
-        gives(@(match r { Some(v) => n < 8 && v === ((((self + pow2(8)) % pow2(8)) * pow2(n) + pow2(7)) % pow2(8) - pow2(7)), None => n >= 8 }))
+        gives(@(match r {
+            Some(v) => v === self * pow2(n),
+            None => self * pow2(n) < 0 - pow2(7) || self * pow2(n) >= pow2(7),
+        }))
     { .. }
     #[attr(Lang { item: "intrinsic.shl.overflowing.i8" })]
     pub fn overflowing_shl(self, n: u32) -> (r: i8, o: bool)
-        gives(@(r === ((((self + pow2(8)) % pow2(8)) * pow2((n % 8)) + pow2(7)) % pow2(8) - pow2(7)) && (o <==> n >= 8)));
+        gives(@(r === ((self * pow2(n) + pow2(7)) % pow2(8) + pow2(8)) % pow2(8) - pow2(7)
+            && (o <==> self * pow2(n) < 0 - pow2(7) || self * pow2(n) >= pow2(7))));
     #[attr(Lang { item: "intrinsic.shr.wrapping.i8" })]
     pub fn wrapping_shr(self, n: u32) -> (r: i8)
-        gives(@(r === (self - ((self % pow2((n % 8)) + pow2((n % 8))) % pow2((n % 8)))) / pow2((n % 8))));
+        gives(@(r === (self - ((self % pow2(n) + pow2(n)) % pow2(n))) / pow2(n)));
     pub fn checked_shr(self, n: u32) -> (r: Option<i8>)
-        gives(@(match r { Some(v) => n < 8 && v === (self - ((self % pow2(n) + pow2(n)) % pow2(n))) / pow2(n), None => n >= 8 }))
+        gives(@(match r { Some(v) => v === (self - ((self % pow2(n) + pow2(n)) % pow2(n))) / pow2(n), None => false }))
     { .. }
     pub fn overflowing_shr(self, n: u32) -> (r: i8, o: bool)
-        gives(@(r === (self - ((self % pow2((n % 8)) + pow2((n % 8))) % pow2((n % 8)))) / pow2((n % 8)) && (o <==> n >= 8)))
+        gives(@(r === (self - ((self % pow2(n) + pow2(n)) % pow2(n))) / pow2(n) && o === false))
     { .. }
 
     // Bits (`ops.int.bit-methods`).

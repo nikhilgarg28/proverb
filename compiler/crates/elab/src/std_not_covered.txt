@@ -451,89 +451,89 @@ fn std::ops::Assurance::bound	uses: it uses `std::ops::Assurance`, which is not 
 fn std::ops::Assurance::weaken	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::ops::Assurance::fail	elaboration: a proof in this position is not supported yet
 fn std::ops::Add::add_ok	uses: it uses `std::ops::Add`, which is not covered
-fn std::ops::Add::add	typed trees: a call whose implementations this stage did not find
+fn std::ops::Add::add	elaboration: a logical value of this type is not supported yet
 fn std::ops::Sub::sub_ok	uses: it uses `std::ops::Sub`, which is not covered
-fn std::ops::Sub::sub	typed trees: a call whose implementations this stage did not find
+fn std::ops::Sub::sub	elaboration: a logical value of this type is not supported yet
 fn std::ops::Mul::mul_ok	uses: it uses `std::ops::Mul`, which is not covered
-fn std::ops::Mul::mul	typed trees: a call whose implementations this stage did not find
+fn std::ops::Mul::mul	elaboration: a logical value of this type is not supported yet
 fn std::ops::Div::div_ok	uses: it uses `std::ops::Div`, which is not covered
-fn std::ops::Div::div	typed trees: a call whose implementations this stage did not find
+fn std::ops::Div::div	elaboration: a logical value of this type is not supported yet
 fn std::ops::Rem::rem_ok	uses: it uses `std::ops::Rem`, which is not covered
-fn std::ops::Rem::rem	typed trees: a call whose implementations this stage did not find
+fn std::ops::Rem::rem	elaboration: a logical value of this type is not supported yet
 fn std::ops::BitAnd::bitand_ok	uses: it uses `std::ops::BitAnd`, which is not covered
-fn std::ops::BitAnd::bitand	typed trees: a call whose implementations this stage did not find
+fn std::ops::BitAnd::bitand	elaboration: a logical value of this type is not supported yet
 fn std::ops::BitOr::bitor_ok	uses: it uses `std::ops::BitOr`, which is not covered
-fn std::ops::BitOr::bitor	typed trees: a call whose implementations this stage did not find
+fn std::ops::BitOr::bitor	elaboration: a logical value of this type is not supported yet
 fn std::ops::BitXor::bitxor_ok	uses: it uses `std::ops::BitXor`, which is not covered
-fn std::ops::BitXor::bitxor	typed trees: a call whose implementations this stage did not find
+fn std::ops::BitXor::bitxor	elaboration: a logical value of this type is not supported yet
 fn std::ops::Shl::shl_ok	uses: it uses `std::ops::Shl`, which is not covered
-fn std::ops::Shl::shl	typed trees: a call whose implementations this stage did not find
+fn std::ops::Shl::shl	elaboration: a logical value of this type is not supported yet
 fn std::ops::Shr::shr_ok	uses: it uses `std::ops::Shr`, which is not covered
-fn std::ops::Shr::shr	typed trees: a call whose implementations this stage did not find
+fn std::ops::Shr::shr	elaboration: a logical value of this type is not supported yet
 fn std::ops::Neg::neg_ok	uses: it uses `std::ops::Neg`, which is not covered
-fn std::ops::Neg::neg	typed trees: a call whose implementations this stage did not find
+fn std::ops::Neg::neg	elaboration: a logical value of this type is not supported yet
 fn std::ops::Not::not_ok	uses: it uses `std::ops::Not`, which is not covered
 fn std::ops::Not::not_value	uses: it uses `std::ops::Not`, which is not covered
 fn std::ops::Not::not	elaboration: the model of a value of this type is not supported yet
 fn std::ops::AddAssign::add_assign_ok	uses: it uses `std::ops::AddAssign`, which is not covered
-fn std::ops::AddAssign::add_assign	typed trees: a call whose implementations this stage did not find
+fn std::ops::AddAssign::add_assign	elaboration: a logical value of this type is not supported yet
 fn std::ops::SubAssign::sub_assign_ok	uses: it uses `std::ops::SubAssign`, which is not covered
-fn std::ops::SubAssign::sub_assign	typed trees: a call whose implementations this stage did not find
+fn std::ops::SubAssign::sub_assign	elaboration: a logical value of this type is not supported yet
 fn std::ops::MulAssign::mul_assign_ok	uses: it uses `std::ops::MulAssign`, which is not covered
-fn std::ops::MulAssign::mul_assign	typed trees: a call whose implementations this stage did not find
+fn std::ops::MulAssign::mul_assign	elaboration: a logical value of this type is not supported yet
 fn std::ops::DivAssign::div_assign_ok	uses: it uses `std::ops::DivAssign`, which is not covered
-fn std::ops::DivAssign::div_assign	typed trees: a call whose implementations this stage did not find
+fn std::ops::DivAssign::div_assign	elaboration: a logical value of this type is not supported yet
 fn std::ops::RemAssign::rem_assign_ok	uses: it uses `std::ops::RemAssign`, which is not covered
-fn std::ops::RemAssign::rem_assign	typed trees: a call whose implementations this stage did not find
+fn std::ops::RemAssign::rem_assign	elaboration: a logical value of this type is not supported yet
 fn std::ops::BitAndAssign::bitand_assign_ok	uses: it uses `std::ops::BitAndAssign`, which is not covered
-fn std::ops::BitAndAssign::bitand_assign	typed trees: a call whose implementations this stage did not find
+fn std::ops::BitAndAssign::bitand_assign	elaboration: a logical value of this type is not supported yet
 fn std::ops::BitOrAssign::bitor_assign_ok	uses: it uses `std::ops::BitOrAssign`, which is not covered
-fn std::ops::BitOrAssign::bitor_assign	typed trees: a call whose implementations this stage did not find
+fn std::ops::BitOrAssign::bitor_assign	elaboration: a logical value of this type is not supported yet
 fn std::ops::BitXorAssign::bitxor_assign_ok	uses: it uses `std::ops::BitXorAssign`, which is not covered
-fn std::ops::BitXorAssign::bitxor_assign	typed trees: a call whose implementations this stage did not find
+fn std::ops::BitXorAssign::bitxor_assign	elaboration: a logical value of this type is not supported yet
 fn std::ops::ShlAssign::shl_assign_ok	uses: it uses `std::ops::ShlAssign`, which is not covered
-fn std::ops::ShlAssign::shl_assign	typed trees: a call whose implementations this stage did not find
+fn std::ops::ShlAssign::shl_assign	elaboration: a logical value of this type is not supported yet
 fn std::ops::ShrAssign::shr_assign_ok	uses: it uses `std::ops::ShrAssign`, which is not covered
-fn std::ops::ShrAssign::shr_assign	typed trees: a call whose implementations this stage did not find
+fn std::ops::ShrAssign::shr_assign	elaboration: a logical value of this type is not supported yet
 fn std::ops::Index::in_bounds	uses: it uses `std::ops::Index`, which is not covered
 fn std::ops::Index::index_value	uses: it uses `std::ops::Index`, which is not covered
 fn std::ops::Index::index	typed trees: an accessor
 fn std::ops::IndexMut::index_mut	typed trees: an accessor
 fn std::ops::unreachable	typed trees: a proposition named by its declaration
-fn std::ops::impl#0::weaken	elaboration: a logic fn the kernel does not admit is not supported yet
+fn std::ops::impl#0::weaken	elaboration: this logical form is not supported yet
 fn std::ops::impl#0::fail	elaboration: a proof in this position is not supported yet
 fn std::ops::impl#1::weaken	elaboration: a logic fn the kernel does not admit is not supported yet
 fn std::ops::impl#1::fail	elaboration: a proof in this position is not supported yet
 fn std::ops::impl#2::within_step	elaboration: no fact in scope proves what this needs
-fn std::ops::impl#2::next	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::ops::impl#2::next	elaboration: an operand of this type is not supported yet
 fn std::ops::impl#3::within_step	elaboration: no fact in scope proves what this needs
-fn std::ops::impl#3::next	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::ops::impl#3::next	elaboration: an operand of this type is not supported yet
 fn std::ops::impl#4::within_step	elaboration: no fact in scope proves what this needs
-fn std::ops::impl#4::next	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::ops::impl#4::next	elaboration: an operand of this type is not supported yet
 fn std::ops::impl#5::within_step	elaboration: no fact in scope proves what this needs
-fn std::ops::impl#5::next	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::ops::impl#5::next	elaboration: an operand of this type is not supported yet
 fn std::ops::impl#6::within_step	elaboration: no fact in scope proves what this needs
-fn std::ops::impl#6::next	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::ops::impl#6::next	elaboration: an operand of this type is not supported yet
 fn std::ops::impl#7::within_step	elaboration: no fact in scope proves what this needs
-fn std::ops::impl#7::next	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::ops::impl#7::next	elaboration: an operand of this type is not supported yet
 fn std::ops::impl#8::within_start	elaboration: no fact in scope proves what this needs
 fn std::ops::impl#8::within_step	elaboration: no fact in scope proves what this needs
-fn std::ops::impl#8::next	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::ops::impl#8::next	elaboration: an operand of this type is not supported yet
 fn std::ops::impl#9::within_start	elaboration: no fact in scope proves what this needs
 fn std::ops::impl#9::within_step	elaboration: no fact in scope proves what this needs
-fn std::ops::impl#9::next	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::ops::impl#9::next	elaboration: an operand of this type is not supported yet
 fn std::ops::impl#10::within_start	elaboration: no fact in scope proves what this needs
 fn std::ops::impl#10::within_step	elaboration: no fact in scope proves what this needs
-fn std::ops::impl#10::next	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::ops::impl#10::next	elaboration: an operand of this type is not supported yet
 fn std::ops::impl#11::within_start	elaboration: no fact in scope proves what this needs
 fn std::ops::impl#11::within_step	elaboration: no fact in scope proves what this needs
-fn std::ops::impl#11::next	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::ops::impl#11::next	elaboration: an operand of this type is not supported yet
 fn std::ops::impl#12::within_start	elaboration: no fact in scope proves what this needs
 fn std::ops::impl#12::within_step	elaboration: no fact in scope proves what this needs
-fn std::ops::impl#12::next	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::ops::impl#12::next	elaboration: an operand of this type is not supported yet
 fn std::ops::impl#13::within_start	elaboration: no fact in scope proves what this needs
 fn std::ops::impl#13::within_step	elaboration: no fact in scope proves what this needs
-fn std::ops::impl#13::next	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::ops::impl#13::next	elaboration: an operand of this type is not supported yet
 fn std::option::Option::is_some	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::option::Option::is_none	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::option::Option::unwrap	typed trees: a call of a runtime function in logical code
@@ -1298,7 +1298,7 @@ fn std::prim::impl#329::not_value_eq	uses: it uses `std::ops::Not::not_value`, w
 fn std::result::Result::is_ok	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::result::Result::is_err	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::result::Result::unwrap	typed trees: a call of a runtime function in logical code
-fn std::result::Result::or_abort	the chapter 13 checker: the value has another type
+fn std::result::Result::or_abort	elaboration: an operand of this type is not supported yet
 fn std::result::impl#1::eq	the chapter 13 checker: std::result::impl#1::eq does not have the signature of std::cmp::PartialEq::eq
 fn std::result::impl#3::partial_cmp	uses: it uses `std::cmp::PartialOrd`, which is not covered
 fn std::result::impl#4::cmp	uses: it uses `std::cmp::Ord`, which is not covered

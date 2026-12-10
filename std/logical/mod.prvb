@@ -51,62 +51,74 @@ pub logic fn count_finite(a: Int, w: Nat) -> Nat {
 // Each trait is named for its result.
 
 // `a + b`
+#[attr(Lang { item: "logic.sum" })]
 pub trait Sum<Rhs = Self> {
     type Output;
     logic fn sum(a: Self, b: Rhs) -> Output;
 }
 // `a - b`
+#[attr(Lang { item: "logic.difference" })]
 pub trait Difference<Rhs = Self> {
     type Output;
     logic fn difference(a: Self, b: Rhs) -> Output;
 }
 // `a * b`
+#[attr(Lang { item: "logic.product" })]
 pub trait Product<Rhs = Self> {
     type Output;
     logic fn product(a: Self, b: Rhs) -> Output;
 }
 // `a / b`
+#[attr(Lang { item: "logic.quotient" })]
 pub trait Quotient<Rhs = Self> {
     type Output;
     logic fn quotient(a: Self, b: Rhs) -> Output;
 }
 // `a % b`
+#[attr(Lang { item: "logic.remainder" })]
 pub trait Remainder<Rhs = Self> {
     type Output;
     logic fn remainder(a: Self, b: Rhs) -> Output;
 }
 // `-a`
+#[attr(Lang { item: "logic.negation" })]
 pub trait Negation {
     type Output;
     logic fn negation(a: Self) -> Output;
 }
 // `a & b`: on bits, the positions set in both
+#[attr(Lang { item: "logic.intersection" })]
 pub trait Intersection<Rhs = Self> {
     type Output;
     logic fn intersection(a: Self, b: Rhs) -> Output;
 }
 // `a | b`: the positions set in either. The member is `unite`, since
 // `union` is a keyword.
+#[attr(Lang { item: "logic.union" })]
 pub trait Union<Rhs = Self> {
     type Output;
     logic fn unite(a: Self, b: Rhs) -> Output;
 }
 // `a ^ b`: the positions set in exactly one
+#[attr(Lang { item: "logic.symmetric_difference" })]
 pub trait SymmetricDifference<Rhs = Self> {
     type Output;
     logic fn symmetric_difference(a: Self, b: Rhs) -> Output;
 }
 // `a << n`
+#[attr(Lang { item: "logic.shift_left" })]
 pub trait ShiftLeft<Rhs = Self> {
     type Output;
     logic fn shift_left(a: Self, n: Rhs) -> Output;
 }
 // `a >> n`
+#[attr(Lang { item: "logic.shift_right" })]
 pub trait ShiftRight<Rhs = Self> {
     type Output;
     logic fn shift_right(a: Self, n: Rhs) -> Output;
 }
 // `!a`: the positions not set
+#[attr(Lang { item: "logic.complement" })]
 pub trait Complement {
     type Output;
     logic fn complement(a: Self) -> Output;
