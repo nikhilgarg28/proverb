@@ -218,6 +218,7 @@ pub(crate) fn decode_lowered(bytes: &[u8], decl: Node<'_>) -> Option<(bool, Lowe
 /// and their definitions are admitted by the kernel again.
 pub(crate) struct ProofCache<'a> {
     store: &'a dyn SourceCache,
+    current: Option<&'a Current<'a>>,
     admitted: Hasher,
     pub reuse: Reuse,
 }
@@ -234,9 +235,10 @@ pub(crate) struct ProofSnapshot {
 }
 
 impl<'a> ProofCache<'a> {
-    pub fn new(store: &'a dyn SourceCache) -> Self {
+    pub fn new(store: &'a dyn SourceCache, current: Option<&'a Current<'a>>) -> Self {
         Self {
             store,
+            current,
             admitted: Hasher::new(),
             reuse: Reuse::default(),
         }
@@ -245,6 +247,24 @@ impl<'a> ProofCache<'a> {
     pub fn observe(&mut self, definition: &Definition) {
         serde_json::to_writer(&mut self.admitted, definition)
             .expect("logical definitions are serializable");
+    }
+
+    /// A function's text with the revisions of what its typed body read
+    /// (RFC 0056): what its proofs start from, besides the definitions
+    /// admitted before them.
+    pub fn source(
+        &self,
+        checked: &Checked,
+        resolved: &Resolved,
+        function: FnId,
+    ) -> Option<Revision> {
+        let current = self.current?;
+        let f = &checked.sigs.fns[function.0 as usize];
+        let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
+        let mut hash = Hasher::new();
+        hash.update(&current.content(f.file, decl));
+        hash.update(&current.list(checked.body_keys(function)?)?);
+        Some(*hash.finalize().as_bytes())
     }
 
     pub fn key(&self, source: Revision, input: &impl Serialize) -> Revision {
