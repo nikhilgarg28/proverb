@@ -361,4 +361,8 @@ builds use the direct backend, bounded
 cross-item optimization and reusable objects; a warm watch service may
 retain query state. Execution filtering never changes which active source
 is well typed in a selected target. Successful prior executions are not
-reused as fresh test results without an explicit future policy.
+reused as fresh test results, except that a test whose executable code, the
+code it reaches, its declared inputs and its configuration are unchanged may
+report its previous result, marked as cached; asking to rerun runs it. A
+test that reads undeclared files, environment or time is never reused. This
+is a proposed revision under RFC 0013.
