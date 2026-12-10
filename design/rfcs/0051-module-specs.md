@@ -158,16 +158,27 @@ A declared `impl` lists its head, the value of each associated type, and
 the members it supplies. A member it does not list uses the trait's
 default.
 
-`trusted "reason"` and `extern` are part of a function's signature. They
-are written in the spec and repeated when the function is restated, and
-neither may appear on a function the spec does not declare. The body may
-be in either block. So a frozen spec lists every function that rests on
+For restating, `trusted "reason"` and `extern` are part of a function's
+signature. They are written in the spec and repeated when the function is
+restated. The body may be in either block. No function inside an
+implementation is `trusted` unless the spec declares it
+(`mod.spec.private`). So a frozen spec lists every function that rests on
 an assumption, with its reason and contract; a private trusted helper
 costs one declaration line in the spec. The `assume!` sites themselves
-stay in the trust report. An `extern` function is declared for the reason
-a trait implementation is: it exports a C symbol, which no visibility
-modifier controls. Whether a function that is `extern` and not `pub` is
-exported was not verified against chapter 11.
+stay in the trust report. For the same reason a C import block, whose
+every function is an assumed contract
+([trust.import.all-trusted](../../spec/11-trust-and-c.md)), is written in
+the spec.
+
+`extern` alone adds nothing a client relies on. Only an unrestricted
+`pub extern fn` exports a symbol, and only an unrestricted `pub extern`
+type is published in the C header
+([trust.abi.export](../../spec/11-trust-and-c.md),
+[trust.abi.type.export](../../spec/11-trust-and-c.md)). So an
+implementation may hold a private `extern fn`, such as a callback, and
+may not hold a `pub extern` declaration in a child module. An earlier
+draft required every `extern` function to be declared in the spec, on the
+mistaken reading that each exports a symbol.
 
 A child module declared in a spec is a nested `spec mod`, completed by a
 nested `impl mod` inside the parent's implementation.
@@ -227,9 +238,11 @@ other (`logic.fn.opaque`); writing it there fixes it and does not publish
 it. Publishing is done as RFC 0046 says, by `unfold!` in a signature or a
 lemma.
 
-**The limit on `unfold!`.** Neither a signature nor a logic body written
-in a spec may open a function whose body is in an implementation, of the
-module or of an enclosing one. RFC
+**The limit on `unfold!`.** No `unfold!` written in a spec may open a
+function whose body is inside an implementation, of the module or of an
+enclosing one, unless it is in the body of a function that is not a logic
+function. That covers signatures, logic bodies, proposition arms, alias
+targets and field types. RFC
 0046 expands an `unfold!` in a signature once, and callers see the
 expansion. If a body from the implementation could reach that expansion,
 the contract callers see would change with no spec edit. The limit covers
@@ -317,20 +330,40 @@ list (`syntax.body-to-come`, std only today); this gives it a second use.
 An implementation may add helpers, types, constants, imports, private
 inherent methods on spec types, and plain child modules such as tests.
 Items written directly in it are private because no visibility is written
-there. Two kinds of item could still reach other modules from anywhere
-inside it, including a child module or a declaration local to a body, and
-both are errors unless the spec declares them.
+there.
 
-**Inherent members.** A member of an inherent `impl` for a spec type whose
-visibility reaches outside the module. Without this, a child module could
-write `impl super::Ring { pub fn secret(&self) .. }`.
+The rule is one sentence: nothing written inside an implementation may be
+used or observed outside the module unless the spec declares it.
+Visibility gives most of that for free, since nothing declared inside an
+implementation can be named outside it. Five things escape visibility,
+from anywhere inside an implementation, including a child module or a
+declaration local to a body, and each is an error.
 
-**Declared trait implementations.** A trait implementation, unless its
-trait or a type in its head is not visible outside the module. A trait implementation has no visibility of its own: once it
-exists, every client that can name the trait and the types can use it.
-Undeclared, it would add public surface from the implementation side. The
-rule covers `impl Tag for u32` for the spec's public trait `Tag` as well
-as impls for the spec's types.
+**Trait implementations.** A trait implementation has no visibility of
+its own: once it exists, every client that can name the trait and the
+types can use it, and it takes part in coherence. An undeclared one is an
+error unless the trait cannot be named outside the module, or the
+outermost constructor of the implementing type is declared inside the
+implementation. `impl Tag for Hidden` is private in effect. `impl Tag for
+u32` adds surface, and `impl Tag for Pair<Hidden>` would decide whether a
+client's `impl<T> Tag for Pair<T>` is coherent, so both must be declared;
+the second cannot be, because a spec cannot name `Hidden`.
+
+**Inherent members.** A member of an inherent `impl` for any type that
+can be named outside the module, when its written visibility is wider
+than the module. Without this a child module could write
+`impl super::Ring { pub fn secret(&self) .. }`, or add a public method to
+a type of another module and so change which method a contract there
+selects.
+
+**Trusted functions, C import blocks, and `pub extern` declarations**, as
+above.
+
+A `spec mod` is not written inside an implementation. A private pair
+there would have a spec that names the implementation's own items, which
+`mod.spec.closed` forbids, and its trusted declarations would be missing
+from the module's spec. Allowing it later needs both rules to speak of
+the outermost spec.
 
 The rule stops at the module. Another module of the crate, or another
 crate, may implement a trait for a spec type under the ordinary coherence
@@ -396,12 +429,12 @@ paper example awaiting syntax; none has been run.
 |---|---|
 | `mod.spec` | `litmus-packages/module-specs/configured-implementations.accept.json`, `litmus-packages/module-specs/nested-spec.accept.json`, `litmus-packages/module-specs/pair.accept.json`, `litmus-packages/module-specs/trait-impl-elsewhere.accept.json`, `litmus-packages/module-specs/different-parent.reject.json`, `litmus-packages/module-specs/impl-without-spec.reject.json`, `litmus-packages/module-specs/mod-beside-spec.reject.json`, `litmus-packages/module-specs/two-implementations.reject.json`, `litmus-packages/module-specs/two-specs.reject.json` |
 | `mod.spec.syntax` | `litmus-packages/module-specs/separate-files.accept.json`, `litmus-packages/module-specs/spec-is-a-name.accept.json`, `litmus-packages/module-specs/same-file.reject.json`, `litmus-packages/module-specs/visibility-on-impl-mod.reject.json` |
-| `mod.spec.items` | `litmus-packages/module-specs/extern-declared.accept.json`, `litmus-packages/module-specs/inherent-impl.accept.json`, `litmus-packages/module-specs/items.accept.json`, `litmus-packages/module-specs/nested-spec.accept.json`, `litmus-packages/module-specs/trusted-declared.accept.json`, `litmus-packages/module-specs/extern-struct-open.reject.json`, `litmus-packages/module-specs/extern-undeclared.reject.json`, `litmus-packages/module-specs/impl-mod-in-spec.reject.json`, `litmus-packages/module-specs/plain-mod-in-spec.reject.json`, `litmus-packages/module-specs/trusted-helper-undeclared.reject.json` |
-| `mod.spec.closed` | `litmus-packages/module-specs/body-in-spec.accept.json`, `litmus-packages/module-specs/spec-body-uses-implementation-import.accept.json`, `litmus-packages/module-specs/spec-import-shared.accept.json`, `litmus-packages/module-specs/implementation-shadows-spec-name.reject.json`, `litmus-packages/module-specs/nested-spec-names-outer-implementation.reject.json`, `litmus-packages/module-specs/spec-field-of-implementation-type.reject.json`, `litmus-packages/module-specs/spec-names-implementation-constant.reject.json`, `litmus-packages/module-specs/spec-reexports-implementation-item.reject.json`, `litmus-packages/module-specs/spec-uses-implementation-import.reject.json` |
-| `mod.spec.final` | `litmus-packages/module-specs/body-in-spec.accept.json`, `litmus-packages/module-specs/unfold-spec-body.accept.json`, `litmus-packages/module-specs/body-written-again.reject.json`, `litmus-packages/module-specs/constant-written-again.reject.json`, `litmus-packages/module-specs/nested-spec-opens-outer-implementation.reject.json`, `litmus-packages/module-specs/unfold-implementation-body.reject.json`, `litmus-packages/module-specs/unfold-through-spec-body.reject.json` |
-| `mod.spec.restate` | `litmus-packages/module-specs/child-module-visibility.accept.json`, `litmus-packages/module-specs/extern-declared.accept.json`, `litmus-packages/module-specs/inherent-impl.accept.json`, `litmus-packages/module-specs/pair.accept.json`, `litmus-packages/module-specs/renamed-binders.accept.json`, `litmus-packages/module-specs/trusted-declared.accept.json`, `litmus-packages/module-specs/contract-differs.reject.json`, `litmus-packages/module-specs/contract-missing.reject.json`, `litmus-packages/module-specs/field-visibility-in-implementation.reject.json`, `litmus-packages/module-specs/member-visibility-in-implementation.reject.json`, `litmus-packages/module-specs/trusted-in-implementation.reject.json`, `litmus-packages/module-specs/trusted-reason-differs.reject.json`, `litmus-packages/module-specs/unlisted-default-supplied.reject.json`, `litmus-packages/module-specs/visibility-in-implementation.reject.json` |
+| `mod.spec.items` | `litmus-packages/module-specs/c-import-in-spec.accept.json`, `litmus-packages/module-specs/extern-declared.accept.json`, `litmus-packages/module-specs/inherent-impl.accept.json`, `litmus-packages/module-specs/items.accept.json`, `litmus-packages/module-specs/nested-spec.accept.json`, `litmus-packages/module-specs/trusted-declared.accept.json`, `litmus-packages/module-specs/extern-struct-open.reject.json`, `litmus-packages/module-specs/impl-mod-in-spec.reject.json`, `litmus-packages/module-specs/plain-mod-in-spec.reject.json` |
+| `mod.spec.closed` | `litmus-packages/module-specs/body-in-spec.accept.json`, `litmus-packages/module-specs/spec-body-uses-implementation-import.accept.json`, `litmus-packages/module-specs/spec-import-shared.accept.json`, `litmus-packages/module-specs/hidden-field-in-spec-contract.reject.json`, `litmus-packages/module-specs/implementation-shadows-spec-name.reject.json`, `litmus-packages/module-specs/member-lookup-through-implementation-import.reject.json`, `litmus-packages/module-specs/nested-spec-names-outer-implementation.reject.json`, `litmus-packages/module-specs/spec-field-of-implementation-type.reject.json`, `litmus-packages/module-specs/spec-names-implementation-constant.reject.json`, `litmus-packages/module-specs/spec-reexports-implementation-item.reject.json`, `litmus-packages/module-specs/spec-uses-implementation-import.reject.json` |
+| `mod.spec.final` | `litmus-packages/module-specs/body-in-spec.accept.json`, `litmus-packages/module-specs/unfold-spec-body.accept.json`, `litmus-packages/module-specs/body-written-again.reject.json`, `litmus-packages/module-specs/constant-written-again.reject.json`, `litmus-packages/module-specs/nested-spec-opens-outer-implementation.reject.json`, `litmus-packages/module-specs/unfold-implementation-body.reject.json`, `litmus-packages/module-specs/unfold-in-alias.reject.json`, `litmus-packages/module-specs/unfold-through-spec-body.reject.json` |
+| `mod.spec.restate` | `litmus-packages/module-specs/child-module-visibility.accept.json`, `litmus-packages/module-specs/extern-declared.accept.json`, `litmus-packages/module-specs/inherent-impl.accept.json`, `litmus-packages/module-specs/pair.accept.json`, `litmus-packages/module-specs/renamed-binders.accept.json`, `litmus-packages/module-specs/trusted-declared.accept.json`, `litmus-packages/module-specs/contract-differs.reject.json`, `litmus-packages/module-specs/contract-missing.reject.json`, `litmus-packages/module-specs/field-visibility-in-implementation.reject.json`, `litmus-packages/module-specs/member-visibility-in-implementation.reject.json`, `litmus-packages/module-specs/trusted-in-implementation.reject.json`, `litmus-packages/module-specs/trusted-mark-missing.reject.json`, `litmus-packages/module-specs/trusted-reason-differs.reject.json`, `litmus-packages/module-specs/unlisted-default-supplied.reject.json`, `litmus-packages/module-specs/visibility-in-implementation.reject.json` |
 | `mod.spec.fields` | `litmus-packages/module-specs/hidden-fields.accept.json`, `litmus-packages/module-specs/model-compared.accept.json`, `litmus-packages/module-specs/size-of-whole-struct.accept.json`, `litmus-packages/module-specs/hidden-field-named.reject.json`, `litmus-packages/module-specs/layout-before-implementation.reject.json`, `litmus-packages/module-specs/listed-field-missing.reject.json`, `litmus-packages/module-specs/listed-field-type-differs.reject.json`, `litmus-packages/module-specs/open-struct-missing.reject.json`, `litmus-packages/module-specs/struct-literal-outside.reject.json` |
-| `mod.spec.private` | `litmus-packages/module-specs/body-in-spec.accept.json`, `litmus-packages/module-specs/child-module-visibility.accept.json`, `litmus-packages/module-specs/inherent-impl.accept.json`, `litmus-packages/module-specs/private-extras.accept.json`, `litmus-packages/module-specs/trait-impl-elsewhere.accept.json`, `litmus-packages/module-specs/extra-used-outside.reject.json`, `litmus-packages/module-specs/private-method-outside.reject.json`, `litmus-packages/module-specs/public-method-in-child-module.reject.json`, `litmus-packages/module-specs/public-trait-for-other-type.reject.json`, `litmus-packages/module-specs/trait-impl-in-child-module.reject.json`, `litmus-packages/module-specs/undeclared-trait-impl.reject.json` |
+| `mod.spec.private` | `litmus-packages/module-specs/body-in-spec.accept.json`, `litmus-packages/module-specs/child-module-visibility.accept.json`, `litmus-packages/module-specs/extern-private.accept.json`, `litmus-packages/module-specs/inherent-impl.accept.json`, `litmus-packages/module-specs/module-wide-method-in-child-module.accept.json`, `litmus-packages/module-specs/private-extras.accept.json`, `litmus-packages/module-specs/private-trait-for-spec-type.accept.json`, `litmus-packages/module-specs/public-trait-for-private-type.accept.json`, `litmus-packages/module-specs/public-trait-for-type-in-child-module.accept.json`, `litmus-packages/module-specs/trait-impl-elsewhere.accept.json`, `litmus-packages/module-specs/c-import-in-implementation.reject.json`, `litmus-packages/module-specs/extra-used-outside.reject.json`, `litmus-packages/module-specs/private-method-outside.reject.json`, `litmus-packages/module-specs/private-type-inside-head.reject.json`, `litmus-packages/module-specs/public-extern-in-child-module.reject.json`, `litmus-packages/module-specs/public-method-in-child-module.reject.json`, `litmus-packages/module-specs/public-method-on-other-type.reject.json`, `litmus-packages/module-specs/public-trait-for-other-type.reject.json`, `litmus-packages/module-specs/spec-inside-implementation.reject.json`, `litmus-packages/module-specs/trait-impl-in-child-module.reject.json`, `litmus-packages/module-specs/trusted-helper-undeclared.reject.json`, `litmus-packages/module-specs/trusted-in-child-module.reject.json`, `litmus-packages/module-specs/undeclared-trait-impl.reject.json` |
 | `mod.spec.complete` | `litmus-packages/module-specs/client-before-implementation.accept.json`, `litmus-packages/module-specs/spec-alone.accept.json`, `litmus-packages/module-specs/layout-before-implementation.reject.json`, `litmus-packages/module-specs/nested-implementation-missing.reject.json`, `litmus-packages/module-specs/open-struct-missing.reject.json`, `litmus-packages/module-specs/unused-item-missing.reject.json` |
 
 The revisions to existing rules are listed at the end of chapter 51 and
@@ -412,12 +445,12 @@ not on `main`.
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | Coherence and the orphan rule are unchanged. A declared `impl` gives each associated type its value. Trait impls and outward-visible inherent members inside an implementation are declared in the spec; an unlisted trait default cannot be supplied |
-| Contracts, logic and proofs | Callers see the spec's signatures. Opacity and `unfold!` access are RFC 0008's and RFC 0046's, with the limit on `unfold!` in spec signatures and spec logic bodies. An open lemma is never assumed. A lemma about a hidden logic function is therefore an open function, proved in the implementation |
+| Types and interfaces | Coherence and the orphan rule are unchanged. A declared `impl` gives each associated type its value. Trait impls and outward-visible inherent members inside an implementation are declared in the spec, with the exceptions of `mod.spec.private`; an unlisted trait default cannot be supplied |
+| Contracts, logic and proofs | Callers see the spec's signatures. Opacity and `unfold!` access are RFC 0008's and RFC 0046's, with the limit on `unfold!` in a spec outside runtime bodies. An open lemma is never assumed. A lemma about a hidden logic function is therefore an open function, proved in the implementation |
 | Ownership and permissions | None. Classes and `Drop` of an open struct are declared in the spec and checked against the whole struct |
 | Erasure and runtime behavior | None. No dispatch, wrapper or indirection. The merged module is what is compiled |
 | Modules, compilation and caching | The spec, with the fields of its open structs, is the module's declaration signature. `mod.spec.closed` means it can be resolved without the implementation. No caching gain over a plain module is claimed. Each open signature is parsed, resolved and compared twice |
-| C interoperability | An `extern` function is declared in the spec and may be open. An `extern` struct is written whole. An open function is not an imported declaration |
+| C interoperability | C import blocks and `pub extern` declarations are written in the spec; an `extern` function there may be open. A private `extern fn` may be in the implementation. An `extern` struct is written whole. An open function is not an imported declaration |
 | Diagnostics | A mismatch points at both copies and the first part that differs. A missing item points at the spec. Messages use the words "spec" and "implementation" |
 | Trust model and Lean model | No trust entry. The model needs pairing, restating and completeness as a check before the merged module is formed; the merged module is checked by the existing model |
 | Finite types and impl termination (RFC 0045, RFC 0044) | Run on the merged module, where every struct is whole. Finiteness of a client type can depend on hidden fields (`mod.spec.fields`) |
@@ -465,9 +498,17 @@ Written from memory; the sources were not re-read for this draft.
 
 The owner's decisions are queued in
 [module-specs](../../issues/module-specs.md). The owner agreed to S1 to
-S15 as recommended in the review thread on 2026-12-10. That agreement
+S15 in the review thread and project chat on 2026-12-10. That agreement
 shaped the proposal; acceptance of the RFC is still his separate
-decision.
+decision. S16 to S19 come from the third review and are not yet confirmed
+by him.
+
+One gap is known and open. A trait with other implementations cannot
+become a derived trait ([gen.impl.no-blanket](../../spec/07-generics.md)).
+If another module may write the one blanket implementation of a trait it
+does not declare, a hidden `impl Tag for Hidden` decides whether that
+blanket implementation is accepted. Whether the language allows such a
+blanket implementation was not established.
 
 Not settled by this RFC, and blocking only themselves: hidden type
 members, hidden constants, trait associated constants, pairing across
@@ -527,9 +568,40 @@ declaration in the spec), gaps in
 the restating relation and the hidden-field facts, and several sentences
 the rules did not support. Each is answered in the issue log.
 
-Limits of both reviews: nothing was parsed or run; RFC 0050, RFC 0018 and
+A third fresh reviewer read commit `57cdef5b`, limited to
+`mod.spec.closed`, the `unfold!` limit, `mod.spec.private` and the
+`trusted` and `extern` text. It found two more holes of the same kind and
+three that depend on a reading, each now closed:
+
+- A child module of an implementation could add a public inherent method
+  to a type of another module, and so change the method a contract of
+  that module selects. `mod.spec.private` now covers every type.
+- `impl Tag for Vec<Hidden>` was allowed and decided whether a client's
+  `impl<T> Tag for Vec<T>` is coherent. The exception is now the outermost
+  constructor only.
+- A C import block in an implementation added assumed contracts. It is
+  now written in the spec.
+- The `unfold!` limit named signatures and logic bodies and missed
+  proposition arms and alias targets. It is now stated for everything but
+  runtime bodies.
+- A `pub extern` type in a child module was published in the C header.
+  Now an error.
+
+It also found that the reason given for constraining a private
+`extern fn` contradicted chapter 11 (the constraint is removed), that a
+trait imported in the implementation could take part in member lookup in
+a spec, that a private pair inside an implementation had no stated
+status, that "visible outside the module" was undefined, and that one
+example was rejected by two rules. Each is answered in the issue log.
+
+`mod.spec.private` was a list of channels, and each review found one the
+list omitted. It is now stated as one sentence with the list derived from
+it. That restatement, and the fixes above, have not been reviewed.
+
+Limits of the reviews: nothing was parsed or run; RFC 0050, RFC 0018 and
 the full records of RFC 0028 and RFC 0041 were not read; expected error
-texts were not compared with the compiler's wording. The text as it now
-stands has not been reviewed again, and two rounds each found holes in the
-rule that keeps a spec independent of its implementation. The RFC is
-`draft` until a third pass over that rule finds none.
+texts were not compared with the compiler's wording; the order of
+receiver candidates in method lookup was not found in the specification;
+macros, derives and `derive impl` inside an implementation were not
+examined. Three rounds each found holes in the rules that keep a spec
+independent of its implementation, so more may remain.

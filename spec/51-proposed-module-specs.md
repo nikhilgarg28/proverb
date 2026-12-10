@@ -61,13 +61,20 @@ A spec holds the declarations of its module. Each item is *complete* or
 | A struct with named fields, not `extern` | Its field list has no `..` | The last entry of its field list is `..` |
 | Every other declaration: tuple struct, enum, union, trait, type alias, constant, static, import, re-export, proposition, permission | Always | Never |
 
-`trusted "reason"` and `extern` are part of a function's signature. A
-function that has either mark is declared in the spec, open or complete,
-with the mark; no function written anywhere inside an implementation has
-either mark unless the spec declares it so. An open function that is not
-marked `trusted` assumes nothing
-([trust.import.contract](11-trust-and-c.md)); one that is marked assumes
-only what its body does under [trust.assume.local](11-trust-and-c.md).
+For restating (`mod.spec.restate`), `trusted "reason"` and `extern` are
+part of a function's signature: the spec writes the mark and the
+implementation repeats it. An open function that is not marked `trusted`
+assumes nothing ([trust.import.contract](11-trust-and-c.md)); one that is
+marked assumes only what its body does under
+[trust.assume.local](11-trust-and-c.md). What an implementation may not
+add on its own, `trusted` functions among it, is in `mod.spec.private`.
+
+A C import block, `use "header" { .. }`, is written in a spec whole.
+
+In std, a function in a spec that is marked `trusted` and ends in `;` is
+the complete trusted declaration of
+[mod.std.trusted](16-modules.md), and the implementation does not write
+it. A trusted function of std that has a body has it in the spec.
 
 A declared `impl`, inherent or for a trait, is written with its head and
 where-clauses, the value of each associated type, and each member the
@@ -83,15 +90,23 @@ module.
 r[mod.spec.closed]
 Names in a spec are resolved as in the merged module. Outside function
 bodies, it is an error for anything written in a spec to resolve to a
-declaration or an import written in an implementation: the `impl mod` of
-that module or of any enclosing module that has a spec, or a plain child
-module of such an implementation. This holds for an unqualified name, for
-a path through `self`, `super` or `crate`, and for a method or other
-member selected by a call or projection. It covers signatures and
-contracts, field types, the initializers of constants and statics, the
+declaration or an import written *inside an implementation*: textually
+inside the `impl mod` of that module or of any module whose spec encloses
+this spec, at any depth, so in a plain child module, a nested `impl mod`
+or a body there. This holds for an unqualified name, for a path through
+`self`, `super` or `crate`, and for a method or other member selected by a
+call or projection. A trait is a candidate for member lookup in a spec,
+outside function bodies, only if it is in scope without any import written
+inside an implementation. The rule covers signatures and contracts, field
+types, proposition arms, the initializers of constants and statics, the
 targets of aliases and re-exports, the heads, where-clauses and associated
-types of declared `impl`s, and attributes. The rule rejects; it never
-makes a name mean something other than it means in the merged module.
+types of declared `impl`s, and attributes other than those written with a
+body (`mod.spec.restate`). The rule rejects; it never makes a name mean
+something other than it means in the merged module.
+
+A member that another module's implementation adds to a type cannot be
+selected in a spec either: `mod.spec.private` rejects every such member
+that this spec could see.
 
 A function body written in a spec may name what an implementation
 declares, as a body in the implementation may. An import written in a
@@ -102,12 +117,13 @@ A complete item is written once, in the spec. The implementation does not
 write it again, with the same text or another. A function body in a spec
 is checked as any body of the module is.
 
-Neither a signature nor a logic function body written in a spec may
-`unfold!` a function whose body is written in an implementation: the
-`impl mod` of that module or of any enclosing module that has a spec. The
-error is at the `unfold!`. So the expansion of an `unfold!`
-in a spec signature contains no body from the implementation, directly or
-through a body it opens.
+No `unfold!` written in a spec may open a function whose body is written
+inside an implementation (`mod.spec.closed`), unless the `unfold!` is in
+the body of a function that is not a logic function. The limit so covers
+signatures, logic function bodies, proposition arms, alias targets, field
+types and every other place a spec can write one. The error is at the
+`unfold!`. So the expansion of an `unfold!` that a client can see contains
+no body from an implementation, directly or through a body it opens.
 
 ## What an implementation holds
 
@@ -167,16 +183,34 @@ private to the module and its descendants ([mod.vis.default](16-modules.md)).
 It may be a function, a type, a constant, a static, an import, a member of
 an inherent `impl` the spec does not list, or a plain child module, such
 as a test module. A plain child module written in an implementation
-follows the ordinary rules inside, except as this chapter says.
+follows the ordinary rules inside, except as this chapter says. No
+`spec mod` is written inside an implementation.
 
-Two kinds of item written anywhere inside an implementation, including a
-plain child module and a declaration local to a body, add to what other
-modules can use, and are errors unless the spec declares them:
+Nothing written inside an implementation (`mod.spec.closed`) may be used
+or observed outside the module unless the spec declares it. A type or
+trait *can be named outside the module* when it is declared outside the
+module, or in the module's spec or a spec nested in it with a visibility
+wider than the module. Nothing declared inside an implementation can be
+named outside it. The following, written anywhere inside an
+implementation, are errors:
 
-- an implementation of a trait, unless the trait or a type in its head is
-  not visible outside the module;
-- a member of an inherent `impl` for a type the spec declares, if its
-  visibility reaches outside the module.
+- an implementation of a trait that the spec does not declare, unless the
+  trait cannot be named outside the module, or the outermost type
+  constructor of the implementing type is declared inside the
+  implementation. Such an impl overlaps no impl another module can write
+  ([gen.impl.no-blanket](07-generics.md));
+- a member of an inherent `impl` that the spec does not declare, for a
+  type that can be named outside the module, when the member's written
+  visibility is wider than the module. The type may be one another module
+  declares;
+- a function marked `trusted` that the spec does not declare, a local
+  function included;
+- a C import block;
+- an `extern` function or `extern` type declared with unrestricted `pub`,
+  which would publish a symbol or a header declaration
+  ([trust.abi.export](11-trust-and-c.md),
+  [trust.abi.type.export](11-trust-and-c.md)). An `extern` function with
+  no public symbol is an ordinary private item.
 
 ## Completeness
 

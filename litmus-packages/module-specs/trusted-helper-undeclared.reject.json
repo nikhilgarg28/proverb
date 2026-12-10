@@ -1,7 +1,7 @@
 {
   "question": "Is a trusted helper rejected when it is written in the implementation and the spec does not declare it?",
   "spec": [
-    "mod.spec.items"
+    "mod.spec.private"
   ],
   "rfc": "0051",
   "entry": "app",

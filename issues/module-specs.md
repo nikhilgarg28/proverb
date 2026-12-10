@@ -15,8 +15,9 @@ S1 to S15 record what the owner agreed to in the review thread on
 2026-12-10. They are part of the proposal and are not an acceptance of
 it. S9 to S11 were put to him before the adversarial review, and S12 to
 S15 come from it. The second review tightened S10, S12 and S14 after he
-agreed to them; the tightened wording is marked in the table and is not
-yet confirmed by him.
+agreed to them; he confirmed the tightened S10 and S12 and a smaller S14
+in the project chat. S16 to S19 come from the third review, revise S9,
+S10, S12 and S14, and are not yet confirmed by him.
 
 | Decision | Proposal | Alternative |
 |---|---|---|
@@ -35,13 +36,19 @@ yet confirmed by him.
 | S13: incomplete modules | Checking succeeds and reports them; the package is not built, tested, run or depended on | An error at check, which removes "clients before bodies"; or allowed in dependencies |
 | S14: `trusted` and `extern` | Part of a function's signature: written in the spec, repeated when restating, and on no function the spec does not declare. The body may be in either block. An `extern` struct cannot be open | Bodies of such functions required in the spec; or undeclared `trusted` helpers allowed in the implementation |
 | S15: trait defaults | An implementation may not supply a trait member the spec's declared impl leaves to the default | Allowed, as in a regular module |
+| S16: one rule for what an implementation may add | Nothing written inside an implementation is used or observed outside the module unless the spec declares it. Derived cases: trait impls (unless the trait cannot be named outside, or the outermost constructor of the implementing type is declared in the implementation), outward-visible inherent members for any type, `trusted` functions, C import blocks, `pub extern` declarations. Also: the `unfold!` limit covers every place in a spec except runtime bodies, and a trait imported in an implementation is no candidate for member lookup in a spec | The earlier lists (S9, S10, S12 as worded before), which each review found a way around |
+| S17: `extern` | Revises S14. `extern` is compared when restating, but a private `extern fn` may be written in an implementation undeclared, since it exports nothing (`trust.abi.export`). An unrestricted `pub extern` function or type is never written inside an implementation | Every `extern` function declared in the spec, as S14 said on a mistaken reading of chapter 11 |
+| S18: C import blocks | Written in the spec, never in an implementation, because every imported function is an assumed contract | Allowed in an implementation, which adds trusted contracts the spec does not show; or allowed there with each function also declared in the spec |
+| S19: a spec inside an implementation | Not allowed, for now | Allowed, with "the spec" in S12, S14 and S16 meaning the outermost one |
 
 ## What it blocks
 
 RFC 0051 and every build step under it. S9 to S15 block only the rules
 each names: `mod.spec.final` (S9), `mod.spec.private` (S10),
 `mod.spec.fields` (S11), `mod.spec.closed` (S12), `mod.spec.complete`
-(S13), `mod.spec.items` and `mod.spec.restate` (S14, S15).
+(S13), `mod.spec.items` and `mod.spec.restate` (S14, S15). S16 to S19
+block `mod.spec.private`, and the parts of `mod.spec.closed`,
+`mod.spec.final` and `mod.spec.items` they name.
 
 ## Follow-ups not decided here
 
@@ -188,3 +195,53 @@ he agreed: the marks are part of the signature, a declaration in the spec
 is enough, and neither mark may be on a function the spec does not
 declare.
 
+
+### 2026-12-10, third adversarial review
+
+The owner asked for a third review limited to S10, S12 and S14 before
+deciding. A fresh reviewer read commit `57cdef5b` and reported five
+blockers of the same class (two firm, three depending on a reading) and
+nine further findings. Answers:
+
+1. Blocker: a child module of an implementation could add a public
+   inherent member to a type of another module. Answered in
+   `mod.spec.private`: any type that can be named outside the module.
+2. Blocker: `impl Tag for Vec<Hidden>` was allowed and decided a client's
+   coherence. Answered: the exception is the outermost constructor.
+   Not answered: a client that writes the one blanket implementation of
+   the trait (see the RFC's unresolved questions).
+3. A C import block in an implementation added assumed contracts.
+   Answered: S18.
+4. The `unfold!` limit missed proposition arms, alias targets and other
+   places. Answered: stated for everything but runtime bodies.
+5. A `pub extern` type in a child module was published. Answered: S17.
+6. A trait imported in the implementation, even as `_`, took part in
+   member lookup in a spec. Answered in `mod.spec.closed`.
+7. The reason given for constraining private `extern fn` contradicted
+   `trust.abi.export`. Answered: S17; `extern-undeclared` is replaced by
+   `extern-private.accept`.
+8. A private pair inside an implementation. Answered: S19.
+9. "Visible outside the module" was undefined. Answered: defined in
+   `mod.spec.private` as "can be named outside the module"; a `pub` type
+   in a private child module cannot.
+10. Nested `impl mod`s were missing from "an implementation". Answered:
+    "textually inside, at any depth".
+11. `trusted-in-implementation` was rejected by two rules. Answered: the
+    ban on undeclared trusted functions moved to `mod.spec.private` and
+    applies only to functions the spec does not declare.
+12. std: a trusted `;` function in a spec had two readings. Answered in
+    `mod.spec.items`.
+13. Missing boundary examples. Fifteen added. Still missing: a `crate::`
+    path, an associated type value, a where-clause and a static
+    initializer under `mod.spec.closed`; a trait default logic body under
+    the `unfold!` limit; an impl local to a body; a trusted member of a
+    declared impl. Three examples were drafted and dropped because their
+    sources used forms that could not be checked against a parser.
+14. Notes. Answered: attributes written with a body are exempt from
+    `mod.spec.closed`; the marks are part of the signature "for
+    restating". Kept as costs: no `unfold!` of an implementation body in
+    a lemma body in a spec, and no `trusted` function in a test module of
+    an implementation.
+
+The restated `mod.spec.private` and these fixes have not been reviewed.
+The RFC stays `draft`.

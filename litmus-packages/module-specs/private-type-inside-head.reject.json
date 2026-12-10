@@ -1,0 +1,19 @@
+{
+  "question": "Is an undeclared impl rejected when the private type is only an argument of a type other modules can name?",
+  "spec": [
+    "mod.spec.private"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    pub trait Tag { fn id() -> u32; }\n}\npub struct Pair<T> { pub a: T, pub b: T }\nimpl mod m {\n    struct Hidden { n: u32 }\n    impl Tag for crate::Pair<Hidden> { fn id() -> u32 { 1 } }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "declare `impl Tag for Pair<Hidden>` in the spec"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0051 spec mod / impl mod syntax awaits implementation; paper source."
+  }
+}
