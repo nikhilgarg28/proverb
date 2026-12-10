@@ -1,12 +1,14 @@
 # RFC 0046: `unfold!` names a body, not an equation
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/unfold-term.md
 - **Supersedes:** none
 - **Depends on:** RFC 0008 (explicit logical unfolding, proposed, built),
   RFC 0041 (range loops and restated contracts, accepted)
 
 ## Summary
+
+Accepted by the owner on 2026-12-10, with U1 and U2 as recommended.
 
 The owner decided on 2026-12-10 that `unfold!(f(args))` is a logical
 term: one instantiated layer of `f`'s body at `args`, of `f`'s result
