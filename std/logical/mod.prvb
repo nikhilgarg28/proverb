@@ -195,6 +195,10 @@ pub logic fn get<T>(l: List<T>, i: Nat) -> T
 {
     match l {
         List::Nil => unreachable!(),
-        List::Cons(x, rest) => if i === 0 { x } else { get(rest, i - 1) },
+        List::Cons(x, rest) => {
+            // one layer of `len`: `len(l) === len(rest) + 1`, so `i - 1 < len(rest)`
+            let e = unfold!(len(List::Cons(x, rest)));
+            if i === 0 { x } else { get(rest, i - 1) }
+        }
     }
 }
