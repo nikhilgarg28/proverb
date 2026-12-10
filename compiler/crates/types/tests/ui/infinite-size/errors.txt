@@ -1,0 +1,36 @@
+error[P0248]: `Direct` holds a value of its own type
+ --> app/main.prvb:4:8
+  |
+4 | struct Direct { again: Direct }
+  |        ^^^^^^ a value of this type would be infinitely large
+  |
+  = `Direct`, which holds `Direct`
+help: hold the value behind a pointer, as `Ptr<..>` does
+
+error[P0248]: `Chain` holds a value of its own type
+ --> app/main.prvb:6:6
+  |
+6 | enum Chain { End, Link(u32, Chain) }
+  |      ^^^^^ a value of this type would be infinitely large
+  |
+  = `Chain`, which holds `Chain`
+help: hold the value behind a pointer, as `Ptr<..>` does
+
+error[P0248]: `ThroughArgument` holds a value of its own type
+ --> app/main.prvb:9:8
+  |
+9 | struct ThroughArgument { pair: Pair<u8, ThroughArgument> }
+  |        ^^^^^^^^^^^^^^^ a value of this type would be infinitely large
+  |
+  = `ThroughArgument`, which holds `ThroughArgument`
+help: hold the value behind a pointer, as `Ptr<..>` does
+
+error[P0248]: `Holder` holds a value of its own type
+  --> app/main.prvb:12:8
+   |
+12 | struct Holder<T: Shape> { out: T::Out }
+   |        ^^^^^^ a value of this type would be infinitely large
+   |
+   = `Holder`, which holds the associated type `Shape::Out`, which holds `Holder`
+help: hold the value behind a pointer, as `Ptr<..>` does
+

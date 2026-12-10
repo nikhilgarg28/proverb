@@ -1,0 +1,5 @@
+//~ question: Is an enum rejected when a payload holds the enum itself inline?
+//~ spec: types.decl.finite
+//~ rfc: 0045
+
+enum Chain { End, Link(u32, Chain) } //~ error[P0248]: `Chain` holds a value of its own type
