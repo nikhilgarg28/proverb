@@ -189,7 +189,11 @@ fn names_const(t: &c::Tm, name: &str) -> bool {
 /// has the same shape: first-order, with no unfolding. A variable met
 /// again must match what it was found to be; a mismatch leaves it as is,
 /// and the kernel reports the call.
-fn first_order_match(pattern: &c::Tm, given: &c::Tm, solved: &mut Vec<(String, Option<c::Tm>)>) {
+pub(super) fn first_order_match(
+    pattern: &c::Tm,
+    given: &c::Tm,
+    solved: &mut Vec<(String, Option<c::Tm>)>,
+) {
     match_under(pattern, given, 0, solved)
 }
 
