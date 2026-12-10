@@ -691,7 +691,10 @@ pub(super) fn derive(
             .or_else(|| opening(k, l, goal))
             .or_else(|| super::linear::prove(k, l, goal).ok()),
         ("False", []) => super::linear::prove(k, l, goal).ok(),
-        ("Int.le", [zero, e]) if is_int_zero(zero) => int_nonneg(k, l, e),
+        ("Int.le", [zero, e]) if is_int_zero(zero) => {
+            int_nonneg(k, l, e).or_else(|| super::linear::prove(k, l, goal).ok())
+        }
+        ("Int.le" | "Int.lt", [_, _]) => super::linear::prove(k, l, goal).ok(),
         ("Nat.le", [x, y]) => {
             order(k, l, x, y, ORDER_DEPTH).or_else(|| super::linear::prove(k, l, goal).ok())
         }
