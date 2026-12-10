@@ -7,6 +7,7 @@ mod lean_erase;
 mod messages;
 mod parse_reference;
 mod pipeline;
+mod place_reference;
 mod proof_control;
 mod proof_kernel;
 mod proof_loop;
@@ -50,6 +51,11 @@ fn main() -> ExitCode {
         }
         Some("lean-compare") => match args.get(1) {
             Some(stage) if stage == "erase" => lean_erase::compare(
+                &root,
+                flag(&args, "--only").as_deref(),
+                args.iter().any(|a| a == "--verbose"),
+            ),
+            Some(stage) if stage == "place" => place_reference::compare(
                 &root,
                 flag(&args, "--only").as_deref(),
                 args.iter().any(|a| a == "--verbose"),
@@ -174,7 +180,7 @@ fn usage() -> bool {
          \x20 diff-run [--fuzz <n>] [--backend all|c|cranelift|llvm]  execution against Lean\n\
          \x20 check-core <file>         the core checker on one serialized program\n\
          \x20 lean-compare <stage> [--only <text>] [--verbose]\n\
-         \x20                           a stage against its Lean reference (resolve, types)\n\
+         \x20                           a stage against its Lean reference (parse, resolve, types, place, erase)\n\
          \x20 bench [--record] [--note <text>] [--only <program>]\n\
          \x20                           time the core checker; --record adds to perf/log.jsonl\n\
          \x20 bench-backends [--functions N] [--units N] [--threads N] [--runs N] [--record] [--note TEXT]\n\

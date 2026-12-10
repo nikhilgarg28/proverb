@@ -3931,10 +3931,15 @@ fn implements_drop(sigs: &Sigs, item: ItemId) -> bool {
 /// blocks, then functions, in the order of the signatures. Each is a tree
 /// or why there is none.
 pub fn emit_all(resolved: &Resolved, checked: &crate::Checked) -> Vec<(u32, R<t::TypedDecl>)> {
-    emit_where(resolved, checked, |file| !resolved.world.beside_std(file))
-        .into_iter()
-        .map(|(file, _, tree)| (file, tree))
-        .collect()
+    emit_where(
+        resolved,
+        checked,
+        |file| !resolved.world.beside_std(file),
+        true,
+    )
+    .into_iter()
+    .map(|(file, _, tree)| (file, tree))
+    .collect()
 }
 
 /// The typed trees of the standard library's declarations, in the order
@@ -3955,13 +3960,19 @@ pub fn emit_std_named(
     resolved: &Resolved,
     checked: &crate::Checked,
 ) -> Vec<(u32, String, R<t::TypedDecl>)> {
-    emit_where(resolved, checked, |file| resolved.world.beside_std(file))
+    emit_where(
+        resolved,
+        checked,
+        |file| resolved.world.beside_std(file),
+        true,
+    )
 }
 
 fn emit_where(
     resolved: &Resolved,
     checked: &crate::Checked,
     wanted: impl Fn(FileId) -> bool,
+    place: bool,
 ) -> Vec<(u32, String, R<t::TypedDecl>)> {
     let world = &resolved.world;
     let sigs = &checked.sigs;
@@ -4036,18 +4047,41 @@ fn emit_where(
             tree,
         ));
     }
-    place_macros(resolved, checked, &mut out);
+    if place {
+        place_macros(resolved, checked, &mut out);
+    }
     out
 }
 
-/// Put the typed template of each macro in place of its uses
-/// (`macro.use.expansion`). The templates are those of every package: a
-/// macro is used wherever it is visible.
-fn place_macros(
+/// What placement reads, for the comparison with its reference: the typed
+/// trees of the program's declarations as type checking leaves them, each
+/// use of a macro still a call, and the typed template of each macro by
+/// its path.
+#[allow(clippy::type_complexity)]
+pub fn emit_before_placing(
     resolved: &Resolved,
     checked: &crate::Checked,
-    out: &mut [(u32, String, R<t::TypedDecl>)],
+) -> (
+    Vec<(u32, R<t::TypedDecl>)>,
+    std::collections::BTreeMap<String, R<t::TypedDecl>>,
 ) {
+    let trees = emit_where(
+        resolved,
+        checked,
+        |file| !resolved.world.beside_std(file),
+        false,
+    )
+    .into_iter()
+    .map(|(file, _, tree)| (file, tree))
+    .collect();
+    (trees, templates(resolved, checked))
+}
+
+/// The typed template of each macro, of every package, by its path.
+fn templates(
+    resolved: &Resolved,
+    checked: &crate::Checked,
+) -> std::collections::BTreeMap<String, R<t::TypedDecl>> {
     let sigs = &checked.sigs;
     let mut templates: std::collections::BTreeMap<String, R<t::TypedDecl>> = Default::default();
     for (i, _) in sigs.fns.iter().enumerate().filter(|(_, f)| f.is_macro) {
@@ -4058,6 +4092,18 @@ fn place_macros(
         );
         templates.insert(fn_path(resolved, sigs, id), tree);
     }
+    templates
+}
+
+/// Put the typed template of each macro in place of its uses
+/// (`macro.use.expansion`). The templates are those of every package: a
+/// macro is used wherever it is visible.
+fn place_macros(
+    resolved: &Resolved,
+    checked: &crate::Checked,
+    out: &mut [(u32, String, R<t::TypedDecl>)],
+) {
+    let templates = templates(resolved, checked);
     if templates.is_empty() {
         return;
     }

@@ -144,3 +144,102 @@ fn std_coverage_is_as_recorded() {
         assert_eq!(fs::read_to_string(&recorded).unwrap_or_default(), out);
     }
 }
+
+/// A typed tree as text in which nothing depends on how its tables are
+/// numbered: each type, path and term is written out where it is named,
+/// each local is numbered by where it is first met, and syntax nodes are
+/// left out.
+fn written_out(decl: &proverb_typed::TypedDecl, text: &str, locals: &mut Vec<u32>) -> String {
+    let proverb_typed::DeclKind::Fn(f) = &decl.kind else {
+        panic!("not a function");
+    };
+    let mut out = String::new();
+    let mut rest = text;
+    'scan: while !rest.is_empty() {
+        for kind in ["TyId(", "PathId(", "TermId(", "NodeId(", "LocalId("] {
+            let Some(after) = rest.strip_prefix(kind) else {
+                continue;
+            };
+            let digits = after.chars().take_while(char::is_ascii_digit).count();
+            if digits == 0 || !after[digits..].starts_with(')') {
+                continue;
+            }
+            let n: u32 = after[..digits].parse().unwrap();
+            rest = &after[digits + 1..];
+            out += &match kind {
+                "TyId(" => written_out(decl, &format!("{:?}", decl.tys[n as usize]), locals),
+                "PathId(" => format!("{:?}", decl.paths[n as usize]),
+                "TermId(" => written_out(decl, &format!("{:?}", decl.terms[n as usize]), locals),
+                "NodeId(" => "_".to_string(),
+                _ => match locals.iter().position(|l| *l == n) {
+                    Some(at) => format!("local {at}"),
+                    None => {
+                        locals.push(n);
+                        let l = &f.locals[n as usize];
+                        let ty = written_out(decl, &format!("{:?}", l.ty), locals);
+                        format!(
+                            "local {} ({}{}: {ty})",
+                            locals.len() - 1,
+                            if l.mutable { "mut " } else { "" },
+                            l.name
+                        )
+                    }
+                },
+            };
+            continue 'scan;
+        }
+        let c = rest.chars().next().unwrap();
+        out.push(c);
+        rest = &rest[c.len_utf8()..];
+    }
+    out
+}
+
+/// Placing a macro's template gives the tree of the code written by hand
+/// (`macro.use.expansion`): for each `tests/placed/NAME.prvb`, every
+/// function of `NAME.hand.prvb`, the same program with each use of a
+/// macro written out, has the same tree up to numbering. The hand-written
+/// program goes through none of the placement code.
+#[test]
+fn placed_templates_are_the_code_written_by_hand() {
+    let trees = |path: &PathBuf| {
+        let resolved = resolve(vec![PackageSource::read(path).unwrap()]);
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = check_with_locals(&resolved, 1);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let mut out = std::collections::BTreeMap::new();
+        for (_, tree) in typed_out::emit_all(&resolved, &checked) {
+            let decl = tree.unwrap_or_else(|why| panic!("no tree: {}", why.what));
+            let proverb_typed::DeclKind::Fn(f) = &decl.kind else {
+                continue;
+            };
+            // the package is named after its file
+            let name = decl.paths[decl.path.0 as usize]
+                .split_once("::")
+                .map_or(String::new(), |(_, rest)| rest.to_string());
+            let text = format!("{:?} -> {:?} {:?}", f.params, f.ret, f.body);
+            // a path without the name of its package
+            let package = decl.paths[decl.path.0 as usize]
+                .split_once("::")
+                .map_or(String::new(), |(package, _)| format!("\"{package}::"));
+            let text = written_out(&decl, &text, &mut Vec::new()).replace(&package, "\"");
+            out.insert(name, text);
+        }
+        out
+    };
+    let mut cases: Vec<PathBuf> = fs::read_dir(here().join("tests/placed"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.to_string_lossy().ends_with(".hand.prvb"))
+        .collect();
+    cases.sort();
+    assert!(!cases.is_empty());
+    for hand in cases {
+        let placed = PathBuf::from(hand.to_string_lossy().replace(".hand.prvb", ".prvb"));
+        let (hand, placed) = (trees(&hand), trees(&placed));
+        assert!(!hand.is_empty());
+        for (name, by_hand) in &hand {
+            assert_eq!(placed.get(name), Some(by_hand), "`{name}`");
+        }
+    }
+}

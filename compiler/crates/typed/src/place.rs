@@ -903,6 +903,12 @@ impl<'f> Placer<'f> {
         self.open.pop();
         self.placed += 1;
         self.at = outer;
+        // a body that is its template alone is that template's code
+        if block.stmts.is_empty()
+            && let Some(code) = block.tail
+        {
+            return Ok(*code);
+        }
         Ok(Expr {
             node,
             ty,

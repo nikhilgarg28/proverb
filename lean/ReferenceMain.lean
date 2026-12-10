@@ -16,6 +16,7 @@ import Reference.Resolve
 import Reference.Parse.Lex
 import Reference.Parse.Grammar
 import Reference.Check
+import Reference.Place
 import Reference.ContractLookup
 import Reference.DependentRewrite
 import Reference.Unfolding
@@ -136,6 +137,7 @@ def main (args : List String) : IO UInt32 := do
   match args with
   | ["resolve", inp, out] => run resolve inp out
   | ["types", inp, out] => run types inp out
+  | ["place", inp, out] => run Reference.Place.placeAll inp out
   | ["configuration", inp, out] => run (fun input => do
       let requests ← input.getArr?
       return toJson (← requests.mapM fun request => do

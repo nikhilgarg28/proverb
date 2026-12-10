@@ -993,7 +993,9 @@ dependencies = [
  "proverb-syntax",
  "proverb-target",
  "proverb-testkit",
+ "proverb-typed",
  "proverb-types",
+ "serde",
  "serde_json",
 ]
 
