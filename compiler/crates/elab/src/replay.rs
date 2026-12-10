@@ -4,6 +4,7 @@ use proverb_core::{TypedPostcondition, proof_kernel::Definition};
 use proverb_syntax::Node;
 use proverb_types::{
     Body, Checked, FnId,
+    identity::Identity,
     replay::{Reuse, Revision, SourceCache},
 };
 use serde::{Deserialize, Serialize};
@@ -148,13 +149,13 @@ impl<'a> ProofCache<'a> {
     pub fn read(
         &mut self,
         stage: &'static str,
-        module: usize,
-        slot: usize,
+        archive: Identity,
+        slot: Identity,
         revision: Revision,
     ) -> Option<ProofSnapshot> {
         let hit = self
             .store
-            .read(stage, module, slot, revision)
+            .read(stage, archive, slot, revision)
             .and_then(|bytes| serde_json::from_slice(&bytes).ok());
         self.reuse.reused += usize::from(hit.is_some());
         self.reuse.recomputed += usize::from(hit.is_none());
@@ -164,13 +165,13 @@ impl<'a> ProofCache<'a> {
     pub fn write(
         &self,
         stage: &'static str,
-        module: usize,
-        slot: usize,
+        archive: Identity,
+        slot: Identity,
         revision: Revision,
         snapshot: &ProofSnapshot,
     ) {
         if let Ok(bytes) = serde_json::to_vec(snapshot) {
-            self.store.write(stage, module, slot, revision, bytes);
+            self.store.write(stage, archive, slot, revision, bytes);
         }
     }
 }
