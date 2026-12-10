@@ -3,12 +3,12 @@
 **Proposed by RFC 0008.** The owner authorized implementation in PR #59
 assuming this design will be accepted, and selected proof-producing expressions.
 This chapter states the design; it does not claim complete implementation.
-**RFC 0046 (proposed)** revises `logic.unfold.application`,
+**RFC 0046 (accepted, not built)** revises `logic.unfold.application`,
 `logic.unfold.scope`, `logic.unfold.privacy` and
 `logic.unfold.dependencies`, and adds `logic.unfold.open` and
 `logic.unfold.signature`: `unfold!` names a body rather than proving an
 equation, replacing the proof-producing expression selected earlier.
-Sentences that depend on its open questions are marked (U1) or (U2)
+Sentences marked (U1) or (U2) follow its decided questions
 (`issues/unfold-term.md`).
 
 ## Context and access
