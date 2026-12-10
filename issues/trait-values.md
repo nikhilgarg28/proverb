@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** acceptance of RFC 0012; the parser, Lean model and compiler work for trait values
-- **Rules:** `gen.no-dyn`, `core.syntax.none`, `gen.any.type`, `gen.any.layout`, `gen.any.construct`, `gen.any.prebuilt`, `gen.any.keys`, `gen.any.destructure`, `gen.any.scope`, `gen.any.model`, `gen.any.held`, `gen.any.compile`
+- **Rules:** `gen.no-dyn`, `core.syntax.none`, `gen.any.type`, `gen.any.layout`, `gen.any.construct`, `gen.any.closed`, `gen.any.keys`, `gen.any.destructure`, `gen.any.scope`, `gen.any.model`, `gen.any.held`, `gen.any.compile`
 
 ## Question
 

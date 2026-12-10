@@ -1,7 +1,7 @@
 {
   "question": "Is wrapping a compound type built around a destructured hidden type rejected?",
   "spec": [
-    "gen.any.prebuilt"
+    "gen.any.closed"
   ],
   "rfc": "0012",
   "entry": "app",

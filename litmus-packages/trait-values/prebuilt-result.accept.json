@@ -1,7 +1,7 @@
 {
   "question": "May a logical result that its function declares `Closed` be the argument of a `Closed` logical parameter and so be hidden?",
   "spec": [
-    "gen.any.prebuilt",
+    "gen.any.closed",
     "gen.any.keys"
   ],
   "rfc": "0053",

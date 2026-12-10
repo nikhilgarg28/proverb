@@ -1,7 +1,7 @@
 {
   "question": "Is a `using` key rejected as the argument of a logical parameter bounded `Closed`?",
   "spec": [
-    "gen.any.prebuilt"
+    "gen.any.closed"
   ],
   "rfc": "0053",
   "entry": "app",
