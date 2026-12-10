@@ -14,6 +14,7 @@ mod defaults;
 mod finite;
 mod foreign;
 mod founded;
+pub mod identity;
 pub mod items;
 mod members;
 mod projection;
@@ -67,6 +68,9 @@ pub struct Checked {
     pub structs: FastMap<ItemId, Body>,
     /// Present for bodies checked with source artifact reuse.
     pub revisions: Vec<Option<replay::Revision>>,
+    /// The identities stored results are filed under, when checked with
+    /// source artifact reuse.
+    pub identities: Option<identity::Identities>,
 }
 
 /// Check the bodies of every function of the packages on `threads` threads
@@ -129,8 +133,8 @@ fn run(
     target: proverb_target::Target,
     cache: Option<&dyn replay::SourceCache>,
 ) -> (Checked, SourceReuse) {
-    let revisions = cache.map(|_| replay::Revisions::new(resolved, target));
-    let incremental = cache.zip(revisions.as_ref());
+    let table = cache.map(|_| replay::Revisions::new(resolved, target));
+    let incremental = cache.zip(table.as_ref());
     let (mut sigs, signatures) = if incremental.is_some() {
         items::collect_with_cache(resolved, threads, incremental)
     } else {
@@ -184,7 +188,11 @@ fn run(
         if signature.logic {
             return (check::check_fn(&cx, id), Some((key, None)));
         }
-        if let Some(wire) = cache.read("typed-body", signature.file.0 as usize, i, key)
+        let archive = revisions.identities.file(signature.file);
+        let Some(slot) = revisions.identities.of(signature.file, signature.node) else {
+            return (check::check_fn(&cx, id), None);
+        };
+        if let Some(wire) = cache.read("typed-body", archive, slot, key)
             && let Some(body) = replay::decode_body(&sigs, signature.file, decl, &wire)
         {
             return (body, Some((key, Some(true))));
@@ -192,7 +200,7 @@ fn run(
         let body = check::check_fn(&cx, id);
         let counted = body.body.is_some() || !body.diags.is_empty();
         if let Some(wire) = replay::encode_body(&sigs, decl, &body) {
-            cache.write("typed-body", signature.file.0 as usize, i, key, wire);
+            cache.write("typed-body", archive, slot, key, wire);
         }
         (body, counted.then_some((key, Some(false))))
     });
@@ -288,6 +296,7 @@ fn run(
             associated,
             structs,
             revisions,
+            identities: table.map(|table| table.identities),
         },
         SourceReuse {
             signatures,
