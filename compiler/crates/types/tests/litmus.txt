@@ -14,7 +14,7 @@ core-semantics/incomplete-whole.reject.prvb: P0205
 core-semantics/integer-out-of-range.reject.prvb: P0207
 gen-assoc/abstract-in-generic.reject.prvb: P0200
 gen-assoc/definition-names-itself.reject.prvb: P0236
-gen-assoc/definitions-name-each-other.reject.prvb: P0236
+gen-assoc/definitions-name-each-other.reject.prvb: P0236 P0236
 gen-assoc/linear-item-undeclared.reject.prvb: P0225
 gen-assoc/two-bounds-two-types.reject.prvb: P0200
 gen-impl/overlapping.reject.prvb: P0235

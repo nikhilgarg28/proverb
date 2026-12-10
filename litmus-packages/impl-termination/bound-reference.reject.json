@@ -1,5 +1,5 @@
 {
-  "question": "May an implementation be bounded on a reference to its parameter when that is not smaller?",
+  "question": "May an implementation be bounded on a type built from its parameter (no type holds a borrow, so an array here) when that is not smaller?",
   "spec": [
     "core.check.impl.founded"
   ],
@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "trait P {}\nstruct Wrap<T> { value: T }\nimpl<T> P for Wrap<T> where &T: P {}\n"
+    "app/src/lib.prvb": "trait P {}\nstruct Wrap<T> { value: T }\nimpl<T> P for Wrap<T> where [T; 1]: P {}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
