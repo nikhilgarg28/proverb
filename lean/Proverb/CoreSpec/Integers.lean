@@ -216,6 +216,14 @@ def intShr : ProofKernel.Definition :=
     .lam "a" int <| .lam "n" nat <|
       casesInt int (.v "a") "m" (ofNat (ap (.c "shr") [.v "m", .v "n"])) (negSucc (ap (.c "shr") [.v "m", .v "n"]))
 
+/-- The floor of `a / p` for an `Int` `a` and a `Nat` `p`: `a >> n` is
+`Int.fdivNat a 2^n`. A negative `-(m + 1)` gives `-(m / p + 1)`. -/
+def intFdivNat : ProofKernel.Definition :=
+  defn "Int.fdivNat" (.pi "_" int (.pi "_" nat int)) <|
+    .lam "a" int <| .lam "p" nat <|
+      casesInt int (.v "a") "m" (ofNat (ap (.c "Nat.div") [.v "m", .v "p"]))
+        (negSucc (ap (.c "Nat.div") [.v "m", .v "p"]))
+
 def bool : N := .c "Bool"
 def no : N := .c "Bool.false"
 def yes : N := .c "Bool.true"
@@ -618,7 +626,7 @@ def fitsAll : List ProofKernel.Definition :=
 /-- The definitions, each after those it names. -/
 def definitions : List ProofKernel.Definition :=
   fitsAll ++ [modGo, divGo, natMod, natDiv, bitwiseGo, natLand, natLor, natXor, order false, order true, negOfNat, subNatNat, neg, add, sub, mul, tdiv, tmod, pow2, toNat, shl, shr,
-   intLand, intLor, intXor, intLnot, intShl, intShr, toBits,
+   intLand, intLor, intXor, intLnot, intShl, intShr, intFdivNat, toBits,
    boolNot, boolAnd, boolOr, intBeq, intOrder false, intOrder true,
    beqSound, zeroLe, succLeSucc, bleSound, intBeqSound, intOrderSound false, intOrderSound true,
    natRefl "Nat.beq", natRefl "Nat.ble", beqComplete, bleStep, bleComplete, intBeqComplete,

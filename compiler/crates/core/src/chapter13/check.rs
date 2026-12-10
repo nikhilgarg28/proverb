@@ -726,7 +726,8 @@ impl<'k, 'p> Checker<'k, 'p> {
     fn call_result(&self, fs: &FnSig, inst: &Inst, r: &str) -> Tm {
         let ins: Vec<(&str, &Ty)> = fs.params.iter().map(|p| (p.0.as_str(), &p.1.1)).collect();
         let proofs: Vec<&str> = fs.needs.iter().map(|q| q.name.as_str()).collect();
-        match fs.intrinsic.and_then(|i| prim_value(i, &ins, &proofs)) {
+        let pow = self.k.program.lang.pow_name();
+        match fs.intrinsic.and_then(|i| prim_value(pow, i, &ins, &proofs)) {
             Some(v) => self.k.subst_tm(inst, &v),
             None => var(r),
         }
@@ -3793,8 +3794,18 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
 /// `+`, `*` or `<<` on unsigned operands gives the snapshot of its exact
 /// result `e`, whose fit `e <= 2^W - 1` comes from the proof parameter
 /// through `Nat.ble.complete` and `Nat.ble.sound`.
-pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> Option<Tm> {
+///
+/// A shift is stated with the power the program names (`Lang.pow`), as
+/// `x * pow 2 n` and `x / pow 2 n`; with none named, its result stays a
+/// fresh variable.
+pub fn prim_value(
+    pow: Option<&str>,
+    i: super::Intrinsic,
+    ins: &[(&str, &Ty)],
+    proofs: &[&str],
+) -> Option<Tm> {
     use super::kernel::{app, apps, c, embed, int_min, int_model, int_of_nat, nat, pow2};
+    let two = |n: Tm| -> Option<Tm> { Some(super::kernel::pow2_of(pow?, n)) };
     use super::{
         ArithOp as A, CmpOp as C, Intrinsic as I, OpMode::Overflowing, OpMode::Proved,
         OpMode::Wrapping,
@@ -3910,11 +3921,9 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
                 A::Add if same => signed_exact(w, apps(c("Int.add", &[]), [x, y]), pf),
                 A::Sub if same => signed_exact(w, apps(c("Int.sub", &[]), [x, y]), pf),
                 A::Mul if same => signed_exact(w, apps(c("Int.mul", &[]), [x, y]), pf),
-                A::Shl if !sb => signed_exact(
-                    w,
-                    apps(c("Int.mul", &[]), [x, int_of_nat(app(c("pow2", &[]), y))]),
-                    pf,
-                ),
+                A::Shl if !sb => {
+                    signed_exact(w, apps(c("Int.mul", &[]), [x, int_of_nat(two(y)?)]), pf)
+                }
                 _ => None,
             };
         }
@@ -3924,7 +3933,7 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
         return match op {
             A::Add if w == wb => exactly(w, apps(c("Nat.add", &[]), [x, y]), pf),
             A::Mul if w == wb => exactly(w, apps(c("Nat.mul", &[]), [x, y]), pf),
-            A::Shl => exactly(w, apps(c("Nat.mul", &[]), [x, app(c("pow2", &[]), y)]), pf),
+            A::Shl => exactly(w, apps(c("Nat.mul", &[]), [x, two(y)?]), pf),
             // `x - y`, `x / y` and `x % y` are at most `x`, so they fit as
             // `x` does.
             A::Sub if w == wb => under(w, a, "Nat.sub", "Nat.sub_le", y),
@@ -3985,11 +3994,8 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
                 apps(c("Int.mul", &[]), [x, y]),
             ),
             A::Shl if !sb => (
-                apps(
-                    c("Nat.mul", &[]),
-                    [bits(x.clone()), app(c("pow2", &[]), y.clone())],
-                ),
-                apps(c("Int.mul", &[]), [x, int_of_nat(app(c("pow2", &[]), y))]),
+                apps(c("Nat.mul", &[]), [bits(x.clone()), two(y.clone())?]),
+                apps(c("Int.mul", &[]), [x, int_of_nat(two(y)?)]),
             ),
             _ => return None,
         };
@@ -4090,7 +4096,7 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
         let wn = unsigned(tn)?;
         let (domain, range) = super::kernel::int_parts(w, false).ok()?;
         let x = int_model(w, false, a);
-        let p = app(c("pow2", &[]), int_model(wn, false, n));
+        let p = two(int_model(wn, false, n))?;
         let e = apps(c("Nat.div", &[]), [x.clone(), p.clone()]);
         let fits = apps(
             c("Nat.le_trans", &[]),
@@ -4150,7 +4156,7 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
                 (s, over)
             }
             A::Shl => {
-                let s = apps(c("Nat.mul", &[]), [x, app(c("pow2", &[]), y)]);
+                let s = apps(c("Nat.mul", &[]), [x, two(y)?]);
                 let over = past(&s);
                 (s, over)
             }
@@ -4208,10 +4214,15 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
 
 /// The proposition a proved primitive owes, over its operands' models
 /// (`Kernel.primBound`, `ops.by.prop`, RFC 0036), or `None` when the core
-/// cannot state it: an obligation that needs `Int` order or arithmetic, or
-/// `pow2` of an operand, waits for those in the kernel's prelude, and a
-/// conversion that cannot fail owes nothing and so is not proved.
-pub fn prim_bound(i: super::Intrinsic, ins: &[(&str, &Ty)], ret: &Ty) -> Option<Tm> {
+/// cannot state it: a shift is stated with the power the program names
+/// (`Lang.pow`) and owes nothing statable without one, and a conversion that
+/// cannot fail owes nothing and so is not proved.
+pub fn prim_bound(
+    pow: Option<&str>,
+    i: super::Intrinsic,
+    ins: &[(&str, &Ty)],
+    ret: &Ty,
+) -> Option<Tm> {
     use super::kernel::{
         and_prop, c, eq, int_lit, int_min, int_model, int_of_nat, nat, nat_le, nat_lt, nat_op,
         not_prop, pow2, pow2_of, signed_fits,
@@ -4230,7 +4241,7 @@ pub fn prim_bound(i: super::Intrinsic, ins: &[(&str, &Ty)], ret: &Ty) -> Option<
             let (wn, false) = int_of(tn)? else {
                 return None;
             };
-            let p = pow2_of(int_model(wn, false, n));
+            let p = pow2_of(pow?, int_model(wn, false, n));
             let x = int_model(w, signed, a);
             Some(if signed {
                 signed_fits(w, nat_op("Int.mul", x, int_of_nat(p)))
@@ -4297,13 +4308,24 @@ pub fn prim_bound(i: super::Intrinsic, ins: &[(&str, &Ty)], ret: &Ty) -> Option<
 fn prim_bound_ok(k: &Kernel, i: super::Intrinsic, sig: &FnSig) -> Chk<()> {
     let ins: Vec<(&str, &Ty)> = sig.params.iter().map(|q| (q.0.as_str(), &q.1.1)).collect();
     let bound = match &sig.ret {
-        FnResult::Owned { ty } => prim_bound(i, &ins, ty),
+        FnResult::Owned { ty } => prim_bound(k.program.lang.pow_name(), i, &ins, ty),
         _ => None,
     };
     let Some(bound) = bound else {
+        let shift = matches!(
+            i,
+            super::Intrinsic::Arith {
+                op: super::ArithOp::Shl,
+                mode: super::OpMode::Proved
+            }
+        );
         return Err(CoreError::new(
             Rule::CheckPrim,
-            "the operation owes nothing to prove, so it is not written proved",
+            if shift && k.program.lang.pow.is_none() {
+                "a shift's obligation is stated with the standard library's power, which the program does not name"
+            } else {
+                "the operation owes nothing to prove, so it is not written proved"
+            },
         ));
     };
     let l: Vec<(String, LogicalTy)> = sig
@@ -4325,6 +4347,45 @@ fn prim_bound_ok(k: &Kernel, i: super::Intrinsic, sig: &FnSig) -> Chk<()> {
 
 /// A Copy type has no cleanup: no `Drop`, not `!Discard`
 /// (`types.class.copy`); a type parameter bounded `Copy` is not `?Discard`.
+/// The power the program names has type `Nat -> Nat -> Nat`, and its two
+/// theorems are its recursion equations (`Program.langOk`,
+/// `core.check.prim`).
+fn lang_ok(k: &Kernel) -> Chk<()> {
+    use super::kernel::{app, apps, c, eq, nat};
+    let Some(pw) = &k.program.lang.pow else {
+        return Ok(());
+    };
+    let n = || c("Nat", &[]);
+    let b = |i: u32| Tm::Bound { i };
+    let pi = |domain: Tm, body: Tm| Tm::Pi {
+        domain: Box::new(domain),
+        body: Box::new(body),
+    };
+    let pow = |x: Tm, e: Tm| apps(c(&pw.name, &[]), [x, e]);
+    let succ = eq(
+        n(),
+        pow(b(1), app(c("Nat.succ", &[]), b(0))),
+        apps(c("Nat.mul", &[]), [b(1), pow(b(1), b(0))]),
+    );
+    let claims = [
+        (&pw.name, pi(n(), pi(n(), n()))),
+        (&pw.zero, pi(n(), eq(n(), pow(b(0), nat(0)), nat(1)))),
+        (&pw.succ, pi(n(), pi(n(), succ))),
+    ];
+    for (name, r#type) in claims {
+        if k.check(&[], &c(name, &[]), &LogicalTy::Ty { r#type })
+            .is_err()
+        {
+            return Err(CoreError::new(
+                Rule::CheckPrim,
+                "it is not the power the program names for shifts, or not one of its recursion equations",
+            )
+            .in_decl(name));
+        }
+    }
+    Ok(())
+}
+
 fn copy_decls_ok(p: &Program) -> Chk<()> {
     let cleanup = |name: &str| {
         Err(CoreError::new(Rule::CheckCopy, "a type declared Copy has cleanup").in_decl(name))
@@ -4474,6 +4535,7 @@ fn check_program_bodies(
     // termination by form (RFC 0044) and finite types (RFC 0045)
     super::founded::founded_ok(p)?;
     super::founded::finite_ok(p)?;
+    lang_ok(&k)?;
     copy_decls_ok(p)?;
     for (name, sig) in &p.fns {
         if let Some(i) = sig.intrinsic {
