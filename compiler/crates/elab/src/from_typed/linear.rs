@@ -1,0 +1,1170 @@
+//! The `linear` procedure of the hole search (`logic.hole.linear`, RFC
+//! 0047): a comparison over `Nat` from the comparisons in scope, by linear
+//! arithmetic over the integers.
+//!
+//! The goal's negation and the facts reached from its ations are read as
+//! rows `Σ e_j x_j <= r` over atoms `x_j`; `!=` facts and `Nat` `a - b`
+//! atoms split the problem into cases; each case is refuted by omega's
+//! equality step and Fourier–Motzkin elimination with gcd tightening, no
+//! shadows. The proof is a certificate over the prelude's `Lin.*` lemmas
+//! (`logic.hole.linear.certificate`): every row is `Lin.eval env c n + a <=
+//! Lin.eval env d n + b`, restated, scaled, summed and tightened by lemmas
+//! whose side conditions are numeral deciders, and the last row is refuted
+//! by `Lin.farkas`. The search is untrusted: the proof is checked before
+//! it is proposed, and again where the hole stands.
+
+use std::collections::BTreeMap;
+
+use proverb_core::chapter13 as c;
+use proverb_core::chapter13::kernel::apps;
+
+/// The caps (`logic.hole.linear.facts`, `.split`, `.method`): set well
+/// above what ordinary code needs.
+const FACTS: usize = 32;
+const ATOMS: usize = 32;
+const SPLITS: usize = 3;
+const ROWS: usize = 256;
+
+/// Why `linear` stopped without a proof (`logic.hole.linear.fail`), the
+/// first that applies.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum GaveUp {
+    /// A cap was reached: which, and its value.
+    Cap(&'static str, usize),
+    /// Products, quotients or remainders of non-numeral terms were read as
+    /// atoms.
+    NonLinear(Vec<c::Tm>),
+    /// An elimination was inexact: refuting the case would need integer
+    /// case splits.
+    Inexact,
+    /// Every elimination was exact: the facts do not imply the goal.
+    NotImplied,
+}
+
+fn konst(name: &str) -> c::Tm {
+    c::kernel::c(name, &[])
+}
+
+fn nat_ty() -> c::Tm {
+    konst("Nat")
+}
+
+fn num(n: impl ToString) -> c::Tm {
+    c::Tm::Nat { n: n.to_string() }
+}
+
+fn var(x: &str) -> c::Tm {
+    c::Tm::Var { x: x.to_string() }
+}
+
+fn le(a: c::Tm, b: c::Tm) -> c::Tm {
+    apps(konst("Nat.le"), [a, b])
+}
+
+fn succ(a: c::Tm) -> c::Tm {
+    apps(konst("Nat.succ"), [a])
+}
+
+fn false_ty() -> c::Tm {
+    konst("False")
+}
+
+/// `Eq.refl.{1} Bool b`: a decider's verdict, checked by computing.
+fn decided(b: bool) -> c::Tm {
+    apps(
+        c::kernel::c("Eq.refl", &[1]),
+        [
+            c::kernel::bool_ty(),
+            konst(if b { "Bool.true" } else { "Bool.false" }),
+        ],
+    )
+}
+
+fn refl_nat(x: c::Tm) -> c::Tm {
+    apps(c::kernel::c("Eq.refl", &[1]), [nat_ty(), x])
+}
+
+/// The head constant of `t` and its arguments.
+fn spine(t: &c::Tm) -> Option<(&str, Vec<&c::Tm>)> {
+    let mut args = Vec::new();
+    let mut f = t;
+    while let c::Tm::App { f: g, a } = f {
+        args.push(&**a);
+        f = g;
+    }
+    args.reverse();
+    match f {
+        c::Tm::Const { name, .. } => Some((name, args)),
+        _ => None,
+    }
+}
+
+fn numeral(t: &c::Tm) -> Option<u128> {
+    match t {
+        c::Tm::Nat { n } => n.parse().ok(),
+        c::Tm::Const { name, .. } if name == "Nat.zero" => Some(0),
+        _ => None,
+    }
+}
+
+fn is_nat(t: &c::Tm) -> bool {
+    matches!(t, c::Tm::Const { name, levels } if name == "Nat" && levels.is_empty())
+}
+
+/// `fun j : Nat => if j == i0 then v0 else if .. else default`, by
+/// `Bool.rec` on `Nat.beq`: the atoms (`env`) or coefficients of a row.
+fn table(entries: &[(usize, c::Tm)], default: c::Tm) -> c::Tm {
+    let motive = c::Tm::Lam {
+        domain: Box::new(c::kernel::bool_ty()),
+        body: Box::new(nat_ty()),
+    };
+    let mut body = default;
+    for (i, v) in entries.iter().rev() {
+        let test = apps(konst("Nat.beq"), [c::Tm::Bound { i: 0 }, num(i)]);
+        body = apps(
+            c::kernel::c("Bool.rec", &[1]),
+            [motive.clone(), body, v.clone(), test],
+        );
+    }
+    c::Tm::Lam {
+        domain: Box::new(nat_ty()),
+        body: Box::new(body),
+    }
+}
+
+/// A term of `Nat` as a linear form: numerals, atoms, sums, `Nat.succ`
+/// and products with a numeral side.
+#[derive(Clone, Debug)]
+enum Expr {
+    Lit(c::Tm, u128),
+    Atom(c::Tm, usize),
+    Succ(c::Tm, Box<Expr>),
+    Add(c::Tm, c::Tm, Box<Expr>, Box<Expr>),
+    /// `k * t`, or `t * k` when `right`.
+    Mul(c::Tm, u128, c::Tm, Box<Expr>, bool),
+}
+
+/// The atoms read so far, and the non-linear terms read as atoms.
+#[derive(Default)]
+struct Atoms {
+    terms: Vec<c::Tm>,
+    nonlinear: Vec<c::Tm>,
+}
+
+impl Atoms {
+    fn index(&mut self, t: &c::Tm) -> Result<usize, GaveUp> {
+        if let Some(i) = self.terms.iter().position(|a| a == t) {
+            return Ok(i);
+        }
+        if self.terms.len() >= ATOMS {
+            return Err(GaveUp::Cap("atoms", ATOMS));
+        }
+        self.terms.push(t.clone());
+        Ok(self.terms.len() - 1)
+    }
+
+    fn read(&mut self, t: &c::Tm) -> Result<Expr, GaveUp> {
+        if let Some(v) = numeral(t) {
+            return Ok(Expr::Lit(t.clone(), v));
+        }
+        match spine(t) {
+            Some(("Nat.succ", args)) if args.len() == 1 => {
+                Ok(Expr::Succ(args[0].clone(), Box::new(self.read(args[0])?)))
+            }
+            Some(("Nat.add", args)) if args.len() == 2 => Ok(Expr::Add(
+                args[0].clone(),
+                args[1].clone(),
+                Box::new(self.read(args[0])?),
+                Box::new(self.read(args[1])?),
+            )),
+            Some(("Nat.mul", args)) if args.len() == 2 => {
+                if let Some(k) = numeral(args[0]) {
+                    let e = self.read(args[1])?;
+                    Ok(Expr::Mul(
+                        args[0].clone(),
+                        k,
+                        args[1].clone(),
+                        Box::new(e),
+                        false,
+                    ))
+                } else if let Some(k) = numeral(args[1]) {
+                    let e = self.read(args[0])?;
+                    Ok(Expr::Mul(
+                        args[1].clone(),
+                        k,
+                        args[0].clone(),
+                        Box::new(e),
+                        true,
+                    ))
+                } else {
+                    self.nonlinear(t)
+                }
+            }
+            Some(("Nat.div" | "Nat.mod", _)) => self.nonlinear(t),
+            _ => Ok(Expr::Atom(t.clone(), self.index(t)?)),
+        }
+    }
+
+    fn nonlinear(&mut self, t: &c::Tm) -> Result<Expr, GaveUp> {
+        if !self.nonlinear.contains(t) {
+            self.nonlinear.push(t.clone());
+        }
+        Ok(Expr::Atom(t.clone(), self.index(t)?))
+    }
+}
+
+/// An expression's form: coefficients by atom and a constant.
+fn form(e: &Expr, n: usize) -> Option<(Vec<i128>, i128)> {
+    Some(match e {
+        Expr::Lit(_, v) => (vec![0; n], i128::try_from(*v).ok()?),
+        Expr::Atom(_, i) => {
+            let mut c = vec![0; n];
+            c[*i] = 1;
+            (c, 0)
+        }
+        Expr::Succ(_, a) => {
+            let (c, k) = form(a, n)?;
+            (c, k.checked_add(1)?)
+        }
+        Expr::Add(_, _, a, b) => {
+            let ((c, k), (d, m)) = (form(a, n)?, form(b, n)?);
+            let mut s = vec![0; n];
+            for j in 0..n {
+                s[j] = c[j].checked_add(d[j])?;
+            }
+            (s, k.checked_add(m)?)
+        }
+        Expr::Mul(_, v, _, a, _) => {
+            let (c, k) = form(a, n)?;
+            let v = i128::try_from(*v).ok()?;
+            let mut s = vec![0; n];
+            for j in 0..n {
+                s[j] = c[j].checked_mul(v)?;
+            }
+            (s, k.checked_mul(v)?)
+        }
+    })
+}
+
+/// A row: `Σ e_j x_j <= r`, with the proof of its canonical statement
+/// named by `name`.
+#[derive(Clone, Debug)]
+struct Row {
+    e: Vec<i128>,
+    r: i128,
+    id: usize,
+}
+
+/// A fact of the problem, as the search reads it.
+#[derive(Clone)]
+enum Fact {
+    /// `s <= t` and its proof.
+    Le(c::Tm, c::Tm, c::Tm),
+    /// `!(s = t)` and its proof: a split.
+    Ne(c::Tm, c::Tm, c::Tm),
+}
+
+/// The certificate under construction: each row is a `let` whose value
+/// proves its canonical statement.
+struct Proof<'a> {
+    env: c::Tm,
+    n: usize,
+    rows: Vec<(c::Tm, c::Tm)>,
+    prefix: &'a str,
+}
+
+impl Proof<'_> {
+    fn name(&self, id: usize) -> String {
+        format!("{}r{id}", self.prefix)
+    }
+
+    fn eval(&self, c: &c::Tm) -> c::Tm {
+        apps(
+            konst("Lin.eval"),
+            [self.env.clone(), c.clone(), num(self.n)],
+        )
+    }
+
+    fn side(&self, c: &c::Tm, a: &c::Tm) -> c::Tm {
+        apps(konst("Nat.add"), [self.eval(c), a.clone()])
+    }
+
+    /// `t = Lin.eval env c n + a`: the coefficient and constant terms,
+    /// and the proof, by the normal-form lemmas.
+    fn nf(&self, e: &Expr) -> (c::Tm, c::Tm, c::Tm) {
+        let (env, n) = (self.env.clone(), num(self.n));
+        match e {
+            Expr::Lit(t, _) => (
+                konst("Lin.zero"),
+                t.clone(),
+                apps(konst("Lin.nf_lit"), [env, n, t.clone()]),
+            ),
+            Expr::Atom(t, i) => (
+                apps(konst("Lin.unit"), [num(i)]),
+                num(0),
+                apps(
+                    konst("Lin.nf_atom"),
+                    [
+                        env,
+                        n,
+                        num(i),
+                        t.clone(),
+                        decided(true),
+                        refl_nat(t.clone()),
+                    ],
+                ),
+            ),
+            Expr::Succ(t, a) => {
+                let (c, k, h) = self.nf(a);
+                (
+                    c.clone(),
+                    succ(k.clone()),
+                    apps(konst("Lin.nf_succ"), [env, n, t.clone(), c, k, h]),
+                )
+            }
+            Expr::Add(t1, t2, a, b) => {
+                let (c1, k1, h1) = self.nf(a);
+                let (c2, k2, h2) = self.nf(b);
+                (
+                    apps(konst("Lin.add"), [c1.clone(), c2.clone()]),
+                    apps(konst("Nat.add"), [k1.clone(), k2.clone()]),
+                    apps(
+                        konst("Lin.nf_add"),
+                        [env, n, t1.clone(), c1, k1, t2.clone(), c2, k2, h1, h2],
+                    ),
+                )
+            }
+            Expr::Mul(k, _, t, a, right) => {
+                let (c, m, h) = self.nf(a);
+                let lemma = if *right { "Lin.nf_mul_r" } else { "Lin.nf_mul" };
+                let args = if *right {
+                    [env, n, t.clone(), k.clone(), c.clone(), m.clone(), h]
+                } else {
+                    [env, n, k.clone(), t.clone(), c.clone(), m.clone(), h]
+                };
+                (
+                    apps(konst("Lin.scale"), [k.clone(), c]),
+                    apps(konst("Nat.mul"), [k.clone(), m]),
+                    apps(konst(lemma), args),
+                )
+            }
+        }
+    }
+
+    /// The canonical coefficient terms and constants of `e`, `r`:
+    /// `Σ c x + a <= Σ d x + b` with `c`, `d` the positive and negative
+    /// parts of `e` and `b - a = r`.
+    fn canonical(e: &[i128], r: i128) -> (c::Tm, c::Tm, c::Tm, c::Tm) {
+        let part = |pos: bool| {
+            let entries: Vec<(usize, c::Tm)> = e
+                .iter()
+                .enumerate()
+                .filter(|(_, v)| if pos { **v > 0 } else { **v < 0 })
+                .map(|(j, v)| (j, num(v.unsigned_abs())))
+                .collect();
+            table(&entries, num(0))
+        };
+        let (a, b) = if r < 0 {
+            (num(r.unsigned_abs()), num(0))
+        } else {
+            (num(0), num(r))
+        };
+        (part(true), a, part(false), b)
+    }
+
+    fn row_ty(&self, c: &c::Tm, a: &c::Tm, d: &c::Tm, b: &c::Tm) -> c::Tm {
+        le(self.side(c, a), self.side(d, b))
+    }
+
+    /// A canonical row from a proof of `Σc + a <= Σd + b` whose
+    /// difference is `e`, `r`, by `Lin.restate`.
+    fn restate(&mut self, proof: c::Tm, from: [c::Tm; 4], e: &[i128], r: i128) -> Row {
+        let (c2, a2, d2, b2) = Self::canonical(e, r);
+        let [c, a, d, b] = from;
+        let value = apps(
+            konst("Lin.restate"),
+            [
+                self.env.clone(),
+                num(self.n),
+                c,
+                a,
+                d,
+                b,
+                c2.clone(),
+                a2.clone(),
+                d2.clone(),
+                b2.clone(),
+                decided(true),
+                decided(true),
+                proof,
+            ],
+        );
+        self.push(value, [&c2, &a2, &d2, &b2], e, r)
+    }
+
+    fn push(&mut self, value: c::Tm, statement: [&c::Tm; 4], e: &[i128], r: i128) -> Row {
+        let [c, a, d, b] = statement;
+        let ty = self.row_ty(c, a, d, b);
+        self.rows.push((ty, value));
+        Row {
+            e: e.to_vec(),
+            r,
+            id: self.rows.len() - 1,
+        }
+    }
+
+    /// The row of a fact `l <= r`.
+    fn fact(&mut self, l: &Expr, r: &Expr, lt: &c::Tm, rt: &c::Tm, h: c::Tm) -> Option<Row> {
+        let ((cl, kl), (cr, kr)) = (form(l, self.n)?, form(r, self.n)?);
+        let e = cl
+            .iter()
+            .zip(&cr)
+            .map(|(a, b)| a.checked_sub(*b))
+            .collect::<Option<Vec<_>>>()?;
+        let rr = kr.checked_sub(kl)?;
+        let (c, a, hl) = self.nf(l);
+        let (d, b, hr) = self.nf(r);
+        let proof = apps(
+            konst("Lin.le_nf"),
+            [
+                self.env.clone(),
+                num(self.n),
+                lt.clone(),
+                rt.clone(),
+                c.clone(),
+                a.clone(),
+                d.clone(),
+                b.clone(),
+                hl,
+                hr,
+                h,
+            ],
+        );
+        Some(self.restate(proof, [c, a, d, b], &e, rr))
+    }
+
+    /// The canonical statement terms of a row.
+    fn terms(row: &Row) -> [c::Tm; 4] {
+        let (c, a, d, b) = Self::canonical(&row.e, row.r);
+        [c, a, d, b]
+    }
+
+    /// `k * row`, as a proof and its statement terms.
+    fn scaled(&self, row: &Row, k: i128) -> (c::Tm, [c::Tm; 4]) {
+        let [c, a, d, b] = Self::terms(row);
+        let h = var(&self.name(row.id));
+        if k == 1 {
+            return (h, [c, a, d, b]);
+        }
+        let k = num(k);
+        let proof = apps(
+            konst("Lin.scale_le"),
+            [
+                self.env.clone(),
+                num(self.n),
+                k.clone(),
+                c.clone(),
+                a.clone(),
+                d.clone(),
+                b.clone(),
+                h,
+            ],
+        );
+        let s = |t: c::Tm| apps(konst("Lin.scale"), [k.clone(), t]);
+        let m = |t: c::Tm| apps(konst("Nat.mul"), [k.clone(), t]);
+        (proof, [s(c), m(a), s(d), m(b)])
+    }
+
+    /// `ka * x + kb * y`, canonical and tightened by the gcd of its
+    /// coefficients.
+    fn combine(&mut self, x: &Row, ka: i128, y: &Row, kb: i128) -> Option<Row> {
+        let e =
+            x.e.iter()
+                .zip(&y.e)
+                .map(|(a, b)| a.checked_mul(ka)?.checked_add(b.checked_mul(kb)?))
+                .collect::<Option<Vec<_>>>()?;
+        let r = x.r.checked_mul(ka)?.checked_add(y.r.checked_mul(kb)?)?;
+        let (px, [c, a, d, b]) = self.scaled(x, ka);
+        let (py, [c2, a2, d2, b2]) = self.scaled(y, kb);
+        let proof = apps(
+            konst("Lin.sum"),
+            [
+                self.env.clone(),
+                num(self.n),
+                c.clone(),
+                a.clone(),
+                d.clone(),
+                b.clone(),
+                c2.clone(),
+                a2.clone(),
+                d2.clone(),
+                b2.clone(),
+                px,
+                py,
+            ],
+        );
+        let add = |s: &str, u: c::Tm, v: c::Tm| apps(konst(s), [u, v]);
+        let from = [
+            add("Lin.add", c, c2),
+            add("Nat.add", a, a2),
+            add("Lin.add", d, d2),
+            add("Nat.add", b, b2),
+        ];
+        let row = self.restate(proof, from, &e, r);
+        Some(self.tighten(row))
+    }
+
+    /// A row with coefficients sharing a factor `g > 1`, divided by it,
+    /// its constant rounded down (`Lin.tighten`).
+    fn tighten(&mut self, row: Row) -> Row {
+        let g = row.e.iter().fold(0u128, |g, v| gcd(g, v.unsigned_abs()));
+        if g <= 1 {
+            return row;
+        }
+        let g = g as i128;
+        let e: Vec<i128> = row.e.iter().map(|v| v / g).collect();
+        let r = row.r.div_euclid(g);
+        let [c, a, d, b] = Self::terms(&row);
+        let (c2, p, d2, q) = Self::canonical(&e, r);
+        let value = apps(
+            konst("Lin.tighten"),
+            [
+                self.env.clone(),
+                num(self.n),
+                num(g),
+                c,
+                a,
+                d,
+                b,
+                c2.clone(),
+                d2.clone(),
+                p.clone(),
+                q.clone(),
+                decided(true),
+                decided(true),
+                decided(false),
+                var(&self.name(row.id)),
+            ],
+        );
+        self.push(value, [&c2, &p, &d2, &q], &e, r)
+    }
+
+    /// `False` from a row with no negative coefficient and `r < 0`.
+    fn farkas(&self, row: &Row) -> c::Tm {
+        let [c, a, d, b] = Self::terms(row);
+        apps(
+            konst("Lin.farkas"),
+            [
+                self.env.clone(),
+                num(self.n),
+                c,
+                a,
+                d,
+                b,
+                decided(true),
+                decided(true),
+                var(&self.name(row.id)),
+            ],
+        )
+    }
+
+    /// `body` under the `let`s of the rows it uses, each after those it
+    /// uses.
+    fn close(&self, body: c::Tm) -> Option<c::Tm> {
+        let mut out = body;
+        for id in (0..self.rows.len()).rev() {
+            let name = self.name(id);
+            if !mentions(&out, &name) {
+                continue;
+            }
+            let (ty, value) = &self.rows[id];
+            out = c::Tm::LetE {
+                ty: Box::new(ty.clone()),
+                value: Box::new(value.clone()),
+                body: Box::new(super::search::abstract_var(&out, &name, 0)?),
+            };
+        }
+        Some(out)
+    }
+}
+
+fn mentions(t: &c::Tm, x: &str) -> bool {
+    t.any_var(&|y| y == x)
+}
+
+fn gcd(a: u128, b: u128) -> u128 {
+    if b == 0 { a } else { gcd(b, a % b) }
+}
+
+/// Refutes the rows: the `False` proof's body, under the rows' `let`s, or
+/// why not.
+fn refute(p: &mut Proof<'_>, mut rows: Vec<Row>) -> Result<c::Tm, GaveUp> {
+    let mut inexact = false;
+    let n = p.n;
+    loop {
+        // Dedupe: the strongest row per coefficient vector.
+        let mut best: BTreeMap<Vec<i128>, Row> = BTreeMap::new();
+        for row in rows {
+            if row.e.iter().all(|v| *v >= 0) && row.r < 0 {
+                return Ok(p.farkas(&row));
+            }
+            if row.e.iter().all(|v| *v == 0) {
+                continue;
+            }
+            match best.get(&row.e) {
+                Some(b) if b.r <= row.r => {}
+                _ => {
+                    best.insert(row.e.clone(), row);
+                }
+            }
+        }
+        rows = best.into_values().collect();
+        if p.rows.len() > ROWS {
+            return Err(GaveUp::Cap("rows", ROWS));
+        }
+        // Omega's equality step: an equality (`e <= r` and `-e <= -r`)
+        // with a unit coefficient eliminates its atom exactly.
+        let equality = rows.iter().enumerate().find_map(|(i, x)| {
+            let j = x.e.iter().position(|v| v.abs() == 1)?;
+            let k = rows
+                .iter()
+                .position(|y| y.r == -x.r && y.e.iter().zip(&x.e).all(|(a, b)| *a == -b))?;
+            Some((i, k, j))
+        });
+        if let Some((i, k, j)) = equality {
+            let (x, y) = (rows[i].clone(), rows[k].clone());
+            let mut next = vec![];
+            for (m, row) in rows.iter().enumerate() {
+                if m == i || m == k {
+                    continue;
+                }
+                let f = row.e[j];
+                if f == 0 {
+                    next.push(row.clone());
+                    continue;
+                }
+                // the side of the equality whose coefficient cancels `f`
+                let (eq, ke) = if (x.e[j] > 0) != (f > 0) {
+                    (&x, x.e[j])
+                } else {
+                    (&y, y.e[j])
+                };
+                let row = p
+                    .combine(row, ke.abs(), eq, f.abs())
+                    .ok_or(GaveUp::Cap("coefficients", 127))?;
+                next.push(row);
+            }
+            rows = next;
+            continue;
+        }
+        // Fourier–Motzkin: the atom whose elimination is exact, else the
+        // one with the fewest new rows.
+        let mut choice: Option<(bool, usize, usize)> = None;
+        for j in 0..n {
+            let ups: Vec<&Row> = rows.iter().filter(|r| r.e[j] > 0).collect();
+            let downs: Vec<&Row> = rows.iter().filter(|r| r.e[j] < 0).collect();
+            if ups.is_empty() && downs.is_empty() {
+                continue;
+            }
+            let exact = ups.iter().all(|r| r.e[j] == 1) || downs.iter().all(|r| r.e[j] == -1);
+            let cost = ups.len() * downs.len();
+            if choice.is_none_or(|(x, c, _)| (exact && !x) || (exact == x && cost < c)) {
+                choice = Some((exact, cost, j));
+            }
+        }
+        let Some((exact, _, j)) = choice else {
+            return Err(if inexact {
+                GaveUp::Inexact
+            } else {
+                GaveUp::NotImplied
+            });
+        };
+        inexact |= !exact;
+        let mut next: Vec<Row> = rows.iter().filter(|r| r.e[j] == 0).cloned().collect();
+        let ups: Vec<Row> = rows.iter().filter(|r| r.e[j] > 0).cloned().collect();
+        let downs: Vec<Row> = rows.iter().filter(|r| r.e[j] < 0).cloned().collect();
+        for u in &ups {
+            for d in &downs {
+                if p.rows.len() > ROWS {
+                    return Err(GaveUp::Cap("rows", ROWS));
+                }
+                let row = p
+                    .combine(u, -d.e[j], d, u.e[j])
+                    .ok_or(GaveUp::Cap("coefficients", 127))?;
+                next.push(row);
+            }
+        }
+        rows = next;
+    }
+}
+
+/// The comparisons a fact states, over `Nat`: `s <= t` facts (with their
+/// proofs) and `!(s = t)`.
+fn comparisons(h: &c::Tm, prop: &c::Tm) -> Vec<Fact> {
+    let mut out = vec![];
+    match prop {
+        c::Tm::Pi { domain, body } if matches!(&**body, c::Tm::Const { name, .. } if name == "False") => {
+            match spine(domain) {
+                Some(("Nat.le", args)) if args.len() == 2 => {
+                    let (s, t) = (args[0].clone(), args[1].clone());
+                    out.push(Fact::Le(
+                        succ(t.clone()),
+                        s.clone(),
+                        apps(konst("Lin.not_le"), [s, t, h.clone()]),
+                    ));
+                }
+                Some(("Eq", args)) if args.len() == 3 && is_nat(args[0]) => {
+                    out.push(Fact::Ne(args[1].clone(), args[2].clone(), h.clone()));
+                }
+                _ => {}
+            }
+        }
+        _ => match spine(prop) {
+            Some(("Nat.le", args)) if args.len() == 2 => {
+                out.push(Fact::Le(args[0].clone(), args[1].clone(), h.clone()));
+            }
+            Some(("Eq", args)) if args.len() == 3 && is_nat(args[0]) => {
+                let (s, t) = (args[1].clone(), args[2].clone());
+                out.push(Fact::Le(
+                    s.clone(),
+                    t.clone(),
+                    apps(konst("Nat.le_of_eq'"), [s.clone(), t.clone(), h.clone()]),
+                ));
+                out.push(Fact::Le(
+                    t.clone(),
+                    s.clone(),
+                    apps(konst("Nat.ge_of_eq'"), [s, t, h.clone()]),
+                ));
+            }
+            _ => {}
+        },
+    }
+    out
+}
+
+/// The atoms a term mentions, read without adding them.
+fn atoms_of(t: &c::Tm, out: &mut Vec<c::Tm>) {
+    let mut scratch = Atoms::default();
+    if let Ok(e) = scratch.read(t) {
+        fn go(e: &Expr, out: &mut Vec<c::Tm>) {
+            match e {
+                Expr::Lit(..) => {}
+                Expr::Atom(t, _) => {
+                    if !out.contains(t) {
+                        out.push(t.clone());
+                    }
+                }
+                Expr::Succ(_, a) | Expr::Mul(_, _, _, a, _) => go(a, out),
+                Expr::Add(_, _, a, b) => {
+                    go(a, out);
+                    go(b, out);
+                }
+            }
+        }
+        go(&e, out);
+    }
+}
+
+fn fact_atoms(f: &Fact) -> Vec<c::Tm> {
+    let mut out = vec![];
+    match f {
+        Fact::Le(s, t, _) | Fact::Ne(s, t, _) => {
+            atoms_of(s, &mut out);
+            atoms_of(t, &mut out);
+        }
+    }
+    out
+}
+
+/// The facts reached from `start`'s atoms over `candidates`, then each
+/// atom's own facts: an integer snapshot's bound (`PSigma.snd`) and
+/// `to_nat(a - b) + b = a` where `b <= a`.
+fn reach(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    start: Vec<Fact>,
+    candidates: Vec<Fact>,
+) -> Result<Vec<Fact>, GaveUp> {
+    let mut reached: Vec<c::Tm> = vec![];
+    let mut taken: Vec<Fact> = vec![];
+    for f in start {
+        for a in fact_atoms(&f) {
+            if !reached.contains(&a) {
+                reached.push(a);
+            }
+        }
+        taken.push(f);
+    }
+    // A goal with no atoms (`False`) reaches every comparison in scope.
+    if reached.is_empty() {
+        for f in &candidates {
+            for a in fact_atoms(f) {
+                if !reached.contains(&a) {
+                    reached.push(a);
+                }
+            }
+        }
+    }
+    let mut rest = candidates;
+    loop {
+        let mut changed = false;
+        let mut left = vec![];
+        for f in rest {
+            let atoms = fact_atoms(&f);
+            if atoms.iter().any(|a| reached.contains(a)) {
+                if taken.len() >= FACTS {
+                    return Err(GaveUp::Cap("facts", FACTS));
+                }
+                for a in atoms {
+                    if !reached.contains(&a) {
+                        reached.push(a);
+                    }
+                }
+                taken.push(f);
+                changed = true;
+            } else {
+                left.push(f);
+            }
+        }
+        rest = left;
+        if !changed {
+            break;
+        }
+    }
+    // Each reached atom's own facts.
+    for a in reached {
+        if let Some(("PSigma.fst", args)) = spine(&a)
+            && let [ty, fam, r] = args.as_slice()
+            && let c::Tm::Lam { body, .. } = fam
+            && let Some(("Nat.le", le_args)) = spine(body)
+            && let [c::Tm::Bound { i: 0 }, bound @ c::Tm::Nat { .. }] = le_args.as_slice()
+            && let c::Tm::App { f, .. } = &a
+            && let Some(levels) = head_levels(f)
+        {
+            let snd = apps(
+                c::kernel::c("PSigma.snd", &levels),
+                [(*ty).clone(), (*fam).clone(), (*r).clone()],
+            );
+            taken.push(Fact::Le(a.clone(), (*bound).clone(), snd));
+        }
+        if let Some(("Int.toNat", args)) = spine(&a)
+            && let [d, h0] = args.as_slice()
+            && let Some(("Int.subNatNat", ab)) = spine(d)
+            && let [m, s] = ab.as_slice()
+            && let Some(h) = super::search::order_le(k, l, s, m)
+        {
+            let sum = apps(konst("Nat.add"), [a.clone(), (*s).clone()]);
+            let eq = apps(
+                konst("Int.toNat_subNatNat_add"),
+                [(*m).clone(), (*s).clone(), (*h0).clone(), h],
+            );
+            taken.push(Fact::Le(
+                sum.clone(),
+                (*m).clone(),
+                apps(
+                    konst("Nat.le_of_eq'"),
+                    [sum.clone(), (*m).clone(), eq.clone()],
+                ),
+            ));
+            taken.push(Fact::Le(
+                (*m).clone(),
+                sum.clone(),
+                apps(konst("Nat.ge_of_eq'"), [sum, (*m).clone(), eq]),
+            ));
+        }
+    }
+    Ok(taken)
+}
+
+fn head_levels(t: &c::Tm) -> Option<Vec<u32>> {
+    let mut f = t;
+    while let c::Tm::App { f: g, .. } = f {
+        f = g;
+    }
+    match f {
+        c::Tm::Const { levels, .. } => Some(levels.clone()),
+        _ => None,
+    }
+}
+
+/// `Nat.sub a b` subterms of the facts' terms.
+fn subtractions(t: &c::Tm, out: &mut Vec<(c::Tm, c::Tm)>) {
+    if let Some(("Nat.sub", args)) = spine(t)
+        && let [a, b] = args.as_slice()
+    {
+        let p = ((*a).clone(), (*b).clone());
+        if !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    if let c::Tm::App { f, a } = t {
+        subtractions(f, out);
+        subtractions(a, out);
+    }
+}
+
+/// `False` from the facts, splitting on `!=` facts and `Nat` subtractions
+/// (at most `SPLITS` deep).
+fn cases(facts: Vec<Fact>, splits: usize, fresh: &mut usize) -> Result<c::Tm, GaveUp> {
+    // A `!=` fact splits first; then a subtraction not yet split.
+    if let Some(i) = facts.iter().position(|f| matches!(f, Fact::Ne(..))) {
+        let Fact::Ne(s, t, h) = facts[i].clone() else {
+            unreachable!()
+        };
+        if splits >= SPLITS {
+            return Err(GaveUp::Cap("splits", SPLITS));
+        }
+        let mut rest = facts;
+        rest.remove(i);
+        let branch =
+            |cmp: (c::Tm, c::Tm), rest: &[Fact], fresh: &mut usize| -> Result<c::Tm, GaveUp> {
+                *fresh += 1;
+                let x = format!("$lin.h{fresh}");
+                let mut fs = rest.to_vec();
+                fs.push(Fact::Le(cmp.0.clone(), cmp.1.clone(), var(&x)));
+                let body = cases(fs, splits + 1, fresh)?;
+                Ok(c::Tm::Lam {
+                    domain: Box::new(le(cmp.0, cmp.1)),
+                    body: Box::new(
+                        super::search::abstract_var(&body, &x, 0).ok_or(GaveUp::NotImplied)?,
+                    ),
+                })
+            };
+        let k1 = branch((succ(s.clone()), t.clone()), &rest, fresh)?;
+        let k2 = branch((succ(t.clone()), s.clone()), &rest, fresh)?;
+        return Ok(apps(konst("Lin.split_ne"), [s, t, h, k1, k2]));
+    }
+    let mut subs = vec![];
+    for f in &facts {
+        if let Fact::Le(s, t, _) = f {
+            subtractions(s, &mut subs);
+            subtractions(t, &mut subs);
+        }
+    }
+    // A subtraction whose cases are already facts is not split again.
+    let open = subs.into_iter().find(|(a, b)| {
+        let sum = apps(
+            konst("Nat.add"),
+            [apps(konst("Nat.sub"), [a.clone(), b.clone()]), b.clone()],
+        );
+        !facts
+            .iter()
+            .any(|f| matches!(f, Fact::Le(s, t, _) if *s == sum && t == a))
+            && !facts.iter().any(|f| {
+                matches!(f, Fact::Le(s, t, _)
+                    if *s == apps(konst("Nat.sub"), [a.clone(), b.clone()]) && *t == num(0))
+            })
+    });
+    match open {
+        Some((a, b)) if splits < SPLITS => {
+            let diff = apps(konst("Nat.sub"), [a.clone(), b.clone()]);
+            *fresh += 1;
+            let (h1, e1) = (format!("$lin.h{fresh}"), format!("$lin.e{fresh}"));
+            let sum = apps(konst("Nat.add"), [diff.clone(), b.clone()]);
+            let mut fs = facts.clone();
+            fs.push(Fact::Le(b.clone(), a.clone(), var(&h1)));
+            fs.push(Fact::Le(
+                sum.clone(),
+                a.clone(),
+                apps(konst("Nat.le_of_eq'"), [sum.clone(), a.clone(), var(&e1)]),
+            ));
+            fs.push(Fact::Le(
+                a.clone(),
+                sum.clone(),
+                apps(konst("Nat.ge_of_eq'"), [sum.clone(), a.clone(), var(&e1)]),
+            ));
+            let body = cases(fs, splits + 1, fresh)?;
+            let k1 = lam2(
+                le(b.clone(), a.clone()),
+                &h1,
+                c::kernel::eq(nat_ty(), sum, a.clone()),
+                &e1,
+                body,
+            )
+            .ok_or(GaveUp::NotImplied)?;
+            *fresh += 1;
+            let (h2, e2) = (format!("$lin.h{fresh}"), format!("$lin.e{fresh}"));
+            let mut fs = facts;
+            fs.push(Fact::Le(succ(a.clone()), b.clone(), var(&h2)));
+            fs.push(Fact::Le(
+                diff.clone(),
+                num(0),
+                apps(konst("Nat.le_of_eq'"), [diff.clone(), num(0), var(&e2)]),
+            ));
+            let body = cases(fs, splits + 1, fresh)?;
+            let k2 = lam2(
+                le(succ(a.clone()), b.clone()),
+                &h2,
+                c::kernel::eq(nat_ty(), diff, num(0)),
+                &e2,
+                body,
+            )
+            .ok_or(GaveUp::NotImplied)?;
+            Ok(apps(konst("Lin.split_sub"), [a, b, k1, k2]))
+        }
+        Some(_) => Err(GaveUp::Cap("splits", SPLITS)),
+        None => one_case(facts, fresh),
+    }
+}
+
+/// `fun (x : A) (y : B) => body`.
+fn lam2(a: c::Tm, x: &str, b: c::Tm, y: &str, body: c::Tm) -> Option<c::Tm> {
+    let inner = c::Tm::Lam {
+        domain: Box::new(b),
+        body: Box::new(super::search::abstract_var(&body, y, 0)?),
+    };
+    Some(c::Tm::Lam {
+        domain: Box::new(a.clone()),
+        body: Box::new(super::search::abstract_var(&inner, x, 0)?),
+    })
+}
+
+/// `False` from the `<=` facts of one case, with each atom's `0 <=` row.
+fn one_case(facts: Vec<Fact>, fresh: &mut usize) -> Result<c::Tm, GaveUp> {
+    let mut atoms = Atoms::default();
+    let mut read = vec![];
+    for f in &facts {
+        if let Fact::Le(s, t, h) = f {
+            read.push((
+                atoms.read(s)?,
+                atoms.read(t)?,
+                s.clone(),
+                t.clone(),
+                h.clone(),
+            ));
+        }
+    }
+    let n = atoms.terms.len();
+    let entries: Vec<(usize, c::Tm)> = atoms.terms.iter().cloned().enumerate().collect();
+    *fresh += 1;
+    let env_name = format!("$lin.env{fresh}");
+    let prefix = format!("$lin.{fresh}.");
+    let mut p = Proof {
+        env: var(&env_name),
+        n,
+        rows: vec![],
+        prefix: &prefix,
+    };
+    let mut rows = vec![];
+    for (ls, rs, lt, rt, h) in &read {
+        rows.push(
+            p.fact(ls, rs, lt, rt, h.clone())
+                .ok_or(GaveUp::Cap("coefficients", 127))?,
+        );
+    }
+    for (i, a) in atoms.terms.iter().enumerate() {
+        let zero = Expr::Lit(num(0), 0);
+        let x = Expr::Atom(a.clone(), i);
+        rows.push(
+            p.fact(
+                &zero,
+                &x,
+                &num(0),
+                a,
+                apps(konst("Nat.zero_le'"), [a.clone()]),
+            )
+            .ok_or(GaveUp::Cap("coefficients", 127))?,
+        );
+    }
+    let rows: Vec<Row> = rows.into_iter().map(|r| p.tighten(r)).collect();
+    let body = refute(&mut p, rows).map_err(|e| match e {
+        GaveUp::NotImplied | GaveUp::Inexact if !atoms.nonlinear.is_empty() => {
+            GaveUp::NonLinear(atoms.nonlinear.clone())
+        }
+        e => e,
+    })?;
+    let body = p.close(body).ok_or(GaveUp::NotImplied)?;
+    let env = table(&entries, num(0));
+    Ok(c::Tm::LetE {
+        ty: Box::new(c::Tm::Pi {
+            domain: Box::new(nat_ty()),
+            body: Box::new(nat_ty()),
+        }),
+        value: Box::new(env),
+        body: Box::new(super::search::abstract_var(&body, &env_name, 0).ok_or(GaveUp::NotImplied)?),
+    })
+}
+
+/// A proof of `goal` by `linear`, or why not. Goals: `a <= b` (so also
+/// `a < b`), `a = b` and `!(a = b)` on `Nat`, and `False`.
+pub(super) fn prove(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::Tm,
+) -> Result<c::Tm, GaveUp> {
+    let candidates: Vec<Fact> = super::search::facts_in_scope(l)
+        .into_iter()
+        .flat_map(|(h, p)| comparisons(&h, &p))
+        .collect();
+    let mut fresh = 0;
+    let refute_with = |start: Vec<Fact>, fresh: &mut usize| -> Result<c::Tm, GaveUp> {
+        let facts = reach(k, l, start, candidates.clone())?;
+        cases(facts, 0, fresh)
+    };
+    let le_goal = |x: &c::Tm, y: &c::Tm, fresh: &mut usize| -> Result<c::Tm, GaveUp> {
+        // `x <= y` by `Nat.le_of_not_lt`, refuting `y < x`.
+        *fresh += 1;
+        let h = format!("$lin.goal{fresh}");
+        let body = refute_with(vec![Fact::Le(succ(y.clone()), x.clone(), var(&h))], fresh)?;
+        let lam = c::Tm::Lam {
+            domain: Box::new(le(succ(y.clone()), x.clone())),
+            body: Box::new(super::search::abstract_var(&body, &h, 0).ok_or(GaveUp::NotImplied)?),
+        };
+        Ok(apps(konst("Nat.le_of_not_lt"), [x.clone(), y.clone(), lam]))
+    };
+    let proof = match goal {
+        c::Tm::Const { name, .. } if name == "False" => refute_with(vec![], &mut fresh)?,
+        // `@false`, `false === true`: as `False`.
+        _ if *goal
+            == c::kernel::eq(
+                c::kernel::bool_ty(),
+                konst("Bool.false"),
+                konst("Bool.true"),
+            ) =>
+        {
+            apps(
+                c::kernel::c("False.elim", &[0]),
+                [goal.clone(), refute_with(vec![], &mut fresh)?],
+            )
+        }
+        c::Tm::Pi { domain, body } if **body == false_ty() => {
+            let Some(("Eq", args)) = spine(domain) else {
+                return Err(GaveUp::NotImplied);
+            };
+            let [ty, _, _] = args.as_slice() else {
+                return Err(GaveUp::NotImplied);
+            };
+            if !is_nat(ty) {
+                return Err(GaveUp::NotImplied);
+            }
+            fresh += 1;
+            let h = format!("$lin.goal{fresh}");
+            let start = comparisons(&var(&h), domain);
+            let body = refute_with(start, &mut fresh)?;
+            c::Tm::Lam {
+                domain: domain.clone(),
+                body: Box::new(
+                    super::search::abstract_var(&body, &h, 0).ok_or(GaveUp::NotImplied)?,
+                ),
+            }
+        }
+        _ => match spine(goal) {
+            Some(("Nat.le", args)) if args.len() == 2 => le_goal(args[0], args[1], &mut fresh)?,
+            Some(("Eq", args)) if args.len() == 3 && is_nat(args[0]) => {
+                let (x, y) = (args[1], args[2]);
+                let p = le_goal(x, y, &mut fresh)?;
+                let q = le_goal(y, x, &mut fresh)?;
+                apps(konst("Nat.le_antisymm'"), [x.clone(), y.clone(), p, q])
+            }
+            _ => return Err(GaveUp::NotImplied),
+        },
+    };
+    let a = c::LogicalTy::Ty {
+        r#type: goal.clone(),
+    };
+    if k.has_type(l, &proof, &a) {
+        Ok(proof)
+    } else {
+        Err(GaveUp::NotImplied)
+    }
+}
