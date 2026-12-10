@@ -241,6 +241,15 @@ impl CoreError {
         self.decl = f.to_string();
         self
     }
+
+    /// The error as the declaration `d`'s, unless a declaration already
+    /// owns it (`CoreError.orDecl`).
+    pub fn or_decl(mut self, d: &str) -> Self {
+        if self.decl.is_empty() {
+            self.decl = d.to_string();
+        }
+        self
+    }
 }
 
 impl fmt::Display for CoreError {

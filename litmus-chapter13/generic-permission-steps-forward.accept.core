@@ -3,15 +3,15 @@ impl Charter for bool {
 }
 
 #[erased]
-erased fn make<R: Charter; s: R, h: Charter.valid R R::Charter s>() -> (result: val (); at: Asset R, out: Deed(R, R::Charter, at, s)) {
+erased fn make<R: Charter; s: R::model, h: Charter.valid R::model R::Charter s>() -> (result: val (); at: Asset R::model, out: Deed(R::model, R::Charter, at, s)) {
     var unit: ();
-    unit := Deed::create<; R, R::Charter, s>(; h) -> (asset, deed);
+    unit := Deed::create<; R::model, R::Charter, s>(; h) -> (asset, deed);
     end unit;
     return ((); asset, perm deed)
 }
 
 #[erased]
-erased fn relay<R: Charter; s: R, h: Charter.valid R R::Charter s>() -> (result: val (); at: Asset R, out: Deed(R, R::Charter, at, s)) {
+erased fn relay<R: Charter; s: R::model, h: Charter.valid R::model R::Charter s>() -> (result: val (); at: Asset R::model, out: Deed(R::model, R::Charter, at, s)) {
     var unit: ();
     unit := make<R; s, h>() -> (asset, deed);
     end unit;

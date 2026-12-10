@@ -3315,53 +3315,66 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
     // parameters, then the member's own, with the member's signature.
     for t in &p.traits {
         for (m, f) in &t.defaults {
-            let Some(msig) = lookup(&t.members, m.as_str()) else {
-                fail!(
-                    Rule::CheckTrait,
-                    "{} has a default for {m}, which is not a member",
-                    t.name
-                )
-            };
-            let Some(fs) = k.sig(&super::Callee::Fn { g: f.clone() }) else {
-                fail!(Rule::CheckTrait, "no function {f}")
-            };
-            let lead = super::kernel::lead(t);
-            let params = |s: &FnSig| -> Vec<(Mode, Ty)> {
-                s.params
-                    .iter()
-                    .map(|(_, (m, t))| (*m, k.norm_ty(t)))
-                    .collect()
-            };
-            let ret = |s: &FnSig| match &s.ret {
-                FnResult::Owned { ty } => Some(k.norm_ty(ty)),
-                _ => None,
-            };
-            let ok = fs.type_params.len() == lead.len() + msig.type_params.len()
-                && fs.type_params[..lead.len()] == lead[..]
-                && params(&fs) == params(msig)
-                && ret(&fs).is_some()
-                && ret(&fs) == ret(msig)
-                && fs.erased == msig.erased;
-            if !ok {
-                fail!(
-                    Rule::CheckTrait,
-                    "{f} does not have the signature of {}::{m} over Self",
-                    t.name
-                )
-            }
+            (|| -> Chk<()> {
+                let Some(msig) = lookup(&t.members, m.as_str()) else {
+                    fail!(
+                        Rule::CheckTrait,
+                        "{} has a default for {m}, which is not a member",
+                        t.name
+                    )
+                };
+                let Some(fs) = k.sig(&super::Callee::Fn { g: f.clone() }) else {
+                    fail!(Rule::CheckTrait, "no function {f}")
+                };
+                let lead = super::kernel::lead(t);
+                let params = |s: &FnSig| -> Vec<(Mode, Ty)> {
+                    s.params
+                        .iter()
+                        .map(|(_, (m, t))| (*m, k.norm_ty(t)))
+                        .collect()
+                };
+                let ret = |s: &FnSig| match &s.ret {
+                    FnResult::Owned { ty } => Some(k.norm_ty(ty)),
+                    _ => None,
+                };
+                let ok = fs.type_params.len() == lead.len() + msig.type_params.len()
+                    && fs.type_params[..lead.len()] == lead[..]
+                    && params(&fs) == params(msig)
+                    && ret(&fs).is_some()
+                    && ret(&fs) == ret(msig)
+                    && fs.erased == msig.erased;
+                if !ok {
+                    fail!(
+                        Rule::CheckTrait,
+                        "{f} does not have the signature of {}::{m} over Self",
+                        t.name
+                    )
+                }
+                Ok(())
+            })()
+            .map_err(|e| e.or_decl(f))?;
         }
     }
     for t in &p.traits {
-        for s in &t.supers {
-            if !p.traits.iter().any(|u| u.name == s.r#trait) {
-                fail!(Rule::CheckTrait, "no trait {s}, a supertrait of {}", t.name)
+        (|| -> Chk<()> {
+            for s in &t.supers {
+                if !p.traits.iter().any(|u| u.name == s.r#trait) {
+                    fail!(Rule::CheckTrait, "no trait {s}, a supertrait of {}", t.name)
+                }
+                if k.bound_closure(&s.r#trait).contains(&t.name) {
+                    fail!(Rule::CheckTrait, "{} is its own supertrait", t.name)
+                }
             }
-            if k.bound_closure(&s.r#trait).contains(&t.name) {
-                fail!(Rule::CheckTrait, "{} is its own supertrait", t.name)
-            }
-        }
+            Ok(())
+        })()
+        .map_err(|e| e.or_decl(&t.name))?;
     }
     for i in &p.impls {
+        let owner = i
+            .members
+            .first()
+            .map_or(i.r#trait.as_str(), |(_, f)| f.as_str());
+        (|| -> Chk<()> {
         let Some(t) = p.traits.iter().find(|t| t.name == i.r#trait) else {
             fail!(Rule::CheckTrait, "no trait {}", i.r#trait)
         };
@@ -3437,10 +3450,10 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
             let assocs = t
                 .assocs
                 .iter()
-                .map(|n| under.image(lookup(&i.assoc_tys, n.as_str()).unwrap_or(&Ty::Never)))
+                .map(|n| under.model_image(lookup(&i.assoc_tys, n.as_str()).unwrap_or(&Ty::Never)))
                 .collect();
-            let args = i.args.iter().map(|u| under.image(u)).collect();
-            let want = super::kernel::dict_ty(t, under.image(&i.ty), args, assocs);
+            let args = i.args.iter().map(|u| under.model_image(u)).collect();
+            let want = super::kernel::dict_ty(t, under.model_image(&i.ty), args, assocs);
             if under
                 .check(&[], &i.witness, &LogicalTy::Ty { r#type: want })
                 .is_err()
@@ -3463,6 +3476,7 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
                     i.r#trait
                 )
             };
+            (|| -> Chk<()> {
             let Some(mut fs) = k.sig(&super::Callee::Fn { g: f.clone() }) else {
                 fail!(Rule::CheckTrait, "no function {f}")
             };
@@ -3494,19 +3508,12 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
                         .collect(),
                 }
             };
-            let needs = |s: &FnSig| -> Vec<(Mode, LogicalTy)> {
-                s.needs.iter().map(|n| (n.mode, n.ty.clone())).collect()
-            };
-            let gives =
-                |s: &FnSig| -> Vec<LogicalTy> { s.gives.iter().map(|g| g.1.clone()).collect() };
-            let generic =
-                |s: &FnSig| -> Vec<LogicalTy> { s.generic.iter().map(|g| g.1.clone()).collect() };
+            let mut under = Kernel::new(p);
+            under.scope = [i.type_params.clone(), fs.type_params.clone()].concat();
             if !(tys(&fs) == tys(&exp)
                 && ret(&fs) == ret(&exp)
-                && needs(&fs) == needs(&exp)
-                && gives(&fs) == gives(&exp)
                 && fs.type_params.len() == exp.type_params.len()
-                && generic(&fs) == generic(&exp))
+                && entries_convert(&under, &fs, &exp))
             {
                 fail!(
                     Rule::CheckTrait,
@@ -3521,9 +3528,68 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
                     i.r#trait
                 )
             }
+            Ok(())
+            })()
+            .map_err(|e| e.or_decl(f))?;
         }
+        Ok(())
+        })()
+        .map_err(|e| e.or_decl(owner))?;
     }
     Ok(())
+}
+
+/// A signature's logical entries match another's (`core.check.trait`,
+/// `Kernel.entriesConvert`): the generic parameters, the `needs` entries and
+/// the `gives` entries pairwise, each convertible to the other's under what
+/// comes before it in `sig`, so an implementation may write its contract
+/// with logic fns unfolded (`gen.trait.contract.restate`).
+fn entries_convert(k: &Kernel, sig: &FnSig, other: &FnSig) -> bool {
+    let entry = |x: &str, a: &LogicalTy| {
+        let a = if k.is_perm(a) {
+            k.perm_snap(a)
+        } else {
+            a.clone()
+        };
+        (x.to_string(), a)
+    };
+    if sig.generic.len() != other.generic.len()
+        || sig.needs.len() != other.needs.len()
+        || sig.gives.len() != other.gives.len()
+    {
+        return false;
+    }
+    let mut l: Vec<(String, LogicalTy)> = vec![];
+    for (g, h) in sig.generic.iter().zip(&other.generic) {
+        if !k.conv(&l, &g.1, &h.1) {
+            return false;
+        }
+        l.push(g.clone());
+    }
+    for (x, (_, t)) in &sig.params {
+        l.push((x.clone(), k.snap(t)));
+    }
+    for (n, m) in sig.needs.iter().zip(&other.needs) {
+        if n.mode != m.mode || n.perm != m.perm || !k.conv(&l, &n.ty, &m.ty) {
+            return false;
+        }
+        l.push(entry(&n.name, &n.ty));
+    }
+    if let FnResult::Owned { ty } = &sig.ret {
+        l.push((sig.result.clone(), k.snap(ty)));
+    }
+    for (x, (m, t)) in &sig.params {
+        if *m == Mode::Mut {
+            l.push((super::kernel::final_name(x), k.snap(t)));
+        }
+    }
+    for (g, h) in sig.gives.iter().zip(&other.gives) {
+        if !k.conv(&l, &g.1, &h.1) {
+            return false;
+        }
+        l.push(entry(&g.0, &g.1));
+    }
+    true
 }
 
 /// Every erased function has a body unless it is trusted, the erased

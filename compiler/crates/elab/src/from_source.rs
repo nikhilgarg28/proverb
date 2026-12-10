@@ -53,9 +53,10 @@ pub fn chapter13_program(
         match (outcome, crate::std_coverage::listed(&path)) {
             (Ok(d), None) => decls.push(d),
             (Err(_), Some(_)) => {}
-            // a listed declaration that elaborates is taken: the list is
-            // shrunk by its test, and a program never depends on it
-            (Ok(d), Some(_)) => decls.push(d),
+            // a listed declaration is left out even when it elaborates:
+            // the list also names what the checker rejects, which only its
+            // test (`std_declarations_checked`) finds
+            (Ok(_), Some(_)) => {}
             (Err((stage, why)), None) => {
                 return Err(Stop {
                     stage,
@@ -87,6 +88,7 @@ pub fn std_declarations(
     Result<proverb_typed::TypedDecl, (&'static str, String)>,
 )> {
     let named = typed_out::emit_std_named(resolved, checked);
+    let supers = supertrait_impls(&named);
     let trees: Vec<_> = named
         .iter()
         .filter_map(|(_, _, t)| t.as_ref().ok())
@@ -116,8 +118,96 @@ pub fn std_declarations(
             *o = Err(("elaboration", why));
         }
     }
-    uses_only_covered(&mut out);
+    uses_only_covered(&mut out, &supers);
     out
+}
+
+/// [`std_declarations`], then the chapter 13 checker over the covered
+/// declarations as one program, filling holes by elaboration's search
+/// (`elab.hole`): a function the checker rejects, a proof its search does
+/// not find among them, is not covered either, nor is what uses it. This
+/// is what `std_not_covered.txt` records; a program reads that list and
+/// never checks the standard library twice to find it.
+pub fn std_declarations_checked(
+    resolved: &Resolved,
+    checked: &proverb_types::Checked,
+    pointer_width: u32,
+) -> Vec<(String, Covered)> {
+    let mut out = std_declarations(resolved, checked, pointer_width);
+    let named = typed_out::emit_std_named(resolved, checked);
+    let supers = supertrait_impls(&named);
+    // Each round leaves out at least one more declaration, or stops.
+    for _ in 0..out.len() {
+        let trees: Vec<_> = out
+            .iter()
+            .filter_map(|(_, o)| o.as_ref().ok())
+            .cloned()
+            .collect();
+        let env = Env::of(pointer_width, &trees);
+        let Ok((program, _)) = elaborate_program_with_origins(&env, &trees) else {
+            break;
+        };
+        let program = program.after(c::prelude());
+        let Err(e) = c::check::check_program_with(&program, Some(&crate::from_typed::FactSearch))
+        else {
+            break;
+        };
+        let key = format!("fn {}", e.decl);
+        let Some((_, outcome)) = out.iter_mut().find(|(k, o)| *k == key && o.is_ok()) else {
+            break;
+        };
+        *outcome = Err(("check", e.to_string()));
+        uses_only_covered(&mut out, &supers);
+    }
+    out
+}
+
+/// For each implementation, by its key, the implementations of its trait's
+/// supertraits for the same type that the standard library declares, by
+/// theirs: Core checks an implementation only with them
+/// (`core.check.trait`). Types are told apart by their head: the
+/// declaration a struct or enum type names, or the type itself.
+fn supertrait_impls<E>(
+    named: &[(u32, String, Result<proverb_typed::TypedDecl, E>)],
+) -> std::collections::BTreeMap<String, Vec<String>> {
+    use proverb_typed as t;
+    let mut traits: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    let mut impls: Vec<(String, String, String)> = vec![];
+    for (_, key, tree) in named {
+        let Ok(d) = tree else { continue };
+        match &d.kind {
+            t::DeclKind::Trait(tr) => {
+                traits.insert(
+                    d.path_of(d.path).to_string(),
+                    tr.supertraits
+                        .iter()
+                        .map(|s| d.path_of(s.r#trait).to_string())
+                        .collect(),
+                );
+            }
+            t::DeclKind::Impl(i) => {
+                let Some(tr) = &i.r#trait else { continue };
+                let head = match d.ty(i.self_ty) {
+                    t::Ty::Adt { path, .. } => d.path_of(*path).to_string(),
+                    other => format!("{other:?}"),
+                };
+                impls.push((key.clone(), d.path_of(tr.r#trait).to_string(), head));
+            }
+            _ => {}
+        }
+    }
+    impls
+        .iter()
+        .map(|(key, tr, head)| {
+            let needed = traits.get(tr).map_or(&[][..], |v| &v[..]);
+            let by = impls
+                .iter()
+                .filter(|(_, s, h)| h == head && needed.contains(s))
+                .map(|(k, _, _)| k.clone())
+                .collect();
+            (key.clone(), by)
+        })
+        .collect()
 }
 
 /// A declaration's typed tree, or why it is not covered.
@@ -130,11 +220,25 @@ type Covered = Result<proverb_typed::TypedDecl, (&'static str, String)>;
 /// Functions, types and traits are what a use can name; an inherent
 /// implementation is not a declaration of the core, and shares its type's
 /// path.
-fn uses_only_covered(decls: &mut [(String, Covered)]) {
+fn uses_only_covered(
+    decls: &mut [(String, Covered)],
+    supers: &std::collections::BTreeMap<String, Vec<String>>,
+) {
+    // What a key's declaration is named by where it is used: a trait
+    // implementation (`impl#n`) by the calls its members answer; an
+    // inherent one is keyed by its type, which other uses name, so not
+    // that.
     let target = |key: &str| {
         ["fn ", "type ", "trait "]
             .iter()
             .find_map(|k| key.strip_prefix(k))
+            .or_else(|| {
+                key.strip_prefix("impl ").filter(|p| {
+                    p.rsplit("::")
+                        .next()
+                        .is_some_and(|l| l.starts_with("impl#"))
+                })
+            })
             .map(str::to_string)
     };
     let mut stopped: std::collections::BTreeSet<String> = decls
@@ -142,22 +246,41 @@ fn uses_only_covered(decls: &mut [(String, Covered)]) {
         .filter(|(_, o)| o.is_err())
         .filter_map(|(k, _)| target(k))
         .collect();
+    let mut stopped_impls: std::collections::BTreeSet<String> = decls
+        .iter()
+        .filter(|(k, o)| o.is_err() && k.starts_with("impl "))
+        .map(|(k, _)| k.clone())
+        .collect();
     loop {
         let mut changed = false;
         for (key, outcome) in decls.iter_mut() {
             let Ok(d) = outcome else { continue };
             let own = d.paths.get(d.path.0 as usize).cloned();
-            let Some(used) = d
+            let used = d
                 .paths
                 .iter()
+                // `ModelOf<T>` names the built-in `Model` trait, whose
+                // projection elaboration reads itself (`core.check.trait`)
+                .filter(|p| p.as_str() != crate::from_typed::MODEL)
                 .find(|p| Some(*p) != own.as_ref() && stopped.contains(*p))
-                .cloned()
-            else {
-                continue;
+                .cloned();
+            let needed = supers
+                .get(key.as_str())
+                .and_then(|by| by.iter().find(|k| stopped_impls.contains(*k)));
+            let why = match (used, needed) {
+                (Some(used), _) => format!("it uses `{used}`, which is not covered"),
+                (None, Some(k)) => format!(
+                    "it needs `{}`, its type's implementation of a supertrait, which is not covered",
+                    k.trim_start_matches("impl ")
+                ),
+                (None, None) => continue,
             };
-            *outcome = Err(("uses", format!("it uses `{used}`, which is not covered")));
+            *outcome = Err(("uses", why));
             if let Some(t) = target(key) {
                 stopped.insert(t);
+            }
+            if key.starts_with("impl ") {
+                stopped_impls.insert(key.clone());
             }
             changed = true;
         }
