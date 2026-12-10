@@ -57,6 +57,9 @@ pub(crate) struct P<'a> {
     /// of a `using` block, where it begins the pattern (`ops.using.as`)
     pub(crate) no_cast: bool,
     pub(crate) explicit_modules: bool,
+    /// whether the path type about to be read is the trait of a bound,
+    /// whose type arguments may fix its associated types (`N = U`)
+    pub(crate) bound_args: bool,
     /// whether the expression about to be read is a link of the condition
     /// of an `if` or a `while`, where `let p = e` may stand
     /// (`ops.match.if-let`)
@@ -149,6 +152,7 @@ impl<'a> P<'a> {
             no_struct: false,
             no_cast: false,
             explicit_modules: false,
+            bound_args: false,
             link: false,
             had_let: false,
             trouble: 0,

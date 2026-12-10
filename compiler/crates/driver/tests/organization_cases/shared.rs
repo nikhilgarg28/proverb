@@ -135,102 +135,6 @@ fn visibility_matrix() -> Vec<SharedCase> {
     cases
 }
 
-const MODULES: [&str; 3] = ["a", "b", "c"];
-const ARCS: [(usize, usize); 6] = [(0, 1), (0, 2), (1, 0), (1, 2), (2, 0), (2, 1)];
-
-/// Walk visible paths independently of the model's iterative glob expansion.
-/// A declaration stops lookup downwards in that module for this name.
-fn reachable_definitions(arcs: &[(usize, usize)], declarations: u8) -> Vec<&'static str> {
-    let mut nodes = vec![0];
-    let mut seen = [false; 3];
-    let mut candidates = Vec::new();
-    while let Some(node) = nodes.pop() {
-        if std::mem::replace(&mut seen[node], true) {
-            continue;
-        }
-        match (node, declarations & (1 << node) != 0) {
-            (1, true) => candidates.push("First"),
-            (2, true) => candidates.push("Second"),
-            _ => nodes.extend(
-                arcs.iter()
-                    .filter(|&&(from, _)| from == node)
-                    .map(|&(_, to)| to),
-            ),
-        }
-    }
-    candidates.sort_unstable();
-    candidates
-}
-
-fn glob_matrix() -> Vec<SharedCase> {
-    let mut cases = Vec::new();
-    for mask in 0..1 << ARCS.len() {
-        let arcs: Vec<_> = ARCS
-            .iter()
-            .enumerate()
-            .filter(|(index, _)| mask & (1 << index) != 0)
-            .map(|(_, arc)| *arc)
-            .collect();
-        for declarations in [0, 2, 4, 6] {
-            let candidates = reachable_definitions(&arcs, declarations);
-            let mut bindings = Vec::new();
-            let mut source = String::from("pub struct First {} pub struct Second {}");
-            for (node, name) in MODULES.into_iter().enumerate() {
-                source.push_str(&format!("pub mod {name} {{"));
-                if declarations & (1 << node) != 0 {
-                    let ty = if node == 1 { "First" } else { "Second" };
-                    // The distinct result types witness declaration identity
-                    // even when the competing resolution would also compile.
-                    source.push_str(&format!(
-                        "pub fn pick() -> crate::{ty} {{ crate::{ty} {{}} }}"
-                    ));
-                    bindings.push(json!({
-                        "scope":module(&[name]), "name":"pick", "space":"value",
-                        "identity":ty, "visibility":"everywhere",
-                    }));
-                }
-                for &(_, to) in arcs.iter().filter(|&&(from, _)| from == node) {
-                    source.push_str(&format!("pub use crate::{}::*;", MODULES[to]));
-                }
-                source.push('}');
-            }
-            let mut imports: Vec<_> = arcs
-                .iter()
-                .map(|&(from, to)| {
-                    json!({
-                        "source":module(&[MODULES[to]]), "target":module(&[MODULES[from]]),
-                        "visibility":"everywhere",
-                    })
-                })
-                .collect();
-            imports.push(
-                json!({"source":module(&["a"]),"target":module(&[]),"visibility":"everywhere"}),
-            );
-            source.push_str("use crate::a::*;");
-            let errors = match candidates.as_slice() {
-                [] => Some(("E0425", "P0100")),
-                [ty] => {
-                    source.push_str(&format!("fn probe() -> {ty} {{ pick() }}"));
-                    None
-                }
-                _ => Some(("E0659", "P0100")),
-            };
-            if errors.is_some() {
-                source.push_str("fn probe() { pick(); }");
-            }
-            cases.push(SharedCase {
-                label: format!("glob edges {arcs:?}, declarations {declarations:#b}"),
-                source,
-                errors,
-                model: json!({"kind":"glob","bindings":bindings,"imports":imports,
-                    "caller":module(&[]),"name":"pick","space":"value"}),
-                answer: json!(candidates),
-            });
-        }
-    }
-    cases
-}
-
 #[test]
 fn descendant_and_field_privacy_agree_with_rustc() {
     let scratch = Scratch::new();
@@ -240,21 +144,10 @@ fn descendant_and_field_privacy_agree_with_rustc() {
 }
 
 #[test]
-fn cyclic_globs_and_declaration_identity_agree_with_rustc() {
-    let scratch = Scratch::new();
-    for (index, case) in glob_matrix().iter().enumerate() {
-        case.execute(&scratch.0.join(index.to_string()));
-    }
-}
-
-#[test]
 #[ignore = "requires the executable Lean reference"]
 fn shared_module_rules_agree_with_the_lean_model() {
     let scratch = Scratch::new();
-    let cases: Vec<_> = visibility_matrix()
-        .into_iter()
-        .chain(glob_matrix())
-        .collect();
+    let cases: Vec<_> = visibility_matrix();
     let queries: Vec<_> = cases.iter().map(|c| &c.model).collect();
     for (index, (case, answer)) in cases.iter().zip(reference(&queries, &scratch)).enumerate() {
         if answer.is_array() {

@@ -15,8 +15,7 @@ r[mod.names.collision]
 Two declarations or named imports with the same name in the same scope and
 namespace conflict, even if both are private or both select the same item.
 Distinct child modules may have same-named private declarations. Inactive
-configuration branches contribute no declarations or collisions. Glob candidates
-follow mod.use.glob rather than this named-binding collision rule.
+configuration branches contribute no declarations or collisions.
 
 r[mod.package]
 A package is the manifest and versioned distribution unit. It contains at
@@ -74,8 +73,6 @@ type, then a prelude binding. A child module does not inherit its parent's
 unqualified names or imports: use `super::name` or an explicit import.
 If the selected binding is unsuitable, lookup does not retry an outer one.
 Module declarations do not capture enclosing runtime locals.
-Within a scope, named bindings take priority over glob candidates; ambiguous
-glob candidates fail when that name is used, under mod.use.glob.
 
 r[mod.names.module]
 Module names and module aliases belong to the type namespace. A
@@ -183,8 +180,7 @@ may expose an item from a private module if the item itself permits the
 requested visibility. Re-exporting a private or crate-restricted item more
 widely is an error. Re-exports add paths to the same declaration identity;
 they do not clone a type, contract or implementation or grant field access.
-A named alias cycle with no underlying declaration is an error; glob cycles
-follow mod.use.glob.
+A named alias cycle with no underlying declaration is an error.
 
 ## Imports
 
@@ -208,26 +204,34 @@ For a trait this enables method lookup; repeated anonymous imports do not
 collide. A visibility modifier still checks the target's exportability, but
 an anonymous import supplies no named public path.
 An alias after the whole list, `use a::b::{X} as n;`, is an error.
-`use path::*;` and nested entries such as `use a::{X, b::*};` follow mod.use.glob.
+An enum is a path prefix for its variants: `use a::Color::{Red, Green};`
+imports two variants by name. Trait associated items and other type members
+are not imported. `use path::*;` and nested entries such as
+`use a::{X, b::*};` are errors under mod.use.glob.
 
 r[mod.use.glob]
-A final `*` imports the accessible contents of a module or the variants of an
-enum. It cannot be renamed, occur earlier in a path, or import a module into
-itself. Trait associated items and ordinary type members are not glob targets.
-Each namespace is independent. A declaration or named import in that scope
-shadows glob candidates regardless of source order; named-binding collisions
-still fail. Multiple glob paths to the same defining item are one candidate.
-Distinct candidates for a name are ambiguous only when that name is used,
-including downstream use through re-exports; unused ambiguity may be warned about.
-A glob imports only accessible bindings and grants no private access. A public
-glob re-exports each binding only as far as both its own visibility and the
-binding's existing visibility permit; it does not fail merely because some
-contents cannot be exported publicly. Named re-exports retain their stricter
-checks. Accessible anonymous trait imports propagate without gaining a name;
-trait method ambiguity remains a call-site check. Cyclic glob imports compute
-the bindings reachable from actual declarations, never inventing a binding from
-an empty cycle. The declaration index records candidate identities and visibility,
-including ambiguity, so this does not require inspecting function bodies.
+There is no glob import. A `*` in a use tree is an error wherever it is
+written: as the whole tree after a path, as an entry of a brace list, with
+or without a visibility modifier, and whatever the path names. Every name an
+import or a re-export binds is written in that import, as its last path
+segment, as `self` in a brace list, or as its alias.
+
+A module's contents are used by naming them, or by importing the module and
+qualifying. The prelude of mod.prelude is a fixed table of names, not a glob.
+
+```
+use app::shapes::{Circle, Square};
+use app::color::Color::{Red, Green};
+use app::math as m;                 // accept: then m::add(a, b)
+pub use crate::lexer::{Token, lex}; // accept: a re-export names its items
+```
+
+```
+use app::shapes::*;                 // reject: mod.use.glob
+pub use crate::lexer::*;            // reject: mod.use.glob
+use app::color::Color::*;           // reject: mod.use.glob
+use app::{math::*, shapes::Circle}; // reject: mod.use.glob
+```
 
 ```
 use app::math as m;

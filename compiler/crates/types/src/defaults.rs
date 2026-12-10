@@ -107,6 +107,7 @@ pub(crate) fn lower(reader: &Reader<'_>, sigs: &mut Sigs) {
             trait_context: None,
             short_queries: vec![],
             filled: None,
+            equalities: Vec::new(),
         }
         .ty(reader.tree(file).node(node));
         defaults.insert((file, decl), ty);
