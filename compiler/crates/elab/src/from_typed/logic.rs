@@ -250,6 +250,85 @@ fn bool_eq(a: c::Tm, b: c::Tm) -> c::Tm {
     k::apps(k::c("Bool.rec", &[1]), [motive, not_b, b, a])
 }
 
+/// The `Nat` quotients `a / m` and `a % m` written in `t` that mention
+/// no variable bound inside `t`, as `(a, m)`, each pair once, in the order
+/// met. Each gives its facts where it is written (owner decision of
+/// 2026-12-10: `%` acts as a call whose `gives` carry them; no rule yet).
+pub(super) fn quotients(t: &c::Tm) -> Vec<(c::Tm, c::Tm)> {
+    fn closed(t: &c::Tm, depth: u32) -> bool {
+        match t {
+            c::Tm::Bound { i } => *i < depth,
+            c::Tm::Var { .. }
+            | c::Tm::Const { .. }
+            | c::Tm::Nat { .. }
+            | c::Tm::Sort { .. }
+            | c::Tm::Now { .. } => true,
+            c::Tm::App { f, a } => closed(f, depth) && closed(a, depth),
+            c::Tm::Lam { domain, body } | c::Tm::Pi { domain, body } => {
+                closed(domain, depth) && closed(body, depth + 1)
+            }
+            c::Tm::Field { t, .. } => closed(t, depth),
+            _ => false,
+        }
+    }
+    fn walk(t: &c::Tm, out: &mut Vec<(c::Tm, c::Tm)>) {
+        if let c::Tm::App { f, a: m } = t
+            && let c::Tm::App { f: head, a } = &**f
+            && let c::Tm::Const { name, .. } = &**head
+            && matches!(name.as_str(), "Nat.mod" | "Nat.div")
+            && closed(a, 0)
+            && closed(m, 0)
+        {
+            let pair = ((**a).clone(), (**m).clone());
+            if !out.contains(&pair) {
+                out.push(pair);
+            }
+        }
+        match t {
+            c::Tm::App { f, a } => {
+                walk(f, out);
+                walk(a, out);
+            }
+            c::Tm::Lam { domain, body } | c::Tm::Pi { domain, body } => {
+                walk(domain, out);
+                walk(body, out);
+            }
+            c::Tm::LetE { ty, value, body } => {
+                walk(ty, out);
+                walk(value, out);
+                walk(body, out);
+            }
+            c::Tm::Field { t, .. } | c::Tm::IsBool { t, .. } => walk(t, out),
+            _ => {}
+        }
+    }
+    let mut out = vec![];
+    walk(t, &mut out);
+    out
+}
+
+/// What `a % m` and `a / m` on `Nat` give, as `(proposition, proof)`: the
+/// remainder is below a positive divisor, and `a = (a / m) * m + a % m`,
+/// by the prelude's `Nat.mod_lt` and `Nat.div_mod_eq`.
+pub(super) fn quotient_gives(a: &c::Tm, m: &c::Tm) -> [(c::Tm, c::Tm); 2] {
+    let r = k::nat_op("Nat.mod", a.clone(), m.clone());
+    let q = k::nat_op("Nat.div", a.clone(), m.clone());
+    let below = pi(
+        k::nat_le(c::Tm::Nat { n: "1".into() }, m.clone()),
+        k::nat_lt(r.clone(), m.clone()),
+    );
+    let split = k::eq(
+        k::c("Nat", &[]),
+        a.clone(),
+        k::nat_op("Nat.add", k::nat_op("Nat.mul", q, m.clone()), r),
+    );
+    let lemma = |name: &str| k::apps(k::c(name, &[]), [a.clone(), m.clone()]);
+    [
+        (below, lemma("Nat.mod_lt")),
+        (split, lemma("Nat.div_mod_eq")),
+    ]
+}
+
 fn pi(domain: c::Tm, body: c::Tm) -> c::Tm {
     c::Tm::Pi {
         domain: Box::new(domain),

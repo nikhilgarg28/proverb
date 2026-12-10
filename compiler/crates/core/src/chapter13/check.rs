@@ -3641,6 +3641,9 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
         || !sig.needs.iter().all(|q| !q.perm && q.mode == Mode::Val)
         || sig.erased
         || !sig.generic.is_empty()
+        // what the operation gives is its result's content, not a trusted
+        // statement
+        || !sig.gives.is_empty()
     {
         return false;
     }
@@ -3754,8 +3757,12 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
 /// through `Nat.ble.complete` and `Nat.ble.sound`.
 pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> Option<Tm> {
     use super::kernel::{app, apps, c, embed, int_model, nat, pow2};
-    use super::{ArithOp as A, CmpOp as C, Intrinsic as I, OpMode::Proved};
-    let exactly = |w: u32, e: Tm, pf: &str| -> Option<Tm> {
+    use super::{
+        ArithOp as A, CmpOp as C, Intrinsic as I, OpMode::Overflowing, OpMode::Proved,
+        OpMode::Wrapping,
+    };
+    // The value `e` of a `W`-bit unsigned result, from `pf : e + 1 <= 2^W`.
+    let fitting = |w: u32, e: Tm, pf: Tm| -> Option<Tm> {
         let (domain, range) = crate::runtime_model::integer_snapshot(w, false).ok()?;
         let lim = pow2(w);
         // `2^W - 1`, the largest value of the type.
@@ -3767,7 +3774,7 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
                 below,
                 apps(
                     c("Nat.ble.complete", &[]),
-                    [app(c("Nat.succ", &[]), e.clone()), lim, var(pf)],
+                    [app(c("Nat.succ", &[]), e.clone()), lim, pf],
                 ),
             ],
         );
@@ -3775,6 +3782,23 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
             c("PSigma.mk", &[1, 0]),
             [embed(&domain), embed(&range), e, fits],
         ))
+    };
+    let exactly = |w: u32, e: Tm, pf: &str| fitting(w, e, var(pf));
+    // `s mod 2^W`, which fits by `Nat.mod_lt` at `1 <= 2^W`, decided.
+    let wrapped = |w: u32, s: Tm| -> Option<Tm> {
+        let lim = pow2(w);
+        let one = nat(1);
+        let positive = apps(
+            c("Nat.ble.sound", &[]),
+            [
+                one.clone(),
+                lim.clone(),
+                apps(c("Eq.refl", &[1]), [c("Bool", &[]), c("Bool.true", &[])]),
+            ],
+        );
+        let e = apps(c("Nat.mod", &[]), [s.clone(), lim.clone()]);
+        let pf = apps(c("Nat.mod_lt", &[]), [s, lim, positive]);
+        fitting(w, e, pf)
     };
     let unsigned = |t: &Ty| match t {
         Ty::Int {
@@ -3793,6 +3817,72 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
             A::Shl => exactly(w, apps(c("Nat.mul", &[]), [x, app(c("pow2", &[]), y)]), pf),
             _ => None,
         };
+    }
+    // A wrapping operation's result is the mathematical one modulo `2^W`;
+    // an overflowing one's is that with whether it differs from the
+    // mathematical one.
+    if let (
+        I::Arith {
+            op,
+            mode: mode @ (Wrapping | Overflowing),
+        },
+        [(a, ta), (b, tb)],
+    ) = (i, ins)
+    {
+        let w = unsigned(ta)?;
+        let wb = unsigned(tb)?;
+        let (x, y) = (int_model(w, false, a), int_model(wb, false, b));
+        let lim = pow2(w);
+        let past = |s: &Tm| apps(c("Nat.ble", &[]), [lim.clone(), s.clone()]);
+        let (s, over) = match op {
+            A::Add if w == wb => {
+                let s = apps(c("Nat.add", &[]), [x, y]);
+                let over = past(&s);
+                (s, over)
+            }
+            // `x - y` modulo `2^W` is `(x + 2^W) - y`, as `y < 2^W`.
+            A::Sub if w == wb => {
+                let over = apps(
+                    c("Nat.ble", &[]),
+                    [app(c("Nat.succ", &[]), x.clone()), y.clone()],
+                );
+                let s = apps(
+                    c("Nat.sub", &[]),
+                    [apps(c("Nat.add", &[]), [x, lim.clone()]), y],
+                );
+                (s, over)
+            }
+            A::Mul if w == wb => {
+                let s = apps(c("Nat.mul", &[]), [x, y]);
+                let over = past(&s);
+                (s, over)
+            }
+            A::Shl => {
+                let s = apps(c("Nat.mul", &[]), [x, app(c("pow2", &[]), y)]);
+                let over = past(&s);
+                (s, over)
+            }
+            _ => return None,
+        };
+        let value = wrapped(w, s)?;
+        if mode == Wrapping {
+            return Some(value);
+        }
+        let shape = super::kernel::positional(
+            "()",
+            vec![
+                super::Shape::Scalar {
+                    r#type: Box::new(super::kernel::int_ty(w, false)),
+                },
+                super::Shape::Scalar {
+                    r#type: Box::new(super::kernel::bool_ty()),
+                },
+            ],
+        );
+        return Some(Tm::Record {
+            s: shape,
+            values: vec![value, over],
+        });
     }
     match (i, ins) {
         (I::Cmp { op }, [(a, ta), (b, tb)]) => {

@@ -1317,7 +1317,7 @@ impl<'p> Kernel<'p> {
                 e.admit(d)
                     .map_err(|e| format!("`{name}` is not admitted: {e}"))
             }
-            Err((_, e)) => Err(e.clone()),
+            Err((_, why)) => Err(why.clone()),
         }
     }
 
@@ -3266,7 +3266,7 @@ fn telescope(inds: &[Inductive], l: &[(String, LogicalTy)]) -> (Vec<String>, Vec
 
 /// The record shape of a tuple or a payload: its components named by
 /// position (`Kernel.positional`).
-fn positional(name: &str, shapes: Vec<Shape>) -> Shape {
+pub fn positional(name: &str, shapes: Vec<Shape>) -> Shape {
     Shape::Record {
         name: name.into(),
         fields: shapes

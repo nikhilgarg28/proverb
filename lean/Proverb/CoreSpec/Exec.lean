@@ -296,8 +296,9 @@ overflowing operation returns its wrapped result and a `bool`. Each
 operation takes the modes it has: `+`, `-`, `*`, `<<`, negation and
 conversion all three; division and remainder only `proved`, since a zero
 divisor has no wrapped result; `&`, `|`, `^` and `>>` only `wrapping`,
-since they never leave the type and their wrapped result is exact. Its
-`gives` is trusted, as a trusted declaration's is. -/
+since they never leave the type and their wrapped result is exact. It
+has no `gives`: what it gives is its result's content (`Kernel.primValue`),
+not a statement taken on trust. -/
 def intrinsicOk (i : Intrinsic) (sig : FnSig Tm LT) : Bool :=
   let proofs (m : OpMode) := if m == .proved then 1 else 0
   let result (m : OpMode) (a r : CTy Tm LT) : Bool :=
@@ -308,7 +309,7 @@ def intrinsicOk (i : Intrinsic) (sig : FnSig Tm LT) : Bool :=
     else sameScalar r a
   let ins := sig.params.map (·.2)
   ins.all (·.1 == .val) && sig.needs.all (fun q => !q.perm && q.mode == .val) && !sig.erased &&
-  sig.generic.isEmpty &&
+  sig.generic.isEmpty && sig.gives.isEmpty &&
   match i, sig.typeParams, ins.map (·.2), sig.ret with
   | .drop, [T], [CTy.param a], .owned (.tuple []) =>
     a == T.name && T.bounds.isEmpty && sig.needs.isEmpty && sig.gives.isEmpty
