@@ -1,6 +1,6 @@
 # RFC 0045: Finite types
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/finite-types.md
 - **Supersedes:** none
 
@@ -113,5 +113,5 @@ are boxed, so the question does not arise there.
 ## Unresolved questions
 
 None: F1 in [issues/finite-types.md](../../issues/finite-types.md) is
-decided. Built in the type checker (P0248, `types/src/finite.rs`); the
+decided. The owner accepted this RFC on 2026-12-10. Built in the type checker (P0248, `types/src/finite.rs`); the
 Lean reference, the Core rule and the Lean Core model follow.

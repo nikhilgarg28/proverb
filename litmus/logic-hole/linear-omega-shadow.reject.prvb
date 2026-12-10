@@ -1,6 +1,6 @@
 //~ question: Does `linear` find refutations that need the omega test's shadows?
 //~ spec: logic.hole.linear.method
-//~ rfc: 0045
+//~ rfc: 0047
 
 // No integers satisfy both, but rational ones do, and `linear` searches no
 // case distinction on the atoms' values.

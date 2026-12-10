@@ -1,6 +1,6 @@
 //~ question: Does `linear` open a logic fn to see its value?
 //~ spec: logic.hole.linear.never
-//~ rfc: 0045
+//~ rfc: 0047
 
 logic fn three() -> Nat { 3 }
 

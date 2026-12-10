@@ -2900,9 +2900,18 @@ struct Lowered {
 }
 
 enum LoweredKind {
-    Scalar,
-    Record { fields: Vec<Lowered>, tail: Term },
-    Enum { variants: Vec<Vec<Lowered>> },
+    /// A scalar, with the model function of its type when that is a type
+    /// variable (`a::model_of`).
+    Scalar {
+        model_of: Option<Term>,
+    },
+    Record {
+        fields: Vec<Lowered>,
+        tail: Term,
+    },
+    Enum {
+        variants: Vec<Vec<Lowered>>,
+    },
 }
 
 impl Lowered {
@@ -2912,7 +2921,12 @@ impl Lowered {
         Ok(Lowered {
             ty: runtime_model::shift(&self.ty, n, 0)?,
             kind: match &self.kind {
-                LoweredKind::Scalar => LoweredKind::Scalar,
+                LoweredKind::Scalar { model_of } => LoweredKind::Scalar {
+                    model_of: model_of
+                        .as_ref()
+                        .map(|f| runtime_model::shift(f, n, 0))
+                        .transpose()?,
+                },
                 LoweredKind::Record { fields, tail } => LoweredKind::Record {
                     fields: all(fields)?,
                     tail: runtime_model::shift(tail, n, 0)?,
@@ -2943,7 +2957,20 @@ fn lowered(
             .collect::<Result<Vec<_>, _>>()
     };
     let kind = match s {
-        Shape::Scalar { .. } => LoweredKind::Scalar,
+        Shape::Scalar { r#type } => LoweredKind::Scalar {
+            model_of: match &**r#type {
+                Tm::Var { x } if names.contains(&model_fn_name(x)) => Some(lower(
+                    inds,
+                    l,
+                    names,
+                    bound,
+                    &Tm::Var {
+                        x: model_fn_name(x),
+                    },
+                )?),
+                _ => None,
+            },
+        },
         Shape::Record { name, fields } => LoweredKind::Record {
             fields: all(fields)?,
             tail: runtime_model::marker(&origin(name))?.0,
@@ -3055,8 +3082,14 @@ fn ctors_at(inds: &[Inductive], r: &Term) -> Result<CtorsAt, String> {
 fn model_term(inds: &[Inductive], x: &Lowered, value: Term, r: &Term) -> Result<Term, String> {
     match &x.kind {
         // An integer snapshot is its value with a proof of its fit, and
-        // its model is the value; any other scalar is its own model.
-        LoweredKind::Scalar => match spine(&x.ty) {
+        // its model is the value; a value of a type variable `a` at `a`'s
+        // model type is `a::model_of` of it; any other scalar is its own
+        // model.
+        LoweredKind::Scalar { model_of: Some(f) } if r != &x.ty => Ok(Term::App {
+            r#fn: Box::new(f.clone()),
+            arg: Box::new(value),
+        }),
+        LoweredKind::Scalar { .. } => match spine(&x.ty) {
             (Term::Constant { name, levels }, args)
                 if name == "PSigma" && levels == &[1, 0] && args.len() == 2 && &args[0] == r =>
             {

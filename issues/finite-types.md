@@ -1,7 +1,8 @@
 # Finite types
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner's acceptance of RFC 0045 on 2026-12-10
 - **Blocks:** RFC 0045; the inline-size checks in the type checker and Core
 - **Rules:** `types.decl.finite`
 
@@ -24,3 +25,6 @@ proposes the rule.
 
 The owner chose F1 (a) on 2026-12-10 at 02:00Z, in the thread that builds
 type checking, before the RFC was written. RFC 0045 states it.
+
+The owner accepted RFC 0045 on 2026-12-10 at 02:20Z. `types.decl.finite`
+is in chapter 2.
