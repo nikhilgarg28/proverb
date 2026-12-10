@@ -108,6 +108,7 @@ impl<'a, 'p> EntrySource13<'a, 'p> {
                     c::Ty::Int {
                         width: 32,
                         signed: false,
+                        size: false,
                     },
             } => true,
             _ => false,

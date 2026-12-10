@@ -108,7 +108,7 @@ def unsupported (what : String) : String := s!"the compiler does not support {wh
 
 /-- The runtime type of a closed, normalized core type. -/
 partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
-  | .int w s => pure (.int w s)
+  | .int w s _ => pure (.int w s)
   | .bool => pure .bool
   | .char => pure .char
   | .float w => pure (.float w)
@@ -131,7 +131,7 @@ partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
 
 /-- The core type of a runtime type: what is needed to lay it out. -/
 partial def RTy.toTy : RTy → Kernel.Ty
-  | .int b s => .int b s
+  | .int b s => .int b s false
   | .bool => .bool
   | .char => .char
   | .float w => .float w
@@ -669,7 +669,7 @@ partial def mentionsParam : Kernel.Ty → Bool
 
 /-- A key for a type, up to its indices (which do not change a layout). -/
 partial def tyKey : Kernel.Ty → String
-  | .int w s => s!"int {w} {s}"
+  | .int w s _ => s!"int {w} {s}"
   | .bool => "bool"
   | .char => "char"
   | .float w => s!"float {w}"
@@ -1178,9 +1178,9 @@ def staticStorage (P : Kernel.Program) (d : Kernel.StaticDecl) : Except String R
   | _ => rty P d.ty
 
 def constant : Const → Except String IOperand
-  | .int v 32 false => if v < 0 || v ≥ 2 ^ 32 then .error (unsupported "a u32 constant out of range")
+  | .int v 32 false _ => if v < 0 || v ≥ 2 ^ 32 then .error (unsupported "a u32 constant out of range")
       else pure (.u32 v.toNat)
-  | .int v w s => if !s && v < 0 then .error (unsupported "a negative unsigned constant")
+  | .int v w s _ => if !s && v < 0 then .error (unsupported "a negative unsigned constant")
       else pure (.integer w s v)
   | .bool b => pure (.bool b)
   | .char c => pure (.char c)
@@ -1266,7 +1266,7 @@ partial def place : Place KTm KTy → LM PlaceL
     let .whole path t ← place p | throwE (unsupported "an element of a place that is not whole")
     let elem ← match t with
       | .array e _ | .slice e => pure e
-      | .str => pure (.int 8 false)
+      | .str => pure (.int 8 false false)
       | _ => throwE (unsupported "an element of a value that is not an array")
     let ix ← indexOf index
     pure (.whole (path.then (.element ix)) elem)
@@ -1303,7 +1303,7 @@ partial def field (path : Path) (t : Kernel.Ty) (f : String) : LM PlaceL := do
   else pure (.erased ti)
 
 partial def indexOf : Operand KTm KTy → LM Index
-  | .const (.int v _ _) =>
+  | .const (.int v _ _ _) =>
     if v < 0 then throwE (unsupported "a negative index") else pure (.literal v.toNat)
   | .copy p | .move p => do
     let .whole path t ← place p | throwE (unsupported "an index that is not a whole place")
@@ -1449,7 +1449,7 @@ def bitsValue (i : Intrinsic) (ins : List Kernel.Ty) (ret : Kernel.Ty) (os : Lis
     | .bytes .fromLe, _ | .bytes .fromBe, _ => pure ret
     | _, a :: _ => pure a
     | _, _ => throwE (unsupported "a primitive operation with the wrong operands")
-  let .int w signed := int | throwE (unsupported "a primitive operation with the wrong operands")
+  let .int w signed _ := int | throwE (unsupported "a primitive operation with the wrong operands")
   let unsigned : RTy := .int w false
   let ity (w : Nat) (s : Bool) : IType := if w == 32 && !s then .u32 else .int w s
   let tmp (rt : RTy) (v : IValue) : LM IOperand := do
@@ -1560,8 +1560,8 @@ def intrinsic (i : Intrinsic) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as 
     | .drop, [_] => pure (.use .unit)
     | .convert mode, [a] =>
       match valueTy with
-      | .int 32 false => pure (.convert (mode.mode flag) a .u32)
-      | .int w s => pure (.convert (mode.mode flag) a (.int w s))
+      | .int 32 false _ => pure (.convert (mode.mode flag) a .u32)
+      | .int w s _ => pure (.convert (mode.mode flag) a (.int w s))
       | _ => throwE (unsupported "a conversion to a type not an integer")
     | _, _ => throwE (unsupported "a primitive operation with the wrong operands")
   let some pair := pair | op false
@@ -1901,7 +1901,7 @@ def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
   | .len p => do
     let .whole path _ ← place P p
       | throwE (unsupported "the length of a place that is not whole")
-    let .int w _ := t | throwE (unsupported "a length that is not an integer")
+    let .int w _ _ := t | throwE (unsupported "a length that is not an integer")
     pure (some (.len path.ir w))
 
 /-- Write operand `o` of type `t` at `off` bytes past the address in `l`. -/

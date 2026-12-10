@@ -247,6 +247,7 @@ fn to_ty(t: &RTy) -> Ty {
         RTy::Int { bits, signed } => Ty::Int {
             width: *bits,
             signed: *signed,
+            size: false,
         },
         RTy::Bool => Ty::Bool,
         RTy::Char => Ty::Char,

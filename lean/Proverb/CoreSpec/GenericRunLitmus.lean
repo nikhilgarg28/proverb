@@ -19,13 +19,13 @@ open Proverb.CoreSpec Proverb.CoreSpec.Kernel Proverb.CoreSpec.Kernel.KernelLitm
 abbrev Sg := FnSig KTm KTy
 
 def T : Ty := .param "T"
-def i32 : Ty := .int 32 true
-def i64 : Ty := .int 64 true
-def u32 : Ty := .int 32 false
-def u64 : Ty := .int 64 false
+def i32 : Ty := .int 32 true false
+def i64 : Ty := .int 64 true false
+def u32 : Ty := .int 32 false false
+def u64 : Ty := .int 64 false false
 
 def int (value : Int) (width : Nat) (signed : Bool) : Operand KTm KTy :=
-  .const (.int value width signed)
+  .const (.int value width signed false)
 
 /-- `struct GPair<T> { a: T, b: T }` -/
 def gpair (t : Ty) : Ty := .named "GPair" [t] []
@@ -130,7 +130,7 @@ def bigDefaultBody : S :=
 /-- `impl Big for u8 { fn big(x: &u8) -> u32 { 100 } }`, and `impl Big
 for u64 {}`, which uses the default. -/
 def bigImpls : List Impl :=
-  [{ ty := .int 8 false, trait := "Big", witness := star, members := [("big", "u8_big")] },
+  [{ ty := .int 8 false false, trait := "Big", witness := star, members := [("big", "u8_big")] },
    { ty := u64, trait := "Big", witness := star }]
 
 /-- `impl<T: Val> Val for GPair<T> { fn val(x: &GPair<T>) -> u32 { 30 } }`:
@@ -241,11 +241,11 @@ def keepSig : Sg :=
 def passTrait : TraitDecl :=
   { name := "Pass", interface := .lam (.sort 1) boolTy, members := [("pass", passSig), ("keep", keepSig)] }
 def passImpl : Impl :=
-  { ty := .int 8 false, trait := "Pass", witness := star, members := [("pass", "u8_pass"), ("keep", "u8_keep")] }
+  { ty := .int 8 false false, trait := "Pass", witness := star, members := [("pass", "u8_pass"), ("keep", "u8_keep")] }
 def u8PassSig : Sg :=
-  { typeParams := [{ name := "U" }], params := [("x", .shr, .int 8 false), ("y", .val, U)], ret := .owned U }
+  { typeParams := [{ name := "U" }], params := [("x", .shr, .int 8 false false), ("y", .val, U)], ret := .owned U }
 def u8KeepSig : Sg :=
-  { typeParams := [{ name := "U" }], params := [("x", .shr, .int 8 false), ("y", .val, U), ("n", .val, u32)]
+  { typeParams := [{ name := "U" }], params := [("x", .shr, .int 8 false false), ("y", .val, U), ("n", .val, u32)]
     ret := .owned u32 }
 def u8KeepBody : S :=
   .var "u" (.tuple []) (.assign (loc "u") (call "drop" [U] [.val (.move (loc "y"))]) (.ret (.copy (loc "n")) []))
@@ -279,17 +279,17 @@ def generics : List (String × Sg × S) :=
    ("keep_dyn", keepDynSig, keepDynBody)] ++ droppers
 
 def withGenerics (P : Program) : Program :=
-  let (u8Sig, u8Body) := valFn (.int 8 false) 10
+  let (u8Sig, u8Body) := valFn (.int 8 false false) 10
   let (u64Sig, u64Body) := valFn u64 20
   { P with
     structs := P.structs ++ [gpairDecl, guardDecl, outerDecl, holderDecl, vholdDecl]
     enums := P.enums ++ [goptDecl]
     traits := P.traits ++ [valTrait, bigTrait, passTrait]
-    impls := P.impls ++ [valImpl (.int 8 false) "u8_val", valImpl u64 "u64_val", pairValImpl, passImpl] ++ bigImpls
+    impls := P.impls ++ [valImpl (.int 8 false false) "u8_val", valImpl u64 "u64_val", pairValImpl, passImpl] ++ bigImpls
     fns := P.fns ++ [("drop", dropSig), ("add", addSig), ("u8_val", u8Sig), ("u64_val", u64Sig),
-      ("u8_big", (valFn (.int 8 false) 100).1), ("guard_drop", guardDropSig)]
+      ("u8_big", (valFn (.int 8 false false) 100).1), ("guard_drop", guardDropSig)]
       ++ generics.map (fun (n, s, _) => (n, s))
-    bodies := P.bodies ++ [("u8_val", u8Body), ("u64_val", u64Body), ("u8_big", (valFn (.int 8 false) 100).2),
+    bodies := P.bodies ++ [("u8_val", u8Body), ("u64_val", u64Body), ("u8_big", (valFn (.int 8 false false) 100).2),
       ("guard_drop", .ret (.const .unit) [])]
       ++ generics.map (fun (n, _, b) => (n, b)) }
 
@@ -325,7 +325,7 @@ def guardArrays : S :=
 /-- `let k = 1u8; pass_dyn::<u8, u32>(&k, 10) + pass_u32::<u8>(&k) +
 keep_dyn::<u8, Guard>(&k, Guard { n: 2 })`. -/
 def genericMembers : S :=
-  let k : Ty := .int 8 false
+  let k : Ty := .int 8 false false
   .var "k" k (.assign (loc "k") (.use (int 1 8 false))
     (withGuard "g" 2
       (.var "a" u32 (.assign (loc "a") (call "pass_dyn" [k, u32] [.shr (loc "k"), .val (int 10 32 false)])
@@ -351,14 +351,14 @@ def cases : List (String × Ty × S) := [
     withGuard "g" 1 (addCalls ("hold_drop", [guard], [.val (.move (loc "g"))])
       ("hold_drop", [u32], [.val (int 7 32 false)]))),
   ("a generic struct whose Drop implementation is bounded, dropped in a generic body", u32,
-    addCalls ("vhold_dropper", [.int 8 false], [.val (int 1 8 false)])
+    addCalls ("vhold_dropper", [.int 8 false false], [.val (int 1 8 false)])
       ("vhold_dropper", [u64], [.val (int 2 64 false)])),
   ("an array of a type that implements Drop, dropped here and in a generic body", u32, guardArrays),
   ("a shared call at type arguments only some of which are dynamic", u32,
     withGuard "g" 1 (addCalls ("mixed", [guard], [.val (.move (loc "g"))]) ("mixed", [u64], [.val (int 3 64 false)]))),
   ("an identity at two instances", i32,
     .var "a" i32 (.assign (loc "a") (call "id" [i32] [.val (int 5 32 true)])
-      (.var "b" (.int 8 false) (.assign (loc "b") (call "id" [.int 8 false] [.val (int 7 8 false)])
+      (.var "b" (.int 8 false false) (.assign (loc "b") (call "id" [.int 8 false false] [.val (int 7 8 false)])
         (.ret (.copy (loc "a")) []))))),
   ("a generic pair taken apart and rebuilt", u64,
     .var "p" (gpair u64) (.assign (loc "p") (call "mk" [u64] [.val (int 1 64 false), .val (int 2 64 false)])
@@ -368,16 +368,16 @@ def cases : List (String × Ty × S) := [
     .var "q" (gpair i64) (.assign (loc "q") (call "nest" [i64] [.val (int 3 64 true), .val (int 4 64 true)])
       (.ret (.copy (.field (loc "q") "b")) []))),
   ("a member called through a bound at two instances", u32,
-    .var "a" (.int 8 false) (.assign (loc "a") (.use (int 1 8 false))
+    .var "a" (.int 8 false false) (.assign (loc "a") (.use (int 1 8 false))
       (.var "b" u64 (.assign (loc "b") (.use (int 2 64 false))
-        (.var "x" u32 (.assign (loc "x") (call "sum" [.int 8 false] [.shr (loc "a"), .shr (loc "a")])
+        (.var "x" u32 (.assign (loc "x") (call "sum" [.int 8 false false] [.shr (loc "a"), .shr (loc "a")])
           (.var "y" u32 (.assign (loc "y") (call "sum" [u64] [.shr (loc "b"), .shr (loc "b")])
             (.var "r" u32 (.assign (loc "r") (call "add" [] [.val (.copy (loc "x")), .val (.copy (loc "y"))])
               (.ret (.copy (loc "r")) []))))))))))),
   ("a member of a bound and of its supertrait, one implementation using the default", u32,
-    .var "a" (.int 8 false) (.assign (loc "a") (.use (int 1 8 false))
+    .var "a" (.int 8 false false) (.assign (loc "a") (.use (int 1 8 false))
       (.var "b" u64 (.assign (loc "b") (.use (int 2 64 false))
-        (.var "x" u32 (.assign (loc "x") (call "both" [.int 8 false] [.shr (loc "a")])
+        (.var "x" u32 (.assign (loc "x") (call "both" [.int 8 false false] [.shr (loc "a")])
           (.var "y" u32 (.assign (loc "y") (call "both" [u64] [.shr (loc "b")])
             (.var "r" u32 (.assign (loc "r") (call "add" [] [.val (.copy (loc "x")), .val (.copy (loc "y"))])
               (.ret (.copy (loc "r")) []))))))))))),

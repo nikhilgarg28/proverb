@@ -1654,7 +1654,7 @@ impl<'p> Kernel<'p> {
         match t {
             Ty::Bool => scalar(bool_ty()),
             Ty::Tuple { elems } if elems.is_empty() => scalar(unit_ty()),
-            Ty::Int { width, signed } => scalar(int_ty(*width, *signed)),
+            Ty::Int { width, signed, .. } => scalar(int_ty(*width, *signed)),
             Ty::Logical {
                 ty: LogicalTy::Ty { r#type },
             } => scalar(r#type.clone()),
@@ -2142,6 +2142,7 @@ impl<'p> Kernel<'p> {
                 value,
                 width,
                 signed,
+                ..
             } => int_const(*value, *width, *signed),
             Const::Bool { value } => c(if *value { "Bool.true" } else { "Bool.false" }, &[]),
             Const::Char { .. } => Tm::Unrepresented {

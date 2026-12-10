@@ -62,7 +62,7 @@ fn the_exported_corpus_reads_and_writes_back_unchanged() {
         );
         count += 1;
     }
-    assert_eq!(count, 557);
+    assert_eq!(count, 559);
 }
 
 /// The compiler's chapter 13 checker gives every program of the corpus the
@@ -193,7 +193,7 @@ fn the_printer_agrees_with_the_model_on_every_program() {
             ));
         }
     }
-    assert_eq!(paths.len(), 557);
+    assert_eq!(paths.len(), 559);
     assert!(
         differ.is_empty(),
         "{} of {} differ:\n{}",
@@ -215,6 +215,7 @@ fn an_exact_result_snapshot_checks() {
         let t = Ty::Int {
             width: w,
             signed: false,
+            size: false,
         };
         for op in [ArithOp::Add, ArithOp::Mul] {
             let name = if op == ArithOp::Add {
