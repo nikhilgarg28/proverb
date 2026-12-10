@@ -136,8 +136,12 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
         e.dedup();
     }
     let mut out = Vec::new();
+    let looping = crate::founded::on_cycle(&edges);
     for (i, id) in adts.iter().enumerate() {
-        let Some(path) = crate::founded::path_back(&edges, i) else {
+        let Some(path) = looping[i]
+            .then(|| crate::founded::path_back(&edges, i))
+            .flatten()
+        else {
             continue;
         };
         let name = |n: usize| match nodes[n] {

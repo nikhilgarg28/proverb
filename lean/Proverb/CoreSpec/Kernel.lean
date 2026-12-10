@@ -1605,7 +1605,7 @@ def Program.foundedOk (P : Program) : Chk Unit := do
   for i in P.impls do
     let head := i.ty :: i.args
     let bad (rule detail : String) : Chk Unit :=
-      throw { decl := i.trait, rule, detail := s!"the implementation of {i.trait}: {detail}" }
+      throw (err rule s!"the implementation of {i.trait}: {detail}")
     if head.any namesAssoc then
       bad "core.check.impl.founded" "its type or arguments name an associated type"
     let inHead := head.flatMap tyParamsOf
@@ -1657,10 +1657,13 @@ def Program.finiteOk (P : Program) : Chk Unit := do
       ++ P.enums.map (fun d => (d.name, d.typeParams.map (·.name), d.variants.flatMap (·.2)))
   -- which parameters each holds inline, to a fixed point
   let mut held : List (String × List Bool) := decls.map fun (n, ps, _) => (n, ps.map fun _ => false)
-  for _ in [:decls.length + 1] do
-    held := decls.map fun (n, ps, Ts) =>
+  -- each round adds a parameter or ends
+  for _ in [:(decls.map (·.2.1.length)).sum + 1] do
+    let next := decls.map fun (n, ps, Ts) =>
       let inline := Ts.flatMap fun T => (holdsInline held T).2
       (n, ps.map inline.contains)
+    if next == held then break
+    held := next
   let assocEdges (node : String) : List String :=
     match node.splitOn "|" with
     | [I, N] => P.impls.filter (·.trait == I) |>.flatMap fun i =>
