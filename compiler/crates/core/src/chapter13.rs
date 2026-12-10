@@ -728,15 +728,16 @@ pub struct NeedsParam {
     pub after: Option<LogicalTy>,
 }
 
-/// A bound `I<U..; t..>`: a trait, its arguments after the receiver and
-/// its logical indices, which may name the bounded parameter and the others
-/// in scope (`core.check.trait`). One with no arguments or indices is
-/// written as the trait's name; an empty list of either is left out.
+/// A bound `I<U..>`: a trait and its arguments after the receiver, which
+/// may name the bounded parameter and the others in scope
+/// (`core.check.trait`), and the associated types it fixes, `I<U.., N = V>`
+/// (`core.ty.assoc`). One with neither is written as the trait's
+/// name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bound {
     pub r#trait: String,
     pub args: Vec<Ty>,
-    pub indices: Vec<Tm>,
+    pub bindings: Vec<(String, Ty)>,
 }
 
 impl Bound {
@@ -744,7 +745,7 @@ impl Bound {
         Bound {
             r#trait: r#trait.into(),
             args: vec![],
-            indices: vec![],
+            bindings: vec![],
         }
     }
 
@@ -753,8 +754,12 @@ impl Bound {
     pub fn subst(&self, types: &[(String, Ty)]) -> Bound {
         Bound {
             r#trait: self.r#trait.clone(),
-            args: self.args.iter().map(|t| t.subst_types(types)).collect(),
-            indices: self.indices.clone(),
+            args: self.args.iter().map(|t| t.subst(types, &[])).collect(),
+            bindings: self
+                .bindings
+                .iter()
+                .map(|(n, t)| (n.clone(), t.subst(types, &[])))
+                .collect(),
         }
     }
 
@@ -793,27 +798,16 @@ impl From<String> for Bound {
 impl Serialize for Bound {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        if terms::as_ids() {
-            // every field, in a format that is not self-describing
-            let mut st = s.serialize_struct("Bound", 3)?;
-            st.serialize_field("trait", &self.r#trait)?;
-            st.serialize_field("args", &self.args)?;
-            st.serialize_field("indices", &self.indices)?;
-            return st.end();
-        }
-        if self.args.is_empty() && self.indices.is_empty() {
+        if self.args.is_empty() && self.bindings.is_empty() {
             return s.serialize_str(&self.r#trait);
         }
-        // the number of fields written: a format that writes the count
-        // first (MessagePack) reads exactly that many
-        let len = 1 + usize::from(!self.args.is_empty()) + usize::from(!self.indices.is_empty());
-        let mut st = s.serialize_struct("Bound", len)?;
+        let mut st = s.serialize_struct("Bound", 3)?;
         st.serialize_field("trait", &self.r#trait)?;
-        if !self.args.is_empty() {
-            st.serialize_field("args", &self.args)?;
-        }
-        if !self.indices.is_empty() {
-            st.serialize_field("indices", &self.indices)?;
+        st.serialize_field("args", &self.args)?;
+        if self.bindings.is_empty() {
+            st.skip_field("bindings")?;
+        } else {
+            st.serialize_field("bindings", &self.bindings)?;
         }
         st.end()
     }
@@ -845,10 +839,9 @@ impl<'de> Deserialize<'de> for Bound {
             Name(String),
             Full {
                 r#trait: String,
-                #[serde(default)]
                 args: Vec<Ty>,
                 #[serde(default)]
-                indices: Vec<Tm>,
+                bindings: Vec<(String, Ty)>,
             },
         }
         Ok(match Form::deserialize(d)? {
@@ -856,11 +849,11 @@ impl<'de> Deserialize<'de> for Bound {
             Form::Full {
                 r#trait,
                 args,
-                indices,
+                bindings,
             } => Bound {
                 r#trait,
                 args,
-                indices,
+                bindings,
             },
         })
     }

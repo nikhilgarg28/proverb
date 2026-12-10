@@ -771,7 +771,7 @@ impl Fx<'_, '_> {
                 let decl = members[k].1.clone();
                 let mut s = trait_subst(self.cx, r#trait, &targs)?;
                 s.extend(bind(&decl.type_params, &types)?);
-                let closed = close_sig(self.cx, &decl, &s);
+                let closed = close_sig_in(self.cx, &decl, &s, &self.scope);
                 // The member's own type arguments: records, then tables.
                 let mut out = vec![];
                 for u in &types {
@@ -817,7 +817,30 @@ impl Fx<'_, '_> {
                 if sig.intrinsic.is_some() {
                     return Err(unsupported("a primitive operation at a type parameter"));
                 }
-                let (closed, out) = self.shared_fn_args(sig, &types, args)?;
+                let s = bind(&sig.type_params, &types)?;
+                let closed = close_sig_in(self.cx, sig, &s, &self.scope);
+                let mut out = vec![];
+                for t in &types {
+                    let r = self.record(t)?;
+                    out.push(Arg::Value(r));
+                }
+                for (p, t) in sig.type_params.iter().zip(&types) {
+                    for b in &bound_tables(self.cx, p) {
+                        let table = self.table_of(b, t)?;
+                        out.push(Arg::Value(table));
+                    }
+                }
+                if closed.params.len() != args.len() {
+                    return Err(unsupported("a call with the wrong number of arguments"));
+                }
+                // The shared body's ABI follows the declared types: a
+                // parameter of generic type comes by address, even where
+                // this call's argument is of a concrete type.
+                for (((_, (_, decl)), (_, (mode, t))), a) in
+                    sig.params.iter().zip(&closed.params).zip(args)
+                {
+                    self.declared_arg(*mode, decl, t, a, &mut out)?;
+                }
                 let id = self.shared_callee(g);
                 self.shared_result(&sig.ret, &closed.ret, dest, out, |args| {
                     Value::Call(id, args)
@@ -1177,7 +1200,8 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         .copied()
         .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
     let mut fx = Fx::new(cx, vec![]);
-    let u64t = cx.usize_rty();
+    fx.scope = sig.type_params.clone();
+    let u64t = u64_rty();
     let mut params = vec![];
     let mut tables = FxMap::default();
     let mut records = FxMap::default();
