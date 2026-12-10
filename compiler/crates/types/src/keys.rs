@@ -1,0 +1,311 @@
+//! Recorded dependencies as stored, and their revisions now (RFC 0056).
+//!
+//! A computation records [`Dep`]s, which name declarations by number. A
+//! stored result keeps them as [`Key`]s, which name them by identity, and
+//! is reused only when every key's revision now equals the revision it
+//! had when the result was computed. A key whose declaration no longer
+//! exists has no revision, and the result is not reused.
+
+use crate::foreign;
+use crate::identity::{Identities, Identity};
+use crate::record::Dep;
+use crate::replay::{Place, Revision, Revisions};
+use crate::{ImplId, Sigs};
+use blake3::Hasher;
+use proverb_resolve::{FileId, ItemId, Resolved};
+use proverb_syntax::Node;
+use serde::{Deserialize, Serialize};
+use std::sync::OnceLock;
+
+/// A dependency by identity: what a stored result keeps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub(crate) enum Key {
+    Whole,
+    Fn(Identity),
+    Item(Identity),
+    Impl(Identity),
+    ImplsOf(Identity),
+    ImplsOfTrait(Identity),
+    File(Identity),
+    Std,
+    Derived(u8),
+    /// the text of the function with this identity, for a declaration
+    /// inside its body
+    Body(Identity),
+    /// what the module of the file with this identity brings into scope
+    Imports(Identity),
+}
+
+/// The revisions of this build, worked out once for each key asked for.
+pub(crate) struct Current<'a> {
+    resolved: &'a Resolved,
+    revisions: &'a Revisions,
+    sigs: &'a Sigs,
+    foreign: &'a foreign::Values<'a>,
+    impl_equalities: bool,
+    files: Vec<OnceLock<Revision>>,
+    imports: Vec<OnceLock<Revision>>,
+    impls_of: Vec<OnceLock<Revision>>,
+    impls_of_trait: Vec<OnceLock<Revision>>,
+    derived: [OnceLock<Revision>; 5],
+    whole: OnceLock<Revision>,
+}
+
+fn hash(value: &impl Serialize) -> Revision {
+    let bytes = postcard::to_allocvec(value).expect("revision data is serializable");
+    *blake3::hash(&bytes).as_bytes()
+}
+
+impl<'a> Current<'a> {
+    pub(crate) fn new(
+        resolved: &'a Resolved,
+        revisions: &'a Revisions,
+        sigs: &'a Sigs,
+        foreign: &'a foreign::Values<'a>,
+        impl_equalities: bool,
+    ) -> Self {
+        let items = resolved.world.items.len();
+        Self {
+            resolved,
+            revisions,
+            sigs,
+            foreign,
+            impl_equalities,
+            files: (0..resolved.world.files.len())
+                .map(|_| OnceLock::new())
+                .collect(),
+            imports: (0..resolved.world.files.len())
+                .map(|_| OnceLock::new())
+                .collect(),
+            impls_of: (0..items).map(|_| OnceLock::new()).collect(),
+            impls_of_trait: (0..items).map(|_| OnceLock::new()).collect(),
+            derived: Default::default(),
+            whole: OnceLock::new(),
+        }
+    }
+
+    fn identities(&self) -> &'a Identities {
+        &self.revisions.identities
+    }
+
+    /// A recorded dependency by identity; none for a declaration that has
+    /// no identity, whose result is then not stored.
+    pub(crate) fn key(&self, dep: Dep) -> Option<Key> {
+        let identities = self.identities();
+        let world = &self.resolved.world;
+        let item = |id: ItemId| identities.item(world, id);
+        Some(match dep {
+            Dep::Whole => Key::Whole,
+            Dep::Fn(id) => {
+                let f = self.sigs.fns.unrecorded().get(id.0 as usize)?;
+                Key::Fn(identities.of(f.file, f.node)?)
+            }
+            Dep::Item(id) => Key::Item(item(id)?),
+            Dep::Impl(id) => {
+                let d = self.sigs.impls.unrecorded().get(id.0 as usize)?;
+                Key::Impl(identities.of(d.file, d.node)?)
+            }
+            Dep::ImplsOf(id) => Key::ImplsOf(item(id)?),
+            Dep::ImplsOfTrait(id) => Key::ImplsOfTrait(item(id)?),
+            Dep::File(file) => Key::File(identities.file(file)),
+            Dep::Std => Key::Std,
+            Dep::Derived(set) => Key::Derived(set),
+            Dep::At(file, node) => match self.revisions.place(file, node)? {
+                Place::Unit(unit) => Key::Item(self.revisions.units.identity[unit as usize]?),
+                Place::Body(file, function) => Key::Body(identities.of(file, function)?),
+                Place::Std => Key::Std,
+            },
+            Dep::Imports(file) => Key::Imports(identities.file(file)),
+        })
+    }
+
+    /// What a body's check recorded, by identity, sorted: none if a
+    /// declaration it read has no identity. A read inside the body's own
+    /// declaration is covered by its text; the declaration that holds it
+    /// (an implementation or trait, for a member) is always a key.
+    pub(crate) fn keys(&self, deps: &[Dep], file: FileId, decl: Node<'_>) -> Option<Vec<Key>> {
+        let own = decl.index()..decl.end_index();
+        let mut keys = Vec::with_capacity(deps.len() + 1);
+        for &dep in deps {
+            if let Dep::At(at, node) = dep
+                && at == file
+                && own.contains(&node)
+            {
+                continue;
+            }
+            keys.push(self.key(dep)?);
+        }
+        match self.revisions.place(file, decl.index())? {
+            Place::Unit(unit) if self.revisions.units.root[unit as usize] != decl.index() => {
+                keys.push(Key::Item(self.revisions.units.identity[unit as usize]?));
+            }
+            Place::Body(file, function) => {
+                keys.push(Key::Body(self.identities().of(file, function)?));
+            }
+            _ => {}
+        }
+        keys.sort_unstable();
+        keys.dedup();
+        Some(keys)
+    }
+
+    /// The revision of a list of keys: none if any key's declaration is
+    /// gone.
+    pub(crate) fn list(&self, keys: &[Key]) -> Option<Revision> {
+        let mut hash = Hasher::new();
+        for key in keys {
+            hash.update(&self.revision(key)?);
+        }
+        Some(*hash.finalize().as_bytes())
+    }
+
+    pub(crate) fn revision(&self, key: &Key) -> Option<Revision> {
+        let identities = self.identities();
+        match key {
+            Key::Whole => Some(*self.whole.get_or_init(|| self.whole())),
+            Key::Fn(identity) | Key::Item(identity) | Key::Impl(identity) => {
+                let (file, node) = identities.locate(identity)?;
+                self.declaration(file, node)
+            }
+            Key::ImplsOf(identity) => {
+                let id = identities.item_of(identity)?;
+                Some(
+                    *self.impls_of[id.0 as usize].get_or_init(|| {
+                        self.implementations(self.sigs.impls_of.unrecorded().get(&id))
+                    }),
+                )
+            }
+            Key::ImplsOfTrait(identity) => {
+                let id = identities.item_of(identity)?;
+                Some(*self.impls_of_trait[id.0 as usize].get_or_init(|| {
+                    self.implementations(self.sigs.impls_of_trait.unrecorded().get(&id))
+                }))
+            }
+            Key::File(identity) => {
+                let file = identities.file_of(identity)?;
+                Some(*self.files[file.0 as usize].get_or_init(|| self.file(file)))
+            }
+            Key::Std => Some(self.revisions.std),
+            Key::Body(identity) => {
+                let (file, node) = identities.locate(identity)?;
+                let decl = self.resolved.world.file(file).parsed.tree.node(node);
+                Some(self.revisions.content(self.resolved, file, decl))
+            }
+            Key::Imports(identity) => {
+                let file = identities.file_of(identity)?;
+                Some(*self.imports[file.0 as usize].get_or_init(|| self.imports(file)))
+            }
+            Key::Derived(set) => {
+                let cell = self.derived.get(*set as usize)?;
+                Some(*cell.get_or_init(|| self.derived(*set)))
+            }
+        }
+    }
+
+    /// A declaration's header with those it names; inside a function
+    /// body, that function's whole text.
+    fn declaration(&self, file: FileId, node: u32) -> Option<Revision> {
+        let revisions = self.revisions;
+        match revisions.place(file, node)? {
+            Place::Unit(unit) => Some(revisions.units.revision[unit as usize]),
+            Place::Body(file, function) => {
+                let decl = self.resolved.world.file(file).parsed.tree.node(function);
+                Some(revisions.content(self.resolved, file, decl))
+            }
+            Place::Std => Some(revisions.std),
+        }
+    }
+
+    /// A set of implementations, each by identity with its header, in
+    /// identity order; an empty set is a revision too.
+    fn implementations(&self, impls: Option<&Vec<ImplId>>) -> Revision {
+        let identities = self.identities();
+        let mut all: Vec<(Option<Identity>, Option<Revision>)> = impls
+            .into_iter()
+            .flatten()
+            .map(|id| {
+                let d = &self.sigs.impls.unrecorded()[id.0 as usize];
+                (
+                    identities.of(d.file, d.node),
+                    self.declaration(d.file, d.node),
+                )
+            })
+            .collect();
+        all.sort_unstable();
+        hash(&all)
+    }
+
+    /// A file's declarations, each by identity with its own header.
+    fn file(&self, file: FileId) -> Revision {
+        let revisions = self.revisions;
+        if revisions.is_std(file) {
+            return revisions.std;
+        }
+        let units = &revisions.units;
+        let mut all: Vec<(Option<Identity>, Revision)> = revisions
+            .units_of(file)
+            .map(|unit| (units.identity[unit], units.own[unit]))
+            .collect();
+        all.sort_unstable();
+        hash(&(self.identities().file(file), all))
+    }
+
+    /// The traits a file's module imports, by identity, and whether the
+    /// module is organized.
+    fn imports(&self, file: FileId) -> Revision {
+        let world = &self.resolved.world;
+        let module = world.file(file).module;
+        let mut traits: Vec<_> = self
+            .resolved
+            .module_traits(module)
+            .into_iter()
+            .flatten()
+            .map(|&id| self.identities().item(world, id))
+            .collect();
+        traits.sort_unstable();
+        hash(&(world.organized_modules.contains_key(&module), traits))
+    }
+
+    fn derived(&self, set: u8) -> Revision {
+        let identities = self.identities();
+        let world = &self.resolved.world;
+        let item = |id: ItemId| identities.item(world, id);
+        let members = |ids: &std::collections::HashSet<ItemId>| {
+            let mut all: Vec<_> = ids.iter().map(|&id| item(id)).collect();
+            all.sort_unstable();
+            all
+        };
+        match set {
+            0 => hash(&(0u8, members(&self.sigs.self_requiring_traits))),
+            1 => hash(&(1u8, members(&self.sigs.invalid_associated_traits))),
+            2 => {
+                let mut all: Vec<_> = self
+                    .foreign
+                    .layouts()
+                    .map(|(id, r)| (item(id), r.cloned()))
+                    .collect();
+                all.sort_unstable();
+                hash(&(2u8, all))
+            }
+            3 => {
+                let mut all: Vec<_> = self
+                    .sigs
+                    .short_heads
+                    .unknown()
+                    .map(|(file, interface, represented)| {
+                        (identities.file(file), item(interface), represented)
+                    })
+                    .collect();
+                all.sort_unstable();
+                hash(&(3u8, all))
+            }
+            _ => hash(&(4u8, self.impl_equalities)),
+        }
+    }
+
+    /// Everything: the program as the older whole-program key saw it, and
+    /// every header with those it names.
+    fn whole(&self) -> Revision {
+        hash(&(self.revisions.environment(), &self.revisions.units.revision))
+    }
+}

@@ -31,6 +31,12 @@ pub enum Dep {
     ImplsOfTrait(ItemId),
     /// the declarations of a file, their headers and the names in them
     File(FileId),
+    /// the declaration that holds a node of a file: its header, or for a
+    /// node inside a function body, that function's text
+    At(FileId, u32),
+    /// what a file's module brings into scope: its trait imports, and
+    /// whether it is laid out as an organized package
+    Imports(FileId),
     /// the standard library in use, and its language items
     Std,
     /// a set the checker derives from the whole program: 0 the traits that
@@ -53,6 +59,8 @@ impl Dep {
             Dep::File(file) => (6, file.0, 0),
             Dep::Std => (7, 0, 0),
             Dep::Derived(set) => (8, u32::from(set), 0),
+            Dep::At(file, node) => (9, file.0, node),
+            Dep::Imports(file) => (10, file.0, 0),
         }
     }
 }

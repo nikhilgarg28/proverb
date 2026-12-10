@@ -184,7 +184,7 @@ fn orphan(reader: &Reader<'_>, sigs: &Sigs, imp: &ImplSig, trait_id: ItemId) -> 
             trait_item.name
         ),
     };
-    let node = reader.tree(imp.file).node(imp.node);
+    let node = reader.node(imp.file, imp.node);
     let span = node
         .child(proverb_syntax::Kind::Impl)
         .unwrap_or(node)
@@ -212,7 +212,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
         let Some((Def::Item(trait_id), name)) = &imp.interface else {
             continue;
         };
-        let node = reader.tree(imp.file).node(imp.node);
+        let node = reader.node(imp.file, imp.node);
         if matches!(sigs.interner.global_kind(imp.self_ty), Kind::Param(_))
             && !node.children().any(|c| {
                 c.kind() == proverb_syntax::Kind::Ident && c.text(reader.text(imp.file)) == "derive"
@@ -266,8 +266,8 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
             .find(|(_, ps)| overlap(ps, &parts))
         {
             let old = &sigs.impls[*old];
-            let node = reader.tree(imp.file).node(imp.node);
-            let old_node = reader.tree(old.file).node(old.node);
+            let node = reader.node(imp.file, imp.node);
+            let old_node = reader.node(old.file, old.node);
             // The impl token alone keeps labels short, even with large bodies.
             let span = node
                 .children()

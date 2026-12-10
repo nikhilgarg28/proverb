@@ -24,6 +24,10 @@ pub struct Identities {
     located: FastMap<Identity, (FileId, u32)>,
     /// the item declared at a file's node
     items: FastMap<(FileId, u32), ItemId>,
+    /// each file by its identity
+    file_at: FastMap<Identity, FileId>,
+    /// each item's identity, by item
+    by_item: Vec<Option<Identity>>,
 }
 
 impl Identities {
@@ -67,11 +71,23 @@ impl Identities {
             .enumerate()
             .map(|(i, item)| ((item.file, item.node), ItemId(i as u32)))
             .collect();
+        let file_at = roots
+            .iter()
+            .enumerate()
+            .map(|(i, root)| (*root, FileId(i as u32)))
+            .collect();
+        let by_item = world
+            .items
+            .iter()
+            .map(|item| files.get(item.file.0 as usize)?.get(&item.node).copied())
+            .collect();
         Self {
             files,
             roots,
             located,
             items,
+            file_at,
+            by_item,
         }
     }
 
@@ -81,9 +97,8 @@ impl Identities {
     }
 
     /// The identity of an item.
-    pub fn item(&self, world: &World, id: ItemId) -> Option<Identity> {
-        let item = world.items.get(id.0 as usize)?;
-        self.of(item.file, item.node)
+    pub fn item(&self, _world: &World, id: ItemId) -> Option<Identity> {
+        *self.by_item.get(id.0 as usize)?
     }
 
     /// The item with this identity now.
@@ -94,6 +109,11 @@ impl Identities {
     /// The identity of the declaration at `node` of `file`.
     pub fn of(&self, file: FileId, node: u32) -> Option<Identity> {
         self.files.get(file.0 as usize)?.get(&node).copied()
+    }
+
+    /// The file with this identity now.
+    pub fn file_of(&self, identity: &Identity) -> Option<FileId> {
+        self.file_at.get(identity).copied()
     }
 
     /// The identity of a file: what its module's stored archives are

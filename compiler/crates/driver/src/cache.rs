@@ -25,6 +25,10 @@ pub struct TargetCache {
     /// (`issues/configuration-in-every-key.md`).
     shared: PathBuf,
     shared_context: Digest,
+    /// What every build with this compiler and target shares: the stages
+    /// keyed by identity and recorded dependencies (RFC 0056), whatever
+    /// the packages, their layout or the configuration.
+    items: PathBuf,
     source: Mutex<BTreeMap<(&'static str, Identity), SourceArchive>>,
 }
 
@@ -93,6 +97,11 @@ impl TargetCache {
         let mut hash = blake3::Hasher::new();
         hash.update(&compiler()?);
         encode(&mut hash, &options.target);
+        let items = {
+            let mut hash = hash.clone();
+            hash.update(b"items");
+            *hash.finalize().as_bytes()
+        };
         encode(&mut hash, &units.len());
         // The configuration of each unit, and whether this is a test build
         // or one with an entry, kept apart from everything else: the shared
@@ -145,6 +154,7 @@ impl TargetCache {
             directory: at(context),
             shared: at(shared_context),
             shared_context,
+            items: at(items),
             source: Mutex::default(),
         })
     }
@@ -226,10 +236,17 @@ impl TargetCache {
     /// target. Machine code stays with its configuration.
     const SHARED_STAGES: [&str; 3] = ["module-signatures", "typed-body", "lowered-body"];
 
+    /// The stages whose entries are filed by what they recorded (RFC
+    /// 0056): one identity keeps an entry for each text and each set of
+    /// revisions its dependencies had.
+    const SEVERAL_STAGES: [&str; 1] = ["typed-body"];
+
     /// Archives are addressed by their file's identity (RFC 0056), so a
     /// module added elsewhere never moves another module's archive.
     fn source_archive(&self, stage: &str, archive: &Identity) -> PathBuf {
-        let directory = if Self::SHARED_STAGES.contains(&stage) {
+        let directory = if Self::SEVERAL_STAGES.contains(&stage) {
+            &self.items
+        } else if Self::SHARED_STAGES.contains(&stage) {
             &self.shared
         } else {
             &self.directory
@@ -253,17 +270,29 @@ impl TargetCache {
             if archive.pending.is_empty() {
                 continue;
             }
+            // A stage keyed by recorded dependencies keeps every entry of a
+            // slot (RFC 0056); any other stage keeps the slot's latest.
+            let several = Self::SEVERAL_STAGES.contains(&stage);
             let mut entries = Vec::new();
-            for (slot, (revision, range)) in &archive.entries {
-                if !archive.pending.contains_key(slot) {
-                    entries.push((*slot, *revision, &archive.bytes[range.clone()]));
+            for (&(slot, revision), range) in &archive.entries {
+                let replaced = if several {
+                    archive.pending.contains_key(&(slot, revision))
+                } else {
+                    archive
+                        .pending
+                        .range((slot, [0; 32])..=(slot, [u8::MAX; 32]))
+                        .next()
+                        .is_some()
+                };
+                if !replaced {
+                    entries.push((slot, revision, &archive.bytes[range.clone()]));
                 }
             }
             entries.extend(
                 archive
                     .pending
                     .iter()
-                    .map(|(slot, (key, bytes))| (*slot, *key, bytes.as_slice())),
+                    .map(|(&(slot, key), bytes)| (slot, key, bytes.as_slice())),
             );
             let size = entries.iter().map(|(_, _, bytes)| 72 + bytes.len()).sum();
             let mut wire = Vec::with_capacity(size);
@@ -338,8 +367,11 @@ impl proverb_types::replay::SourceCache for TargetCache {
                 .and_then(SourceArchive::decode)
                 .unwrap_or_default()
         });
-        let (key, range) = archive.entries.get(&slot)?;
-        (*key == revision).then(|| archive.bytes[range.clone()].to_vec())
+        if let Some(bytes) = archive.pending.get(&(slot, revision)) {
+            return Some(bytes.clone());
+        }
+        let range = archive.entries.get(&(slot, revision))?;
+        Some(archive.bytes[range.clone()].to_vec())
     }
 
     fn write(
@@ -356,7 +388,7 @@ impl proverb_types::replay::SourceCache for TargetCache {
             .entry((stage, archive))
             .or_default()
             .pending
-            .insert(slot, (revision, bytes));
+            .insert((slot, revision), bytes);
     }
 }
 
@@ -365,8 +397,8 @@ impl proverb_types::replay::SourceCache for TargetCache {
 #[derive(Default)]
 struct SourceArchive {
     bytes: Vec<u8>,
-    entries: BTreeMap<Identity, (Digest, Range<usize>)>,
-    pending: BTreeMap<Identity, (Digest, Vec<u8>)>,
+    entries: BTreeMap<(Identity, Digest), Range<usize>>,
+    pending: BTreeMap<(Identity, Digest), Vec<u8>>,
 }
 
 impl SourceArchive {
@@ -382,7 +414,7 @@ impl SourceArchive {
             let end = start
                 .checked_add(length)
                 .filter(|end| *end <= bytes.len())?;
-            if entries.insert(slot, (revision, start..end)).is_some() {
+            if entries.insert((slot, revision), start..end).is_some() {
                 return None;
             }
             offset = end;

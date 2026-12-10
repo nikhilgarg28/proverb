@@ -162,7 +162,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
             .collect::<Vec<_>>()
             .join(", which holds ");
         let item = reader.resolved().world.item(*id);
-        let decl = reader.tree(item.file).node(item.node);
+        let decl = reader.node(item.file, item.node);
         let at = decl.child(K::Ident).map_or(decl.span(), |n| n.span());
         out.push((
             item.file,
