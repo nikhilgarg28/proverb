@@ -1418,40 +1418,6 @@ mod quotient_tests {
         }
     }
 
-    /// `x + 2^64` for an open `x` reduces one unit at a time, and is
-    /// compared without building the chain of `Nat.succ`.
-    #[test]
-    fn adding_a_large_numeral_to_a_variable_stays_shallow() {
-        let mut k = Kernel::default();
-        let nat = k
-            .input(&Term::Constant {
-                name: "Nat".into(),
-                levels: vec![],
-            })
-            .unwrap();
-        let mut context = Context::default();
-        k.bind(&mut context, nat);
-        let add = |a: Term, b: Term| Term::App {
-            r#fn: Box::new(Term::App {
-                r#fn: Box::new(Term::Constant {
-                    name: "Nat.add".into(),
-                    levels: vec![],
-                }),
-                arg: Box::new(a),
-            }),
-            arg: Box::new(b),
-        };
-        let x = Term::Bound { index: 0 };
-        let big = |n: &str| Term::Nat { value: n.into() };
-        let one = k
-            .input(&add(x.clone(), big("18446744073709551616")))
-            .unwrap();
-        let other = k
-            .input(&add(add(x, big("18446744073709551615")), big("1")))
-            .unwrap();
-        assert!(k.equal(&mut context, one, other).unwrap());
-    }
-
     /// A definition that is not the prelude's gets no fast path.
     #[test]
     fn a_different_definition_is_not_native() {

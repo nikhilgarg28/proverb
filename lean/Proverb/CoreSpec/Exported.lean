@@ -81,6 +81,7 @@ vocabulary's operations. -/
 partial def notationApp (e : Expr) : M KT := do
   let f := e.getAppFn
   let args := e.getAppArgs
+  -- `Nat` may carry metadata (`@& Nat` parameters of `Nat.mul` mark it borrowed)
   let natTy (t : Expr) := t.consumeMData.isConstOf ``Nat
   let op (n : String) (a b : Expr) : M KT := do pure (app (c n) [← term a, ← term b])
   match f, args with
@@ -114,6 +115,7 @@ partial def levelsAt (n : Name) (us : List Level) : M (List Nat) := do
 first when it is not a primitive. -/
 partial def constant (n : Name) (us : List Level) : M String := do
   if let some s := primitiveNames.get? n then return s
+  if let some s := aliases.get? n then return s
   if let some s := (← get).named.get? n then return s
   let ls ← us.mapM levelNat
   let key := if ls.isEmpty then s!"lean.{n}" else s!"lean.{n}@{",".intercalate (ls.map toString)}"
