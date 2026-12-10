@@ -292,6 +292,16 @@ fn build_chapter13(
                     "no fact in scope proves what this needs",
                     "Establish the fact before this point with `needs` or an `assert`, or pass its proof.",
                 )
+            } else if e.rule == proverb_core::chapter13::error::Rule::CheckTrait
+                && e.detail.contains("does not have the signature of")
+            {
+                // Types match by then (`gen.trait.contract`), so what
+                // differs is the contract, which only the checker compares.
+                Failure::new(
+                    200,
+                    "this method's `needs` and `gives` are not the contract its trait declares",
+                    "State the trait's contract, or the same with its logic fns unfolded. A different guarantee belongs in a separate method.",
+                )
             } else {
                 Failure::new(
                     900,
