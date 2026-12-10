@@ -1,13 +1,20 @@
-error[P0236]: the associated type `<A as Shape>::Inner` depends on itself
+error[P0236]: the receiver of `<B as Shape>::Inner` is not smaller than `A`
  --> app/main.prvb:4:33
   |
 4 | impl Shape for A { type Inner = B::Inner; }
-  |                                 ^^^^^^^^ this definition returns to the same associated type
-5 | impl Shape for B { type Inner = A::Inner; }
-  |                                 -------- `<B as Shape>::Inner` requires `<A as Shape>::Inner`
+  |                                 ^^^^^^^^ this definition
   |
-  = dependency path: <A as Shape>::Inner -> <B as Shape>::Inner -> <A as Shape>::Inner
-help: change one of these definitions so that resolving it does not return to the same associated type
+  = an associated type of `A` may name the associated types of smaller types only, so that working it out ends
+help: define it through a part of the implemented type, or write the type out
+
+error[P0236]: the receiver of `<A as Shape>::Inner` is not smaller than `B`
+ --> app/main.prvb:5:33
+  |
+5 | impl Shape for B { type Inner = A::Inner; }
+  |                                 ^^^^^^^^ this definition
+  |
+  = an associated type of `B` may name the associated types of smaller types only, so that working it out ends
+help: define it through a part of the implemented type, or write the type out
 
 error[P0219]: more than one declared trait application supplies the associated type `Out`
   --> app/main.prvb:13:25
@@ -23,13 +30,19 @@ error[P0203]: no declared trait application supplies the associated type `Out`
    |                               ^^^ associated type is unavailable
 help: ensure a visible trait supplies this associated type for the receiver
 
-error[P0236]: the associated type `<NA as Nested>::Out` depends on itself
+error[P0236]: `<<NB as Nested>::Out as Nested>::Out` is an associated type of an associated type
  --> app/nested.prvb:4:33
   |
 4 | impl Nested for NA { type Out = <NB::Out as Nested>::Out; }
-  |                                 ^^^^^^^^^^^^^^^^^^^^^^^^ this definition returns to the same associated type
+  |                                 ^^^^^^^^^^^^^^^^^^^^^^^^ this definition
+help: name the associated type of a part of the implemented type
+
+error[P0236]: the receiver of `<NA as Nested>::Out` is not smaller than `DependentS`
+ --> app/nested.prvb:9:45
   |
-  = dependency path: <NA as Nested>::Out -> <NA as Nested>::Out
-  = normalization also uses `<NB as Nested>::Out`, defined as `NA`
-help: change one of these definitions so that resolving it does not return to the same associated type
+9 | impl Dependent for DependentS { type Item = NA::Out; }
+  |                                             ^^^^^^^ this definition
+  |
+  = an associated type of `DependentS` may name the associated types of smaller types only, so that working it out ends
+help: define it through a part of the implemented type, or write the type out
 
