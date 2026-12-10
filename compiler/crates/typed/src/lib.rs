@@ -299,6 +299,11 @@ pub struct ImplDecl {
     /// Its `where` predicates on types other than its parameters.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub wheres: Vec<WhereBound>,
+    /// What meets each `where` bound of the implemented trait (the
+    /// trait's `wheres`, in order) at this implementation's type and
+    /// arguments.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub where_impls: Vec<ImplRef>,
     pub r#trait: Option<TraitRef>,
     pub self_ty: TyId,
     pub assoc_tys: Vec<(String, TyId)>,
