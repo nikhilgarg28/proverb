@@ -96,6 +96,28 @@ fn facts(l: &[(String, c::LogicalTy)]) -> Vec<(c::Tm, c::Tm)> {
                 out.push((sound, prop));
             }
         }
+        // A comparison decided `false` is its negation, by the decider's
+        // `refute` lemma; `x != 0` is also `1 <= x` on `Nat`.
+        if let c::Tm::IsBool { t: d, value: false } = &t
+            && let Some(("Nat.beq", _, args)) = spine(d)
+            && let &[x, y] = args.as_slice()
+        {
+            let eq = c::kernel::eq(konst("Nat"), x.clone(), y.clone());
+            let ne = apps(konst("Nat.beq.refute"), [x.clone(), y.clone(), p.clone()]);
+            if matches!(y, c::Tm::Nat { n } if n == "0") {
+                out.push((
+                    apps(konst("Nat.pos_of_ne_zero'"), [x.clone(), ne.clone()]),
+                    apps(konst("Nat.le"), [c::Tm::Nat { n: "1".into() }, x.clone()]),
+                ));
+            }
+            out.push((
+                ne,
+                c::Tm::Pi {
+                    domain: Box::new(eq),
+                    body: Box::new(konst("False")),
+                },
+            ));
+        }
         // `!(b < a)`, the fact `!a` of `a || b`, is also `a <= b`.
         if let Some(d) = negation(&t)
             && let Some(("Nat.le", _, args)) = spine(d)
@@ -249,7 +271,7 @@ pub(super) fn derive(
     match (head, args.as_slice()) {
         ("Eq", _) => reflexivity(k, l, goal),
         ("Int.le", [zero, e]) if is_int_zero(zero) => int_nonneg(k, l, e),
-        ("Nat.le", [x, y]) => order(k, l, x, y, ORDER_DEPTH),
+        ("Nat.le", [x, y]) => order(k, l, x, y, ORDER_DEPTH).or_else(|| linear_le(k, l, x, y)),
         ("And", [p, q]) => {
             let part = |t: &c::Tm| derive(k, l, &c::LogicalTy::Ty { r#type: t.clone() });
             Some(apps(
@@ -1117,4 +1139,250 @@ fn compute(goal: &c::Tm) -> Option<c::Tm> {
         )),
         _ => None,
     }
+}
+
+/// How many atoms the linear search ([`linear_le`]) considers: past this
+/// it gives up, so a goal in a large context costs a bounded amount.
+const LINEAR_ATOMS: usize = 48;
+
+/// `t` as an offset `atom + n` (`logic.int`): a numeral is the atom `0`
+/// at its value, `x + 1` written `Nat.succ x` or `x + n` with a numeral
+/// `n` is `x` at that offset, anything else an atom at offset `0`.
+fn offset_form(t: &c::Tm) -> (c::Tm, u128) {
+    if let c::Tm::Nat { n } = t
+        && let Ok(v) = n.parse::<u128>()
+    {
+        return (c::Tm::Nat { n: "0".into() }, v);
+    }
+    match spine(t) {
+        Some(("Nat.succ", _, args)) if args.len() == 1 => {
+            let (a, o) = offset_form(args[0]);
+            match o.checked_add(1) {
+                Some(o) => (a, o),
+                None => (t.clone(), 0),
+            }
+        }
+        Some(("Nat.add", _, args))
+            if args.len() == 2
+                && let c::Tm::Nat { n } = args[1]
+                && let Ok(v) = n.parse::<u128>() =>
+        {
+            let (a, o) = offset_form(args[0]);
+            match o.checked_add(v) {
+                Some(o) => (a, o),
+                None => (t.clone(), 0),
+            }
+        }
+        _ => (t.clone(), 0),
+    }
+}
+
+fn numeral(n: u128) -> c::Tm {
+    c::Tm::Nat { n: n.to_string() }
+}
+
+/// A fact `from + a <= to + b` and its proof, atoms by index.
+struct Offset {
+    from: usize,
+    to: usize,
+    a: u128,
+    b: u128,
+    proof: c::Tm,
+}
+
+/// `x <= y` on `Nat` by offset (difference) constraints (`logic.int`):
+/// each fact `s <= t` or `s = t` in scope, each atom's bound from its
+/// snapshot type (`PSigma.snd`) and `0 <= x` is an edge between the atoms
+/// of its sides, weighted by their offsets; a shortest path from `x`'s
+/// atom to `y`'s that is short enough proves the goal, composed by the
+/// prelude's `Nat.le_chain` and moved to the goal's offsets by
+/// `Nat.le_shift`. The proof is checked before it is proposed.
+fn linear_le(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    x: &c::Tm,
+    y: &c::Tm,
+) -> Option<c::Tm> {
+    let (gx, p) = offset_form(x);
+    let (gz, q) = offset_form(y);
+    let mut atoms: Vec<c::Tm> = vec![c::Tm::Nat { n: "0".into() }];
+    fn atom(t: c::Tm, atoms: &mut Vec<c::Tm>) -> Option<usize> {
+        if let Some(i) = atoms.iter().position(|a| *a == t) {
+            return Some(i);
+        }
+        if atoms.len() >= LINEAR_ATOMS {
+            return None;
+        }
+        atoms.push(t);
+        Some(atoms.len() - 1)
+    }
+    let src = atom(gx.clone(), &mut atoms)?;
+    let dst = atom(gz.clone(), &mut atoms)?;
+    let mut edges: Vec<Offset> = vec![];
+    fn add(edges: &mut Vec<Offset>, s: &c::Tm, t: &c::Tm, proof: c::Tm, atoms: &mut Vec<c::Tm>) {
+        let ((u, a), (v, b)) = (offset_form(s), offset_form(t));
+        if let (Some(from), Some(to)) = (atom(u, atoms), atom(v, atoms)) {
+            edges.push(Offset {
+                from,
+                to,
+                a,
+                b,
+                proof,
+            });
+        }
+    }
+    for (h, prop) in facts(l) {
+        match spine(&prop) {
+            Some(("Nat.le", _, args)) if args.len() == 2 => {
+                add(&mut edges, args[0], args[1], h.clone(), &mut atoms);
+            }
+            Some(("Eq", _, args)) if args.len() == 3 && *args[0] == konst("Nat") => {
+                let (s, t) = (args[1].clone(), args[2].clone());
+                let le = apps(konst("Nat.le_of_eq'"), [s.clone(), t.clone(), h.clone()]);
+                let ge = apps(konst("Nat.ge_of_eq'"), [s.clone(), t.clone(), h]);
+                add(&mut edges, &s, &t, le, &mut atoms);
+                add(&mut edges, &t, &s, ge, &mut atoms);
+            }
+            _ => {}
+        }
+    }
+    // Each atom is at least `0`, and an integer snapshot's value is at most
+    // its bound (`PSigma.snd`).
+    let mut i = 1;
+    while i < atoms.len() {
+        let a = atoms[i].clone();
+        edges.push(Offset {
+            from: 0,
+            to: i,
+            a: 0,
+            b: 0,
+            proof: apps(konst("Nat.zero_le'"), [a.clone()]),
+        });
+        if let Some(("PSigma.fst", levels, args)) = spine(&a)
+            && let [ty, fam, r] = args.as_slice()
+            && let c::Tm::Lam { body, .. } = fam
+            && let Some(("Nat.le", _, le)) = spine(body)
+            && let [c::Tm::Bound { i: 0 }, c::Tm::Nat { n }] = le.as_slice()
+            && let Ok(bound) = n.parse::<u128>()
+        {
+            let snd = apps(
+                c::kernel::c("PSigma.snd", levels),
+                [(*ty).clone(), (*fam).clone(), (*r).clone()],
+            );
+            edges.push(Offset {
+                from: i,
+                to: 0,
+                a: 0,
+                b: bound,
+                proof: snd,
+            });
+        }
+        // `to_nat(a - b) + b = a` where `b <= a`
+        // (`Int.toNat_subNatNat_add`).
+        if let Some(("Int.toNat", _, args)) = spine(&a)
+            && let [d, h0] = args.as_slice()
+            && let Some(("Int.subNatNat", _, ab)) = spine(d)
+            && let [m, s] = ab.as_slice()
+            && let Some(h) = order(k, l, s, m, ORDER_DEPTH)
+        {
+            let sum = apps(konst("Nat.add"), [a.clone(), (*s).clone()]);
+            let eq = apps(
+                konst("Int.toNat_subNatNat_add"),
+                [(*m).clone(), (*s).clone(), (*h0).clone(), h],
+            );
+            let le = apps(
+                konst("Nat.le_of_eq'"),
+                [sum.clone(), (*m).clone(), eq.clone()],
+            );
+            let ge = apps(konst("Nat.ge_of_eq'"), [sum.clone(), (*m).clone(), eq]);
+            add(&mut edges, &sum, m, le, &mut atoms);
+            add(&mut edges, m, &sum, ge, &mut atoms);
+        }
+        i += 1;
+    }
+    // Bellman-Ford from `src`: `dist[v]` the least `b - a` of a path.
+    let n = atoms.len();
+    let mut dist: Vec<Option<i128>> = vec![None; n];
+    let mut pred: Vec<Option<usize>> = vec![None; n];
+    dist[src] = Some(0);
+    for _ in 0..n {
+        let mut changed = false;
+        for (j, e) in edges.iter().enumerate() {
+            let Some(d) = dist[e.from] else { continue };
+            let w = e.b as i128 - e.a as i128;
+            if dist[e.to].is_none_or(|old| d + w < old) && e.to != src {
+                dist[e.to] = Some(d + w);
+                pred[e.to] = Some(j);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let goal = c::LogicalTy::Ty {
+        r#type: apps(konst("Nat.le"), [x.clone(), y.clone()]),
+    };
+    // The path's edges, `src` to `dst`.
+    let mut path = vec![];
+    let mut at = dst;
+    while at != src {
+        let j = pred[at]?;
+        path.push(j);
+        at = edges[j].from;
+        if path.len() > n {
+            return None;
+        }
+    }
+    path.reverse();
+    let d = dist[dst]?;
+    if d > q as i128 - p as i128 {
+        return None;
+    }
+    // `src + a <= cur + b`, composed edge by edge.
+    let mut acc: Option<(u128, u128, c::Tm)> = None;
+    let mut cur = src;
+    for j in path {
+        let e = &edges[j];
+        if let Some((a, b, proof)) = acc {
+            let proof = apps(
+                konst("Nat.le_chain"),
+                [
+                    gx.clone(),
+                    atoms[cur].clone(),
+                    atoms[e.to].clone(),
+                    numeral(a),
+                    numeral(b),
+                    numeral(e.a),
+                    numeral(e.b),
+                    proof,
+                    e.proof.clone(),
+                ],
+            );
+            acc = Some((a.checked_add(e.a)?, e.b.checked_add(b)?, proof));
+        } else {
+            acc = Some((e.a, e.b, e.proof.clone()));
+        }
+        cur = e.to;
+    }
+    let (a, b, proof) = acc.unwrap_or((0, 0, apps(konst("Nat.le.refl"), [gx.clone()])));
+    let side = apps(
+        konst("Nat.le"),
+        [numeral(p.checked_add(b)?), numeral(a.checked_add(q)?)],
+    );
+    let side = compute(&side)?;
+    let proof = apps(
+        konst("Nat.le_shift"),
+        [
+            gx,
+            gz,
+            numeral(a),
+            numeral(b),
+            numeral(p),
+            numeral(q),
+            proof,
+            side,
+        ],
+    );
+    k.has_type(l, &proof, &goal).then_some(proof)
 }

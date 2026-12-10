@@ -27,6 +27,7 @@ use proverb_typed as t;
 
 mod holes;
 mod logic;
+mod opening;
 mod ranges;
 mod search;
 
