@@ -675,7 +675,7 @@ private def shortAssociatedCandidates (w : World) (sc : TyScope) (n : Nat)
     if !candidates.contains projection then candidates := candidates ++ [projection]
   return some candidates
 
-private def standardItem (w : World) (d : RDef) (module kind name : String) : Bool :=
+def standardItem (w : World) (d : RDef) (module kind name : String) : Bool :=
   match d with
   | .item key => (w.locate key).any fun (fi, node) =>
     let tf := w.files[fi]!

@@ -11,6 +11,7 @@ use crate::codes;
 mod by;
 pub(crate) mod chain;
 mod patterns;
+mod unused;
 pub(crate) mod usefulness;
 use crate::items::{
     AdtKind, AdtSig, Filled, FnId, FnSig, Generic, GenericKind, ImplId, Lower, Mode, Reader, Sigs,
@@ -144,6 +145,10 @@ struct Local {
 enum Origin {
     Param,
     Receiver,
+    /// a `needs` entry
+    Need,
+    /// a named result
+    Result,
     /// `let x = e;` or a pattern of one
     Let,
     /// `let x = &p;`
@@ -578,11 +583,13 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     });
     if logic {
         fcx.logical(|s| s.body(body, f.ret, why));
+        fcx.unused_locals(decl);
         let mut result = fcx.finish();
         result.logical = result.body.take();
         return result;
     }
     fcx.body(body, f.ret, why);
+    fcx.unused_locals(decl);
     fcx.finish()
 }
 
@@ -1673,7 +1680,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     mode,
                     span: name.span(),
                     deferred: false,
-                    origin: Origin::Param,
+                    origin: Origin::Need,
                 },
             );
         }
@@ -1712,7 +1719,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         mode: Mode::Val,
                         span: name.span(),
                         deferred: false,
-                        origin: Origin::Param,
+                        origin: Origin::Result,
                     },
                 );
             }
@@ -3860,7 +3867,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             format!("{doing} here"),
         );
         d = match (mode, origin) {
-            (Mode::Shr, Origin::Param) => d
+            (Mode::Shr, Origin::Param | Origin::Need) => d
                 .also(span, "taken by `&`")
                 .help(format!("take `{name}` by `&mut` to change it")),
             (Mode::Shr, Origin::Receiver) => d
