@@ -715,6 +715,63 @@ Checked main.prvb
     );
 }
 
+/// `issues/configuration-in-every-key.md`: an item checked in one
+/// configuration is reused by another that selects the same text, and an
+/// item whose selected text differs is checked again.
+#[test]
+fn configurations_share_the_items_they_select_alike() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"shared\"\n");
+    let source = |gated: &str| {
+        format!(
+            "fn same(x: u32) -> u32 {{ x }}\n\
+             fn other(x: u32) -> u32 {{ x }}\n\
+             fn gated() -> u32 {{\n    #[cfg(debug_assertions)] {gated}\n    1u32\n}}\n\
+             fn main() -> u32 {{ same(other(gated())) }}\n"
+        )
+    };
+    let reuse = |profile: &str| {
+        let out = w.run(&["check", "--profile", profile, "--timings-json", "time.json"]);
+        let t: Value = serde_json::from_slice(&fs::read(w.0.join("time.json")).unwrap()).unwrap();
+        let stage = |name: &str| {
+            t["stages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["stage"] == name)
+                .map(|s| {
+                    (
+                        s["reused"].as_u64().unwrap(),
+                        s["recomputed"].as_u64().unwrap(),
+                    )
+                })
+        };
+        (out, stage("typed-body"))
+    };
+    w.write("src/main.prvb", source("let y: u32 = 2u32;"));
+    let (out, _) = reuse("dev");
+    success(out);
+    // release selects the same text in every body but `gated`
+    let (out, bodies) = reuse("release");
+    success(out);
+    let (reused, recomputed) = bodies.unwrap();
+    assert_eq!(recomputed, 1, "only `gated` differs: {reused} reused");
+    assert!(reused >= 3);
+    // a body that is wrong only where it is selected
+    w.write("src/main.prvb", source("let y: bool = 2u32;"));
+    let (out, _) = reuse("release");
+    success(out);
+    let (out, _) = reuse("dev");
+    assert!(
+        !out.status.success() && text(&out).contains("P02"),
+        "{}",
+        text(&out)
+    );
+    let (out, _) = reuse("release");
+    success(out);
+}
+
 #[test]
 fn cli_diagnostic_pages_are_executable_examples() {
     let w = Workspace::new();
