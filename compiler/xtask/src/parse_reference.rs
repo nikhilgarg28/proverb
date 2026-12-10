@@ -518,11 +518,28 @@ impl Gen {
         p
     }
 
+    /// The trait of a bound, which may fix associated types (`N = U`).
+    fn bound(&mut self) -> String {
+        if !self.chance(50) {
+            return self.upper();
+        }
+        let args = self.deeper(|g| {
+            let mut v = g.list(1, |g| g.ty());
+            v.extend(g.list(2, |g| format!("{} = {}", g.upper(), g.ty())));
+            v
+        });
+        format!("{}<{}>", self.path(), args.join(", "))
+    }
+
     fn generic_args(&mut self) -> String {
         let args = self.deeper(|g| {
             let mut v = g.list(2, |g| g.ty());
             if g.chance(20) {
                 v.push(g.one(&["4", "-1", "\"s\"", "true", "{ 3 }"]).to_string());
+            }
+            if g.chance(10) {
+                // misplaced: outside a bound
+                v.push(format!("{} = {}", g.upper(), g.ty()));
             }
             v
         });
@@ -873,7 +890,7 @@ impl Gen {
         let ps = self.deeper(|g| {
             g.list(3, |g| match g.pick(4) {
                 0 => format!("const N: {}", g.ty()),
-                1 => format!("{}: {} + ?{}", g.upper(), g.upper(), g.upper()),
+                1 => format!("{}: {} + ?{}", g.upper(), g.bound(), g.upper()),
                 2 => format!("{} = {}", g.name(), g.one(&["1", "u8", "{ 2 }"])),
                 _ => g.upper(),
             })
@@ -907,7 +924,7 @@ impl Gen {
             _ => String::new(),
         };
         let wher = if self.chance(15) {
-            format!(" where {}: {}", self.upper(), self.upper())
+            format!(" where {}: {}", self.upper(), self.bound())
         } else {
             String::new()
         };
