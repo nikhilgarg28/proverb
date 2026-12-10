@@ -1,0 +1,13 @@
+// `snap!(x)` is the snapshot of a place, of type `Snap<T>`, apart from
+// its model (`logic.capture`); `False` and `True` name propositions.
+use std::logical::False;
+
+struct P { x: u32 }
+
+logic fn same(a: &P, b: &P) -> Prop { snap!(a) === snap!(b) }
+
+logic fn keep(s: Snap<P>) -> Snap<P> { s }
+
+logic fn never() -> Prop { False }
+
+fn main() {}

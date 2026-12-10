@@ -1,0 +1,28 @@
+error[P0200]: expected `<P as Model>::M`, found `Snap<P>`
+  --> app/main.prvb:13:45
+   |
+13 | logic fn not_a_model(a: &P) -> ModelOf<P> { snap!(a) }
+   |                                ---------- the function returns `<P as Model>::M`
+   |                                             ^^^^^^^^ this is `Snap<P>`
+
+error[P0200]: expected `Nat`, found `Prop`
+  --> app/main.prvb:15:34
+   |
+15 | logic fn not_a_number() -> Nat { False }
+   |                            --- the function returns `Nat`
+   |                                  ^^^^^ this is `Prop`
+
+error[P0200]: expected `Nat`, found `Snap<u8>`
+  --> app/main.prvb:23:48
+   |
+23 | logic fn byte_is_not_nat(x: Snap<u8>) -> Nat { x }
+   |                                          --- the function returns `Nat`
+   |                                                ^ this is `Snap<u8>`
+
+error[P0200]: expected `T`, found `Snap<T>`
+  --> app/main.prvb:24:45
+   |
+24 | logic fn opaque<T: Copy>(x: Snap<T>) -> T { x }
+   |                                         - the function returns `T`
+   |                                             ^ this is `Snap<T>`
+
