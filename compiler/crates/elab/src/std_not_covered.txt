@@ -443,7 +443,12 @@ fn std::lifetime::end_live	typed trees: a type of the standard library's permiss
 fn std::lifetime::certify_death	typed trees: a type of the standard library's permissions
 fn std::lifetime::end_with_proof	typed trees: a type of the standard library's permissions
 fn std::logical::Model::model	typed trees: a type this stage does not check yet
+fn std::logical::pow	elaboration: a recursive call that is not structural is not supported yet
+fn std::logical::pow2	elaboration: a logic fn the kernel does not admit is not supported yet
+fn std::logical::pow_int	elaboration: a recursive call that is not structural is not supported yet
 fn std::logical::bit_not	elaboration: a logic fn without a body is not supported yet
+fn std::logical::shl	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::logical::shr	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::logical::bit	elaboration: a logic fn without a body is not supported yet
 fn std::logical::count_finite	elaboration: a recursive call that is not structural is not supported yet
 fn std::logical::get	typed trees: a type this stage does not check yet
@@ -550,17 +555,38 @@ fn std::perm::impl#1::join	typed trees: a type of the standard library's permiss
 fn std::perm::impl#1::update	typed trees: a type of the standard library's permissions
 fn std::perm::impl#1::validate_two	typed trees: a type of the standard library's permissions
 fn std::prim::impl#0::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#0::checked_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#0::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#0::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#0::wrapping_sub	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#0::checked_sub	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#0::overflowing_sub	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#0::saturating_sub	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#0::wrapping_mul	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#0::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#0::overflowing_mul	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#0::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::pow	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::wrapping_pow	uses: it uses `std::logical::pow_int`, which is not covered
+fn std::prim::impl#0::checked_pow	uses: it uses `std::logical::pow_int`, which is not covered
+fn std::prim::impl#0::overflowing_pow	uses: it uses `std::logical::pow_int`, which is not covered
+fn std::prim::impl#0::saturating_pow	uses: it uses `std::logical::pow_int`, which is not covered
+fn std::prim::impl#0::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#0::wrapping_shl	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#0::checked_shl	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#0::overflowing_shl	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#0::wrapping_shr	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#0::checked_shr	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#0::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#0::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#0::rotate_left	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#0::leading_zeros	elaboration: a contract after a logic fn the kernel does not admit is not supported yet
+fn std::prim::impl#0::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::rotate_left	elaboration: a contract after a logic fn the kernel does not admit is not supported yet
+fn std::prim::impl#0::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::swap_bytes	elaboration: a contract after a logic fn the kernel does not admit is not supported yet
+fn std::prim::impl#0::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#0::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#0::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#0::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
@@ -568,17 +594,29 @@ fn std::prim::impl#0::to_be_bytes	elaboration: a call of a generic logic fn is n
 fn std::prim::impl#0::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#0::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#4::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#5::add_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#5::add	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#6::add_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#6::add_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#7::sub_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#7::sub	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#8::sub_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#8::sub_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#9::mul_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#9::mul	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#10::mul_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#10::mul_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#11::div_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#11::div	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#12::div_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#12::div_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#13::rem_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#13::rem	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#14::rem_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#14::rem_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#15::shl_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#15::shl	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#16::shl_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#16::shl_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#17::shr	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#18::shr_assign	uses: it uses `std::ops::Assurance`, which is not covered
@@ -588,20 +626,21 @@ fn std::prim::impl#21::bitor	uses: it uses `std::ops::Assurance`, which is not c
 fn std::prim::impl#22::bitor_assign	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#23::bitxor	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#24::bitxor_assign	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#25::neg_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#25::neg	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#26::not	uses: it uses `std::ops::Assurance`, which is not covered
-fn std::prim::impl#27::add_ok_eq	uses: it uses `std::ops::Add::add_ok`, which is not covered
-fn std::prim::impl#27::add_assign_ok_eq	uses: it uses `std::ops::AddAssign::add_assign_ok`, which is not covered
-fn std::prim::impl#27::sub_ok_eq	uses: it uses `std::ops::Sub::sub_ok`, which is not covered
-fn std::prim::impl#27::sub_assign_ok_eq	uses: it uses `std::ops::SubAssign::sub_assign_ok`, which is not covered
-fn std::prim::impl#27::mul_ok_eq	uses: it uses `std::ops::Mul::mul_ok`, which is not covered
-fn std::prim::impl#27::mul_assign_ok_eq	uses: it uses `std::ops::MulAssign::mul_assign_ok`, which is not covered
-fn std::prim::impl#27::div_ok_eq	uses: it uses `std::ops::Div::div_ok`, which is not covered
-fn std::prim::impl#27::div_assign_ok_eq	uses: it uses `std::ops::DivAssign::div_assign_ok`, which is not covered
-fn std::prim::impl#27::rem_ok_eq	uses: it uses `std::ops::Rem::rem_ok`, which is not covered
-fn std::prim::impl#27::rem_assign_ok_eq	uses: it uses `std::ops::RemAssign::rem_assign_ok`, which is not covered
-fn std::prim::impl#27::shl_ok_eq	uses: it uses `std::ops::Shl::shl_ok`, which is not covered
-fn std::prim::impl#27::shl_assign_ok_eq	uses: it uses `std::ops::ShlAssign::shl_assign_ok`, which is not covered
+fn std::prim::impl#27::add_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#27::add_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#27::sub_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#27::sub_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#27::mul_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#27::mul_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#27::div_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#27::div_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#27::rem_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#27::rem_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#27::shl_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#27::shl_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#27::shr_ok_eq	uses: it uses `std::ops::Shr::shr_ok`, which is not covered
 fn std::prim::impl#27::shr_assign_ok_eq	uses: it uses `std::ops::ShrAssign::shr_assign_ok`, which is not covered
 fn std::prim::impl#27::bitand_ok_eq	uses: it uses `std::ops::BitAnd::bitand_ok`, which is not covered
@@ -610,20 +649,41 @@ fn std::prim::impl#27::bitor_ok_eq	uses: it uses `std::ops::BitOr::bitor_ok`, wh
 fn std::prim::impl#27::bitor_assign_ok_eq	uses: it uses `std::ops::BitOrAssign::bitor_assign_ok`, which is not covered
 fn std::prim::impl#27::bitxor_ok_eq	uses: it uses `std::ops::BitXor::bitxor_ok`, which is not covered
 fn std::prim::impl#27::bitxor_assign_ok_eq	uses: it uses `std::ops::BitXorAssign::bitxor_assign_ok`, which is not covered
-fn std::prim::impl#27::neg_ok_eq	uses: it uses `std::ops::Neg::neg_ok`, which is not covered
+fn std::prim::impl#27::neg_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#27::not_value_eq	uses: it uses `std::ops::Not::not_value`, which is not covered
 fn std::prim::impl#28::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#28::checked_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#28::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#28::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#28::wrapping_sub	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#28::checked_sub	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#28::overflowing_sub	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#28::saturating_sub	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#28::wrapping_mul	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#28::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#28::overflowing_mul	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#28::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#28::pow	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#28::wrapping_pow	uses: it uses `std::logical::pow_int`, which is not covered
+fn std::prim::impl#28::checked_pow	uses: it uses `std::logical::pow_int`, which is not covered
+fn std::prim::impl#28::overflowing_pow	uses: it uses `std::logical::pow_int`, which is not covered
+fn std::prim::impl#28::saturating_pow	uses: it uses `std::logical::pow_int`, which is not covered
+fn std::prim::impl#28::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#28::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#28::wrapping_shl	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#28::checked_shl	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#28::overflowing_shl	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#28::wrapping_shr	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#28::checked_shr	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#28::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#28::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#28::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#28::rotate_left	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#28::leading_zeros	elaboration: a contract after a logic fn the kernel does not admit is not supported yet
+fn std::prim::impl#28::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#28::rotate_left	elaboration: a contract after a logic fn the kernel does not admit is not supported yet
+fn std::prim::impl#28::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#28::swap_bytes	elaboration: a contract after a logic fn the kernel does not admit is not supported yet
+fn std::prim::impl#28::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#28::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#28::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#28::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
@@ -631,17 +691,29 @@ fn std::prim::impl#28::to_be_bytes	elaboration: a call of a generic logic fn is 
 fn std::prim::impl#28::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#28::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#32::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#33::add_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#33::add	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#34::add_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#34::add_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#35::sub_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#35::sub	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#36::sub_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#36::sub_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#37::mul_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#37::mul	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#38::mul_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#38::mul_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#39::div_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#39::div	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#40::div_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#40::div_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#41::rem_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#41::rem	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#42::rem_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#42::rem_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#43::shl_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#43::shl	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#44::shl_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#44::shl_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#45::shr	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#46::shr_assign	uses: it uses `std::ops::Assurance`, which is not covered
@@ -651,20 +723,21 @@ fn std::prim::impl#49::bitor	uses: it uses `std::ops::Assurance`, which is not c
 fn std::prim::impl#50::bitor_assign	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#51::bitxor	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#52::bitxor_assign	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#53::neg_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#53::neg	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#54::not	uses: it uses `std::ops::Assurance`, which is not covered
-fn std::prim::impl#55::add_ok_eq	uses: it uses `std::ops::Add::add_ok`, which is not covered
-fn std::prim::impl#55::add_assign_ok_eq	uses: it uses `std::ops::AddAssign::add_assign_ok`, which is not covered
-fn std::prim::impl#55::sub_ok_eq	uses: it uses `std::ops::Sub::sub_ok`, which is not covered
-fn std::prim::impl#55::sub_assign_ok_eq	uses: it uses `std::ops::SubAssign::sub_assign_ok`, which is not covered
-fn std::prim::impl#55::mul_ok_eq	uses: it uses `std::ops::Mul::mul_ok`, which is not covered
-fn std::prim::impl#55::mul_assign_ok_eq	uses: it uses `std::ops::MulAssign::mul_assign_ok`, which is not covered
-fn std::prim::impl#55::div_ok_eq	uses: it uses `std::ops::Div::div_ok`, which is not covered
-fn std::prim::impl#55::div_assign_ok_eq	uses: it uses `std::ops::DivAssign::div_assign_ok`, which is not covered
-fn std::prim::impl#55::rem_ok_eq	uses: it uses `std::ops::Rem::rem_ok`, which is not covered
-fn std::prim::impl#55::rem_assign_ok_eq	uses: it uses `std::ops::RemAssign::rem_assign_ok`, which is not covered
-fn std::prim::impl#55::shl_ok_eq	uses: it uses `std::ops::Shl::shl_ok`, which is not covered
-fn std::prim::impl#55::shl_assign_ok_eq	uses: it uses `std::ops::ShlAssign::shl_assign_ok`, which is not covered
+fn std::prim::impl#55::add_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#55::add_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#55::sub_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#55::sub_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#55::mul_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#55::mul_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#55::div_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#55::div_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#55::rem_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#55::rem_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#55::shl_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#55::shl_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#55::shr_ok_eq	uses: it uses `std::ops::Shr::shr_ok`, which is not covered
 fn std::prim::impl#55::shr_assign_ok_eq	uses: it uses `std::ops::ShrAssign::shr_assign_ok`, which is not covered
 fn std::prim::impl#55::bitand_ok_eq	uses: it uses `std::ops::BitAnd::bitand_ok`, which is not covered
@@ -673,20 +746,41 @@ fn std::prim::impl#55::bitor_ok_eq	uses: it uses `std::ops::BitOr::bitor_ok`, wh
 fn std::prim::impl#55::bitor_assign_ok_eq	uses: it uses `std::ops::BitOrAssign::bitor_assign_ok`, which is not covered
 fn std::prim::impl#55::bitxor_ok_eq	uses: it uses `std::ops::BitXor::bitxor_ok`, which is not covered
 fn std::prim::impl#55::bitxor_assign_ok_eq	uses: it uses `std::ops::BitXorAssign::bitxor_assign_ok`, which is not covered
-fn std::prim::impl#55::neg_ok_eq	uses: it uses `std::ops::Neg::neg_ok`, which is not covered
+fn std::prim::impl#55::neg_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#55::not_value_eq	uses: it uses `std::ops::Not::not_value`, which is not covered
 fn std::prim::impl#56::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#56::checked_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#56::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#56::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#56::wrapping_sub	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#56::checked_sub	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#56::overflowing_sub	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#56::saturating_sub	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#56::wrapping_mul	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#56::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#56::overflowing_mul	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#56::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#56::pow	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#56::wrapping_pow	uses: it uses `std::logical::pow_int`, which is not covered
+fn std::prim::impl#56::checked_pow	uses: it uses `std::logical::pow_int`, which is not covered
+fn std::prim::impl#56::overflowing_pow	uses: it uses `std::logical::pow_int`, which is not covered
+fn std::prim::impl#56::saturating_pow	uses: it uses `std::logical::pow_int`, which is not covered
+fn std::prim::impl#56::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#56::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#56::wrapping_shl	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#56::checked_shl	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#56::overflowing_shl	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#56::wrapping_shr	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#56::checked_shr	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#56::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#56::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#56::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#56::rotate_left	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#56::leading_zeros	elaboration: a contract after a logic fn the kernel does not admit is not supported yet
+fn std::prim::impl#56::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#56::rotate_left	elaboration: a contract after a logic fn the kernel does not admit is not supported yet
+fn std::prim::impl#56::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#56::swap_bytes	elaboration: a contract after a logic fn the kernel does not admit is not supported yet
+fn std::prim::impl#56::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#56::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#56::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#56::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
@@ -694,17 +788,29 @@ fn std::prim::impl#56::to_be_bytes	elaboration: a call of a generic logic fn is 
 fn std::prim::impl#56::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#56::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#60::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#61::add_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#61::add	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#62::add_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#62::add_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#63::sub_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#63::sub	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#64::sub_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#64::sub_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#65::mul_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#65::mul	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#66::mul_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#66::mul_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#67::div_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#67::div	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#68::div_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#68::div_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#69::rem_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#69::rem	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#70::rem_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#70::rem_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#71::shl_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#71::shl	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#72::shl_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#72::shl_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#73::shr	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#74::shr_assign	uses: it uses `std::ops::Assurance`, which is not covered
@@ -714,20 +820,21 @@ fn std::prim::impl#77::bitor	uses: it uses `std::ops::Assurance`, which is not c
 fn std::prim::impl#78::bitor_assign	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#79::bitxor	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#80::bitxor_assign	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#81::neg_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#81::neg	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#82::not	uses: it uses `std::ops::Assurance`, which is not covered
-fn std::prim::impl#83::add_ok_eq	uses: it uses `std::ops::Add::add_ok`, which is not covered
-fn std::prim::impl#83::add_assign_ok_eq	uses: it uses `std::ops::AddAssign::add_assign_ok`, which is not covered
-fn std::prim::impl#83::sub_ok_eq	uses: it uses `std::ops::Sub::sub_ok`, which is not covered
-fn std::prim::impl#83::sub_assign_ok_eq	uses: it uses `std::ops::SubAssign::sub_assign_ok`, which is not covered
-fn std::prim::impl#83::mul_ok_eq	uses: it uses `std::ops::Mul::mul_ok`, which is not covered
-fn std::prim::impl#83::mul_assign_ok_eq	uses: it uses `std::ops::MulAssign::mul_assign_ok`, which is not covered
-fn std::prim::impl#83::div_ok_eq	uses: it uses `std::ops::Div::div_ok`, which is not covered
-fn std::prim::impl#83::div_assign_ok_eq	uses: it uses `std::ops::DivAssign::div_assign_ok`, which is not covered
-fn std::prim::impl#83::rem_ok_eq	uses: it uses `std::ops::Rem::rem_ok`, which is not covered
-fn std::prim::impl#83::rem_assign_ok_eq	uses: it uses `std::ops::RemAssign::rem_assign_ok`, which is not covered
-fn std::prim::impl#83::shl_ok_eq	uses: it uses `std::ops::Shl::shl_ok`, which is not covered
-fn std::prim::impl#83::shl_assign_ok_eq	uses: it uses `std::ops::ShlAssign::shl_assign_ok`, which is not covered
+fn std::prim::impl#83::add_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#83::add_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#83::sub_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#83::sub_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#83::mul_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#83::mul_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#83::div_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#83::div_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#83::rem_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#83::rem_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#83::shl_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#83::shl_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#83::shr_ok_eq	uses: it uses `std::ops::Shr::shr_ok`, which is not covered
 fn std::prim::impl#83::shr_assign_ok_eq	uses: it uses `std::ops::ShrAssign::shr_assign_ok`, which is not covered
 fn std::prim::impl#83::bitand_ok_eq	uses: it uses `std::ops::BitAnd::bitand_ok`, which is not covered
@@ -736,20 +843,41 @@ fn std::prim::impl#83::bitor_ok_eq	uses: it uses `std::ops::BitOr::bitor_ok`, wh
 fn std::prim::impl#83::bitor_assign_ok_eq	uses: it uses `std::ops::BitOrAssign::bitor_assign_ok`, which is not covered
 fn std::prim::impl#83::bitxor_ok_eq	uses: it uses `std::ops::BitXor::bitxor_ok`, which is not covered
 fn std::prim::impl#83::bitxor_assign_ok_eq	uses: it uses `std::ops::BitXorAssign::bitxor_assign_ok`, which is not covered
-fn std::prim::impl#83::neg_ok_eq	uses: it uses `std::ops::Neg::neg_ok`, which is not covered
+fn std::prim::impl#83::neg_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#83::not_value_eq	uses: it uses `std::ops::Not::not_value`, which is not covered
 fn std::prim::impl#84::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#84::checked_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#84::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#84::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#84::wrapping_sub	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#84::checked_sub	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#84::overflowing_sub	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#84::saturating_sub	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#84::wrapping_mul	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#84::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#84::overflowing_mul	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#84::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#84::pow	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#84::wrapping_pow	uses: it uses `std::logical::pow_int`, which is not covered
+fn std::prim::impl#84::checked_pow	uses: it uses `std::logical::pow_int`, which is not covered
+fn std::prim::impl#84::overflowing_pow	uses: it uses `std::logical::pow_int`, which is not covered
+fn std::prim::impl#84::saturating_pow	uses: it uses `std::logical::pow_int`, which is not covered
+fn std::prim::impl#84::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#84::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#84::wrapping_shl	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#84::checked_shl	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#84::overflowing_shl	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#84::wrapping_shr	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#84::checked_shr	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#84::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#84::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#84::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#84::rotate_left	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#84::leading_zeros	elaboration: a contract after a logic fn the kernel does not admit is not supported yet
+fn std::prim::impl#84::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#84::rotate_left	elaboration: a contract after a logic fn the kernel does not admit is not supported yet
+fn std::prim::impl#84::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#84::swap_bytes	elaboration: a contract after a logic fn the kernel does not admit is not supported yet
+fn std::prim::impl#84::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#84::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#84::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#84::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
@@ -758,17 +886,29 @@ fn std::prim::impl#84::from_ne_bytes	elaboration: a call of a generic logic fn i
 fn std::prim::impl#84::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#85::eq	the chapter 13 checker: two implementations of std::cmp::PartialEq for one type
 fn std::prim::impl#88::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#89::add_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#89::add	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#90::add_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#90::add_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#91::sub_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#91::sub	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#92::sub_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#92::sub_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#93::mul_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#93::mul	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#94::mul_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#94::mul_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#95::div_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#95::div	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#96::div_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#96::div_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#97::rem_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#97::rem	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#98::rem_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#98::rem_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#99::shl_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#99::shl	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#100::shl_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#100::shl_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#101::shr	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#102::shr_assign	uses: it uses `std::ops::Assurance`, which is not covered
@@ -778,20 +918,21 @@ fn std::prim::impl#105::bitor	uses: it uses `std::ops::Assurance`, which is not 
 fn std::prim::impl#106::bitor_assign	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#107::bitxor	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#108::bitxor_assign	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#109::neg_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#109::neg	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#110::not	uses: it uses `std::ops::Assurance`, which is not covered
-fn std::prim::impl#111::add_ok_eq	uses: it uses `std::ops::Add::add_ok`, which is not covered
-fn std::prim::impl#111::add_assign_ok_eq	uses: it uses `std::ops::AddAssign::add_assign_ok`, which is not covered
-fn std::prim::impl#111::sub_ok_eq	uses: it uses `std::ops::Sub::sub_ok`, which is not covered
-fn std::prim::impl#111::sub_assign_ok_eq	uses: it uses `std::ops::SubAssign::sub_assign_ok`, which is not covered
-fn std::prim::impl#111::mul_ok_eq	uses: it uses `std::ops::Mul::mul_ok`, which is not covered
-fn std::prim::impl#111::mul_assign_ok_eq	uses: it uses `std::ops::MulAssign::mul_assign_ok`, which is not covered
-fn std::prim::impl#111::div_ok_eq	uses: it uses `std::ops::Div::div_ok`, which is not covered
-fn std::prim::impl#111::div_assign_ok_eq	uses: it uses `std::ops::DivAssign::div_assign_ok`, which is not covered
-fn std::prim::impl#111::rem_ok_eq	uses: it uses `std::ops::Rem::rem_ok`, which is not covered
-fn std::prim::impl#111::rem_assign_ok_eq	uses: it uses `std::ops::RemAssign::rem_assign_ok`, which is not covered
-fn std::prim::impl#111::shl_ok_eq	uses: it uses `std::ops::Shl::shl_ok`, which is not covered
-fn std::prim::impl#111::shl_assign_ok_eq	uses: it uses `std::ops::ShlAssign::shl_assign_ok`, which is not covered
+fn std::prim::impl#111::add_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#111::add_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#111::sub_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#111::sub_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#111::mul_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#111::mul_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#111::div_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#111::div_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#111::rem_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#111::rem_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#111::shl_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#111::shl_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#111::shr_ok_eq	uses: it uses `std::ops::Shr::shr_ok`, which is not covered
 fn std::prim::impl#111::shr_assign_ok_eq	uses: it uses `std::ops::ShrAssign::shr_assign_ok`, which is not covered
 fn std::prim::impl#111::bitand_ok_eq	uses: it uses `std::ops::BitAnd::bitand_ok`, which is not covered
@@ -800,20 +941,41 @@ fn std::prim::impl#111::bitor_ok_eq	uses: it uses `std::ops::BitOr::bitor_ok`, w
 fn std::prim::impl#111::bitor_assign_ok_eq	uses: it uses `std::ops::BitOrAssign::bitor_assign_ok`, which is not covered
 fn std::prim::impl#111::bitxor_ok_eq	uses: it uses `std::ops::BitXor::bitxor_ok`, which is not covered
 fn std::prim::impl#111::bitxor_assign_ok_eq	uses: it uses `std::ops::BitXorAssign::bitxor_assign_ok`, which is not covered
-fn std::prim::impl#111::neg_ok_eq	uses: it uses `std::ops::Neg::neg_ok`, which is not covered
+fn std::prim::impl#111::neg_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#111::not_value_eq	uses: it uses `std::ops::Not::not_value`, which is not covered
 fn std::prim::impl#112::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#112::checked_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#112::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#112::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#112::wrapping_sub	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#112::checked_sub	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#112::overflowing_sub	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#112::saturating_sub	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#112::wrapping_mul	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#112::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#112::overflowing_mul	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#112::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#112::pow	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#112::wrapping_pow	uses: it uses `std::logical::pow_int`, which is not covered
+fn std::prim::impl#112::checked_pow	uses: it uses `std::logical::pow_int`, which is not covered
+fn std::prim::impl#112::overflowing_pow	uses: it uses `std::logical::pow_int`, which is not covered
+fn std::prim::impl#112::saturating_pow	uses: it uses `std::logical::pow_int`, which is not covered
+fn std::prim::impl#112::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#112::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#112::wrapping_shl	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#112::checked_shl	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#112::overflowing_shl	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#112::wrapping_shr	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#112::checked_shr	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#112::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#112::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#112::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#112::rotate_left	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#112::leading_zeros	elaboration: a contract after a logic fn the kernel does not admit is not supported yet
+fn std::prim::impl#112::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#112::rotate_left	elaboration: a contract after a logic fn the kernel does not admit is not supported yet
+fn std::prim::impl#112::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#112::swap_bytes	elaboration: a contract after a logic fn the kernel does not admit is not supported yet
+fn std::prim::impl#112::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#112::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#112::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#112::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
@@ -821,17 +983,29 @@ fn std::prim::impl#112::to_be_bytes	elaboration: a call of a generic logic fn is
 fn std::prim::impl#112::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#112::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#116::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#117::add_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#117::add	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#118::add_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#118::add_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#119::sub_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#119::sub	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#120::sub_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#120::sub_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#121::mul_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#121::mul	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#122::mul_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#122::mul_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#123::div_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#123::div	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#124::div_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#124::div_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#125::rem_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#125::rem	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#126::rem_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#126::rem_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#127::shl_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#127::shl	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#128::shl_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#128::shl_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#129::shr	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#130::shr_assign	uses: it uses `std::ops::Assurance`, which is not covered
@@ -841,20 +1015,21 @@ fn std::prim::impl#133::bitor	uses: it uses `std::ops::Assurance`, which is not 
 fn std::prim::impl#134::bitor_assign	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#135::bitxor	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#136::bitxor_assign	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#137::neg_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#137::neg	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#138::not	uses: it uses `std::ops::Assurance`, which is not covered
-fn std::prim::impl#139::add_ok_eq	uses: it uses `std::ops::Add::add_ok`, which is not covered
-fn std::prim::impl#139::add_assign_ok_eq	uses: it uses `std::ops::AddAssign::add_assign_ok`, which is not covered
-fn std::prim::impl#139::sub_ok_eq	uses: it uses `std::ops::Sub::sub_ok`, which is not covered
-fn std::prim::impl#139::sub_assign_ok_eq	uses: it uses `std::ops::SubAssign::sub_assign_ok`, which is not covered
-fn std::prim::impl#139::mul_ok_eq	uses: it uses `std::ops::Mul::mul_ok`, which is not covered
-fn std::prim::impl#139::mul_assign_ok_eq	uses: it uses `std::ops::MulAssign::mul_assign_ok`, which is not covered
-fn std::prim::impl#139::div_ok_eq	uses: it uses `std::ops::Div::div_ok`, which is not covered
-fn std::prim::impl#139::div_assign_ok_eq	uses: it uses `std::ops::DivAssign::div_assign_ok`, which is not covered
-fn std::prim::impl#139::rem_ok_eq	uses: it uses `std::ops::Rem::rem_ok`, which is not covered
-fn std::prim::impl#139::rem_assign_ok_eq	uses: it uses `std::ops::RemAssign::rem_assign_ok`, which is not covered
-fn std::prim::impl#139::shl_ok_eq	uses: it uses `std::ops::Shl::shl_ok`, which is not covered
-fn std::prim::impl#139::shl_assign_ok_eq	uses: it uses `std::ops::ShlAssign::shl_assign_ok`, which is not covered
+fn std::prim::impl#139::add_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#139::add_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#139::sub_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#139::sub_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#139::mul_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#139::mul_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#139::div_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#139::div_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#139::rem_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#139::rem_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#139::shl_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#139::shl_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#139::shr_ok_eq	uses: it uses `std::ops::Shr::shr_ok`, which is not covered
 fn std::prim::impl#139::shr_assign_ok_eq	uses: it uses `std::ops::ShrAssign::shr_assign_ok`, which is not covered
 fn std::prim::impl#139::bitand_ok_eq	uses: it uses `std::ops::BitAnd::bitand_ok`, which is not covered
@@ -863,20 +1038,41 @@ fn std::prim::impl#139::bitor_ok_eq	uses: it uses `std::ops::BitOr::bitor_ok`, w
 fn std::prim::impl#139::bitor_assign_ok_eq	uses: it uses `std::ops::BitOrAssign::bitor_assign_ok`, which is not covered
 fn std::prim::impl#139::bitxor_ok_eq	uses: it uses `std::ops::BitXor::bitxor_ok`, which is not covered
 fn std::prim::impl#139::bitxor_assign_ok_eq	uses: it uses `std::ops::BitXorAssign::bitxor_assign_ok`, which is not covered
-fn std::prim::impl#139::neg_ok_eq	uses: it uses `std::ops::Neg::neg_ok`, which is not covered
+fn std::prim::impl#139::neg_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#139::not_value_eq	uses: it uses `std::ops::Not::not_value`, which is not covered
 fn std::prim::impl#140::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#140::checked_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#140::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#140::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#140::wrapping_sub	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#140::checked_sub	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#140::overflowing_sub	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#140::saturating_sub	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#140::wrapping_mul	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#140::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#140::overflowing_mul	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#140::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#140::pow	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#140::wrapping_pow	uses: it uses `std::logical::pow_int`, which is not covered
+fn std::prim::impl#140::checked_pow	uses: it uses `std::logical::pow_int`, which is not covered
+fn std::prim::impl#140::overflowing_pow	uses: it uses `std::logical::pow_int`, which is not covered
+fn std::prim::impl#140::saturating_pow	uses: it uses `std::logical::pow_int`, which is not covered
+fn std::prim::impl#140::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#140::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#140::wrapping_shl	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#140::checked_shl	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#140::overflowing_shl	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#140::wrapping_shr	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#140::checked_shr	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#140::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#140::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#140::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#140::rotate_left	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#140::leading_zeros	elaboration: a contract after a logic fn the kernel does not admit is not supported yet
+fn std::prim::impl#140::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#140::rotate_left	elaboration: a contract after a logic fn the kernel does not admit is not supported yet
+fn std::prim::impl#140::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#140::swap_bytes	elaboration: a contract after a logic fn the kernel does not admit is not supported yet
+fn std::prim::impl#140::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#140::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#140::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#140::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
@@ -884,17 +1080,29 @@ fn std::prim::impl#140::to_be_bytes	elaboration: a call of a generic logic fn is
 fn std::prim::impl#140::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#140::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#144::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#145::add_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#145::add	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#146::add_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#146::add_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#147::sub_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#147::sub	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#148::sub_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#148::sub_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#149::mul_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#149::mul	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#150::mul_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#150::mul_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#151::div_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#151::div	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#152::div_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#152::div_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#153::rem_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#153::rem	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#154::rem_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#154::rem_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#155::shl_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#155::shl	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#156::shl_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#156::shl_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#157::shr	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#158::shr_assign	uses: it uses `std::ops::Assurance`, which is not covered
@@ -904,20 +1112,21 @@ fn std::prim::impl#161::bitor	uses: it uses `std::ops::Assurance`, which is not 
 fn std::prim::impl#162::bitor_assign	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#163::bitxor	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#164::bitxor_assign	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#165::neg_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#165::neg	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#166::not	uses: it uses `std::ops::Assurance`, which is not covered
-fn std::prim::impl#167::add_ok_eq	uses: it uses `std::ops::Add::add_ok`, which is not covered
-fn std::prim::impl#167::add_assign_ok_eq	uses: it uses `std::ops::AddAssign::add_assign_ok`, which is not covered
-fn std::prim::impl#167::sub_ok_eq	uses: it uses `std::ops::Sub::sub_ok`, which is not covered
-fn std::prim::impl#167::sub_assign_ok_eq	uses: it uses `std::ops::SubAssign::sub_assign_ok`, which is not covered
-fn std::prim::impl#167::mul_ok_eq	uses: it uses `std::ops::Mul::mul_ok`, which is not covered
-fn std::prim::impl#167::mul_assign_ok_eq	uses: it uses `std::ops::MulAssign::mul_assign_ok`, which is not covered
-fn std::prim::impl#167::div_ok_eq	uses: it uses `std::ops::Div::div_ok`, which is not covered
-fn std::prim::impl#167::div_assign_ok_eq	uses: it uses `std::ops::DivAssign::div_assign_ok`, which is not covered
-fn std::prim::impl#167::rem_ok_eq	uses: it uses `std::ops::Rem::rem_ok`, which is not covered
-fn std::prim::impl#167::rem_assign_ok_eq	uses: it uses `std::ops::RemAssign::rem_assign_ok`, which is not covered
-fn std::prim::impl#167::shl_ok_eq	uses: it uses `std::ops::Shl::shl_ok`, which is not covered
-fn std::prim::impl#167::shl_assign_ok_eq	uses: it uses `std::ops::ShlAssign::shl_assign_ok`, which is not covered
+fn std::prim::impl#167::add_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#167::add_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#167::sub_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#167::sub_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#167::mul_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#167::mul_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#167::div_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#167::div_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#167::rem_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#167::rem_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#167::shl_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#167::shl_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#167::shr_ok_eq	uses: it uses `std::ops::Shr::shr_ok`, which is not covered
 fn std::prim::impl#167::shr_assign_ok_eq	uses: it uses `std::ops::ShrAssign::shr_assign_ok`, which is not covered
 fn std::prim::impl#167::bitand_ok_eq	uses: it uses `std::ops::BitAnd::bitand_ok`, which is not covered
@@ -926,20 +1135,39 @@ fn std::prim::impl#167::bitor_ok_eq	uses: it uses `std::ops::BitOr::bitor_ok`, w
 fn std::prim::impl#167::bitor_assign_ok_eq	uses: it uses `std::ops::BitOrAssign::bitor_assign_ok`, which is not covered
 fn std::prim::impl#167::bitxor_ok_eq	uses: it uses `std::ops::BitXor::bitxor_ok`, which is not covered
 fn std::prim::impl#167::bitxor_assign_ok_eq	uses: it uses `std::ops::BitXorAssign::bitxor_assign_ok`, which is not covered
-fn std::prim::impl#167::neg_ok_eq	uses: it uses `std::ops::Neg::neg_ok`, which is not covered
+fn std::prim::impl#167::neg_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#167::not_value_eq	uses: it uses `std::ops::Not::not_value`, which is not covered
 fn std::prim::impl#168::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#168::checked_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#168::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#168::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#168::wrapping_sub	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#168::overflowing_sub	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#168::wrapping_mul	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#168::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#168::overflowing_mul	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#168::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#168::pow	uses: it uses `std::logical::pow`, which is not covered
+fn std::prim::impl#168::wrapping_pow	uses: it uses `std::logical::pow`, which is not covered
+fn std::prim::impl#168::checked_pow	uses: it uses `std::logical::pow`, which is not covered
+fn std::prim::impl#168::overflowing_pow	uses: it uses `std::logical::pow`, which is not covered
+fn std::prim::impl#168::saturating_pow	uses: it uses `std::logical::pow`, which is not covered
+fn std::prim::impl#168::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#168::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#168::wrapping_shl	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#168::checked_shl	uses: it uses `std::logical::shl`, which is not covered
 fn std::prim::impl#168::overflowing_shl	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#168::wrapping_shr	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#168::checked_shr	uses: it uses `std::logical::shr`, which is not covered
+fn std::prim::impl#168::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
 fn std::prim::impl#168::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#168::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#168::rotate_left	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#168::leading_zeros	elaboration: a contract after a logic fn the kernel does not admit is not supported yet
+fn std::prim::impl#168::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#168::rotate_left	elaboration: a contract after a logic fn the kernel does not admit is not supported yet
+fn std::prim::impl#168::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#168::swap_bytes	elaboration: a contract after a logic fn the kernel does not admit is not supported yet
+fn std::prim::impl#168::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#168::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#168::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#168::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
@@ -947,17 +1175,23 @@ fn std::prim::impl#168::to_be_bytes	elaboration: a call of a generic logic fn is
 fn std::prim::impl#168::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#168::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#172::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#173::add_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#173::add	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#174::add_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#174::add_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#175::sub	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#176::sub_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#177::mul_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#177::mul	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#178::mul_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#178::mul_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#179::div	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#180::div_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#181::rem	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#182::rem_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#183::shl_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#183::shl	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#184::shl_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#184::shl_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#185::shr	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#186::shr_assign	uses: it uses `std::ops::Assurance`, which is not covered
@@ -968,18 +1202,18 @@ fn std::prim::impl#190::bitor_assign	uses: it uses `std::ops::Assurance`, which 
 fn std::prim::impl#191::bitxor	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#192::bitxor_assign	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#193::not	uses: it uses `std::ops::Assurance`, which is not covered
-fn std::prim::impl#194::add_ok_eq	uses: it uses `std::ops::Add::add_ok`, which is not covered
-fn std::prim::impl#194::add_assign_ok_eq	uses: it uses `std::ops::AddAssign::add_assign_ok`, which is not covered
+fn std::prim::impl#194::add_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#194::add_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#194::sub_ok_eq	uses: it uses `std::ops::Sub::sub_ok`, which is not covered
 fn std::prim::impl#194::sub_assign_ok_eq	uses: it uses `std::ops::SubAssign::sub_assign_ok`, which is not covered
-fn std::prim::impl#194::mul_ok_eq	uses: it uses `std::ops::Mul::mul_ok`, which is not covered
-fn std::prim::impl#194::mul_assign_ok_eq	uses: it uses `std::ops::MulAssign::mul_assign_ok`, which is not covered
+fn std::prim::impl#194::mul_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#194::mul_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#194::div_ok_eq	uses: it uses `std::ops::Div::div_ok`, which is not covered
 fn std::prim::impl#194::div_assign_ok_eq	uses: it uses `std::ops::DivAssign::div_assign_ok`, which is not covered
 fn std::prim::impl#194::rem_ok_eq	uses: it uses `std::ops::Rem::rem_ok`, which is not covered
 fn std::prim::impl#194::rem_assign_ok_eq	uses: it uses `std::ops::RemAssign::rem_assign_ok`, which is not covered
-fn std::prim::impl#194::shl_ok_eq	uses: it uses `std::ops::Shl::shl_ok`, which is not covered
-fn std::prim::impl#194::shl_assign_ok_eq	uses: it uses `std::ops::ShlAssign::shl_assign_ok`, which is not covered
+fn std::prim::impl#194::shl_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#194::shl_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#194::shr_ok_eq	uses: it uses `std::ops::Shr::shr_ok`, which is not covered
 fn std::prim::impl#194::shr_assign_ok_eq	uses: it uses `std::ops::ShrAssign::shr_assign_ok`, which is not covered
 fn std::prim::impl#194::bitand_ok_eq	uses: it uses `std::ops::BitAnd::bitand_ok`, which is not covered
@@ -990,17 +1224,36 @@ fn std::prim::impl#194::bitxor_ok_eq	uses: it uses `std::ops::BitXor::bitxor_ok`
 fn std::prim::impl#194::bitxor_assign_ok_eq	uses: it uses `std::ops::BitXorAssign::bitxor_assign_ok`, which is not covered
 fn std::prim::impl#194::not_value_eq	uses: it uses `std::ops::Not::not_value`, which is not covered
 fn std::prim::impl#195::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#195::checked_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#195::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#195::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#195::wrapping_sub	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#195::overflowing_sub	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#195::wrapping_mul	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#195::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#195::overflowing_mul	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#195::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#195::pow	uses: it uses `std::logical::pow`, which is not covered
+fn std::prim::impl#195::wrapping_pow	uses: it uses `std::logical::pow`, which is not covered
+fn std::prim::impl#195::checked_pow	uses: it uses `std::logical::pow`, which is not covered
+fn std::prim::impl#195::overflowing_pow	uses: it uses `std::logical::pow`, which is not covered
+fn std::prim::impl#195::saturating_pow	uses: it uses `std::logical::pow`, which is not covered
+fn std::prim::impl#195::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#195::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#195::wrapping_shl	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#195::checked_shl	uses: it uses `std::logical::shl`, which is not covered
 fn std::prim::impl#195::overflowing_shl	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#195::wrapping_shr	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#195::checked_shr	uses: it uses `std::logical::shr`, which is not covered
+fn std::prim::impl#195::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
 fn std::prim::impl#195::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#195::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#195::rotate_left	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#195::leading_zeros	elaboration: a contract after a logic fn the kernel does not admit is not supported yet
+fn std::prim::impl#195::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#195::rotate_left	elaboration: a contract after a logic fn the kernel does not admit is not supported yet
+fn std::prim::impl#195::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#195::swap_bytes	elaboration: a contract after a logic fn the kernel does not admit is not supported yet
+fn std::prim::impl#195::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#195::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#195::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#195::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
@@ -1008,17 +1261,23 @@ fn std::prim::impl#195::to_be_bytes	elaboration: a call of a generic logic fn is
 fn std::prim::impl#195::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#195::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#199::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#200::add_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#200::add	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#201::add_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#201::add_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#202::sub	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#203::sub_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#204::mul_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#204::mul	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#205::mul_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#205::mul_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#206::div	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#207::div_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#208::rem	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#209::rem_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#210::shl_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#210::shl	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#211::shl_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#211::shl_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#212::shr	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#213::shr_assign	uses: it uses `std::ops::Assurance`, which is not covered
@@ -1029,18 +1288,18 @@ fn std::prim::impl#217::bitor_assign	uses: it uses `std::ops::Assurance`, which 
 fn std::prim::impl#218::bitxor	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#219::bitxor_assign	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#220::not	uses: it uses `std::ops::Assurance`, which is not covered
-fn std::prim::impl#221::add_ok_eq	uses: it uses `std::ops::Add::add_ok`, which is not covered
-fn std::prim::impl#221::add_assign_ok_eq	uses: it uses `std::ops::AddAssign::add_assign_ok`, which is not covered
+fn std::prim::impl#221::add_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#221::add_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#221::sub_ok_eq	uses: it uses `std::ops::Sub::sub_ok`, which is not covered
 fn std::prim::impl#221::sub_assign_ok_eq	uses: it uses `std::ops::SubAssign::sub_assign_ok`, which is not covered
-fn std::prim::impl#221::mul_ok_eq	uses: it uses `std::ops::Mul::mul_ok`, which is not covered
-fn std::prim::impl#221::mul_assign_ok_eq	uses: it uses `std::ops::MulAssign::mul_assign_ok`, which is not covered
+fn std::prim::impl#221::mul_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#221::mul_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#221::div_ok_eq	uses: it uses `std::ops::Div::div_ok`, which is not covered
 fn std::prim::impl#221::div_assign_ok_eq	uses: it uses `std::ops::DivAssign::div_assign_ok`, which is not covered
 fn std::prim::impl#221::rem_ok_eq	uses: it uses `std::ops::Rem::rem_ok`, which is not covered
 fn std::prim::impl#221::rem_assign_ok_eq	uses: it uses `std::ops::RemAssign::rem_assign_ok`, which is not covered
-fn std::prim::impl#221::shl_ok_eq	uses: it uses `std::ops::Shl::shl_ok`, which is not covered
-fn std::prim::impl#221::shl_assign_ok_eq	uses: it uses `std::ops::ShlAssign::shl_assign_ok`, which is not covered
+fn std::prim::impl#221::shl_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#221::shl_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#221::shr_ok_eq	uses: it uses `std::ops::Shr::shr_ok`, which is not covered
 fn std::prim::impl#221::shr_assign_ok_eq	uses: it uses `std::ops::ShrAssign::shr_assign_ok`, which is not covered
 fn std::prim::impl#221::bitand_ok_eq	uses: it uses `std::ops::BitAnd::bitand_ok`, which is not covered
@@ -1051,17 +1310,36 @@ fn std::prim::impl#221::bitxor_ok_eq	uses: it uses `std::ops::BitXor::bitxor_ok`
 fn std::prim::impl#221::bitxor_assign_ok_eq	uses: it uses `std::ops::BitXorAssign::bitxor_assign_ok`, which is not covered
 fn std::prim::impl#221::not_value_eq	uses: it uses `std::ops::Not::not_value`, which is not covered
 fn std::prim::impl#222::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#222::checked_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#222::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#222::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#222::wrapping_sub	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#222::overflowing_sub	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#222::wrapping_mul	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#222::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#222::overflowing_mul	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#222::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#222::pow	uses: it uses `std::logical::pow`, which is not covered
+fn std::prim::impl#222::wrapping_pow	uses: it uses `std::logical::pow`, which is not covered
+fn std::prim::impl#222::checked_pow	uses: it uses `std::logical::pow`, which is not covered
+fn std::prim::impl#222::overflowing_pow	uses: it uses `std::logical::pow`, which is not covered
+fn std::prim::impl#222::saturating_pow	uses: it uses `std::logical::pow`, which is not covered
+fn std::prim::impl#222::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#222::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#222::wrapping_shl	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#222::checked_shl	uses: it uses `std::logical::shl`, which is not covered
 fn std::prim::impl#222::overflowing_shl	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#222::wrapping_shr	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#222::checked_shr	uses: it uses `std::logical::shr`, which is not covered
+fn std::prim::impl#222::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
 fn std::prim::impl#222::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#222::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#222::rotate_left	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#222::leading_zeros	elaboration: a contract after a logic fn the kernel does not admit is not supported yet
+fn std::prim::impl#222::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#222::rotate_left	elaboration: a contract after a logic fn the kernel does not admit is not supported yet
+fn std::prim::impl#222::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#222::swap_bytes	elaboration: a contract after a logic fn the kernel does not admit is not supported yet
+fn std::prim::impl#222::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#222::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#222::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#222::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
@@ -1069,17 +1347,23 @@ fn std::prim::impl#222::to_be_bytes	elaboration: a call of a generic logic fn is
 fn std::prim::impl#222::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#222::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#226::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#227::add_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#227::add	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#228::add_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#228::add_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#229::sub	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#230::sub_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#231::mul_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#231::mul	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#232::mul_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#232::mul_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#233::div	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#234::div_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#235::rem	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#236::rem_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#237::shl_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#237::shl	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#238::shl_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#238::shl_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#239::shr	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#240::shr_assign	uses: it uses `std::ops::Assurance`, which is not covered
@@ -1090,18 +1374,18 @@ fn std::prim::impl#244::bitor_assign	uses: it uses `std::ops::Assurance`, which 
 fn std::prim::impl#245::bitxor	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#246::bitxor_assign	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#247::not	uses: it uses `std::ops::Assurance`, which is not covered
-fn std::prim::impl#248::add_ok_eq	uses: it uses `std::ops::Add::add_ok`, which is not covered
-fn std::prim::impl#248::add_assign_ok_eq	uses: it uses `std::ops::AddAssign::add_assign_ok`, which is not covered
+fn std::prim::impl#248::add_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#248::add_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#248::sub_ok_eq	uses: it uses `std::ops::Sub::sub_ok`, which is not covered
 fn std::prim::impl#248::sub_assign_ok_eq	uses: it uses `std::ops::SubAssign::sub_assign_ok`, which is not covered
-fn std::prim::impl#248::mul_ok_eq	uses: it uses `std::ops::Mul::mul_ok`, which is not covered
-fn std::prim::impl#248::mul_assign_ok_eq	uses: it uses `std::ops::MulAssign::mul_assign_ok`, which is not covered
+fn std::prim::impl#248::mul_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#248::mul_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#248::div_ok_eq	uses: it uses `std::ops::Div::div_ok`, which is not covered
 fn std::prim::impl#248::div_assign_ok_eq	uses: it uses `std::ops::DivAssign::div_assign_ok`, which is not covered
 fn std::prim::impl#248::rem_ok_eq	uses: it uses `std::ops::Rem::rem_ok`, which is not covered
 fn std::prim::impl#248::rem_assign_ok_eq	uses: it uses `std::ops::RemAssign::rem_assign_ok`, which is not covered
-fn std::prim::impl#248::shl_ok_eq	uses: it uses `std::ops::Shl::shl_ok`, which is not covered
-fn std::prim::impl#248::shl_assign_ok_eq	uses: it uses `std::ops::ShlAssign::shl_assign_ok`, which is not covered
+fn std::prim::impl#248::shl_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#248::shl_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#248::shr_ok_eq	uses: it uses `std::ops::Shr::shr_ok`, which is not covered
 fn std::prim::impl#248::shr_assign_ok_eq	uses: it uses `std::ops::ShrAssign::shr_assign_ok`, which is not covered
 fn std::prim::impl#248::bitand_ok_eq	uses: it uses `std::ops::BitAnd::bitand_ok`, which is not covered
@@ -1112,17 +1396,36 @@ fn std::prim::impl#248::bitxor_ok_eq	uses: it uses `std::ops::BitXor::bitxor_ok`
 fn std::prim::impl#248::bitxor_assign_ok_eq	uses: it uses `std::ops::BitXorAssign::bitxor_assign_ok`, which is not covered
 fn std::prim::impl#248::not_value_eq	uses: it uses `std::ops::Not::not_value`, which is not covered
 fn std::prim::impl#249::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#249::checked_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#249::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#249::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#249::wrapping_sub	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#249::overflowing_sub	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#249::wrapping_mul	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#249::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#249::overflowing_mul	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#249::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#249::pow	uses: it uses `std::logical::pow`, which is not covered
+fn std::prim::impl#249::wrapping_pow	uses: it uses `std::logical::pow`, which is not covered
+fn std::prim::impl#249::checked_pow	uses: it uses `std::logical::pow`, which is not covered
+fn std::prim::impl#249::overflowing_pow	uses: it uses `std::logical::pow`, which is not covered
+fn std::prim::impl#249::saturating_pow	uses: it uses `std::logical::pow`, which is not covered
+fn std::prim::impl#249::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#249::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#249::wrapping_shl	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#249::checked_shl	uses: it uses `std::logical::shl`, which is not covered
 fn std::prim::impl#249::overflowing_shl	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#249::wrapping_shr	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#249::checked_shr	uses: it uses `std::logical::shr`, which is not covered
+fn std::prim::impl#249::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
 fn std::prim::impl#249::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#249::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#249::rotate_left	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#249::leading_zeros	elaboration: a contract after a logic fn the kernel does not admit is not supported yet
+fn std::prim::impl#249::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#249::rotate_left	elaboration: a contract after a logic fn the kernel does not admit is not supported yet
+fn std::prim::impl#249::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#249::swap_bytes	elaboration: a contract after a logic fn the kernel does not admit is not supported yet
+fn std::prim::impl#249::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#249::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#249::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#249::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
@@ -1131,17 +1434,23 @@ fn std::prim::impl#249::from_ne_bytes	elaboration: a call of a generic logic fn 
 fn std::prim::impl#249::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#250::eq	the chapter 13 checker: two implementations of std::cmp::PartialEq for one type
 fn std::prim::impl#253::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#254::add_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#254::add	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#255::add_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#255::add_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#256::sub	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#257::sub_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#258::mul_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#258::mul	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#259::mul_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#259::mul_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#260::div	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#261::div_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#262::rem	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#263::rem_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#264::shl_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#264::shl	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#265::shl_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#265::shl_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#266::shr	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#267::shr_assign	uses: it uses `std::ops::Assurance`, which is not covered
@@ -1152,18 +1461,18 @@ fn std::prim::impl#271::bitor_assign	uses: it uses `std::ops::Assurance`, which 
 fn std::prim::impl#272::bitxor	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#273::bitxor_assign	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#274::not	uses: it uses `std::ops::Assurance`, which is not covered
-fn std::prim::impl#275::add_ok_eq	uses: it uses `std::ops::Add::add_ok`, which is not covered
-fn std::prim::impl#275::add_assign_ok_eq	uses: it uses `std::ops::AddAssign::add_assign_ok`, which is not covered
+fn std::prim::impl#275::add_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#275::add_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#275::sub_ok_eq	uses: it uses `std::ops::Sub::sub_ok`, which is not covered
 fn std::prim::impl#275::sub_assign_ok_eq	uses: it uses `std::ops::SubAssign::sub_assign_ok`, which is not covered
-fn std::prim::impl#275::mul_ok_eq	uses: it uses `std::ops::Mul::mul_ok`, which is not covered
-fn std::prim::impl#275::mul_assign_ok_eq	uses: it uses `std::ops::MulAssign::mul_assign_ok`, which is not covered
+fn std::prim::impl#275::mul_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#275::mul_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#275::div_ok_eq	uses: it uses `std::ops::Div::div_ok`, which is not covered
 fn std::prim::impl#275::div_assign_ok_eq	uses: it uses `std::ops::DivAssign::div_assign_ok`, which is not covered
 fn std::prim::impl#275::rem_ok_eq	uses: it uses `std::ops::Rem::rem_ok`, which is not covered
 fn std::prim::impl#275::rem_assign_ok_eq	uses: it uses `std::ops::RemAssign::rem_assign_ok`, which is not covered
-fn std::prim::impl#275::shl_ok_eq	uses: it uses `std::ops::Shl::shl_ok`, which is not covered
-fn std::prim::impl#275::shl_assign_ok_eq	uses: it uses `std::ops::ShlAssign::shl_assign_ok`, which is not covered
+fn std::prim::impl#275::shl_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#275::shl_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#275::shr_ok_eq	uses: it uses `std::ops::Shr::shr_ok`, which is not covered
 fn std::prim::impl#275::shr_assign_ok_eq	uses: it uses `std::ops::ShrAssign::shr_assign_ok`, which is not covered
 fn std::prim::impl#275::bitand_ok_eq	uses: it uses `std::ops::BitAnd::bitand_ok`, which is not covered
@@ -1174,17 +1483,36 @@ fn std::prim::impl#275::bitxor_ok_eq	uses: it uses `std::ops::BitXor::bitxor_ok`
 fn std::prim::impl#275::bitxor_assign_ok_eq	uses: it uses `std::ops::BitXorAssign::bitxor_assign_ok`, which is not covered
 fn std::prim::impl#275::not_value_eq	uses: it uses `std::ops::Not::not_value`, which is not covered
 fn std::prim::impl#276::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#276::checked_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#276::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#276::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#276::wrapping_sub	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#276::overflowing_sub	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#276::wrapping_mul	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#276::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#276::overflowing_mul	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#276::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#276::pow	uses: it uses `std::logical::pow`, which is not covered
+fn std::prim::impl#276::wrapping_pow	uses: it uses `std::logical::pow`, which is not covered
+fn std::prim::impl#276::checked_pow	uses: it uses `std::logical::pow`, which is not covered
+fn std::prim::impl#276::overflowing_pow	uses: it uses `std::logical::pow`, which is not covered
+fn std::prim::impl#276::saturating_pow	uses: it uses `std::logical::pow`, which is not covered
+fn std::prim::impl#276::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#276::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#276::wrapping_shl	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#276::checked_shl	uses: it uses `std::logical::shl`, which is not covered
 fn std::prim::impl#276::overflowing_shl	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#276::wrapping_shr	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#276::checked_shr	uses: it uses `std::logical::shr`, which is not covered
+fn std::prim::impl#276::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
 fn std::prim::impl#276::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#276::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#276::rotate_left	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#276::leading_zeros	elaboration: a contract after a logic fn the kernel does not admit is not supported yet
+fn std::prim::impl#276::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#276::rotate_left	elaboration: a contract after a logic fn the kernel does not admit is not supported yet
+fn std::prim::impl#276::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#276::swap_bytes	elaboration: a contract after a logic fn the kernel does not admit is not supported yet
+fn std::prim::impl#276::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#276::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#276::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#276::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
@@ -1192,17 +1520,23 @@ fn std::prim::impl#276::to_be_bytes	elaboration: a call of a generic logic fn is
 fn std::prim::impl#276::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#276::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#280::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#281::add_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#281::add	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#282::add_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#282::add_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#283::sub	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#284::sub_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#285::mul_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#285::mul	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#286::mul_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#286::mul_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#287::div	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#288::div_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#289::rem	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#290::rem_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#291::shl_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#291::shl	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#292::shl_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#292::shl_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#293::shr	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#294::shr_assign	uses: it uses `std::ops::Assurance`, which is not covered
@@ -1213,18 +1547,18 @@ fn std::prim::impl#298::bitor_assign	uses: it uses `std::ops::Assurance`, which 
 fn std::prim::impl#299::bitxor	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#300::bitxor_assign	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#301::not	uses: it uses `std::ops::Assurance`, which is not covered
-fn std::prim::impl#302::add_ok_eq	uses: it uses `std::ops::Add::add_ok`, which is not covered
-fn std::prim::impl#302::add_assign_ok_eq	uses: it uses `std::ops::AddAssign::add_assign_ok`, which is not covered
+fn std::prim::impl#302::add_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#302::add_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#302::sub_ok_eq	uses: it uses `std::ops::Sub::sub_ok`, which is not covered
 fn std::prim::impl#302::sub_assign_ok_eq	uses: it uses `std::ops::SubAssign::sub_assign_ok`, which is not covered
-fn std::prim::impl#302::mul_ok_eq	uses: it uses `std::ops::Mul::mul_ok`, which is not covered
-fn std::prim::impl#302::mul_assign_ok_eq	uses: it uses `std::ops::MulAssign::mul_assign_ok`, which is not covered
+fn std::prim::impl#302::mul_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#302::mul_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#302::div_ok_eq	uses: it uses `std::ops::Div::div_ok`, which is not covered
 fn std::prim::impl#302::div_assign_ok_eq	uses: it uses `std::ops::DivAssign::div_assign_ok`, which is not covered
 fn std::prim::impl#302::rem_ok_eq	uses: it uses `std::ops::Rem::rem_ok`, which is not covered
 fn std::prim::impl#302::rem_assign_ok_eq	uses: it uses `std::ops::RemAssign::rem_assign_ok`, which is not covered
-fn std::prim::impl#302::shl_ok_eq	uses: it uses `std::ops::Shl::shl_ok`, which is not covered
-fn std::prim::impl#302::shl_assign_ok_eq	uses: it uses `std::ops::ShlAssign::shl_assign_ok`, which is not covered
+fn std::prim::impl#302::shl_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#302::shl_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#302::shr_ok_eq	uses: it uses `std::ops::Shr::shr_ok`, which is not covered
 fn std::prim::impl#302::shr_assign_ok_eq	uses: it uses `std::ops::ShrAssign::shr_assign_ok`, which is not covered
 fn std::prim::impl#302::bitand_ok_eq	uses: it uses `std::ops::BitAnd::bitand_ok`, which is not covered
@@ -1235,17 +1569,36 @@ fn std::prim::impl#302::bitxor_ok_eq	uses: it uses `std::ops::BitXor::bitxor_ok`
 fn std::prim::impl#302::bitxor_assign_ok_eq	uses: it uses `std::ops::BitXorAssign::bitxor_assign_ok`, which is not covered
 fn std::prim::impl#302::not_value_eq	uses: it uses `std::ops::Not::not_value`, which is not covered
 fn std::prim::impl#303::wrapping_add	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#303::checked_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#303::overflowing_add	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#303::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#303::wrapping_sub	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#303::overflowing_sub	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#303::wrapping_mul	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#303::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#303::overflowing_mul	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#303::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#303::pow	uses: it uses `std::logical::pow`, which is not covered
+fn std::prim::impl#303::wrapping_pow	uses: it uses `std::logical::pow`, which is not covered
+fn std::prim::impl#303::checked_pow	uses: it uses `std::logical::pow`, which is not covered
+fn std::prim::impl#303::overflowing_pow	uses: it uses `std::logical::pow`, which is not covered
+fn std::prim::impl#303::saturating_pow	uses: it uses `std::logical::pow`, which is not covered
+fn std::prim::impl#303::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#303::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#303::wrapping_shl	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#303::checked_shl	uses: it uses `std::logical::shl`, which is not covered
 fn std::prim::impl#303::overflowing_shl	elaboration: a `gives` on a primitive operation is not supported yet
 fn std::prim::impl#303::wrapping_shr	elaboration: a `gives` on a primitive operation is not supported yet
+fn std::prim::impl#303::checked_shr	uses: it uses `std::logical::shr`, which is not covered
+fn std::prim::impl#303::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
 fn std::prim::impl#303::count_ones	uses: it uses `std::logical::count_finite`, which is not covered
 fn std::prim::impl#303::count_zeros	uses: it uses `std::logical::count_finite`, which is not covered
-fn std::prim::impl#303::rotate_left	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#303::leading_zeros	elaboration: a contract after a logic fn the kernel does not admit is not supported yet
+fn std::prim::impl#303::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#303::rotate_left	elaboration: a contract after a logic fn the kernel does not admit is not supported yet
+fn std::prim::impl#303::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#303::swap_bytes	elaboration: a contract after a logic fn the kernel does not admit is not supported yet
+fn std::prim::impl#303::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
 fn std::prim::impl#303::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#303::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#303::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
@@ -1253,17 +1606,23 @@ fn std::prim::impl#303::to_be_bytes	elaboration: a call of a generic logic fn is
 fn std::prim::impl#303::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#303::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#307::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#308::add_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#308::add	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#309::add_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#309::add_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#310::sub	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#311::sub_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#312::mul_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#312::mul	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#313::mul_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#313::mul_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#314::div	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#315::div_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#316::rem	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#317::rem_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
+fn std::prim::impl#318::shl_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#318::shl	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::prim::impl#319::shl_assign_ok	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#319::shl_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#320::shr	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#321::shr_assign	uses: it uses `std::ops::Assurance`, which is not covered
@@ -1274,18 +1633,18 @@ fn std::prim::impl#325::bitor_assign	uses: it uses `std::ops::Assurance`, which 
 fn std::prim::impl#326::bitxor	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#327::bitxor_assign	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#328::not	uses: it uses `std::ops::Assurance`, which is not covered
-fn std::prim::impl#329::add_ok_eq	uses: it uses `std::ops::Add::add_ok`, which is not covered
-fn std::prim::impl#329::add_assign_ok_eq	uses: it uses `std::ops::AddAssign::add_assign_ok`, which is not covered
+fn std::prim::impl#329::add_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#329::add_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#329::sub_ok_eq	uses: it uses `std::ops::Sub::sub_ok`, which is not covered
 fn std::prim::impl#329::sub_assign_ok_eq	uses: it uses `std::ops::SubAssign::sub_assign_ok`, which is not covered
-fn std::prim::impl#329::mul_ok_eq	uses: it uses `std::ops::Mul::mul_ok`, which is not covered
-fn std::prim::impl#329::mul_assign_ok_eq	uses: it uses `std::ops::MulAssign::mul_assign_ok`, which is not covered
+fn std::prim::impl#329::mul_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#329::mul_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#329::div_ok_eq	uses: it uses `std::ops::Div::div_ok`, which is not covered
 fn std::prim::impl#329::div_assign_ok_eq	uses: it uses `std::ops::DivAssign::div_assign_ok`, which is not covered
 fn std::prim::impl#329::rem_ok_eq	uses: it uses `std::ops::Rem::rem_ok`, which is not covered
 fn std::prim::impl#329::rem_assign_ok_eq	uses: it uses `std::ops::RemAssign::rem_assign_ok`, which is not covered
-fn std::prim::impl#329::shl_ok_eq	uses: it uses `std::ops::Shl::shl_ok`, which is not covered
-fn std::prim::impl#329::shl_assign_ok_eq	uses: it uses `std::ops::ShlAssign::shl_assign_ok`, which is not covered
+fn std::prim::impl#329::shl_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
+fn std::prim::impl#329::shl_assign_ok_eq	elaboration: a logic fn using one whose proofs are not found is not supported yet
 fn std::prim::impl#329::shr_ok_eq	uses: it uses `std::ops::Shr::shr_ok`, which is not covered
 fn std::prim::impl#329::shr_assign_ok_eq	uses: it uses `std::ops::ShrAssign::shr_assign_ok`, which is not covered
 fn std::prim::impl#329::bitand_ok_eq	uses: it uses `std::ops::BitAnd::bitand_ok`, which is not covered

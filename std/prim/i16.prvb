@@ -3,7 +3,7 @@
 // The methods of `i16`, a 16-bit integer (`types.primitive`). `i16` itself
 // is declared by `mod.std.builtin`.
 
-use std::logical::{pow2, shl, shr, count_finite, widen};
+use std::logical::{pow, pow_int, pow2, shl, shr, count_finite, widen};
 use std::ops::{Assurance, Add, Sub, Mul, Div, Rem, Shl, Shr, BitAnd, BitOr, BitXor, Neg, Not,
     AddAssign, SubAssign, MulAssign, DivAssign, RemAssign, ShlAssign, ShrAssign,
     BitAndAssign, BitOrAssign, BitXorAssign};
@@ -69,6 +69,30 @@ impl i16 {
         gives(@((self * b < 0 - pow2(15) ==> r === -32768)
             && (self * b >= pow2(15) ==> r === 32767)
             && (0 - pow2(15) <= self * b && self * b < pow2(15) ==> r === self * b)))
+    { .. }
+
+    // Powers (`ops.int.variants`): `pow` needs the result to fit, like `*`.
+    pub fn pow(self, exp: u32) -> (r: i16)
+        needs(@(0 - pow2(15) <= pow_int(self, exp) && pow_int(self, exp) < pow2(15)))
+        gives(@(r === pow_int(self, exp)))
+    { .. }
+    pub fn wrapping_pow(self, exp: u32) -> (r: i16)
+        gives(@(r === ((pow_int(self, exp) + pow2(15)) % pow2(16) + pow2(16)) % pow2(16) - pow2(15)))
+    { .. }
+    pub fn checked_pow(self, exp: u32) -> (r: Option<i16>)
+        gives(@(match r {
+            Some(v) => v === pow_int(self, exp),
+            None => pow_int(self, exp) < 0 - pow2(15) || pow_int(self, exp) >= pow2(15),
+        }))
+    { .. }
+    pub fn overflowing_pow(self, exp: u32) -> (r: i16, o: bool)
+        gives(@(r === ((pow_int(self, exp) + pow2(15)) % pow2(16) + pow2(16)) % pow2(16) - pow2(15)
+            && (o <==> pow_int(self, exp) < 0 - pow2(15) || pow_int(self, exp) >= pow2(15))))
+    { .. }
+    pub fn saturating_pow(self, exp: u32) -> (r: i16)
+        gives(@((pow_int(self, exp) < 0 - pow2(15) ==> r === -32768)
+            && (pow_int(self, exp) >= pow2(15) ==> r === 32767)
+            && (0 - pow2(15) <= pow_int(self, exp) && pow_int(self, exp) < pow2(15) ==> r === pow_int(self, exp))))
     { .. }
 
     pub fn wrapping_neg(self) -> (r: i16)

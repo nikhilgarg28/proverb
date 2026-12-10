@@ -3,7 +3,7 @@
 // The methods of `i32`, a 32-bit integer (`types.primitive`). `i32` itself
 // is declared by `mod.std.builtin`.
 
-use std::logical::{pow2, shl, shr, count_finite, widen};
+use std::logical::{pow, pow_int, pow2, shl, shr, count_finite, widen};
 use std::ops::{Assurance, Add, Sub, Mul, Div, Rem, Shl, Shr, BitAnd, BitOr, BitXor, Neg, Not,
     AddAssign, SubAssign, MulAssign, DivAssign, RemAssign, ShlAssign, ShrAssign,
     BitAndAssign, BitOrAssign, BitXorAssign};
@@ -69,6 +69,30 @@ impl i32 {
         gives(@((self * b < 0 - pow2(31) ==> r === -2147483648)
             && (self * b >= pow2(31) ==> r === 2147483647)
             && (0 - pow2(31) <= self * b && self * b < pow2(31) ==> r === self * b)))
+    { .. }
+
+    // Powers (`ops.int.variants`): `pow` needs the result to fit, like `*`.
+    pub fn pow(self, exp: u32) -> (r: i32)
+        needs(@(0 - pow2(31) <= pow_int(self, exp) && pow_int(self, exp) < pow2(31)))
+        gives(@(r === pow_int(self, exp)))
+    { .. }
+    pub fn wrapping_pow(self, exp: u32) -> (r: i32)
+        gives(@(r === ((pow_int(self, exp) + pow2(31)) % pow2(32) + pow2(32)) % pow2(32) - pow2(31)))
+    { .. }
+    pub fn checked_pow(self, exp: u32) -> (r: Option<i32>)
+        gives(@(match r {
+            Some(v) => v === pow_int(self, exp),
+            None => pow_int(self, exp) < 0 - pow2(31) || pow_int(self, exp) >= pow2(31),
+        }))
+    { .. }
+    pub fn overflowing_pow(self, exp: u32) -> (r: i32, o: bool)
+        gives(@(r === ((pow_int(self, exp) + pow2(31)) % pow2(32) + pow2(32)) % pow2(32) - pow2(31)
+            && (o <==> pow_int(self, exp) < 0 - pow2(31) || pow_int(self, exp) >= pow2(31))))
+    { .. }
+    pub fn saturating_pow(self, exp: u32) -> (r: i32)
+        gives(@((pow_int(self, exp) < 0 - pow2(31) ==> r === -2147483648)
+            && (pow_int(self, exp) >= pow2(31) ==> r === 2147483647)
+            && (0 - pow2(31) <= pow_int(self, exp) && pow_int(self, exp) < pow2(31) ==> r === pow_int(self, exp))))
     { .. }
 
     pub fn wrapping_neg(self) -> (r: i32)

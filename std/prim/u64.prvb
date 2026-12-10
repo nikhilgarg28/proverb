@@ -3,7 +3,7 @@
 // The methods of `u64`, a 64-bit integer (`types.primitive`). `u64` itself
 // is declared by `mod.std.builtin`.
 
-use std::logical::{pow2, shl, shr, count_finite, widen};
+use std::logical::{pow, pow_int, pow2, shl, shr, count_finite, widen};
 use std::ops::{Assurance, Add, Sub, Mul, Div, Rem, Shl, Shr, BitAnd, BitOr, BitXor, Neg, Not,
     AddAssign, SubAssign, MulAssign, DivAssign, RemAssign, ShlAssign, ShrAssign,
     BitAndAssign, BitOrAssign, BitXorAssign};
@@ -51,6 +51,24 @@ impl u64 {
         gives(@(r === (self * b) % pow2(64) && (o <==> self * b >= pow2(64))));
     pub fn saturating_mul(self, b: u64) -> (r: u64)
         gives(@((self * b < pow2(64) ==> r === self * b) && (self * b >= pow2(64) ==> r === 18446744073709551615)))
+    { .. }
+
+    // Powers (`ops.int.variants`): `pow` needs the result to fit, like `*`.
+    pub fn pow(self, exp: u32) -> (r: u64)
+        needs(@(pow(self, exp) < pow2(64)))
+        gives(@(r === pow(self, exp)))
+    { .. }
+    pub fn wrapping_pow(self, exp: u32) -> (r: u64)
+        gives(@(r === pow(self, exp) % pow2(64)))
+    { .. }
+    pub fn checked_pow(self, exp: u32) -> (r: Option<u64>)
+        gives(@(match r { Some(v) => v === pow(self, exp), None => pow(self, exp) >= pow2(64) }))
+    { .. }
+    pub fn overflowing_pow(self, exp: u32) -> (r: u64, o: bool)
+        gives(@(r === pow(self, exp) % pow2(64) && (o <==> pow(self, exp) >= pow2(64))))
+    { .. }
+    pub fn saturating_pow(self, exp: u32) -> (r: u64)
+        gives(@((pow(self, exp) < pow2(64) ==> r === pow(self, exp)) && (pow(self, exp) >= pow2(64) ==> r === 18446744073709551615)))
     { .. }
 
     pub fn wrapping_neg(self) -> (r: u64)
