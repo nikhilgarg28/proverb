@@ -18,7 +18,7 @@ impl<T: ?Discard> Option<T> {
 
     // proved: the precondition is about the shape of the value (`ops.split`)
     pub fn unwrap(self) -> (x: T)
-        needs(@(self.is_some()))
+        needs(@(matches!(self, Some(_))))
         gives(@(self === Some(x)))
     {
         match self { Some(x) => x, None => unreachable(_) }
@@ -26,7 +26,7 @@ impl<T: ?Discard> Option<T> {
 
     // the value inside, as a place
     pub fn get(&self) -> (r: &T)
-        needs(@(self.is_some()))
+        needs(@(matches!(self, Some(_))))
         gives(@(self === Some(r)))
     {
         match &self { Some(x) => x, None => unreachable(_) }
