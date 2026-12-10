@@ -1,0 +1,16 @@
+{
+  "question": "Is a glob of an enum's variants rejected?",
+  "spec": [
+    "mod.use.glob"
+  ],
+  "rfc": "0050",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\nversion=\"1.0.0\"\n",
+    "app/src/lib.prvb": "mod variants { pub enum Choice { Yes, No } }\nuse crate::variants::Choice::*;\nfn yes() -> variants::Choice { Yes }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "glob imports are not supported"
+  }
+}

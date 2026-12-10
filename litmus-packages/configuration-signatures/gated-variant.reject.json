@@ -1,0 +1,16 @@
+{
+  "question": "May configuration remove one variant of an enum?",
+  "spec": [
+    "cfg.placement"
+  ],
+  "rfc": "0050",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\nversion=\"1.0.0\"\n",
+    "app/src/lib.prvb": "pub enum Event {\n    Start,\n    #[cfg(debug_assertions)]\n    Trace,\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "configuration cannot change a signature"
+  }
+}
