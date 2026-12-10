@@ -7,32 +7,32 @@ trait std::cmp::PartialEq	uses: it uses `std::cmp::PartialEq::eq`, which is not 
 trait std::cmp::Eq	uses: it uses `std::cmp::PartialEq`, which is not covered
 trait std::cmp::PartialOrd	uses: it uses `std::cmp::PartialEq`, which is not covered
 trait std::cmp::Ord	uses: it uses `std::cmp::Eq`, which is not covered
-trait std::iter::Iterator	uses: it uses `std::iter::Iterator::within_start`, which is not covered
+trait std::iter::Iterator	uses: it uses `std::iter::Iterator::next`, which is not covered
 trait std::iter::Consume	uses: it uses `std::iter::Iterator`, which is not covered
 trait std::logical::Model	uses: it uses `std::logical::Model::model`, which is not covered
 trait std::ops::Assurance	uses: it uses `std::ops::Assurance::fail`, which is not covered
-trait std::ops::Add	elaboration: a logical type the kernel does not represent is not supported yet
-trait std::ops::Sub	elaboration: a logical type the kernel does not represent is not supported yet
-trait std::ops::Mul	elaboration: a logical type the kernel does not represent is not supported yet
-trait std::ops::Div	elaboration: a logical type the kernel does not represent is not supported yet
-trait std::ops::Rem	elaboration: a logical type the kernel does not represent is not supported yet
-trait std::ops::BitAnd	elaboration: a logical type the kernel does not represent is not supported yet
-trait std::ops::BitOr	elaboration: a logical type the kernel does not represent is not supported yet
-trait std::ops::BitXor	elaboration: a logical type the kernel does not represent is not supported yet
-trait std::ops::Shl	elaboration: a logical type the kernel does not represent is not supported yet
-trait std::ops::Shr	elaboration: a logical type the kernel does not represent is not supported yet
-trait std::ops::Neg	elaboration: a logical type the kernel does not represent is not supported yet
+trait std::ops::Add	elaboration: a `where` bound on a type that is not a parameter is not supported yet
+trait std::ops::Sub	elaboration: a `where` bound on a type that is not a parameter is not supported yet
+trait std::ops::Mul	elaboration: a `where` bound on a type that is not a parameter is not supported yet
+trait std::ops::Div	elaboration: a `where` bound on a type that is not a parameter is not supported yet
+trait std::ops::Rem	elaboration: a `where` bound on a type that is not a parameter is not supported yet
+trait std::ops::BitAnd	elaboration: a `where` bound on a type that is not a parameter is not supported yet
+trait std::ops::BitOr	elaboration: a `where` bound on a type that is not a parameter is not supported yet
+trait std::ops::BitXor	elaboration: a `where` bound on a type that is not a parameter is not supported yet
+trait std::ops::Shl	elaboration: a `where` bound on a type that is not a parameter is not supported yet
+trait std::ops::Shr	elaboration: a `where` bound on a type that is not a parameter is not supported yet
+trait std::ops::Neg	elaboration: a `where` bound on a type that is not a parameter is not supported yet
 trait std::ops::Not	uses: it uses `std::ops::Not::not`, which is not covered
-trait std::ops::AddAssign	elaboration: a logical type the kernel does not represent is not supported yet
-trait std::ops::SubAssign	elaboration: a logical type the kernel does not represent is not supported yet
-trait std::ops::MulAssign	elaboration: a logical type the kernel does not represent is not supported yet
-trait std::ops::DivAssign	elaboration: a logical type the kernel does not represent is not supported yet
-trait std::ops::RemAssign	elaboration: a logical type the kernel does not represent is not supported yet
-trait std::ops::BitAndAssign	elaboration: a logical type the kernel does not represent is not supported yet
-trait std::ops::BitOrAssign	elaboration: a logical type the kernel does not represent is not supported yet
-trait std::ops::BitXorAssign	elaboration: a logical type the kernel does not represent is not supported yet
-trait std::ops::ShlAssign	elaboration: a logical type the kernel does not represent is not supported yet
-trait std::ops::ShrAssign	elaboration: a logical type the kernel does not represent is not supported yet
+trait std::ops::AddAssign	elaboration: a `where` bound on a type that is not a parameter is not supported yet
+trait std::ops::SubAssign	elaboration: a `where` bound on a type that is not a parameter is not supported yet
+trait std::ops::MulAssign	elaboration: a `where` bound on a type that is not a parameter is not supported yet
+trait std::ops::DivAssign	elaboration: a `where` bound on a type that is not a parameter is not supported yet
+trait std::ops::RemAssign	elaboration: a `where` bound on a type that is not a parameter is not supported yet
+trait std::ops::BitAndAssign	elaboration: a `where` bound on a type that is not a parameter is not supported yet
+trait std::ops::BitOrAssign	elaboration: a `where` bound on a type that is not a parameter is not supported yet
+trait std::ops::BitXorAssign	elaboration: a `where` bound on a type that is not a parameter is not supported yet
+trait std::ops::ShlAssign	elaboration: a `where` bound on a type that is not a parameter is not supported yet
+trait std::ops::ShrAssign	elaboration: a `where` bound on a type that is not a parameter is not supported yet
 trait std::ops::Index	uses: it uses `std::ops::Index::index`, which is not covered
 trait std::ops::IndexMut	uses: it uses `std::ops::Index`, which is not covered
 trait std::perm::Fungible	uses: it uses `std::perm::Fungible::same`, which is not covered
@@ -409,9 +409,9 @@ fn std::cmp::PartialOrd::ge	uses: it uses `std::cmp::PartialOrd`, which is not c
 fn std::cmp::Ord::cmp	elaboration: the model of a value of this type is not supported yet
 fn std::iter::Iterator::step	uses: it uses `std::iter::Iterator`, which is not covered
 fn std::iter::Iterator::within	uses: it uses `std::iter::Iterator`, which is not covered
-fn std::iter::Iterator::within_start	typed trees: a value whose model is not computed yet
-fn std::iter::Iterator::within_step	typed trees: a value whose model is not computed yet
-fn std::iter::Iterator::next	typed trees: a value whose model is not computed yet
+fn std::iter::Iterator::within_start	uses: it uses `std::iter::Iterator`, which is not covered
+fn std::iter::Iterator::within_step	uses: it uses `std::iter::Iterator`, which is not covered
+fn std::iter::Iterator::next	elaboration: the model of a value of this type is not supported yet
 fn std::iter::Consume::into_iter	uses: it uses `std::iter::Consume`, which is not covered
 fn std::lifetime::read	typed trees: a declaration with a logical or const parameter
 fn std::lifetime::Ref::get	typed trees: a declaration with a logical or const parameter
@@ -488,7 +488,7 @@ fn std::ops::Neg::neg_ok	uses: it uses `std::ops::Neg`, which is not covered
 fn std::ops::Neg::neg	typed trees: a call whose implementations this stage did not find
 fn std::ops::Not::not_ok	uses: it uses `std::ops::Not`, which is not covered
 fn std::ops::Not::not_value	uses: it uses `std::ops::Not`, which is not covered
-fn std::ops::Not::not	typed trees: a value whose model is not computed yet
+fn std::ops::Not::not	elaboration: the model of a value of this type is not supported yet
 fn std::ops::AddAssign::add_assign_ok	uses: it uses `std::ops::AddAssign`, which is not covered
 fn std::ops::AddAssign::add_assign	typed trees: a call whose implementations this stage did not find
 fn std::ops::SubAssign::sub_assign_ok	uses: it uses `std::ops::SubAssign`, which is not covered
@@ -582,7 +582,7 @@ fn std::option::Option::is_some	uses: it uses `std::logical::Model`, which is no
 fn std::option::Option::is_none	uses: it uses `std::logical::Model`, which is not covered
 fn std::option::Option::unwrap	typed trees: a call of a runtime function in logical code
 fn std::option::Option::get	typed trees: an accessor
-fn std::option::impl#1::eq	typed trees: a call whose implementations this stage did not find
+fn std::option::impl#1::eq	uses: it uses `std::cmp::PartialEq`, which is not covered
 fn std::option::impl#3::partial_cmp	uses: it uses `std::cmp::PartialOrd`, which is not covered
 fn std::option::impl#4::cmp	uses: it uses `std::cmp::Ord`, which is not covered
 fn std::perm::Fungible::same	typed trees: this logical expression (SnapExpr)
@@ -1373,6 +1373,6 @@ fn std::result::Result::is_ok	uses: it uses `std::logical::Model`, which is not 
 fn std::result::Result::is_err	uses: it uses `std::logical::Model`, which is not covered
 fn std::result::Result::unwrap	typed trees: a call of a runtime function in logical code
 fn std::result::Result::or_abort	elaboration: the model of a value of this type is not supported yet
-fn std::result::impl#1::eq	typed trees: a call whose implementations this stage did not find
+fn std::result::impl#1::eq	uses: it uses `std::cmp::PartialEq`, which is not covered
 fn std::result::impl#3::partial_cmp	uses: it uses `std::cmp::PartialOrd`, which is not covered
 fn std::result::impl#4::cmp	uses: it uses `std::cmp::Ord`, which is not covered
