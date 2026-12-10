@@ -21,20 +21,26 @@ accepted:
 2. **Layout.** The body must hold no bound type name inline, by the relation
    of RFC 0045. The marker `LayoutIndependent` and its rule
    `gen.any.layout.marker` are removed.
-3. **What a value may hide.** One notion, a *local name*, replaces "`using`
+3. **What a value may hide.** One notion, an *open name*, replaces "`using`
    key" in `gen.any.keys` and `gen.any.prebuilt`. It closes the gap recorded
    in [issues/trait-values-amendment.md](../../issues/trait-values-amendment.md).
-   `Prebuilt` may also bound a logical parameter.
+   `Prebuilt` may also bound a const parameter, a logical parameter and a
+   logical result. Two consequences of tables are stated with it: a
+   destructured type is hidden again only under its own bound's traits
+   (`gen.any.construct`), and a logical trait value hides what a trait
+   value may hide (`gen.any.held`).
 
-The type, the constructor, the pattern, the scope rule, the classes, the
-opaque model, `Held`, and the absence of implementations on trait value
-types are unchanged.
+The type, the pattern, the scope rule, the classes, the opaque model and
+the absence of implementations on trait value types are unchanged.
 
 Accepting this RFC authorizes the revisions in
 [chapter 53](../../spec/53-proposed-trait-values-amendment.md) and the
 changes to decided examples listed under "Changes to decided examples".
-The owner chose each of the three directions on 2026-12-10 (the issue's
-log); this RFC makes them precise. Nothing here has been parsed, checked or
+The owner chose each direction on 2026-12-10 (the issue's log); this RFC
+makes them precise. A fresh adversarial review of the first draft found
+that its list of local names missed closure parameters and that three
+accepted programs needed tables that were not statics; this text answers
+those findings. Nothing here has been parsed, checked or
 run: every example is a paper fixture. RFC 0045 is accepted but is not on
 this branch; this RFC depends on it.
 
@@ -64,15 +70,15 @@ fn leak(v: &mut Vec<AnyShow>, set: &Set<u32>) {
 It is the decided rejection `key-through-signature.reject` with the
 construction moved behind a generic function. Counting lifetime parameters
 as keys would close this one program and not the problem: `Scope::Key` is
-any `Logical` type (`ops.using`), and a logical value introduced by a
-destructure is hidden the same way.
+any `Logical` type (`ops.using`), and a list of the forms that bind a key
+is open-ended.
+
+A lifetime is usually introduced by a closure parameter (`life.scope`),
+which is not a `using` key either:
 
 ```
-fn stash<a: AllocId>(x: BoxIn<a, Point>) -> AnyShow { AnyShow(Box::new(x)) }
-
-fn spill(keep: &mut Vec<AnyShow>, p: Pool) {
-    let Any::<b, B>((alloc, v)) = p;              // b: an AllocId local to this block
-    keep.push(stash(make_box::<b>(..)));          // b leaves its block inside keep
+fn leak(v: &mut Vec<AnyShow>, b: &Box<Set<u32>>) {
+    b.shared(|k, r, alive| { v.push(AnyShow(Box::new(Keep { r, n: 0 }))); });   // accepted by RFC 0012
 }
 ```
 
@@ -102,68 +108,119 @@ witness.
 
 ## Design
 
-### Local names and closed types
+### Open names and closed types
 
-A **local name** is one of:
+An **open name** is a type variable, a const parameter or a logical
+variable, with two exceptions: a parameter whose bound includes `Prebuilt`,
+and a logical result that its function declares `Prebuilt`. The definition
+is by exclusion, so no binding form can be missed. These are all open:
 
-- a `using` key;
+- a `using` key, and a parameter of a closure such as `k` in
+  `|k, r, alive| ..`;
 - a type or a logical value introduced by a destructure;
-- a type parameter or a logical parameter of an enclosing declaration whose
-  bound does not include `Prebuilt`.
+- a named logical result of a call, and a name bound by a pattern or by
+  matching a proof;
+- a type, const or logical parameter of an enclosing function,
+  implementation or trait, and the `Self` of a trait.
 
-A name bound to a logical term mentions what the term mentions. A type or a
-logical value is **closed** when it mentions no local name.
+`Self` in an implementation stands for the implementing type. A named
+constant is not a variable, so it is not open.
 
-The first two kinds are local to a block. The third is local in effect: a
-function cannot know what its caller put in a parameter, and a caller may
-put a block's name there.
+A type **mentions** a name that occurs in it after aliases are expanded and
+known associated types are replaced by their definitions. No rewrite is
+applied first. A logical variable bound to a term mentions what the term
+mentions. A closure type mentions what its captures' types and its body
+mention. A type or a logical value is **closed** when it mentions no open
+name.
+
+Some open names are local to a block. The others are open in effect: a
+function cannot know what its caller put in a parameter, and it cannot know
+that a variable a call returned is not equal to a key.
 
 ### `Prebuilt`
 
-`Prebuilt` is the class of closed types and closed logical values. A bound
-requests it, on a type parameter as in RFC 0012 or on a logical parameter:
+`Prebuilt` is the class of closed types and closed values. A bound requests
+it on a type parameter, as in RFC 0012, or on a const or logical parameter.
+A function may also declare a named logical result `Prebuilt`:
 
 ```
 fn wrap<C: Show + Prebuilt>(c: C) -> AnyShow { AnyShow(Box::new(c)) }
 
+fn new_arena() -> (a: AllocId + Prebuilt, arena: Arena<a>)      // a trusted primitive: the identity is fresh
+
 fn make<a: AllocId + Prebuilt, A: Allocator<a> + Prebuilt>(alloc: A) -> Pool {
     Any((Box::new(alloc), VecIn::new()))
 }
+
+fn pool() -> Pool {
+    let (a, arena) = new_arena();
+    make(arena)                                                 // a is closed: its function declared it so
+}
 ```
 
-It is checked where a generic declaration is instantiated: the argument is
-closed. A parameter bounded `Prebuilt` is not a local name, so it counts as
-closed inside its declaration.
+On a parameter it is checked where the declaration is instantiated: the
+argument is closed. On a result it is checked in the function's body: each
+value returned for it is closed. A trusted declaration that declares one is
+trusted for it, like the rest of its contract. A trait method's own
+parameters are not bounded `Prebuilt`: a method reached through a member
+table has one compiled body, so it could not be compiled once per argument.
+A trait's parameters, an implementation's and a function's may be.
 
-Which types may be type witnesses is unchanged: exactly a type introduced
-by a destructure, or a type that mentions no type introduced by a
-destructure and no type parameter except those bounded `Prebuilt`.
+A type witness is exactly a type introduced by a destructure, or mentions
+no open name that is a type variable or a const parameter. This is RFC
+0012's rule with `Self` and const parameters now covered.
 
 ### What a trait value may hide
 
-Every local name a witness mentions is mentioned by the trait value type
-being constructed. When a type witness is exactly a type introduced by a
-destructure, the local names it stands for are those of the trait value
-type it came from, as before.
+Every open logical name a type witness mentions is mentioned by the trait
+value type being constructed. When a type witness is exactly a type
+introduced by a destructure, the open names it stands for are those of the
+trait value type it came from, as before.
 
 The witness of a logical binder is exactly a logical value introduced by a
-destructure, which carries the local names of the trait value type it came
-from, or a closed logical value.
+destructure, or a closed logical value.
 
 ```
-fn wrap<k: Lifetime>(r: Ref<k, Set<u32>>) -> AnyShow { .. }            // rejected: k is local, AnyShow does not mention it
-fn stash<a: AllocId>(x: BoxIn<a, Point>) -> AnyShow { .. }             // rejected: a is local
+fn wrap<k: Lifetime>(r: Ref<k, Set<u32>>) -> AnyShow { .. }            // rejected: k is open, AnyShow does not mention it
+b.shared(|k, r, alive| { v.push(AnyShow(Box::new(Keep { r, n: 0 }))); })  // rejected: the closure's k
+trait Show { fn erase(self) -> AnyShow { AnyShow(Box::new(self)) } }    // rejected: Self is an open type name
+type AnyShowK<k: Lifetime> = Any<|S: Show| Box<S>>;
+fn alias<k: Lifetime>(r: Ref<k, Set<u32>>) -> AnyShowK<k> { .. }        // rejected: the expanded type does not mention k
 fn keep<k: Lifetime>(r: Ref<k, Set<u32>>)
     -> Any<|S: Handler<Needs = Alive(k)>| Box<S>> { .. }               // accepted: the type mentions k
 fn make<a: AllocId + Prebuilt, A: Allocator<a> + Prebuilt>(alloc: A) -> Pool { .. }   // accepted: a is closed
 fn rewrap(p: Pool) -> Pool { let Any::<b, B>(x) = p; Any(x) }          // accepted: b and B are exactly destructured
 ```
 
-What this rejects beyond the two gaps: a function that hides a logical
-parameter it could have hidden safely. Such a function adds `+ Prebuilt` to
-the parameter, or shows it in the trait value type. No sound rule checked
-one function at a time accepts more, since whether a logical parameter may
-be a key depends on every `Scope` implementation in the program.
+What this rejects beyond the gaps: a function that hides a logical name it
+could have hidden safely. It bounds the parameter or the result `Prebuilt`,
+or shows the name in the trait value type.
+
+A logical trait value (`gen.any.held`) follows the same rules. RFC 0012
+exempted it from `gen.any.prebuilt` because it has no dictionaries; but a
+`Held` that hides a key escapes its block as a trait value does. So
+`logic fn mk<C: Show>(h: Held<Box<C>>) -> Held<AnyShow>`, accepted by RFC
+0012, now needs `C: Show + Prebuilt`.
+
+### Hiding a destructured type again
+
+A witness that is exactly a destructured type satisfies a trait of the new
+bound only when that trait is one of the bound it was destructured with, or
+a supertrait of one. Its tables are then the ones the trait value already
+refers to.
+
+```
+fn widen(d: Any<|S: Ord| Box<S>>) -> Any<|S: Eq| Box<S>> { let Any(b) = d; Any(b) }          // accepted: Eq is a supertrait of Ord
+
+impl<T: Show> Describe for T { .. }
+fn relabel(d: Any<|S: Show| Box<S>>) -> Any<|S: Describe| Box<S>> { let Any(b) = d; Any(b) }  // rejected: no table for Describe exists
+```
+
+Under RFC 0012's per-witness copies `relabel` was accepted. With tables it
+would need a `Describe` table built at run time, which RFC 0012 rejects for
+`Pair<T>` for the same reason. A program that wants it wraps the trait value
+in a newtype and implements `Describe` for that. This is the one program
+accepted by RFC 0012 that the compilation change rejects.
 
 ### Layout
 
@@ -172,7 +229,13 @@ RFC 0045 (`types.decl.finite`): a type holds itself; a tuple and an array
 hold their parts; `S<A..>` holds the arguments for the parameters that the
 declaration `S` holds inline, computed to a fixed point over the
 declarations; `Ptr<T>`, function types and logical fields hold nothing; an
-associated type holds every part of its arguments.
+associated type holds every part of its arguments; a trait value type holds
+what its body holds. An associated type that the bound fixes by an equality
+is replaced first.
+
+The rule relies on one invariant, which holds today and which this RFC
+states: the size, alignment and drop of a type depend only on the types it
+holds inline.
 
 | Body | |
 |---|---|
@@ -180,6 +243,7 @@ associated type holds every part of its arguments.
 | `Option<Box<S>>`, `(Box<S>, u32)` | Accepted |
 | `Holder<S>`, where `struct Holder<T> { b: Box<T>, tag: u32 }` | Accepted, with no declaration on `Holder` |
 | `S`, `(S, u32)`, `[S; 4]`, `Option<S>` | Rejected |
+| `Any<|T: Show| (Box<T>, S)>` | Rejected: the inner body holds `S` inline |
 | `Inline<S>`, where `struct Inline<T> { x: T }` | Rejected |
 
 A library that starts holding a parameter inline can break a client's trait
@@ -189,25 +253,34 @@ value type, as it can already break a client's recursive type.
 
 A trait value is the erased value of its body and, for each type binder and
 each trait of its bound, the address of the witness's member table for that
-trait. The witness's type record (size, alignment, drop glue) is reachable
-from the trait value. The exact layout is implementation-defined.
+trait. From a table, the tables of the trait's supertraits and of the
+bounds on its associated types are reachable. The witness's type record
+(size, alignment, drop glue) is reachable from the trait value. The exact
+layout is implementation-defined. This is the dictionary plan RFC 0012
+deferred ([issues/trait-value-dictionaries.md](../../issues/trait-value-dictionaries.md)),
+on the shared bodies the compiler now has.
 
 A destructure is compiled once. In its scope a hidden type is compiled as a
 type parameter of a shared body is (`elab.dictionary`), with its tables and
-record read from the trait value. Dropping a trait value calls the body's
-drop glue with the hidden types' records.
+record read from the trait value. Drop glue for a trait value passes them
+to the drop glue of its body.
 
-Every table a trait value refers to is a static. That holds because:
+Every table and record a trait value refers to is a static:
 
-- an instance of a generic declaration that has a type parameter bounded
-  `Prebuilt` is specialized, in every build profile, so a witness that
-  mentions such a parameter is a concrete type where it is compiled;
-- an instance reached with a type introduced by a destructure among its
-  type arguments is shared, in every build profile, since that type is
-  never known.
+- A witness that is exactly a destructured type uses tables the trait value
+  it came from already refers to (the section above).
+- Any other witness mentions no open type or const name. Where it mentions
+  a `Prebuilt` parameter, the declaration is compiled once for each list of
+  its `Prebuilt` arguments, in every build profile. Those arguments are
+  closed, so the witness is a concrete type there. The declaration may
+  still be shared in its other parameters.
+- Code whose type arguments mention a destructured type is shared in those
+  arguments, in every build profile, since that type is never known.
 
-Other instances follow `elab.dictionary` and `elab.specialize`. The set of
-accepted programs does not change.
+So `fn tag<C: Show + Prebuilt, X: Show>(c: C, x: &X) -> AnyShow`, called with
+`C = Point` and a destructured `X`, is compiled for `C = Point` as a body
+shared in `X`. Erasure today picks shared or specialized per instance; this
+needs the choice per parameter.
 
 ```
 fn dispatch(hs: &mut Vec<AnyHandler>, ev: u32) {
@@ -230,9 +303,12 @@ pull request.
 |---|---|
 | `litmus-packages/trait-values/holder-without-marker.reject.json` | Removed: the program is accepted (`holder-inferred.accept.json`) |
 | `litmus-packages/trait-values/marker-false-claim.reject.json` | Removed with `gen.any.layout.marker` |
-| `litmus-packages/trait-values/user-holder.accept.json`, `erased-only-holder.accept.json` | The `derive` line is removed; cited rule `gen.any.layout.marker` is dropped |
+| `litmus-packages/trait-values/user-holder.accept.json` | The `derive` line is removed; it cites `gen.any.layout` only |
+| `litmus-packages/trait-values/erased-only-holder.accept.json` | The `derive` line is removed, a function taking `Any<|S: Show| Handle<S>>` is added, and it cites `gen.any.layout` (logical fields hold nothing inline) |
+| `litmus-packages/trait-values/needs-hides-lifetime.reject.json` | `keep`'s parameter becomes `k: Lifetime + Prebuilt`, so that `gen.any.construct` alone rejects it |
 | `litmus-packages/trait-values/logical-witness-arena.accept.json` | `make`'s parameter becomes `a: AllocId + Prebuilt` |
-| `litmus-packages/trait-values/key-as-witness.reject.json` | Unchanged outcome; the expected message names a local name |
+| `litmus-packages/trait-values/key-as-witness.reject.json`, `key-in-hidden-type.reject.json`, `key-through-signature.reject.json` | Unchanged outcomes; the expected message names the open name, as the new cases do |
+| `litmus-packages/trait-values/inline-hidden-type.reject.json` | Unchanged outcome; the expected message names what holds the hidden type inline |
 
 The rule `gen.any.layout.marker` is removed. The standard library's
 `LayoutIndependent` declarations are not written.
@@ -241,27 +317,30 @@ The rule `gen.any.layout.marker` is removed. The standard library's
 
 | Rule | Examples |
 |---|---|
-| `gen.any.layout` | `litmus-packages/trait-values/holder-inferred.accept.json`, `litmus-packages/trait-values/holder-inline.reject.json` |
-| `gen.any.prebuilt` | `litmus-packages/trait-values/logical-parameter-prebuilt.accept.json`, `litmus-packages/trait-values/logical-parameter-prebuilt-key.reject.json` |
-| `gen.any.keys` | `litmus-packages/trait-values/lifetime-parameter-in-type.accept.json`, `litmus-packages/trait-values/destructured-logical-rewrap.accept.json`, `litmus-packages/trait-values/key-through-lifetime-parameter.reject.json`, `litmus-packages/trait-values/logical-parameter-hidden.reject.json` |
+| `gen.any.layout` | `litmus-packages/trait-values/holder-inferred.accept.json`, `litmus-packages/trait-values/holder-inline.reject.json`, `litmus-packages/trait-values/nested-trait-value-inline.reject.json` |
+| `gen.any.prebuilt` | `litmus-packages/trait-values/logical-parameter-prebuilt.accept.json`, `litmus-packages/trait-values/prebuilt-result.accept.json`, `litmus-packages/trait-values/logical-parameter-prebuilt-key.reject.json`, `litmus-packages/trait-values/self-in-trait.reject.json`, `litmus-packages/trait-values/prebuilt-on-trait-method.reject.json` |
+| `gen.any.keys` | `litmus-packages/trait-values/lifetime-parameter-in-type.accept.json`, `litmus-packages/trait-values/destructured-logical-rewrap.accept.json`, `litmus-packages/trait-values/key-through-lifetime-parameter.reject.json`, `litmus-packages/trait-values/logical-parameter-hidden.reject.json`, `litmus-packages/trait-values/closure-parameter-key.reject.json`, `litmus-packages/trait-values/closure-captures-key.reject.json`, `litmus-packages/trait-values/alias-ignores-parameter.reject.json` |
+| `gen.any.construct` | `litmus-packages/trait-values/upcast.accept.json`, `litmus-packages/trait-values/rewrap-blanket-impl.reject.json` |
+| `gen.any.held` | `litmus-packages/trait-values/held-release-show.accept.json`, `litmus-packages/trait-values/held-hides-parameter.reject.json` |
 | `gen.any.compile` | `litmus-packages/trait-values/column-vec.accept.json`, `litmus-packages/trait-values/generic-method-under-destructure.accept.json`, `litmus-packages/trait-values/generic-decorator.accept.json` |
 
 `gen.any.compile` says how accepted programs are compiled, so it has no
-rejected example, as in RFC 0012. Its examples are RFC 0012's.
+rejected example, as in RFC 0012. Its examples and the accepted examples of
+`gen.any.construct` and `gen.any.held` are RFC 0012's.
 `gen.any.layout.marker` is removed and has no row.
 
 ## Interactions
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | `Prebuilt` may bound a logical parameter. The derive `LayoutIndependent(P)` is not added to the language. Trait value bodies are checked with the finite-types relation. |
+| Types and interfaces | `Prebuilt` may bound a const parameter, a logical parameter and a logical result, and may not bound a trait method's own parameters. The derive `LayoutIndependent(P)` is not added to the language. Trait value bodies are checked with the finite-types relation. |
 | Contracts, logic and proofs | None. Models stay opaque (`gen.any.model`); a transparent model is separate design work. |
-| Ownership and permissions | A trait value can no longer hide a key, or any other local name, through a generic function. |
+| Ownership and permissions | A trait value, or a logical trait value, can no longer hide a key or any other open name through a generic function, a closure parameter, `Self` or an alias. |
 | Erasure and runtime behavior | A trait value carries table addresses and no witness identity. A method call under a destructure is an indirect call. Destructures and the generic code they reach are shared bodies in every profile. |
-| Modules, compilation and caching | A destructure compiles within its package. Functions with a `Prebuilt` type parameter are specialized in every profile. |
+| Modules, compilation and caching | A destructure compiles within its package. Declarations are compiled once per list of `Prebuilt` arguments in every profile. |
 | C interoperability | None. A fixed table layout for a bridge is still future work. |
-| Diagnostics | A layout error names the field that holds the hidden type inline. An error for a hidden local name names it, says where it is bound, and suggests showing it in the type or bounding the parameter `Prebuilt`. |
-| Trust model and Lean model | No new trust. The Lean model of trait values is not yet written on the chapter 13 core; it models tables read from the value. The spike `spikes/any-lean/AnyLean/Gen.lean` substitutes only type parameters and should gain logical parameters to check the rule on local names. |
+| Diagnostics | A layout error names the field that holds the hidden type inline. An error for a hidden open name names it, says where it is bound, and suggests showing it in the type or bounding the parameter `Prebuilt`. |
+| Trust model and Lean model | No new trust. The Lean model of trait values is not yet written on the chapter 13 core; it models tables read from the value. The spike `spikes/any-lean/AnyLean/Gen.lean` substitutes only type parameters and should gain logical parameters to check the rule on open names. The claim that every stored table is a static has no model yet. |
 
 ## Alternatives
 
@@ -274,9 +353,21 @@ witnesses as an optimization on top of tables.
 the first program above. A key of another logical type, and a logical value
 from a destructure, still pass through a generic function.
 
-**Make every logical parameter local, with no `Prebuilt` for them.** Sound,
-but a generic constructor that hides an allocator's identity, RFC 0012's
-`make`, could not be written.
+**A list of local names** (keys, destructured names, parameters), as the
+first draft had. It missed closure parameters, `Self` and call results
+equal to a key; each new binding form would need an entry.
+
+**Open by exclusion with no `Prebuilt` on logical parameters or results.**
+Sound, but RFC 0012's `make` could not be written, and an allocator
+identity created at run time could never be hidden.
+
+**Build a table at run time when a destructured type is hidden under
+another trait.** It needs storage that lives as long as the value, which
+RFC 0012 rejected for compound witnesses.
+
+**Allow `Prebuilt` on a trait method's parameter, callable only on a
+concrete receiver.** A per-method exception of the kind Rust's dyn
+compatibility rules are; a free function does the same job.
 
 **Keep the marker, or keep it as an optional assertion.** Keeping it leaves
 one fact stated two ways. An optional assertion, an error at the holder's
@@ -305,16 +396,20 @@ Decisions are in [issues/trait-values-amendment.md](../../issues/trait-values-am
    beside the tables). It decides whether `Any<|S: Show| Box<S>>` is two
    words or three. It is implementation-defined here; the erasure work
    chooses, and nothing in the language depends on it.
-2. **The name `Prebuilt` on a logical parameter.** The name describes
-   dictionaries, and a logical value has none. A rename would cover both
-   uses. Blocks nothing.
-3. **How a class on a logical parameter is represented** in the type checker
-   and the core has not been examined. Blocks the build, not acceptance.
+2. **The name `Prebuilt` on a logical parameter or result.** The name
+   describes dictionaries, and a logical value has none. A rename would
+   cover both uses. Blocks nothing.
+3. **How a class on a logical parameter or result is represented** in the
+   type checker and the core has not been examined. Blocks the build, not
+   acceptance.
+4. **Compiling a declaration per `Prebuilt` argument list while sharing its
+   other parameters** is not something erasure does today; its choice is
+   per instance. Blocks the build of that case, not acceptance.
 
 **Implementation sequence**, after acceptance and after tuple structs:
 
-1. Extend the Lean spike with logical parameters and local names; check the
-   two rejected programs above and `make`.
+1. Extend the Lean spike with logical parameters and open names; check the
+   rejected programs above and `make`.
 2. Revise the draft RFC 0022 (trait values in the core) to this RFC.
 3. Build as vertical slices on the chapter 13 pipeline: the Lean core model,
    the core checker, the grammar and parser, the type checker, elaboration,
