@@ -337,9 +337,20 @@ quantifier, multiplies two atoms, or reads `||`, `==>` or a quantified
 fact.
 
 r[logic.hole.linear.fail]
-When `linear` does not prove a goal, the error names the goal and lists
-the facts it considered, and suggests stating the step with `by` or a
-named fact.
+When `linear` does not prove a goal, the error names the goal, lists the
+facts it considered, says why it stopped, and suggests stating the step
+with `by` or a named fact. The reason is one of these, the first that
+applies:
+- a cap was reached, naming it (facts, atoms, splits or rows) and its
+  value;
+- the goal or a fact has a product, quotient or remainder of non-numeral
+  terms, naming each such term `linear` read as an atom;
+- an elimination was inexact, so refuting the case would need the omega
+  test's integer case splits, which `linear` does not make;
+- otherwise the facts do not imply the goal: every elimination was exact,
+  so the remaining case has a solution.
+The caps are set well above what ordinary code needs; reaching one is a
+sign that the step should be split or stated.
 
 r[logic.hole.narrow]
 The list of procedures is closed. A hole never calls a lemma and never
