@@ -268,21 +268,32 @@ impl CallImpl {
         })
     }
 
-    fn impls_in_range(&self, count: usize) -> bool {
-        match self {
-            CallImpl::Bound(_) => true,
-            CallImpl::Impl { id, nested, .. } => {
-                (id.0 as usize) < count && nested.iter().all(|c| c.impls_in_range(count))
-            }
-        }
+    /// The same evidence with each trait and implementation it names
+    /// mapped; none if one fails to map.
+    pub(crate) fn map_names(
+        &self,
+        trait_of: &mut impl FnMut(ItemId) -> Option<ItemId>,
+        impl_of: &mut impl FnMut(ImplId) -> Option<ImplId>,
+    ) -> Option<CallImpl> {
+        Some(match self {
+            CallImpl::Bound(a) => CallImpl::Bound(TraitApplication {
+                interface: trait_of(a.interface)?,
+                receiver: a.receiver,
+                arguments: a.arguments.clone(),
+            }),
+            CallImpl::Impl { id, args, nested } => CallImpl::Impl {
+                id: impl_of(*id)?,
+                args: args.clone(),
+                nested: nested
+                    .iter()
+                    .map(|c| c.map_names(trait_of, impl_of))
+                    .collect::<Option<_>>()?,
+            },
+        })
     }
 }
 
 /// Whether every implementation named is one of `count`.
-pub(crate) fn call_impls_in_range(impls: &Option<Vec<CallImpl>>, count: usize) -> bool {
-    impls.iter().flatten().all(|c| c.impls_in_range(count))
-}
-
 fn retain_implementations(into: &mut Vec<ImplId>, selected: impl IntoIterator<Item = ImplId>) {
     for id in selected {
         if !into.contains(&id) {

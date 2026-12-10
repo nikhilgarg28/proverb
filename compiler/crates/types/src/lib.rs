@@ -173,6 +173,7 @@ fn run(
         locals,
         impl_equalities: sigs.impls.iter().any(|i| !i.equalities.is_empty()),
     };
+    let lookup = incremental.map(|_| replay::Lookup::new(&sigs));
     let results = in_parallel(sigs.fns.len(), threads, |i| {
         let id = FnId(i as u32);
         let Some((cache, revisions)) = incremental else {
@@ -193,13 +194,24 @@ fn run(
             return (check::check_fn(&cx, id), None);
         };
         if let Some(wire) = cache.read("typed-body", archive, slot, key)
-            && let Some(body) = replay::decode_body(&sigs, signature.file, decl, &wire)
+            && let Some(lookup) = &lookup
+            && let Some(body) = replay::decode_body(
+                &sigs,
+                &resolved.world,
+                &revisions.identities,
+                lookup,
+                signature.file,
+                decl,
+                &wire,
+            )
         {
             return (body, Some((key, Some(true))));
         }
         let body = check::check_fn(&cx, id);
         let counted = body.body.is_some() || !body.diags.is_empty();
-        if let Some(wire) = replay::encode_body(&sigs, decl, &body) {
+        if let Some(wire) =
+            replay::encode_body(&sigs, &resolved.world, &revisions.identities, decl, &body)
+        {
             cache.write("typed-body", archive, slot, key, wire);
         }
         (body, counted.then_some((key, Some(false))))
