@@ -1,0 +1,21 @@
+//~ exit 42
+// A fact that is a logical `if` is split by cases on its condition's
+// decider: each branch's proposition holds under that decision, and the
+// goal is found in both. A refuted comparison and the comparison itself
+// prove anything.
+#[derive(Logical)]
+struct R {
+    s: Nat,
+    e: Nat,
+}
+
+logic fn step_within(o: R, b: R, a: R, w: @(o.s <= b.s && b.e === o.e),
+    st: @(if b.s < b.e { a.s === b.s + 1 && a.e === b.e } else { a === b }))
+    -> @(o.s <= a.s && a.e === o.e) { _ }
+
+logic fn below(b: R, a: R, st: @(if b.s < b.e { a.s === b.s + 1 } else { a.s === b.s }), h: @(b.s < b.e))
+    -> @(a.s <= b.e) { _ }
+
+logic fn absurd(b: R, a: R, x: @(!(b.s < b.e)), h: @(b.s < b.e)) -> @(a.s <= b.e) { _ }
+
+fn main() -> u32 { 42 }
