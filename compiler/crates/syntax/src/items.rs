@@ -48,6 +48,7 @@ impl P<'_> {
             || (self.at(Hash) && self.nth(1) == LBracket)
             || (self.at_word(0, "derive") && self.nth(1) == Impl)
             || (self.at_word(0, "perm") && self.nth(1) == Ident)
+            || self.at_macro_item()
             || self.word_from_rust().is_some()
     }
 
@@ -244,6 +245,7 @@ impl P<'_> {
                 self.implementation()
             }
             Ident if self.at_word(0, "perm") && self.nth(1) == Ident => self.proposition(),
+            Ident if self.at_macro_item() => self.macro_item(),
             Ident if self.explicit_modules && self.at_word(0, "mod") => {
                 self.bump();
                 self.expect(Ident, "the module name");
@@ -570,7 +572,7 @@ impl P<'_> {
         ItemList
     }
 
-    fn function(&mut self) -> Kind {
+    pub(crate) fn function(&mut self) -> Kind {
         if self.at(Trusted) {
             let m = self.open();
             self.bump();

@@ -127,6 +127,7 @@ impl P<'_> {
             Lt,
         ]) || (self.explicit_modules
             && (self.at_attribute() || self.at(ColonColon) && self.nth(1) == Ident))
+            || self.at_any(&[TemplateOpen, Dollar])
     }
 
     /// An expression that is complete at its closing brace when it starts a
@@ -685,6 +686,14 @@ impl P<'_> {
                 return Some(self.format_literal());
             }
             Ident if self.nth(1) == Bang => self.bang_form(),
+            TemplateOpen => {
+                self.abandon(m);
+                return Some(self.template());
+            }
+            Dollar => {
+                self.abandon(m);
+                return Some(self.splice());
+            }
             ColonColon if self.explicit_modules && self.nth(1) == Ident => {
                 self.bump();
                 return Some(self.path_expr(m));

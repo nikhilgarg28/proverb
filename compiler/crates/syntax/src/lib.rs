@@ -11,6 +11,7 @@ pub mod diag;
 mod exprs;
 pub mod hash;
 mod items;
+pub mod macros;
 pub mod kind;
 pub mod lex;
 mod parser;

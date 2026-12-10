@@ -117,6 +117,11 @@ kinds! {
         Question "`?`",
         At "`@`",
         Hash "`#`",
+        // the backquotes around a template (`macro.template`)
+        TemplateOpen "a backquote",
+        TemplateClose "a closing backquote",
+        // before a splice in a template (`macro.template.splice`)
+        Dollar "`$`",
         // text the lexer could make nothing of; it has been reported
         Unknown "text that is not Proverb",
         Eof "the end of the file",
@@ -336,6 +341,13 @@ kinds! {
         ComputeProof,
         NamedPerms,
         PermEntry,
+        // `macro fn name(..) -> R { .. }` (`macro.fn`): a `FnItem`'s
+        // children after the word `macro`
+        MacroItem,
+        // code between backquotes (`macro.template`)
+        TemplateExpr,
+        // `$name` or `$( e )` in a template (`macro.template.splice`)
+        Splice,
     }
 }
 

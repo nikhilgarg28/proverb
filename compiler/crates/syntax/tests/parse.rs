@@ -736,3 +736,48 @@ fn a_decreases_measure_is_an_expression() {
     let attr = find_attr(parsed.tree.root()).expect("an attribute");
     assert!(attr.children().all(|c| c.is_token()));
 }
+
+/// `macro fn`, a template in result position and its splices
+/// (`macro.fn`, `macro.template`, `macro.template.splice`).
+#[test]
+fn a_macro_with_one_template_parses() {
+    let text = "macro fn twice<T>(e: Expr<T>, n: Expr<u32>) -> Expr<u32> {\n    `{ let x = $n; if x > 0u32 { $(e); } x + $n }`\n}\n\nfn f(a: u32) -> u32 { twice!(a, a + 1u32) }\n";
+    let parsed = parse(text);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    check(text, &parsed);
+    let kinds: Vec<Kind> = parsed.tree.all().map(|n| n.kind()).collect();
+    let count = |k: Kind| kinds.iter().filter(|x| **x == k).count();
+    assert_eq!(count(Kind::MacroItem), 1);
+    assert_eq!(count(Kind::TemplateExpr), 1);
+    assert_eq!(count(Kind::Splice), 3);
+    assert_eq!(count(Kind::BangExpr), 1);
+    assert_eq!(count(Kind::FnItem), 1);
+    // the template's code is a tree, not loose tokens
+    assert_eq!(count(Kind::IfExpr), 1);
+}
+
+/// A template nests only through a splice, and one that is left open is
+/// reported where it opens.
+#[test]
+fn templates_nest_through_splices_and_report_when_open() {
+    let nested = "macro fn m(e: Expr<u32>) -> Expr<u32> { `1u32 + $(wrap(`$e`))` }\n";
+    let parsed = parse(nested);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    check(nested, &parsed);
+    let open = "macro fn m(e: Expr<u32>) -> Expr<u32> { `1u32 + $e }\n";
+    let parsed = parse(open);
+    check(open, &parsed);
+    assert!(
+        parsed
+            .diags
+            .iter()
+            .any(|d| d.message.contains("this template is not closed")),
+        "{:?}",
+        parsed.diags
+    );
+    // `$` outside a template and a backquote outside any macro are still read
+    let stray = "fn f() -> u32 { $x }\n";
+    let parsed = parse(stray);
+    check(stray, &parsed);
+    assert!(!parsed.diags.is_empty());
+}
