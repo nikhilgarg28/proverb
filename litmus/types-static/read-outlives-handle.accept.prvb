@@ -1,0 +1,12 @@
+//~ question: Does the place a handle yields outlive the handle?
+//~ spec: types.static.read
+//~ rfc: 0052
+
+#[derive(Copy, Literal)]
+struct Field { name: Static<str>, offset: u32 }
+
+fn name_of(f: Field) -> &str { f.name.get() }
+
+fn length() -> usize { name_of(Field { name: "offset", offset: 0 }).len() }
+
+//~ run: length() => 6

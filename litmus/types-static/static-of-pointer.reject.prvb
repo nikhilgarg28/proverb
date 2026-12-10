@@ -1,0 +1,7 @@
+//~ question: Is `Static` of a type that is not `Literal` rejected?
+//~ spec: types.static
+//~ rfc: 0052
+
+struct Table {
+    first: Static<Ptr<u8>>, //~ error[P0225]: `Ptr<u8>` is not `Literal`
+}

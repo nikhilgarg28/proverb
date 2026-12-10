@@ -1,0 +1,12 @@
+//~ question: Is a static of a struct that declares `Literal` accepted?
+//~ spec: static.class
+//~ rfc: 0052
+
+#[derive(Literal)]
+struct Limits { low: i32, high: i32 }
+
+static RANGE: Limits = Limits { low: -4, high: 4 };
+
+fn width() -> i32 { RANGE.high - RANGE.low }
+
+//~ run: width() => 8

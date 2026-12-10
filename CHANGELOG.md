@@ -3,6 +3,15 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-10
+
+### Static data (draft RFC 0052)
+
+- Propose the classes `Literal` and `Structural` and the type `Static<T>`,
+  one vocabulary for data in the compiled program. Proposes renaming the
+  proposition `Static` to `StaticAt` and the string-literal trait `Literal`
+  to `FromStatic`. Nothing is accepted.
+
 ## 2026-12-05
 
 ### Local proof assumptions (proposed RFC 0011)

@@ -1,0 +1,11 @@
+//~ question: Are two handles to equal text equal, wherever the text is placed?
+//~ spec: types.static
+//~ rfc: 0052
+
+fn check() -> bool {
+    let a: Static<str> = "north";
+    let b: Static<str> = "north";
+    a == b
+}
+
+//~ run: check() => true

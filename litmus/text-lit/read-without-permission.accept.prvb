@@ -1,0 +1,13 @@
+//~ question: Is data of the compiled program read through a handle with no permission?
+//~ spec: text.static
+//~ rfc: 0052
+
+fn first(s: Static<[u8]>) -> u8
+    needs(@(model(s).len() > 0))
+{
+    s.get()[0]
+}
+
+fn b() -> u8 { first([98u8, 99u8]) }
+
+//~ run: b() => 98
