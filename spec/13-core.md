@@ -46,6 +46,7 @@ T ::= int(w, sign) | bool | char | float(w)   primitive; w is a concrete support
     | I::N<T, U..; u..; t..>                  full associated type application (core.ty.assoc)
     | !                                       empty
     | a                                       type parameter
+    | Any<|S: I + .., a: A, ..| T>           a trait value type (core.any.type)
     | A                                       a logical type (in a field or parameter position)
 
 A ::= Int | Prop | @P | Snap T | K<T..>(t..)  | ..     the logic's types; K ranges over permission types
@@ -70,7 +71,8 @@ its snapshot.
 
 r[core.syntax.steps]
 A resource step `g` is one of: the token rules; the construction or
-taking apart of a logical struct or enum that contains a permission; `cast`
+taking apart of a logical struct or enum that contains a permission; the
+construction of a logical trait value (core.any.construct); `cast`
 on a permission; or a logic fn whose signature mentions a permission. A
 step is checked by the rule `core.check.step`, not by the kernel.
 
@@ -84,6 +86,7 @@ p ::= x                                       a local, or a name bound by `hold`
     | p[o; t]                                 an element of an array or slice; t proves o is in bounds
     | p[o..o; t]                              a range of an array or slice, itself a slice; t proves it is in bounds
     | p@V                                     the payload of variant V (valid where the variant is known)
+    | p@any                                   the payload of an open trait value place (core.any.open)
 
 o ::= copy p | move p | c                     operands; c a constant
     | fn g<T..; t..>                          the address of a function
@@ -110,7 +113,9 @@ s ::= var x: T; s                             declare a place, uninitialized
     | put p := k; s                           move the permission k into the moved-out place p
     | unpack p; s                             open a struct place
     | destruct p; s                           open and consume the enclosing struct obligation
-    | pack p using (t..); s                   close it; t.. prove the dependent fields' index equalities
+    | pack p using (t..); s                   close it; t.. prove the dependent fields' index equalities;
+                                              or close an open trait value place (core.any.close)
+    | open p: T as <S.., a..> { s }           open a trait value place of type T for a block (core.any.open)
     | case o of { V(x..) => s | .. }          branch on an enum tag or a bool, by value
     | case M p of { V => s | .. }             branch on the tag of a place; payload is p@V in each arm
     | select p as V using t; s                fix the variant of a union place; t proves it
@@ -136,6 +141,7 @@ r ::= o                                       a moved or copied value, or a cons
     | S { f = o, .. ; f = t, .. }             a struct value; runtime and logical fields
     | S::V(o..; t..)                          an enum or union value
     | (o, ..)                                 a tuple value
+    | Any<|..| T>[C..; t..](o)                a trait value with its witnesses (core.any.construct)
     | [o, ..] | [o; n]                        an array value: its elements, or n copies of one
     | |x: M T, ..; y: A, ..| s                a closure
 
@@ -193,10 +199,9 @@ It knows no lifetime, reference or lending, and no `assert`: those are
 declarations of `std` ([life.rules](10-lifetimes.md), [ops.assert](06-operations.md)),
 checked against their contracts as any function is.
 
-The core has trait value
-types, as an existential type with an introduction and a statement that
-eliminates it by binding type variables for a block
-([gen.any.type](23-trait-values.md)); it has no other trait values.
+The core has trait value types, constructed with their witnesses written
+out and opened by `open` ([core.any.open](25-core-trait-values.md)); it has
+no other trait values.
 
 ## Contexts
 
@@ -386,6 +391,8 @@ G(p) = _|_      L(k) = A        p is an open field, or its declared type equals 
 put p := k   leaves  G[p -> the snapshot of k]  and  L without k
 ```
 
+In `take` and `put`, and in the ban below, a logical trait value type
+counts as a permission type ([core.any.held](25-core-trait-values.md)).
 `take` and `put` are the only ways a permission moves between a place and
 `L`. A place whose type is a permission type is never the operand of `move`
 or the target of `:=`.
@@ -761,15 +768,22 @@ annotation requires no runtime conversion or metadata.
 r[core.dyn.state]
 A machine state is a heap, a stack of frames, and a statement. The heap maps
 block identifiers to blocks; a block is a sequence of cells; a cell holds a
-primitive value, a pointer (a block identifier and an offset), or nothing.
-A local is a block, and so is a static. A frame maps locals and the names
-bound by holds to block identifiers and offsets.
+primitive value, a pointer (a block identifier and an offset), a list of
+types (the type witnesses of a trait value,
+[core.any.dyn](25-core-trait-values.md)), or nothing. A local is a block,
+and so is a static. A frame maps locals and the names bound by holds to
+block identifiers and offsets, and type parameters and opened type names to
+types. A call binds the callee's type parameters to its type arguments,
+with the caller's frame substituted; a trait member called at a type name
+runs the impl selected for the type the frame binds it to.
 
 r[core.dyn.erasure]
 Logical terms, logical fields, `let` of logical values, `unpack`, `pack`,
 `select`, `release`, the bounds of type parameters, the proofs in element
 and range places and in `apart`, and the logical parameters of join points,
-loops, calls and returns have no run-time effect. The erased program is the
+loops, calls and returns, the construction step and `open` of a logical
+trait value, and the logical witnesses of a trait value have no run-time
+effect. The erased program is the
 program run.
 
 `destruct` and ownership accounting also erase. A move reads storage
@@ -800,6 +814,8 @@ The remaining forms step as follows.
 | `end x` | Free the block of `x` |
 | A checked primitive | Compute; on overflow, go to the abort state |
 | `abort` | Go to the abort state |
+| `Any<..>[C..; t..](o)` | Evaluate `o`; store the witness cell holding `C..` (frame substituted), then its cells |
+| `open p: T as <..> { s }` | Bind the opened type names to the types in the witness cell at `p`; continue with `s` |
 
 r[core.dyn.stuck]
 A state is *stuck* when no step applies and it is neither a return from the

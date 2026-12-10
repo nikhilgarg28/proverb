@@ -1,0 +1,16 @@
+{
+  "question": "Does opening a trait value with a logical binder bind a fresh logical variable of the binder's type?",
+  "spec": [
+    "core.any.open",
+    "core.syntax.statements",
+    "gen.any.destructure"
+  ],
+  "rfc": "0022",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::alloc::{AllocId};\n\ntrait Show { fn show(&self) -> u32; }\n\nfn look(d: &Any<|S: Show, a: AllocId| BoxIn<a, S>>) -> u32 {\n    let Any::<S, a>(b) = d;\n    b.show()\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern) is not implemented; this is paper source for RFC 0022's core rules. `Box`, `BoxIn`, `Book` and `abandon` are as RFC 0012 assumes."
+  }
+}
