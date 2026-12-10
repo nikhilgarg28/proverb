@@ -1,0 +1,16 @@
+//~ question: Is a handle formed inside a constant expression and inside an enum literal?
+//~ spec: types.static.form
+//~ rfc: 0052
+
+#[derive(Literal)]
+enum Label { None, Some(Static<str>) }
+
+static NAMES: [Static<str>; 2] = ["north", "south"];
+const DEFAULT: Label = Label::Some("north");
+
+fn total() -> usize {
+    let n = match DEFAULT { Label::Some(s) => s.len(), Label::None => 0usize };
+    n + NAMES[1].len()
+}
+
+//~ run: total() => 10

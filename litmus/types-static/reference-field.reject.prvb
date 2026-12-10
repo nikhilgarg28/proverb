@@ -1,0 +1,8 @@
+//~ question: Is `&str` still rejected as the type of a field?
+//~ spec: values.modes.syntax
+//~ rfc: 0052
+
+struct Field {
+    name: &str, //~ error[P0217]: `&` is a mode
+    offset: u32,
+}

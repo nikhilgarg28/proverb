@@ -1,0 +1,7 @@
+//~ question: Is a value computed at run time rejected where `Static` is expected?
+//~ spec: types.static.form
+//~ rfc: 0052
+
+fn keep(n: u32) -> Static<u32> {
+    n //~ error[P0200]: expected `Static<u32>`
+}

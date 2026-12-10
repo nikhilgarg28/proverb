@@ -1,0 +1,15 @@
+//~ question: May a `Copy` struct hold text of the compiled program in a field?
+//~ spec: types.static
+//~ rfc: 0052
+
+#[derive(Copy, Literal)]
+struct Field { name: Static<str>, offset: u32 }
+
+fn twice(f: Field) -> (Field, Field) { (f, f) }
+
+fn offsets() -> u32 {
+    let (a, b) = twice(Field { name: "len", offset: 8 });
+    a.offset + b.offset
+}
+
+//~ run: offsets() => 16

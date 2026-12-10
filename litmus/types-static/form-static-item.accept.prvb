@@ -1,0 +1,13 @@
+//~ question: Does the name of a static form a handle to it?
+//~ spec: types.static.form
+//~ rfc: 0052
+
+static PRIMES: [u32; 4] = [2, 3, 5, 7];
+
+fn third() -> u32 {
+    let whole: Static<[u32; 4]> = PRIMES;
+    let run: Static<[u32]> = PRIMES;
+    whole.get()[2] + run.get()[0]
+}
+
+//~ run: third() => 7

@@ -1,0 +1,6 @@
+//~ question: Is `Literal` on a struct with a pointer field rejected?
+//~ spec: types.class.literal
+//~ rfc: 0052
+
+#[derive(Literal)]
+struct Cursor { at: Ptr<u8>, line: u32 } //~ error[P0260]: `Ptr<u8>` cannot be written out when the program is compiled

@@ -1,0 +1,14 @@
+//~ question: Is a generic type that declares `Literal` one for a `Literal` argument?
+//~ spec: types.class.literal
+//~ rfc: 0052
+
+#[derive(Literal)]
+enum Maybe<T> { No, Yes(T) }
+
+static LIMIT: Maybe<u16> = Maybe::Yes(512u16);
+
+fn limit() -> u16 {
+    match LIMIT { Maybe::Yes(n) => n, Maybe::No => 0u16 }
+}
+
+//~ run: limit() => 512
