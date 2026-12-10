@@ -1,0 +1,9 @@
+//~ question: Does an argument a declaration holds only behind a pointer count as held inline?
+//~ spec: types.decl.finite
+//~ rfc: 0045
+
+use std::mem::Ptr;
+
+struct Boxed<T> { at: Ptr<T> }
+
+struct Node { value: u32, children: Boxed<Node> }
