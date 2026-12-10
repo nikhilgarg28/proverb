@@ -498,6 +498,7 @@ impl<'a> Emit<'a> {
             tys: self.tys,
             terms: self.terms,
             kind,
+            placed: Vec::new(),
         }
     }
 

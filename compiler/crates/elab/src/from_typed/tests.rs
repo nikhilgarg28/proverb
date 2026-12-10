@@ -239,6 +239,7 @@ impl B {
             })
             .collect();
         t::TypedDecl {
+            placed: Vec::new(),
             path: me,
             paths: b.paths,
             file: 0,
@@ -573,6 +574,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
         public: true,
     };
     let p = t::TypedDecl {
+        placed: Vec::new(),
         path: point,
         paths: b.paths.clone(),
         file: 0,
@@ -596,6 +598,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
     let i32 = b.i32();
     let shape = b.path("app::Shape");
     let e = t::TypedDecl {
+        placed: Vec::new(),
         path: shape,
         paths: b.paths,
         file: 0,
@@ -1052,6 +1055,7 @@ fn generic_opt() -> t::TypedDecl {
     let tp = b.ty(t::Ty::Param("T".into()));
     let opt = b.path("app::Opt");
     t::TypedDecl {
+        placed: Vec::new(),
         path: opt,
         paths: b.paths.clone(),
         file: 0,
@@ -1145,6 +1149,7 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
         copy: false,
     };
     let st = t::TypedDecl {
+        placed: Vec::new(),
         path: slot,
         paths: b.paths.clone(),
         file: 0,
@@ -1345,6 +1350,7 @@ fn moving_a_struct_field_out_drops_the_others() {
         copy: false,
     };
     let st = t::TypedDecl {
+        placed: Vec::new(),
         path: two,
         paths: b.paths.clone(),
         file: 0,
@@ -1407,6 +1413,7 @@ fn generic_choice() -> t::TypedDecl {
         ("Neither".into(), vec![]),
     ];
     t::TypedDecl {
+        placed: Vec::new(),
         path,
         paths: b.paths.clone(),
         file: 0,
@@ -1674,6 +1681,7 @@ fn a_trait_and_its_implementation_reach_core() {
     let me = b.path("app::Size");
     let member = b.path("app::Size::size");
     decls.push(t::TypedDecl {
+        placed: Vec::new(),
         path: me,
         paths: b.paths,
         file: 0,
@@ -1697,6 +1705,7 @@ fn a_trait_and_its_implementation_reach_core() {
     let i32 = b.i32();
     let s = b.local("self", self_ty);
     decls.push(t::TypedDecl {
+        placed: Vec::new(),
         path: me,
         paths: b.paths,
         file: 0,
@@ -1741,6 +1750,7 @@ fn a_trait_and_its_implementation_reach_core() {
     let point = b.adt("app::Point");
     let f = b.path("app::impl#1::size");
     decls.push(t::TypedDecl {
+        placed: Vec::new(),
         path: me,
         paths: b.paths,
         file: 0,
@@ -2284,6 +2294,7 @@ fn a_model_supertrait_or_bound_asks_nothing() {
     let me = b.path("app::Eqish");
     let model = b.path(MODEL);
     decls.push(t::TypedDecl {
+        placed: Vec::new(),
         path: me,
         paths: b.paths,
         file: 0,
@@ -2308,6 +2319,7 @@ fn a_model_supertrait_or_bound_asks_nothing() {
     let eqish = b.path("app::Eqish");
     let point = b.adt("app::Point");
     decls.push(t::TypedDecl {
+        placed: Vec::new(),
         path: me,
         paths: b.paths,
         file: 0,
@@ -2968,6 +2980,7 @@ fn logical_adt(generic: bool) -> t::TypedDecl {
         )
     };
     t::TypedDecl {
+        placed: Vec::new(),
         path,
         paths: b.paths,
         file: 0,
@@ -3227,6 +3240,7 @@ fn a_logic_match_on_a_recursive_type_skips_the_hypothesis() {
         public: true,
     };
     let decl = t::TypedDecl {
+        placed: Vec::new(),
         path,
         paths: b.paths.clone(),
         file: 0,
@@ -3304,6 +3318,7 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
     let credits = b.adt("app::Credits");
     let path = b.path("app::Account");
     let account_decl = t::TypedDecl {
+        placed: Vec::new(),
         path,
         paths: b.paths.clone(),
         file: 0,
@@ -3384,6 +3399,7 @@ fn nats_decl() -> t::TypedDecl {
         public: true,
     };
     t::TypedDecl {
+        placed: Vec::new(),
         path,
         paths: b.paths,
         file: 0,

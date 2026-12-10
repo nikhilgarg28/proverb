@@ -57,6 +57,23 @@ pub struct TypedDecl {
     pub tys: Vec<Ty>,
     pub terms: Vec<Expr>,
     pub kind: DeclKind,
+    /// The uses of macros whose templates were placed in this declaration
+    /// (`macro.use.expansion`), for a report about placed code.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub placed: Vec<Placed>,
+}
+
+/// A use of a macro that placement replaced by the macro's template.
+/// Every node of the placed code is the node of the use; this says whose
+/// template the code is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Placed {
+    /// the use, a node of the declaration's file
+    pub node: NodeId,
+    /// the macro's file
+    pub file: u32,
+    /// the macro's template, a node of the macro's file
+    pub template: NodeId,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -967,6 +984,7 @@ mod tests {
     fn a_declaration_round_trips_through_json() {
         let unit = TyId(1);
         let decl = TypedDecl {
+            placed: Vec::new(),
             path: PathId(0),
             paths: vec!["app::main".into()],
             file: 0,

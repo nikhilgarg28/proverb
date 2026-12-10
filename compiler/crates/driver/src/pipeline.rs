@@ -98,8 +98,20 @@ impl Loaded {
         // function's declaration.
         let node = f.origins.node_at(&error.path).unwrap_or(f.decl);
         let span = file.tree.node(node.0).span();
-        let d =
+        let mut d =
             Diagnostic::new(Code(failure.code), failure.message, span, "here").help(failure.help);
+        // Code a macro placed has the node of the use: show whose
+        // template it is.
+        if let Some(placed) = f.origins_placed(node) {
+            let of = &self.files[placed.file as usize];
+            d = d
+                .related(
+                    &Source::new(&of.path, &of.text),
+                    of.tree.node(placed.template.0).span(),
+                    "the code is this template's, placed by the use",
+                )
+                .note("a template is type checked once, where its macro is declared; what a use needs proved is found at the use");
+        }
         diagnostic(file, &d, json);
         Failure::reported()
     }

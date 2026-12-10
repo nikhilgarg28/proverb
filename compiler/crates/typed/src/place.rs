@@ -114,6 +114,8 @@ struct Placer<'f> {
     /// itself has no end
     open: Vec<String>,
     placed: usize,
+    /// the outermost uses placed, each with whose template its code is
+    uses: Vec<Placed>,
     /// the use being placed, for a report
     at: NodeId,
 }
@@ -147,6 +149,7 @@ pub fn place_macros<'f>(
         find,
         open: Vec::new(),
         placed: 0,
+        uses: Vec::new(),
         at: decl.node,
     };
     let body = p.block(&mut Copy::own(), &body);
@@ -155,6 +158,7 @@ pub fn place_macros<'f>(
     decl.terms = p.t.terms;
     f.locals = p.t.locals;
     f.body = Some(body?);
+    decl.placed = p.uses;
     Ok(p.placed)
 }
 
@@ -898,6 +902,15 @@ impl<'f> Placer<'f> {
                 .collect(),
             ..Copy::own()
         };
+        if self.open.is_empty() {
+            // the code of a use inside a template has the node of the
+            // outermost use, so that one is the use a report names
+            self.uses.push(Placed {
+                node,
+                file: m.file,
+                template: body.tail.as_ref().map_or(m.node, |code| code.node),
+            });
+        }
         self.open.push(name);
         let block = self.block(&mut c, body)?;
         self.open.pop();
