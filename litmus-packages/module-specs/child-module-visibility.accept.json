@@ -1,0 +1,16 @@
+{
+  "question": "Does a plain child module inside an implementation keep ordinary visibility rules?",
+  "spec": [
+    "mod.spec.restate",
+    "mod.spec.private"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod arith {\n    pub fn next(x: u32) -> (r: u32)\n        needs(@(x < 100))\n        gives(@(r === x + 1));\n}\nimpl mod arith {\n    mod helpers { pub(super) fn one() -> (r: u32) gives(@(r === 1)) { 1 } }\n    fn next(x: u32) -> (r: u32)\n        needs(@(x < 100))\n        gives(@(r === x + 1))\n    { x + helpers::one() }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0051 spec mod / impl mod syntax awaits implementation; paper source."
+  }
+}

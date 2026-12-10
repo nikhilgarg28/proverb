@@ -1,0 +1,16 @@
+{
+  "question": "May another module of the crate implement a trait for a spec type, as for any type?",
+  "spec": [
+    "mod.spec.private",
+    "mod.spec"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    pub trait Tag { fn tag(&self) -> u32; }\n    pub struct Id { pub n: u32 }\n}\nmod extras {\n    impl crate::m::Tag for crate::m::Id { fn tag(&self) -> u32 { self.n } }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0051 spec mod / impl mod syntax awaits implementation; paper source."
+  }
+}

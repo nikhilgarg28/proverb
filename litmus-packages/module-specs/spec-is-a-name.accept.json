@@ -1,0 +1,15 @@
+{
+  "question": "Is spec an ordinary name when mod does not follow it?",
+  "spec": [
+    "mod.spec.syntax"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod arith {\n    pub fn next(x: u32) -> (r: u32)\n        needs(@(x < 100))\n        gives(@(r === x + 1));\n}\nimpl mod arith {\n    fn next(x: u32) -> (r: u32)\n        needs(@(x < 100))\n        gives(@(r === x + 1))\n    { x + 1 }\n}\npub fn id(spec: u32) -> u32 { spec }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0051 spec mod / impl mod syntax awaits implementation; paper source."
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "question": "Is a constant in a spec rejected when its initializer names a constant only the implementation declares?",
+  "spec": [
+    "mod.spec.closed"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    pub const WIDTH: usize = HIDDEN;\n}\nimpl mod m {\n    const HIDDEN: usize = 8;\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`HIDDEN` is declared in the implementation"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0051 spec mod / impl mod syntax awaits implementation; paper source."
+  }
+}

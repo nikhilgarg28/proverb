@@ -1,0 +1,19 @@
+{
+  "question": "Is an implementation rejected when a listed field has another type than in the spec?",
+  "spec": [
+    "mod.spec.fields"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod ring {\n    pub struct Stats { pub pushes: u64, .. }\n    pub fn fresh() -> Stats;\n}\nimpl mod ring {\n    struct Stats { pushes: u32, dropped: u64 }\n    fn fresh() -> Stats { Stats { pushes: 0, dropped: 0 } }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "field `pushes` of `Stats` differs from the spec"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0051 spec mod / impl mod syntax awaits implementation; paper source."
+  }
+}

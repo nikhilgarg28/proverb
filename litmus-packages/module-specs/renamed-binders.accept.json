@@ -1,0 +1,15 @@
+{
+  "question": "Does a restated signature match when only bound names differ?",
+  "spec": [
+    "mod.spec.restate"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod arith {\n    pub fn next(x: u32) -> (r: u32)\n        needs(@(x < 100))\n        gives(@(r === x + 1));\n}\nimpl mod arith {\n    fn next(y: u32) -> (out: u32)\n        needs(@(y < 100))\n        gives(@(out === y + 1))\n    { y + 1 }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0051 spec mod / impl mod syntax awaits implementation; paper source."
+  }
+}

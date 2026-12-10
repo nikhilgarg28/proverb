@@ -1,0 +1,15 @@
+{
+  "question": "May a function body in a spec use a name the implementation imports?",
+  "spec": [
+    "mod.spec.closed"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub mod a { pub fn one() -> (r: u32) gives(@(r === 1)) { 1 } }\npub spec mod m {\n    pub fn uno() -> (r: u32) gives(@(r === 1)) { one() }\n}\nimpl mod m {\n    use crate::a::one;\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0051 spec mod / impl mod syntax awaits implementation; paper source."
+  }
+}

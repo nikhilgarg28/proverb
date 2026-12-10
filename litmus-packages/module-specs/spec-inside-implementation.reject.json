@@ -1,0 +1,19 @@
+{
+  "question": "Is a spec mod rejected when it is written inside an implementation?",
+  "spec": [
+    "mod.spec.private"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n}\nimpl mod m {\n    spec mod cache { pub(super) fn get(k: u32) -> u32 { k } }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a `spec mod` is not written inside an implementation"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0051 spec mod / impl mod syntax awaits implementation; paper source."
+  }
+}

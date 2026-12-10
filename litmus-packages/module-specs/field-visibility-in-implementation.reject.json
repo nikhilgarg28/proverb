@@ -1,0 +1,19 @@
+{
+  "question": "Is a visibility modifier on a field of a struct in an implementation rejected?",
+  "spec": [
+    "mod.spec.restate"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod ring {\n    pub struct Stats { pub pushes: u64, .. }\n    pub fn fresh() -> Stats;\n}\nimpl mod ring {\n    struct Stats { pub pushes: u64, dropped: u64 }\n    fn fresh() -> Stats { Stats { pushes: 0, dropped: 0 } }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a field in an implementation block takes no visibility"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0051 spec mod / impl mod syntax awaits implementation; paper source."
+  }
+}

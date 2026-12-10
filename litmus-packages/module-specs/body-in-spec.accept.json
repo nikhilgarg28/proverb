@@ -1,0 +1,17 @@
+{
+  "question": "May a function have its body in the spec and call a helper the implementation declares?",
+  "spec": [
+    "mod.spec.final",
+    "mod.spec.closed",
+    "mod.spec.private"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    pub fn twice(x: u32) -> u32 needs(@(x < 100)) { add(x, x) }\n}\nimpl mod m {\n    fn add(a: u32, b: u32) -> u32 needs(@(a + b < 4294967296)) { a + b }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0051 spec mod / impl mod syntax awaits implementation; paper source."
+  }
+}

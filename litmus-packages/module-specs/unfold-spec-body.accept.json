@@ -1,0 +1,15 @@
+{
+  "question": "May a spec signature open a logic function whose body is in the spec?",
+  "spec": [
+    "mod.spec.final"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    pub logic fn small(n: Nat) -> Prop { n < 100 }\n    pub fn next(x: u32) -> (r: u32) needs(@(unfold!(small(x)))) gives(@(r === x + 1));\n}\nimpl mod m {\n    fn next(x: u32) -> (r: u32) needs(@(unfold!(small(x)))) gives(@(r === x + 1)) { x + 1 }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0051 spec mod / impl mod syntax awaits implementation; paper source."
+  }
+}

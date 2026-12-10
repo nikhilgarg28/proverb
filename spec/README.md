@@ -33,6 +33,7 @@ predate numbered RFCs without changing their status.
 | [14-elaboration](14-elaboration.md) | The translation from the surface language to the core |
 | [15-text](15-text.md) | Strings, characters, literals, formatting |
 | [16-modules](16-modules.md) | Modules, packages, visibility |
+| [16-module-specs](16-module-specs.md) | Module specs: `spec mod` and `impl mod` (RFC 0051, accepted, built on the compiler rework branch) |
 | [17-packages](17-packages.md) | Manifests, registry-free packages and crate dependency visibility (RFC 0006) |
 | [17-generic-declarations](17-generic-declarations.md) | Accepted generic checking and compilation boundaries (RFC 0007) |
 | [22-logical-unfolding](22-logical-unfolding.md) | Proposed explicit proof-body access and implementation contexts (RFC 0008) |
