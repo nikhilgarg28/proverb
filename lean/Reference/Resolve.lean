@@ -1023,6 +1023,11 @@ partial def function (n : Nat) (origin : DeclarationOrigin) : M Unit := do
   push
   generics n
   if let some ps := f.child n "Params" then params ps "param"
+  -- `#[decreases(e)]`: the measure is over the parameters
+  -- (`logic.fn.total`); it is the one attribute holding a node
+  for a in f.nodes n do
+    if f.kind a == "Attr" then
+      for m in f.nodes a do visit m
   let mut results := #[]
   if let some r := f.child n "Ret" then
     match f.child r "NamedRet" with
