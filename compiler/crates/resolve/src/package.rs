@@ -373,6 +373,35 @@ pub struct World {
     /// `std` marked `#[attr(Lang { item: "name" })]`, by its name. A name
     /// marked twice keeps its first declaration here.
     pub lang: HashMap<String, ItemId>,
+    /// The blocks of modules with a spec (`mod.spec`, RFC 0051), by the
+    /// file that holds each block's items.
+    pub spec_blocks: HashMap<FileId, SpecBlockAt>,
+    /// For each open function or struct of a spec that its implementation
+    /// completes, the spec's declaration (`mod.spec.restate`,
+    /// `mod.spec.fields`). The item itself is the implementation's copy: the
+    /// merged module has one declaration, with the spec's visibility.
+    pub spec_declarations: HashMap<ItemId, (FileId, u32)>,
+    /// Each node of an implementation that completes one of a spec, the
+    /// spec's node: the copy of an open item and its listed fields. Its
+    /// visibility is the spec's (`mod.spec`).
+    pub completions: HashMap<(FileId, u32), (FileId, u32)>,
+    /// The file that declares each organized module's file, and where it
+    /// writes the module's name, by file; none for a crate root.
+    pub declared_in: HashMap<FileId, (FileId, Span)>,
+    /// An implementation's declaration whose name the spec declares
+    /// complete, or another kind: written again (`mod.spec.final`). It is
+    /// not a name of the module.
+    pub written_again: Vec<(FileId, u32, ItemId)>,
+}
+
+/// One block of a module with a spec, placed in the world.
+#[derive(Clone, Debug)]
+pub struct SpecBlockAt {
+    pub kind: crate::organization::BlockKind,
+    /// the file that holds the `spec mod` or `impl mod` declaration, and
+    /// where it writes the module's name
+    pub declared: (FileId, Span),
+    pub unloaded: Option<crate::organization::Unloaded>,
 }
 
 impl World {
@@ -540,11 +569,38 @@ impl World {
                 root,
             });
             let under = source.shown_under;
+            let first = world.files.len() as u32;
             for (path, text) in source.files {
                 let module = if let Some(Some(input)) = organization.next() {
                     let module =
                         world.module_at(package, input.logical_path.iter().map(String::as_str));
-                    world.organized_modules.insert(module, input.visibility);
+                    // a spec's visibility is the module's; an implementation
+                    // writes none
+                    if input
+                        .block
+                        .as_ref()
+                        .is_none_or(|b| b.kind == crate::organization::BlockKind::Spec)
+                    {
+                        world.organized_modules.insert(module, input.visibility);
+                    } else {
+                        world.organized_modules.entry(module).or_insert(Vis::File);
+                    }
+                    if let Some((entry, at)) = input.declared_in {
+                        world.declared_in.insert(
+                            FileId(world.files.len() as u32),
+                            (FileId(first + entry as u32), at),
+                        );
+                    }
+                    if let Some(block) = input.block {
+                        world.spec_blocks.insert(
+                            FileId(world.files.len() as u32),
+                            SpecBlockAt {
+                                kind: block.kind,
+                                declared: (FileId(first + block.declared_in as u32), block.name_at),
+                                unloaded: block.unloaded,
+                            },
+                        );
+                    }
                     module
                 } else {
                     let dirs = path
@@ -713,11 +769,76 @@ impl World {
         let module = file.module;
         let mut found = Vec::new();
         collect(file.parsed.tree.root(), &file.text, &mut found);
+        let implementation = self
+            .spec_blocks
+            .get(&id)
+            .is_some_and(|b| b.kind == crate::organization::BlockKind::Implementation);
         for (node, kind) in found {
             let n = file.parsed.tree.node(node);
             let Some(name) = name_of(n) else {
                 continue;
             };
+            // An implementation's copy of an open item of the spec completes
+            // it: the module has one declaration (`mod.spec`).
+            if implementation {
+                let open = self.modules[module.0 as usize]
+                    .names
+                    .get(name.text(&file.text))
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .find(|&i| {
+                        let item = &self.items[i.0 as usize];
+                        let spec = &self.files[item.file.0 as usize];
+                        item.kind == kind
+                            && !self.spec_declarations.contains_key(&i)
+                            && self
+                                .spec_blocks
+                                .get(&item.file)
+                                .is_some_and(|b| b.kind == crate::organization::BlockKind::Spec)
+                            && open_item(&spec.parsed, item.node)
+                    });
+                if open.is_none()
+                    && let Some(&spec_item) = self.modules[module.0 as usize]
+                        .names
+                        .get(name.text(&file.text))
+                        .into_iter()
+                        .flatten()
+                        .find(|&&i| {
+                            self.spec_blocks
+                                .get(&self.items[i.0 as usize].file)
+                                .is_some_and(|b| b.kind == crate::organization::BlockKind::Spec)
+                                || self.spec_declarations.contains_key(&i)
+                        })
+                {
+                    self.written_again.push((id, node, spec_item));
+                    continue;
+                }
+                if let Some(open) = open {
+                    let item = &mut self.items[open.0 as usize];
+                    let spec_at = (item.file, item.node);
+                    self.spec_declarations.insert(open, spec_at);
+                    self.completions.insert((id, node), spec_at);
+                    if kind == ItemKind::Struct {
+                        let spec = &self.files[spec_at.0.0 as usize];
+                        let spec_fields = fields_of(spec.parsed.tree.node(spec_at.1), &spec.text);
+                        for (field_name, field_node) in fields_of(n, &file.text) {
+                            if let Some((_, spec_field)) =
+                                spec_fields.iter().find(|(f, _)| *f == field_name)
+                            {
+                                self.completions
+                                    .insert((id, field_node), (spec_at.0, *spec_field));
+                            }
+                        }
+                    }
+                    let item = &mut self.items[open.0 as usize];
+                    item.file = id;
+                    item.node = node;
+                    item.name_span = name.span();
+                    item.constructor = false;
+                    continue;
+                }
+            }
             let variants = n
                 .children()
                 .flat_map(|c| match c.kind() {
@@ -802,6 +923,12 @@ impl World {
     }
 
     pub fn visibility_of(&self, file: FileId, item: Node<'_>) -> Vis {
+        // the implementation's copy of an open item has the spec's
+        // visibility (`mod.spec`)
+        if let Some(&(spec_file, spec_node)) = self.completions.get(&(file, item.index())) {
+            let spec = self.file(spec_file);
+            return self.visibility_of(spec_file, spec.parsed.tree.node(spec_node));
+        }
         let f = self.file(file);
         if self.organized_modules.contains_key(&f.module) {
             item.child(Kind::Vis)
@@ -913,6 +1040,38 @@ pub fn is_perm_record(item: Node<'_>) -> bool {
 
 /// The declarations of a file that have a name of the module: its items,
 /// and those of the C headers it imports.
+/// Whether a declaration written directly in a spec is open
+/// (`mod.spec.items`): a function with no body, or a struct whose field list
+/// ends in `..`. A function of a C import block is complete.
+fn open_item(parsed: &Parsed, node: u32) -> bool {
+    let root = parsed.tree.root();
+    root.children().any(|c| c.index() == node) && open_declaration(parsed.tree.node(node))
+}
+
+/// Whether a declaration of a spec is open, wherever it is written.
+pub(crate) fn open_declaration(n: Node<'_>) -> bool {
+    match n.kind() {
+        Kind::FnItem => n.child(Kind::Block).is_none(),
+        Kind::StructItem => n
+            .child(Kind::FieldList)
+            .is_some_and(|list| list.child(Kind::Elided).is_some()),
+        _ => false,
+    }
+}
+
+/// The named fields of a struct, with their nodes.
+fn fields_of<'t>(n: Node<'t>, text: &'t str) -> Vec<(&'t str, u32)> {
+    n.child(Kind::FieldList)
+        .into_iter()
+        .flat_map(|list| list.children())
+        .filter(|c| c.kind() == Kind::Field)
+        .filter_map(|f| {
+            f.child(Kind::Ident)
+                .map(|name| (name.text(text), f.index()))
+        })
+        .collect()
+}
+
 fn collect(root: Node<'_>, text: &str, out: &mut Vec<(u32, ItemKind)>) {
     let _ = text;
     for item in root.children() {

@@ -1,0 +1,16 @@
+{
+  "question": "Is an implementation with no spec in the same parent rejected?",
+  "spec": [
+    "mod.spec"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "impl mod arith {\n    fn next(x: u32) -> (r: u32)\n        needs(@(x < 100))\n        gives(@(r === x + 1))\n    { x + 1 }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no spec mod `arith` in this module"
+  }
+}

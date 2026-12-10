@@ -336,6 +336,8 @@ pub(crate) struct ImportIndex {
     pub(crate) notes: Vec<Option<ImportNote>>,
     /// the module-level entries another import's path read, by leaf
     pub(crate) read: Vec<bool>,
+    /// the file each module-level entry is written in, by leaf
+    pub(crate) leaf_files: Vec<FileId>,
 }
 
 /// An import entry that is reported if nothing uses it (U1): the warning,
@@ -1091,6 +1093,7 @@ impl ImportIndex {
             .scopes
             .resize_with(world.modules.len(), Names::default);
         index.notes = vec![None; declarations.len()];
+        index.leaf_files = declarations.iter().map(|leaf| leaf.file).collect();
         index.read = vec![false; declarations.len()];
         // at most one name per leaf, so that binding never rehashes
         let mut counts = vec![0; world.modules.len()];
