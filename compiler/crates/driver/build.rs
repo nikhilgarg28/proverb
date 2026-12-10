@@ -29,7 +29,7 @@ fn main() {
                 .filter_map(|p| {
                     let stem = p.file_stem()?.to_string_lossy().to_string();
                     let is_code = stem.len() == 5
-                        && stem.starts_with('P')
+                        && (stem.starts_with('P') || stem.starts_with('W'))
                         && stem[1..].bytes().all(|b| b.is_ascii_digit());
                     is_code.then_some((stem, p))
                 })

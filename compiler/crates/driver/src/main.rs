@@ -268,6 +268,34 @@ fn packages(
     ))
 }
 
+/// The exit status of a source command, after its diagnostics: errors fail
+/// it; warnings only when the build denies them (RFC 0050 W1).
+fn outcome(errors: usize, warnings: usize, options: &build_options::Options) -> ExitCode {
+    if warnings > 0 && !options.json {
+        eprintln!("{}", warning_count(warnings));
+    }
+    if errors == 0 && options.deny_warnings && warnings > 0 {
+        eprintln!("{}", denied_warnings(warnings));
+        return ExitCode::FAILURE;
+    }
+    self::errors(errors)
+}
+
+/// How many warnings a command reported.
+pub(crate) fn warning_count(n: usize) -> String {
+    format!("{n} warning{}", if n == 1 { "" } else { "s" })
+}
+
+/// Why a build that denies warnings failed.
+pub(crate) fn denied_warnings(n: usize) -> String {
+    let (what, them) = if n == 1 {
+        ("a warning", "it")
+    } else {
+        ("warnings", "them")
+    };
+    format!("error: the source has {what}, and --deny-warnings makes {them} fail the build")
+}
+
 fn errors(n: usize) -> ExitCode {
     match n {
         0 => ExitCode::SUCCESS,
@@ -398,7 +426,7 @@ fn examine(
         }
     }
     if matches!(stage, SourceStage::Resolve) || resolved.errors() > 0 {
-        return errors(resolved.errors());
+        return outcome(resolved.errors(), resolved.warnings(), options);
     }
     if matches!(stage, SourceStage::Typecheck) {
         let checked =
@@ -407,13 +435,14 @@ fn examine(
             print!("{}", checked.dump(resolved));
         }
         report_types(resolved, &checked, options.json);
-        return errors(checked.errors());
+        let warnings = resolved.warnings() + checked.warnings();
+        return outcome(checked.errors(), warnings, options);
     }
     let checked = proverb_types::check_for_target(resolved, options.threads, true, options.target);
     report_types(resolved, &checked, options.json);
-    let errors = checked.errors();
-    if errors > 0 {
-        return self::errors(errors);
+    let warnings = resolved.warnings() + checked.warnings();
+    if checked.errors() > 0 || options.deny_warnings && warnings > 0 {
+        return outcome(checked.errors(), warnings, options);
     }
     let elaborated = proverb_elab::elaborate(resolved, &checked, options.threads);
     if detail {

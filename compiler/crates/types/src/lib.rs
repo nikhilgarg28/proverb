@@ -228,6 +228,7 @@ fn run(
     }
     let mut bodies = Vec::with_capacity(results.len());
     let mut logical = Vec::with_capacity(results.len());
+    let mut callees = Vec::with_capacity(results.len());
     let mut body_reuse = replay::Reuse::default();
     let mut revisions = if incremental.is_some() {
         Vec::with_capacity(results.len())
@@ -247,6 +248,7 @@ fn run(
         files[f.file.0 as usize].locals.extend(r.locals);
         bodies.push(r.body);
         logical.push(r.logical);
+        callees.push(r.callees);
     }
     let mut associated = Vec::with_capacity(associated_results.len());
     for results in associated_results {
@@ -267,6 +269,9 @@ fn run(
         if let Some(body) = r.logical {
             structs.insert(*item, body);
         }
+    }
+    for (file, d) in unused_trait_imports(resolved, &sigs, &callees) {
+        files[file.0 as usize].diags.push(d);
     }
     for f in &mut files {
         f.diags.sort_by_key(|d| d.primary.span.start);
@@ -291,6 +296,56 @@ fn run(
     )
 }
 
+/// The trait imports that neither a name nor a method call used (RFC 0050
+/// U1): resolution left them here, since only the checked calls show
+/// which methods went through which trait.
+fn unused_trait_imports(
+    resolved: &Resolved,
+    sigs: &items::Sigs,
+    callees: &[Vec<(u32, FnId)>],
+) -> Vec<(FileId, Diagnostic)> {
+    if resolved.trait_imports.is_empty() {
+        return Vec::new();
+    }
+    let world = &resolved.world;
+    // each call of a trait's member, or of a member of its implementation:
+    // the trait, and the call's file and place
+    let mut through = Vec::new();
+    for (sig, calls) in sigs.fns.iter().zip(callees) {
+        let tree = &world.file(sig.file).parsed.tree;
+        for &(node, function) in calls {
+            let callee = &sigs.fns[function.0 as usize];
+            let trait_id = callee.trait_owner.or_else(|| {
+                let owner = &sigs.impls[callee.owner?.0 as usize];
+                match owner.interface {
+                    Some((proverb_resolve::Def::Item(id), _)) => Some(id),
+                    _ => None,
+                }
+            });
+            if let Some(trait_id) = trait_id {
+                through.push((trait_id, sig.file, tree.node(node).span()));
+            }
+        }
+    }
+    let module = |file: FileId| world.file(file).module;
+    resolved
+        .trait_imports
+        .iter()
+        .filter(|import| {
+            !through.iter().any(|&(trait_id, file, at)| {
+                trait_id == import.trait_id
+                    && match import.within {
+                        Some(block) => {
+                            file == import.file && block.start <= at.start && at.end <= block.end
+                        }
+                        None => module(file) == module(import.file),
+                    }
+            })
+        })
+        .map(|import| (import.file, import.warning.clone()))
+        .collect()
+}
+
 impl Checked {
     /// Every error, as text, in the order of the files.
     pub fn render(&self, resolved: &Resolved) -> String {
@@ -305,8 +360,22 @@ impl Checked {
         out
     }
 
+    /// The errors: diagnostics that reject the program.
     pub fn errors(&self) -> usize {
-        self.files.iter().map(|f| f.diags.len()).sum()
+        self.files
+            .iter()
+            .flat_map(|f| &f.diags)
+            .filter(|d| !d.is_warning())
+            .count()
+    }
+
+    /// The warnings, which reject nothing.
+    pub fn warnings(&self) -> usize {
+        self.files
+            .iter()
+            .flat_map(|f| &f.diags)
+            .filter(|d| d.is_warning())
+            .count()
     }
 
     /// Each local and its type, one to a line: for tests and for

@@ -75,6 +75,13 @@ fn proverb(root: &Path, target: &[&str]) -> Output {
 }
 
 fn rustc(root: &Path, name: &str, deps: &[(&str, &Path)]) -> Output {
+    rustc_warning(root, name, deps, &[])
+}
+
+/// rustc with every warning off, or, when lints are named, with its
+/// warnings on and those lints warned about: `-A warnings` silences even
+/// the lints named after it.
+fn rustc_warning(root: &Path, name: &str, deps: &[(&str, &Path)], lints: &[&str]) -> Output {
     let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
     let mut command = Command::new(rustc);
     command.current_dir(root).args([
@@ -84,9 +91,13 @@ fn rustc(root: &Path, name: &str, deps: &[(&str, &Path)]) -> Output {
         "--error-format=json",
         "--crate-name",
         name,
-        "-A",
-        "warnings",
     ]);
+    if lints.is_empty() {
+        command.args(["-A", "warnings"]);
+    }
+    for lint in lints {
+        command.args(["-W", lint]);
+    }
     for (name, path) in deps {
         let mut arg = std::ffi::OsString::from(format!("{name}="));
         arg.push(path);
@@ -95,7 +106,8 @@ fn rustc(root: &Path, name: &str, deps: &[(&str, &Path)]) -> Output {
     run(command.arg("src/lib.rs"))
 }
 
-/// Assert the exact error family, excluding rustc's uncoded abort summary.
+/// Assert the exact error family, excluding rustc's uncoded abort summary
+/// and warnings.
 /// A crash, parser failure or error from another compiler stage is a failure.
 fn check(label: &str, compiler: &str, output: &Output, expected: Option<&str>) {
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -125,6 +137,8 @@ fn check(label: &str, compiler: &str, output: &Output, expected: Option<&str>) {
                     }
                 });
                 Some(code.to_owned())
+            } else if diag["severity"] == "warning" {
+                None
             } else {
                 diag["code"].as_str().map(str::to_owned)
             }

@@ -65,9 +65,11 @@ fn packages_resolve_as_recorded() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-    // A glob is an error only of packages organized in modules: its
-    // page's examples show it (`cli_diagnostic_pages_are_executable_examples`).
-    for code in codes::ALL.iter().filter(|c| **c != codes::GLOB_IMPORT) {
+    // A glob and an unused import are reported only in packages organized
+    // in modules: their pages' examples show them
+    // (`cli_diagnostic_pages_are_executable_examples`).
+    let organized = [codes::GLOB_IMPORT, codes::UNUSED_IMPORT];
+    for code in codes::ALL.iter().filter(|c| !organized.contains(c)) {
         assert!(seen.contains(code), "no case in tests/ui produces {code}");
     }
 }

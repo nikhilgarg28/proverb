@@ -128,6 +128,17 @@ logical value is rejected when compiled, with that explanation.
 When a fact comes from a trusted contract, `proverb explain` and the labels
 say that it was assumed and where.
 
+## Warnings
+
+A warning is a diagnostic about source that is accepted: an import nothing
+uses, for one. It says everything an error says, with a code of its own
+(`Wnnnn`) and a page. It decides nothing about what the language accepts,
+so it is no rule of the specification and has no litmus program. It does
+not change the exit status unless the build is run with `--deny-warnings`;
+it is stored with the result of the item it is about and reported again
+whenever that result is reused; and the only way to silence it is to fix
+the source (RFC 0050, W1).
+
 ## Errors that are the compiler's fault
 
 The checker of the core should never reject what the elaborator emits. If

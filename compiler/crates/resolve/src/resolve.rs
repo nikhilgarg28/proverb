@@ -274,6 +274,10 @@ struct R<'w> {
     missing: Vec<Missing<'w>>,
     /// the names a glob of the module would have supplied, by glob
     glob_names: Vec<(usize, String)>,
+    /// the module-level import entries this file used, by leaf (U1)
+    used_imports: Vec<usize>,
+    /// the block-level trait imports no name used
+    trait_imports: Vec<crate::TraitImport>,
     /// inside a declaration with a syntax error, where a name may be the
     /// parser's guess: nothing is reported there
     quiet: bool,
@@ -526,6 +530,8 @@ pub(crate) fn file(w: &World, id: FileId) -> FileNames {
         uses: r.uses,
         diags: r.diags,
         glob_names: r.glob_names,
+        used_imports: r.used_imports,
+        trait_imports: r.trait_imports,
     }
 }
 
@@ -557,6 +563,8 @@ impl<'w> R<'w> {
             diags: Vec::new(),
             missing: Vec::new(),
             glob_names: Vec::new(),
+            used_imports: Vec::new(),
+            trait_imports: Vec::new(),
             quiet: false,
             signature: None,
             signature_owner: None,
@@ -860,11 +868,14 @@ impl<'w> R<'w> {
                 if !self.organized {
                     return None;
                 }
-                match self
-                    .w
-                    .imports
-                    .lookup(self.w, self.f.module, name, ty, self.id)
-                {
+                match self.w.imports.lookup(
+                    self.w,
+                    self.f.module,
+                    name,
+                    ty,
+                    self.id,
+                    &mut Vec::new(),
+                ) {
                     Lookup::Found(def) => Some(def),
                     Lookup::Ambiguous => Some(Def::Unresolved),
                     Lookup::Missing => None,
@@ -1288,6 +1299,7 @@ impl<'w> R<'w> {
             self.text(name),
             self.type_namespace,
             self.id,
+            &mut self.used_imports,
         );
         self.select_name(name, lookup)
     }
@@ -3280,11 +3292,15 @@ impl<'w> R<'w> {
             }
             self.diags.extend(names.diags);
             self.uses.extend(names.uses);
+            self.used_imports.extend(names.used_imports);
             self.blocks.push(imports);
         }
         self.children(n);
-        if explicit {
-            self.blocks.pop();
+        if explicit && let Some(imports) = self.blocks.pop() {
+            // U1: the block's entries that nothing in it used
+            if !self.w.beside_std(self.id) {
+                imports.report_unused(self.w, n.span(), &mut self.diags, &mut self.trait_imports);
+            }
         }
         self.leave(scope);
         self.in_block = outer_block;

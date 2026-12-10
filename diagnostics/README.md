@@ -11,6 +11,11 @@ executable entry, and P0903 reports build tool or filesystem failures.
 P0904 reports invalid test declarations or selections. P0905 reports
 missing or stale dependency trust approvals.
 
+Warnings have codes of their own, `Wnnnn`, and pages beside the errors'
+(RFC 0050, W1). A warning rejects nothing: the build succeeds unless it is
+run with `--deny-warnings`. It is stored with the result it is about, so a
+build that reuses the result reports it again. No attribute silences one.
+
 ## Source terms only
 
 A diagnostic uses only names the programmer wrote
