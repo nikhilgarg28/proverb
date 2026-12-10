@@ -330,6 +330,10 @@ pub(crate) struct ImportIndex {
     /// uses are known
     pub(crate) globs: Vec<Glob>,
     pub(crate) method_traits: HashMap<ModuleId, HashSet<ItemId>>,
+    /// In a module with a spec, the traits of `method_traits` that only
+    /// imports written inside an implementation bind: no candidates for
+    /// member lookup in the spec (`mod.spec.closed`, RFC 0051)
+    pub(crate) implementation_traits: HashMap<ModuleId, HashSet<ItemId>>,
     pub(crate) public_items: HashSet<ItemId>,
     pub(crate) public_modules: HashSet<ModuleId>,
     /// each module-level entry that can go unused, by leaf (U1)
@@ -1206,12 +1210,33 @@ impl ImportIndex {
             };
             // the traits the module's imports bind; a declared trait of the
             // same name would be a clash
-            let traits = names
+            let bound: Vec<(usize, ItemId)> = names
                 .values()
                 .flat_map(|buckets| buckets[1].iter())
                 .filter(|(_, binding)| binding.audience.permits(world, file))
-                .filter_map(|(_, binding)| trait_id(world, binding.def))
+                .filter_map(|(leaf, binding)| Some((*leaf, trait_id(world, binding.def)?)))
                 .collect();
+            if world
+                .module(module)
+                .files
+                .iter()
+                .any(|f| world.spec_blocks.contains_key(f))
+            {
+                let inside = |leaf: usize| {
+                    self.leaf_files
+                        .get(leaf)
+                        .is_some_and(|&f| crate::specs::inside_implementation(world, f))
+                };
+                let hidden: HashSet<ItemId> = bound
+                    .iter()
+                    .filter(|(_, t)| bound.iter().all(|(l, u)| u != t || inside(*l)))
+                    .map(|(_, t)| *t)
+                    .collect();
+                if !hidden.is_empty() {
+                    self.implementation_traits.insert(module, hidden);
+                }
+            }
+            let traits = bound.into_iter().map(|(_, t)| t).collect();
             self.method_traits.insert(module, traits);
         }
     }

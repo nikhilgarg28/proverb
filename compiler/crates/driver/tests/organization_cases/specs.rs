@@ -15,7 +15,6 @@ pub(crate) const RULES: &[(&str, &str)] = &[
     ("P0122", "mod.spec.closed"),
     ("P0123", "mod.spec.final"),
     ("P0124", "mod.spec.restate"),
-    ("P0125", "mod.spec.fields"),
     ("P0126", "mod.spec.private"),
     ("P0127", "mod.spec.complete"),
     ("P0251", "mod.spec.restate"),
@@ -343,8 +342,9 @@ fn cases() -> Vec<Case> {
     for (i, a) in all.iter().enumerate() {
         out.push(case(&[a], true));
         // pairs with the first variation, so every rule is also checked
-        // beside a correct restatement
-        if i > 0 {
+        // beside a correct restatement; not where both write `next`, which
+        // would declare it twice
+        if i > 0 && !a.spec.contains("fn next(") {
             out.push(case(&[&all[0], a], true));
         }
     }

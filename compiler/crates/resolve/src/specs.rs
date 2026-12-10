@@ -15,7 +15,7 @@ use std::collections::{HashMap, HashSet};
 
 /// Whether a file is written inside an implementation: an `impl mod` block,
 /// or a module declared, at any depth, inside one (`mod.spec.closed`).
-fn inside_implementation(world: &World, mut file: FileId) -> bool {
+pub(crate) fn inside_implementation(world: &World, mut file: FileId) -> bool {
     loop {
         if let Some(b) = world.spec_blocks.get(&file)
             && b.kind == BlockKind::Implementation
@@ -44,6 +44,38 @@ fn declared_inside(world: &World, inside: &HashSet<FileId>, def: Def) -> bool {
         }
         _ => false,
     }
+}
+
+/// Whether `at`, in a file, is in a spec outside every function body:
+/// where `mod.spec.closed` applies.
+pub(crate) fn in_spec_signature(world: &World, file: FileId, at: Span) -> bool {
+    if !world.is_spec_block(file) {
+        return false;
+    }
+    let f = world.file(file);
+    let mut exempt = bodies(&f.parsed.tree, true);
+    exempt.extend(body_attributes(&f.parsed.tree));
+    !within(&exempt, at)
+}
+
+/// Whether a trait is declared inside an implementation, or, in a
+/// module's spec, in scope for member lookup only through imports written
+/// inside one (`mod.spec.closed`). Says which.
+pub(crate) fn implementation_trait(
+    world: &World,
+    module: ModuleId,
+    trait_id: ItemId,
+) -> Option<&'static str> {
+    let item = world.item(trait_id);
+    if !world.spec_declarations.contains_key(&trait_id) && inside_implementation(world, item.file) {
+        return Some("declared");
+    }
+    world
+        .imports
+        .implementation_traits
+        .get(&module)
+        .is_some_and(|t| t.contains(&trait_id))
+        .then_some("imported")
 }
 
 /// The spans of the bodies of the functions written in a tree: those of
@@ -116,6 +148,7 @@ pub(crate) fn report(world: &World, files: &mut [FileNames]) {
     }
     placement(world, &inside, &mut out);
     written_again(world, &mut out);
+    marks(world, &mut out);
     for &file in &inside {
         private(world, &inside, file, &mut out);
     }
@@ -421,6 +454,74 @@ fn no_visibility(world: &World, file: FileId, out: &mut Report) {
     }
 }
 
+/// `mod.spec.restate`: `trusted "reason"` and `extern` are part of a
+/// function's signature, written in the spec and repeated by the
+/// implementation's copy. The rest of the signature is compared by type
+/// checking.
+fn marks(world: &World, out: &mut Report) {
+    let mut completions: Vec<_> = world.completions.iter().collect();
+    completions.sort_by_key(|((f, n), _)| (f.0, *n));
+    for (&(file, node), &(spec_file, spec_node)) in completions {
+        let f = world.file(file);
+        let s = world.file(spec_file);
+        let (own, spec) = (f.parsed.tree.node(node), s.parsed.tree.node(spec_node));
+        if own.kind() != Kind::FnItem {
+            continue;
+        }
+        let mark = |n: Node<'_>, text: &str| {
+            let trusted = n.child(Kind::TrustedNote).map(|t| {
+                t.text(text)
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            });
+            (trusted, n.child(Kind::Extern).is_some())
+        };
+        let ((own_trust, own_extern), (spec_trust, spec_extern)) =
+            (mark(own, &f.text), mark(spec, &s.text));
+        let why = if own_trust != spec_trust {
+            match (&spec_trust, &own_trust) {
+                (Some(_), None) => "the spec marks it `trusted`, and the implementation does not",
+                (None, Some(_)) => "the implementation marks it `trusted`, and the spec does not",
+                _ => "the spec and the implementation give different reasons for `trusted`",
+            }
+        } else if own_extern != spec_extern {
+            if spec_extern {
+                "the spec marks it `extern`, and the implementation does not"
+            } else {
+                "the implementation marks it `extern`, and the spec does not"
+            }
+        } else {
+            continue;
+        };
+        let Some(name) = own.child(Kind::Ident) else {
+            continue;
+        };
+        let d = Diagnostic::new(
+            codes::SPEC_RESTATE,
+            format!(
+                "the signature of `{}` differs from the spec",
+                name.text(&f.text)
+            ),
+            name.span(),
+            "restated here",
+        )
+        .note(why)
+        .note("`trusted \"reason\"` and `extern` are part of the signature: the spec writes them and the implementation repeats them");
+        let at = spec.child(Kind::Ident).map_or(spec.span(), |n| n.span());
+        let d = if spec_file == file {
+            d.also(at, "the spec's declaration")
+        } else {
+            d.related(
+                &proverb_syntax::Source::new(&s.path, &s.text),
+                at,
+                "the spec's declaration",
+            )
+        };
+        out.push(file, d);
+    }
+}
+
 /// `mod.spec.final`: a complete item is written once, in the spec.
 fn written_again(world: &World, out: &mut Report) {
     for &(file, node, spec_item) in &world.written_again {
@@ -502,10 +603,6 @@ fn path_item(uses: &HashMap<u32, Def>, ty: Node<'_>) -> Option<ItemId> {
     }
 }
 
-fn out_files_uses(uses: &HashMap<u32, Def>) -> &HashMap<u32, Def> {
-    uses
-}
-
 /// The types an `impl` block's head writes: the trait, if any, then the
 /// implementing type.
 fn head_types(n: Node<'_>) -> Vec<Node<'_>> {
@@ -515,12 +612,7 @@ fn head_types(n: Node<'_>) -> Vec<Node<'_>> {
 /// The `impl` declared in the module's spec that a block written directly
 /// in its implementation restates: the same trait, or none, and the same
 /// implementing type, as written.
-pub(crate) fn declared_impl(
-    world: &World,
-    uses: &HashMap<u32, Def>,
-    file: FileId,
-    n: Node<'_>,
-) -> Option<(FileId, u32)> {
+pub(crate) fn declared_impl(world: &World, file: FileId, n: Node<'_>) -> Option<(FileId, u32)> {
     let f = world.file(file);
     let heads = head_types(n);
     let trait_impl = n.child(Kind::For).is_some();
@@ -550,7 +642,6 @@ pub(crate) fn declared_impl(
                     .iter()
                     .zip(&heads)
                     .all(|(a, b)| written(*a, &sf.text) == written(*b, &f.text));
-            let _ = uses;
             same.then_some((spec, d.index()))
         })
     })
@@ -575,7 +666,7 @@ fn private(world: &World, inside: &HashSet<FileId>, file: FileId, out: &mut Repo
             .get(&file)
             .is_some_and(|b| b.kind == BlockKind::Implementation)
             && root.children().any(|c| c.index() == n.index())
-            && declared_impl(world, out_files_uses(&uses), file, n).is_some()
+            && declared_impl(world, file, n).is_some()
     };
     let owner = outermost_spec_module(world, file).unwrap_or(f.module);
     let module_path = &world.module(f.module).path[1..];

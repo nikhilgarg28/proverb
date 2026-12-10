@@ -9,7 +9,7 @@ use crate::names;
 use crate::resolve::Def;
 use proverb_syntax::hash::FastMap;
 use proverb_syntax::{Kind, Node, Parsed, Span};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub struct PackageId(pub u32);
@@ -385,6 +385,9 @@ pub struct World {
     /// spec's node: the copy of an open item and its listed fields. Its
     /// visibility is the spec's (`mod.spec`).
     pub completions: HashMap<(FileId, u32), (FileId, u32)>,
+    /// The spec's nodes of `spec_declarations`: open declarations that an
+    /// implementation completes.
+    pub completed: HashSet<(FileId, u32)>,
     /// The file that declares each organized module's file, and where it
     /// writes the module's name, by file; none for a crate root.
     pub declared_in: HashMap<FileId, (FileId, Span)>,
@@ -447,7 +450,7 @@ impl World {
             return true;
         }
         let mut pending = vec![from];
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
         while let Some(id) = pending.pop() {
             if id == to {
                 return true;
@@ -818,6 +821,7 @@ impl World {
                     let item = &mut self.items[open.0 as usize];
                     let spec_at = (item.file, item.node);
                     self.spec_declarations.insert(open, spec_at);
+                    self.completed.insert(spec_at);
                     self.completions.insert((id, node), spec_at);
                     if kind == ItemKind::Struct {
                         let spec = &self.files[spec_at.0.0 as usize];
@@ -920,6 +924,34 @@ impl World {
         } else {
             vis.written()
         }
+    }
+
+    /// Whether the node is an open declaration of a spec that its
+    /// implementation completes: the module's declaration is the
+    /// implementation's copy, and the spec's is compared with it
+    /// (`mod.spec.restate`).
+    pub fn completed_in_spec(&self, file: FileId, node: u32) -> bool {
+        self.completed.contains(&(file, node))
+    }
+
+    /// For an `impl` block written directly in an implementation, the
+    /// `impl` the module's spec declares and the block restates
+    /// (`mod.spec.restate`): the same trait, or none, and the same
+    /// implementing type, as written.
+    pub fn restated_impl(&self, file: FileId, node: u32) -> Option<(FileId, u32)> {
+        let block = self.spec_blocks.get(&file)?;
+        if block.kind != crate::organization::BlockKind::Implementation {
+            return None;
+        }
+        let n = self.file(file).parsed.tree.node(node);
+        crate::specs::declared_impl(self, file, n)
+    }
+
+    /// Whether a file holds the items of a spec (`mod.spec`).
+    pub fn is_spec_block(&self, file: FileId) -> bool {
+        self.spec_blocks
+            .get(&file)
+            .is_some_and(|b| b.kind == crate::organization::BlockKind::Spec)
     }
 
     pub fn visibility_of(&self, file: FileId, item: Node<'_>) -> Vis {
@@ -1060,7 +1092,7 @@ pub(crate) fn open_declaration(n: Node<'_>) -> bool {
 }
 
 /// The named fields of a struct, with their nodes.
-fn fields_of<'t>(n: Node<'t>, text: &'t str) -> Vec<(&'t str, u32)> {
+pub(crate) fn fields_of<'t>(n: Node<'t>, text: &'t str) -> Vec<(&'t str, u32)> {
     n.child(Kind::FieldList)
         .into_iter()
         .flat_map(|list| list.children())
