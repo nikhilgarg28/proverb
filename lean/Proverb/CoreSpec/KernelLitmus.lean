@@ -428,6 +428,9 @@ structure TraitCase where
   sig : Sig
   body : S
   expect : String
+  /-- Logical definitions after the base program's. -/
+  definitions : List ProofKernel.Definition := []
+  lang : Lang := {}
 
 /-- `struct Wrap<T> { v: T }`. -/
 def wrapDecl : StructDecl :=
@@ -620,6 +623,7 @@ def traitProgram (P : Program) (t : TraitCase) : Program :=
     traits := P.traits ++ [flagTrait] ++ t.traits, impls := P.impls ++ t.impls
     fns := P.fns ++ t.fns ++ [("main", t.sig)], bodies := t.bodies ++ [("main", t.body)]
     statics := P.statics ++ t.statics
+    definitions := P.definitions ++ t.definitions, lang := t.lang
     enums := P.enums.filter (fun e => !t.enums.any (·.name == e.name)) ++ t.enums
     structs := P.structs.filter (fun d => !t.structs.any (·.name == d.name)) ++ t.structs }
 
@@ -719,6 +723,33 @@ def nonZero : List (String × KTy) :=
 def sumFits : KTm := natLt (apps (c "Nat.add") [intModel 8 false "a0", intModel 8 false "a1"]) (.nat 256)
 
 def i8Min : KTm := intLit (-128)
+
+open Integers in
+/-- A power, as the standard library's `pow` stands in a program for the
+shift cases: `pow b e` by recursion on `e`, with its recursion equations by
+computation (`Lang.pow`). -/
+def powDefs : List ProofKernel.Definition :=
+  let pw (b e : N) := ap (.c "pow") [b, e]
+  let eqN (a b : N) := ap (.c "Eq" [1]) [Integers.nat, a, b]
+  let refl (a : N) := ap (.c "Eq.refl" [1]) [Integers.nat, a]
+  let times (b e : N) := ap (.c "Nat.mul") [b, pw b e]
+  [defn "pow" (.pi "_" Integers.nat (.pi "_" Integers.nat Integers.nat))
+     (.lam "b" Integers.nat (.lam "e" Integers.nat
+       (casesNat Integers.nat (.v "e") (.nat 1) "k" (ap (.c "Nat.mul") [.v "b", .v "acc"]) "acc"))),
+   defn "pow.zero" (.pi "b" Integers.nat (eqN (pw (.v "b") (.nat 0)) (.nat 1)))
+     (.lam "b" Integers.nat (refl (.nat 1))),
+   defn "pow.succ"
+     (.pi "b" Integers.nat (.pi "e" Integers.nat (eqN (pw (.v "b") (Integers.succ (.v "e"))) (times (.v "b") (.v "e")))))
+     (.lam "b" Integers.nat (.lam "e" Integers.nat (refl (times (.v "b") (.v "e")))))]
+
+def powLang : Lang := { pow := some { name := "pow", zero := "pow.zero", succ := "pow.succ" } }
+
+/-- `pow b n` for a shift's statement. -/
+def powOf (n : KTm) : KTm := apps (c "pow") [.nat 2, n]
+
+/-- The case with the power its shifts are stated with. -/
+def withPow (t : TraitCase) : TraitCase :=
+  { t with definitions := t.definitions ++ powDefs, lang := powLang }
 
 /-- Primitive operations (`core.check.prim`): a bodyless function marked
 with the operation, whose signature has the operation's shape. -/
@@ -906,8 +937,8 @@ def primCases : List TraitCase :=
     signed "a signed wrapping subtraction below the minimum wraps to the maximum" .sub (-128) 1 i8 127 "ok",
     signed "a signed wrapping multiplication of the minimum by -1 is the minimum" .mul (-128) (-1) i8 (-128) "ok",
     signed "a signed wrapping multiplication of negative values" .mul (-7) 6 i8 (-42) "ok",
-    signed "a signed wrapping shift into the sign bit is negative" .shl 1 7 u8 (-128) "ok",
-    signed "a signed wrapping shift of a negative value" .shl (-1) 3 u8 (-8) "ok",
+    withPow (signed "a signed wrapping shift into the sign bit is negative" .shl 1 7 u8 (-128) "ok"),
+    withPow (signed "a signed wrapping shift of a negative value" .shl (-1) 3 u8 (-8) "ok"),
     signedOver "an overflowing signed addition past the maximum" .add 100 100 (-56) true "ok",
     signedOver "an overflowing signed addition that fits" .add 100 (-100) 0 false "ok",
     signedOver "an overflowing signed addition past the maximum does not fit" .add 100 100 (-56) false
@@ -935,9 +966,9 @@ def primCases : List TraitCase :=
     exact "a wrapping multiplication's result is the product modulo 2^8"
       (primSig (.arith .mul .wrapping) [u8, u8] u8) "ok"
       (fun a b => apps (c "Nat.mod") [apps (c "Nat.mul") [a, b], .nat 256]),
-    exact "a wrapping shift's result is the product by a power of 2 modulo 2^8"
+    withPow (exact "a wrapping shift's result is the product by a power of 2 modulo 2^8"
       (primSig (.arith .shl .wrapping) [u8, u8] u8) "ok"
-      (fun a b => apps (c "Nat.mod") [apps (c "Nat.mul") [a, .app (c "pow2") b], .nat 256]),
+      (fun a b => apps (c "Nat.mod") [apps (c "Nat.mul") [a, powOf b], .nat 256])),
     exact "a proved subtraction's result is the exact difference"
       (primSig (.arith .sub .proved) [u8, u8] u8 (proofOf (apps (c "Nat.le") [intModel 8 false "a1", intModel 8 false "a0"])))
       "ok" (fun a b => apps (c "Nat.sub") [a, b]) (apps (c "Nat.le") [(intModel 8 false "y"), (intModel 8 false "x")]),
@@ -969,12 +1000,12 @@ def primCases : List TraitCase :=
     exact "a bitwise or's result is not the operands' Nat.xor"
       (primSig (.arith .or .wrapping) [u8, u8] u8) "core.check.call"
       (fun a b => apps (c "Nat.xor") [a, b]),
-    exact "a right shift's result is the quotient by a power of 2"
+    withPow (exact "a right shift's result is the quotient by a power of 2"
       (primSig (.arith .shr .wrapping) [u8, u8] u8) "ok"
-      (fun a b => apps (c "Nat.div") [a, .app (c "pow2") b]),
-    exact "a right shift's result is not the operand"
+      (fun a b => apps (c "Nat.div") [a, powOf b])),
+    withPow (exact "a right shift's result is not the operand"
       (primSig (.arith .shr .wrapping) [u8, u8] u8) "core.check.call"
-      (fun a _ => a),
+      (fun a _ => a)),
     exact "a wrapping subtraction's result is not known to be the truncated difference"
       (primSig (.arith .sub .wrapping) [u8, u8] u8) "core.check.call"
       (fun a b => apps (c "Nat.sub") [a, b]),
@@ -1054,18 +1085,25 @@ def primCases : List TraitCase :=
     prim "a proved signed multiplication owing the range of i16"
       (primSig (.arith .mul .proved) [.int 8 true false, .int 8 true false] (.int 8 true false) (proofOf (signedFits 16 (apps (c "Int.mul") [(intModel 8 true "a0"), (intModel 8 true "a1")]))))
       (expect := "core.check.prim"),
-    prim "a proved shift owing a * 2^n < 2^8"
-      (primSig (.arith .shl .proved) [u8, .int 32 false false] (u8) (proofOf (natLt (apps (c "Nat.mul") [(intModel 8 false "a0"), .app (c "pow2") (intModel 32 false "a1")]) (.nat 256))))
-      (expect := "ok"),
-    prim "a proved shift owing only a < 2^8"
+    withPow (prim "a proved shift owing a * 2^n < 2^8"
+      (primSig (.arith .shl .proved) [u8, .int 32 false false] (u8) (proofOf (natLt (apps (c "Nat.mul") [(intModel 8 false "a0"), powOf (intModel 32 false "a1")]) (.nat 256))))
+      (expect := "ok")),
+    withPow (prim "a proved shift owing only a < 2^8"
       (primSig (.arith .shl .proved) [u8, .int 32 false false] (u8) (proofOf (natLt (intModel 8 false "a0") (.nat 256))))
-      (expect := "core.check.prim"),
-    prim "a proved signed shift owing MIN <= a * 2^n < 2^7"
-      (primSig (.arith .shl .proved) [.int 8 true false, .int 32 false false] (.int 8 true false) (proofOf (signedFits 8 (apps (c "Int.mul") [(intModel 8 true "a0"), .app (c "Int.ofNat") (.app (c "pow2") (intModel 32 false "a1"))]))))
-      (expect := "ok"),
-    prim "a proved signed shift owing the range of i16"
-      (primSig (.arith .shl .proved) [.int 8 true false, .int 32 false false] (.int 8 true false) (proofOf (signedFits 16 (apps (c "Int.mul") [(intModel 8 true "a0"), .app (c "Int.ofNat") (.app (c "pow2") (intModel 32 false "a1"))]))))
-      (expect := "core.check.prim"),
+      (expect := "core.check.prim")),
+    withPow (prim "a proved signed shift owing MIN <= a * 2^n < 2^7"
+      (primSig (.arith .shl .proved) [.int 8 true false, .int 32 false false] (.int 8 true false) (proofOf (signedFits 8 (apps (c "Int.mul") [(intModel 8 true "a0"), .app (c "Int.ofNat") (powOf (intModel 32 false "a1"))]))))
+      (expect := "ok")),
+    withPow (prim "a proved signed shift owing the range of i16"
+      (primSig (.arith .shl .proved) [.int 8 true false, .int 32 false false] (.int 8 true false) (proofOf (signedFits 16 (apps (c "Int.mul") [(intModel 8 true "a0"), .app (c "Int.ofNat") (powOf (intModel 32 false "a1"))]))))
+      (expect := "core.check.prim")),
+    { withPow (prim "a proved shift with no power named for shifts"
+      (primSig (.arith .shl .proved) [u8, .int 32 false false] (u8) (proofOf (natLt (apps (c "Nat.mul") [(intModel 8 false "a0"), powOf (intModel 32 false "a1")]) (.nat 256))))
+      (expect := "core.check.prim")) with lang := {} },
+    { withPow (prim "a power named for shifts whose successor equation is not one"
+      (primSig (.arith .shl .proved) [u8, .int 32 false false] (u8) (proofOf (natLt (apps (c "Nat.mul") [(intModel 8 false "a0"), powOf (intModel 32 false "a1")]) (.nat 256))))
+      (expect := "core.check.prim"))
+      with lang := { pow := some { name := "pow", zero := "pow.zero", succ := "pow.zero" } } },
     prim "a proved conversion from i8 to u8 owing 0 <= x"
       (primSig (.convert .proved) [.int 8 true false] (u8) (proofOf (apps (c "Int.le") [intLit 0, (intModel 8 true "a0")])))
       (expect := "ok"),

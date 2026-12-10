@@ -3349,20 +3349,27 @@ impl Types<'_> {
                 k::nat_op(name, a, b)
             }
             // The count is a `Nat`: `a << n` is `a * 2^n`, `a >> n` the
-            // floor of `a / 2^n`.
+            // floor of `a / 2^n` (`Int.fdivNat` on `Int`).
             O::Shl | O::Shr => {
                 if args.len() != 2 || sorts[1] != Sort::Nat {
                     return unsupported(node, "a shift with this count");
                 }
                 let (a, n) = (at(s, 0, result)?, at(s, 1, Sort::Nat)?);
-                let name = match (op, result) {
-                    (O::Shl, Sort::Nat) => "shl",
-                    (O::Shr, Sort::Nat) => "shr",
-                    (O::Shl, Sort::Int) => "Int.shl",
-                    (O::Shr, Sort::Int) => "Int.shr",
-                    _ => return unsupported(node, "a shift of this type"),
+                // `2^n` by the standard library's power, as the core states
+                // a shift's result with it (`Lang.pow`).
+                let Some(pow) = self.env.pow_fn.as_deref() else {
+                    return unsupported(node, "a shift without the standard library's power");
                 };
-                k::nat_op(name, a, n)
+                let p = k::apps(k::c(pow, &[]), [k::nat(2), n]);
+                match (op, result) {
+                    (O::Shl, Sort::Nat) => k::nat_op("Nat.mul", a, p),
+                    (O::Shr, Sort::Nat) => k::nat_op("Nat.div", a, p),
+                    (O::Shl, Sort::Int) => {
+                        k::nat_op("Int.mul", a, k::app(k::c("Int.ofNat", &[]), p))
+                    }
+                    (O::Shr, Sort::Int) => k::nat_op("Int.fdivNat", a, p),
+                    _ => return unsupported(node, "a shift of this type"),
+                }
             }
             O::Complement => {
                 if result != Sort::Int || args.len() != 1 {
