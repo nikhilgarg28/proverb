@@ -209,8 +209,8 @@ impl AddAssign<i128> for i128 {
         needs(&A::Token, bound: @(A::bound(Self::add_assign_ok(self, rhs))))
         gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs))
     {
-        let ok = unfold!(Self::add_assign_ok(self, rhs));
-        let op = unfold!(<i128 as Add<i128>>::add_ok(self, rhs));
+        let ok = prove!(Self::add_assign_ok(self, rhs) === unfold!(Self::add_assign_ok(self, rhs)));
+        let op = prove!(<i128 as Add<i128>>::add_ok(self, rhs) === unfold!(<i128 as Add<i128>>::add_ok(self, rhs)));
         self = self.add<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -230,8 +230,8 @@ impl SubAssign<i128> for i128 {
         needs(&A::Token, bound: @(A::bound(Self::sub_assign_ok(self, rhs))))
         gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs))
     {
-        let ok = unfold!(Self::sub_assign_ok(self, rhs));
-        let op = unfold!(<i128 as Sub<i128>>::sub_ok(self, rhs));
+        let ok = prove!(Self::sub_assign_ok(self, rhs) === unfold!(Self::sub_assign_ok(self, rhs)));
+        let op = prove!(<i128 as Sub<i128>>::sub_ok(self, rhs) === unfold!(<i128 as Sub<i128>>::sub_ok(self, rhs)));
         self = self.sub<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -251,8 +251,8 @@ impl MulAssign<i128> for i128 {
         needs(&A::Token, bound: @(A::bound(Self::mul_assign_ok(self, rhs))))
         gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs))
     {
-        let ok = unfold!(Self::mul_assign_ok(self, rhs));
-        let op = unfold!(<i128 as Mul<i128>>::mul_ok(self, rhs));
+        let ok = prove!(Self::mul_assign_ok(self, rhs) === unfold!(Self::mul_assign_ok(self, rhs)));
+        let op = prove!(<i128 as Mul<i128>>::mul_ok(self, rhs) === unfold!(<i128 as Mul<i128>>::mul_ok(self, rhs)));
         self = self.mul<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -272,8 +272,8 @@ impl DivAssign<i128> for i128 {
         needs(&A::Token, bound: @(A::bound(Self::div_assign_ok(self, rhs))))
         gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs))
     {
-        let ok = unfold!(Self::div_assign_ok(self, rhs));
-        let op = unfold!(<i128 as Div<i128>>::div_ok(self, rhs));
+        let ok = prove!(Self::div_assign_ok(self, rhs) === unfold!(Self::div_assign_ok(self, rhs)));
+        let op = prove!(<i128 as Div<i128>>::div_ok(self, rhs) === unfold!(<i128 as Div<i128>>::div_ok(self, rhs)));
         self = self.div<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -293,8 +293,8 @@ impl RemAssign<i128> for i128 {
         needs(&A::Token, bound: @(A::bound(Self::rem_assign_ok(self, rhs))))
         gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs))
     {
-        let ok = unfold!(Self::rem_assign_ok(self, rhs));
-        let op = unfold!(<i128 as Rem<i128>>::rem_ok(self, rhs));
+        let ok = prove!(Self::rem_assign_ok(self, rhs) === unfold!(Self::rem_assign_ok(self, rhs)));
+        let op = prove!(<i128 as Rem<i128>>::rem_ok(self, rhs) === unfold!(<i128 as Rem<i128>>::rem_ok(self, rhs)));
         self = self.rem<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -314,8 +314,8 @@ impl ShlAssign<u32> for i128 {
         needs(&A::Token, bound: @(A::bound(Self::shl_assign_ok(self, rhs))))
         gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs))
     {
-        let ok = unfold!(Self::shl_assign_ok(self, rhs));
-        let op = unfold!(<i128 as Shl<u32>>::shl_ok(self, rhs));
+        let ok = prove!(Self::shl_assign_ok(self, rhs) === unfold!(Self::shl_assign_ok(self, rhs)));
+        let op = prove!(<i128 as Shl<u32>>::shl_ok(self, rhs) === unfold!(<i128 as Shl<u32>>::shl_ok(self, rhs)));
         self = self.shl<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -327,7 +327,7 @@ impl Shr<u32> for i128 {
         needs(&A::Token, bound: @(A::bound(Self::shr_ok(self, rhs))))
         gives(@(Self::shr_ok(self, rhs)), @(widen(r) === self >> rhs))
     {
-        let ok = unfold!(Self::shr_ok(self, rhs));
+        let ok = prove!(Self::shr_ok(self, rhs) === unfold!(Self::shr_ok(self, rhs)));
         self >> rhs
     }
 }
@@ -338,7 +338,7 @@ impl ShrAssign<u32> for i128 {
         needs(&A::Token, bound: @(A::bound(Self::shr_assign_ok(self, rhs))))
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
-        let ok = unfold!(Self::shr_assign_ok(self, rhs));
+        let ok = prove!(Self::shr_assign_ok(self, rhs) === unfold!(Self::shr_assign_ok(self, rhs)));
         self = self >> rhs;
     }
 }
@@ -350,7 +350,7 @@ impl BitAnd<i128> for i128 {
         needs(&A::Token, bound: @(A::bound(Self::bitand_ok(self, rhs))))
         gives(@(Self::bitand_ok(self, rhs)), @(widen(r) === self & rhs))
     {
-        let ok = unfold!(Self::bitand_ok(self, rhs));
+        let ok = prove!(Self::bitand_ok(self, rhs) === unfold!(Self::bitand_ok(self, rhs)));
         self & rhs
     }
 }
@@ -361,7 +361,7 @@ impl BitAndAssign<i128> for i128 {
         needs(&A::Token, bound: @(A::bound(Self::bitand_assign_ok(self, rhs))))
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
-        let ok = unfold!(Self::bitand_assign_ok(self, rhs));
+        let ok = prove!(Self::bitand_assign_ok(self, rhs) === unfold!(Self::bitand_assign_ok(self, rhs)));
         self = self & rhs;
     }
 }
@@ -373,7 +373,7 @@ impl BitOr<i128> for i128 {
         needs(&A::Token, bound: @(A::bound(Self::bitor_ok(self, rhs))))
         gives(@(Self::bitor_ok(self, rhs)), @(widen(r) === self | rhs))
     {
-        let ok = unfold!(Self::bitor_ok(self, rhs));
+        let ok = prove!(Self::bitor_ok(self, rhs) === unfold!(Self::bitor_ok(self, rhs)));
         self | rhs
     }
 }
@@ -384,7 +384,7 @@ impl BitOrAssign<i128> for i128 {
         needs(&A::Token, bound: @(A::bound(Self::bitor_assign_ok(self, rhs))))
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
-        let ok = unfold!(Self::bitor_assign_ok(self, rhs));
+        let ok = prove!(Self::bitor_assign_ok(self, rhs) === unfold!(Self::bitor_assign_ok(self, rhs)));
         self = self | rhs;
     }
 }
@@ -396,7 +396,7 @@ impl BitXor<i128> for i128 {
         needs(&A::Token, bound: @(A::bound(Self::bitxor_ok(self, rhs))))
         gives(@(Self::bitxor_ok(self, rhs)), @(widen(r) === self ^ rhs))
     {
-        let ok = unfold!(Self::bitxor_ok(self, rhs));
+        let ok = prove!(Self::bitxor_ok(self, rhs) === unfold!(Self::bitxor_ok(self, rhs)));
         self ^ rhs
     }
 }
@@ -407,7 +407,7 @@ impl BitXorAssign<i128> for i128 {
         needs(&A::Token, bound: @(A::bound(Self::bitxor_assign_ok(self, rhs))))
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
-        let ok = unfold!(Self::bitxor_assign_ok(self, rhs));
+        let ok = prove!(Self::bitxor_assign_ok(self, rhs) === unfold!(Self::bitxor_assign_ok(self, rhs)));
         self = self ^ rhs;
     }
 }
@@ -429,7 +429,7 @@ impl Not for i128 {
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
-        let value = unfold!(Self::not_value(self));
+        let value = prove!(Self::not_value(self) === unfold!(Self::not_value(self)));
         !self
     }
 }
@@ -440,70 +440,70 @@ impl Not for i128 {
 // implementations' context (`logic.unfold.context`), so it may open them.
 impl i128 {
     pub logic fn add_ok_eq(a: Int, b: Int) -> @(Self::add_ok(a, b) === (0 - pow2(127) <= a + b && a + b < pow2(127))) {
-        unfold!(Self::add_ok(a, b))
+        prove!(Self::add_ok(a, b) === unfold!(Self::add_ok(a, b)))
     }
     pub logic fn add_assign_ok_eq(a: Int, b: Int) -> @(Self::add_assign_ok(a, b) === (0 - pow2(127) <= a + b && a + b < pow2(127))) {
-        unfold!(Self::add_assign_ok(a, b))
+        prove!(Self::add_assign_ok(a, b) === unfold!(Self::add_assign_ok(a, b)))
     }
     pub logic fn sub_ok_eq(a: Int, b: Int) -> @(Self::sub_ok(a, b) === (0 - pow2(127) <= a - b && a - b < pow2(127))) {
-        unfold!(Self::sub_ok(a, b))
+        prove!(Self::sub_ok(a, b) === unfold!(Self::sub_ok(a, b)))
     }
     pub logic fn sub_assign_ok_eq(a: Int, b: Int) -> @(Self::sub_assign_ok(a, b) === (0 - pow2(127) <= a - b && a - b < pow2(127))) {
-        unfold!(Self::sub_assign_ok(a, b))
+        prove!(Self::sub_assign_ok(a, b) === unfold!(Self::sub_assign_ok(a, b)))
     }
     pub logic fn mul_ok_eq(a: Int, b: Int) -> @(Self::mul_ok(a, b) === (0 - pow2(127) <= a * b && a * b < pow2(127))) {
-        unfold!(Self::mul_ok(a, b))
+        prove!(Self::mul_ok(a, b) === unfold!(Self::mul_ok(a, b)))
     }
     pub logic fn mul_assign_ok_eq(a: Int, b: Int) -> @(Self::mul_assign_ok(a, b) === (0 - pow2(127) <= a * b && a * b < pow2(127))) {
-        unfold!(Self::mul_assign_ok(a, b))
+        prove!(Self::mul_assign_ok(a, b) === unfold!(Self::mul_assign_ok(a, b)))
     }
     pub logic fn div_ok_eq(a: Int, b: Int) -> @(Self::div_ok(a, b) === (b != 0 && !(a == 0 - pow2(127) && b == 0 - 1))) {
-        unfold!(Self::div_ok(a, b))
+        prove!(Self::div_ok(a, b) === unfold!(Self::div_ok(a, b)))
     }
     pub logic fn div_assign_ok_eq(a: Int, b: Int) -> @(Self::div_assign_ok(a, b) === (b != 0 && !(a == 0 - pow2(127) && b == 0 - 1))) {
-        unfold!(Self::div_assign_ok(a, b))
+        prove!(Self::div_assign_ok(a, b) === unfold!(Self::div_assign_ok(a, b)))
     }
     pub logic fn rem_ok_eq(a: Int, b: Int) -> @(Self::rem_ok(a, b) === (b != 0 && !(a == 0 - pow2(127) && b == 0 - 1))) {
-        unfold!(Self::rem_ok(a, b))
+        prove!(Self::rem_ok(a, b) === unfold!(Self::rem_ok(a, b)))
     }
     pub logic fn rem_assign_ok_eq(a: Int, b: Int) -> @(Self::rem_assign_ok(a, b) === (b != 0 && !(a == 0 - pow2(127) && b == 0 - 1))) {
-        unfold!(Self::rem_assign_ok(a, b))
+        prove!(Self::rem_assign_ok(a, b) === unfold!(Self::rem_assign_ok(a, b)))
     }
     pub logic fn shl_ok_eq(a: Int, b: Nat) -> @(Self::shl_ok(a, b) === (0 - pow2(127) <= a * pow2(b) && a * pow2(b) < pow2(127))) {
-        unfold!(Self::shl_ok(a, b))
+        prove!(Self::shl_ok(a, b) === unfold!(Self::shl_ok(a, b)))
     }
     pub logic fn shl_assign_ok_eq(a: Int, b: Nat) -> @(Self::shl_assign_ok(a, b) === (0 - pow2(127) <= a * pow2(b) && a * pow2(b) < pow2(127))) {
-        unfold!(Self::shl_assign_ok(a, b))
+        prove!(Self::shl_assign_ok(a, b) === unfold!(Self::shl_assign_ok(a, b)))
     }
     pub logic fn shr_ok_eq(a: Int, b: Nat) -> @(Self::shr_ok(a, b) === (true)) {
-        unfold!(Self::shr_ok(a, b))
+        prove!(Self::shr_ok(a, b) === unfold!(Self::shr_ok(a, b)))
     }
     pub logic fn shr_assign_ok_eq(a: Int, b: Nat) -> @(Self::shr_assign_ok(a, b) === (true)) {
-        unfold!(Self::shr_assign_ok(a, b))
+        prove!(Self::shr_assign_ok(a, b) === unfold!(Self::shr_assign_ok(a, b)))
     }
     pub logic fn bitand_ok_eq(a: Int, b: Int) -> @(Self::bitand_ok(a, b) === (true)) {
-        unfold!(Self::bitand_ok(a, b))
+        prove!(Self::bitand_ok(a, b) === unfold!(Self::bitand_ok(a, b)))
     }
     pub logic fn bitand_assign_ok_eq(a: Int, b: Int) -> @(Self::bitand_assign_ok(a, b) === (true)) {
-        unfold!(Self::bitand_assign_ok(a, b))
+        prove!(Self::bitand_assign_ok(a, b) === unfold!(Self::bitand_assign_ok(a, b)))
     }
     pub logic fn bitor_ok_eq(a: Int, b: Int) -> @(Self::bitor_ok(a, b) === (true)) {
-        unfold!(Self::bitor_ok(a, b))
+        prove!(Self::bitor_ok(a, b) === unfold!(Self::bitor_ok(a, b)))
     }
     pub logic fn bitor_assign_ok_eq(a: Int, b: Int) -> @(Self::bitor_assign_ok(a, b) === (true)) {
-        unfold!(Self::bitor_assign_ok(a, b))
+        prove!(Self::bitor_assign_ok(a, b) === unfold!(Self::bitor_assign_ok(a, b)))
     }
     pub logic fn bitxor_ok_eq(a: Int, b: Int) -> @(Self::bitxor_ok(a, b) === (true)) {
-        unfold!(Self::bitxor_ok(a, b))
+        prove!(Self::bitxor_ok(a, b) === unfold!(Self::bitxor_ok(a, b)))
     }
     pub logic fn bitxor_assign_ok_eq(a: Int, b: Int) -> @(Self::bitxor_assign_ok(a, b) === (true)) {
-        unfold!(Self::bitxor_assign_ok(a, b))
+        prove!(Self::bitxor_assign_ok(a, b) === unfold!(Self::bitxor_assign_ok(a, b)))
     }
     pub logic fn neg_ok_eq(a: Int) -> @(Self::neg_ok(a) === (a != 0 - pow2(127))) {
-        unfold!(Self::neg_ok(a))
+        prove!(Self::neg_ok(a) === unfold!(Self::neg_ok(a)))
     }
     pub logic fn not_value_eq(a: Int) -> @(Self::not_value(a) === !a) {
-        unfold!(Self::not_value(a))
+        prove!(Self::not_value(a) === unfold!(Self::not_value(a)))
     }
 }
 
@@ -710,8 +710,8 @@ impl AddAssign<i16> for i16 {
         needs(&A::Token, bound: @(A::bound(Self::add_assign_ok(self, rhs))))
         gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs))
     {
-        let ok = unfold!(Self::add_assign_ok(self, rhs));
-        let op = unfold!(<i16 as Add<i16>>::add_ok(self, rhs));
+        let ok = prove!(Self::add_assign_ok(self, rhs) === unfold!(Self::add_assign_ok(self, rhs)));
+        let op = prove!(<i16 as Add<i16>>::add_ok(self, rhs) === unfold!(<i16 as Add<i16>>::add_ok(self, rhs)));
         self = self.add<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -731,8 +731,8 @@ impl SubAssign<i16> for i16 {
         needs(&A::Token, bound: @(A::bound(Self::sub_assign_ok(self, rhs))))
         gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs))
     {
-        let ok = unfold!(Self::sub_assign_ok(self, rhs));
-        let op = unfold!(<i16 as Sub<i16>>::sub_ok(self, rhs));
+        let ok = prove!(Self::sub_assign_ok(self, rhs) === unfold!(Self::sub_assign_ok(self, rhs)));
+        let op = prove!(<i16 as Sub<i16>>::sub_ok(self, rhs) === unfold!(<i16 as Sub<i16>>::sub_ok(self, rhs)));
         self = self.sub<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -752,8 +752,8 @@ impl MulAssign<i16> for i16 {
         needs(&A::Token, bound: @(A::bound(Self::mul_assign_ok(self, rhs))))
         gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs))
     {
-        let ok = unfold!(Self::mul_assign_ok(self, rhs));
-        let op = unfold!(<i16 as Mul<i16>>::mul_ok(self, rhs));
+        let ok = prove!(Self::mul_assign_ok(self, rhs) === unfold!(Self::mul_assign_ok(self, rhs)));
+        let op = prove!(<i16 as Mul<i16>>::mul_ok(self, rhs) === unfold!(<i16 as Mul<i16>>::mul_ok(self, rhs)));
         self = self.mul<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -773,8 +773,8 @@ impl DivAssign<i16> for i16 {
         needs(&A::Token, bound: @(A::bound(Self::div_assign_ok(self, rhs))))
         gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs))
     {
-        let ok = unfold!(Self::div_assign_ok(self, rhs));
-        let op = unfold!(<i16 as Div<i16>>::div_ok(self, rhs));
+        let ok = prove!(Self::div_assign_ok(self, rhs) === unfold!(Self::div_assign_ok(self, rhs)));
+        let op = prove!(<i16 as Div<i16>>::div_ok(self, rhs) === unfold!(<i16 as Div<i16>>::div_ok(self, rhs)));
         self = self.div<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -794,8 +794,8 @@ impl RemAssign<i16> for i16 {
         needs(&A::Token, bound: @(A::bound(Self::rem_assign_ok(self, rhs))))
         gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs))
     {
-        let ok = unfold!(Self::rem_assign_ok(self, rhs));
-        let op = unfold!(<i16 as Rem<i16>>::rem_ok(self, rhs));
+        let ok = prove!(Self::rem_assign_ok(self, rhs) === unfold!(Self::rem_assign_ok(self, rhs)));
+        let op = prove!(<i16 as Rem<i16>>::rem_ok(self, rhs) === unfold!(<i16 as Rem<i16>>::rem_ok(self, rhs)));
         self = self.rem<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -815,8 +815,8 @@ impl ShlAssign<u32> for i16 {
         needs(&A::Token, bound: @(A::bound(Self::shl_assign_ok(self, rhs))))
         gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs))
     {
-        let ok = unfold!(Self::shl_assign_ok(self, rhs));
-        let op = unfold!(<i16 as Shl<u32>>::shl_ok(self, rhs));
+        let ok = prove!(Self::shl_assign_ok(self, rhs) === unfold!(Self::shl_assign_ok(self, rhs)));
+        let op = prove!(<i16 as Shl<u32>>::shl_ok(self, rhs) === unfold!(<i16 as Shl<u32>>::shl_ok(self, rhs)));
         self = self.shl<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -828,7 +828,7 @@ impl Shr<u32> for i16 {
         needs(&A::Token, bound: @(A::bound(Self::shr_ok(self, rhs))))
         gives(@(Self::shr_ok(self, rhs)), @(widen(r) === self >> rhs))
     {
-        let ok = unfold!(Self::shr_ok(self, rhs));
+        let ok = prove!(Self::shr_ok(self, rhs) === unfold!(Self::shr_ok(self, rhs)));
         self >> rhs
     }
 }
@@ -839,7 +839,7 @@ impl ShrAssign<u32> for i16 {
         needs(&A::Token, bound: @(A::bound(Self::shr_assign_ok(self, rhs))))
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
-        let ok = unfold!(Self::shr_assign_ok(self, rhs));
+        let ok = prove!(Self::shr_assign_ok(self, rhs) === unfold!(Self::shr_assign_ok(self, rhs)));
         self = self >> rhs;
     }
 }
@@ -851,7 +851,7 @@ impl BitAnd<i16> for i16 {
         needs(&A::Token, bound: @(A::bound(Self::bitand_ok(self, rhs))))
         gives(@(Self::bitand_ok(self, rhs)), @(widen(r) === self & rhs))
     {
-        let ok = unfold!(Self::bitand_ok(self, rhs));
+        let ok = prove!(Self::bitand_ok(self, rhs) === unfold!(Self::bitand_ok(self, rhs)));
         self & rhs
     }
 }
@@ -862,7 +862,7 @@ impl BitAndAssign<i16> for i16 {
         needs(&A::Token, bound: @(A::bound(Self::bitand_assign_ok(self, rhs))))
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
-        let ok = unfold!(Self::bitand_assign_ok(self, rhs));
+        let ok = prove!(Self::bitand_assign_ok(self, rhs) === unfold!(Self::bitand_assign_ok(self, rhs)));
         self = self & rhs;
     }
 }
@@ -874,7 +874,7 @@ impl BitOr<i16> for i16 {
         needs(&A::Token, bound: @(A::bound(Self::bitor_ok(self, rhs))))
         gives(@(Self::bitor_ok(self, rhs)), @(widen(r) === self | rhs))
     {
-        let ok = unfold!(Self::bitor_ok(self, rhs));
+        let ok = prove!(Self::bitor_ok(self, rhs) === unfold!(Self::bitor_ok(self, rhs)));
         self | rhs
     }
 }
@@ -885,7 +885,7 @@ impl BitOrAssign<i16> for i16 {
         needs(&A::Token, bound: @(A::bound(Self::bitor_assign_ok(self, rhs))))
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
-        let ok = unfold!(Self::bitor_assign_ok(self, rhs));
+        let ok = prove!(Self::bitor_assign_ok(self, rhs) === unfold!(Self::bitor_assign_ok(self, rhs)));
         self = self | rhs;
     }
 }
@@ -897,7 +897,7 @@ impl BitXor<i16> for i16 {
         needs(&A::Token, bound: @(A::bound(Self::bitxor_ok(self, rhs))))
         gives(@(Self::bitxor_ok(self, rhs)), @(widen(r) === self ^ rhs))
     {
-        let ok = unfold!(Self::bitxor_ok(self, rhs));
+        let ok = prove!(Self::bitxor_ok(self, rhs) === unfold!(Self::bitxor_ok(self, rhs)));
         self ^ rhs
     }
 }
@@ -908,7 +908,7 @@ impl BitXorAssign<i16> for i16 {
         needs(&A::Token, bound: @(A::bound(Self::bitxor_assign_ok(self, rhs))))
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
-        let ok = unfold!(Self::bitxor_assign_ok(self, rhs));
+        let ok = prove!(Self::bitxor_assign_ok(self, rhs) === unfold!(Self::bitxor_assign_ok(self, rhs)));
         self = self ^ rhs;
     }
 }
@@ -930,7 +930,7 @@ impl Not for i16 {
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
-        let value = unfold!(Self::not_value(self));
+        let value = prove!(Self::not_value(self) === unfold!(Self::not_value(self)));
         !self
     }
 }
@@ -941,70 +941,70 @@ impl Not for i16 {
 // implementations' context (`logic.unfold.context`), so it may open them.
 impl i16 {
     pub logic fn add_ok_eq(a: Int, b: Int) -> @(Self::add_ok(a, b) === (0 - pow2(15) <= a + b && a + b < pow2(15))) {
-        unfold!(Self::add_ok(a, b))
+        prove!(Self::add_ok(a, b) === unfold!(Self::add_ok(a, b)))
     }
     pub logic fn add_assign_ok_eq(a: Int, b: Int) -> @(Self::add_assign_ok(a, b) === (0 - pow2(15) <= a + b && a + b < pow2(15))) {
-        unfold!(Self::add_assign_ok(a, b))
+        prove!(Self::add_assign_ok(a, b) === unfold!(Self::add_assign_ok(a, b)))
     }
     pub logic fn sub_ok_eq(a: Int, b: Int) -> @(Self::sub_ok(a, b) === (0 - pow2(15) <= a - b && a - b < pow2(15))) {
-        unfold!(Self::sub_ok(a, b))
+        prove!(Self::sub_ok(a, b) === unfold!(Self::sub_ok(a, b)))
     }
     pub logic fn sub_assign_ok_eq(a: Int, b: Int) -> @(Self::sub_assign_ok(a, b) === (0 - pow2(15) <= a - b && a - b < pow2(15))) {
-        unfold!(Self::sub_assign_ok(a, b))
+        prove!(Self::sub_assign_ok(a, b) === unfold!(Self::sub_assign_ok(a, b)))
     }
     pub logic fn mul_ok_eq(a: Int, b: Int) -> @(Self::mul_ok(a, b) === (0 - pow2(15) <= a * b && a * b < pow2(15))) {
-        unfold!(Self::mul_ok(a, b))
+        prove!(Self::mul_ok(a, b) === unfold!(Self::mul_ok(a, b)))
     }
     pub logic fn mul_assign_ok_eq(a: Int, b: Int) -> @(Self::mul_assign_ok(a, b) === (0 - pow2(15) <= a * b && a * b < pow2(15))) {
-        unfold!(Self::mul_assign_ok(a, b))
+        prove!(Self::mul_assign_ok(a, b) === unfold!(Self::mul_assign_ok(a, b)))
     }
     pub logic fn div_ok_eq(a: Int, b: Int) -> @(Self::div_ok(a, b) === (b != 0 && !(a == 0 - pow2(15) && b == 0 - 1))) {
-        unfold!(Self::div_ok(a, b))
+        prove!(Self::div_ok(a, b) === unfold!(Self::div_ok(a, b)))
     }
     pub logic fn div_assign_ok_eq(a: Int, b: Int) -> @(Self::div_assign_ok(a, b) === (b != 0 && !(a == 0 - pow2(15) && b == 0 - 1))) {
-        unfold!(Self::div_assign_ok(a, b))
+        prove!(Self::div_assign_ok(a, b) === unfold!(Self::div_assign_ok(a, b)))
     }
     pub logic fn rem_ok_eq(a: Int, b: Int) -> @(Self::rem_ok(a, b) === (b != 0 && !(a == 0 - pow2(15) && b == 0 - 1))) {
-        unfold!(Self::rem_ok(a, b))
+        prove!(Self::rem_ok(a, b) === unfold!(Self::rem_ok(a, b)))
     }
     pub logic fn rem_assign_ok_eq(a: Int, b: Int) -> @(Self::rem_assign_ok(a, b) === (b != 0 && !(a == 0 - pow2(15) && b == 0 - 1))) {
-        unfold!(Self::rem_assign_ok(a, b))
+        prove!(Self::rem_assign_ok(a, b) === unfold!(Self::rem_assign_ok(a, b)))
     }
     pub logic fn shl_ok_eq(a: Int, b: Nat) -> @(Self::shl_ok(a, b) === (0 - pow2(15) <= a * pow2(b) && a * pow2(b) < pow2(15))) {
-        unfold!(Self::shl_ok(a, b))
+        prove!(Self::shl_ok(a, b) === unfold!(Self::shl_ok(a, b)))
     }
     pub logic fn shl_assign_ok_eq(a: Int, b: Nat) -> @(Self::shl_assign_ok(a, b) === (0 - pow2(15) <= a * pow2(b) && a * pow2(b) < pow2(15))) {
-        unfold!(Self::shl_assign_ok(a, b))
+        prove!(Self::shl_assign_ok(a, b) === unfold!(Self::shl_assign_ok(a, b)))
     }
     pub logic fn shr_ok_eq(a: Int, b: Nat) -> @(Self::shr_ok(a, b) === (true)) {
-        unfold!(Self::shr_ok(a, b))
+        prove!(Self::shr_ok(a, b) === unfold!(Self::shr_ok(a, b)))
     }
     pub logic fn shr_assign_ok_eq(a: Int, b: Nat) -> @(Self::shr_assign_ok(a, b) === (true)) {
-        unfold!(Self::shr_assign_ok(a, b))
+        prove!(Self::shr_assign_ok(a, b) === unfold!(Self::shr_assign_ok(a, b)))
     }
     pub logic fn bitand_ok_eq(a: Int, b: Int) -> @(Self::bitand_ok(a, b) === (true)) {
-        unfold!(Self::bitand_ok(a, b))
+        prove!(Self::bitand_ok(a, b) === unfold!(Self::bitand_ok(a, b)))
     }
     pub logic fn bitand_assign_ok_eq(a: Int, b: Int) -> @(Self::bitand_assign_ok(a, b) === (true)) {
-        unfold!(Self::bitand_assign_ok(a, b))
+        prove!(Self::bitand_assign_ok(a, b) === unfold!(Self::bitand_assign_ok(a, b)))
     }
     pub logic fn bitor_ok_eq(a: Int, b: Int) -> @(Self::bitor_ok(a, b) === (true)) {
-        unfold!(Self::bitor_ok(a, b))
+        prove!(Self::bitor_ok(a, b) === unfold!(Self::bitor_ok(a, b)))
     }
     pub logic fn bitor_assign_ok_eq(a: Int, b: Int) -> @(Self::bitor_assign_ok(a, b) === (true)) {
-        unfold!(Self::bitor_assign_ok(a, b))
+        prove!(Self::bitor_assign_ok(a, b) === unfold!(Self::bitor_assign_ok(a, b)))
     }
     pub logic fn bitxor_ok_eq(a: Int, b: Int) -> @(Self::bitxor_ok(a, b) === (true)) {
-        unfold!(Self::bitxor_ok(a, b))
+        prove!(Self::bitxor_ok(a, b) === unfold!(Self::bitxor_ok(a, b)))
     }
     pub logic fn bitxor_assign_ok_eq(a: Int, b: Int) -> @(Self::bitxor_assign_ok(a, b) === (true)) {
-        unfold!(Self::bitxor_assign_ok(a, b))
+        prove!(Self::bitxor_assign_ok(a, b) === unfold!(Self::bitxor_assign_ok(a, b)))
     }
     pub logic fn neg_ok_eq(a: Int) -> @(Self::neg_ok(a) === (a != 0 - pow2(15))) {
-        unfold!(Self::neg_ok(a))
+        prove!(Self::neg_ok(a) === unfold!(Self::neg_ok(a)))
     }
     pub logic fn not_value_eq(a: Int) -> @(Self::not_value(a) === !a) {
-        unfold!(Self::not_value(a))
+        prove!(Self::not_value(a) === unfold!(Self::not_value(a)))
     }
 }
 
@@ -1211,8 +1211,8 @@ impl AddAssign<i32> for i32 {
         needs(&A::Token, bound: @(A::bound(Self::add_assign_ok(self, rhs))))
         gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs))
     {
-        let ok = unfold!(Self::add_assign_ok(self, rhs));
-        let op = unfold!(<i32 as Add<i32>>::add_ok(self, rhs));
+        let ok = prove!(Self::add_assign_ok(self, rhs) === unfold!(Self::add_assign_ok(self, rhs)));
+        let op = prove!(<i32 as Add<i32>>::add_ok(self, rhs) === unfold!(<i32 as Add<i32>>::add_ok(self, rhs)));
         self = self.add<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -1232,8 +1232,8 @@ impl SubAssign<i32> for i32 {
         needs(&A::Token, bound: @(A::bound(Self::sub_assign_ok(self, rhs))))
         gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs))
     {
-        let ok = unfold!(Self::sub_assign_ok(self, rhs));
-        let op = unfold!(<i32 as Sub<i32>>::sub_ok(self, rhs));
+        let ok = prove!(Self::sub_assign_ok(self, rhs) === unfold!(Self::sub_assign_ok(self, rhs)));
+        let op = prove!(<i32 as Sub<i32>>::sub_ok(self, rhs) === unfold!(<i32 as Sub<i32>>::sub_ok(self, rhs)));
         self = self.sub<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -1253,8 +1253,8 @@ impl MulAssign<i32> for i32 {
         needs(&A::Token, bound: @(A::bound(Self::mul_assign_ok(self, rhs))))
         gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs))
     {
-        let ok = unfold!(Self::mul_assign_ok(self, rhs));
-        let op = unfold!(<i32 as Mul<i32>>::mul_ok(self, rhs));
+        let ok = prove!(Self::mul_assign_ok(self, rhs) === unfold!(Self::mul_assign_ok(self, rhs)));
+        let op = prove!(<i32 as Mul<i32>>::mul_ok(self, rhs) === unfold!(<i32 as Mul<i32>>::mul_ok(self, rhs)));
         self = self.mul<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -1274,8 +1274,8 @@ impl DivAssign<i32> for i32 {
         needs(&A::Token, bound: @(A::bound(Self::div_assign_ok(self, rhs))))
         gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs))
     {
-        let ok = unfold!(Self::div_assign_ok(self, rhs));
-        let op = unfold!(<i32 as Div<i32>>::div_ok(self, rhs));
+        let ok = prove!(Self::div_assign_ok(self, rhs) === unfold!(Self::div_assign_ok(self, rhs)));
+        let op = prove!(<i32 as Div<i32>>::div_ok(self, rhs) === unfold!(<i32 as Div<i32>>::div_ok(self, rhs)));
         self = self.div<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -1295,8 +1295,8 @@ impl RemAssign<i32> for i32 {
         needs(&A::Token, bound: @(A::bound(Self::rem_assign_ok(self, rhs))))
         gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs))
     {
-        let ok = unfold!(Self::rem_assign_ok(self, rhs));
-        let op = unfold!(<i32 as Rem<i32>>::rem_ok(self, rhs));
+        let ok = prove!(Self::rem_assign_ok(self, rhs) === unfold!(Self::rem_assign_ok(self, rhs)));
+        let op = prove!(<i32 as Rem<i32>>::rem_ok(self, rhs) === unfold!(<i32 as Rem<i32>>::rem_ok(self, rhs)));
         self = self.rem<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -1316,8 +1316,8 @@ impl ShlAssign<u32> for i32 {
         needs(&A::Token, bound: @(A::bound(Self::shl_assign_ok(self, rhs))))
         gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs))
     {
-        let ok = unfold!(Self::shl_assign_ok(self, rhs));
-        let op = unfold!(<i32 as Shl<u32>>::shl_ok(self, rhs));
+        let ok = prove!(Self::shl_assign_ok(self, rhs) === unfold!(Self::shl_assign_ok(self, rhs)));
+        let op = prove!(<i32 as Shl<u32>>::shl_ok(self, rhs) === unfold!(<i32 as Shl<u32>>::shl_ok(self, rhs)));
         self = self.shl<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -1329,7 +1329,7 @@ impl Shr<u32> for i32 {
         needs(&A::Token, bound: @(A::bound(Self::shr_ok(self, rhs))))
         gives(@(Self::shr_ok(self, rhs)), @(widen(r) === self >> rhs))
     {
-        let ok = unfold!(Self::shr_ok(self, rhs));
+        let ok = prove!(Self::shr_ok(self, rhs) === unfold!(Self::shr_ok(self, rhs)));
         self >> rhs
     }
 }
@@ -1340,7 +1340,7 @@ impl ShrAssign<u32> for i32 {
         needs(&A::Token, bound: @(A::bound(Self::shr_assign_ok(self, rhs))))
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
-        let ok = unfold!(Self::shr_assign_ok(self, rhs));
+        let ok = prove!(Self::shr_assign_ok(self, rhs) === unfold!(Self::shr_assign_ok(self, rhs)));
         self = self >> rhs;
     }
 }
@@ -1352,7 +1352,7 @@ impl BitAnd<i32> for i32 {
         needs(&A::Token, bound: @(A::bound(Self::bitand_ok(self, rhs))))
         gives(@(Self::bitand_ok(self, rhs)), @(widen(r) === self & rhs))
     {
-        let ok = unfold!(Self::bitand_ok(self, rhs));
+        let ok = prove!(Self::bitand_ok(self, rhs) === unfold!(Self::bitand_ok(self, rhs)));
         self & rhs
     }
 }
@@ -1363,7 +1363,7 @@ impl BitAndAssign<i32> for i32 {
         needs(&A::Token, bound: @(A::bound(Self::bitand_assign_ok(self, rhs))))
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
-        let ok = unfold!(Self::bitand_assign_ok(self, rhs));
+        let ok = prove!(Self::bitand_assign_ok(self, rhs) === unfold!(Self::bitand_assign_ok(self, rhs)));
         self = self & rhs;
     }
 }
@@ -1375,7 +1375,7 @@ impl BitOr<i32> for i32 {
         needs(&A::Token, bound: @(A::bound(Self::bitor_ok(self, rhs))))
         gives(@(Self::bitor_ok(self, rhs)), @(widen(r) === self | rhs))
     {
-        let ok = unfold!(Self::bitor_ok(self, rhs));
+        let ok = prove!(Self::bitor_ok(self, rhs) === unfold!(Self::bitor_ok(self, rhs)));
         self | rhs
     }
 }
@@ -1386,7 +1386,7 @@ impl BitOrAssign<i32> for i32 {
         needs(&A::Token, bound: @(A::bound(Self::bitor_assign_ok(self, rhs))))
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
-        let ok = unfold!(Self::bitor_assign_ok(self, rhs));
+        let ok = prove!(Self::bitor_assign_ok(self, rhs) === unfold!(Self::bitor_assign_ok(self, rhs)));
         self = self | rhs;
     }
 }
@@ -1398,7 +1398,7 @@ impl BitXor<i32> for i32 {
         needs(&A::Token, bound: @(A::bound(Self::bitxor_ok(self, rhs))))
         gives(@(Self::bitxor_ok(self, rhs)), @(widen(r) === self ^ rhs))
     {
-        let ok = unfold!(Self::bitxor_ok(self, rhs));
+        let ok = prove!(Self::bitxor_ok(self, rhs) === unfold!(Self::bitxor_ok(self, rhs)));
         self ^ rhs
     }
 }
@@ -1409,7 +1409,7 @@ impl BitXorAssign<i32> for i32 {
         needs(&A::Token, bound: @(A::bound(Self::bitxor_assign_ok(self, rhs))))
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
-        let ok = unfold!(Self::bitxor_assign_ok(self, rhs));
+        let ok = prove!(Self::bitxor_assign_ok(self, rhs) === unfold!(Self::bitxor_assign_ok(self, rhs)));
         self = self ^ rhs;
     }
 }
@@ -1431,7 +1431,7 @@ impl Not for i32 {
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
-        let value = unfold!(Self::not_value(self));
+        let value = prove!(Self::not_value(self) === unfold!(Self::not_value(self)));
         !self
     }
 }
@@ -1442,70 +1442,70 @@ impl Not for i32 {
 // implementations' context (`logic.unfold.context`), so it may open them.
 impl i32 {
     pub logic fn add_ok_eq(a: Int, b: Int) -> @(Self::add_ok(a, b) === (0 - pow2(31) <= a + b && a + b < pow2(31))) {
-        unfold!(Self::add_ok(a, b))
+        prove!(Self::add_ok(a, b) === unfold!(Self::add_ok(a, b)))
     }
     pub logic fn add_assign_ok_eq(a: Int, b: Int) -> @(Self::add_assign_ok(a, b) === (0 - pow2(31) <= a + b && a + b < pow2(31))) {
-        unfold!(Self::add_assign_ok(a, b))
+        prove!(Self::add_assign_ok(a, b) === unfold!(Self::add_assign_ok(a, b)))
     }
     pub logic fn sub_ok_eq(a: Int, b: Int) -> @(Self::sub_ok(a, b) === (0 - pow2(31) <= a - b && a - b < pow2(31))) {
-        unfold!(Self::sub_ok(a, b))
+        prove!(Self::sub_ok(a, b) === unfold!(Self::sub_ok(a, b)))
     }
     pub logic fn sub_assign_ok_eq(a: Int, b: Int) -> @(Self::sub_assign_ok(a, b) === (0 - pow2(31) <= a - b && a - b < pow2(31))) {
-        unfold!(Self::sub_assign_ok(a, b))
+        prove!(Self::sub_assign_ok(a, b) === unfold!(Self::sub_assign_ok(a, b)))
     }
     pub logic fn mul_ok_eq(a: Int, b: Int) -> @(Self::mul_ok(a, b) === (0 - pow2(31) <= a * b && a * b < pow2(31))) {
-        unfold!(Self::mul_ok(a, b))
+        prove!(Self::mul_ok(a, b) === unfold!(Self::mul_ok(a, b)))
     }
     pub logic fn mul_assign_ok_eq(a: Int, b: Int) -> @(Self::mul_assign_ok(a, b) === (0 - pow2(31) <= a * b && a * b < pow2(31))) {
-        unfold!(Self::mul_assign_ok(a, b))
+        prove!(Self::mul_assign_ok(a, b) === unfold!(Self::mul_assign_ok(a, b)))
     }
     pub logic fn div_ok_eq(a: Int, b: Int) -> @(Self::div_ok(a, b) === (b != 0 && !(a == 0 - pow2(31) && b == 0 - 1))) {
-        unfold!(Self::div_ok(a, b))
+        prove!(Self::div_ok(a, b) === unfold!(Self::div_ok(a, b)))
     }
     pub logic fn div_assign_ok_eq(a: Int, b: Int) -> @(Self::div_assign_ok(a, b) === (b != 0 && !(a == 0 - pow2(31) && b == 0 - 1))) {
-        unfold!(Self::div_assign_ok(a, b))
+        prove!(Self::div_assign_ok(a, b) === unfold!(Self::div_assign_ok(a, b)))
     }
     pub logic fn rem_ok_eq(a: Int, b: Int) -> @(Self::rem_ok(a, b) === (b != 0 && !(a == 0 - pow2(31) && b == 0 - 1))) {
-        unfold!(Self::rem_ok(a, b))
+        prove!(Self::rem_ok(a, b) === unfold!(Self::rem_ok(a, b)))
     }
     pub logic fn rem_assign_ok_eq(a: Int, b: Int) -> @(Self::rem_assign_ok(a, b) === (b != 0 && !(a == 0 - pow2(31) && b == 0 - 1))) {
-        unfold!(Self::rem_assign_ok(a, b))
+        prove!(Self::rem_assign_ok(a, b) === unfold!(Self::rem_assign_ok(a, b)))
     }
     pub logic fn shl_ok_eq(a: Int, b: Nat) -> @(Self::shl_ok(a, b) === (0 - pow2(31) <= a * pow2(b) && a * pow2(b) < pow2(31))) {
-        unfold!(Self::shl_ok(a, b))
+        prove!(Self::shl_ok(a, b) === unfold!(Self::shl_ok(a, b)))
     }
     pub logic fn shl_assign_ok_eq(a: Int, b: Nat) -> @(Self::shl_assign_ok(a, b) === (0 - pow2(31) <= a * pow2(b) && a * pow2(b) < pow2(31))) {
-        unfold!(Self::shl_assign_ok(a, b))
+        prove!(Self::shl_assign_ok(a, b) === unfold!(Self::shl_assign_ok(a, b)))
     }
     pub logic fn shr_ok_eq(a: Int, b: Nat) -> @(Self::shr_ok(a, b) === (true)) {
-        unfold!(Self::shr_ok(a, b))
+        prove!(Self::shr_ok(a, b) === unfold!(Self::shr_ok(a, b)))
     }
     pub logic fn shr_assign_ok_eq(a: Int, b: Nat) -> @(Self::shr_assign_ok(a, b) === (true)) {
-        unfold!(Self::shr_assign_ok(a, b))
+        prove!(Self::shr_assign_ok(a, b) === unfold!(Self::shr_assign_ok(a, b)))
     }
     pub logic fn bitand_ok_eq(a: Int, b: Int) -> @(Self::bitand_ok(a, b) === (true)) {
-        unfold!(Self::bitand_ok(a, b))
+        prove!(Self::bitand_ok(a, b) === unfold!(Self::bitand_ok(a, b)))
     }
     pub logic fn bitand_assign_ok_eq(a: Int, b: Int) -> @(Self::bitand_assign_ok(a, b) === (true)) {
-        unfold!(Self::bitand_assign_ok(a, b))
+        prove!(Self::bitand_assign_ok(a, b) === unfold!(Self::bitand_assign_ok(a, b)))
     }
     pub logic fn bitor_ok_eq(a: Int, b: Int) -> @(Self::bitor_ok(a, b) === (true)) {
-        unfold!(Self::bitor_ok(a, b))
+        prove!(Self::bitor_ok(a, b) === unfold!(Self::bitor_ok(a, b)))
     }
     pub logic fn bitor_assign_ok_eq(a: Int, b: Int) -> @(Self::bitor_assign_ok(a, b) === (true)) {
-        unfold!(Self::bitor_assign_ok(a, b))
+        prove!(Self::bitor_assign_ok(a, b) === unfold!(Self::bitor_assign_ok(a, b)))
     }
     pub logic fn bitxor_ok_eq(a: Int, b: Int) -> @(Self::bitxor_ok(a, b) === (true)) {
-        unfold!(Self::bitxor_ok(a, b))
+        prove!(Self::bitxor_ok(a, b) === unfold!(Self::bitxor_ok(a, b)))
     }
     pub logic fn bitxor_assign_ok_eq(a: Int, b: Int) -> @(Self::bitxor_assign_ok(a, b) === (true)) {
-        unfold!(Self::bitxor_assign_ok(a, b))
+        prove!(Self::bitxor_assign_ok(a, b) === unfold!(Self::bitxor_assign_ok(a, b)))
     }
     pub logic fn neg_ok_eq(a: Int) -> @(Self::neg_ok(a) === (a != 0 - pow2(31))) {
-        unfold!(Self::neg_ok(a))
+        prove!(Self::neg_ok(a) === unfold!(Self::neg_ok(a)))
     }
     pub logic fn not_value_eq(a: Int) -> @(Self::not_value(a) === !a) {
-        unfold!(Self::not_value(a))
+        prove!(Self::not_value(a) === unfold!(Self::not_value(a)))
     }
 }
 
@@ -1712,8 +1712,8 @@ impl AddAssign<i64> for i64 {
         needs(&A::Token, bound: @(A::bound(Self::add_assign_ok(self, rhs))))
         gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs))
     {
-        let ok = unfold!(Self::add_assign_ok(self, rhs));
-        let op = unfold!(<i64 as Add<i64>>::add_ok(self, rhs));
+        let ok = prove!(Self::add_assign_ok(self, rhs) === unfold!(Self::add_assign_ok(self, rhs)));
+        let op = prove!(<i64 as Add<i64>>::add_ok(self, rhs) === unfold!(<i64 as Add<i64>>::add_ok(self, rhs)));
         self = self.add<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -1733,8 +1733,8 @@ impl SubAssign<i64> for i64 {
         needs(&A::Token, bound: @(A::bound(Self::sub_assign_ok(self, rhs))))
         gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs))
     {
-        let ok = unfold!(Self::sub_assign_ok(self, rhs));
-        let op = unfold!(<i64 as Sub<i64>>::sub_ok(self, rhs));
+        let ok = prove!(Self::sub_assign_ok(self, rhs) === unfold!(Self::sub_assign_ok(self, rhs)));
+        let op = prove!(<i64 as Sub<i64>>::sub_ok(self, rhs) === unfold!(<i64 as Sub<i64>>::sub_ok(self, rhs)));
         self = self.sub<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -1754,8 +1754,8 @@ impl MulAssign<i64> for i64 {
         needs(&A::Token, bound: @(A::bound(Self::mul_assign_ok(self, rhs))))
         gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs))
     {
-        let ok = unfold!(Self::mul_assign_ok(self, rhs));
-        let op = unfold!(<i64 as Mul<i64>>::mul_ok(self, rhs));
+        let ok = prove!(Self::mul_assign_ok(self, rhs) === unfold!(Self::mul_assign_ok(self, rhs)));
+        let op = prove!(<i64 as Mul<i64>>::mul_ok(self, rhs) === unfold!(<i64 as Mul<i64>>::mul_ok(self, rhs)));
         self = self.mul<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -1775,8 +1775,8 @@ impl DivAssign<i64> for i64 {
         needs(&A::Token, bound: @(A::bound(Self::div_assign_ok(self, rhs))))
         gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs))
     {
-        let ok = unfold!(Self::div_assign_ok(self, rhs));
-        let op = unfold!(<i64 as Div<i64>>::div_ok(self, rhs));
+        let ok = prove!(Self::div_assign_ok(self, rhs) === unfold!(Self::div_assign_ok(self, rhs)));
+        let op = prove!(<i64 as Div<i64>>::div_ok(self, rhs) === unfold!(<i64 as Div<i64>>::div_ok(self, rhs)));
         self = self.div<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -1796,8 +1796,8 @@ impl RemAssign<i64> for i64 {
         needs(&A::Token, bound: @(A::bound(Self::rem_assign_ok(self, rhs))))
         gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs))
     {
-        let ok = unfold!(Self::rem_assign_ok(self, rhs));
-        let op = unfold!(<i64 as Rem<i64>>::rem_ok(self, rhs));
+        let ok = prove!(Self::rem_assign_ok(self, rhs) === unfold!(Self::rem_assign_ok(self, rhs)));
+        let op = prove!(<i64 as Rem<i64>>::rem_ok(self, rhs) === unfold!(<i64 as Rem<i64>>::rem_ok(self, rhs)));
         self = self.rem<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -1817,8 +1817,8 @@ impl ShlAssign<u32> for i64 {
         needs(&A::Token, bound: @(A::bound(Self::shl_assign_ok(self, rhs))))
         gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs))
     {
-        let ok = unfold!(Self::shl_assign_ok(self, rhs));
-        let op = unfold!(<i64 as Shl<u32>>::shl_ok(self, rhs));
+        let ok = prove!(Self::shl_assign_ok(self, rhs) === unfold!(Self::shl_assign_ok(self, rhs)));
+        let op = prove!(<i64 as Shl<u32>>::shl_ok(self, rhs) === unfold!(<i64 as Shl<u32>>::shl_ok(self, rhs)));
         self = self.shl<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -1830,7 +1830,7 @@ impl Shr<u32> for i64 {
         needs(&A::Token, bound: @(A::bound(Self::shr_ok(self, rhs))))
         gives(@(Self::shr_ok(self, rhs)), @(widen(r) === self >> rhs))
     {
-        let ok = unfold!(Self::shr_ok(self, rhs));
+        let ok = prove!(Self::shr_ok(self, rhs) === unfold!(Self::shr_ok(self, rhs)));
         self >> rhs
     }
 }
@@ -1841,7 +1841,7 @@ impl ShrAssign<u32> for i64 {
         needs(&A::Token, bound: @(A::bound(Self::shr_assign_ok(self, rhs))))
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
-        let ok = unfold!(Self::shr_assign_ok(self, rhs));
+        let ok = prove!(Self::shr_assign_ok(self, rhs) === unfold!(Self::shr_assign_ok(self, rhs)));
         self = self >> rhs;
     }
 }
@@ -1853,7 +1853,7 @@ impl BitAnd<i64> for i64 {
         needs(&A::Token, bound: @(A::bound(Self::bitand_ok(self, rhs))))
         gives(@(Self::bitand_ok(self, rhs)), @(widen(r) === self & rhs))
     {
-        let ok = unfold!(Self::bitand_ok(self, rhs));
+        let ok = prove!(Self::bitand_ok(self, rhs) === unfold!(Self::bitand_ok(self, rhs)));
         self & rhs
     }
 }
@@ -1864,7 +1864,7 @@ impl BitAndAssign<i64> for i64 {
         needs(&A::Token, bound: @(A::bound(Self::bitand_assign_ok(self, rhs))))
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
-        let ok = unfold!(Self::bitand_assign_ok(self, rhs));
+        let ok = prove!(Self::bitand_assign_ok(self, rhs) === unfold!(Self::bitand_assign_ok(self, rhs)));
         self = self & rhs;
     }
 }
@@ -1876,7 +1876,7 @@ impl BitOr<i64> for i64 {
         needs(&A::Token, bound: @(A::bound(Self::bitor_ok(self, rhs))))
         gives(@(Self::bitor_ok(self, rhs)), @(widen(r) === self | rhs))
     {
-        let ok = unfold!(Self::bitor_ok(self, rhs));
+        let ok = prove!(Self::bitor_ok(self, rhs) === unfold!(Self::bitor_ok(self, rhs)));
         self | rhs
     }
 }
@@ -1887,7 +1887,7 @@ impl BitOrAssign<i64> for i64 {
         needs(&A::Token, bound: @(A::bound(Self::bitor_assign_ok(self, rhs))))
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
-        let ok = unfold!(Self::bitor_assign_ok(self, rhs));
+        let ok = prove!(Self::bitor_assign_ok(self, rhs) === unfold!(Self::bitor_assign_ok(self, rhs)));
         self = self | rhs;
     }
 }
@@ -1899,7 +1899,7 @@ impl BitXor<i64> for i64 {
         needs(&A::Token, bound: @(A::bound(Self::bitxor_ok(self, rhs))))
         gives(@(Self::bitxor_ok(self, rhs)), @(widen(r) === self ^ rhs))
     {
-        let ok = unfold!(Self::bitxor_ok(self, rhs));
+        let ok = prove!(Self::bitxor_ok(self, rhs) === unfold!(Self::bitxor_ok(self, rhs)));
         self ^ rhs
     }
 }
@@ -1910,7 +1910,7 @@ impl BitXorAssign<i64> for i64 {
         needs(&A::Token, bound: @(A::bound(Self::bitxor_assign_ok(self, rhs))))
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
-        let ok = unfold!(Self::bitxor_assign_ok(self, rhs));
+        let ok = prove!(Self::bitxor_assign_ok(self, rhs) === unfold!(Self::bitxor_assign_ok(self, rhs)));
         self = self ^ rhs;
     }
 }
@@ -1932,7 +1932,7 @@ impl Not for i64 {
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
-        let value = unfold!(Self::not_value(self));
+        let value = prove!(Self::not_value(self) === unfold!(Self::not_value(self)));
         !self
     }
 }
@@ -1943,70 +1943,70 @@ impl Not for i64 {
 // implementations' context (`logic.unfold.context`), so it may open them.
 impl i64 {
     pub logic fn add_ok_eq(a: Int, b: Int) -> @(Self::add_ok(a, b) === (0 - pow2(63) <= a + b && a + b < pow2(63))) {
-        unfold!(Self::add_ok(a, b))
+        prove!(Self::add_ok(a, b) === unfold!(Self::add_ok(a, b)))
     }
     pub logic fn add_assign_ok_eq(a: Int, b: Int) -> @(Self::add_assign_ok(a, b) === (0 - pow2(63) <= a + b && a + b < pow2(63))) {
-        unfold!(Self::add_assign_ok(a, b))
+        prove!(Self::add_assign_ok(a, b) === unfold!(Self::add_assign_ok(a, b)))
     }
     pub logic fn sub_ok_eq(a: Int, b: Int) -> @(Self::sub_ok(a, b) === (0 - pow2(63) <= a - b && a - b < pow2(63))) {
-        unfold!(Self::sub_ok(a, b))
+        prove!(Self::sub_ok(a, b) === unfold!(Self::sub_ok(a, b)))
     }
     pub logic fn sub_assign_ok_eq(a: Int, b: Int) -> @(Self::sub_assign_ok(a, b) === (0 - pow2(63) <= a - b && a - b < pow2(63))) {
-        unfold!(Self::sub_assign_ok(a, b))
+        prove!(Self::sub_assign_ok(a, b) === unfold!(Self::sub_assign_ok(a, b)))
     }
     pub logic fn mul_ok_eq(a: Int, b: Int) -> @(Self::mul_ok(a, b) === (0 - pow2(63) <= a * b && a * b < pow2(63))) {
-        unfold!(Self::mul_ok(a, b))
+        prove!(Self::mul_ok(a, b) === unfold!(Self::mul_ok(a, b)))
     }
     pub logic fn mul_assign_ok_eq(a: Int, b: Int) -> @(Self::mul_assign_ok(a, b) === (0 - pow2(63) <= a * b && a * b < pow2(63))) {
-        unfold!(Self::mul_assign_ok(a, b))
+        prove!(Self::mul_assign_ok(a, b) === unfold!(Self::mul_assign_ok(a, b)))
     }
     pub logic fn div_ok_eq(a: Int, b: Int) -> @(Self::div_ok(a, b) === (b != 0 && !(a == 0 - pow2(63) && b == 0 - 1))) {
-        unfold!(Self::div_ok(a, b))
+        prove!(Self::div_ok(a, b) === unfold!(Self::div_ok(a, b)))
     }
     pub logic fn div_assign_ok_eq(a: Int, b: Int) -> @(Self::div_assign_ok(a, b) === (b != 0 && !(a == 0 - pow2(63) && b == 0 - 1))) {
-        unfold!(Self::div_assign_ok(a, b))
+        prove!(Self::div_assign_ok(a, b) === unfold!(Self::div_assign_ok(a, b)))
     }
     pub logic fn rem_ok_eq(a: Int, b: Int) -> @(Self::rem_ok(a, b) === (b != 0 && !(a == 0 - pow2(63) && b == 0 - 1))) {
-        unfold!(Self::rem_ok(a, b))
+        prove!(Self::rem_ok(a, b) === unfold!(Self::rem_ok(a, b)))
     }
     pub logic fn rem_assign_ok_eq(a: Int, b: Int) -> @(Self::rem_assign_ok(a, b) === (b != 0 && !(a == 0 - pow2(63) && b == 0 - 1))) {
-        unfold!(Self::rem_assign_ok(a, b))
+        prove!(Self::rem_assign_ok(a, b) === unfold!(Self::rem_assign_ok(a, b)))
     }
     pub logic fn shl_ok_eq(a: Int, b: Nat) -> @(Self::shl_ok(a, b) === (0 - pow2(63) <= a * pow2(b) && a * pow2(b) < pow2(63))) {
-        unfold!(Self::shl_ok(a, b))
+        prove!(Self::shl_ok(a, b) === unfold!(Self::shl_ok(a, b)))
     }
     pub logic fn shl_assign_ok_eq(a: Int, b: Nat) -> @(Self::shl_assign_ok(a, b) === (0 - pow2(63) <= a * pow2(b) && a * pow2(b) < pow2(63))) {
-        unfold!(Self::shl_assign_ok(a, b))
+        prove!(Self::shl_assign_ok(a, b) === unfold!(Self::shl_assign_ok(a, b)))
     }
     pub logic fn shr_ok_eq(a: Int, b: Nat) -> @(Self::shr_ok(a, b) === (true)) {
-        unfold!(Self::shr_ok(a, b))
+        prove!(Self::shr_ok(a, b) === unfold!(Self::shr_ok(a, b)))
     }
     pub logic fn shr_assign_ok_eq(a: Int, b: Nat) -> @(Self::shr_assign_ok(a, b) === (true)) {
-        unfold!(Self::shr_assign_ok(a, b))
+        prove!(Self::shr_assign_ok(a, b) === unfold!(Self::shr_assign_ok(a, b)))
     }
     pub logic fn bitand_ok_eq(a: Int, b: Int) -> @(Self::bitand_ok(a, b) === (true)) {
-        unfold!(Self::bitand_ok(a, b))
+        prove!(Self::bitand_ok(a, b) === unfold!(Self::bitand_ok(a, b)))
     }
     pub logic fn bitand_assign_ok_eq(a: Int, b: Int) -> @(Self::bitand_assign_ok(a, b) === (true)) {
-        unfold!(Self::bitand_assign_ok(a, b))
+        prove!(Self::bitand_assign_ok(a, b) === unfold!(Self::bitand_assign_ok(a, b)))
     }
     pub logic fn bitor_ok_eq(a: Int, b: Int) -> @(Self::bitor_ok(a, b) === (true)) {
-        unfold!(Self::bitor_ok(a, b))
+        prove!(Self::bitor_ok(a, b) === unfold!(Self::bitor_ok(a, b)))
     }
     pub logic fn bitor_assign_ok_eq(a: Int, b: Int) -> @(Self::bitor_assign_ok(a, b) === (true)) {
-        unfold!(Self::bitor_assign_ok(a, b))
+        prove!(Self::bitor_assign_ok(a, b) === unfold!(Self::bitor_assign_ok(a, b)))
     }
     pub logic fn bitxor_ok_eq(a: Int, b: Int) -> @(Self::bitxor_ok(a, b) === (true)) {
-        unfold!(Self::bitxor_ok(a, b))
+        prove!(Self::bitxor_ok(a, b) === unfold!(Self::bitxor_ok(a, b)))
     }
     pub logic fn bitxor_assign_ok_eq(a: Int, b: Int) -> @(Self::bitxor_assign_ok(a, b) === (true)) {
-        unfold!(Self::bitxor_assign_ok(a, b))
+        prove!(Self::bitxor_assign_ok(a, b) === unfold!(Self::bitxor_assign_ok(a, b)))
     }
     pub logic fn neg_ok_eq(a: Int) -> @(Self::neg_ok(a) === (a != 0 - pow2(63))) {
-        unfold!(Self::neg_ok(a))
+        prove!(Self::neg_ok(a) === unfold!(Self::neg_ok(a)))
     }
     pub logic fn not_value_eq(a: Int) -> @(Self::not_value(a) === !a) {
-        unfold!(Self::not_value(a))
+        prove!(Self::not_value(a) === unfold!(Self::not_value(a)))
     }
 }
 
@@ -2213,8 +2213,8 @@ impl AddAssign<i8> for i8 {
         needs(&A::Token, bound: @(A::bound(Self::add_assign_ok(self, rhs))))
         gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs))
     {
-        let ok = unfold!(Self::add_assign_ok(self, rhs));
-        let op = unfold!(<i8 as Add<i8>>::add_ok(self, rhs));
+        let ok = prove!(Self::add_assign_ok(self, rhs) === unfold!(Self::add_assign_ok(self, rhs)));
+        let op = prove!(<i8 as Add<i8>>::add_ok(self, rhs) === unfold!(<i8 as Add<i8>>::add_ok(self, rhs)));
         self = self.add<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -2234,8 +2234,8 @@ impl SubAssign<i8> for i8 {
         needs(&A::Token, bound: @(A::bound(Self::sub_assign_ok(self, rhs))))
         gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs))
     {
-        let ok = unfold!(Self::sub_assign_ok(self, rhs));
-        let op = unfold!(<i8 as Sub<i8>>::sub_ok(self, rhs));
+        let ok = prove!(Self::sub_assign_ok(self, rhs) === unfold!(Self::sub_assign_ok(self, rhs)));
+        let op = prove!(<i8 as Sub<i8>>::sub_ok(self, rhs) === unfold!(<i8 as Sub<i8>>::sub_ok(self, rhs)));
         self = self.sub<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -2255,8 +2255,8 @@ impl MulAssign<i8> for i8 {
         needs(&A::Token, bound: @(A::bound(Self::mul_assign_ok(self, rhs))))
         gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs))
     {
-        let ok = unfold!(Self::mul_assign_ok(self, rhs));
-        let op = unfold!(<i8 as Mul<i8>>::mul_ok(self, rhs));
+        let ok = prove!(Self::mul_assign_ok(self, rhs) === unfold!(Self::mul_assign_ok(self, rhs)));
+        let op = prove!(<i8 as Mul<i8>>::mul_ok(self, rhs) === unfold!(<i8 as Mul<i8>>::mul_ok(self, rhs)));
         self = self.mul<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -2276,8 +2276,8 @@ impl DivAssign<i8> for i8 {
         needs(&A::Token, bound: @(A::bound(Self::div_assign_ok(self, rhs))))
         gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs))
     {
-        let ok = unfold!(Self::div_assign_ok(self, rhs));
-        let op = unfold!(<i8 as Div<i8>>::div_ok(self, rhs));
+        let ok = prove!(Self::div_assign_ok(self, rhs) === unfold!(Self::div_assign_ok(self, rhs)));
+        let op = prove!(<i8 as Div<i8>>::div_ok(self, rhs) === unfold!(<i8 as Div<i8>>::div_ok(self, rhs)));
         self = self.div<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -2297,8 +2297,8 @@ impl RemAssign<i8> for i8 {
         needs(&A::Token, bound: @(A::bound(Self::rem_assign_ok(self, rhs))))
         gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs))
     {
-        let ok = unfold!(Self::rem_assign_ok(self, rhs));
-        let op = unfold!(<i8 as Rem<i8>>::rem_ok(self, rhs));
+        let ok = prove!(Self::rem_assign_ok(self, rhs) === unfold!(Self::rem_assign_ok(self, rhs)));
+        let op = prove!(<i8 as Rem<i8>>::rem_ok(self, rhs) === unfold!(<i8 as Rem<i8>>::rem_ok(self, rhs)));
         self = self.rem<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -2318,8 +2318,8 @@ impl ShlAssign<u32> for i8 {
         needs(&A::Token, bound: @(A::bound(Self::shl_assign_ok(self, rhs))))
         gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs))
     {
-        let ok = unfold!(Self::shl_assign_ok(self, rhs));
-        let op = unfold!(<i8 as Shl<u32>>::shl_ok(self, rhs));
+        let ok = prove!(Self::shl_assign_ok(self, rhs) === unfold!(Self::shl_assign_ok(self, rhs)));
+        let op = prove!(<i8 as Shl<u32>>::shl_ok(self, rhs) === unfold!(<i8 as Shl<u32>>::shl_ok(self, rhs)));
         self = self.shl<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -2331,7 +2331,7 @@ impl Shr<u32> for i8 {
         needs(&A::Token, bound: @(A::bound(Self::shr_ok(self, rhs))))
         gives(@(Self::shr_ok(self, rhs)), @(widen(r) === self >> rhs))
     {
-        let ok = unfold!(Self::shr_ok(self, rhs));
+        let ok = prove!(Self::shr_ok(self, rhs) === unfold!(Self::shr_ok(self, rhs)));
         self >> rhs
     }
 }
@@ -2342,7 +2342,7 @@ impl ShrAssign<u32> for i8 {
         needs(&A::Token, bound: @(A::bound(Self::shr_assign_ok(self, rhs))))
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
-        let ok = unfold!(Self::shr_assign_ok(self, rhs));
+        let ok = prove!(Self::shr_assign_ok(self, rhs) === unfold!(Self::shr_assign_ok(self, rhs)));
         self = self >> rhs;
     }
 }
@@ -2354,7 +2354,7 @@ impl BitAnd<i8> for i8 {
         needs(&A::Token, bound: @(A::bound(Self::bitand_ok(self, rhs))))
         gives(@(Self::bitand_ok(self, rhs)), @(widen(r) === self & rhs))
     {
-        let ok = unfold!(Self::bitand_ok(self, rhs));
+        let ok = prove!(Self::bitand_ok(self, rhs) === unfold!(Self::bitand_ok(self, rhs)));
         self & rhs
     }
 }
@@ -2365,7 +2365,7 @@ impl BitAndAssign<i8> for i8 {
         needs(&A::Token, bound: @(A::bound(Self::bitand_assign_ok(self, rhs))))
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
-        let ok = unfold!(Self::bitand_assign_ok(self, rhs));
+        let ok = prove!(Self::bitand_assign_ok(self, rhs) === unfold!(Self::bitand_assign_ok(self, rhs)));
         self = self & rhs;
     }
 }
@@ -2377,7 +2377,7 @@ impl BitOr<i8> for i8 {
         needs(&A::Token, bound: @(A::bound(Self::bitor_ok(self, rhs))))
         gives(@(Self::bitor_ok(self, rhs)), @(widen(r) === self | rhs))
     {
-        let ok = unfold!(Self::bitor_ok(self, rhs));
+        let ok = prove!(Self::bitor_ok(self, rhs) === unfold!(Self::bitor_ok(self, rhs)));
         self | rhs
     }
 }
@@ -2388,7 +2388,7 @@ impl BitOrAssign<i8> for i8 {
         needs(&A::Token, bound: @(A::bound(Self::bitor_assign_ok(self, rhs))))
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
-        let ok = unfold!(Self::bitor_assign_ok(self, rhs));
+        let ok = prove!(Self::bitor_assign_ok(self, rhs) === unfold!(Self::bitor_assign_ok(self, rhs)));
         self = self | rhs;
     }
 }
@@ -2400,7 +2400,7 @@ impl BitXor<i8> for i8 {
         needs(&A::Token, bound: @(A::bound(Self::bitxor_ok(self, rhs))))
         gives(@(Self::bitxor_ok(self, rhs)), @(widen(r) === self ^ rhs))
     {
-        let ok = unfold!(Self::bitxor_ok(self, rhs));
+        let ok = prove!(Self::bitxor_ok(self, rhs) === unfold!(Self::bitxor_ok(self, rhs)));
         self ^ rhs
     }
 }
@@ -2411,7 +2411,7 @@ impl BitXorAssign<i8> for i8 {
         needs(&A::Token, bound: @(A::bound(Self::bitxor_assign_ok(self, rhs))))
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
-        let ok = unfold!(Self::bitxor_assign_ok(self, rhs));
+        let ok = prove!(Self::bitxor_assign_ok(self, rhs) === unfold!(Self::bitxor_assign_ok(self, rhs)));
         self = self ^ rhs;
     }
 }
@@ -2433,7 +2433,7 @@ impl Not for i8 {
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
-        let value = unfold!(Self::not_value(self));
+        let value = prove!(Self::not_value(self) === unfold!(Self::not_value(self)));
         !self
     }
 }
@@ -2444,70 +2444,70 @@ impl Not for i8 {
 // implementations' context (`logic.unfold.context`), so it may open them.
 impl i8 {
     pub logic fn add_ok_eq(a: Int, b: Int) -> @(Self::add_ok(a, b) === (0 - pow2(7) <= a + b && a + b < pow2(7))) {
-        unfold!(Self::add_ok(a, b))
+        prove!(Self::add_ok(a, b) === unfold!(Self::add_ok(a, b)))
     }
     pub logic fn add_assign_ok_eq(a: Int, b: Int) -> @(Self::add_assign_ok(a, b) === (0 - pow2(7) <= a + b && a + b < pow2(7))) {
-        unfold!(Self::add_assign_ok(a, b))
+        prove!(Self::add_assign_ok(a, b) === unfold!(Self::add_assign_ok(a, b)))
     }
     pub logic fn sub_ok_eq(a: Int, b: Int) -> @(Self::sub_ok(a, b) === (0 - pow2(7) <= a - b && a - b < pow2(7))) {
-        unfold!(Self::sub_ok(a, b))
+        prove!(Self::sub_ok(a, b) === unfold!(Self::sub_ok(a, b)))
     }
     pub logic fn sub_assign_ok_eq(a: Int, b: Int) -> @(Self::sub_assign_ok(a, b) === (0 - pow2(7) <= a - b && a - b < pow2(7))) {
-        unfold!(Self::sub_assign_ok(a, b))
+        prove!(Self::sub_assign_ok(a, b) === unfold!(Self::sub_assign_ok(a, b)))
     }
     pub logic fn mul_ok_eq(a: Int, b: Int) -> @(Self::mul_ok(a, b) === (0 - pow2(7) <= a * b && a * b < pow2(7))) {
-        unfold!(Self::mul_ok(a, b))
+        prove!(Self::mul_ok(a, b) === unfold!(Self::mul_ok(a, b)))
     }
     pub logic fn mul_assign_ok_eq(a: Int, b: Int) -> @(Self::mul_assign_ok(a, b) === (0 - pow2(7) <= a * b && a * b < pow2(7))) {
-        unfold!(Self::mul_assign_ok(a, b))
+        prove!(Self::mul_assign_ok(a, b) === unfold!(Self::mul_assign_ok(a, b)))
     }
     pub logic fn div_ok_eq(a: Int, b: Int) -> @(Self::div_ok(a, b) === (b != 0 && !(a == 0 - pow2(7) && b == 0 - 1))) {
-        unfold!(Self::div_ok(a, b))
+        prove!(Self::div_ok(a, b) === unfold!(Self::div_ok(a, b)))
     }
     pub logic fn div_assign_ok_eq(a: Int, b: Int) -> @(Self::div_assign_ok(a, b) === (b != 0 && !(a == 0 - pow2(7) && b == 0 - 1))) {
-        unfold!(Self::div_assign_ok(a, b))
+        prove!(Self::div_assign_ok(a, b) === unfold!(Self::div_assign_ok(a, b)))
     }
     pub logic fn rem_ok_eq(a: Int, b: Int) -> @(Self::rem_ok(a, b) === (b != 0 && !(a == 0 - pow2(7) && b == 0 - 1))) {
-        unfold!(Self::rem_ok(a, b))
+        prove!(Self::rem_ok(a, b) === unfold!(Self::rem_ok(a, b)))
     }
     pub logic fn rem_assign_ok_eq(a: Int, b: Int) -> @(Self::rem_assign_ok(a, b) === (b != 0 && !(a == 0 - pow2(7) && b == 0 - 1))) {
-        unfold!(Self::rem_assign_ok(a, b))
+        prove!(Self::rem_assign_ok(a, b) === unfold!(Self::rem_assign_ok(a, b)))
     }
     pub logic fn shl_ok_eq(a: Int, b: Nat) -> @(Self::shl_ok(a, b) === (0 - pow2(7) <= a * pow2(b) && a * pow2(b) < pow2(7))) {
-        unfold!(Self::shl_ok(a, b))
+        prove!(Self::shl_ok(a, b) === unfold!(Self::shl_ok(a, b)))
     }
     pub logic fn shl_assign_ok_eq(a: Int, b: Nat) -> @(Self::shl_assign_ok(a, b) === (0 - pow2(7) <= a * pow2(b) && a * pow2(b) < pow2(7))) {
-        unfold!(Self::shl_assign_ok(a, b))
+        prove!(Self::shl_assign_ok(a, b) === unfold!(Self::shl_assign_ok(a, b)))
     }
     pub logic fn shr_ok_eq(a: Int, b: Nat) -> @(Self::shr_ok(a, b) === (true)) {
-        unfold!(Self::shr_ok(a, b))
+        prove!(Self::shr_ok(a, b) === unfold!(Self::shr_ok(a, b)))
     }
     pub logic fn shr_assign_ok_eq(a: Int, b: Nat) -> @(Self::shr_assign_ok(a, b) === (true)) {
-        unfold!(Self::shr_assign_ok(a, b))
+        prove!(Self::shr_assign_ok(a, b) === unfold!(Self::shr_assign_ok(a, b)))
     }
     pub logic fn bitand_ok_eq(a: Int, b: Int) -> @(Self::bitand_ok(a, b) === (true)) {
-        unfold!(Self::bitand_ok(a, b))
+        prove!(Self::bitand_ok(a, b) === unfold!(Self::bitand_ok(a, b)))
     }
     pub logic fn bitand_assign_ok_eq(a: Int, b: Int) -> @(Self::bitand_assign_ok(a, b) === (true)) {
-        unfold!(Self::bitand_assign_ok(a, b))
+        prove!(Self::bitand_assign_ok(a, b) === unfold!(Self::bitand_assign_ok(a, b)))
     }
     pub logic fn bitor_ok_eq(a: Int, b: Int) -> @(Self::bitor_ok(a, b) === (true)) {
-        unfold!(Self::bitor_ok(a, b))
+        prove!(Self::bitor_ok(a, b) === unfold!(Self::bitor_ok(a, b)))
     }
     pub logic fn bitor_assign_ok_eq(a: Int, b: Int) -> @(Self::bitor_assign_ok(a, b) === (true)) {
-        unfold!(Self::bitor_assign_ok(a, b))
+        prove!(Self::bitor_assign_ok(a, b) === unfold!(Self::bitor_assign_ok(a, b)))
     }
     pub logic fn bitxor_ok_eq(a: Int, b: Int) -> @(Self::bitxor_ok(a, b) === (true)) {
-        unfold!(Self::bitxor_ok(a, b))
+        prove!(Self::bitxor_ok(a, b) === unfold!(Self::bitxor_ok(a, b)))
     }
     pub logic fn bitxor_assign_ok_eq(a: Int, b: Int) -> @(Self::bitxor_assign_ok(a, b) === (true)) {
-        unfold!(Self::bitxor_assign_ok(a, b))
+        prove!(Self::bitxor_assign_ok(a, b) === unfold!(Self::bitxor_assign_ok(a, b)))
     }
     pub logic fn neg_ok_eq(a: Int) -> @(Self::neg_ok(a) === (a != 0 - pow2(7))) {
-        unfold!(Self::neg_ok(a))
+        prove!(Self::neg_ok(a) === unfold!(Self::neg_ok(a)))
     }
     pub logic fn not_value_eq(a: Int) -> @(Self::not_value(a) === !a) {
-        unfold!(Self::not_value(a))
+        prove!(Self::not_value(a) === unfold!(Self::not_value(a)))
     }
 }
 
@@ -2714,8 +2714,8 @@ impl AddAssign<isize> for isize {
         needs(&A::Token, bound: @(A::bound(Self::add_assign_ok(self, rhs))))
         gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs))
     {
-        let ok = unfold!(Self::add_assign_ok(self, rhs));
-        let op = unfold!(<isize as Add<isize>>::add_ok(self, rhs));
+        let ok = prove!(Self::add_assign_ok(self, rhs) === unfold!(Self::add_assign_ok(self, rhs)));
+        let op = prove!(<isize as Add<isize>>::add_ok(self, rhs) === unfold!(<isize as Add<isize>>::add_ok(self, rhs)));
         self = self.add<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -2735,8 +2735,8 @@ impl SubAssign<isize> for isize {
         needs(&A::Token, bound: @(A::bound(Self::sub_assign_ok(self, rhs))))
         gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs))
     {
-        let ok = unfold!(Self::sub_assign_ok(self, rhs));
-        let op = unfold!(<isize as Sub<isize>>::sub_ok(self, rhs));
+        let ok = prove!(Self::sub_assign_ok(self, rhs) === unfold!(Self::sub_assign_ok(self, rhs)));
+        let op = prove!(<isize as Sub<isize>>::sub_ok(self, rhs) === unfold!(<isize as Sub<isize>>::sub_ok(self, rhs)));
         self = self.sub<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -2756,8 +2756,8 @@ impl MulAssign<isize> for isize {
         needs(&A::Token, bound: @(A::bound(Self::mul_assign_ok(self, rhs))))
         gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs))
     {
-        let ok = unfold!(Self::mul_assign_ok(self, rhs));
-        let op = unfold!(<isize as Mul<isize>>::mul_ok(self, rhs));
+        let ok = prove!(Self::mul_assign_ok(self, rhs) === unfold!(Self::mul_assign_ok(self, rhs)));
+        let op = prove!(<isize as Mul<isize>>::mul_ok(self, rhs) === unfold!(<isize as Mul<isize>>::mul_ok(self, rhs)));
         self = self.mul<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -2777,8 +2777,8 @@ impl DivAssign<isize> for isize {
         needs(&A::Token, bound: @(A::bound(Self::div_assign_ok(self, rhs))))
         gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs))
     {
-        let ok = unfold!(Self::div_assign_ok(self, rhs));
-        let op = unfold!(<isize as Div<isize>>::div_ok(self, rhs));
+        let ok = prove!(Self::div_assign_ok(self, rhs) === unfold!(Self::div_assign_ok(self, rhs)));
+        let op = prove!(<isize as Div<isize>>::div_ok(self, rhs) === unfold!(<isize as Div<isize>>::div_ok(self, rhs)));
         self = self.div<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -2798,8 +2798,8 @@ impl RemAssign<isize> for isize {
         needs(&A::Token, bound: @(A::bound(Self::rem_assign_ok(self, rhs))))
         gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs))
     {
-        let ok = unfold!(Self::rem_assign_ok(self, rhs));
-        let op = unfold!(<isize as Rem<isize>>::rem_ok(self, rhs));
+        let ok = prove!(Self::rem_assign_ok(self, rhs) === unfold!(Self::rem_assign_ok(self, rhs)));
+        let op = prove!(<isize as Rem<isize>>::rem_ok(self, rhs) === unfold!(<isize as Rem<isize>>::rem_ok(self, rhs)));
         self = self.rem<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -2819,8 +2819,8 @@ impl ShlAssign<u32> for isize {
         needs(&A::Token, bound: @(A::bound(Self::shl_assign_ok(self, rhs))))
         gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs))
     {
-        let ok = unfold!(Self::shl_assign_ok(self, rhs));
-        let op = unfold!(<isize as Shl<u32>>::shl_ok(self, rhs));
+        let ok = prove!(Self::shl_assign_ok(self, rhs) === unfold!(Self::shl_assign_ok(self, rhs)));
+        let op = prove!(<isize as Shl<u32>>::shl_ok(self, rhs) === unfold!(<isize as Shl<u32>>::shl_ok(self, rhs)));
         self = self.shl<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -2832,7 +2832,7 @@ impl Shr<u32> for isize {
         needs(&A::Token, bound: @(A::bound(Self::shr_ok(self, rhs))))
         gives(@(Self::shr_ok(self, rhs)), @(widen(r) === self >> rhs))
     {
-        let ok = unfold!(Self::shr_ok(self, rhs));
+        let ok = prove!(Self::shr_ok(self, rhs) === unfold!(Self::shr_ok(self, rhs)));
         self >> rhs
     }
 }
@@ -2843,7 +2843,7 @@ impl ShrAssign<u32> for isize {
         needs(&A::Token, bound: @(A::bound(Self::shr_assign_ok(self, rhs))))
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
-        let ok = unfold!(Self::shr_assign_ok(self, rhs));
+        let ok = prove!(Self::shr_assign_ok(self, rhs) === unfold!(Self::shr_assign_ok(self, rhs)));
         self = self >> rhs;
     }
 }
@@ -2855,7 +2855,7 @@ impl BitAnd<isize> for isize {
         needs(&A::Token, bound: @(A::bound(Self::bitand_ok(self, rhs))))
         gives(@(Self::bitand_ok(self, rhs)), @(widen(r) === self & rhs))
     {
-        let ok = unfold!(Self::bitand_ok(self, rhs));
+        let ok = prove!(Self::bitand_ok(self, rhs) === unfold!(Self::bitand_ok(self, rhs)));
         self & rhs
     }
 }
@@ -2866,7 +2866,7 @@ impl BitAndAssign<isize> for isize {
         needs(&A::Token, bound: @(A::bound(Self::bitand_assign_ok(self, rhs))))
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
-        let ok = unfold!(Self::bitand_assign_ok(self, rhs));
+        let ok = prove!(Self::bitand_assign_ok(self, rhs) === unfold!(Self::bitand_assign_ok(self, rhs)));
         self = self & rhs;
     }
 }
@@ -2878,7 +2878,7 @@ impl BitOr<isize> for isize {
         needs(&A::Token, bound: @(A::bound(Self::bitor_ok(self, rhs))))
         gives(@(Self::bitor_ok(self, rhs)), @(widen(r) === self | rhs))
     {
-        let ok = unfold!(Self::bitor_ok(self, rhs));
+        let ok = prove!(Self::bitor_ok(self, rhs) === unfold!(Self::bitor_ok(self, rhs)));
         self | rhs
     }
 }
@@ -2889,7 +2889,7 @@ impl BitOrAssign<isize> for isize {
         needs(&A::Token, bound: @(A::bound(Self::bitor_assign_ok(self, rhs))))
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
-        let ok = unfold!(Self::bitor_assign_ok(self, rhs));
+        let ok = prove!(Self::bitor_assign_ok(self, rhs) === unfold!(Self::bitor_assign_ok(self, rhs)));
         self = self | rhs;
     }
 }
@@ -2901,7 +2901,7 @@ impl BitXor<isize> for isize {
         needs(&A::Token, bound: @(A::bound(Self::bitxor_ok(self, rhs))))
         gives(@(Self::bitxor_ok(self, rhs)), @(widen(r) === self ^ rhs))
     {
-        let ok = unfold!(Self::bitxor_ok(self, rhs));
+        let ok = prove!(Self::bitxor_ok(self, rhs) === unfold!(Self::bitxor_ok(self, rhs)));
         self ^ rhs
     }
 }
@@ -2912,7 +2912,7 @@ impl BitXorAssign<isize> for isize {
         needs(&A::Token, bound: @(A::bound(Self::bitxor_assign_ok(self, rhs))))
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
-        let ok = unfold!(Self::bitxor_assign_ok(self, rhs));
+        let ok = prove!(Self::bitxor_assign_ok(self, rhs) === unfold!(Self::bitxor_assign_ok(self, rhs)));
         self = self ^ rhs;
     }
 }
@@ -2934,7 +2934,7 @@ impl Not for isize {
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
-        let value = unfold!(Self::not_value(self));
+        let value = prove!(Self::not_value(self) === unfold!(Self::not_value(self)));
         !self
     }
 }
@@ -2945,70 +2945,70 @@ impl Not for isize {
 // implementations' context (`logic.unfold.context`), so it may open them.
 impl isize {
     pub logic fn add_ok_eq(a: Int, b: Int) -> @(Self::add_ok(a, b) === (0 - pow2(63) <= a + b && a + b < pow2(63))) {
-        unfold!(Self::add_ok(a, b))
+        prove!(Self::add_ok(a, b) === unfold!(Self::add_ok(a, b)))
     }
     pub logic fn add_assign_ok_eq(a: Int, b: Int) -> @(Self::add_assign_ok(a, b) === (0 - pow2(63) <= a + b && a + b < pow2(63))) {
-        unfold!(Self::add_assign_ok(a, b))
+        prove!(Self::add_assign_ok(a, b) === unfold!(Self::add_assign_ok(a, b)))
     }
     pub logic fn sub_ok_eq(a: Int, b: Int) -> @(Self::sub_ok(a, b) === (0 - pow2(63) <= a - b && a - b < pow2(63))) {
-        unfold!(Self::sub_ok(a, b))
+        prove!(Self::sub_ok(a, b) === unfold!(Self::sub_ok(a, b)))
     }
     pub logic fn sub_assign_ok_eq(a: Int, b: Int) -> @(Self::sub_assign_ok(a, b) === (0 - pow2(63) <= a - b && a - b < pow2(63))) {
-        unfold!(Self::sub_assign_ok(a, b))
+        prove!(Self::sub_assign_ok(a, b) === unfold!(Self::sub_assign_ok(a, b)))
     }
     pub logic fn mul_ok_eq(a: Int, b: Int) -> @(Self::mul_ok(a, b) === (0 - pow2(63) <= a * b && a * b < pow2(63))) {
-        unfold!(Self::mul_ok(a, b))
+        prove!(Self::mul_ok(a, b) === unfold!(Self::mul_ok(a, b)))
     }
     pub logic fn mul_assign_ok_eq(a: Int, b: Int) -> @(Self::mul_assign_ok(a, b) === (0 - pow2(63) <= a * b && a * b < pow2(63))) {
-        unfold!(Self::mul_assign_ok(a, b))
+        prove!(Self::mul_assign_ok(a, b) === unfold!(Self::mul_assign_ok(a, b)))
     }
     pub logic fn div_ok_eq(a: Int, b: Int) -> @(Self::div_ok(a, b) === (b != 0 && !(a == 0 - pow2(63) && b == 0 - 1))) {
-        unfold!(Self::div_ok(a, b))
+        prove!(Self::div_ok(a, b) === unfold!(Self::div_ok(a, b)))
     }
     pub logic fn div_assign_ok_eq(a: Int, b: Int) -> @(Self::div_assign_ok(a, b) === (b != 0 && !(a == 0 - pow2(63) && b == 0 - 1))) {
-        unfold!(Self::div_assign_ok(a, b))
+        prove!(Self::div_assign_ok(a, b) === unfold!(Self::div_assign_ok(a, b)))
     }
     pub logic fn rem_ok_eq(a: Int, b: Int) -> @(Self::rem_ok(a, b) === (b != 0 && !(a == 0 - pow2(63) && b == 0 - 1))) {
-        unfold!(Self::rem_ok(a, b))
+        prove!(Self::rem_ok(a, b) === unfold!(Self::rem_ok(a, b)))
     }
     pub logic fn rem_assign_ok_eq(a: Int, b: Int) -> @(Self::rem_assign_ok(a, b) === (b != 0 && !(a == 0 - pow2(63) && b == 0 - 1))) {
-        unfold!(Self::rem_assign_ok(a, b))
+        prove!(Self::rem_assign_ok(a, b) === unfold!(Self::rem_assign_ok(a, b)))
     }
     pub logic fn shl_ok_eq(a: Int, b: Nat) -> @(Self::shl_ok(a, b) === (0 - pow2(63) <= a * pow2(b) && a * pow2(b) < pow2(63))) {
-        unfold!(Self::shl_ok(a, b))
+        prove!(Self::shl_ok(a, b) === unfold!(Self::shl_ok(a, b)))
     }
     pub logic fn shl_assign_ok_eq(a: Int, b: Nat) -> @(Self::shl_assign_ok(a, b) === (0 - pow2(63) <= a * pow2(b) && a * pow2(b) < pow2(63))) {
-        unfold!(Self::shl_assign_ok(a, b))
+        prove!(Self::shl_assign_ok(a, b) === unfold!(Self::shl_assign_ok(a, b)))
     }
     pub logic fn shr_ok_eq(a: Int, b: Nat) -> @(Self::shr_ok(a, b) === (true)) {
-        unfold!(Self::shr_ok(a, b))
+        prove!(Self::shr_ok(a, b) === unfold!(Self::shr_ok(a, b)))
     }
     pub logic fn shr_assign_ok_eq(a: Int, b: Nat) -> @(Self::shr_assign_ok(a, b) === (true)) {
-        unfold!(Self::shr_assign_ok(a, b))
+        prove!(Self::shr_assign_ok(a, b) === unfold!(Self::shr_assign_ok(a, b)))
     }
     pub logic fn bitand_ok_eq(a: Int, b: Int) -> @(Self::bitand_ok(a, b) === (true)) {
-        unfold!(Self::bitand_ok(a, b))
+        prove!(Self::bitand_ok(a, b) === unfold!(Self::bitand_ok(a, b)))
     }
     pub logic fn bitand_assign_ok_eq(a: Int, b: Int) -> @(Self::bitand_assign_ok(a, b) === (true)) {
-        unfold!(Self::bitand_assign_ok(a, b))
+        prove!(Self::bitand_assign_ok(a, b) === unfold!(Self::bitand_assign_ok(a, b)))
     }
     pub logic fn bitor_ok_eq(a: Int, b: Int) -> @(Self::bitor_ok(a, b) === (true)) {
-        unfold!(Self::bitor_ok(a, b))
+        prove!(Self::bitor_ok(a, b) === unfold!(Self::bitor_ok(a, b)))
     }
     pub logic fn bitor_assign_ok_eq(a: Int, b: Int) -> @(Self::bitor_assign_ok(a, b) === (true)) {
-        unfold!(Self::bitor_assign_ok(a, b))
+        prove!(Self::bitor_assign_ok(a, b) === unfold!(Self::bitor_assign_ok(a, b)))
     }
     pub logic fn bitxor_ok_eq(a: Int, b: Int) -> @(Self::bitxor_ok(a, b) === (true)) {
-        unfold!(Self::bitxor_ok(a, b))
+        prove!(Self::bitxor_ok(a, b) === unfold!(Self::bitxor_ok(a, b)))
     }
     pub logic fn bitxor_assign_ok_eq(a: Int, b: Int) -> @(Self::bitxor_assign_ok(a, b) === (true)) {
-        unfold!(Self::bitxor_assign_ok(a, b))
+        prove!(Self::bitxor_assign_ok(a, b) === unfold!(Self::bitxor_assign_ok(a, b)))
     }
     pub logic fn neg_ok_eq(a: Int) -> @(Self::neg_ok(a) === (a != 0 - pow2(63))) {
-        unfold!(Self::neg_ok(a))
+        prove!(Self::neg_ok(a) === unfold!(Self::neg_ok(a)))
     }
     pub logic fn not_value_eq(a: Int) -> @(Self::not_value(a) === !a) {
-        unfold!(Self::not_value(a))
+        prove!(Self::not_value(a) === unfold!(Self::not_value(a)))
     }
 }
 
@@ -3193,8 +3193,8 @@ impl AddAssign<u128> for u128 {
         needs(&A::Token, bound: @(A::bound(Self::add_assign_ok(self, rhs))))
         gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs))
     {
-        let ok = unfold!(Self::add_assign_ok(self, rhs));
-        let op = unfold!(<u128 as Add<u128>>::add_ok(self, rhs));
+        let ok = prove!(Self::add_assign_ok(self, rhs) === unfold!(Self::add_assign_ok(self, rhs)));
+        let op = prove!(<u128 as Add<u128>>::add_ok(self, rhs) === unfold!(<u128 as Add<u128>>::add_ok(self, rhs)));
         self = self.add<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -3214,8 +3214,8 @@ impl SubAssign<u128> for u128 {
         needs(&A::Token, bound: @(A::bound(Self::sub_assign_ok(self, rhs))))
         gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs))
     {
-        let ok = unfold!(Self::sub_assign_ok(self, rhs));
-        let op = unfold!(<u128 as Sub<u128>>::sub_ok(self, rhs));
+        let ok = prove!(Self::sub_assign_ok(self, rhs) === unfold!(Self::sub_assign_ok(self, rhs)));
+        let op = prove!(<u128 as Sub<u128>>::sub_ok(self, rhs) === unfold!(<u128 as Sub<u128>>::sub_ok(self, rhs)));
         self = self.sub<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -3235,8 +3235,8 @@ impl MulAssign<u128> for u128 {
         needs(&A::Token, bound: @(A::bound(Self::mul_assign_ok(self, rhs))))
         gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs))
     {
-        let ok = unfold!(Self::mul_assign_ok(self, rhs));
-        let op = unfold!(<u128 as Mul<u128>>::mul_ok(self, rhs));
+        let ok = prove!(Self::mul_assign_ok(self, rhs) === unfold!(Self::mul_assign_ok(self, rhs)));
+        let op = prove!(<u128 as Mul<u128>>::mul_ok(self, rhs) === unfold!(<u128 as Mul<u128>>::mul_ok(self, rhs)));
         self = self.mul<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -3256,8 +3256,8 @@ impl DivAssign<u128> for u128 {
         needs(&A::Token, bound: @(A::bound(Self::div_assign_ok(self, rhs))))
         gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs))
     {
-        let ok = unfold!(Self::div_assign_ok(self, rhs));
-        let op = unfold!(<u128 as Div<u128>>::div_ok(self, rhs));
+        let ok = prove!(Self::div_assign_ok(self, rhs) === unfold!(Self::div_assign_ok(self, rhs)));
+        let op = prove!(<u128 as Div<u128>>::div_ok(self, rhs) === unfold!(<u128 as Div<u128>>::div_ok(self, rhs)));
         self = self.div<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -3277,8 +3277,8 @@ impl RemAssign<u128> for u128 {
         needs(&A::Token, bound: @(A::bound(Self::rem_assign_ok(self, rhs))))
         gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs))
     {
-        let ok = unfold!(Self::rem_assign_ok(self, rhs));
-        let op = unfold!(<u128 as Rem<u128>>::rem_ok(self, rhs));
+        let ok = prove!(Self::rem_assign_ok(self, rhs) === unfold!(Self::rem_assign_ok(self, rhs)));
+        let op = prove!(<u128 as Rem<u128>>::rem_ok(self, rhs) === unfold!(<u128 as Rem<u128>>::rem_ok(self, rhs)));
         self = self.rem<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -3298,8 +3298,8 @@ impl ShlAssign<u32> for u128 {
         needs(&A::Token, bound: @(A::bound(Self::shl_assign_ok(self, rhs))))
         gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs))
     {
-        let ok = unfold!(Self::shl_assign_ok(self, rhs));
-        let op = unfold!(<u128 as Shl<u32>>::shl_ok(self, rhs));
+        let ok = prove!(Self::shl_assign_ok(self, rhs) === unfold!(Self::shl_assign_ok(self, rhs)));
+        let op = prove!(<u128 as Shl<u32>>::shl_ok(self, rhs) === unfold!(<u128 as Shl<u32>>::shl_ok(self, rhs)));
         self = self.shl<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -3311,7 +3311,7 @@ impl Shr<u32> for u128 {
         needs(&A::Token, bound: @(A::bound(Self::shr_ok(self, rhs))))
         gives(@(Self::shr_ok(self, rhs)), @(widen(r) === self >> rhs))
     {
-        let ok = unfold!(Self::shr_ok(self, rhs));
+        let ok = prove!(Self::shr_ok(self, rhs) === unfold!(Self::shr_ok(self, rhs)));
         self >> rhs
     }
 }
@@ -3322,7 +3322,7 @@ impl ShrAssign<u32> for u128 {
         needs(&A::Token, bound: @(A::bound(Self::shr_assign_ok(self, rhs))))
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
-        let ok = unfold!(Self::shr_assign_ok(self, rhs));
+        let ok = prove!(Self::shr_assign_ok(self, rhs) === unfold!(Self::shr_assign_ok(self, rhs)));
         self = self >> rhs;
     }
 }
@@ -3334,7 +3334,7 @@ impl BitAnd<u128> for u128 {
         needs(&A::Token, bound: @(A::bound(Self::bitand_ok(self, rhs))))
         gives(@(Self::bitand_ok(self, rhs)), @(widen(r) === self & rhs))
     {
-        let ok = unfold!(Self::bitand_ok(self, rhs));
+        let ok = prove!(Self::bitand_ok(self, rhs) === unfold!(Self::bitand_ok(self, rhs)));
         self & rhs
     }
 }
@@ -3345,7 +3345,7 @@ impl BitAndAssign<u128> for u128 {
         needs(&A::Token, bound: @(A::bound(Self::bitand_assign_ok(self, rhs))))
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
-        let ok = unfold!(Self::bitand_assign_ok(self, rhs));
+        let ok = prove!(Self::bitand_assign_ok(self, rhs) === unfold!(Self::bitand_assign_ok(self, rhs)));
         self = self & rhs;
     }
 }
@@ -3357,7 +3357,7 @@ impl BitOr<u128> for u128 {
         needs(&A::Token, bound: @(A::bound(Self::bitor_ok(self, rhs))))
         gives(@(Self::bitor_ok(self, rhs)), @(widen(r) === self | rhs))
     {
-        let ok = unfold!(Self::bitor_ok(self, rhs));
+        let ok = prove!(Self::bitor_ok(self, rhs) === unfold!(Self::bitor_ok(self, rhs)));
         self | rhs
     }
 }
@@ -3368,7 +3368,7 @@ impl BitOrAssign<u128> for u128 {
         needs(&A::Token, bound: @(A::bound(Self::bitor_assign_ok(self, rhs))))
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
-        let ok = unfold!(Self::bitor_assign_ok(self, rhs));
+        let ok = prove!(Self::bitor_assign_ok(self, rhs) === unfold!(Self::bitor_assign_ok(self, rhs)));
         self = self | rhs;
     }
 }
@@ -3380,7 +3380,7 @@ impl BitXor<u128> for u128 {
         needs(&A::Token, bound: @(A::bound(Self::bitxor_ok(self, rhs))))
         gives(@(Self::bitxor_ok(self, rhs)), @(widen(r) === self ^ rhs))
     {
-        let ok = unfold!(Self::bitxor_ok(self, rhs));
+        let ok = prove!(Self::bitxor_ok(self, rhs) === unfold!(Self::bitxor_ok(self, rhs)));
         self ^ rhs
     }
 }
@@ -3391,7 +3391,7 @@ impl BitXorAssign<u128> for u128 {
         needs(&A::Token, bound: @(A::bound(Self::bitxor_assign_ok(self, rhs))))
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
-        let ok = unfold!(Self::bitxor_assign_ok(self, rhs));
+        let ok = prove!(Self::bitxor_assign_ok(self, rhs) === unfold!(Self::bitxor_assign_ok(self, rhs)));
         self = self ^ rhs;
     }
 }
@@ -3405,7 +3405,7 @@ impl Not for u128 {
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
-        let value = unfold!(Self::not_value(self));
+        let value = prove!(Self::not_value(self) === unfold!(Self::not_value(self)));
         !self
     }
 }
@@ -3416,67 +3416,67 @@ impl Not for u128 {
 // implementations' context (`logic.unfold.context`), so it may open them.
 impl u128 {
     pub logic fn add_ok_eq(a: Nat, b: Nat) -> @(Self::add_ok(a, b) === (a + b < pow2(128))) {
-        unfold!(Self::add_ok(a, b))
+        prove!(Self::add_ok(a, b) === unfold!(Self::add_ok(a, b)))
     }
     pub logic fn add_assign_ok_eq(a: Nat, b: Nat) -> @(Self::add_assign_ok(a, b) === (a + b < pow2(128))) {
-        unfold!(Self::add_assign_ok(a, b))
+        prove!(Self::add_assign_ok(a, b) === unfold!(Self::add_assign_ok(a, b)))
     }
     pub logic fn sub_ok_eq(a: Nat, b: Nat) -> @(Self::sub_ok(a, b) === (b <= a)) {
-        unfold!(Self::sub_ok(a, b))
+        prove!(Self::sub_ok(a, b) === unfold!(Self::sub_ok(a, b)))
     }
     pub logic fn sub_assign_ok_eq(a: Nat, b: Nat) -> @(Self::sub_assign_ok(a, b) === (b <= a)) {
-        unfold!(Self::sub_assign_ok(a, b))
+        prove!(Self::sub_assign_ok(a, b) === unfold!(Self::sub_assign_ok(a, b)))
     }
     pub logic fn mul_ok_eq(a: Nat, b: Nat) -> @(Self::mul_ok(a, b) === (a * b < pow2(128))) {
-        unfold!(Self::mul_ok(a, b))
+        prove!(Self::mul_ok(a, b) === unfold!(Self::mul_ok(a, b)))
     }
     pub logic fn mul_assign_ok_eq(a: Nat, b: Nat) -> @(Self::mul_assign_ok(a, b) === (a * b < pow2(128))) {
-        unfold!(Self::mul_assign_ok(a, b))
+        prove!(Self::mul_assign_ok(a, b) === unfold!(Self::mul_assign_ok(a, b)))
     }
     pub logic fn div_ok_eq(a: Nat, b: Nat) -> @(Self::div_ok(a, b) === (b != 0)) {
-        unfold!(Self::div_ok(a, b))
+        prove!(Self::div_ok(a, b) === unfold!(Self::div_ok(a, b)))
     }
     pub logic fn div_assign_ok_eq(a: Nat, b: Nat) -> @(Self::div_assign_ok(a, b) === (b != 0)) {
-        unfold!(Self::div_assign_ok(a, b))
+        prove!(Self::div_assign_ok(a, b) === unfold!(Self::div_assign_ok(a, b)))
     }
     pub logic fn rem_ok_eq(a: Nat, b: Nat) -> @(Self::rem_ok(a, b) === (b != 0)) {
-        unfold!(Self::rem_ok(a, b))
+        prove!(Self::rem_ok(a, b) === unfold!(Self::rem_ok(a, b)))
     }
     pub logic fn rem_assign_ok_eq(a: Nat, b: Nat) -> @(Self::rem_assign_ok(a, b) === (b != 0)) {
-        unfold!(Self::rem_assign_ok(a, b))
+        prove!(Self::rem_assign_ok(a, b) === unfold!(Self::rem_assign_ok(a, b)))
     }
     pub logic fn shl_ok_eq(a: Nat, b: Nat) -> @(Self::shl_ok(a, b) === (a * pow2(b) < pow2(128))) {
-        unfold!(Self::shl_ok(a, b))
+        prove!(Self::shl_ok(a, b) === unfold!(Self::shl_ok(a, b)))
     }
     pub logic fn shl_assign_ok_eq(a: Nat, b: Nat) -> @(Self::shl_assign_ok(a, b) === (a * pow2(b) < pow2(128))) {
-        unfold!(Self::shl_assign_ok(a, b))
+        prove!(Self::shl_assign_ok(a, b) === unfold!(Self::shl_assign_ok(a, b)))
     }
     pub logic fn shr_ok_eq(a: Nat, b: Nat) -> @(Self::shr_ok(a, b) === (true)) {
-        unfold!(Self::shr_ok(a, b))
+        prove!(Self::shr_ok(a, b) === unfold!(Self::shr_ok(a, b)))
     }
     pub logic fn shr_assign_ok_eq(a: Nat, b: Nat) -> @(Self::shr_assign_ok(a, b) === (true)) {
-        unfold!(Self::shr_assign_ok(a, b))
+        prove!(Self::shr_assign_ok(a, b) === unfold!(Self::shr_assign_ok(a, b)))
     }
     pub logic fn bitand_ok_eq(a: Nat, b: Nat) -> @(Self::bitand_ok(a, b) === (true)) {
-        unfold!(Self::bitand_ok(a, b))
+        prove!(Self::bitand_ok(a, b) === unfold!(Self::bitand_ok(a, b)))
     }
     pub logic fn bitand_assign_ok_eq(a: Nat, b: Nat) -> @(Self::bitand_assign_ok(a, b) === (true)) {
-        unfold!(Self::bitand_assign_ok(a, b))
+        prove!(Self::bitand_assign_ok(a, b) === unfold!(Self::bitand_assign_ok(a, b)))
     }
     pub logic fn bitor_ok_eq(a: Nat, b: Nat) -> @(Self::bitor_ok(a, b) === (true)) {
-        unfold!(Self::bitor_ok(a, b))
+        prove!(Self::bitor_ok(a, b) === unfold!(Self::bitor_ok(a, b)))
     }
     pub logic fn bitor_assign_ok_eq(a: Nat, b: Nat) -> @(Self::bitor_assign_ok(a, b) === (true)) {
-        unfold!(Self::bitor_assign_ok(a, b))
+        prove!(Self::bitor_assign_ok(a, b) === unfold!(Self::bitor_assign_ok(a, b)))
     }
     pub logic fn bitxor_ok_eq(a: Nat, b: Nat) -> @(Self::bitxor_ok(a, b) === (true)) {
-        unfold!(Self::bitxor_ok(a, b))
+        prove!(Self::bitxor_ok(a, b) === unfold!(Self::bitxor_ok(a, b)))
     }
     pub logic fn bitxor_assign_ok_eq(a: Nat, b: Nat) -> @(Self::bitxor_assign_ok(a, b) === (true)) {
-        unfold!(Self::bitxor_assign_ok(a, b))
+        prove!(Self::bitxor_assign_ok(a, b) === unfold!(Self::bitxor_assign_ok(a, b)))
     }
     pub logic fn not_value_eq(a: Nat) -> @(Self::not_value(a) === a ^ 340282366920938463463374607431768211455) {
-        unfold!(Self::not_value(a))
+        prove!(Self::not_value(a) === unfold!(Self::not_value(a)))
     }
 }
 
@@ -3661,8 +3661,8 @@ impl AddAssign<u16> for u16 {
         needs(&A::Token, bound: @(A::bound(Self::add_assign_ok(self, rhs))))
         gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs))
     {
-        let ok = unfold!(Self::add_assign_ok(self, rhs));
-        let op = unfold!(<u16 as Add<u16>>::add_ok(self, rhs));
+        let ok = prove!(Self::add_assign_ok(self, rhs) === unfold!(Self::add_assign_ok(self, rhs)));
+        let op = prove!(<u16 as Add<u16>>::add_ok(self, rhs) === unfold!(<u16 as Add<u16>>::add_ok(self, rhs)));
         self = self.add<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -3682,8 +3682,8 @@ impl SubAssign<u16> for u16 {
         needs(&A::Token, bound: @(A::bound(Self::sub_assign_ok(self, rhs))))
         gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs))
     {
-        let ok = unfold!(Self::sub_assign_ok(self, rhs));
-        let op = unfold!(<u16 as Sub<u16>>::sub_ok(self, rhs));
+        let ok = prove!(Self::sub_assign_ok(self, rhs) === unfold!(Self::sub_assign_ok(self, rhs)));
+        let op = prove!(<u16 as Sub<u16>>::sub_ok(self, rhs) === unfold!(<u16 as Sub<u16>>::sub_ok(self, rhs)));
         self = self.sub<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -3703,8 +3703,8 @@ impl MulAssign<u16> for u16 {
         needs(&A::Token, bound: @(A::bound(Self::mul_assign_ok(self, rhs))))
         gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs))
     {
-        let ok = unfold!(Self::mul_assign_ok(self, rhs));
-        let op = unfold!(<u16 as Mul<u16>>::mul_ok(self, rhs));
+        let ok = prove!(Self::mul_assign_ok(self, rhs) === unfold!(Self::mul_assign_ok(self, rhs)));
+        let op = prove!(<u16 as Mul<u16>>::mul_ok(self, rhs) === unfold!(<u16 as Mul<u16>>::mul_ok(self, rhs)));
         self = self.mul<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -3724,8 +3724,8 @@ impl DivAssign<u16> for u16 {
         needs(&A::Token, bound: @(A::bound(Self::div_assign_ok(self, rhs))))
         gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs))
     {
-        let ok = unfold!(Self::div_assign_ok(self, rhs));
-        let op = unfold!(<u16 as Div<u16>>::div_ok(self, rhs));
+        let ok = prove!(Self::div_assign_ok(self, rhs) === unfold!(Self::div_assign_ok(self, rhs)));
+        let op = prove!(<u16 as Div<u16>>::div_ok(self, rhs) === unfold!(<u16 as Div<u16>>::div_ok(self, rhs)));
         self = self.div<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -3745,8 +3745,8 @@ impl RemAssign<u16> for u16 {
         needs(&A::Token, bound: @(A::bound(Self::rem_assign_ok(self, rhs))))
         gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs))
     {
-        let ok = unfold!(Self::rem_assign_ok(self, rhs));
-        let op = unfold!(<u16 as Rem<u16>>::rem_ok(self, rhs));
+        let ok = prove!(Self::rem_assign_ok(self, rhs) === unfold!(Self::rem_assign_ok(self, rhs)));
+        let op = prove!(<u16 as Rem<u16>>::rem_ok(self, rhs) === unfold!(<u16 as Rem<u16>>::rem_ok(self, rhs)));
         self = self.rem<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -3766,8 +3766,8 @@ impl ShlAssign<u32> for u16 {
         needs(&A::Token, bound: @(A::bound(Self::shl_assign_ok(self, rhs))))
         gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs))
     {
-        let ok = unfold!(Self::shl_assign_ok(self, rhs));
-        let op = unfold!(<u16 as Shl<u32>>::shl_ok(self, rhs));
+        let ok = prove!(Self::shl_assign_ok(self, rhs) === unfold!(Self::shl_assign_ok(self, rhs)));
+        let op = prove!(<u16 as Shl<u32>>::shl_ok(self, rhs) === unfold!(<u16 as Shl<u32>>::shl_ok(self, rhs)));
         self = self.shl<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -3779,7 +3779,7 @@ impl Shr<u32> for u16 {
         needs(&A::Token, bound: @(A::bound(Self::shr_ok(self, rhs))))
         gives(@(Self::shr_ok(self, rhs)), @(widen(r) === self >> rhs))
     {
-        let ok = unfold!(Self::shr_ok(self, rhs));
+        let ok = prove!(Self::shr_ok(self, rhs) === unfold!(Self::shr_ok(self, rhs)));
         self >> rhs
     }
 }
@@ -3790,7 +3790,7 @@ impl ShrAssign<u32> for u16 {
         needs(&A::Token, bound: @(A::bound(Self::shr_assign_ok(self, rhs))))
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
-        let ok = unfold!(Self::shr_assign_ok(self, rhs));
+        let ok = prove!(Self::shr_assign_ok(self, rhs) === unfold!(Self::shr_assign_ok(self, rhs)));
         self = self >> rhs;
     }
 }
@@ -3802,7 +3802,7 @@ impl BitAnd<u16> for u16 {
         needs(&A::Token, bound: @(A::bound(Self::bitand_ok(self, rhs))))
         gives(@(Self::bitand_ok(self, rhs)), @(widen(r) === self & rhs))
     {
-        let ok = unfold!(Self::bitand_ok(self, rhs));
+        let ok = prove!(Self::bitand_ok(self, rhs) === unfold!(Self::bitand_ok(self, rhs)));
         self & rhs
     }
 }
@@ -3813,7 +3813,7 @@ impl BitAndAssign<u16> for u16 {
         needs(&A::Token, bound: @(A::bound(Self::bitand_assign_ok(self, rhs))))
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
-        let ok = unfold!(Self::bitand_assign_ok(self, rhs));
+        let ok = prove!(Self::bitand_assign_ok(self, rhs) === unfold!(Self::bitand_assign_ok(self, rhs)));
         self = self & rhs;
     }
 }
@@ -3825,7 +3825,7 @@ impl BitOr<u16> for u16 {
         needs(&A::Token, bound: @(A::bound(Self::bitor_ok(self, rhs))))
         gives(@(Self::bitor_ok(self, rhs)), @(widen(r) === self | rhs))
     {
-        let ok = unfold!(Self::bitor_ok(self, rhs));
+        let ok = prove!(Self::bitor_ok(self, rhs) === unfold!(Self::bitor_ok(self, rhs)));
         self | rhs
     }
 }
@@ -3836,7 +3836,7 @@ impl BitOrAssign<u16> for u16 {
         needs(&A::Token, bound: @(A::bound(Self::bitor_assign_ok(self, rhs))))
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
-        let ok = unfold!(Self::bitor_assign_ok(self, rhs));
+        let ok = prove!(Self::bitor_assign_ok(self, rhs) === unfold!(Self::bitor_assign_ok(self, rhs)));
         self = self | rhs;
     }
 }
@@ -3848,7 +3848,7 @@ impl BitXor<u16> for u16 {
         needs(&A::Token, bound: @(A::bound(Self::bitxor_ok(self, rhs))))
         gives(@(Self::bitxor_ok(self, rhs)), @(widen(r) === self ^ rhs))
     {
-        let ok = unfold!(Self::bitxor_ok(self, rhs));
+        let ok = prove!(Self::bitxor_ok(self, rhs) === unfold!(Self::bitxor_ok(self, rhs)));
         self ^ rhs
     }
 }
@@ -3859,7 +3859,7 @@ impl BitXorAssign<u16> for u16 {
         needs(&A::Token, bound: @(A::bound(Self::bitxor_assign_ok(self, rhs))))
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
-        let ok = unfold!(Self::bitxor_assign_ok(self, rhs));
+        let ok = prove!(Self::bitxor_assign_ok(self, rhs) === unfold!(Self::bitxor_assign_ok(self, rhs)));
         self = self ^ rhs;
     }
 }
@@ -3873,7 +3873,7 @@ impl Not for u16 {
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
-        let value = unfold!(Self::not_value(self));
+        let value = prove!(Self::not_value(self) === unfold!(Self::not_value(self)));
         !self
     }
 }
@@ -3884,67 +3884,67 @@ impl Not for u16 {
 // implementations' context (`logic.unfold.context`), so it may open them.
 impl u16 {
     pub logic fn add_ok_eq(a: Nat, b: Nat) -> @(Self::add_ok(a, b) === (a + b < pow2(16))) {
-        unfold!(Self::add_ok(a, b))
+        prove!(Self::add_ok(a, b) === unfold!(Self::add_ok(a, b)))
     }
     pub logic fn add_assign_ok_eq(a: Nat, b: Nat) -> @(Self::add_assign_ok(a, b) === (a + b < pow2(16))) {
-        unfold!(Self::add_assign_ok(a, b))
+        prove!(Self::add_assign_ok(a, b) === unfold!(Self::add_assign_ok(a, b)))
     }
     pub logic fn sub_ok_eq(a: Nat, b: Nat) -> @(Self::sub_ok(a, b) === (b <= a)) {
-        unfold!(Self::sub_ok(a, b))
+        prove!(Self::sub_ok(a, b) === unfold!(Self::sub_ok(a, b)))
     }
     pub logic fn sub_assign_ok_eq(a: Nat, b: Nat) -> @(Self::sub_assign_ok(a, b) === (b <= a)) {
-        unfold!(Self::sub_assign_ok(a, b))
+        prove!(Self::sub_assign_ok(a, b) === unfold!(Self::sub_assign_ok(a, b)))
     }
     pub logic fn mul_ok_eq(a: Nat, b: Nat) -> @(Self::mul_ok(a, b) === (a * b < pow2(16))) {
-        unfold!(Self::mul_ok(a, b))
+        prove!(Self::mul_ok(a, b) === unfold!(Self::mul_ok(a, b)))
     }
     pub logic fn mul_assign_ok_eq(a: Nat, b: Nat) -> @(Self::mul_assign_ok(a, b) === (a * b < pow2(16))) {
-        unfold!(Self::mul_assign_ok(a, b))
+        prove!(Self::mul_assign_ok(a, b) === unfold!(Self::mul_assign_ok(a, b)))
     }
     pub logic fn div_ok_eq(a: Nat, b: Nat) -> @(Self::div_ok(a, b) === (b != 0)) {
-        unfold!(Self::div_ok(a, b))
+        prove!(Self::div_ok(a, b) === unfold!(Self::div_ok(a, b)))
     }
     pub logic fn div_assign_ok_eq(a: Nat, b: Nat) -> @(Self::div_assign_ok(a, b) === (b != 0)) {
-        unfold!(Self::div_assign_ok(a, b))
+        prove!(Self::div_assign_ok(a, b) === unfold!(Self::div_assign_ok(a, b)))
     }
     pub logic fn rem_ok_eq(a: Nat, b: Nat) -> @(Self::rem_ok(a, b) === (b != 0)) {
-        unfold!(Self::rem_ok(a, b))
+        prove!(Self::rem_ok(a, b) === unfold!(Self::rem_ok(a, b)))
     }
     pub logic fn rem_assign_ok_eq(a: Nat, b: Nat) -> @(Self::rem_assign_ok(a, b) === (b != 0)) {
-        unfold!(Self::rem_assign_ok(a, b))
+        prove!(Self::rem_assign_ok(a, b) === unfold!(Self::rem_assign_ok(a, b)))
     }
     pub logic fn shl_ok_eq(a: Nat, b: Nat) -> @(Self::shl_ok(a, b) === (a * pow2(b) < pow2(16))) {
-        unfold!(Self::shl_ok(a, b))
+        prove!(Self::shl_ok(a, b) === unfold!(Self::shl_ok(a, b)))
     }
     pub logic fn shl_assign_ok_eq(a: Nat, b: Nat) -> @(Self::shl_assign_ok(a, b) === (a * pow2(b) < pow2(16))) {
-        unfold!(Self::shl_assign_ok(a, b))
+        prove!(Self::shl_assign_ok(a, b) === unfold!(Self::shl_assign_ok(a, b)))
     }
     pub logic fn shr_ok_eq(a: Nat, b: Nat) -> @(Self::shr_ok(a, b) === (true)) {
-        unfold!(Self::shr_ok(a, b))
+        prove!(Self::shr_ok(a, b) === unfold!(Self::shr_ok(a, b)))
     }
     pub logic fn shr_assign_ok_eq(a: Nat, b: Nat) -> @(Self::shr_assign_ok(a, b) === (true)) {
-        unfold!(Self::shr_assign_ok(a, b))
+        prove!(Self::shr_assign_ok(a, b) === unfold!(Self::shr_assign_ok(a, b)))
     }
     pub logic fn bitand_ok_eq(a: Nat, b: Nat) -> @(Self::bitand_ok(a, b) === (true)) {
-        unfold!(Self::bitand_ok(a, b))
+        prove!(Self::bitand_ok(a, b) === unfold!(Self::bitand_ok(a, b)))
     }
     pub logic fn bitand_assign_ok_eq(a: Nat, b: Nat) -> @(Self::bitand_assign_ok(a, b) === (true)) {
-        unfold!(Self::bitand_assign_ok(a, b))
+        prove!(Self::bitand_assign_ok(a, b) === unfold!(Self::bitand_assign_ok(a, b)))
     }
     pub logic fn bitor_ok_eq(a: Nat, b: Nat) -> @(Self::bitor_ok(a, b) === (true)) {
-        unfold!(Self::bitor_ok(a, b))
+        prove!(Self::bitor_ok(a, b) === unfold!(Self::bitor_ok(a, b)))
     }
     pub logic fn bitor_assign_ok_eq(a: Nat, b: Nat) -> @(Self::bitor_assign_ok(a, b) === (true)) {
-        unfold!(Self::bitor_assign_ok(a, b))
+        prove!(Self::bitor_assign_ok(a, b) === unfold!(Self::bitor_assign_ok(a, b)))
     }
     pub logic fn bitxor_ok_eq(a: Nat, b: Nat) -> @(Self::bitxor_ok(a, b) === (true)) {
-        unfold!(Self::bitxor_ok(a, b))
+        prove!(Self::bitxor_ok(a, b) === unfold!(Self::bitxor_ok(a, b)))
     }
     pub logic fn bitxor_assign_ok_eq(a: Nat, b: Nat) -> @(Self::bitxor_assign_ok(a, b) === (true)) {
-        unfold!(Self::bitxor_assign_ok(a, b))
+        prove!(Self::bitxor_assign_ok(a, b) === unfold!(Self::bitxor_assign_ok(a, b)))
     }
     pub logic fn not_value_eq(a: Nat) -> @(Self::not_value(a) === a ^ 65535) {
-        unfold!(Self::not_value(a))
+        prove!(Self::not_value(a) === unfold!(Self::not_value(a)))
     }
 }
 
@@ -4129,8 +4129,8 @@ impl AddAssign<u32> for u32 {
         needs(&A::Token, bound: @(A::bound(Self::add_assign_ok(self, rhs))))
         gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs))
     {
-        let ok = unfold!(Self::add_assign_ok(self, rhs));
-        let op = unfold!(<u32 as Add<u32>>::add_ok(self, rhs));
+        let ok = prove!(Self::add_assign_ok(self, rhs) === unfold!(Self::add_assign_ok(self, rhs)));
+        let op = prove!(<u32 as Add<u32>>::add_ok(self, rhs) === unfold!(<u32 as Add<u32>>::add_ok(self, rhs)));
         self = self.add<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -4150,8 +4150,8 @@ impl SubAssign<u32> for u32 {
         needs(&A::Token, bound: @(A::bound(Self::sub_assign_ok(self, rhs))))
         gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs))
     {
-        let ok = unfold!(Self::sub_assign_ok(self, rhs));
-        let op = unfold!(<u32 as Sub<u32>>::sub_ok(self, rhs));
+        let ok = prove!(Self::sub_assign_ok(self, rhs) === unfold!(Self::sub_assign_ok(self, rhs)));
+        let op = prove!(<u32 as Sub<u32>>::sub_ok(self, rhs) === unfold!(<u32 as Sub<u32>>::sub_ok(self, rhs)));
         self = self.sub<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -4171,8 +4171,8 @@ impl MulAssign<u32> for u32 {
         needs(&A::Token, bound: @(A::bound(Self::mul_assign_ok(self, rhs))))
         gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs))
     {
-        let ok = unfold!(Self::mul_assign_ok(self, rhs));
-        let op = unfold!(<u32 as Mul<u32>>::mul_ok(self, rhs));
+        let ok = prove!(Self::mul_assign_ok(self, rhs) === unfold!(Self::mul_assign_ok(self, rhs)));
+        let op = prove!(<u32 as Mul<u32>>::mul_ok(self, rhs) === unfold!(<u32 as Mul<u32>>::mul_ok(self, rhs)));
         self = self.mul<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -4192,8 +4192,8 @@ impl DivAssign<u32> for u32 {
         needs(&A::Token, bound: @(A::bound(Self::div_assign_ok(self, rhs))))
         gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs))
     {
-        let ok = unfold!(Self::div_assign_ok(self, rhs));
-        let op = unfold!(<u32 as Div<u32>>::div_ok(self, rhs));
+        let ok = prove!(Self::div_assign_ok(self, rhs) === unfold!(Self::div_assign_ok(self, rhs)));
+        let op = prove!(<u32 as Div<u32>>::div_ok(self, rhs) === unfold!(<u32 as Div<u32>>::div_ok(self, rhs)));
         self = self.div<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -4213,8 +4213,8 @@ impl RemAssign<u32> for u32 {
         needs(&A::Token, bound: @(A::bound(Self::rem_assign_ok(self, rhs))))
         gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs))
     {
-        let ok = unfold!(Self::rem_assign_ok(self, rhs));
-        let op = unfold!(<u32 as Rem<u32>>::rem_ok(self, rhs));
+        let ok = prove!(Self::rem_assign_ok(self, rhs) === unfold!(Self::rem_assign_ok(self, rhs)));
+        let op = prove!(<u32 as Rem<u32>>::rem_ok(self, rhs) === unfold!(<u32 as Rem<u32>>::rem_ok(self, rhs)));
         self = self.rem<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -4234,8 +4234,8 @@ impl ShlAssign<u32> for u32 {
         needs(&A::Token, bound: @(A::bound(Self::shl_assign_ok(self, rhs))))
         gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs))
     {
-        let ok = unfold!(Self::shl_assign_ok(self, rhs));
-        let op = unfold!(<u32 as Shl<u32>>::shl_ok(self, rhs));
+        let ok = prove!(Self::shl_assign_ok(self, rhs) === unfold!(Self::shl_assign_ok(self, rhs)));
+        let op = prove!(<u32 as Shl<u32>>::shl_ok(self, rhs) === unfold!(<u32 as Shl<u32>>::shl_ok(self, rhs)));
         self = self.shl<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -4247,7 +4247,7 @@ impl Shr<u32> for u32 {
         needs(&A::Token, bound: @(A::bound(Self::shr_ok(self, rhs))))
         gives(@(Self::shr_ok(self, rhs)), @(widen(r) === self >> rhs))
     {
-        let ok = unfold!(Self::shr_ok(self, rhs));
+        let ok = prove!(Self::shr_ok(self, rhs) === unfold!(Self::shr_ok(self, rhs)));
         self >> rhs
     }
 }
@@ -4258,7 +4258,7 @@ impl ShrAssign<u32> for u32 {
         needs(&A::Token, bound: @(A::bound(Self::shr_assign_ok(self, rhs))))
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
-        let ok = unfold!(Self::shr_assign_ok(self, rhs));
+        let ok = prove!(Self::shr_assign_ok(self, rhs) === unfold!(Self::shr_assign_ok(self, rhs)));
         self = self >> rhs;
     }
 }
@@ -4270,7 +4270,7 @@ impl BitAnd<u32> for u32 {
         needs(&A::Token, bound: @(A::bound(Self::bitand_ok(self, rhs))))
         gives(@(Self::bitand_ok(self, rhs)), @(widen(r) === self & rhs))
     {
-        let ok = unfold!(Self::bitand_ok(self, rhs));
+        let ok = prove!(Self::bitand_ok(self, rhs) === unfold!(Self::bitand_ok(self, rhs)));
         self & rhs
     }
 }
@@ -4281,7 +4281,7 @@ impl BitAndAssign<u32> for u32 {
         needs(&A::Token, bound: @(A::bound(Self::bitand_assign_ok(self, rhs))))
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
-        let ok = unfold!(Self::bitand_assign_ok(self, rhs));
+        let ok = prove!(Self::bitand_assign_ok(self, rhs) === unfold!(Self::bitand_assign_ok(self, rhs)));
         self = self & rhs;
     }
 }
@@ -4293,7 +4293,7 @@ impl BitOr<u32> for u32 {
         needs(&A::Token, bound: @(A::bound(Self::bitor_ok(self, rhs))))
         gives(@(Self::bitor_ok(self, rhs)), @(widen(r) === self | rhs))
     {
-        let ok = unfold!(Self::bitor_ok(self, rhs));
+        let ok = prove!(Self::bitor_ok(self, rhs) === unfold!(Self::bitor_ok(self, rhs)));
         self | rhs
     }
 }
@@ -4304,7 +4304,7 @@ impl BitOrAssign<u32> for u32 {
         needs(&A::Token, bound: @(A::bound(Self::bitor_assign_ok(self, rhs))))
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
-        let ok = unfold!(Self::bitor_assign_ok(self, rhs));
+        let ok = prove!(Self::bitor_assign_ok(self, rhs) === unfold!(Self::bitor_assign_ok(self, rhs)));
         self = self | rhs;
     }
 }
@@ -4316,7 +4316,7 @@ impl BitXor<u32> for u32 {
         needs(&A::Token, bound: @(A::bound(Self::bitxor_ok(self, rhs))))
         gives(@(Self::bitxor_ok(self, rhs)), @(widen(r) === self ^ rhs))
     {
-        let ok = unfold!(Self::bitxor_ok(self, rhs));
+        let ok = prove!(Self::bitxor_ok(self, rhs) === unfold!(Self::bitxor_ok(self, rhs)));
         self ^ rhs
     }
 }
@@ -4327,7 +4327,7 @@ impl BitXorAssign<u32> for u32 {
         needs(&A::Token, bound: @(A::bound(Self::bitxor_assign_ok(self, rhs))))
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
-        let ok = unfold!(Self::bitxor_assign_ok(self, rhs));
+        let ok = prove!(Self::bitxor_assign_ok(self, rhs) === unfold!(Self::bitxor_assign_ok(self, rhs)));
         self = self ^ rhs;
     }
 }
@@ -4341,7 +4341,7 @@ impl Not for u32 {
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
-        let value = unfold!(Self::not_value(self));
+        let value = prove!(Self::not_value(self) === unfold!(Self::not_value(self)));
         !self
     }
 }
@@ -4352,67 +4352,67 @@ impl Not for u32 {
 // implementations' context (`logic.unfold.context`), so it may open them.
 impl u32 {
     pub logic fn add_ok_eq(a: Nat, b: Nat) -> @(Self::add_ok(a, b) === (a + b < pow2(32))) {
-        unfold!(Self::add_ok(a, b))
+        prove!(Self::add_ok(a, b) === unfold!(Self::add_ok(a, b)))
     }
     pub logic fn add_assign_ok_eq(a: Nat, b: Nat) -> @(Self::add_assign_ok(a, b) === (a + b < pow2(32))) {
-        unfold!(Self::add_assign_ok(a, b))
+        prove!(Self::add_assign_ok(a, b) === unfold!(Self::add_assign_ok(a, b)))
     }
     pub logic fn sub_ok_eq(a: Nat, b: Nat) -> @(Self::sub_ok(a, b) === (b <= a)) {
-        unfold!(Self::sub_ok(a, b))
+        prove!(Self::sub_ok(a, b) === unfold!(Self::sub_ok(a, b)))
     }
     pub logic fn sub_assign_ok_eq(a: Nat, b: Nat) -> @(Self::sub_assign_ok(a, b) === (b <= a)) {
-        unfold!(Self::sub_assign_ok(a, b))
+        prove!(Self::sub_assign_ok(a, b) === unfold!(Self::sub_assign_ok(a, b)))
     }
     pub logic fn mul_ok_eq(a: Nat, b: Nat) -> @(Self::mul_ok(a, b) === (a * b < pow2(32))) {
-        unfold!(Self::mul_ok(a, b))
+        prove!(Self::mul_ok(a, b) === unfold!(Self::mul_ok(a, b)))
     }
     pub logic fn mul_assign_ok_eq(a: Nat, b: Nat) -> @(Self::mul_assign_ok(a, b) === (a * b < pow2(32))) {
-        unfold!(Self::mul_assign_ok(a, b))
+        prove!(Self::mul_assign_ok(a, b) === unfold!(Self::mul_assign_ok(a, b)))
     }
     pub logic fn div_ok_eq(a: Nat, b: Nat) -> @(Self::div_ok(a, b) === (b != 0)) {
-        unfold!(Self::div_ok(a, b))
+        prove!(Self::div_ok(a, b) === unfold!(Self::div_ok(a, b)))
     }
     pub logic fn div_assign_ok_eq(a: Nat, b: Nat) -> @(Self::div_assign_ok(a, b) === (b != 0)) {
-        unfold!(Self::div_assign_ok(a, b))
+        prove!(Self::div_assign_ok(a, b) === unfold!(Self::div_assign_ok(a, b)))
     }
     pub logic fn rem_ok_eq(a: Nat, b: Nat) -> @(Self::rem_ok(a, b) === (b != 0)) {
-        unfold!(Self::rem_ok(a, b))
+        prove!(Self::rem_ok(a, b) === unfold!(Self::rem_ok(a, b)))
     }
     pub logic fn rem_assign_ok_eq(a: Nat, b: Nat) -> @(Self::rem_assign_ok(a, b) === (b != 0)) {
-        unfold!(Self::rem_assign_ok(a, b))
+        prove!(Self::rem_assign_ok(a, b) === unfold!(Self::rem_assign_ok(a, b)))
     }
     pub logic fn shl_ok_eq(a: Nat, b: Nat) -> @(Self::shl_ok(a, b) === (a * pow2(b) < pow2(32))) {
-        unfold!(Self::shl_ok(a, b))
+        prove!(Self::shl_ok(a, b) === unfold!(Self::shl_ok(a, b)))
     }
     pub logic fn shl_assign_ok_eq(a: Nat, b: Nat) -> @(Self::shl_assign_ok(a, b) === (a * pow2(b) < pow2(32))) {
-        unfold!(Self::shl_assign_ok(a, b))
+        prove!(Self::shl_assign_ok(a, b) === unfold!(Self::shl_assign_ok(a, b)))
     }
     pub logic fn shr_ok_eq(a: Nat, b: Nat) -> @(Self::shr_ok(a, b) === (true)) {
-        unfold!(Self::shr_ok(a, b))
+        prove!(Self::shr_ok(a, b) === unfold!(Self::shr_ok(a, b)))
     }
     pub logic fn shr_assign_ok_eq(a: Nat, b: Nat) -> @(Self::shr_assign_ok(a, b) === (true)) {
-        unfold!(Self::shr_assign_ok(a, b))
+        prove!(Self::shr_assign_ok(a, b) === unfold!(Self::shr_assign_ok(a, b)))
     }
     pub logic fn bitand_ok_eq(a: Nat, b: Nat) -> @(Self::bitand_ok(a, b) === (true)) {
-        unfold!(Self::bitand_ok(a, b))
+        prove!(Self::bitand_ok(a, b) === unfold!(Self::bitand_ok(a, b)))
     }
     pub logic fn bitand_assign_ok_eq(a: Nat, b: Nat) -> @(Self::bitand_assign_ok(a, b) === (true)) {
-        unfold!(Self::bitand_assign_ok(a, b))
+        prove!(Self::bitand_assign_ok(a, b) === unfold!(Self::bitand_assign_ok(a, b)))
     }
     pub logic fn bitor_ok_eq(a: Nat, b: Nat) -> @(Self::bitor_ok(a, b) === (true)) {
-        unfold!(Self::bitor_ok(a, b))
+        prove!(Self::bitor_ok(a, b) === unfold!(Self::bitor_ok(a, b)))
     }
     pub logic fn bitor_assign_ok_eq(a: Nat, b: Nat) -> @(Self::bitor_assign_ok(a, b) === (true)) {
-        unfold!(Self::bitor_assign_ok(a, b))
+        prove!(Self::bitor_assign_ok(a, b) === unfold!(Self::bitor_assign_ok(a, b)))
     }
     pub logic fn bitxor_ok_eq(a: Nat, b: Nat) -> @(Self::bitxor_ok(a, b) === (true)) {
-        unfold!(Self::bitxor_ok(a, b))
+        prove!(Self::bitxor_ok(a, b) === unfold!(Self::bitxor_ok(a, b)))
     }
     pub logic fn bitxor_assign_ok_eq(a: Nat, b: Nat) -> @(Self::bitxor_assign_ok(a, b) === (true)) {
-        unfold!(Self::bitxor_assign_ok(a, b))
+        prove!(Self::bitxor_assign_ok(a, b) === unfold!(Self::bitxor_assign_ok(a, b)))
     }
     pub logic fn not_value_eq(a: Nat) -> @(Self::not_value(a) === a ^ 4294967295) {
-        unfold!(Self::not_value(a))
+        prove!(Self::not_value(a) === unfold!(Self::not_value(a)))
     }
 }
 
@@ -4597,8 +4597,8 @@ impl AddAssign<u64> for u64 {
         needs(&A::Token, bound: @(A::bound(Self::add_assign_ok(self, rhs))))
         gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs))
     {
-        let ok = unfold!(Self::add_assign_ok(self, rhs));
-        let op = unfold!(<u64 as Add<u64>>::add_ok(self, rhs));
+        let ok = prove!(Self::add_assign_ok(self, rhs) === unfold!(Self::add_assign_ok(self, rhs)));
+        let op = prove!(<u64 as Add<u64>>::add_ok(self, rhs) === unfold!(<u64 as Add<u64>>::add_ok(self, rhs)));
         self = self.add<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -4618,8 +4618,8 @@ impl SubAssign<u64> for u64 {
         needs(&A::Token, bound: @(A::bound(Self::sub_assign_ok(self, rhs))))
         gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs))
     {
-        let ok = unfold!(Self::sub_assign_ok(self, rhs));
-        let op = unfold!(<u64 as Sub<u64>>::sub_ok(self, rhs));
+        let ok = prove!(Self::sub_assign_ok(self, rhs) === unfold!(Self::sub_assign_ok(self, rhs)));
+        let op = prove!(<u64 as Sub<u64>>::sub_ok(self, rhs) === unfold!(<u64 as Sub<u64>>::sub_ok(self, rhs)));
         self = self.sub<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -4639,8 +4639,8 @@ impl MulAssign<u64> for u64 {
         needs(&A::Token, bound: @(A::bound(Self::mul_assign_ok(self, rhs))))
         gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs))
     {
-        let ok = unfold!(Self::mul_assign_ok(self, rhs));
-        let op = unfold!(<u64 as Mul<u64>>::mul_ok(self, rhs));
+        let ok = prove!(Self::mul_assign_ok(self, rhs) === unfold!(Self::mul_assign_ok(self, rhs)));
+        let op = prove!(<u64 as Mul<u64>>::mul_ok(self, rhs) === unfold!(<u64 as Mul<u64>>::mul_ok(self, rhs)));
         self = self.mul<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -4660,8 +4660,8 @@ impl DivAssign<u64> for u64 {
         needs(&A::Token, bound: @(A::bound(Self::div_assign_ok(self, rhs))))
         gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs))
     {
-        let ok = unfold!(Self::div_assign_ok(self, rhs));
-        let op = unfold!(<u64 as Div<u64>>::div_ok(self, rhs));
+        let ok = prove!(Self::div_assign_ok(self, rhs) === unfold!(Self::div_assign_ok(self, rhs)));
+        let op = prove!(<u64 as Div<u64>>::div_ok(self, rhs) === unfold!(<u64 as Div<u64>>::div_ok(self, rhs)));
         self = self.div<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -4681,8 +4681,8 @@ impl RemAssign<u64> for u64 {
         needs(&A::Token, bound: @(A::bound(Self::rem_assign_ok(self, rhs))))
         gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs))
     {
-        let ok = unfold!(Self::rem_assign_ok(self, rhs));
-        let op = unfold!(<u64 as Rem<u64>>::rem_ok(self, rhs));
+        let ok = prove!(Self::rem_assign_ok(self, rhs) === unfold!(Self::rem_assign_ok(self, rhs)));
+        let op = prove!(<u64 as Rem<u64>>::rem_ok(self, rhs) === unfold!(<u64 as Rem<u64>>::rem_ok(self, rhs)));
         self = self.rem<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -4702,8 +4702,8 @@ impl ShlAssign<u32> for u64 {
         needs(&A::Token, bound: @(A::bound(Self::shl_assign_ok(self, rhs))))
         gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs))
     {
-        let ok = unfold!(Self::shl_assign_ok(self, rhs));
-        let op = unfold!(<u64 as Shl<u32>>::shl_ok(self, rhs));
+        let ok = prove!(Self::shl_assign_ok(self, rhs) === unfold!(Self::shl_assign_ok(self, rhs)));
+        let op = prove!(<u64 as Shl<u32>>::shl_ok(self, rhs) === unfold!(<u64 as Shl<u32>>::shl_ok(self, rhs)));
         self = self.shl<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -4715,7 +4715,7 @@ impl Shr<u32> for u64 {
         needs(&A::Token, bound: @(A::bound(Self::shr_ok(self, rhs))))
         gives(@(Self::shr_ok(self, rhs)), @(widen(r) === self >> rhs))
     {
-        let ok = unfold!(Self::shr_ok(self, rhs));
+        let ok = prove!(Self::shr_ok(self, rhs) === unfold!(Self::shr_ok(self, rhs)));
         self >> rhs
     }
 }
@@ -4726,7 +4726,7 @@ impl ShrAssign<u32> for u64 {
         needs(&A::Token, bound: @(A::bound(Self::shr_assign_ok(self, rhs))))
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
-        let ok = unfold!(Self::shr_assign_ok(self, rhs));
+        let ok = prove!(Self::shr_assign_ok(self, rhs) === unfold!(Self::shr_assign_ok(self, rhs)));
         self = self >> rhs;
     }
 }
@@ -4738,7 +4738,7 @@ impl BitAnd<u64> for u64 {
         needs(&A::Token, bound: @(A::bound(Self::bitand_ok(self, rhs))))
         gives(@(Self::bitand_ok(self, rhs)), @(widen(r) === self & rhs))
     {
-        let ok = unfold!(Self::bitand_ok(self, rhs));
+        let ok = prove!(Self::bitand_ok(self, rhs) === unfold!(Self::bitand_ok(self, rhs)));
         self & rhs
     }
 }
@@ -4749,7 +4749,7 @@ impl BitAndAssign<u64> for u64 {
         needs(&A::Token, bound: @(A::bound(Self::bitand_assign_ok(self, rhs))))
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
-        let ok = unfold!(Self::bitand_assign_ok(self, rhs));
+        let ok = prove!(Self::bitand_assign_ok(self, rhs) === unfold!(Self::bitand_assign_ok(self, rhs)));
         self = self & rhs;
     }
 }
@@ -4761,7 +4761,7 @@ impl BitOr<u64> for u64 {
         needs(&A::Token, bound: @(A::bound(Self::bitor_ok(self, rhs))))
         gives(@(Self::bitor_ok(self, rhs)), @(widen(r) === self | rhs))
     {
-        let ok = unfold!(Self::bitor_ok(self, rhs));
+        let ok = prove!(Self::bitor_ok(self, rhs) === unfold!(Self::bitor_ok(self, rhs)));
         self | rhs
     }
 }
@@ -4772,7 +4772,7 @@ impl BitOrAssign<u64> for u64 {
         needs(&A::Token, bound: @(A::bound(Self::bitor_assign_ok(self, rhs))))
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
-        let ok = unfold!(Self::bitor_assign_ok(self, rhs));
+        let ok = prove!(Self::bitor_assign_ok(self, rhs) === unfold!(Self::bitor_assign_ok(self, rhs)));
         self = self | rhs;
     }
 }
@@ -4784,7 +4784,7 @@ impl BitXor<u64> for u64 {
         needs(&A::Token, bound: @(A::bound(Self::bitxor_ok(self, rhs))))
         gives(@(Self::bitxor_ok(self, rhs)), @(widen(r) === self ^ rhs))
     {
-        let ok = unfold!(Self::bitxor_ok(self, rhs));
+        let ok = prove!(Self::bitxor_ok(self, rhs) === unfold!(Self::bitxor_ok(self, rhs)));
         self ^ rhs
     }
 }
@@ -4795,7 +4795,7 @@ impl BitXorAssign<u64> for u64 {
         needs(&A::Token, bound: @(A::bound(Self::bitxor_assign_ok(self, rhs))))
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
-        let ok = unfold!(Self::bitxor_assign_ok(self, rhs));
+        let ok = prove!(Self::bitxor_assign_ok(self, rhs) === unfold!(Self::bitxor_assign_ok(self, rhs)));
         self = self ^ rhs;
     }
 }
@@ -4809,7 +4809,7 @@ impl Not for u64 {
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
-        let value = unfold!(Self::not_value(self));
+        let value = prove!(Self::not_value(self) === unfold!(Self::not_value(self)));
         !self
     }
 }
@@ -4820,67 +4820,67 @@ impl Not for u64 {
 // implementations' context (`logic.unfold.context`), so it may open them.
 impl u64 {
     pub logic fn add_ok_eq(a: Nat, b: Nat) -> @(Self::add_ok(a, b) === (a + b < pow2(64))) {
-        unfold!(Self::add_ok(a, b))
+        prove!(Self::add_ok(a, b) === unfold!(Self::add_ok(a, b)))
     }
     pub logic fn add_assign_ok_eq(a: Nat, b: Nat) -> @(Self::add_assign_ok(a, b) === (a + b < pow2(64))) {
-        unfold!(Self::add_assign_ok(a, b))
+        prove!(Self::add_assign_ok(a, b) === unfold!(Self::add_assign_ok(a, b)))
     }
     pub logic fn sub_ok_eq(a: Nat, b: Nat) -> @(Self::sub_ok(a, b) === (b <= a)) {
-        unfold!(Self::sub_ok(a, b))
+        prove!(Self::sub_ok(a, b) === unfold!(Self::sub_ok(a, b)))
     }
     pub logic fn sub_assign_ok_eq(a: Nat, b: Nat) -> @(Self::sub_assign_ok(a, b) === (b <= a)) {
-        unfold!(Self::sub_assign_ok(a, b))
+        prove!(Self::sub_assign_ok(a, b) === unfold!(Self::sub_assign_ok(a, b)))
     }
     pub logic fn mul_ok_eq(a: Nat, b: Nat) -> @(Self::mul_ok(a, b) === (a * b < pow2(64))) {
-        unfold!(Self::mul_ok(a, b))
+        prove!(Self::mul_ok(a, b) === unfold!(Self::mul_ok(a, b)))
     }
     pub logic fn mul_assign_ok_eq(a: Nat, b: Nat) -> @(Self::mul_assign_ok(a, b) === (a * b < pow2(64))) {
-        unfold!(Self::mul_assign_ok(a, b))
+        prove!(Self::mul_assign_ok(a, b) === unfold!(Self::mul_assign_ok(a, b)))
     }
     pub logic fn div_ok_eq(a: Nat, b: Nat) -> @(Self::div_ok(a, b) === (b != 0)) {
-        unfold!(Self::div_ok(a, b))
+        prove!(Self::div_ok(a, b) === unfold!(Self::div_ok(a, b)))
     }
     pub logic fn div_assign_ok_eq(a: Nat, b: Nat) -> @(Self::div_assign_ok(a, b) === (b != 0)) {
-        unfold!(Self::div_assign_ok(a, b))
+        prove!(Self::div_assign_ok(a, b) === unfold!(Self::div_assign_ok(a, b)))
     }
     pub logic fn rem_ok_eq(a: Nat, b: Nat) -> @(Self::rem_ok(a, b) === (b != 0)) {
-        unfold!(Self::rem_ok(a, b))
+        prove!(Self::rem_ok(a, b) === unfold!(Self::rem_ok(a, b)))
     }
     pub logic fn rem_assign_ok_eq(a: Nat, b: Nat) -> @(Self::rem_assign_ok(a, b) === (b != 0)) {
-        unfold!(Self::rem_assign_ok(a, b))
+        prove!(Self::rem_assign_ok(a, b) === unfold!(Self::rem_assign_ok(a, b)))
     }
     pub logic fn shl_ok_eq(a: Nat, b: Nat) -> @(Self::shl_ok(a, b) === (a * pow2(b) < pow2(64))) {
-        unfold!(Self::shl_ok(a, b))
+        prove!(Self::shl_ok(a, b) === unfold!(Self::shl_ok(a, b)))
     }
     pub logic fn shl_assign_ok_eq(a: Nat, b: Nat) -> @(Self::shl_assign_ok(a, b) === (a * pow2(b) < pow2(64))) {
-        unfold!(Self::shl_assign_ok(a, b))
+        prove!(Self::shl_assign_ok(a, b) === unfold!(Self::shl_assign_ok(a, b)))
     }
     pub logic fn shr_ok_eq(a: Nat, b: Nat) -> @(Self::shr_ok(a, b) === (true)) {
-        unfold!(Self::shr_ok(a, b))
+        prove!(Self::shr_ok(a, b) === unfold!(Self::shr_ok(a, b)))
     }
     pub logic fn shr_assign_ok_eq(a: Nat, b: Nat) -> @(Self::shr_assign_ok(a, b) === (true)) {
-        unfold!(Self::shr_assign_ok(a, b))
+        prove!(Self::shr_assign_ok(a, b) === unfold!(Self::shr_assign_ok(a, b)))
     }
     pub logic fn bitand_ok_eq(a: Nat, b: Nat) -> @(Self::bitand_ok(a, b) === (true)) {
-        unfold!(Self::bitand_ok(a, b))
+        prove!(Self::bitand_ok(a, b) === unfold!(Self::bitand_ok(a, b)))
     }
     pub logic fn bitand_assign_ok_eq(a: Nat, b: Nat) -> @(Self::bitand_assign_ok(a, b) === (true)) {
-        unfold!(Self::bitand_assign_ok(a, b))
+        prove!(Self::bitand_assign_ok(a, b) === unfold!(Self::bitand_assign_ok(a, b)))
     }
     pub logic fn bitor_ok_eq(a: Nat, b: Nat) -> @(Self::bitor_ok(a, b) === (true)) {
-        unfold!(Self::bitor_ok(a, b))
+        prove!(Self::bitor_ok(a, b) === unfold!(Self::bitor_ok(a, b)))
     }
     pub logic fn bitor_assign_ok_eq(a: Nat, b: Nat) -> @(Self::bitor_assign_ok(a, b) === (true)) {
-        unfold!(Self::bitor_assign_ok(a, b))
+        prove!(Self::bitor_assign_ok(a, b) === unfold!(Self::bitor_assign_ok(a, b)))
     }
     pub logic fn bitxor_ok_eq(a: Nat, b: Nat) -> @(Self::bitxor_ok(a, b) === (true)) {
-        unfold!(Self::bitxor_ok(a, b))
+        prove!(Self::bitxor_ok(a, b) === unfold!(Self::bitxor_ok(a, b)))
     }
     pub logic fn bitxor_assign_ok_eq(a: Nat, b: Nat) -> @(Self::bitxor_assign_ok(a, b) === (true)) {
-        unfold!(Self::bitxor_assign_ok(a, b))
+        prove!(Self::bitxor_assign_ok(a, b) === unfold!(Self::bitxor_assign_ok(a, b)))
     }
     pub logic fn not_value_eq(a: Nat) -> @(Self::not_value(a) === a ^ 18446744073709551615) {
-        unfold!(Self::not_value(a))
+        prove!(Self::not_value(a) === unfold!(Self::not_value(a)))
     }
 }
 
@@ -5065,8 +5065,8 @@ impl AddAssign<u8> for u8 {
         needs(&A::Token, bound: @(A::bound(Self::add_assign_ok(self, rhs))))
         gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs))
     {
-        let ok = unfold!(Self::add_assign_ok(self, rhs));
-        let op = unfold!(<u8 as Add<u8>>::add_ok(self, rhs));
+        let ok = prove!(Self::add_assign_ok(self, rhs) === unfold!(Self::add_assign_ok(self, rhs)));
+        let op = prove!(<u8 as Add<u8>>::add_ok(self, rhs) === unfold!(<u8 as Add<u8>>::add_ok(self, rhs)));
         self = self.add<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -5086,8 +5086,8 @@ impl SubAssign<u8> for u8 {
         needs(&A::Token, bound: @(A::bound(Self::sub_assign_ok(self, rhs))))
         gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs))
     {
-        let ok = unfold!(Self::sub_assign_ok(self, rhs));
-        let op = unfold!(<u8 as Sub<u8>>::sub_ok(self, rhs));
+        let ok = prove!(Self::sub_assign_ok(self, rhs) === unfold!(Self::sub_assign_ok(self, rhs)));
+        let op = prove!(<u8 as Sub<u8>>::sub_ok(self, rhs) === unfold!(<u8 as Sub<u8>>::sub_ok(self, rhs)));
         self = self.sub<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -5107,8 +5107,8 @@ impl MulAssign<u8> for u8 {
         needs(&A::Token, bound: @(A::bound(Self::mul_assign_ok(self, rhs))))
         gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs))
     {
-        let ok = unfold!(Self::mul_assign_ok(self, rhs));
-        let op = unfold!(<u8 as Mul<u8>>::mul_ok(self, rhs));
+        let ok = prove!(Self::mul_assign_ok(self, rhs) === unfold!(Self::mul_assign_ok(self, rhs)));
+        let op = prove!(<u8 as Mul<u8>>::mul_ok(self, rhs) === unfold!(<u8 as Mul<u8>>::mul_ok(self, rhs)));
         self = self.mul<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -5128,8 +5128,8 @@ impl DivAssign<u8> for u8 {
         needs(&A::Token, bound: @(A::bound(Self::div_assign_ok(self, rhs))))
         gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs))
     {
-        let ok = unfold!(Self::div_assign_ok(self, rhs));
-        let op = unfold!(<u8 as Div<u8>>::div_ok(self, rhs));
+        let ok = prove!(Self::div_assign_ok(self, rhs) === unfold!(Self::div_assign_ok(self, rhs)));
+        let op = prove!(<u8 as Div<u8>>::div_ok(self, rhs) === unfold!(<u8 as Div<u8>>::div_ok(self, rhs)));
         self = self.div<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -5149,8 +5149,8 @@ impl RemAssign<u8> for u8 {
         needs(&A::Token, bound: @(A::bound(Self::rem_assign_ok(self, rhs))))
         gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs))
     {
-        let ok = unfold!(Self::rem_assign_ok(self, rhs));
-        let op = unfold!(<u8 as Rem<u8>>::rem_ok(self, rhs));
+        let ok = prove!(Self::rem_assign_ok(self, rhs) === unfold!(Self::rem_assign_ok(self, rhs)));
+        let op = prove!(<u8 as Rem<u8>>::rem_ok(self, rhs) === unfold!(<u8 as Rem<u8>>::rem_ok(self, rhs)));
         self = self.rem<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -5170,8 +5170,8 @@ impl ShlAssign<u32> for u8 {
         needs(&A::Token, bound: @(A::bound(Self::shl_assign_ok(self, rhs))))
         gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs))
     {
-        let ok = unfold!(Self::shl_assign_ok(self, rhs));
-        let op = unfold!(<u8 as Shl<u32>>::shl_ok(self, rhs));
+        let ok = prove!(Self::shl_assign_ok(self, rhs) === unfold!(Self::shl_assign_ok(self, rhs)));
+        let op = prove!(<u8 as Shl<u32>>::shl_ok(self, rhs) === unfold!(<u8 as Shl<u32>>::shl_ok(self, rhs)));
         self = self.shl<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -5183,7 +5183,7 @@ impl Shr<u32> for u8 {
         needs(&A::Token, bound: @(A::bound(Self::shr_ok(self, rhs))))
         gives(@(Self::shr_ok(self, rhs)), @(widen(r) === self >> rhs))
     {
-        let ok = unfold!(Self::shr_ok(self, rhs));
+        let ok = prove!(Self::shr_ok(self, rhs) === unfold!(Self::shr_ok(self, rhs)));
         self >> rhs
     }
 }
@@ -5194,7 +5194,7 @@ impl ShrAssign<u32> for u8 {
         needs(&A::Token, bound: @(A::bound(Self::shr_assign_ok(self, rhs))))
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
-        let ok = unfold!(Self::shr_assign_ok(self, rhs));
+        let ok = prove!(Self::shr_assign_ok(self, rhs) === unfold!(Self::shr_assign_ok(self, rhs)));
         self = self >> rhs;
     }
 }
@@ -5206,7 +5206,7 @@ impl BitAnd<u8> for u8 {
         needs(&A::Token, bound: @(A::bound(Self::bitand_ok(self, rhs))))
         gives(@(Self::bitand_ok(self, rhs)), @(widen(r) === self & rhs))
     {
-        let ok = unfold!(Self::bitand_ok(self, rhs));
+        let ok = prove!(Self::bitand_ok(self, rhs) === unfold!(Self::bitand_ok(self, rhs)));
         self & rhs
     }
 }
@@ -5217,7 +5217,7 @@ impl BitAndAssign<u8> for u8 {
         needs(&A::Token, bound: @(A::bound(Self::bitand_assign_ok(self, rhs))))
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
-        let ok = unfold!(Self::bitand_assign_ok(self, rhs));
+        let ok = prove!(Self::bitand_assign_ok(self, rhs) === unfold!(Self::bitand_assign_ok(self, rhs)));
         self = self & rhs;
     }
 }
@@ -5229,7 +5229,7 @@ impl BitOr<u8> for u8 {
         needs(&A::Token, bound: @(A::bound(Self::bitor_ok(self, rhs))))
         gives(@(Self::bitor_ok(self, rhs)), @(widen(r) === self | rhs))
     {
-        let ok = unfold!(Self::bitor_ok(self, rhs));
+        let ok = prove!(Self::bitor_ok(self, rhs) === unfold!(Self::bitor_ok(self, rhs)));
         self | rhs
     }
 }
@@ -5240,7 +5240,7 @@ impl BitOrAssign<u8> for u8 {
         needs(&A::Token, bound: @(A::bound(Self::bitor_assign_ok(self, rhs))))
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
-        let ok = unfold!(Self::bitor_assign_ok(self, rhs));
+        let ok = prove!(Self::bitor_assign_ok(self, rhs) === unfold!(Self::bitor_assign_ok(self, rhs)));
         self = self | rhs;
     }
 }
@@ -5252,7 +5252,7 @@ impl BitXor<u8> for u8 {
         needs(&A::Token, bound: @(A::bound(Self::bitxor_ok(self, rhs))))
         gives(@(Self::bitxor_ok(self, rhs)), @(widen(r) === self ^ rhs))
     {
-        let ok = unfold!(Self::bitxor_ok(self, rhs));
+        let ok = prove!(Self::bitxor_ok(self, rhs) === unfold!(Self::bitxor_ok(self, rhs)));
         self ^ rhs
     }
 }
@@ -5263,7 +5263,7 @@ impl BitXorAssign<u8> for u8 {
         needs(&A::Token, bound: @(A::bound(Self::bitxor_assign_ok(self, rhs))))
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
-        let ok = unfold!(Self::bitxor_assign_ok(self, rhs));
+        let ok = prove!(Self::bitxor_assign_ok(self, rhs) === unfold!(Self::bitxor_assign_ok(self, rhs)));
         self = self ^ rhs;
     }
 }
@@ -5277,7 +5277,7 @@ impl Not for u8 {
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
-        let value = unfold!(Self::not_value(self));
+        let value = prove!(Self::not_value(self) === unfold!(Self::not_value(self)));
         !self
     }
 }
@@ -5288,67 +5288,67 @@ impl Not for u8 {
 // implementations' context (`logic.unfold.context`), so it may open them.
 impl u8 {
     pub logic fn add_ok_eq(a: Nat, b: Nat) -> @(Self::add_ok(a, b) === (a + b < pow2(8))) {
-        unfold!(Self::add_ok(a, b))
+        prove!(Self::add_ok(a, b) === unfold!(Self::add_ok(a, b)))
     }
     pub logic fn add_assign_ok_eq(a: Nat, b: Nat) -> @(Self::add_assign_ok(a, b) === (a + b < pow2(8))) {
-        unfold!(Self::add_assign_ok(a, b))
+        prove!(Self::add_assign_ok(a, b) === unfold!(Self::add_assign_ok(a, b)))
     }
     pub logic fn sub_ok_eq(a: Nat, b: Nat) -> @(Self::sub_ok(a, b) === (b <= a)) {
-        unfold!(Self::sub_ok(a, b))
+        prove!(Self::sub_ok(a, b) === unfold!(Self::sub_ok(a, b)))
     }
     pub logic fn sub_assign_ok_eq(a: Nat, b: Nat) -> @(Self::sub_assign_ok(a, b) === (b <= a)) {
-        unfold!(Self::sub_assign_ok(a, b))
+        prove!(Self::sub_assign_ok(a, b) === unfold!(Self::sub_assign_ok(a, b)))
     }
     pub logic fn mul_ok_eq(a: Nat, b: Nat) -> @(Self::mul_ok(a, b) === (a * b < pow2(8))) {
-        unfold!(Self::mul_ok(a, b))
+        prove!(Self::mul_ok(a, b) === unfold!(Self::mul_ok(a, b)))
     }
     pub logic fn mul_assign_ok_eq(a: Nat, b: Nat) -> @(Self::mul_assign_ok(a, b) === (a * b < pow2(8))) {
-        unfold!(Self::mul_assign_ok(a, b))
+        prove!(Self::mul_assign_ok(a, b) === unfold!(Self::mul_assign_ok(a, b)))
     }
     pub logic fn div_ok_eq(a: Nat, b: Nat) -> @(Self::div_ok(a, b) === (b != 0)) {
-        unfold!(Self::div_ok(a, b))
+        prove!(Self::div_ok(a, b) === unfold!(Self::div_ok(a, b)))
     }
     pub logic fn div_assign_ok_eq(a: Nat, b: Nat) -> @(Self::div_assign_ok(a, b) === (b != 0)) {
-        unfold!(Self::div_assign_ok(a, b))
+        prove!(Self::div_assign_ok(a, b) === unfold!(Self::div_assign_ok(a, b)))
     }
     pub logic fn rem_ok_eq(a: Nat, b: Nat) -> @(Self::rem_ok(a, b) === (b != 0)) {
-        unfold!(Self::rem_ok(a, b))
+        prove!(Self::rem_ok(a, b) === unfold!(Self::rem_ok(a, b)))
     }
     pub logic fn rem_assign_ok_eq(a: Nat, b: Nat) -> @(Self::rem_assign_ok(a, b) === (b != 0)) {
-        unfold!(Self::rem_assign_ok(a, b))
+        prove!(Self::rem_assign_ok(a, b) === unfold!(Self::rem_assign_ok(a, b)))
     }
     pub logic fn shl_ok_eq(a: Nat, b: Nat) -> @(Self::shl_ok(a, b) === (a * pow2(b) < pow2(8))) {
-        unfold!(Self::shl_ok(a, b))
+        prove!(Self::shl_ok(a, b) === unfold!(Self::shl_ok(a, b)))
     }
     pub logic fn shl_assign_ok_eq(a: Nat, b: Nat) -> @(Self::shl_assign_ok(a, b) === (a * pow2(b) < pow2(8))) {
-        unfold!(Self::shl_assign_ok(a, b))
+        prove!(Self::shl_assign_ok(a, b) === unfold!(Self::shl_assign_ok(a, b)))
     }
     pub logic fn shr_ok_eq(a: Nat, b: Nat) -> @(Self::shr_ok(a, b) === (true)) {
-        unfold!(Self::shr_ok(a, b))
+        prove!(Self::shr_ok(a, b) === unfold!(Self::shr_ok(a, b)))
     }
     pub logic fn shr_assign_ok_eq(a: Nat, b: Nat) -> @(Self::shr_assign_ok(a, b) === (true)) {
-        unfold!(Self::shr_assign_ok(a, b))
+        prove!(Self::shr_assign_ok(a, b) === unfold!(Self::shr_assign_ok(a, b)))
     }
     pub logic fn bitand_ok_eq(a: Nat, b: Nat) -> @(Self::bitand_ok(a, b) === (true)) {
-        unfold!(Self::bitand_ok(a, b))
+        prove!(Self::bitand_ok(a, b) === unfold!(Self::bitand_ok(a, b)))
     }
     pub logic fn bitand_assign_ok_eq(a: Nat, b: Nat) -> @(Self::bitand_assign_ok(a, b) === (true)) {
-        unfold!(Self::bitand_assign_ok(a, b))
+        prove!(Self::bitand_assign_ok(a, b) === unfold!(Self::bitand_assign_ok(a, b)))
     }
     pub logic fn bitor_ok_eq(a: Nat, b: Nat) -> @(Self::bitor_ok(a, b) === (true)) {
-        unfold!(Self::bitor_ok(a, b))
+        prove!(Self::bitor_ok(a, b) === unfold!(Self::bitor_ok(a, b)))
     }
     pub logic fn bitor_assign_ok_eq(a: Nat, b: Nat) -> @(Self::bitor_assign_ok(a, b) === (true)) {
-        unfold!(Self::bitor_assign_ok(a, b))
+        prove!(Self::bitor_assign_ok(a, b) === unfold!(Self::bitor_assign_ok(a, b)))
     }
     pub logic fn bitxor_ok_eq(a: Nat, b: Nat) -> @(Self::bitxor_ok(a, b) === (true)) {
-        unfold!(Self::bitxor_ok(a, b))
+        prove!(Self::bitxor_ok(a, b) === unfold!(Self::bitxor_ok(a, b)))
     }
     pub logic fn bitxor_assign_ok_eq(a: Nat, b: Nat) -> @(Self::bitxor_assign_ok(a, b) === (true)) {
-        unfold!(Self::bitxor_assign_ok(a, b))
+        prove!(Self::bitxor_assign_ok(a, b) === unfold!(Self::bitxor_assign_ok(a, b)))
     }
     pub logic fn not_value_eq(a: Nat) -> @(Self::not_value(a) === a ^ 255) {
-        unfold!(Self::not_value(a))
+        prove!(Self::not_value(a) === unfold!(Self::not_value(a)))
     }
 }
 
@@ -5533,8 +5533,8 @@ impl AddAssign<usize> for usize {
         needs(&A::Token, bound: @(A::bound(Self::add_assign_ok(self, rhs))))
         gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs))
     {
-        let ok = unfold!(Self::add_assign_ok(self, rhs));
-        let op = unfold!(<usize as Add<usize>>::add_ok(self, rhs));
+        let ok = prove!(Self::add_assign_ok(self, rhs) === unfold!(Self::add_assign_ok(self, rhs)));
+        let op = prove!(<usize as Add<usize>>::add_ok(self, rhs) === unfold!(<usize as Add<usize>>::add_ok(self, rhs)));
         self = self.add<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -5554,8 +5554,8 @@ impl SubAssign<usize> for usize {
         needs(&A::Token, bound: @(A::bound(Self::sub_assign_ok(self, rhs))))
         gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs))
     {
-        let ok = unfold!(Self::sub_assign_ok(self, rhs));
-        let op = unfold!(<usize as Sub<usize>>::sub_ok(self, rhs));
+        let ok = prove!(Self::sub_assign_ok(self, rhs) === unfold!(Self::sub_assign_ok(self, rhs)));
+        let op = prove!(<usize as Sub<usize>>::sub_ok(self, rhs) === unfold!(<usize as Sub<usize>>::sub_ok(self, rhs)));
         self = self.sub<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -5575,8 +5575,8 @@ impl MulAssign<usize> for usize {
         needs(&A::Token, bound: @(A::bound(Self::mul_assign_ok(self, rhs))))
         gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs))
     {
-        let ok = unfold!(Self::mul_assign_ok(self, rhs));
-        let op = unfold!(<usize as Mul<usize>>::mul_ok(self, rhs));
+        let ok = prove!(Self::mul_assign_ok(self, rhs) === unfold!(Self::mul_assign_ok(self, rhs)));
+        let op = prove!(<usize as Mul<usize>>::mul_ok(self, rhs) === unfold!(<usize as Mul<usize>>::mul_ok(self, rhs)));
         self = self.mul<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -5596,8 +5596,8 @@ impl DivAssign<usize> for usize {
         needs(&A::Token, bound: @(A::bound(Self::div_assign_ok(self, rhs))))
         gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs))
     {
-        let ok = unfold!(Self::div_assign_ok(self, rhs));
-        let op = unfold!(<usize as Div<usize>>::div_ok(self, rhs));
+        let ok = prove!(Self::div_assign_ok(self, rhs) === unfold!(Self::div_assign_ok(self, rhs)));
+        let op = prove!(<usize as Div<usize>>::div_ok(self, rhs) === unfold!(<usize as Div<usize>>::div_ok(self, rhs)));
         self = self.div<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -5617,8 +5617,8 @@ impl RemAssign<usize> for usize {
         needs(&A::Token, bound: @(A::bound(Self::rem_assign_ok(self, rhs))))
         gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs))
     {
-        let ok = unfold!(Self::rem_assign_ok(self, rhs));
-        let op = unfold!(<usize as Rem<usize>>::rem_ok(self, rhs));
+        let ok = prove!(Self::rem_assign_ok(self, rhs) === unfold!(Self::rem_assign_ok(self, rhs)));
+        let op = prove!(<usize as Rem<usize>>::rem_ok(self, rhs) === unfold!(<usize as Rem<usize>>::rem_ok(self, rhs)));
         self = self.rem<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -5638,8 +5638,8 @@ impl ShlAssign<u32> for usize {
         needs(&A::Token, bound: @(A::bound(Self::shl_assign_ok(self, rhs))))
         gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs))
     {
-        let ok = unfold!(Self::shl_assign_ok(self, rhs));
-        let op = unfold!(<usize as Shl<u32>>::shl_ok(self, rhs));
+        let ok = prove!(Self::shl_assign_ok(self, rhs) === unfold!(Self::shl_assign_ok(self, rhs)));
+        let op = prove!(<usize as Shl<u32>>::shl_ok(self, rhs) === unfold!(<usize as Shl<u32>>::shl_ok(self, rhs)));
         self = self.shl<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
@@ -5651,7 +5651,7 @@ impl Shr<u32> for usize {
         needs(&A::Token, bound: @(A::bound(Self::shr_ok(self, rhs))))
         gives(@(Self::shr_ok(self, rhs)), @(widen(r) === self >> rhs))
     {
-        let ok = unfold!(Self::shr_ok(self, rhs));
+        let ok = prove!(Self::shr_ok(self, rhs) === unfold!(Self::shr_ok(self, rhs)));
         self >> rhs
     }
 }
@@ -5662,7 +5662,7 @@ impl ShrAssign<u32> for usize {
         needs(&A::Token, bound: @(A::bound(Self::shr_assign_ok(self, rhs))))
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
-        let ok = unfold!(Self::shr_assign_ok(self, rhs));
+        let ok = prove!(Self::shr_assign_ok(self, rhs) === unfold!(Self::shr_assign_ok(self, rhs)));
         self = self >> rhs;
     }
 }
@@ -5674,7 +5674,7 @@ impl BitAnd<usize> for usize {
         needs(&A::Token, bound: @(A::bound(Self::bitand_ok(self, rhs))))
         gives(@(Self::bitand_ok(self, rhs)), @(widen(r) === self & rhs))
     {
-        let ok = unfold!(Self::bitand_ok(self, rhs));
+        let ok = prove!(Self::bitand_ok(self, rhs) === unfold!(Self::bitand_ok(self, rhs)));
         self & rhs
     }
 }
@@ -5685,7 +5685,7 @@ impl BitAndAssign<usize> for usize {
         needs(&A::Token, bound: @(A::bound(Self::bitand_assign_ok(self, rhs))))
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
-        let ok = unfold!(Self::bitand_assign_ok(self, rhs));
+        let ok = prove!(Self::bitand_assign_ok(self, rhs) === unfold!(Self::bitand_assign_ok(self, rhs)));
         self = self & rhs;
     }
 }
@@ -5697,7 +5697,7 @@ impl BitOr<usize> for usize {
         needs(&A::Token, bound: @(A::bound(Self::bitor_ok(self, rhs))))
         gives(@(Self::bitor_ok(self, rhs)), @(widen(r) === self | rhs))
     {
-        let ok = unfold!(Self::bitor_ok(self, rhs));
+        let ok = prove!(Self::bitor_ok(self, rhs) === unfold!(Self::bitor_ok(self, rhs)));
         self | rhs
     }
 }
@@ -5708,7 +5708,7 @@ impl BitOrAssign<usize> for usize {
         needs(&A::Token, bound: @(A::bound(Self::bitor_assign_ok(self, rhs))))
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
-        let ok = unfold!(Self::bitor_assign_ok(self, rhs));
+        let ok = prove!(Self::bitor_assign_ok(self, rhs) === unfold!(Self::bitor_assign_ok(self, rhs)));
         self = self | rhs;
     }
 }
@@ -5720,7 +5720,7 @@ impl BitXor<usize> for usize {
         needs(&A::Token, bound: @(A::bound(Self::bitxor_ok(self, rhs))))
         gives(@(Self::bitxor_ok(self, rhs)), @(widen(r) === self ^ rhs))
     {
-        let ok = unfold!(Self::bitxor_ok(self, rhs));
+        let ok = prove!(Self::bitxor_ok(self, rhs) === unfold!(Self::bitxor_ok(self, rhs)));
         self ^ rhs
     }
 }
@@ -5731,7 +5731,7 @@ impl BitXorAssign<usize> for usize {
         needs(&A::Token, bound: @(A::bound(Self::bitxor_assign_ok(self, rhs))))
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
-        let ok = unfold!(Self::bitxor_assign_ok(self, rhs));
+        let ok = prove!(Self::bitxor_assign_ok(self, rhs) === unfold!(Self::bitxor_assign_ok(self, rhs)));
         self = self ^ rhs;
     }
 }
@@ -5745,7 +5745,7 @@ impl Not for usize {
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
-        let value = unfold!(Self::not_value(self));
+        let value = prove!(Self::not_value(self) === unfold!(Self::not_value(self)));
         !self
     }
 }
@@ -5756,66 +5756,66 @@ impl Not for usize {
 // implementations' context (`logic.unfold.context`), so it may open them.
 impl usize {
     pub logic fn add_ok_eq(a: Nat, b: Nat) -> @(Self::add_ok(a, b) === (a + b < pow2(64))) {
-        unfold!(Self::add_ok(a, b))
+        prove!(Self::add_ok(a, b) === unfold!(Self::add_ok(a, b)))
     }
     pub logic fn add_assign_ok_eq(a: Nat, b: Nat) -> @(Self::add_assign_ok(a, b) === (a + b < pow2(64))) {
-        unfold!(Self::add_assign_ok(a, b))
+        prove!(Self::add_assign_ok(a, b) === unfold!(Self::add_assign_ok(a, b)))
     }
     pub logic fn sub_ok_eq(a: Nat, b: Nat) -> @(Self::sub_ok(a, b) === (b <= a)) {
-        unfold!(Self::sub_ok(a, b))
+        prove!(Self::sub_ok(a, b) === unfold!(Self::sub_ok(a, b)))
     }
     pub logic fn sub_assign_ok_eq(a: Nat, b: Nat) -> @(Self::sub_assign_ok(a, b) === (b <= a)) {
-        unfold!(Self::sub_assign_ok(a, b))
+        prove!(Self::sub_assign_ok(a, b) === unfold!(Self::sub_assign_ok(a, b)))
     }
     pub logic fn mul_ok_eq(a: Nat, b: Nat) -> @(Self::mul_ok(a, b) === (a * b < pow2(64))) {
-        unfold!(Self::mul_ok(a, b))
+        prove!(Self::mul_ok(a, b) === unfold!(Self::mul_ok(a, b)))
     }
     pub logic fn mul_assign_ok_eq(a: Nat, b: Nat) -> @(Self::mul_assign_ok(a, b) === (a * b < pow2(64))) {
-        unfold!(Self::mul_assign_ok(a, b))
+        prove!(Self::mul_assign_ok(a, b) === unfold!(Self::mul_assign_ok(a, b)))
     }
     pub logic fn div_ok_eq(a: Nat, b: Nat) -> @(Self::div_ok(a, b) === (b != 0)) {
-        unfold!(Self::div_ok(a, b))
+        prove!(Self::div_ok(a, b) === unfold!(Self::div_ok(a, b)))
     }
     pub logic fn div_assign_ok_eq(a: Nat, b: Nat) -> @(Self::div_assign_ok(a, b) === (b != 0)) {
-        unfold!(Self::div_assign_ok(a, b))
+        prove!(Self::div_assign_ok(a, b) === unfold!(Self::div_assign_ok(a, b)))
     }
     pub logic fn rem_ok_eq(a: Nat, b: Nat) -> @(Self::rem_ok(a, b) === (b != 0)) {
-        unfold!(Self::rem_ok(a, b))
+        prove!(Self::rem_ok(a, b) === unfold!(Self::rem_ok(a, b)))
     }
     pub logic fn rem_assign_ok_eq(a: Nat, b: Nat) -> @(Self::rem_assign_ok(a, b) === (b != 0)) {
-        unfold!(Self::rem_assign_ok(a, b))
+        prove!(Self::rem_assign_ok(a, b) === unfold!(Self::rem_assign_ok(a, b)))
     }
     pub logic fn shl_ok_eq(a: Nat, b: Nat) -> @(Self::shl_ok(a, b) === (a * pow2(b) < pow2(64))) {
-        unfold!(Self::shl_ok(a, b))
+        prove!(Self::shl_ok(a, b) === unfold!(Self::shl_ok(a, b)))
     }
     pub logic fn shl_assign_ok_eq(a: Nat, b: Nat) -> @(Self::shl_assign_ok(a, b) === (a * pow2(b) < pow2(64))) {
-        unfold!(Self::shl_assign_ok(a, b))
+        prove!(Self::shl_assign_ok(a, b) === unfold!(Self::shl_assign_ok(a, b)))
     }
     pub logic fn shr_ok_eq(a: Nat, b: Nat) -> @(Self::shr_ok(a, b) === (true)) {
-        unfold!(Self::shr_ok(a, b))
+        prove!(Self::shr_ok(a, b) === unfold!(Self::shr_ok(a, b)))
     }
     pub logic fn shr_assign_ok_eq(a: Nat, b: Nat) -> @(Self::shr_assign_ok(a, b) === (true)) {
-        unfold!(Self::shr_assign_ok(a, b))
+        prove!(Self::shr_assign_ok(a, b) === unfold!(Self::shr_assign_ok(a, b)))
     }
     pub logic fn bitand_ok_eq(a: Nat, b: Nat) -> @(Self::bitand_ok(a, b) === (true)) {
-        unfold!(Self::bitand_ok(a, b))
+        prove!(Self::bitand_ok(a, b) === unfold!(Self::bitand_ok(a, b)))
     }
     pub logic fn bitand_assign_ok_eq(a: Nat, b: Nat) -> @(Self::bitand_assign_ok(a, b) === (true)) {
-        unfold!(Self::bitand_assign_ok(a, b))
+        prove!(Self::bitand_assign_ok(a, b) === unfold!(Self::bitand_assign_ok(a, b)))
     }
     pub logic fn bitor_ok_eq(a: Nat, b: Nat) -> @(Self::bitor_ok(a, b) === (true)) {
-        unfold!(Self::bitor_ok(a, b))
+        prove!(Self::bitor_ok(a, b) === unfold!(Self::bitor_ok(a, b)))
     }
     pub logic fn bitor_assign_ok_eq(a: Nat, b: Nat) -> @(Self::bitor_assign_ok(a, b) === (true)) {
-        unfold!(Self::bitor_assign_ok(a, b))
+        prove!(Self::bitor_assign_ok(a, b) === unfold!(Self::bitor_assign_ok(a, b)))
     }
     pub logic fn bitxor_ok_eq(a: Nat, b: Nat) -> @(Self::bitxor_ok(a, b) === (true)) {
-        unfold!(Self::bitxor_ok(a, b))
+        prove!(Self::bitxor_ok(a, b) === unfold!(Self::bitxor_ok(a, b)))
     }
     pub logic fn bitxor_assign_ok_eq(a: Nat, b: Nat) -> @(Self::bitxor_assign_ok(a, b) === (true)) {
-        unfold!(Self::bitxor_assign_ok(a, b))
+        prove!(Self::bitxor_assign_ok(a, b) === unfold!(Self::bitxor_assign_ok(a, b)))
     }
     pub logic fn not_value_eq(a: Nat) -> @(Self::not_value(a) === a ^ 18446744073709551615) {
-        unfold!(Self::not_value(a))
+        prove!(Self::not_value(a) === unfold!(Self::not_value(a)))
     }
 }
