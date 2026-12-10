@@ -191,7 +191,7 @@ fn default_error(
                 RequirementFailure::Copy(_) => "Copy".to_string(),
                 RequirementFailure::Discard(_) => "Discard".to_string(),
                 RequirementFailure::Bound(i) => {
-                    let name = &reader.resolved.world.item(goals[i].interface).name;
+                    let name = &reader.resolved().world.item(goals[i].interface).name;
                     bound_text(reader, d.file, p, goals[i].interface).unwrap_or(name.clone())
                 }
                 RequirementFailure::TypeArgument(_) => {

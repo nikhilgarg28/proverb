@@ -48,10 +48,18 @@ fn walk(sigs: &Sigs, store: &mut impl Store, own: Option<ImplId>, t: Ty, depth: 
                 .get(&id)
                 .and_then(|tr| tr.associated.iter().find(|a| a.token == member))
                 .map(|a| a.name.as_str());
-            let mut heads = sigs.impls.iter().enumerate().filter(|(i, imp)| {
-                (imp.generics.is_empty() || own == Some(ImplId(*i as u32)))
-                    && imp.application().as_ref() == Some(&goal)
-            });
+            // only an implementation of the trait can meet the goal
+            let impls = sigs.impls.unrecorded();
+            let mut heads = sigs
+                .impls_of_trait
+                .get(&id)
+                .into_iter()
+                .flatten()
+                .map(|&i| (i.0 as usize, &impls[i.0 as usize]))
+                .filter(|(i, imp)| {
+                    (imp.generics.is_empty() || own == Some(ImplId(*i as u32)))
+                        && imp.application().as_ref() == Some(&goal)
+                });
             let value = match (heads.next(), heads.next(), name) {
                 (Some((_, imp)), None, Some(name)) => imp
                     .associated

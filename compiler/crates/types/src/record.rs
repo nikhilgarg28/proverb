@@ -29,8 +29,8 @@ pub enum Dep {
     ImplsOf(ItemId),
     /// the implementations of this trait, and their headers
     ImplsOfTrait(ItemId),
-    /// the declaration a source position is in
-    At(FileId, u32),
+    /// the declarations of a file, their headers and the names in them
+    File(FileId),
     /// the standard library in use, and its language items
     Std,
     /// a set the checker derives from the whole program (traits that
@@ -47,7 +47,7 @@ impl Dep {
             Dep::Impl(id) => (3, id.0, 0),
             Dep::ImplsOf(id) => (4, id.0, 0),
             Dep::ImplsOfTrait(id) => (5, id.0, 0),
-            Dep::At(file, node) => (6, file.0, node),
+            Dep::File(file) => (6, file.0, 0),
             Dep::Std => (7, 0, 0),
             Dep::Derived(set) => (8, u32::from(set), 0),
         }
@@ -71,12 +71,38 @@ thread_local! {
 }
 
 /// Record a dependency into the current scope, if there is one.
+#[track_caller]
 pub(crate) fn record(dep: Dep) {
+    let at = std::panic::Location::caller();
     SCOPE.with(|scope| {
         if let Some(deps) = scope.borrow_mut().as_mut() {
             deps.push(dep);
+            if dep == Dep::Whole && wide_reads_wanted() {
+                *WIDE
+                    .lock()
+                    .unwrap()
+                    .entry(format!("{}:{}", at.file(), at.line()))
+                    .or_default() += 1;
+            }
         }
     });
+}
+
+/// With `PROVERB_WIDE_READS` set, where the reads of the whole program are
+/// made, for narrowing them (RFC 0056 step 2): printed by [`wide_reads`].
+fn wide_reads_wanted() -> bool {
+    static WANTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *WANTED.get_or_init(|| std::env::var_os("PROVERB_WIDE_READS").is_some())
+}
+
+static WIDE: std::sync::Mutex<std::collections::BTreeMap<String, usize>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// The places that read the whole program, with how often.
+pub fn wide_reads() -> Vec<(String, usize)> {
+    let mut all: Vec<_> = WIDE.lock().unwrap().clone().into_iter().collect();
+    all.sort_by_key(|entry| std::cmp::Reverse(entry.1));
+    all
 }
 
 /// Run `f` in a fresh scope, and return what it recorded, sorted and
@@ -151,10 +177,12 @@ impl<T, K: Keyed<Key = usize>> Table<T, K> {
         self.entries.get(i)
     }
     /// Every entry: a read of the whole table.
+    #[track_caller]
     pub fn iter(&self) -> std::slice::Iter<'_, T> {
         record(Dep::Whole);
         self.entries.iter()
     }
+    #[track_caller]
     pub fn len(&self) -> usize {
         record(Dep::Whole);
         self.entries.len()
@@ -181,6 +209,7 @@ impl<T, K: Keyed<Key = usize>> Table<T, K> {
 impl<'a, T, K: Keyed<Key = usize>> IntoIterator for &'a Table<T, K> {
     type Item = &'a T;
     type IntoIter = std::slice::Iter<'a, T>;
+    #[track_caller]
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
     }
@@ -264,12 +293,12 @@ impl MapKey for TraitImplsKey {
     }
 }
 
-/// The declaration a source position is in.
+/// The file a source position is in.
 pub struct AtKey;
 impl MapKey for AtKey {
     type Key = (FileId, u32);
-    fn dep(&(file, node): &(FileId, u32)) -> Dep {
-        Dep::At(file, node)
+    fn dep(&(file, _): &(FileId, u32)) -> Dep {
+        Dep::File(file)
     }
 }
 
@@ -328,18 +357,22 @@ impl<D: MapKey, T> Map<D, T> {
         self.entries.remove(key)
     }
     /// Every entry: a read of the whole table.
+    #[track_caller]
     pub fn iter(&self) -> std::collections::hash_map::Iter<'_, D::Key, T> {
         record(Dep::Whole);
         self.entries.iter()
     }
+    #[track_caller]
     pub fn keys(&self) -> std::collections::hash_map::Keys<'_, D::Key, T> {
         record(Dep::Whole);
         self.entries.keys()
     }
+    #[track_caller]
     pub fn values(&self) -> std::collections::hash_map::Values<'_, D::Key, T> {
         record(Dep::Whole);
         self.entries.values()
     }
+    #[track_caller]
     pub fn len(&self) -> usize {
         record(Dep::Whole);
         self.entries.len()
@@ -378,6 +411,7 @@ impl<D: MapKey, T> FromIterator<(D::Key, T)> for Map<D, T> {
 impl<'a, D: MapKey, T> IntoIterator for &'a Map<D, T> {
     type Item = (&'a D::Key, &'a T);
     type IntoIter = std::collections::hash_map::Iter<'a, D::Key, T>;
+    #[track_caller]
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
     }

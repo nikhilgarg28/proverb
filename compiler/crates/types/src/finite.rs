@@ -145,9 +145,9 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
             continue;
         };
         let name = |n: usize| match nodes[n] {
-            Node::Adt(id) => format!("`{}`", reader.resolved.world.item(id).name),
+            Node::Adt(id) => format!("`{}`", reader.resolved().world.item(id).name),
             Node::Associated(tr, member) => {
-                let tr_name = &reader.resolved.world.item(tr).name;
+                let tr_name = &reader.resolved().world.item(tr).name;
                 let m = sigs
                     .traits
                     .get(&tr)
@@ -161,7 +161,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
             .map(|&n| name(n))
             .collect::<Vec<_>>()
             .join(", which holds ");
-        let item = reader.resolved.world.item(*id);
+        let item = reader.resolved().world.item(*id);
         let decl = reader.tree(item.file).node(item.node);
         let at = decl.child(K::Ident).map_or(decl.span(), |n| n.span());
         out.push((

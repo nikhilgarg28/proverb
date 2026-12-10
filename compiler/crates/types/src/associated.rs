@@ -21,7 +21,7 @@ pub(crate) fn root(reader: &Reader<'_>, mut def: Def) -> Option<Root> {
                 return Some(Root::Primitive(i));
             }
             Def::Item(id) => {
-                let item = reader.resolved.world.item(id);
+                let item = reader.resolved().world.item(id);
                 if matches!(
                     item.kind,
                     ItemKind::Struct | ItemKind::Enum | ItemKind::Union
@@ -70,7 +70,7 @@ impl HeadIndex {
     /// each source lookup need not rescan the package's syntax trees.
     pub fn new(reader: &Reader<'_>) -> Self {
         let mut out = Self::default();
-        for (i, _) in reader.resolved.world.files.iter().enumerate() {
+        for (i, _) in reader.resolved().world.files.iter().enumerate() {
             let file = FileId(i as u32);
             for declaration in reader.tree(file).all().filter(|n| n.kind() == K::ImplItem) {
                 if declaration.child(K::For).is_none() {
@@ -88,7 +88,7 @@ impl HeadIndex {
                 else {
                     continue;
                 };
-                let item = reader.resolved.world.item(tr);
+                let item = reader.resolved().world.item(tr);
                 if item.kind != ItemKind::Interface {
                     continue;
                 }
@@ -107,7 +107,7 @@ impl HeadIndex {
                         && receiver_root.is_some_and(|r| match r {
                             Root::Primitive(_) => true,
                             Root::Data(id) => {
-                                let item = reader.resolved.world.item(id);
+                                let item = reader.resolved().world.item(id);
                                 reader
                                     .tree(item.file)
                                     .node(item.node)
@@ -134,7 +134,7 @@ impl HeadIndex {
         receiver: Root,
         name: &str,
     ) -> Option<Vec<ItemId>> {
-        let world = &reader.resolved.world;
+        let world = &reader.resolved().world;
         let here = world.file(file).module;
         let mut out = Vec::new();
         for head in self

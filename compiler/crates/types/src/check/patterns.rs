@@ -1179,7 +1179,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
 pub(crate) fn const_value(reader: &Reader<'_>, id: ItemId) -> Option<ConstValue> {
     let mut id = id;
     for _ in 0..64 {
-        let world = &reader.resolved.world;
+        let world = &reader.resolved().world;
         let item = world.item(id);
         if item.kind != ItemKind::Const {
             return None;
