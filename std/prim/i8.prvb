@@ -3,7 +3,7 @@
 // The methods of `i8`, a 8-bit integer (`types.primitive`). `i8` itself
 // is declared by `mod.std.builtin`.
 
-use std::logical::{pow2, shl, shr, count_finite, widen};
+use std::logical::{pow, pow_int, pow2, shl, shr, count_finite, widen};
 use std::ops::{Assurance, Add, Sub, Mul, Div, Rem, Shl, Shr, BitAnd, BitOr, BitXor, Neg, Not,
     AddAssign, SubAssign, MulAssign, DivAssign, RemAssign, ShlAssign, ShrAssign,
     BitAndAssign, BitOrAssign, BitXorAssign};
@@ -69,6 +69,30 @@ impl i8 {
         gives(@((self * b < 0 - pow2(7) ==> r === -128)
             && (self * b >= pow2(7) ==> r === 127)
             && (0 - pow2(7) <= self * b && self * b < pow2(7) ==> r === self * b)))
+    { .. }
+
+    // Powers (`ops.int.variants`): `pow` needs the result to fit, like `*`.
+    pub fn pow(self, exp: u32) -> (r: i8)
+        needs(@(0 - pow2(7) <= pow_int(self, exp) && pow_int(self, exp) < pow2(7)))
+        gives(@(r === pow_int(self, exp)))
+    { .. }
+    pub fn wrapping_pow(self, exp: u32) -> (r: i8)
+        gives(@(r === ((pow_int(self, exp) + pow2(7)) % pow2(8) + pow2(8)) % pow2(8) - pow2(7)))
+    { .. }
+    pub fn checked_pow(self, exp: u32) -> (r: Option<i8>)
+        gives(@(match r {
+            Some(v) => v === pow_int(self, exp),
+            None => pow_int(self, exp) < 0 - pow2(7) || pow_int(self, exp) >= pow2(7),
+        }))
+    { .. }
+    pub fn overflowing_pow(self, exp: u32) -> (r: i8, o: bool)
+        gives(@(r === ((pow_int(self, exp) + pow2(7)) % pow2(8) + pow2(8)) % pow2(8) - pow2(7)
+            && (o <==> pow_int(self, exp) < 0 - pow2(7) || pow_int(self, exp) >= pow2(7))))
+    { .. }
+    pub fn saturating_pow(self, exp: u32) -> (r: i8)
+        gives(@((pow_int(self, exp) < 0 - pow2(7) ==> r === -128)
+            && (pow_int(self, exp) >= pow2(7) ==> r === 127)
+            && (0 - pow2(7) <= pow_int(self, exp) && pow_int(self, exp) < pow2(7) ==> r === pow_int(self, exp))))
     { .. }
 
     pub fn wrapping_neg(self) -> (r: i8)
