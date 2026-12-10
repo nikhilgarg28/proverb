@@ -237,7 +237,8 @@ payload's storage, whose layout does not depend on the witnesses
 
 | Rule | Examples |
 |---|---|
-| `core.any.type` | `litmus-packages/core-any/equal-up-to-renaming.accept.json`, `litmus-packages/core-any/bound-mismatch.reject.json` |
+| `core.any.type` | `litmus-packages/core-any/equal-up-to-renaming.accept.json`, `litmus-packages/core-any/bound-mismatch.reject.json`, `litmus-packages/core-any/repeated-trait-bound.reject.json`, `litmus-packages/core-any/bundled-trait-bound.accept.json` |
+| `gen.any.type` | `litmus-packages/core-any/repeated-trait-bound.reject.json`, `litmus-packages/core-any/bundled-trait-bound.accept.json` |
 | `core.any.construct` | `litmus-packages/core-any/construct-and-open.accept.json`, `litmus-packages/core-any/witness-without-impl.reject.json` |
 | `core.any.witness` | `litmus-packages/core-any/rehide-destructured.accept.json`, `litmus-packages/core-any/compound-witness.reject.json`, `litmus-packages/core-any/key-via-lifetime-parameter.reject.json` |
 | `core.any.open` | `litmus-packages/core-any/construct-and-open.accept.json`, `litmus-packages/core-any/logical-binder-open.accept.json`, `litmus-packages/core-any/open-enum-payload.accept.json`, `litmus-packages/core-any/write-through-shared-open.reject.json`, `litmus-packages/core-any/move-from-borrowed-field.reject.json` |
@@ -345,10 +346,14 @@ released in the body; the exit rule names what must not mention an opened
 name and says the opened logical variables leave `L`; `Closed` is checked
 wherever a bound is (calls, steps, `enter`, function addresses, type
 applications, impl selection); `absurd` and both forms of `return` are
-covered. Still open from it, each a question for the owner:
+covered. The owner then decided (2026-12-10) the order of a binder's bounds, which
+the review found unstable under substitution in the first wording (sorting
+by printed form flips or collides for `S: Into<X> + Into<Y>` at `X = Y`): a
+binder names each trait at most once, and bounds sort by trait declaration.
+This narrows `gen.any.type`; a bundling trait with both bounds as
+supertraits is the workaround. Still open from the review, each a question
+for the owner:
 
-- the order of a binder's bounds is not stable under substitution
-  (`S: Into<X> + Into<Y>` at `X = Y`);
 - `core.any.dyn` speaks of tables, which the core's run time does not have:
   the core substitutes type arguments, and tables belong to erasure;
 - what the kernel sees: the snapshot and model type of a trait value type,

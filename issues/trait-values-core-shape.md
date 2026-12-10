@@ -90,3 +90,11 @@ bounds, with no separate comparison; C3 is (a). C4 was settled by RFC 0053
 (accepted the same day) with a general rule on open names instead of either
 option here. Build PR #107 was closed at the owner's decision; the build
 starts fresh on the chapter 13 pipeline.
+
+### 2026-12-10, owner, project thread (bound order)
+
+A fresh review found that ordering bounds by printed form is not stable
+under substitution (`S: Into<X> + Into<Y>` at `X = Y`). On a decision card
+the owner chose "One bound per trait, order by trait": a binder names each
+trait at most once and bounds sort by trait declaration, with a bundling
+trait as the workaround for repeats ("Sounds good let's lock it in").

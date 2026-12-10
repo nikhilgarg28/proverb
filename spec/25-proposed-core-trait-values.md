@@ -13,10 +13,15 @@ The core type `Any<|I.., ..; A1, ..| T>` is a trait value type. It has one
 type binder for each bound set `I..` and one logical binder for each logical
 type `Aj`. Binders have no names in the type: `T` refers to a binder by its
 position, and mentions every type binder outside a projection. A bound set
-is a list of trait bounds, each with its associated type equalities, and
-`?Discard` or not, in strictly increasing order of the bounds' printed form;
-a type whose bound set is not in that order, or repeats a bound, is not well
-formed. Two trait value types are equal when they are the same type: with
+is a list of trait bounds, each with its associated type equalities (in the
+order the trait declares its associated types), and `?Discard` or not. A
+bound set names each trait at most once, and its bounds are in the order of
+their traits' declarations: by package, then module path, then position in
+the module. A type whose bound set is out of that order, or names a trait
+twice, is not well formed. The order depends only on the traits, never on
+their arguments, so substituting for the type parameters of a well-formed
+type keeps it well formed and keeps the position of every bound, which is
+the slot of its table ([core.any.dyn](#run-time)). Two trait value types are equal when they are the same type: with
 positions for names and one order for bounds, this is equality up to
 renaming of binders with bounds as sets ([gen.any.type](23-trait-values.md)),
 and it is the equality of interned types. The printed form writes names for
@@ -186,6 +191,12 @@ tables, which are statics, or for a witness bound by an `open`, the
 addresses the opened value holds. In the body of `open`, a bound type name
 is a type parameter whose tables and record are read from the trait value at
 `p`. `pack` has no run-time effect.
+
+## Revision to chapter 23
+
+**`gen.any.type`** adds: "A binder's bound names each trait at most once:
+`Any<|S: Into<A> + Into<B>| Box<S>>` is rejected. A trait that has both as
+supertraits can be bounded instead."
 
 ## Revisions to chapter 13
 
