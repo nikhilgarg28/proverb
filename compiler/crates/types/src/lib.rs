@@ -22,6 +22,7 @@ mod projection;
 mod queries;
 pub mod record;
 pub mod replay;
+mod specs;
 pub mod ty;
 pub mod typed_out;
 
