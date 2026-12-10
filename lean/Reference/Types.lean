@@ -889,7 +889,7 @@ def readTraitArgument (w : World) (sc : TyScope) (parameter : Option Generic) (n
 /-- The arguments of a written trait reference, the missing trailing ones
 taken from the trait's defaults with `receiver` for `Self`
 (`gen.param.default.type`). -/
-private def readTraitArguments (w : World) (sc : TyScope) (key : String) (nodes : Array Nat)
+def readTraitArguments (w : World) (sc : TyScope) (key : String) (nodes : Array Nat)
     (receiver : Ty) : Array Ty := Id.run do
   let parameters := traitGenerics w key
   let mut out := nodes.mapIdx fun i n => readTraitArgument w sc parameters[i]? n
