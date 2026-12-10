@@ -2037,6 +2037,16 @@ partial def unsettledRange (r : Ty) : B (Option Ty) := do
     | _ => return none
   | _ => return none
 
+/-- What a `for` loop's call of `Iterator::next` returns, `Option` of the
+item, kept by the loop's `in` (`ops.for.iter`). -/
+partial def recordNext (n : Nat) (item : Ty) : B Unit := do
+  let f ← file
+  let w := (← read).w
+  let some inTok := f.child n "In" | return
+  let some key := w.lang.get? "iterator" | return
+  let some i := ((w.traitMembers[key]?).getD #[]).find? (fun i => w.fns[i]!.name == "next") | return
+  if let .adt k _ := w.fns[i]!.ret then record inTok (.adt k [item])
+
 private partial def iterationItem (head : Nat) (receiver : Ty) : B Ty := do
   let receiver ← zonk receiver
   let .ok direct ← iterationProjection receiver "Iterator" "Item" | return .unknown
@@ -2064,11 +2074,16 @@ partial def forExpr (n : Nat) (exp : Option Ty) : B Ty := do
         -- (`ops.for.place`); any other borrowed head lends (`ops.for.lend`)
         let t ← expr (f.nodes h)[0]! none
         if f.has h "Mut" then
-          if let some item ← unsettledRange t then pure item else
+          if let some item ← unsettledRange t then
+            recordNext n item
+            pure item
+          else
           settleNumbers t
           let r ← zonk t
           match ← iterationProjection r "Iterator" "Item" with
-          | .ok (some item) => pure item
+          | .ok (some item) =>
+            recordNext n item
+            pure item
           | _ => pure .unknown
         else pure .unknown
       else
@@ -2076,9 +2091,16 @@ partial def forExpr (n : Nat) (exp : Option Ty) : B Ty := do
         -- takes its default (`types.primitive`, `ops.range`), but for a
         -- range's ends, which its item's uses may fix
         let r ← expr h none
-        if let some item ← unsettledRange r then pure item else
+        if let some item ← unsettledRange r then
+          recordNext n item
+          pure item
+        else
         settleNumbers r
-        iterationItem h r
+        match ← iterationProjection (← zonk r) "Iterator" "Item" with
+        | .ok (some item) =>
+          recordNext n item
+          pure item
+        | _ => iterationItem h r
     | none => pure .unknown
   if let some p := pat then
     pattern p elem .val
