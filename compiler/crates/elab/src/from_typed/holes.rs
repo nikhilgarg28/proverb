@@ -196,7 +196,7 @@ impl Walk<'_, '_> {
                 };
                 let goal = self.term(ty)?;
                 let a = c::LogicalTy::Ty { r#type: goal };
-                return search::derive(self.k, &self.l, &a).ok_or(Unfilled::Unproved(id));
+                return search::solve(self.k, &self.l, &a).ok_or(Unfilled::Unproved(id));
             }
             c::Tm::Lam { domain, body } => {
                 let domain = self.term(domain)?;
