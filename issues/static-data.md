@@ -22,7 +22,12 @@ is written to:
 | S6 | Whether a constant's "plain data" becomes `Literal` | Yes: one word for one property. A struct or enum used as a constant's or a static's type then writes `#[derive(Literal)]` |
 | S7 | Whether logical types such as `Nat` are `Literal` | Not decided here; left for the macros work, which is where it would be used |
 | S8 | Where the names live | `Static` in `std::mem`, the classes beside `Copy`, all three in the prelude |
-| S9 | Whether the address of static data can be observed | No operation gives it, so equal data may be kept once. A later operation that gives it would say that equal data may or may not share an address |
+| S9 | Whether the address of static data can be observed | Equality never observes it, so data with the same representation may be kept once. Amended after the review: see S10 |
+| S10 | Whether a handle gives its address | Yes, `as_ptr`, with the `StaticAt` fact; two equal handles may or may not give the same address. The accepted strings design needs it for `CStr` |
+| S11 | What a `static mut` requires of its type | `Discard`, as today. Only a `static` requires `Literal`, and a `static mut` never has a handle |
+| S12 | What `Structural` requires beyond the fields | Derived `PartialEq` and `Eq`, the structural model, and the model's relations derived. `Structural` implies `Eq` |
+| S13 | When the expected type forms a handle | Only when `T` in `Static<T>` is known before the expression is looked at; a handle may sit inside a constant expression; a static cannot name itself |
+| S14 | Whether `#[derive(Structural)]` alone asks for `Model`, `PartialEq`, `Eq` and the model's relations | Open. The RFC writes all of them out |
 
 ## Log
 
@@ -45,3 +50,26 @@ the macros revision.
 Shown the draft and the table above, the owner answered yes to every
 recommendation. S7 (logical types) and the question of function pointers
 under S4 stay open for a later RFC, as recommended.
+
+### 2026-12-10, adversarial review in a fresh session
+
+A reviewer with no part in the design read the RFC, the chapter and the
+examples against the specification on main. It ran `cargo xtask check`
+only. Findings and what was done:
+
+| Finding | Done |
+|---|---|
+| `StaticStr` is named by the accepted `builtin.assert` and by two decided programs | Revision of `builtin.assert` listed; the two programs listed as source changes with unchanged outcomes |
+| The name of a `static mut` could form a handle | Excluded in `types.static.form`; reject example added |
+| `Structural` ignored `gen.derive.model.relations`, did not imply `Eq`, and `std` writes `Option`'s equality by hand | Rule and examples require the model's relations; `Structural` implies `Eq`; the `std` change is stated as waiting for derives (S12) |
+| "Adds nothing to the trusted base" | Withdrawn; the widening of `trusted.static-fact` is stated |
+| No operation gave the address, though `CStr` needs it | `as_ptr` added (S10) |
+| The Core chapter was not addressed | Revisions of `core.dyn.static`, `core.check.accessor-def` and `core.ctx.unsized` listed; Core gains no form |
+| `static mut` of a pointer type became illegal | `static mut` keeps `Discard` (S11) |
+| `types.static.form` left open: handles inside constants, where the expected type reaches, generic callers, the length in the model, cycles, generic constant expressions | Each stated in the rule (S13), with examples for nesting and for an unknown `T` |
+| Three accept examples did not follow from the rules, five reject examples had a second reason | Rewritten; the float-in-a-struct example removed with the reason given in the RFC |
+| Revision table incomplete; generic wording; "equal data"; unsized parameters; `model!`; receivers; proof fields; stale design records | Added or reworded |
+
+Not done: whether a bound that fails in a field's type should have its
+own diagnostic code is left to the build. S10 to S13 change what the
+owner agreed to on S9 and S6 and await the owner; S14 is new and open.

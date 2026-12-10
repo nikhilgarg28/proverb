@@ -1,0 +1,8 @@
+//~ question: Is a generic `Literal` type one when its argument is not?
+//~ spec: types.class.literal
+//~ rfc: 0052
+
+#[derive(Literal)]
+enum Maybe<T> { No, Yes(T) }
+
+static HEAD: Maybe<Ptr<u8>> = Maybe::No; //~ error[P0262]: `Maybe<Ptr<u8>>` is not `Literal`
