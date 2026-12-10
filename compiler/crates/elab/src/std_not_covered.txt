@@ -2,12 +2,7 @@ type std::lifetime::Lifetime	elaboration: a logical value of this type is not su
 type std::lifetime::Ref	typed trees: a declaration with a logical or const parameter
 type std::lifetime::RefMut	typed trees: a declaration with a logical or const parameter
 type std::perm::Asset	typed trees: a declaration with bounds on its parameters
-trait std::cmp::PartialEq	uses: it uses `std::cmp::PartialEq::ne`, which is not covered
-trait std::cmp::Eq	uses: it uses `std::cmp::PartialEq`, which is not covered
-trait std::cmp::PartialOrd	uses: it uses `std::cmp::PartialEq`, which is not covered
-trait std::cmp::Ord	uses: it uses `std::cmp::Eq`, which is not covered
-trait std::logical::Model	uses: it uses `std::logical::Model::model`, which is not covered
-trait std::ops::Assurance	uses: it uses `std::perm::Fungible`, which is not covered
+trait std::ops::Assurance	uses: it uses `std::ops::Assurance::weaken`, which is not covered
 trait std::ops::Add	uses: it uses `std::ops::Add::add`, which is not covered
 trait std::ops::Sub	uses: it uses `std::ops::Sub::sub`, which is not covered
 trait std::ops::Mul	uses: it uses `std::ops::Mul::mul`, which is not covered
@@ -36,9 +31,9 @@ impl std::lifetime::Ref	typed trees: a declaration with a logical or const param
 impl std::lifetime::Ref	typed trees: a declaration with a logical or const parameter
 impl std::lifetime::RefMut	typed trees: a declaration with a logical or const parameter
 impl std::lifetime::State	uses: it uses `std::lifetime::State::cases`, which is not covered
-impl std::lifetime::impl#4	uses: it uses `std::lifetime::impl#4::valid`, which is not covered
-impl std::ops::impl#0	uses: it uses `std::ops::impl#0::weaken`, which is not covered
-impl std::ops::impl#1	uses: it uses `std::ops::impl#1::weaken`, which is not covered
+impl std::lifetime::impl#4	uses: it uses `std::lifetime::impl#4::comm`, which is not covered
+impl std::ops::impl#0	uses: it uses `std::ops::Assurance`, which is not covered
+impl std::ops::impl#1	uses: it uses `std::ops::Assurance`, which is not covered
 impl std::ops::impl#2	uses: it uses `std::ops::impl#2::next`, which is not covered
 impl std::ops::impl#3	uses: it uses `std::ops::impl#3::next`, which is not covered
 impl std::ops::impl#4	uses: it uses `std::ops::impl#4::next`, which is not covered
@@ -52,17 +47,13 @@ impl std::ops::impl#11	uses: it uses `std::ops::impl#11::within_start`, which is
 impl std::ops::impl#12	uses: it uses `std::ops::impl#12::within_start`, which is not covered
 impl std::ops::impl#13	uses: it uses `std::ops::impl#13::within_start`, which is not covered
 impl std::option::Option	uses: it uses `std::option::Option::unwrap`, which is not covered
-impl std::option::impl#1	uses: it uses `std::cmp::PartialEq`, which is not covered
-impl std::option::impl#2	uses: it uses `std::cmp::Eq`, which is not covered
-impl std::option::impl#3	uses: it uses `std::cmp::PartialOrd`, which is not covered
-impl std::option::impl#4	uses: it uses `std::cmp::Ord`, which is not covered
-impl std::perm::impl#0	uses: it uses `std::perm::Fungible`, which is not covered
+impl std::option::impl#1	uses: it uses `std::option::impl#1::eq`, which is not covered
+impl std::option::impl#2	uses: it needs `std::option::impl#1`, its type's implementation of a supertrait, which is not covered
+impl std::option::impl#3	uses: it needs `std::option::impl#1`, its type's implementation of a supertrait, which is not covered
+impl std::option::impl#4	uses: it needs `std::option::impl#2`, its type's implementation of a supertrait, which is not covered
 impl std::perm::impl#1	typed trees: a declaration with a logical or const parameter
 impl std::prim::impl#0	uses: it uses `std::prim::impl#0::wrapping_add`, which is not covered
-impl std::prim::impl#1	uses: it uses `std::cmp::PartialEq`, which is not covered
-impl std::prim::impl#2	uses: it uses `std::cmp::Eq`, which is not covered
-impl std::prim::impl#3	uses: it uses `std::cmp::PartialOrd`, which is not covered
-impl std::prim::impl#4	uses: it uses `std::cmp::Ord`, which is not covered
+impl std::prim::impl#4	uses: it uses `std::prim::impl#4::cmp`, which is not covered
 impl std::prim::impl#5	uses: it uses `std::ops::Add`, which is not covered
 impl std::prim::impl#6	uses: it uses `std::prim::impl#6::add_assign`, which is not covered
 impl std::prim::impl#7	uses: it uses `std::ops::Sub`, which is not covered
@@ -87,10 +78,7 @@ impl std::prim::impl#25	uses: it uses `std::ops::Neg`, which is not covered
 impl std::prim::impl#26	uses: it uses `std::ops::Not`, which is not covered
 impl std::prim::impl#27	uses: it uses `std::prim::impl#27::add_assign_ok_eq`, which is not covered
 impl std::prim::impl#28	uses: it uses `std::prim::impl#28::wrapping_add`, which is not covered
-impl std::prim::impl#29	uses: it uses `std::cmp::PartialEq`, which is not covered
-impl std::prim::impl#30	uses: it uses `std::cmp::Eq`, which is not covered
-impl std::prim::impl#31	uses: it uses `std::cmp::PartialOrd`, which is not covered
-impl std::prim::impl#32	uses: it uses `std::cmp::Ord`, which is not covered
+impl std::prim::impl#32	uses: it uses `std::prim::impl#32::cmp`, which is not covered
 impl std::prim::impl#33	uses: it uses `std::ops::Add`, which is not covered
 impl std::prim::impl#34	uses: it uses `std::prim::impl#34::add_assign`, which is not covered
 impl std::prim::impl#35	uses: it uses `std::ops::Sub`, which is not covered
@@ -115,10 +103,7 @@ impl std::prim::impl#53	uses: it uses `std::ops::Neg`, which is not covered
 impl std::prim::impl#54	uses: it uses `std::ops::Not`, which is not covered
 impl std::prim::impl#55	uses: it uses `std::prim::impl#55::add_assign_ok_eq`, which is not covered
 impl std::prim::impl#56	uses: it uses `std::prim::impl#56::wrapping_add`, which is not covered
-impl std::prim::impl#57	uses: it uses `std::cmp::PartialEq`, which is not covered
-impl std::prim::impl#58	uses: it uses `std::cmp::Eq`, which is not covered
-impl std::prim::impl#59	uses: it uses `std::cmp::PartialOrd`, which is not covered
-impl std::prim::impl#60	uses: it uses `std::cmp::Ord`, which is not covered
+impl std::prim::impl#60	uses: it uses `std::prim::impl#60::cmp`, which is not covered
 impl std::prim::impl#61	uses: it uses `std::ops::Add`, which is not covered
 impl std::prim::impl#62	uses: it uses `std::prim::impl#62::add_assign`, which is not covered
 impl std::prim::impl#63	uses: it uses `std::ops::Sub`, which is not covered
@@ -171,10 +156,7 @@ impl std::prim::impl#109	uses: it uses `std::ops::Neg`, which is not covered
 impl std::prim::impl#110	uses: it uses `std::ops::Not`, which is not covered
 impl std::prim::impl#111	uses: it uses `std::prim::impl#111::add_assign_ok_eq`, which is not covered
 impl std::prim::impl#112	uses: it uses `std::prim::impl#112::wrapping_add`, which is not covered
-impl std::prim::impl#113	uses: it uses `std::cmp::PartialEq`, which is not covered
-impl std::prim::impl#114	uses: it uses `std::cmp::Eq`, which is not covered
-impl std::prim::impl#115	uses: it uses `std::cmp::PartialOrd`, which is not covered
-impl std::prim::impl#116	uses: it uses `std::cmp::Ord`, which is not covered
+impl std::prim::impl#116	uses: it uses `std::prim::impl#116::cmp`, which is not covered
 impl std::prim::impl#117	uses: it uses `std::ops::Add`, which is not covered
 impl std::prim::impl#118	uses: it uses `std::prim::impl#118::add_assign`, which is not covered
 impl std::prim::impl#119	uses: it uses `std::ops::Sub`, which is not covered
@@ -199,10 +181,7 @@ impl std::prim::impl#137	uses: it uses `std::ops::Neg`, which is not covered
 impl std::prim::impl#138	uses: it uses `std::ops::Not`, which is not covered
 impl std::prim::impl#139	uses: it uses `std::prim::impl#139::add_assign_ok_eq`, which is not covered
 impl std::prim::impl#140	uses: it uses `std::prim::impl#140::wrapping_add`, which is not covered
-impl std::prim::impl#141	uses: it uses `std::cmp::PartialEq`, which is not covered
-impl std::prim::impl#142	uses: it uses `std::cmp::Eq`, which is not covered
-impl std::prim::impl#143	uses: it uses `std::cmp::PartialOrd`, which is not covered
-impl std::prim::impl#144	uses: it uses `std::cmp::Ord`, which is not covered
+impl std::prim::impl#144	uses: it uses `std::prim::impl#144::cmp`, which is not covered
 impl std::prim::impl#145	uses: it uses `std::ops::Add`, which is not covered
 impl std::prim::impl#146	uses: it uses `std::prim::impl#146::add_assign`, which is not covered
 impl std::prim::impl#147	uses: it uses `std::ops::Sub`, which is not covered
@@ -227,10 +206,7 @@ impl std::prim::impl#165	uses: it uses `std::ops::Neg`, which is not covered
 impl std::prim::impl#166	uses: it uses `std::ops::Not`, which is not covered
 impl std::prim::impl#167	uses: it uses `std::prim::impl#167::add_assign_ok_eq`, which is not covered
 impl std::prim::impl#168	uses: it uses `std::prim::impl#168::wrapping_add`, which is not covered
-impl std::prim::impl#169	uses: it uses `std::cmp::PartialEq`, which is not covered
-impl std::prim::impl#170	uses: it uses `std::cmp::Eq`, which is not covered
-impl std::prim::impl#171	uses: it uses `std::cmp::PartialOrd`, which is not covered
-impl std::prim::impl#172	uses: it uses `std::cmp::Ord`, which is not covered
+impl std::prim::impl#172	uses: it uses `std::prim::impl#172::cmp`, which is not covered
 impl std::prim::impl#173	uses: it uses `std::ops::Add`, which is not covered
 impl std::prim::impl#174	uses: it uses `std::prim::impl#174::add_assign`, which is not covered
 impl std::prim::impl#175	uses: it uses `std::ops::Sub`, which is not covered
@@ -254,10 +230,6 @@ impl std::prim::impl#192	uses: it uses `std::ops::BitXorAssign`, which is not co
 impl std::prim::impl#193	uses: it uses `std::ops::Not`, which is not covered
 impl std::prim::impl#194	uses: it uses `std::prim::impl#194::add_assign_ok_eq`, which is not covered
 impl std::prim::impl#195	uses: it uses `std::prim::impl#195::wrapping_add`, which is not covered
-impl std::prim::impl#196	uses: it uses `std::cmp::PartialEq`, which is not covered
-impl std::prim::impl#197	uses: it uses `std::cmp::Eq`, which is not covered
-impl std::prim::impl#198	uses: it uses `std::cmp::PartialOrd`, which is not covered
-impl std::prim::impl#199	uses: it uses `std::cmp::Ord`, which is not covered
 impl std::prim::impl#200	uses: it uses `std::ops::Add`, which is not covered
 impl std::prim::impl#201	uses: it uses `std::prim::impl#201::add_assign`, which is not covered
 impl std::prim::impl#202	uses: it uses `std::ops::Sub`, which is not covered
@@ -281,10 +253,6 @@ impl std::prim::impl#219	uses: it uses `std::ops::BitXorAssign`, which is not co
 impl std::prim::impl#220	uses: it uses `std::ops::Not`, which is not covered
 impl std::prim::impl#221	uses: it uses `std::prim::impl#221::add_assign_ok_eq`, which is not covered
 impl std::prim::impl#222	uses: it uses `std::prim::impl#222::wrapping_add`, which is not covered
-impl std::prim::impl#223	uses: it uses `std::cmp::PartialEq`, which is not covered
-impl std::prim::impl#224	uses: it uses `std::cmp::Eq`, which is not covered
-impl std::prim::impl#225	uses: it uses `std::cmp::PartialOrd`, which is not covered
-impl std::prim::impl#226	uses: it uses `std::cmp::Ord`, which is not covered
 impl std::prim::impl#227	uses: it uses `std::ops::Add`, which is not covered
 impl std::prim::impl#228	uses: it uses `std::prim::impl#228::add_assign`, which is not covered
 impl std::prim::impl#229	uses: it uses `std::ops::Sub`, which is not covered
@@ -335,10 +303,6 @@ impl std::prim::impl#273	uses: it uses `std::ops::BitXorAssign`, which is not co
 impl std::prim::impl#274	uses: it uses `std::ops::Not`, which is not covered
 impl std::prim::impl#275	uses: it uses `std::prim::impl#275::add_assign_ok_eq`, which is not covered
 impl std::prim::impl#276	uses: it uses `std::prim::impl#276::wrapping_add`, which is not covered
-impl std::prim::impl#277	uses: it uses `std::cmp::PartialEq`, which is not covered
-impl std::prim::impl#278	uses: it uses `std::cmp::Eq`, which is not covered
-impl std::prim::impl#279	uses: it uses `std::cmp::PartialOrd`, which is not covered
-impl std::prim::impl#280	uses: it uses `std::cmp::Ord`, which is not covered
 impl std::prim::impl#281	uses: it uses `std::ops::Add`, which is not covered
 impl std::prim::impl#282	uses: it uses `std::prim::impl#282::add_assign`, which is not covered
 impl std::prim::impl#283	uses: it uses `std::ops::Sub`, which is not covered
@@ -362,10 +326,6 @@ impl std::prim::impl#300	uses: it uses `std::ops::BitXorAssign`, which is not co
 impl std::prim::impl#301	uses: it uses `std::ops::Not`, which is not covered
 impl std::prim::impl#302	uses: it uses `std::prim::impl#302::add_assign_ok_eq`, which is not covered
 impl std::prim::impl#303	uses: it uses `std::prim::impl#303::wrapping_add`, which is not covered
-impl std::prim::impl#304	uses: it uses `std::cmp::PartialEq`, which is not covered
-impl std::prim::impl#305	uses: it uses `std::cmp::Eq`, which is not covered
-impl std::prim::impl#306	uses: it uses `std::cmp::PartialOrd`, which is not covered
-impl std::prim::impl#307	uses: it uses `std::cmp::Ord`, which is not covered
 impl std::prim::impl#308	uses: it uses `std::ops::Add`, which is not covered
 impl std::prim::impl#309	uses: it uses `std::prim::impl#309::add_assign`, which is not covered
 impl std::prim::impl#310	uses: it uses `std::ops::Sub`, which is not covered
@@ -389,18 +349,10 @@ impl std::prim::impl#327	uses: it uses `std::ops::BitXorAssign`, which is not co
 impl std::prim::impl#328	uses: it uses `std::ops::Not`, which is not covered
 impl std::prim::impl#329	uses: it uses `std::prim::impl#329::add_assign_ok_eq`, which is not covered
 impl std::result::Result	uses: it uses `std::result::Result::unwrap`, which is not covered
-impl std::result::impl#1	uses: it uses `std::cmp::PartialEq`, which is not covered
-impl std::result::impl#2	uses: it uses `std::cmp::Eq`, which is not covered
-impl std::result::impl#3	uses: it uses `std::cmp::PartialOrd`, which is not covered
-impl std::result::impl#4	uses: it uses `std::cmp::Ord`, which is not covered
-fn std::cmp::PartialEq::eq	uses: it uses `std::cmp::PartialEq`, which is not covered
-fn std::cmp::PartialEq::ne	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::cmp::PartialOrd::partial_cmp	uses: it uses `std::cmp::PartialOrd`, which is not covered
-fn std::cmp::PartialOrd::lt	uses: it uses `std::cmp::PartialOrd`, which is not covered
-fn std::cmp::PartialOrd::le	uses: it uses `std::cmp::PartialOrd`, which is not covered
-fn std::cmp::PartialOrd::gt	uses: it uses `std::cmp::PartialOrd`, which is not covered
-fn std::cmp::PartialOrd::ge	uses: it uses `std::cmp::PartialOrd`, which is not covered
-fn std::cmp::Ord::cmp	uses: it uses `std::cmp::Ord`, which is not covered
+impl std::result::impl#1	uses: it uses `std::result::impl#1::eq`, which is not covered
+impl std::result::impl#2	uses: it needs `std::result::impl#1`, its type's implementation of a supertrait, which is not covered
+impl std::result::impl#3	uses: it needs `std::result::impl#1`, its type's implementation of a supertrait, which is not covered
+impl std::result::impl#4	uses: it needs `std::result::impl#2`, its type's implementation of a supertrait, which is not covered
 fn std::lifetime::read	typed trees: a declaration with a logical or const parameter
 fn std::lifetime::Ref::get	typed trees: a declaration with a logical or const parameter
 fn std::lifetime::Ref::deref	typed trees: a declaration with a logical or const parameter
@@ -440,12 +392,11 @@ fn std::lifetime::new_live	typed trees: a type of the standard library's permiss
 fn std::lifetime::end_live	typed trees: a type of the standard library's permissions
 fn std::lifetime::certify_death	typed trees: a type of the standard library's permissions
 fn std::lifetime::end_with_proof	typed trees: a type of the standard library's permissions
-fn std::logical::Model::model	typed trees: a type this stage does not check yet
 fn std::logical::bit_not	elaboration: a logic fn without a body is not supported yet
 fn std::logical::bit	elaboration: a logic fn without a body is not supported yet
 fn std::logical::get	typed trees: a type this stage does not check yet
 fn std::ops::Assurance::bound	uses: it uses `std::ops::Assurance`, which is not covered
-fn std::ops::Assurance::weaken	uses: it uses `std::ops::Assurance`, which is not covered
+fn std::ops::Assurance::weaken	elaboration: a logical member with `gives` or logical parameters is not supported yet
 fn std::ops::Assurance::fail	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::ops::Add::add_ok	uses: it uses `std::ops::Add`, which is not covered
 fn std::ops::Add::add	uses: it uses `std::ops::Assurance`, which is not covered
@@ -496,12 +447,11 @@ fn std::ops::Index::in_bounds	uses: it uses `std::ops::Index`, which is not cove
 fn std::ops::Index::index_value	uses: it uses `std::ops::Index`, which is not covered
 fn std::ops::Index::index	typed trees: an accessor
 fn std::ops::IndexMut::index_mut	typed trees: an accessor
-fn std::ops::unreachable	typed trees: a proposition named by its declaration
 fn std::ops::abort	elaboration: a language item this stage does not bind is not supported yet
 fn std::ops::impl#0::weaken	elaboration: a logic fn the kernel does not admit is not supported yet
-fn std::ops::impl#0::fail	uses: it uses `std::ops::impl#0`, which is not covered
+fn std::ops::impl#0::fail	uses: it uses `std::ops::Assurance::bound`, which is not covered
 fn std::ops::impl#1::weaken	elaboration: a logic fn the kernel does not admit is not supported yet
-fn std::ops::impl#1::fail	uses: it uses `std::ops::impl#1`, which is not covered
+fn std::ops::impl#1::fail	uses: it uses `std::ops::Assurance::bound`, which is not covered
 fn std::ops::impl#2::next	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::ops::impl#3::next	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::ops::impl#4::next	the chapter 13 checker: no fact in scope proves what the hole needs
@@ -526,15 +476,10 @@ fn std::ops::impl#12::next	the chapter 13 checker: no fact in scope proves what 
 fn std::ops::impl#13::within_start	elaboration: no fact in scope proves what this needs
 fn std::ops::impl#13::within_step	elaboration: no fact in scope proves what this needs
 fn std::ops::impl#13::next	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::option::Option::is_some	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::option::Option::is_none	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::option::Option::unwrap	typed trees: a call of a runtime function in logical code
 fn std::option::Option::get	typed trees: an accessor
-fn std::option::impl#1::eq	uses: it uses `std::cmp::PartialEq`, which is not covered
-fn std::option::impl#3::partial_cmp	uses: it uses `std::cmp::PartialOrd`, which is not covered
-fn std::option::impl#4::cmp	uses: it uses `std::cmp::Ord`, which is not covered
-fn std::perm::Fungible::same	typed trees: this logical expression (SnapExpr)
-fn std::perm::impl#0::same	typed trees: this logical expression (SnapExpr)
+fn std::option::impl#1::eq	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::option::impl#4::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::perm::impl#1::create	typed trees: a type this stage does not check yet
 fn std::perm::impl#1::validate	typed trees: a type of the standard library's permissions
 fn std::perm::impl#1::split	typed trees: a type of the standard library's permissions
@@ -983,7 +928,6 @@ fn std::prim::impl#195::to_le_bytes	elaboration: a call of a generic logic fn is
 fn std::prim::impl#195::to_be_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#195::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#195::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#199::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#200::add	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#201::add_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#202::sub	uses: it uses `std::ops::Assurance`, which is not covered
@@ -1042,7 +986,6 @@ fn std::prim::impl#222::to_le_bytes	elaboration: a call of a generic logic fn is
 fn std::prim::impl#222::to_be_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#222::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#222::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#226::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#227::add	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#228::add_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#229::sub	uses: it uses `std::ops::Assurance`, which is not covered
@@ -1102,7 +1045,6 @@ fn std::prim::impl#249::to_be_bytes	elaboration: a call of a generic logic fn is
 fn std::prim::impl#249::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#249::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#250::eq	the chapter 13 checker: two implementations of std::cmp::PartialEq for one type
-fn std::prim::impl#253::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#254::add	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#255::add_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#256::sub	uses: it uses `std::ops::Assurance`, which is not covered
@@ -1161,7 +1103,6 @@ fn std::prim::impl#276::to_le_bytes	elaboration: a call of a generic logic fn is
 fn std::prim::impl#276::to_be_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#276::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#276::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#280::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#281::add	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#282::add_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#283::sub	uses: it uses `std::ops::Assurance`, which is not covered
@@ -1220,7 +1161,6 @@ fn std::prim::impl#303::to_le_bytes	elaboration: a call of a generic logic fn is
 fn std::prim::impl#303::to_be_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#303::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#303::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#307::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#308::add	uses: it uses `std::ops::Assurance`, which is not covered
 fn std::prim::impl#309::add_assign	elaboration: a proof left to find for a logic fn's `needs` outside a logic fn is not supported yet
 fn std::prim::impl#310::sub	uses: it uses `std::ops::Assurance`, which is not covered
@@ -1263,10 +1203,7 @@ fn std::prim::impl#329::bitor_assign_ok_eq	uses: it uses `std::ops::BitOrAssign:
 fn std::prim::impl#329::bitxor_ok_eq	uses: it uses `std::ops::BitXor::bitxor_ok`, which is not covered
 fn std::prim::impl#329::bitxor_assign_ok_eq	uses: it uses `std::ops::BitXorAssign::bitxor_assign_ok`, which is not covered
 fn std::prim::impl#329::not_value_eq	uses: it uses `std::ops::Not::not_value`, which is not covered
-fn std::result::Result::is_ok	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::result::Result::is_err	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::result::Result::unwrap	typed trees: a call of a runtime function in logical code
 fn std::result::Result::or_abort	uses: it uses `std::ops::abort`, which is not covered
-fn std::result::impl#1::eq	uses: it uses `std::cmp::PartialEq`, which is not covered
-fn std::result::impl#3::partial_cmp	uses: it uses `std::cmp::PartialOrd`, which is not covered
-fn std::result::impl#4::cmp	uses: it uses `std::cmp::Ord`, which is not covered
+fn std::result::impl#1::eq	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::result::impl#4::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
