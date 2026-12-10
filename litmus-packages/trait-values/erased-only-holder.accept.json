@@ -1,11 +1,14 @@
 {
-  "question": "May a type whose parameter occurs only in erased fields declare `LayoutIndependent`?",
+  "question": "May a holder whose parameter occurs only in logical fields be a body?",
   "spec": [
-    "gen.any.layout.marker"
+    "gen.any.layout"
   ],
   "rfc": "0012",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::mem::{PointsTo};\n\n#[derive(LayoutIndependent(T))]\nstruct Handle<T> { at: Addr, tok: PointsTo<T>(at) }\n"
+    "app/main.prvb": "use std::mem::{PointsTo};\n\nstruct Handle<T> { at: Addr, tok: PointsTo<T>(at) }\n\ntrait Show { fn show(&self) -> u32; }\n\nfn g(d: Any<|S: Show| Handle<S>>) {}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern, tuple-struct construction) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
   }
 }

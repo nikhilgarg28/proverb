@@ -1,0 +1,18 @@
+{
+  "question": "Is a trait's `Self` rejected as a witness in a default method?",
+  "spec": [
+    "gen.any.closed"
+  ],
+  "rfc": "0053",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show {\n    fn show(&self) -> u32;\n    fn erase(self) -> Any<|S: Show| Box<S>> { Any(Box::new(self)) }\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern, tuple-struct construction) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Self` is not `Closed`"
+  }
+}

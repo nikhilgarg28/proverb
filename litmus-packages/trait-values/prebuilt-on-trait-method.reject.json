@@ -1,0 +1,18 @@
+{
+  "question": "Is `Closed` rejected in the bound of a trait method's own type parameter?",
+  "spec": [
+    "gen.any.closed"
+  ],
+  "rfc": "0053",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\n\ntype AnyShow = Any<|S: Show| Box<S>>;\n\ntrait Maker { fn mk<C: Show + Closed>(&self, c: C) -> AnyShow; }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern, tuple-struct construction) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "a trait method's parameter cannot be bounded `Closed`"
+  }
+}
