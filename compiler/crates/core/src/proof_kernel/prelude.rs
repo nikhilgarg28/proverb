@@ -11,9 +11,9 @@ pub(super) fn arity(name: &str) -> Option<usize> {
         "Int.rec" | "Nat.rec" | "Bool.rec" | "False.elim" | "Eq" | "Eq.refl" | "PUnit"
         | "PUnit.unit" => 1,
         "Nat" | "Nat.zero" | "Nat.succ" | "Nat.pred" | "Nat.add" | "Nat.mul" | "Nat.sub"
-        | "Nat.land" | "Nat.lor" | "Nat.xor" | "Nat.beq" | "Nat.ble" | "Bool" | "Bool.false"
-        | "Bool.true" | "True" | "True.intro" | "False" | "And" | "And.intro" | "And.left"
-        | "And.right" | "Or" | "Or.inl" | "Or.inr" | "Or.elim" => 0,
+        | "Nat.beq" | "Nat.ble" | "Bool" | "Bool.false" | "Bool.true" | "True" | "True.intro"
+        | "False" | "And" | "And.intro" | "And.left" | "And.right" | "Or" | "Or.inl" | "Or.inr"
+        | "Or.elim" => 0,
         _ => return None,
     })
 }
@@ -230,9 +230,7 @@ pub(super) fn signature(name: &str, levels: &[u32]) -> Result<Term> {
         "True" | "False" => prop.clone(),
         "Nat.zero" => nat.clone(),
         "Nat.succ" | "Nat.pred" => arrow(nat.clone(), nat.clone()),
-        "Nat.add" | "Nat.mul" | "Nat.sub" | "Nat.land" | "Nat.lor" | "Nat.xor" => {
-            arrow(nat.clone(), arrow(nat.clone(), nat.clone()))
-        }
+        "Nat.add" | "Nat.mul" | "Nat.sub" => arrow(nat.clone(), arrow(nat.clone(), nat.clone())),
         "Nat.beq" | "Nat.ble" => arrow(nat.clone(), arrow(nat.clone(), bool_.clone())),
         "Bool.false" | "Bool.true" => bool_.clone(),
         "True.intro" => c("True"),
@@ -503,6 +501,48 @@ pub fn quotient_definitions() -> Vec<super::Definition> {
             ),
         )
     };
+    // `Nat.bitwiseGo`'s step: `0` when `a + b = 0`, else
+    // `2 * ih (a / 2) (b / 2) + f (a % 2) (b % 2)`, the bit last, so that
+    // a stuck bit leaves the sum stuck without reducing the rest.
+    let bitwise_step = || {
+        let half = |x: &'static str| apps(c("Nat.div"), [v(x), T::Nat(2)]);
+        let low = |x: &'static str| apps(c("Nat.mod"), [v(x), T::Nat(2)]);
+        bnat(
+            apps(
+                c("Nat.add"),
+                [
+                    twice(apps(v("ih"), [half("a"), half("b")])),
+                    apps(v("f"), [low("a"), low("b")]),
+                ],
+            ),
+            T::Nat(0),
+            apps(
+                c("Nat.beq"),
+                [apps(c("Nat.add"), [v("a"), v("b")]), T::Nat(0)],
+            ),
+        )
+    };
+    // `Nat.land` and the rest: `Nat.bitwiseGo` of the bit function over `p`
+    // and `q`, on the fuel `a + b + 1`.
+    let bitwise = |bit: T| {
+        lam(
+            "a",
+            nat(),
+            lam(
+                "b",
+                nat(),
+                apps(
+                    c("Nat.bitwiseGo"),
+                    [
+                        lam("p", nat(), lam("q", nat(), bit)),
+                        succ(apps(c("Nat.add"), [v("a"), v("b")])),
+                        v("a"),
+                        v("b"),
+                    ],
+                ),
+            ),
+        )
+    };
     let def = |name: &str, ty: T, value: T| super::Definition {
         name: name.into(),
         r#type: close(&ty, &mut vec![]),
@@ -522,5 +562,61 @@ pub fn quotient_definitions() -> Vec<super::Definition> {
         ),
         def("Nat.mod", fn2(), top("Nat.modGo", v("n"))),
         def("Nat.div", fn2(), top("Nat.divGo", T::Nat(0))),
+        def(
+            "Nat.bitwiseGo",
+            arrow(fn2(), arrow(nat(), fn2())),
+            lam(
+                "f",
+                fn2(),
+                lam(
+                    "fuel",
+                    nat(),
+                    apps(
+                        cu("Nat.rec", 1),
+                        [
+                            lam("_", nat(), fn2()),
+                            lam("a", nat(), lam("b", nat(), T::Nat(0))),
+                            lam(
+                                "_",
+                                nat(),
+                                lam(
+                                    "ih",
+                                    fn2(),
+                                    lam("a", nat(), lam("b", nat(), bitwise_step())),
+                                ),
+                            ),
+                            v("fuel"),
+                        ],
+                    ),
+                ),
+            ),
+        ),
+        def(
+            "Nat.land",
+            fn2(),
+            bitwise(apps(c("Nat.mul"), [v("p"), v("q")])),
+        ),
+        def(
+            "Nat.lor",
+            fn2(),
+            bitwise(apps(
+                c("Nat.sub"),
+                [
+                    apps(c("Nat.add"), [v("p"), v("q")]),
+                    apps(c("Nat.mul"), [v("p"), v("q")]),
+                ],
+            )),
+        ),
+        def(
+            "Nat.xor",
+            fn2(),
+            bitwise(apps(
+                c("Nat.sub"),
+                [
+                    apps(c("Nat.add"), [v("p"), v("q")]),
+                    twice(apps(c("Nat.mul"), [v("p"), v("q")])),
+                ],
+            )),
+        ),
     ]
 }

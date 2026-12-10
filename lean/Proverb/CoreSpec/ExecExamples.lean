@@ -19,10 +19,10 @@ def oracle : Oracle String LTy where
   convTy _ _ T U := T == U
   implements _ _ := false
   copy
-    | .bool | .int _ _ => true
+    | .bool | .int _ _ _ => true
     | _ => false
   plain
-    | .bool | .int _ _ => true
+    | .bool | .int _ _ _ => true
     | _ => false
   droppable _ := false
   dependedOn _ _ := false

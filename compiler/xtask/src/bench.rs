@@ -985,13 +985,19 @@ fn bench_package(root: &Path, dir: &Path, exe: &Path) -> Option<Vec<Value>> {
     Some(entries)
 }
 
-/// Source text for the parser: every litmus program, one after another,
-/// repeated until there are at least `bytes` of it. A file is a list of
-/// declarations, so the whole is one long file.
+/// Source text for the parser: every litmus program the parser accepts,
+/// one after another, repeated until there are at least `bytes` of it. A
+/// file is a list of declarations, so the whole is one long file. A program
+/// that expects a syntax error (`//~ error[P00..]`, the parser's codes) is
+/// left out: the measure is of the parser on programs it accepts.
 fn source(root: &Path, bytes: usize) -> String {
     let mut once = String::new();
     for path in crate::repo::files(&root.join("litmus"), "prvb") {
-        once.push_str(&fs::read_to_string(&path).unwrap_or_default());
+        let text = fs::read_to_string(&path).unwrap_or_default();
+        if text.contains("//~ error[P00") {
+            continue;
+        }
+        once.push_str(&text);
         once.push('\n');
     }
     let mut text = String::with_capacity(bytes + once.len());

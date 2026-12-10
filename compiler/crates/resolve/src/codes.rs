@@ -22,6 +22,10 @@ pub const UNDECIDED_QUALIFIER: Code = Code(114);
 pub const TRUSTED_DECLARATION: Code = Code(115);
 pub const MISPLACED_DEFAULT: Code = Code(116);
 pub const PATTERN_BINDINGS: Code = Code(119);
+pub const MISPLACED_CONDITION_NAME: Code = Code(120);
+
+/// The warnings of this crate (`Wnnnn`), which reject nothing.
+pub const UNUSED_IMPORT: Code = Code::warning(1);
 
 /// Every code this crate reports.
 pub const ALL: &[Code] = &[
@@ -43,4 +47,6 @@ pub const ALL: &[Code] = &[
     TRUSTED_DECLARATION,
     PATTERN_BINDINGS,
     MISPLACED_DEFAULT,
+    MISPLACED_CONDITION_NAME,
+    UNUSED_IMPORT,
 ];

@@ -35,7 +35,7 @@ gen-assoc/definition-names-itself.reject.prvb:10 P0236: reported
 gen-assoc/definitions-name-each-other.reject.prvb:11 P0236: reported
 gen-assoc/linear-item-undeclared.reject.prvb:18 P0225: reported
 gen-assoc/two-bounds-two-types.reject.prvb:15 P0200: reported
-gen-impl/identity-differs.reject.prvb:16 P0225: not yet: a struct or enum with unsupported value parameters
+gen-impl/identity-differs.reject.prvb:16 P0225: not yet: an unsupported trait declaration requirement
 gen-impl/overlapping.reject.prvb:10 P0235: reported
 gen-instance/argument-not-copy.reject.prvb:12 P0225: reported
 gen-instance/unequal-keys-miss-bound.reject.prvb:17 P0225: reported
@@ -58,10 +58,10 @@ logic-prop/witness-leaves-proof.reject.prvb:11 P0232: not yet: arguments on this
 logic-unreachable/reachable-arm.reject.prvb:12 P0312: not yet: a payload of a type the core cannot hold yet
 mem-alloc/free-interior.reject.prvb:9 P0224: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 mem-alloc/free-with-empty-block.reject.prvb:12 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
-mem-alloc/free-with-wrong-allocator.reject.prvb:10 P0225: not yet: a function with const or logical generic parameters
+mem-alloc/free-with-wrong-allocator.reject.prvb:10 P0225: not yet: a generic declaration with trait or associated-type requirements
 mem-cell/cell-freed-with-value-inside.reject.prvb:12 P0200: stopped: P0203 on line 13
-mem-containers/container-not-released.reject.prvb:10 P0311: not yet: a function with const or logical generic parameters
-mem-containers/deinit-nonempty.reject.prvb:13 P0312: not yet: a function with const or logical generic parameters
+mem-containers/container-not-released.reject.prvb:10 P0311: not yet: a generic declaration with trait or associated-type requirements
+mem-containers/deinit-nonempty.reject.prvb:13 P0312: not yet: a generic declaration with trait or associated-type requirements
 mem-frac/write-with-half.reject.prvb:9 P0224: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 mod-method/method-clash.reject.prvb:8 P0219: wrong: reports P0100
 mod-method/method-outside-not-imported.reject.prvb:11 P0203: stopped: P0100 on line 6
@@ -191,7 +191,7 @@ values-element/assign-linear-element.reject.prvb:8 P0311: not yet: a compound or
 values-element/fact-about-old-version.reject.prvb:10 P0312: reported
 values-element/move-out-of-element.reject.prvb:7 P0314: not yet: moving an array or slice element
 values-exclusive/two-mut-one-place.reject.prvb:8 P0307: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
-values-exclusive/two-mut-slice-same-element.reject.prvb:9 P0312: not yet: a call of something other than a function of the program
+values-exclusive/two-mut-slice-same-element.reject.prvb:9 P0312: core rejects
 values-exclusive/two-mut-vec-elements.reject.prvb:9 P0307: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 values-hold/nested-alias-outer-used.reject.prvb:10 P0307: not yet: a field of a field
 values-local/assigned-twice.reject.prvb:7 P0302: reported

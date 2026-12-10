@@ -1,11 +1,9 @@
-trees: 294
-33: a type this stage does not check yet
-17: a call this stage did not resolve to a function
-16: a declaration with a logical or const parameter
+trees: 305
+26: a declaration with a logical or const parameter
+26: a type this stage does not check yet
+15: a call this stage did not resolve to a function
 11: an operator on a type that is not primitive
 5: a value whose model is not computed yet
-4: a type that depends on a logical parameter
-4: this expression (RefExpr)
 3: an accessor
 3: this expression (UsingExpr)
 2: a call whose implementations this stage did not find
@@ -13,7 +11,6 @@ trees: 294
 2: a permission field
 2: this name as a value
 1: `#` after something that is not a call
-1: a `match` with nothing to match
 1: a call of a runtime function in logical code
 1: a permission this stage did not type
 1: an assignment to something that is not a local or field

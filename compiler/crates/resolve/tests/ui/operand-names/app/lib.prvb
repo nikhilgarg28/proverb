@@ -1,0 +1,41 @@
+fn pick(v: &[u32], i: usize) -> u32 needs(@(i < v.len())) { v[i] }
+
+// `h` reaches every later operand of its chain, nested ones included
+fn chain(v: &[u32], i: usize, b: bool) -> bool {
+    (h: i < v.len()) && b && pick(&v, i)#(h) > 0 && (b || pick(&v, i)#(h) > 1)
+}
+
+// a `let` link after a named operand still binds in the branch
+fn link(v: &[u32], m: Option<usize>) -> u32 {
+    if (h: v.len() > 0) && let Some(i) = m && i < 9 { i as u32 } else { 0 }
+}
+
+// the name ends with its chain
+fn branch(v: &[u32], i: usize) -> u32 {
+    if (h: i < v.len()) && v.len() > 1 { pick(&v, i)#(h) } else { 0 }
+}
+
+fn outer(v: &[u32], i: usize, b: bool) -> bool {
+    ((h: i < v.len()) && b) || pick(&v, i)#(h) > 0
+}
+
+fn last(x: u32) -> bool {
+    x > 0 && (h: x < 9)
+}
+
+fn alone(x: u32) -> bool {
+    let b = (h: x > 0);
+    b
+}
+
+fn wildcard(x: u32) -> bool {
+    (_: x > 0) && true
+}
+
+fn twice(x: u32) -> u32 {
+    if h: (h: x > 0) && x < 9 { 1 } else { 0 }
+}
+
+fn arm(m: Option<u32>) -> u32 {
+    match m { Some(x) if (h: x > 0) && (h: x < 9) && x > 1 => 1, _ => 0 }
+}

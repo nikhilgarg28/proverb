@@ -231,7 +231,9 @@ fn fenced_examples<'a>(text: &'a str, prefix: &str) -> Vec<(&'a str, &'a str)> {
 }
 
 fn valid_code(code: &str) -> bool {
-    code.len() == 5 && code.starts_with('P') && code[1..].chars().all(|c| c.is_ascii_digit())
+    code.len() == 5
+        && (code.starts_with('P') || code.starts_with('W'))
+        && code[1..].chars().all(|c| c.is_ascii_digit())
 }
 
 fn check(root: &Path) -> bool {
@@ -606,7 +608,7 @@ fn check(root: &Path) -> bool {
     }
     for page in pages.iter().filter(|p| valid_code(p)) {
         let n: u16 = page[1..].parse().unwrap_or(u16::MAX);
-        let known = reported.iter().any(|c| c.0 == n);
+        let known = reported.iter().any(|c| c.to_string() == *page);
         let text =
             fs::read_to_string(root.join(format!("diagnostics/{page}.md"))).unwrap_or_default();
         let planned = text.contains("- **Status:** planned");
@@ -628,7 +630,7 @@ fn check(root: &Path) -> bool {
     for path in stdgen::stale(root) {
         r.error(
             &path,
-            "out of date with std/prim/int.template: run `cargo xtask std`",
+            "out of date with its template: run `cargo xtask std`",
         );
     }
 
