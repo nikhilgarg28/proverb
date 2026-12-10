@@ -2048,9 +2048,14 @@ fn run(
             continue;
         };
         match markers.strip_scoped(body) {
+            // code with no scope to check is not kept: its statements
+            // move to the body rather than being copied
+            Ok(code) if !code.has_scopes() || code.root_scope_is_redundant() => {
+                definition.body = Some(code.into_erased());
+            }
             Ok(code) => {
                 definition.body = Some(code.erase());
-                if code.has_scopes() && !code.root_scope_is_redundant() {
+                {
                     let key = format!("$source declaration {}", id.0);
                     scoped_sources.push((key.clone(), f.file, f.node));
                     fact_scopes.push(proverb_core::source_fact_scope::ScopedFunction {
