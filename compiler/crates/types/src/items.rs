@@ -368,6 +368,11 @@ pub struct Sigs {
     /// contents
     #[serde(skip)]
     pub list_adt: Option<ItemId>,
+    /// std's `unreachable(p: @False) -> !` (lang item `unreachable`), the
+    /// one run-time function logical code may call
+    /// (`logic.unreachable.logic`)
+    #[serde(skip)]
+    pub unreachable: Option<ItemId>,
     pub adts: FastMap<ItemId, AdtSig>,
     pub fns: Vec<FnSig>,
     pub traits: FastMap<ItemId, TraitSig>,
@@ -2344,6 +2349,7 @@ pub(crate) fn collect_with_cache(
     }
     sigs.model_trait = resolved.world.lang_item("model");
     sigs.list_adt = resolved.world.lang_item("list");
+    sigs.unreachable = resolved.world.lang_item("unreachable");
     (sigs, reuse)
 }
 

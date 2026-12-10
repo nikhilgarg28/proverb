@@ -4,6 +4,7 @@ use std::logical::{False, ModelOf};
 use std::perm::{Abort, Fungible};
 
 // Eliminating the supplied proof leaves no returning path (logic.unreachable).
+#[attr(Lang { item: "unreachable" })]
 pub fn unreachable(p: @False) -> ! { match p {} }
 
 // Ends the process abnormally (`perm.root`): the one way a program stops

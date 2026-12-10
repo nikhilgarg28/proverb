@@ -734,7 +734,13 @@ impl<'a> Emit<'a> {
     /// runtime one is passed as the value it is.
     fn logic_call(&mut self, n: Node<'a>) -> R<t::ExprKind> {
         let (sig, callee) = self.any_callee(n)?;
-        if !sig.logic || sig.permission_step {
+        // `unreachable(p)` is the one run-time function logical code calls
+        // (`logic.unreachable.logic`): its type is the expected one
+        let unreachable = self.body.calls.get(&n.index()).is_some_and(|c| {
+            let lang = self.sigs.unreachable;
+            lang.and_then(|id| self.sigs.fn_of_item.get(&id)) == Some(&c.function)
+        });
+        if (!sig.logic || sig.permission_step) && !unreachable {
             return unsupported(n, "a call of a runtime function in logical code");
         }
         let mut written: Vec<Node<'a>> = Vec::new();
