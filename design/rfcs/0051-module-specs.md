@@ -1,6 +1,6 @@
 # RFC 0051: Module specs
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/module-specs.md
 - **Supersedes:** none
 

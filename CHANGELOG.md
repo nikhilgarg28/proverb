@@ -3,6 +3,26 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-10
+
+### Module specs (RFC 0051)
+
+- A module may be written as `spec mod m` and `impl mod m` in one parent.
+  The pair means the ordinary module obtained by merging them. The spec
+  holds the declarations, with visibility; a function ending in `;` and a
+  struct whose field list ends in `..` are completed by the
+  implementation, which restates signatures exactly and writes no
+  visibility.
+- A spec is checked without its implementation: outside function bodies
+  it names nothing written inside one, and opens no body written there.
+  An implementation adds nothing other modules can name or select: trait
+  impls, outward-visible inherent members, `trusted` functions, C import
+  blocks and `pub extern` declarations are declared in the spec.
+- The blanket implementation of a derived trait is written in the module
+  that declares the trait.
+- The owner accepted the RFC on PR #164. Nothing is implemented; the rules
+  are in chapter 51 until the build moves them to chapter 16.
+
 ## 2026-12-05
 
 ### Local proof assumptions (proposed RFC 0011)

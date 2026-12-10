@@ -1,10 +1,10 @@
 # 51. Proposed: module specs (RFC 0051)
 
-**Every rule in this chapter is proposed by
-[RFC 0051](../design/rfcs/0051-module-specs.md). None is accepted and none
-is implemented.** If the RFC is accepted, these rules move to chapter 16,
-and the existing rules listed at the end of this chapter are revised as it
-says.
+**Every rule in this chapter comes from
+[RFC 0051](../design/rfcs/0051-module-specs.md), which the owner accepted
+on 2026-12-10. None is implemented.** The build moves these rules to
+chapter 16 and revises the existing rules listed at the end of this
+chapter as it says.
 
 ## One module in two blocks
 

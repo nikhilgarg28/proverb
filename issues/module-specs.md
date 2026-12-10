@@ -1,8 +1,9 @@
 # Module specs
 
 - **Kind:** decision
-- **Status:** open
-- **Blocks:** acceptance and implementation of RFC 0051
+- **Status:** closed
+- **Closed by:** the owner's acceptance of RFC 0051 on 2026-12-10, with S1 to S21 as recorded below
+- **Blocks:** nothing; implementation of RFC 0051 follows in build PRs
 - **Rules:** `mod.spec`, `mod.spec.syntax`, `mod.spec.items`, `mod.spec.closed`, `mod.spec.final`, `mod.spec.restate`, `mod.spec.fields`, `mod.spec.private`, `mod.spec.complete`
 
 ## Question
@@ -314,3 +315,10 @@ revision table; it has no example of its own yet. With S1 to S21 agreed
 and each review finding answered or recorded, RFC 0051 is marked
 `proposed`. The answers to the fourth review have not been reviewed.
 Acceptance is the owner's decision.
+
+### 2026-12-10, project chat, acceptance
+
+Told that the answers to the fourth review are unreviewed and that every
+example is a paper example, the owner accepted RFC 0051. Recorded on
+PR #164. The rules stay in chapter 51 until the build moves them to
+chapter 16. No compiler or Lean work has started.
