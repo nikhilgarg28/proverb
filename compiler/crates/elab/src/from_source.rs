@@ -183,10 +183,21 @@ fn uses_only_covered(
     decls: &mut [(String, Covered)],
     supers: &std::collections::BTreeMap<String, Vec<String>>,
 ) {
+    // What a key's declaration is named by where it is used: a trait
+    // implementation (`impl#n`) by the calls its members answer; an
+    // inherent one is keyed by its type, which other uses name, so not
+    // that.
     let target = |key: &str| {
         ["fn ", "type ", "trait "]
             .iter()
             .find_map(|k| key.strip_prefix(k))
+            .or_else(|| {
+                key.strip_prefix("impl ").filter(|p| {
+                    p.rsplit("::")
+                        .next()
+                        .is_some_and(|l| l.starts_with("impl#"))
+                })
+            })
             .map(str::to_string)
     };
     let mut stopped: std::collections::BTreeSet<String> = decls

@@ -72,14 +72,14 @@ fn std::lifetime::RefMut::freeze	typed trees: a declaration with a logical or co
 fn std::lifetime::begin_mutable	typed trees: a type parameter out of place
 fn std::lifetime::end_mutable	typed trees: a declaration with a logical or const parameter
 fn std::lifetime::State::cases	typed trees: a logical function type
-fn std::lifetime::State::empty_left	elaboration: a logic fn the kernel does not admit is not supported yet
+fn std::lifetime::State::empty_left	uses: it uses `std::lifetime::impl#4`, which is not covered
 fn std::lifetime::State::empty_right	typed trees: this logical expression (ClosureExpr)
-fn std::lifetime::State::conflict_left	elaboration: a logic fn the kernel does not admit is not supported yet
+fn std::lifetime::State::conflict_left	uses: it uses `std::lifetime::impl#4`, which is not covered
 fn std::lifetime::State::conflict_right	typed trees: this logical expression (ClosureExpr)
-fn std::lifetime::State::live_live	elaboration: a logic fn the kernel does not admit is not supported yet
-fn std::lifetime::State::live_ended	elaboration: a logic fn the kernel does not admit is not supported yet
-fn std::lifetime::State::ended_live	elaboration: a logic fn the kernel does not admit is not supported yet
-fn std::lifetime::State::ended_ended	elaboration: a logic fn the kernel does not admit is not supported yet
+fn std::lifetime::State::live_live	uses: it uses `std::lifetime::impl#4`, which is not covered
+fn std::lifetime::State::live_ended	uses: it uses `std::lifetime::impl#4`, which is not covered
+fn std::lifetime::State::ended_live	uses: it uses `std::lifetime::impl#4`, which is not covered
+fn std::lifetime::State::ended_ended	uses: it uses `std::lifetime::impl#4`, which is not covered
 fn std::lifetime::State::comm_live	typed trees: this logical expression (ClosureExpr)
 fn std::lifetime::State::comm_ended	typed trees: this logical expression (ClosureExpr)
 fn std::lifetime::State::assoc_through	typed trees: this statement
