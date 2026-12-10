@@ -39,7 +39,7 @@ impl std::ops::impl#1	uses: it uses `std::ops::Assurance`, which is not covered
 impl std::option::Option	uses: it uses `std::option::Option::unwrap`, which is not covered
 impl std::option::impl#1	uses: it uses `std::option::impl#1::eq`, which is not covered
 impl std::option::impl#2	uses: it needs `std::option::impl#1`, its type's implementation of a supertrait, which is not covered
-impl std::option::impl#3	uses: it uses `std::option::impl#3::partial_cmp`, which is not covered
+impl std::option::impl#3	uses: it needs `std::option::impl#1`, its type's implementation of a supertrait, which is not covered
 impl std::option::impl#4	uses: it uses `std::option::impl#4::cmp`, which is not covered
 impl std::perm::impl#0	uses: it uses `std::perm::Fungible`, which is not covered
 impl std::perm::impl#1	typed trees: a declaration with a logical or const parameter
@@ -58,7 +58,7 @@ impl std::prim::impl#11	uses: it uses `std::prim::impl#11::leading_zeros`, which
 impl std::result::Result	uses: it uses `std::result::Result::unwrap`, which is not covered
 impl std::result::impl#1	uses: it uses `std::result::impl#1::eq`, which is not covered
 impl std::result::impl#2	uses: it needs `std::result::impl#1`, its type's implementation of a supertrait, which is not covered
-impl std::result::impl#3	uses: it uses `std::result::impl#3::partial_cmp`, which is not covered
+impl std::result::impl#3	uses: it needs `std::result::impl#1`, its type's implementation of a supertrait, which is not covered
 impl std::result::impl#4	uses: it uses `std::result::impl#4::cmp`, which is not covered
 fn std::lifetime::read	typed trees: a declaration with a logical or const parameter
 fn std::lifetime::Ref::get	typed trees: a declaration with a logical or const parameter
@@ -144,9 +144,8 @@ fn std::ops::impl#0::fail	elaboration: a proof in this position is not supported
 fn std::ops::impl#1::fail	elaboration: a proof in this position is not supported yet
 fn std::option::Option::unwrap	typed trees: a call of a runtime function in logical code
 fn std::option::Option::get	typed trees: an accessor
-fn std::option::impl#1::eq	typed trees: a `match` with nothing to match
-fn std::option::impl#3::partial_cmp	typed trees: a `match` with nothing to match
-fn std::option::impl#4::cmp	typed trees: a `match` with nothing to match
+fn std::option::impl#1::eq	check: std::option::impl#1::eq: elab.hole: no fact in scope proves what the hole needs
+fn std::option::impl#4::cmp	check: std::option::impl#4::cmp: core.check.trait: std::option::impl#4::cmp does not have the signature of std::cmp::Ord::cmp
 fn std::perm::Fungible::same	typed trees: this logical expression (SnapExpr)
 fn std::perm::impl#0::same	typed trees: this logical expression (SnapExpr)
 fn std::perm::impl#1::create	typed trees: a type this stage does not check yet
@@ -552,7 +551,5 @@ fn std::prim::impl#11::to_be_bytes	elaboration: a call of a generic logic fn is 
 fn std::prim::impl#11::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::prim::impl#11::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
 fn std::result::Result::unwrap	typed trees: a call of a runtime function in logical code
-fn std::result::Result::or_abort	typed trees: a call this stage did not resolve to a function
-fn std::result::impl#1::eq	typed trees: a `match` with nothing to match
-fn std::result::impl#3::partial_cmp	typed trees: a `match` with nothing to match
-fn std::result::impl#4::cmp	typed trees: a `match` with nothing to match
+fn std::result::impl#1::eq	check: std::result::impl#1::eq: elab.hole: no fact in scope proves what the hole needs
+fn std::result::impl#4::cmp	check: std::result::impl#4::cmp: core.check.trait: std::result::impl#4::cmp does not have the signature of std::cmp::Ord::cmp
