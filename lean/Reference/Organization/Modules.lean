@@ -84,6 +84,7 @@ inductive Namespace where
 inductive ImportSelector where
   | name (path : List String)
   | selfName
+  /-- `path::*`: always rejected (`mod.use.glob`); it binds nothing -/
   | glob (path : List String)
   deriving BEq, Repr
 
@@ -100,28 +101,29 @@ structure ImportRequest where
   path : List String
   alias : Option String
   typesOnly : Bool := false
-  glob : Bool := false
   deriving BEq, Repr
 
 /-- Brace-list self imports the type binding of the prefix. Anonymous
-bindings retain their request, but do not introduce an alias. -/
+bindings retain their request, but do not introduce an alias. A glob binds
+nothing: every name an import binds is written in it. -/
 def flattenImports (parentPath : List String) : ImportTree → List ImportRequest
   | .group parents entries => (entries.map (flattenImports (parentPath ++ parents))).flatten
-  | .leaf (.name path) alias => [⟨parentPath ++ path, alias, false, false⟩]
-  | .leaf .selfName alias => [⟨parentPath, alias, true, false⟩]
-  | .leaf (.glob path) _ => [⟨parentPath ++ path, none, false, true⟩]
+  | .leaf (.name path) alias => [⟨parentPath ++ path, alias, false⟩]
+  | .leaf .selfName alias => [⟨parentPath, alias, true⟩]
+  | .leaf (.glob _) _ => []
+
+/-- `mod.use.glob`: an import tree with a `*` anywhere is rejected,
+whatever its path names. -/
+def hasGlob : ImportTree → Bool
+  | .group _ entries => entries.attach.any fun ⟨e, _⟩ => hasGlob e
+  | .leaf (.glob _) _ => true
+  | .leaf _ _ => false
 
 structure Binding where
   scope : ModuleId
   name : String
   space : Namespace
   identity : String
-  visibility : Visibility
-  deriving BEq, Repr, Lean.FromJson
-
-structure Glob where
-  source : ModuleId
-  target : ModuleId
   visibility : Visibility
   deriving BEq, Repr, Lean.FromJson
 
@@ -147,26 +149,6 @@ def lookupLexical : List (List String) → List String
   | [] => []
   | scope :: rest => if scope.isEmpty then lookupLexical rest else scope.eraseDups
 
-def globStep (named : List Binding) (rules : List Glob) (known : List Binding) :
-    List Binding :=
-  let additions := rules.flatMap fun rule => known.filterMap fun b => do
-    if b.scope != rule.source || !b.visibility.permits rule.target ||
-        (b.name != "_" &&
-          named.any (fun n => n.scope == rule.target && n.name == b.name && n.space == b.space)) then
-      none
-    else
-      let vis ←
-        b.visibility.intersect rule.visibility
-      some { b with scope := rule.target, visibility := vis }
-  (known ++ additions).eraseDups
-
-/-- Every step adds a binding in a finite product of original declarations,
-destination modules and original visibility bounds. Iterate within that bound. -/
-def globClosure (named : List Binding) (rules : List Glob) : List Binding :=
-  let bound := named.length * (rules.length + 1) * (rules.length + named.length + 1)
-  (List.range bound).foldl (fun known _ =>
-    globStep named rules known) named
-
 /-- In either qualified call form the receiver is an ordinary explicit
 argument. With no borrow marker, the argument is passed by value. -/
 def qualifiedReceiverMatches (expected : Proverb.Mode) (marker : Option Proverb.Mode) : Bool :=
@@ -188,7 +170,7 @@ def selectMethods (scope evidence : List String) (candidates : List MethodCandid
   if inherent.isEmpty then visible.eraseDups else inherent.eraseDups
 
 /-- Anonymous bindings lack a name. Exported traits among them remain
-visible for method selection through a downstream glob. -/
+visible for method selection downstream. -/
 def exportedBindings (scope : ModuleId) (traits : List String) (bindings : List Binding) :
     List String :=
   (bindings.filterMap fun binding =>

@@ -12,14 +12,6 @@ private structure VisibilityQuery where
   visibility : VisibilitySyntax
   deriving FromJson
 
-private structure GlobQuery where
-  bindings : List Binding
-  imports : List Glob
-  caller : ModuleId
-  name : String
-  space : Namespace
-  deriving FromJson
-
 private structure ExposureQuery where
   origin : String
   roots : List String
@@ -35,9 +27,6 @@ private def compareCase (input : Json) : Except String Json := do
   | "visibility" =>
     let query ← fromJson? input (α := VisibilityQuery)
     return toJson ((visibilityAt query.owner query.visibility).map (Visibility.permits query.caller))
-  | "glob" =>
-    let query ← fromJson? input (α := GlobQuery)
-    return toJson (lookup query.caller query.name query.space (globClosure query.bindings query.imports))
   | "exposure" =>
     let query ← fromJson? input (α := ExposureQuery)
     let owners ← query.owners.foldlM (fun index (decl, owner) => do
