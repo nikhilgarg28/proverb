@@ -11,7 +11,8 @@ use proverb_syntax::{Diagnostic, Node, Span};
 
 impl<'c, 'r> Fcx<'c, 'r> {
     pub(super) fn unused_locals(&mut self, decl: Node<'r>) {
-        let resolved = self.cx.reader.resolved;
+        let resolved = self.cx.reader.unrecorded();
+        crate::record::record(crate::record::Dep::Std);
         if resolved.world.beside_std(self.f.file) {
             return;
         }
@@ -165,7 +166,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let adt = self.cx.sigs.adts.get(&id)?;
         (adt.kind == AdtKind::Enum
             && adt.variants.iter().any(|v| v.name == text)
-            && !self.cx.reader.resolved.world.beside_std(self.f.file))
+            && !self.cx.reader.resolved().world.beside_std(self.f.file))
         .then(|| format!("{}::{text}", adt.name))
     }
 }

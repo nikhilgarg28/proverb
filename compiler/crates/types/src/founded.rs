@@ -172,7 +172,7 @@ fn show_goal_in(
     b: &TraitApplication,
 ) -> String {
     let show = |t| crate::show_in(reader, store, generics, t);
-    let name = &reader.resolved.world.item(b.interface).name;
+    let name = &reader.resolved().world.item(b.interface).name;
     let args: Vec<String> = b.arguments.iter().map(|t| show(*t)).collect();
     let bound = if args.is_empty() {
         name.clone()
@@ -261,7 +261,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
                 let implemented = if head.len() > 1 {
                     format!(
                         "the implementation of `{}` for `{shown_head}`",
-                        reader.resolved.world.item(*interface).name
+                        reader.resolved().world.item(*interface).name
                     )
                 } else {
                     format!("`{shown_head}`")
@@ -489,7 +489,7 @@ fn acyclic(reader: &Reader<'_>, sigs: &Sigs) -> (Vec<(FileId, Diagnostic)>, Hash
         };
         cyclic.insert(*id);
         let tr = &sigs.traits[id];
-        let name = |k: usize| reader.resolved.world.item(ids[k]).name.clone();
+        let name = |k: usize| reader.resolved().world.item(ids[k]).name.clone();
         let decl = reader.tree(tr.file).node(tr.node);
         let at = decl.child(K::Ident).map_or(decl.span(), |n| n.span());
         let chain = path
@@ -649,7 +649,7 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
             if solver.holds(&mut store, &goal, 0) {
                 continue;
             }
-            let trait_name = &reader.resolved.world.item(app.interface).name;
+            let trait_name = &reader.resolved().world.item(app.interface).name;
             let goal = solver.normal(&mut store, &goal);
             let shown = show_goal_in(reader, &store, &imp.generics, &goal);
             let written = show_goal(reader, sigs, &tr_scope(tr), r);
@@ -682,7 +682,7 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
             if is == wanted {
                 continue;
             }
-            let trait_name = &reader.resolved.world.item(app.interface).name;
+            let trait_name = &reader.resolved().world.item(app.interface).name;
             let show = |t| crate::show_in(reader, &store, &imp.generics, t);
             let binding = reader.tree(e.file).node(e.node);
             let written = binding.text(reader.text(e.file));
