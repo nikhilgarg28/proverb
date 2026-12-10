@@ -1,5 +1,6 @@
 // `Result`: a value, or an error (`types.class.discard.param`).
 
+use std::ops::abort;
 use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
 
 pub enum Result<T: ?Discard, E: ?Discard> {
@@ -27,8 +28,11 @@ impl<T: ?Discard, E: ?Discard> Result<T, E> {
     // the value, or an abort: for a type bound to the system allocator
     // (`mem.alloc.failure`)
     pub fn or_abort(self) -> (x: T)
+        needs(&Abort)
         gives(@(self === Ok(x)))
-    { .. }
+    {
+        match self { Ok(x) => x, Err(_) => abort() }
+    }
 }
 
 impl<T: ?Discard + PartialEq, E: ?Discard + PartialEq> PartialEq for Result<T, E> {
@@ -57,6 +61,7 @@ impl<T: ?Discard + PartialOrd, E: ?Discard + PartialOrd> PartialOrd for Result<T
 
 impl<T: ?Discard + Ord, E: ?Discard + Ord> Ord for Result<T, E> {
     fn cmp(&self, other: &Self) -> (r: Ordering)
+        gives(@(match r { Ordering::Equal => self == other, _ => !(self == other) }))
     {
         match &self {
             Ok(a) => match &other { Ok(b) => a.cmp(&b), Err(_) => Ordering::Less },

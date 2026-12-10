@@ -1635,8 +1635,11 @@ other termination analysis runs. -/
 def Program.foundedOk (P : Program) : Chk Unit := do
   for i in P.impls do
     let head := i.ty :: i.args
+    -- the error is the implementation's first member's, as the trait
+    -- checks name it (`CoreError.orDecl`)
+    let owner := (i.members.head?.map (·.2)).getD i.trait
     let bad (rule detail : String) : Chk Unit :=
-      throw (err rule s!"the implementation of {i.trait}: {detail}")
+      throw ((err rule s!"the implementation of {i.trait}: {detail}").orDecl owner)
     if head.any namesAssoc then
       bad "core.check.impl.founded" "its type or arguments name an associated type"
     let inHead := head.flatMap tyParamsOf

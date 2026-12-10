@@ -391,6 +391,16 @@ impl Types<'_> {
         })
     }
 
+    /// The sort of a value's model: a run-time integer's is `Nat` or `Int`,
+    /// a `bool`'s `Bool` (`logic.model`).
+    fn model_sort(&self, node: t::NodeId, ty: t::TyId) -> R<Sort> {
+        Ok(match self.d.ty(ty) {
+            t::Ty::Int(i) if self.int(*i).1 => Sort::Int,
+            t::Ty::Int(_) => Sort::Nat,
+            _ => self.sort(node, ty)?,
+        })
+    }
+
     /// The Core type of a logical type: `Nat`, `Int`, `Bool` or `Prop`.
     pub(super) fn logical_type(&self, node: t::NodeId, ty: t::TyId) -> R<c::Tm> {
         match self.sort(node, ty)? {
@@ -707,6 +717,35 @@ impl Types<'_> {
         ))
     }
 
+    /// `matches!(e, p if g)` in logic (`logic.matches`): the proposition
+    /// that `e`'s model has the shape `p` and `g` holds, `p`'s bindings
+    /// naming its parts. `e` is bound once; each constructor pattern is its
+    /// type's recursor into `Prop`, whose other cases are `False`.
+    fn matches_prop(
+        &self,
+        e: &t::Expr,
+        scrutinee: &t::Expr,
+        pat: &t::Pat,
+        guard: Option<&t::Expr>,
+        s: &mut Scope,
+    ) -> R<c::Tm> {
+        let ty = self.model_type(scrutinee.node, scrutinee.ty)?;
+        let value = self.term(scrutinee, s)?;
+        let prop = self.logical_type(e.node, e.ty)?;
+        let level = s.binders.len();
+        let body = s.under(None, |s| {
+            self.shape_prop(level, pat, &prop, s, &mut |s: &mut Scope<'_>| match guard {
+                Some(g) => self.term(g, s),
+                None => Ok(k::c("True", &[])),
+            })
+        })?;
+        Ok(c::Tm::LetE {
+            ty: Box::new(ty),
+            value: Box::new(value),
+            body: Box::new(body),
+        })
+    }
+
     /// The motive of a `match` on parameter `p` of the fn being defined
     /// that takes the binders `g` (`This::generalized`): at a value `x` of
     /// the matched type, the fn's type from those binders on, with `p` as
@@ -754,6 +793,173 @@ impl Types<'_> {
             domain: Box::new(whole.clone()),
             body: Box::new(body),
         })
+    }
+
+    /// The proposition that the binder at `level` has the shape `p`, and
+    /// then `rest`, under `p`'s bindings.
+    fn shape_prop(
+        &self,
+        level: usize,
+        p: &t::Pat,
+        prop: &c::Tm,
+        s: &mut Scope,
+        rest: &mut dyn FnMut(&mut Scope) -> R<c::Tm>,
+    ) -> R<c::Tm> {
+        let at = |s: &Scope, level: usize| c::Tm::Bound {
+            i: (s.binders.len() - 1 - level) as u32,
+        };
+        let and = |a: c::Tm, b: c::Tm| k::apps(k::c("And", &[]), [a, b]);
+        match &p.kind {
+            t::PatKind::Wild => rest(s),
+            t::PatKind::Deref(inner) => self.shape_prop(level, inner, prop, s, rest),
+            t::PatKind::Bind { local, sub, .. } => {
+                let ty = self.model_type(p.node, p.ty)?;
+                let value = at(s, level);
+                let body = s.under(Some(*local), |s| match sub {
+                    None => rest(s),
+                    Some(sub) => self.shape_prop(level, sub, prop, s, rest),
+                })?;
+                Ok(c::Tm::LetE {
+                    ty: Box::new(ty),
+                    value: Box::new(value),
+                    body: Box::new(body),
+                })
+            }
+            t::PatKind::Lit(l) => {
+                let ty = match self.model_sort(p.node, p.ty)? {
+                    Sort::Other(_) => return unsupported(p.node, "this literal pattern in logic"),
+                    sort => sort_type(sort),
+                };
+                let eq = k::eq(ty, at(s, level), self.lit_at(p.node, p.ty, l)?);
+                Ok(and(eq, rest(s)?))
+            }
+            t::PatKind::Range { lo, hi, inclusive } => {
+                let sort = self.model_sort(p.node, p.ty)?;
+                let order = |strict: bool, a: c::Tm, b: c::Tm| -> R<c::Tm> {
+                    Ok(match (sort, strict) {
+                        (Sort::Nat, true) => k::nat_lt(a, b),
+                        (Sort::Nat, false) => k::nat_le(a, b),
+                        (Sort::Int, true) => k::nat_op("Int.lt", a, b),
+                        (Sort::Int, false) => k::nat_op("Int.le", a, b),
+                        _ => return unsupported(p.node, "a range of this type in logic"),
+                    })
+                };
+                let mut bounds = vec![];
+                if let Some(lo) = lo {
+                    bounds.push(order(false, self.lit_at(p.node, p.ty, lo)?, at(s, level))?);
+                }
+                if let Some(hi) = hi {
+                    bounds.push(order(
+                        !inclusive,
+                        at(s, level),
+                        self.lit_at(p.node, p.ty, hi)?,
+                    )?);
+                }
+                let mut whole = rest(s)?;
+                for b in bounds.into_iter().rev() {
+                    whole = and(b, whole);
+                }
+                Ok(whole)
+            }
+            t::PatKind::Or(alts) => {
+                let mut props = alts
+                    .iter()
+                    .map(|a| self.shape_prop(level, a, prop, s, rest))
+                    .collect::<R<Vec<_>>>()?;
+                let mut whole = props.pop().unwrap_or_else(|| k::c("False", &[]));
+                while let Some(q) = props.pop() {
+                    whole = k::apps(k::c("Or", &[]), [q, whole]);
+                }
+                Ok(whole)
+            }
+            t::PatKind::Variant { .. } | t::PatKind::Struct { .. } => {
+                let (path, adt, args) = self.adt_at(p.node, p.ty)?;
+                let inst: Vec<(String, c::Tm)> =
+                    adt.params.iter().cloned().zip(args.clone()).collect();
+                let whole_decl = k::apps(
+                    k::c(path, &[]),
+                    adt.params.iter().map(|q| c::Tm::Var { x: q.clone() }),
+                );
+                let whole = k::apps(k::c(path, &[]), args.clone());
+                let mut minors = vec![];
+                for (ctor, fields) in &adt.ctors {
+                    // the field patterns, in declaration order, or none
+                    // when this constructor is not the pattern's
+                    let parts: Option<Vec<Option<&t::Pat>>> = match &p.kind {
+                        t::PatKind::Variant {
+                            variant,
+                            fields: ps,
+                        } if variant == ctor => {
+                            if ps.len() != fields.len() {
+                                return unsupported(p.node, "this pattern in logic");
+                            }
+                            Some(ps.iter().map(Some).collect())
+                        }
+                        t::PatKind::Struct { fields: ps, .. } => Some(
+                            fields
+                                .iter()
+                                .map(|(f, _)| ps.iter().find(|(g, _)| g == f).map(|(_, q)| q))
+                                .collect(),
+                        ),
+                        _ => None,
+                    };
+                    let recursive = fields.iter().filter(|(_, ty)| *ty == whole_decl).count();
+                    let base = s.binders.len();
+                    s.binders
+                        .extend(std::iter::repeat_n(None, fields.len() + recursive));
+                    let body = match &parts {
+                        None => Ok(k::c("False", &[])),
+                        Some(parts) => self.fields_prop(base, parts, prop, s, rest),
+                    };
+                    s.binders.truncate(base);
+                    let mut minor = body?;
+                    for _ in 0..recursive {
+                        minor = c::Tm::Lam {
+                            domain: Box::new(prop.clone()),
+                            body: Box::new(minor),
+                        };
+                    }
+                    for (_, ty) in fields.iter().rev() {
+                        minor = c::Tm::Lam {
+                            domain: Box::new(ty.subst(&inst)),
+                            body: Box::new(minor),
+                        };
+                    }
+                    minors.push(minor);
+                }
+                let motive = c::Tm::Lam {
+                    domain: Box::new(whole),
+                    body: Box::new(prop.clone()),
+                };
+                let x = at(s, level);
+                Ok(k::apps(
+                    k::c(&format!("{path}.rec"), &[1]),
+                    args.into_iter().chain([motive]).chain(minors).chain([x]),
+                ))
+            }
+            t::PatKind::Tuple(_) | t::PatKind::Slice { .. } => {
+                unsupported(p.node, "this pattern in `matches!` in logic")
+            }
+        }
+    }
+
+    /// The fields from `base` on have the shapes `parts` (`None` is `_`),
+    /// then `rest`.
+    fn fields_prop(
+        &self,
+        base: usize,
+        parts: &[Option<&t::Pat>],
+        prop: &c::Tm,
+        s: &mut Scope,
+        rest: &mut dyn FnMut(&mut Scope) -> R<c::Tm>,
+    ) -> R<c::Tm> {
+        match parts.split_first() {
+            None => rest(s),
+            Some((None, more)) => self.fields_prop(base + 1, more, prop, s, rest),
+            Some((Some(q), more)) => self.shape_prop(base, q, prop, s, &mut |s: &mut Scope<'_>| {
+                self.fields_prop(base + 1, more, prop, s, rest)
+            }),
+        }
     }
 
     /// The binder a field's pattern gives: a binding, or none for `_`.
@@ -1168,6 +1374,11 @@ impl Types<'_> {
                 self.construct(e, variant, values)
             }
             K::Match { scrutinee, arms } => self.logic_match(e, scrutinee, arms, s),
+            K::Matches {
+                scrutinee,
+                pat,
+                guard,
+            } => self.matches_prop(e, scrutinee, pat, guard.as_deref(), s),
             K::Field { base, field }
                 if matches!(self.sort(base.node, base.ty), Ok(Sort::Other(_))) =>
             {
@@ -1325,7 +1536,17 @@ impl Types<'_> {
     }
 
     fn lit(&self, e: &t::Expr, l: &t::Lit) -> R<c::Tm> {
-        Ok(match (l, self.sort(e.node, e.ty)?) {
+        self.lit_at(e.node, e.ty, l)
+    }
+
+    fn lit_at(&self, node: t::NodeId, ty: t::TyId, l: &t::Lit) -> R<c::Tm> {
+        let e = &t::Expr {
+            node,
+            ty,
+            role: t::Role::Term,
+            kind: t::ExprKind::Lit(l.clone()),
+        };
+        Ok(match (l, self.model_sort(e.node, e.ty)?) {
             (t::Lit::Int(n), Sort::Nat) if !n.starts_with('-') => c::Tm::Nat { n: n.clone() },
             // A negative numeral is `Int.negSucc (|n| - 1)`.
             (t::Lit::Int(n), Sort::Int) => match n.strip_prefix('-') {

@@ -1,0 +1,17 @@
+{
+  "question": "May a named condition be an operand of a comparison?",
+  "spec": [
+    "logic.facts.flow.named"
+  ],
+  "rfc": "0042",
+  "issue": "issues/operand-facts.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(x: u32, b: bool) -> bool {\n    (h: x > 0) == b\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a name on a condition"
+  }
+}

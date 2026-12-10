@@ -1,0 +1,17 @@
+{
+  "question": "Does the else branch of `if matches!(..)` know only the negation?",
+  "spec": [
+    "ops.matches"
+  ],
+  "rfc": "0039",
+  "issue": "issues/logical-matches.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn get(m: Option<u32>) -> u32 needs(@(matches!(m, Some(_)))) { 1 }\nfn f(m: Option<u32>) -> u32 {\n    if matches!(m, Some(_)) { 0 } else { get(m) }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove"
+  }
+}

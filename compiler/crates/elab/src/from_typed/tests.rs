@@ -204,6 +204,7 @@ impl B {
             },
             init,
             els: None,
+            name: None,
         }
     }
 
@@ -450,6 +451,7 @@ fn a_local_written_in_a_loop_is_listed_at_its_exit() {
         K::Break {
             label: None,
             value: None,
+            entries: vec![],
         },
     );
     let lbody = b.block(unit, vec![t::Stmt::Expr(assign), t::Stmt::Expr(brk)], None);
@@ -458,6 +460,7 @@ fn a_local_written_in_a_loop_is_listed_at_its_exit() {
         K::Loop {
             label: None,
             body: lbody,
+            gives: vec![],
         },
     );
     let tail = b.copy(x);
@@ -493,6 +496,10 @@ fn a_while_loop_breaks_when_its_condition_fails() {
             label: None,
             cond: Box::new(c0),
             body: lbody,
+            name: None,
+            gives: vec![],
+            els: None,
+            else_entries: vec![],
         },
     );
     let body = b.block(unit, vec![t::Stmt::Expr(w)], None);
@@ -513,6 +520,7 @@ fn a_loop_without_break_does_not_exit() {
         K::Loop {
             label: None,
             body: lbody,
+            gives: vec![],
         },
     );
     let body = b.block(i32, vec![], Some(lp));
@@ -2933,9 +2941,9 @@ fn logical_adt(generic: bool) -> t::TypedDecl {
         (
             path,
             t::DeclKind::Struct(t::StructDecl {
+                locals: vec![],
                 type_params: vec![],
                 indices: vec![],
-                locals: vec![],
                 fields: vec![t::FieldDecl {
                     name: "n".into(),
                     ty: nat,
@@ -3294,9 +3302,9 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            locals: vec![],
             type_params: vec![],
             indices: vec![],
-            locals: vec![],
             fields: vec![
                 t::FieldDecl {
                     name: "bal".into(),

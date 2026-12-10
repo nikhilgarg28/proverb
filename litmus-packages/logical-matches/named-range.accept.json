@@ -1,0 +1,13 @@
+{
+  "question": "May an arm with a range be named, proving `matches!` of the range?",
+  "spec": [
+    "ops.match.named"
+  ],
+  "rfc": "0039",
+  "issue": "issues/logical-matches.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn digit(n: u32) -> u32 needs(@(matches!(n, 0..=9))) { n }\nfn f(n: u32) -> u32 {\n    match n {\n        h: 0..=9 => digit(n)#(h),\n        _ => 10,\n    }\n}\n"
+  }
+}

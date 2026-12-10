@@ -458,6 +458,10 @@ pub enum Link {
     Test(Expr),
     /// `let pat = value`: the chain goes on when the value matches.
     Let { pat: Pat, value: Expr },
+    /// `(h: c)` (`logic.facts.flow.named`): a Boolean link, `h` proving
+    /// it in the later links only; `h` is typed `Proof(t)`, `terms[t]`
+    /// what the link states.
+    Named { local: LocalId, test: Expr },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -571,19 +575,57 @@ pub enum ExprKind {
         links: Vec<Link>,
         then: Block,
         els: Option<Box<Expr>>,
+        /// `if h: let ..` (`ops.match.named.let`): `h` proves the links'
+        /// propositions in `then`; `els` knows no name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<LocalId>,
     },
     Match {
         scrutinee: Box<Expr>,
         arms: Vec<Arm>,
     },
+    /// `matches!(e, p if g)` (`logic.matches`, `ops.matches`): a `bool` at
+    /// run time, a proposition in logic. A run-time place is matched where
+    /// it is, its bindings shared borrows; `p`'s bindings are in scope in
+    /// `g` only.
+    Matches {
+        scrutinee: Box<Expr>,
+        pat: Pat,
+        guard: Option<Box<Expr>>,
+    },
+    /// `(h: c)` in logic (`logic.facts.flow.named`): only as the first
+    /// argument of `LogicOp::{And, Or, Implies}`, which are right-nested
+    /// over a chain that names an operand. `local` is typed `Proof(t)`:
+    /// `terms[t]` is `cond` under `And` and `Implies`, `!cond` under `Or`;
+    /// it is in scope in the second argument.
+    Named {
+        local: LocalId,
+        cond: Box<Expr>,
+    },
     Loop {
         label: Option<String>,
         body: Block,
+        /// What the loop gives at its exits (`ops.loop.gives`).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        gives: Vec<LoopGive>,
     },
     While {
         label: Option<String>,
         cond: Box<Expr>,
         body: Block,
+        /// `while h: c` (`ops.loop.named`): `h` proves `c` in `body` and
+        /// `!c` in `els`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<LocalId>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        gives: Vec<LoopGive>,
+        /// The code of the exit where the condition is false.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        els: Option<Block>,
+        /// The entries the tail `v # (p)` of `els` passes at that exit;
+        /// empty: each a hole.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        else_entries: Vec<Entry>,
     },
     /// `while` whose condition has a `let` link (`ops.match.while-let`):
     /// the links run before each iteration, and the first that fails
@@ -592,6 +634,16 @@ pub enum ExprKind {
         label: Option<String>,
         links: Vec<Link>,
         body: Block,
+        /// `while h: let ..` (`ops.match.named.let`): `h` proves the links'
+        /// propositions in `body`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<LocalId>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        gives: Vec<LoopGive>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        els: Option<Block>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        else_entries: Vec<Entry>,
     },
     For {
         label: Option<String>,
@@ -611,6 +663,10 @@ pub enum ExprKind {
     Break {
         label: Option<String>,
         value: Option<Box<Expr>>,
+        /// One per entry of the loop's `gives`, in order: `break # (p)`
+        /// gives them, and none written is every one a hole.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        entries: Vec<Entry>,
     },
     Continue {
         label: Option<String>,
@@ -667,6 +723,16 @@ pub enum ExprKind {
         name: String,
         args: Vec<Expr>,
     },
+}
+
+/// An entry of a loop's `gives` (`ops.loop.gives`): its proof's type,
+/// `Proof` of a proposition over what is in scope before the loop, and the
+/// local `let _ # (e) = loop ..` binds it to, if any.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LoopGive {
+    pub ty: TyId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local: Option<LocalId>,
 }
 
 /// What a call passes for one entry of the callee's `needs`.
@@ -765,6 +831,10 @@ pub enum Stmt {
         pat: Pat,
         init: Option<Expr>,
         els: Option<Block>,
+        /// `h: let p = e else { .. };` (`ops.match.named.let`): `h` proves
+        /// what the arm `h: p =>` of a `match` on `e` would, after it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<LocalId>,
     },
     Expr(Expr),
 }

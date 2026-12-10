@@ -170,11 +170,48 @@ enum LoopKind {
 
 struct LoopCx<'r> {
     kind: LoopKind,
-    /// what a `break` of a `loop` gives: what the loop is expected to be,
-    /// or what its first `break` gave
+    /// what a `break` gives: what the loop is expected to be, or what its
+    /// first `break` gave
     value: Option<Exp<'r>>,
     /// whether a `break` leaves it
     breaks: bool,
+    /// its `gives` block (`ops.loop.gives`)
+    gives: Option<Node<'r>>,
+}
+
+/// The parts of a loop after its head: its `gives`, its body and the
+/// `else` block of `while` or `for` (`ops.loop.gives`).
+fn loop_parts(n: Node<'_>) -> (Option<Node<'_>>, Option<Node<'_>>, Option<Node<'_>>) {
+    let gives = n.child(K::Gives);
+    let blocks: Vec<Node<'_>> = match n.kind() {
+        K::WhileExpr => n
+            .conditional_parts()
+            .map(|(_, body, els)| [Some(body), els].into_iter().flatten().collect())
+            .unwrap_or_default(),
+        // after the head, which may be a block itself
+        K::ForExpr => exprs(n).into_iter().skip(1).collect(),
+        _ => exprs(n),
+    };
+    (gives, blocks.first().copied(), blocks.get(1).copied())
+}
+
+/// The tail `v # (p, ..)` or `v # {h: p}` of a loop's `else` block, which
+/// passes the loop's entries at its exit as a function body's tail passes
+/// the function's (`ops.loop.gives`): a `#` list after an expression that
+/// is not a call. A call's own entries stay its: `(f(x) # (q)) # (p)`.
+pub(crate) fn exit_tail(block: Node<'_>) -> Option<Node<'_>> {
+    let last = block.children().filter(|c| !c.is_token()).last()?;
+    let e = if last.kind() == K::ExprStmt {
+        if last.children().any(|c| c.kind() == K::Semi) {
+            return None;
+        }
+        last.children().find(|c| !c.is_token())?
+    } else {
+        last
+    };
+    (e.kind() == K::WithPerms
+        && first_expr(e).is_some_and(|v| !matches!(v.kind(), K::CallExpr | K::MethodCall)))
+    .then_some(e)
 }
 
 /// What a body's check found.
@@ -383,6 +420,9 @@ struct Fcx<'c, 'r> {
     calls: Vec<(u32, FnId, Vec<Ty>)>,
     /// checking the call of `f(..) # (..)`, which records its target
     contract_call: bool,
+    /// the tails `v # (p)` of loops' `else` blocks about to be checked,
+    /// with the loop's `gives` (`ops.loop.gives`)
+    exit_tails: Vec<(u32, Option<Node<'r>>)>,
     call_input_indices: FastMap<u32, Vec<usize>>,
     lends: FastMap<u32, Lending>,
     /// where a `bool` stands for a proposition
@@ -434,6 +474,8 @@ fn is_expr(k: K) -> bool {
                 | K::ValueArgs
                 | K::Params
                 | K::ClosureParam
+                | K::Gives
+                | K::PermBinds
         )
         && !is_pattern(k)
         && !crate::items::is_type_node(k)
@@ -597,6 +639,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             pats: Vec::new(),
             calls: Vec::new(),
             contract_call: false,
+            exit_tails: Vec::new(),
             call_input_indices: FastMap::default(),
             lends: FastMap::default(),
             props: Vec::new(),
@@ -3328,8 +3371,28 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         if let Some(list) = s.child(K::PermBinds)
             && let Some(init) = init
+            && matches!(init.kind(), K::LoopExpr | K::WhileExpr | K::ForExpr)
+        {
+            // `let r # (e) = loop gives(..) { .. };`: the loop's proofs
+            // (`ops.loop.gives`)
+            if let Some(named) = list.child(K::NamedPerms)
+                && let Some(gives) = init.child(K::Gives)
+            {
+                self.loop_labels(named, gives);
+            }
+            self.bind_proof_names(Some(list));
+        } else if let Some(list) = s.child(K::PermBinds)
+            && let Some(init) = init
         {
             self.bind_given_records(list, init);
+        }
+        // `h: let p = e else { .. };` (`ops.match.named.let`)
+        if let Some(h) = s.child(K::Ident) {
+            let proof = self.mk(Kind::Proof);
+            self.bind(h, proof, false, Mode::Val);
+            if let Some(e) = init {
+                self.named_let_value(h, e);
+            }
         }
         if diverges { self.never() } else { self.unit() }
     }
@@ -3711,8 +3774,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::IfExpr => self.if_expr(n, exp, result),
             K::LetExpr => self.let_link(n, exp),
             K::MatchExpr => self.match_expr(n, exp, result),
+            K::MatchesExpr => {
+                let t = self.matches_form(n);
+                self.expect(n, t, exp);
+                t
+            }
             // what each `break` gives is checked against what is expected
             K::LoopExpr => self.loop_body(n, LoopKind::Loop, exp),
+            K::WhileExpr => self.while_expr(n, exp),
+            K::ForExpr => self.for_expr(n, exp),
             K::RefExpr if result && self.f.ret_mode != Mode::Val => self.returned_borrow(n, exp),
             K::Lit => {
                 let t = self.lit(n);
@@ -3898,6 +3968,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Some(e) => self.check(e, None),
                 None => self.unknown(),
             },
+            // `(h: c)`: of the type of `c`; `h` proves it, or its negation
+            // under `||`, in the later operands of its chain
+            // (`logic.facts.flow.named`), where resolution scopes it
+            K::NamedCond => {
+                let t = match first_expr(n) {
+                    Some(e) => self.check(e, None),
+                    None => self.unknown(),
+                };
+                if let Some(h) = n.child(K::Ident) {
+                    let proof = self.mk(Kind::Proof);
+                    self.bind(h, proof, false, Mode::Val);
+                }
+                t
+            }
             K::ParenExpr | K::TupleExpr => {
                 let parts: Vec<Ty> = exprs(n).into_iter().map(|e| self.check(e, None)).collect();
                 if n.kind() == K::ParenExpr && parts.len() == 1 {
@@ -3957,34 +4041,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::CastExpr => self.cast(n),
             K::AssignExpr => self.assign(n),
             K::StructExpr => self.struct_expr(n),
-            K::WhileExpr => {
-                let parts = exprs(n);
-                if let Some(c) = parts.first() {
-                    let b = self.bool();
-                    let kw = n.child(K::While).map_or(n.span(), |k| k.span());
-                    let exp = Exp {
-                        ty: b,
-                        why: self.why(kw, Reason::Said("the condition of `while` is a `bool`")),
-                    };
-                    self.check(*c, Some(&exp));
-                    self.condition_links(n, *c, "the end of this `while let`");
-                }
-                self.loop_body(n, LoopKind::While, None);
-                self.unit()
-            }
-            K::ForExpr => {
-                let elem = first_expr(n).and_then(|head| self.for_item(head));
-                for p in n.children().filter(|c| is_pattern(c.kind())) {
-                    let ty = elem.unwrap_or_else(|| self.unknown());
-                    self.pattern(p, ty, Mode::Val);
-                    self.require_kept(p, ty, true);
-                    self.require_irrefutable(p, ty, "`for`");
-                }
-                self.loop_body(n, LoopKind::For, None);
-                self.unit()
-            }
             K::BreakExpr => {
-                let value = first_expr(n);
+                // `break v # (p)`: the value, and the loop's `gives`
+                // entries (`ops.loop.gives`)
+                let (value, entries) = match first_expr(n) {
+                    Some(w) if w.kind() == K::WithPerms => (
+                        w.children().find(|c| {
+                            !c.is_token() && !matches!(c.kind(), K::Args | K::NamedPerms)
+                        }),
+                        Some(w),
+                    ),
+                    v => (v, None),
+                };
+                if let Some(w) = entries {
+                    let gives = self.loops.last().and_then(|l| l.gives);
+                    self.exit_entries(w, gives, "`break`");
+                }
                 match self.loops.last().map(|l| l.kind) {
                     None => {
                         self.report(Diagnostic::new(
@@ -3994,7 +4066,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             "not inside `loop`, `while` or `for`",
                         ));
                     }
-                    Some(LoopKind::Loop) => {
+                    Some(_) => {
                         let prev = self.loops.last().and_then(|l| l.value.clone());
                         let ty = match (value, &prev) {
                             (Some(v), _) => self.check(v, prev.as_ref()),
@@ -4011,20 +4083,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             if l.value.is_none() {
                                 l.value = Some(Exp { ty, why });
                             }
-                        }
-                    }
-                    Some(_) => {
-                        if let Some(v) = value {
-                            self.check(v, None);
-                            self.report(
-                                Diagnostic::new(
-                                    codes::OUTSIDE_LOOP,
-                                    "`break` with a value is only for `loop`",
-                                    v.span(),
-                                    "a value given here",
-                                )
-                                .note("`while` and `for` have no value: they may stop without a `break`"),
-                            );
                         }
                     }
                 }
@@ -4082,6 +4140,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 );
                 self.error_ty()
             }
+            K::WithPerms
+                if let Some(at) = self.exit_tails.iter().position(|t| t.0 == n.index()) =>
+            {
+                // `v # (p)` ending a loop's `else` block (`ops.loop.gives`)
+                let (_, gives) = self.exit_tails.swap_remove(at);
+                let t = match first_expr(n) {
+                    Some(e) => self.check(e, None),
+                    None => self.unknown(),
+                };
+                self.exit_entries(n, gives, "`else` block");
+                t
+            }
             K::WithPerms | K::WitnessExpr | K::TryExpr => {
                 // the runtime part is the first expression; the rest is logic
                 if let Some(e) = first_expr(n) {
@@ -4122,14 +4192,54 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// The body of a loop; `exp`: what a `loop` is expected to give.
+    /// `while` (`ops.loop`, `ops.loop.named`).
+    fn while_expr(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
+        let parts = exprs(n);
+        if let Some(c) = parts.first() {
+            let b = self.bool();
+            let kw = n.child(K::While).map_or(n.span(), |k| k.span());
+            let exp = Exp {
+                ty: b,
+                why: self.why(kw, Reason::Said("the condition of `while` is a `bool`")),
+            };
+            self.check(*c, Some(&exp));
+            self.condition_links(n, *c, "the end of this `while let`");
+        }
+        self.loop_body(n, LoopKind::While, exp)
+    }
+
+    /// `for` (`ops.for`).
+    fn for_expr(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
+        let elem = first_expr(n).and_then(|head| self.for_item(head));
+        for p in n.children().filter(|c| is_pattern(c.kind())) {
+            let ty = elem.unwrap_or_else(|| self.unknown());
+            self.pattern(p, ty, Mode::Val);
+            self.require_kept(p, ty, true);
+            self.require_irrefutable(p, ty, "`for`");
+        }
+        // `for x # (st) in ..`: the step's proof (`ops.for.place`)
+        self.bind_proof_names(n.child(K::PermBinds));
+        self.loop_body(n, LoopKind::For, exp)
+    }
+
+    /// The body of a loop, and the `else` block of `while` or `for`;
+    /// `exp`: what the loop is expected to give. A loop's value is what
+    /// its `break`s give, and for `while` and `for` what the `else` block
+    /// gives, `()` with none (`ops.loop.gives`).
     fn loop_body(&mut self, n: Node<'r>, kind: LoopKind, exp: Option<&Exp<'r>>) -> Ty {
+        let (gives, body, els) = loop_parts(n);
+        // the entries name only what is in scope before the loop
+        if let Some(g) = gives {
+            self.loop_gives(g);
+        }
+        let expected = exp.is_some();
         self.loops.push(LoopCx {
             kind,
             value: exp.cloned(),
             breaks: false,
+            gives,
         });
-        if let Some(b) = n.children().filter(|c| c.kind() == K::Block).last() {
+        if let Some(b) = body {
             let unit = self.unit();
             let exp = Exp {
                 ty: unit,
@@ -4139,12 +4249,172 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         let l = self.loops.pop().expect("pushed above");
         let broke = l.breaks;
+        // the `else` block's tail `v # (p)` passes the loop's entries
+        if let Some(t) = els.and_then(exit_tail) {
+            self.exit_tails.push((t.index(), gives));
+        }
         match (kind, l.value) {
             (LoopKind::Loop, Some(v)) if broke => v.ty,
             // a `loop` no `break` leaves does not end
             (LoopKind::Loop, _) if !broke => self.never(),
             (LoopKind::Loop, _) => self.unit(),
-            _ => self.unit(),
+            // the exit where the condition is false gives what the `else`
+            // block gives, or `()`
+            (_, value) => match (els, value) {
+                (Some(e), Some(v)) => {
+                    let t = self.check(e, Some(&v));
+                    self.join(v.ty, t)
+                }
+                (Some(e), None) => self.check(e, None),
+                (None, Some(v)) => {
+                    let unit = self.unit();
+                    self.expect(n, unit, Some(&v));
+                    // what was expected is reported here, once; a value
+                    // only a `break` gave is not the loop's
+                    if expected { v.ty } else { unit }
+                }
+                (None, None) => self.unit(),
+            },
+        }
+    }
+
+    /// A loop's `gives` block: each proof's proposition, over what is in
+    /// scope before the loop (`ops.loop.gives`).
+    fn loop_gives(&mut self, g: Node<'r>) {
+        for entry in g.children().filter(|c| c.kind() == K::ContractItem) {
+            if let Some(ty) = entry
+                .children()
+                .find(|c| crate::items::is_type_node(c.kind()))
+            {
+                self.propositions(ty);
+            }
+        }
+    }
+
+    /// `break # (p, ..)` or `break # {h: p}`, and the tail `v # (p)` of a
+    /// loop's `else` block: the entries of the loop's `gives`, each a proof
+    /// (`ops.loop.gives`). `exit` names what passes them.
+    fn exit_entries(&mut self, w: Node<'r>, gives: Option<Node<'r>>, exit: &str) {
+        let Some(gives) = gives else {
+            self.report(
+                Diagnostic::new(
+                    codes::WRONG_COUNT,
+                    format!("this loop has no `gives`, so this {exit} passes it nothing"),
+                    w.span(),
+                    "entries passed here",
+                )
+                .help("state what the loop gives: `while c gives(h: @P) { .. }`"),
+            );
+            return;
+        };
+        let expected = gives
+            .children()
+            .filter(|c| c.kind() == K::ContractItem)
+            .count();
+        let arguments = match w.child(K::Args) {
+            Some(list) => {
+                let arguments = exprs(list);
+                if arguments.len() != expected {
+                    let entries =
+                        |n: usize| format!("{n} {}", if n == 1 { "entry" } else { "entries" });
+                    self.report(Diagnostic::new(
+                        codes::WRONG_COUNT,
+                        format!(
+                            "this loop gives {}, and this {exit} passes {}",
+                            entries(expected),
+                            arguments.len()
+                        ),
+                        list.span(),
+                        format!("expected {}", entries(expected)),
+                    ));
+                }
+                arguments
+            }
+            None => match w.child(K::NamedPerms) {
+                Some(list) => self
+                    .loop_labels(list, gives)
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .filter_map(first_expr)
+                    .collect(),
+                None => vec![],
+            },
+        };
+        // which proposition each proves is the kernel's to check
+        for a in arguments {
+            let proof = self.mk(Kind::Proof);
+            let exp = Exp {
+                ty: proof,
+                why: self.why(gives.span(), Reason::Said("the loop gives proofs")),
+            };
+            self.logical(|s| s.check(a, Some(&exp)));
+        }
+    }
+
+    /// The entries of `# {h: p, ..}` given or bound by the names of a
+    /// loop's `gives`, in the order of the `gives`; `None` when a name is
+    /// wrong, which is reported.
+    fn loop_labels(&mut self, list: Node<'r>, gives: Node<'r>) -> Option<Vec<Option<Node<'r>>>> {
+        let labels: Vec<Option<&str>> = gives
+            .children()
+            .filter(|c| c.kind() == K::ContractItem)
+            .map(|e| e.child(K::Ident).map(|l| l.text(self.text)))
+            .collect();
+        use crate::items::ContractLabelError as E;
+        match crate::items::contract_labels(list, self.text, &labels) {
+            Ok(slots) => Some(slots),
+            Err(err) => {
+                let d = match err {
+                    E::Missing(entry) => Diagnostic::new(
+                        codes::WRONG_COUNT,
+                        "an entry passed by name needs its name",
+                        entry.span(),
+                        "no name here",
+                    )
+                    .help("write the name the loop's `gives` gives it: `h: p`"),
+                    E::Unknown(label) => {
+                        let names: Vec<String> =
+                            labels.iter().flatten().map(|l| format!("`{l}`")).collect();
+                        Diagnostic::new(
+                            codes::WRONG_COUNT,
+                            format!("this loop gives no entry named `{}`", label.text(self.text)),
+                            label.span(),
+                            "not a name in the loop's `gives`",
+                        )
+                        .help(if names.is_empty() {
+                            "name the entry in the `gives` block: `gives(h: @P)`".to_owned()
+                        } else {
+                            format!("the loop's `gives` names {}", names.join(", "))
+                        })
+                    }
+                    E::Repeated(label) => Diagnostic::new(
+                        codes::WRONG_COUNT,
+                        format!("the entry `{}` is named twice", label.text(self.text)),
+                        label.span(),
+                        "named again here",
+                    ),
+                };
+                self.report(d);
+                None
+            }
+        }
+    }
+
+    /// The names `# (..)` binds after a `for` pattern or in a `let` link:
+    /// each a proof.
+    fn bind_proof_names(&mut self, binds: Option<Node<'r>>) {
+        let Some(b) = binds else { return };
+        let named: Vec<Node<'r>> = b
+            .child(K::NamedPerms)
+            .into_iter()
+            .flat_map(|l| l.children())
+            .filter(|e| e.kind() == K::PermEntry)
+            .filter_map(|e| e.children().filter(|t| t.kind() == K::Ident).nth(1))
+            .collect();
+        for name in b.children().filter(|t| t.kind() == K::Ident).chain(named) {
+            let proof = self.mk(Kind::Proof);
+            self.bind(name, proof, false, Mode::Val);
         }
     }
 
@@ -7393,6 +7663,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.require_consumed_kept(value, mode, p, ty);
             self.link_types.push((n.index(), ty));
         }
+        // `let p # (st) = it.next()`: its call's proofs (`ops.for.place`)
+        self.bind_proof_names(n.child(K::PermBinds));
         let b = self.bool();
         self.expect(n, b, exp);
         b
@@ -7418,6 +7690,43 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         let proof = self.mk(Kind::Proof);
         self.bind(h, proof, false, Mode::Val);
+        let mut links = vec![cond];
+        while let Some(c) = links.pop() {
+            match c.kind() {
+                K::LetExpr => {
+                    if let Some(e) = c.children().find(|c| is_expr(c.kind())) {
+                        self.named_let_value(h, e);
+                    }
+                }
+                K::BinExpr => links.extend(c.children().filter(|c| !c.is_token())),
+                _ => {}
+            }
+        }
+    }
+
+    /// A named `let` proves its value has the pattern's shape, so the
+    /// value must be a place (`ops.match.named.let`).
+    fn named_let_value(&mut self, h: Node<'r>, e: Node<'r>) {
+        let inner = if e.kind() == K::RefExpr {
+            e.children().find(|c| is_expr(c.kind())).unwrap_or(e)
+        } else {
+            e
+        };
+        if !self.is_place(inner) {
+            self.report(
+                Diagnostic::new(
+                    codes::NAMED_BRANCH,
+                    "a `let` can be named only when its value is a place",
+                    h.span(),
+                    "named here",
+                )
+                .also(e.span(), "the value is not a place")
+                .note(
+                    "`h: let p = e` names a proof that `e` has the shape `p`, which needs a place",
+                )
+                .help("bind the value first: `let v = e;`, then name `let p = v`"),
+            );
+        }
     }
 
     fn if_expr(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>, at_result: bool) -> Ty {
@@ -7558,7 +7867,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             // `h: p =>` (`ops.match.named`)
             if let Some(h) = arm.child(K::Ident) {
-                self.named_arm(h, pat, sty, place);
+                let guard = arm
+                    .child(K::If)
+                    .and_then(|_| arm.children().find(|c| is_expr(c.kind())));
+                self.named_arm(h, pat, guard, sty, place);
             }
             let mut es = arm
                 .children()
@@ -7809,7 +8121,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn range_pattern(&mut self, p: Node<'r>, ty: Ty, mode: Mode) {
         let ranged = matches!(
             self.kind(ty),
-            Kind::Int(_) | Kind::Char | Kind::Var(_) | Kind::Unknown | Kind::Error
+            Kind::Int(_)
+                | Kind::Char
+                | Kind::Nat
+                | Kind::LogicInt
+                | Kind::Var(_)
+                | Kind::Unknown
+                | Kind::Error
         );
         for end in p.children().filter(|c| is_pattern(c.kind())) {
             let t = if ranged { ty } else { self.unknown() };

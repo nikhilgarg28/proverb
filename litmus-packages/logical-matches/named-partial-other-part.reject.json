@@ -1,0 +1,17 @@
+{
+  "question": "Does a named arm with `_` say nothing about the part it leaves unnamed?",
+  "spec": [
+    "ops.match.named"
+  ],
+  "rfc": "0039",
+  "issue": "issues/logical-matches.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "enum Shape { Dot, Line(u32, u32) }\nfn second(s: Shape, b: u32) -> u32 needs(@(matches!(s, Shape::Line(_, y) if y === b))) { b }\nfn f(s: Shape) -> u32 {\n    match s {\n        h: Shape::Line(a, _) => second(s, a)#(h),\n        Shape::Dot => 0,\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove"
+  }
+}

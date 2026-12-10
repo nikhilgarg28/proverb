@@ -283,13 +283,17 @@ impl<'a> Emit<'a> {
                 return self.term(inner);
             }
             K::BinExpr => self.logic_binary(n)?,
+            // `f(..)#(p)`: the call with the proofs given (`fn.contract.explicit`)
+            K::WithPerms => return self.with_givens(n),
             K::ChainExpr => self.logic_chain(n)?,
             K::PrefixExpr if self.negative_lit_at(n) => return self.lit_term(n),
             K::PrefixExpr => self.logic_prefix(n)?,
             K::QuantExpr => self.quant(n)?,
             K::Lit => return self.lit_term(n),
+            K::PathExpr if self.unit_variant(n).is_some() => self.unit_variant(n).unwrap(),
             K::FieldExpr if !self.field_of_place(n) => return self.logic_field(n),
             K::PathExpr | K::FieldExpr => return self.read(n),
+            K::CallExpr if self.variant_callee(n).is_some() => self.logic_variant(n)?,
             K::CallExpr if self.applies_proof(n) => return self.apply_proof(n),
             K::CallExpr | K::MethodCall => {
                 let kind = self.logic_call(n)?;
@@ -312,7 +316,9 @@ impl<'a> Emit<'a> {
                 }
                 kind
             }
+            K::StructExpr => self.logic_struct(n)?,
             K::MatchExpr | K::IfExpr | K::Block => return self.expr_inner(n),
+            K::MatchesExpr => self.matches_form(n)?,
             K::ProveExpr | K::AssumeExpr => return self.prove(n),
             K::UnfoldExpr => return self.unfold(n),
             K::FinalExpr => return self.final_value(n),
@@ -496,6 +502,118 @@ impl<'a> Emit<'a> {
             ty: model,
             role: t::Role::Term,
             kind: t::ExprKind::Final(id),
+        })
+    }
+
+    /// A variant with no payload named in logical code: the value of the
+    /// structural model with that variant (`types.logical.model.structural`).
+    fn unit_variant(&mut self, n: Node<'a>) -> Option<t::ExprKind> {
+        if matches!(self.def_of_path(n), Some(Def::Local(_))) {
+            return None;
+        }
+        let Some(Def::Variant(id, v)) = self.variant_def(n) else {
+            return None;
+        };
+        let variant = &self.sigs.adts[&id].variants[v as usize];
+        variant.payload.is_empty().then(|| t::ExprKind::Variant {
+            variant: variant.name.clone(),
+            fields: Vec::new(),
+        })
+    }
+
+    /// The variant a call in logical code constructs, if its callee is one.
+    fn variant_callee(&mut self, n: Node<'a>) -> Option<(proverb_resolve::ItemId, u32)> {
+        let f = n.children().find(|c| !c.is_token())?;
+        if f.kind() != K::PathExpr {
+            return None;
+        }
+        match self.variant_def(f) {
+            Some(Def::Variant(id, v)) => Some((id, v)),
+            _ => None,
+        }
+    }
+
+    /// `V(a, ..)` in logical code: the structural model's variant, its
+    /// payload the terms written (`types.logical.model.structural`).
+    fn logic_variant(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        let (id, v) = self.variant_callee(n).expect("a variant callee");
+        let variant = &self.sigs.adts[&id].variants[v as usize];
+        let name = variant.name.clone();
+        let arity = variant.payload.len();
+        let written: Vec<Node<'a>> = match n.child(K::Args) {
+            Some(list) => list.children().filter(|c| !c.is_token()).collect(),
+            None => Vec::new(),
+        };
+        if written.len() != arity {
+            return unsupported(n, "a variant with a different number of values");
+        }
+        let fields = written
+            .into_iter()
+            .map(|a| self.term(a))
+            .collect::<R<Vec<_>>>()?;
+        Ok(t::ExprKind::Variant {
+            variant: name,
+            fields,
+        })
+    }
+
+    /// `S { f: a, .. }` in logical code: the structural model's value.
+    fn logic_struct(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        if n.children().any(|c| c.kind() == K::DotDot) {
+            return unsupported(n, "a struct literal with `..`");
+        }
+        let mut fields = Vec::new();
+        for init in n.children().filter(|c| c.kind() == K::FieldInit) {
+            let Some(name) = init.child(K::Ident) else {
+                return unsupported(init, "a field with no name");
+            };
+            // `S { x }` reads `x`
+            let value = match init.children().filter(|c| !c.is_token()).last() {
+                Some(v) => self.term(v)?,
+                None => self.shorthand(init, name)?,
+            };
+            fields.push((name.text(self.text).to_string(), value));
+        }
+        Ok(t::ExprKind::Struct { fields, base: None })
+    }
+
+    /// `S { x }` in logical code: the local `x`, read as its model when
+    /// it is a runtime value.
+    fn shorthand(&mut self, init: Node<'a>, name: Node<'a>) -> R<t::Expr> {
+        let Some(Def::Local(l)) = self.def_at(name) else {
+            return unsupported(init, "a field written by its name alone");
+        };
+        let (Some(&id), Some(local)) = (
+            self.local_index.get(&l.decl),
+            self.body.locals.get(&l.decl).copied(),
+        ) else {
+            return unsupported(init, "a name bound outside this declaration");
+        };
+        let ty = self.ty(init, local.ty)?;
+        let node = t::NodeId(name.index());
+        if self.view.kind(local.ty).logical() {
+            let role = self.role(ty);
+            return Ok(t::Expr {
+                node,
+                ty,
+                role,
+                kind: t::ExprKind::Local(id),
+            });
+        }
+        let Some(model) = self.model_ty(name, local.ty)? else {
+            return unsupported(init, "a value whose model is not computed yet");
+        };
+        let place = t::Expr {
+            node,
+            ty,
+            role: t::Role::Runtime,
+            kind: t::ExprKind::Local(id),
+        };
+        Ok(t::Expr {
+            node,
+            ty: model,
+            role: t::Role::Term,
+            kind: t::ExprKind::Model(Box::new(place)),
         })
     }
 
@@ -770,6 +888,9 @@ impl<'a> Emit<'a> {
             });
         }
         let token = self.operator_token(n).unwrap_or("");
+        if let Some(operands) = self.named_chain(n, token) {
+            return self.logic_named_chain(n, token, &operands);
+        }
         let (op, props) = match token {
             "&&" => (L::And, true),
             "||" => (L::Or, true),
@@ -801,6 +922,81 @@ impl<'a> Emit<'a> {
             vec![self.term(a)?, self.term(b)?]
         };
         Ok(t::ExprKind::LogicOp { op, args })
+    }
+
+    /// A chain of `&&`, `||` or `==>` that names an operand, right-nested
+    /// (`logic.facts.flow.named`): `(h: c) op d` is `op[Named{h, c}, d]`,
+    /// `h` proving `c`, or `!c` under `||`, in `d`.
+    fn logic_named_chain(
+        &mut self,
+        n: Node<'a>,
+        token: &str,
+        operands: &[Node<'a>],
+    ) -> R<t::ExprKind> {
+        use t::LogicOp as L;
+        let op = match token {
+            "&&" => L::And,
+            "||" => L::Or,
+            _ => L::Implies,
+        };
+        let prop = self.intern(t::Ty::Prop);
+        let node = t::NodeId(n.index());
+        let mut firsts = Vec::with_capacity(operands.len());
+        let (last, before) = operands.split_last().expect("a chain has operands");
+        for &o in before {
+            let named = match (o.kind(), o.child(K::Ident)) {
+                (K::NamedCond, Some(h)) => Some(h),
+                _ => None,
+            };
+            let Some(h) = named else {
+                firsts.push(self.prop(o)?);
+                continue;
+            };
+            let Some(inner) = o.children().find(|c| !c.is_token()) else {
+                return unsupported(o, "a name on nothing");
+            };
+            let cond = self.prop(inner)?;
+            let proves = if op == L::Or {
+                t::Expr {
+                    node: cond.node,
+                    ty: prop,
+                    role: t::Role::Prop,
+                    kind: t::ExprKind::LogicOp {
+                        op: L::Not,
+                        args: vec![cond.clone()],
+                    },
+                }
+            } else {
+                cond.clone()
+            };
+            let local = self.proof_local(h, proves);
+            firsts.push(t::Expr {
+                node: t::NodeId(o.index()),
+                ty: prop,
+                role: t::Role::Prop,
+                kind: t::ExprKind::Named {
+                    local,
+                    cond: Box::new(cond),
+                },
+            });
+        }
+        let mut acc = self.prop(*last)?;
+        while let Some(first) = firsts.pop() {
+            let kind = t::ExprKind::LogicOp {
+                op,
+                args: vec![first, acc],
+            };
+            if firsts.is_empty() {
+                return Ok(kind);
+            }
+            acc = t::Expr {
+                node,
+                ty: prop,
+                role: t::Role::Prop,
+                kind,
+            };
+        }
+        unsupported(n, "a chain with one operand")
     }
 
     /// A comparison chain in logical code: the conjunction of its links
