@@ -2163,6 +2163,9 @@ impl Types<'_> {
             let t = self.term(&args[i], s)?;
             match (sorts[i], to) {
                 (a, b) if a == b => Ok(t),
+                // two values of declared types, the same as the typer
+                // checked; the kernel checks the term
+                (Sort::Other(_), Sort::Other(_)) => Ok(t),
                 (Sort::Nat, Sort::Int) => Ok(k::int_of_nat(t)),
                 _ => unsupported(args[i].node, "an operand of this type"),
             }
