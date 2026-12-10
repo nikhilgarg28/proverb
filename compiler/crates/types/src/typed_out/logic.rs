@@ -33,9 +33,30 @@ impl<'a> Emit<'a> {
         Ok(self.intern(t::Ty::Proof(id)))
     }
 
+    /// `False` and `True`, the logic's own propositions: a literal at
+    /// `Prop`, not a `bool` compared with `true`.
+    fn prop_lit(&mut self, path: Node<'a>) -> Option<t::Expr> {
+        let Some(Def::Planned(i)) = self.def_of_path(path) else {
+            return None;
+        };
+        let name @ ("False" | "True") = proverb_resolve::names::PLANNED[i as usize].0 else {
+            return None;
+        };
+        let ty = self.intern(t::Ty::Prop);
+        Some(t::Expr {
+            node: t::NodeId(path.index()),
+            ty,
+            role: t::Role::Prop,
+            kind: t::ExprKind::Lit(t::Lit::Bool(name == "True")),
+        })
+    }
+
     /// `@p`: the proposition a local of this declaration names, a logical
     /// one as it is, a runtime `bool` as `c === true`.
     fn named_prop(&mut self, path: Node<'a>) -> R<t::Expr> {
+        if let Some(e) = self.prop_lit(path) {
+            return Ok(e);
+        }
         let Some(Def::Local(l)) = self.def_of_path(path) else {
             return unsupported(path, "a proposition named by its declaration");
         };
@@ -292,7 +313,11 @@ impl<'a> Emit<'a> {
             K::Lit => return self.lit_term(n),
             K::PathExpr if self.unit_variant(n).is_some() => self.unit_variant(n).unwrap(),
             K::FieldExpr if !self.field_of_place(n) => return self.logic_field(n),
-            K::PathExpr | K::FieldExpr => return self.read(n),
+            K::PathExpr => match self.prop_lit(n) {
+                Some(e) => return Ok(e),
+                None => return self.read(n),
+            },
+            K::FieldExpr => return self.read(n),
             K::CallExpr if self.variant_callee(n).is_some() => self.logic_variant(n)?,
             K::CallExpr if self.applies_proof(n) => return self.apply_proof(n),
             K::CallExpr | K::MethodCall => {
@@ -322,6 +347,7 @@ impl<'a> Emit<'a> {
             K::ProveExpr | K::AssumeExpr => return self.prove(n),
             K::UnfoldExpr => return self.unfold(n),
             K::FinalExpr => return self.final_value(n),
+            K::SnapExpr => return self.snap_value(n),
             K::Hole => return self.hole(n),
             K::IndexExpr => return self.logic_index(n),
             _ => return unsupported(n, format!("this logical expression ({:?})", n.kind())),
@@ -614,6 +640,24 @@ impl<'a> Emit<'a> {
             ty: model,
             role: t::Role::Term,
             kind: t::ExprKind::Model(Box::new(place)),
+        })
+    }
+
+    /// `snap!(x)`: the snapshot of the place `x`, which is the place as
+    /// run-time code reads it (`logic.capture`).
+    fn snap_value(&mut self, n: Node<'a>) -> R<t::Expr> {
+        let Some(place) = n.children().find(|c| !c.is_token()) else {
+            return unsupported(n, "`snap!` with no place");
+        };
+        let ty = self.expr_ty(n)?;
+        let was = std::mem::replace(&mut self.logic, false);
+        let inner = self.expr(place);
+        self.logic = was;
+        Ok(t::Expr {
+            node: t::NodeId(n.index()),
+            ty,
+            role: t::Role::Term,
+            kind: t::ExprKind::Snap(Box::new(inner?)),
         })
     }
 
