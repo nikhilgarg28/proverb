@@ -16,6 +16,33 @@ error[P0205]: `Triple` has 3 fields; the pattern names 4
 17 |     let Triple(a, b, .., c, d) = t;
    |         ^^^^^^^^^^^^^^^^^^^^^^ 4 here
 
+warning[W0003]: `b` is never used
+  --> app/main.prvb:17:19
+   |
+17 |     let Triple(a, b, .., c, d) = t;
+   |                   ^ unused name
+help: begin the name with `_`, or remove it
+   |
+17 |     let Triple(a, _b, .., c, d) = t;
+
+warning[W0003]: `c` is never used
+  --> app/main.prvb:17:26
+   |
+17 |     let Triple(a, b, .., c, d) = t;
+   |                          ^ unused name
+help: begin the name with `_`, or remove it
+   |
+17 |     let Triple(a, b, .., _c, d) = t;
+
+warning[W0003]: `d` is never used
+  --> app/main.prvb:17:29
+   |
+17 |     let Triple(a, b, .., c, d) = t;
+   |                             ^ unused name
+help: begin the name with `_`, or remove it
+   |
+17 |     let Triple(a, b, .., c, _d) = t;
+
 error[P0204]: the field `0` of `Meters` is visible only in its file
   --> app/main.prvb:22:19
    |

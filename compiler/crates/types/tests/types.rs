@@ -208,7 +208,7 @@ fn litmus() -> Vec<PathBuf> {
 
 /// Each litmus program is a package, of one file unless it marks others
 /// with `// file:`. `tests/litmus.txt` records each program in which type
-/// checking finds an error, and the codes. A program that is rejected may
+/// checking finds an error, and the codes; warnings are left out. A program that is rejected may
 /// be rejected here or by a later stage; one that is accepted should not
 /// be listed, and is listed only while what it disagrees with is an open
 /// question.
@@ -223,6 +223,7 @@ fn the_litmus_programs_check_as_recorded() {
             .files
             .iter()
             .flat_map(|f| &f.diags)
+            .filter(|d| !d.code.is_warning())
             .map(|d| d.code.to_string())
             .collect();
         if !found.is_empty() {
@@ -417,7 +418,12 @@ fn generic_call_requirements_are_checked_with_and_without_body_retention() {
     let resolved = resolve(PackageSource::from_example(source));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
     for checked in [check(&resolved, 1), check_with_locals(&resolved, 8)] {
-        let diagnostics: Vec<_> = checked.files.iter().flat_map(|f| &f.diags).collect();
+        let diagnostics: Vec<_> = checked
+            .files
+            .iter()
+            .flat_map(|f| &f.diags)
+            .filter(|d| !d.code.is_warning())
+            .collect();
         assert_eq!(diagnostics.len(), 12, "{}", checked.render(&resolved));
         assert_eq!(
             diagnostics

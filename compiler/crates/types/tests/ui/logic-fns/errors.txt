@@ -1,3 +1,12 @@
+warning[W0002]: the parameter `b` is never used
+  --> app/main.prvb:17:23
+   |
+17 | logic fn both(a: Nat, b: Nat) -> bool { a < 10 }
+   |                       ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+17 | logic fn both(a: Nat, _b: Nat) -> bool { a < 10 }
+
 error[P0200]: expected `bool`, found `Prop`
   --> app/main.prvb:17:41
    |

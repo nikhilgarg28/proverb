@@ -1,3 +1,12 @@
+warning[W0002]: the parameter `n` is never used
+ --> app/main.prvb:3:21
+  |
+3 | logic fn value_hole(n: Nat) -> Nat { _ }
+  |                     ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+  |
+3 | logic fn value_hole(_n: Nat) -> Nat { _ }
+
 error[P0312]: cannot prove `@(n === n + 1)`
  --> app/main.prvb:2:49
   |

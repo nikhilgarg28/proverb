@@ -1,3 +1,48 @@
+warning[W0003]: `unused` is never used
+ --> example/main.prvb:2:9
+  |
+2 |     let unused: bool = if first { return 1; } else { return 2; };
+  |         ^^^^^^ unused name
+help: begin the name with `_`, or remove it
+  |
+2 |     let _unused: bool = if first { return 1; } else { return 2; };
+
+warning[W0003]: `unused` is never used
+ --> example/main.prvb:5:9
+  |
+5 |     let unused = if first { return 1; } else { return 2; };
+  |         ^^^^^^ unused name
+help: begin the name with `_`, or remove it
+  |
+5 |     let _unused = if first { return 1; } else { return 2; };
+
+warning[W0003]: `outer` is never used
+  --> example/main.prvb:11:9
+   |
+11 |     let outer: bool = {
+   |         ^^^^^ unused name
+help: begin the name with `_`, or remove it
+   |
+11 |     let _outer: bool = {
+
+warning[W0003]: `inner` is never used
+  --> example/main.prvb:12:13
+   |
+12 |         let inner: bool = if first { return 1; } else { return 2; };
+   |             ^^^^^ unused name
+help: begin the name with `_`, or remove it
+   |
+12 |         let _inner: bool = if first { return 1; } else { return 2; };
+
+warning[W0003]: `unused` is never used
+  --> example/main.prvb:16:9
+   |
+16 |     let unused: bool = if first { return 1; } else { false };
+   |         ^^^^^^ unused name
+help: begin the name with `_`, or remove it
+   |
+16 |     let _unused: bool = if first { return 1; } else { false };
+
 error[P0200]: the function returns `u32`, and its body ends without a value
   --> example/main.prvb:17:1
    |
@@ -7,6 +52,15 @@ error[P0200]: the function returns `u32`, and its body ends without a value
 17 | }
    | ^ the block ends here
 
+warning[W0003]: `unused` is never used
+  --> example/main.prvb:19:9
+   |
+19 |     let unused: bool;
+   |         ^^^^^^ unused name
+help: begin the name with `_`, or remove it
+   |
+19 |     let _unused: bool;
+
 error[P0200]: the function returns `u32`, and its body ends without a value
   --> example/main.prvb:20:1
    |
@@ -15,6 +69,24 @@ error[P0200]: the function returns `u32`, and its body ends without a value
 ...
 20 | }
    | ^ the block ends here
+
+warning[W0003]: `unused` is never used
+  --> example/main.prvb:22:9
+   |
+22 |     let unused: bool = if first { return 1; } else { return 2; };
+   |         ^^^^^^ unused name
+help: begin the name with `_`, or remove it
+   |
+22 |     let _unused: bool = if first { return 1; } else { return 2; };
+
+warning[W0003]: `wrong` is never used
+  --> example/main.prvb:23:9
+   |
+23 |     let wrong: bool = 0u32;
+   |         ^^^^^ unused name
+help: begin the name with `_`, or remove it
+   |
+23 |     let _wrong: bool = 0u32;
 
 error[P0200]: expected `bool`, found `u32`
   --> example/main.prvb:23:23
