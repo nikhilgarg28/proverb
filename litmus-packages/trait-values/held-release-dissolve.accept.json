@@ -1,0 +1,14 @@
+{
+  "question": "May erased code end the `Held` of a hidden type that may be linear, through a `Dissolve` in its bound?",
+  "spec": [
+    "gen.any.held"
+  ],
+  "rfc": "0012",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Job { fn run(self) -> u32; }\ntype Task<a: AllocId> = Any<|S: Job + ?Discard + Dissolve<a>| BoxIn<a, S>>;\n\nlogic fn dissolve_task<a: AllocId>(h: Held<Task<a>>, book: &mut Book<a>)\n    gives(@(final(book).outstanding() < book.outstanding()))\n{\n    let Any::<S>(b) = h;\n    let inner = abandon(b.ptr) # (b.cell);\n    book.free(b.block, as_bytes(..));\n    S::dissolve(inner, book);\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern, tuple-struct construction) is not implemented; this is paper source. `BoxIn`, `Book`, `abandon` and `Dissolve` are as in chapter 9 and design/allocators.md."
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "question": "May a user holder that declares `LayoutIndependent` be a body?",
+  "spec": [
+    "gen.any.layout",
+    "gen.any.layout.marker"
+  ],
+  "rfc": "0012",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\n\n#[derive(LayoutIndependent(T))]\nstruct Holder<T> { b: Box<T>, tag: u32 }\n\nfn g(d: Any<|S: Show| Holder<S>>) {}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern, tuple-struct construction) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
+  }
+}
