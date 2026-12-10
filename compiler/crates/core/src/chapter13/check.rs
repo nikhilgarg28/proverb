@@ -3754,7 +3754,10 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
 /// through `Nat.ble.complete` and `Nat.ble.sound`.
 pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> Option<Tm> {
     use super::kernel::{app, apps, c, embed, int_model, nat, pow2};
-    use super::{ArithOp as A, CmpOp as C, Intrinsic as I, OpMode::Proved, OpMode::Wrapping};
+    use super::{
+        ArithOp as A, CmpOp as C, Intrinsic as I, OpMode::Overflowing, OpMode::Proved,
+        OpMode::Wrapping,
+    };
     // The value `e` of a `W`-bit unsigned result, from `pf : e + 1 <= 2^W`.
     let fitting = |w: u32, e: Tm, pf: Tm| -> Option<Tm> {
         let (domain, range) = crate::runtime_model::integer_snapshot(w, false).ok()?;
@@ -3812,26 +3815,72 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
             _ => None,
         };
     }
-    // A wrapping operation's result is the mathematical one modulo `2^W`.
-    if let (I::Arith { op, mode: Wrapping }, [(a, ta), (b, tb)]) = (i, ins) {
+    // A wrapping operation's result is the mathematical one modulo `2^W`;
+    // an overflowing one's is that with whether it differs from the
+    // mathematical one.
+    if let (
+        I::Arith {
+            op,
+            mode: mode @ (Wrapping | Overflowing),
+        },
+        [(a, ta), (b, tb)],
+    ) = (i, ins)
+    {
         let w = unsigned(ta)?;
         let wb = unsigned(tb)?;
         let (x, y) = (int_model(w, false, a), int_model(wb, false, b));
-        return match op {
-            A::Add if w == wb => wrapped(w, apps(c("Nat.add", &[]), [x, y])),
+        let lim = pow2(w);
+        let past = |s: &Tm| apps(c("Nat.ble", &[]), [lim.clone(), s.clone()]);
+        let (s, over) = match op {
+            A::Add if w == wb => {
+                let s = apps(c("Nat.add", &[]), [x, y]);
+                let over = past(&s);
+                (s, over)
+            }
             // `x - y` modulo `2^W` is `(2^W + x) - y`, as `y < 2^W`; the
             // numeral comes first, as `Nat.add` recurses on its second.
-            A::Sub if w == wb => wrapped(
-                w,
-                apps(
+            A::Sub if w == wb => {
+                let over = apps(
+                    c("Nat.ble", &[]),
+                    [app(c("Nat.succ", &[]), x.clone()), y.clone()],
+                );
+                let s = apps(
                     c("Nat.sub", &[]),
-                    [apps(c("Nat.add", &[]), [pow2(w), x]), y],
-                ),
-            ),
-            A::Mul if w == wb => wrapped(w, apps(c("Nat.mul", &[]), [x, y])),
-            A::Shl => wrapped(w, apps(c("Nat.mul", &[]), [x, app(c("pow2", &[]), y)])),
-            _ => None,
+                    [apps(c("Nat.add", &[]), [lim.clone(), x]), y],
+                );
+                (s, over)
+            }
+            A::Mul if w == wb => {
+                let s = apps(c("Nat.mul", &[]), [x, y]);
+                let over = past(&s);
+                (s, over)
+            }
+            A::Shl => {
+                let s = apps(c("Nat.mul", &[]), [x, app(c("pow2", &[]), y)]);
+                let over = past(&s);
+                (s, over)
+            }
+            _ => return None,
         };
+        let value = wrapped(w, s)?;
+        if mode == Wrapping {
+            return Some(value);
+        }
+        let shape = super::kernel::positional(
+            "()",
+            vec![
+                super::Shape::Scalar {
+                    r#type: Box::new(super::kernel::int_ty(w, false)),
+                },
+                super::Shape::Scalar {
+                    r#type: Box::new(super::kernel::bool_ty()),
+                },
+            ],
+        );
+        return Some(Tm::Record {
+            s: shape,
+            values: vec![value, over],
+        });
     }
     match (i, ins) {
         (I::Cmp { op }, [(a, ta), (b, tb)]) => {
