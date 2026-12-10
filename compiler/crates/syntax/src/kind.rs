@@ -341,9 +341,11 @@ kinds! {
         ComputeProof,
         NamedPerms,
         PermEntry,
-        // `macro fn name(..) -> R { .. }` (`macro.fn`): a `FnItem`'s
-        // children after the word `macro`
+        // `macro fn name(..) -> R { .. }` (`macro.fn`): a `MacroWord`, then
+        // the children of a `FnItem`
         MacroItem,
+        // the word `macro` before `fn`
+        MacroWord,
         // code between backquotes (`macro.template`)
         TemplateExpr,
         // `$name` or `$( e )` in a template (`macro.template.splice`)

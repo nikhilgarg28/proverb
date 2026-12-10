@@ -1,0 +1,7 @@
+// The types a macro works with (`macro.fn`, `macro.value.code`). They are
+// named only in the signature and body of a `macro fn`; no value of them
+// exists when a program runs.
+
+/// Code that is an expression of type `T`.
+#[attr(Lang { item: "macros.expr" })]
+pub struct Expr<T> {}

@@ -121,6 +121,9 @@ pub enum ItemKind {
     Static,
     Prop,
     Perm,
+    /// `macro fn` (`macro.fn`): in the namespace of functions, used as
+    /// `name!(..)`
+    Macro,
 }
 
 impl ItemKind {
@@ -136,6 +139,7 @@ impl ItemKind {
             Kind::StaticItem => ItemKind::Static,
             Kind::PropItem => ItemKind::Prop,
             Kind::PermItem => ItemKind::Perm,
+            Kind::MacroItem => ItemKind::Macro,
             _ => return None,
         })
     }
@@ -143,6 +147,7 @@ impl ItemKind {
     pub fn noun(self) -> &'static str {
         match self {
             ItemKind::Fn => "function",
+            ItemKind::Macro => "macro",
             ItemKind::Struct => "struct",
             ItemKind::Enum => "enum",
             ItemKind::Union => "union",

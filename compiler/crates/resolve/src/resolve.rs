@@ -131,7 +131,7 @@ fn absolute_path(path: Node<'_>) -> bool {
 pub(crate) fn is_type_like(kind: ItemKind) -> bool {
     !matches!(
         kind,
-        ItemKind::Fn | ItemKind::Const | ItemKind::Static | ItemKind::Prop
+        ItemKind::Fn | ItemKind::Macro | ItemKind::Const | ItemKind::Static | ItemKind::Prop
     )
 }
 

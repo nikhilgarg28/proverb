@@ -1662,7 +1662,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                     ItemKind::Type => self.alias(id, n),
                     // permissions and propositions are logical
                     ItemKind::Perm | ItemKind::Prop | ItemKind::Interface => self.unknown(),
-                    ItemKind::Fn | ItemKind::Const | ItemKind::Static => {
+                    ItemKind::Fn | ItemKind::Macro | ItemKind::Const | ItemKind::Static => {
                         let d = Diagnostic::new(
                             codes::NOT_A_VALUE,
                             format!(

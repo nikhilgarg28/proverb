@@ -41,7 +41,9 @@ impl P<'_> {
     /// `macro fn ..`: the word, then a function. The caller has opened the
     /// node.
     pub(crate) fn macro_item(&mut self) -> Kind {
+        let word = self.open();
         self.bump();
+        self.close(word, MacroWord);
         let outer = self.macro_result.take();
         self.macro_result = self.written_result();
         self.function();
@@ -129,7 +131,12 @@ impl P<'_> {
         let m = self.open();
         self.bump();
         if self.at(Ident) {
+            // `$x` abbreviates `$(x)`: the name is the same path expression
+            let path = self.open();
+            let seg = self.open();
             self.bump();
+            self.close(seg, PathSeg);
+            self.close(path, PathExpr);
         } else if self.at(LParen) {
             let open = self.tok(0);
             self.bump();
