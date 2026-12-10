@@ -21,6 +21,7 @@ pub fn is_declaration(kind: Kind) -> bool {
             | Kind::ConstItem
             | Kind::StaticItem
             | Kind::PropItem
+            | Kind::PermItem
             | Kind::ForeignBlock
     )
 }

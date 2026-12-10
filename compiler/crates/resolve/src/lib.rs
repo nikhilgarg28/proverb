@@ -393,6 +393,11 @@ impl Resolved {
         }
     }
 
+    /// The traits a module's own imports bring into scope for methods.
+    pub fn module_traits(&self, module: ModuleId) -> Option<&HashSet<ItemId>> {
+        self.world.imports.method_traits.get(&module)
+    }
+
     /// Whether `at` is in a spec outside every function body, where
     /// nothing may resolve to what an implementation declares or imports
     /// (`mod.spec.closed`, RFC 0051).

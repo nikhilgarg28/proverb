@@ -52,8 +52,7 @@ fn declarations<'s>(reader: &Reader<'_>, sigs: &'s Sigs, self_param: Ty) -> Vec<
     }
     for f in &sigs.fns {
         let declared = reader
-            .tree(f.file)
-            .node(f.node)
+            .node(f.file, f.node)
             .child(K::Generics)
             .map_or(0, |g| {
                 g.children().filter(|p| p.child(K::Ident).is_some()).count()
@@ -109,7 +108,7 @@ pub(crate) fn lower(reader: &Reader<'_>, sigs: &mut Sigs) {
             filled: None,
             equalities: Vec::new(),
         }
-        .ty(reader.tree(file).node(node));
+        .ty(reader.node(file, node));
         defaults.insert((file, decl), ty);
     }
 }

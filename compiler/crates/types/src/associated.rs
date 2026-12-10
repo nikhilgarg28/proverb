@@ -32,7 +32,7 @@ pub(crate) fn root(reader: &Reader<'_>, mut def: Def) -> Option<Root> {
                     return None;
                 }
                 seen.push(id);
-                let declaration = reader.tree(item.file).node(item.node);
+                let declaration = reader.node(item.file, item.node);
                 if declaration.child(K::Generics).is_some() {
                     return None;
                 }
@@ -66,6 +66,13 @@ pub(crate) struct HeadIndex {
     unknown: Vec<Head>,
 }
 impl HeadIndex {
+    /// The implementations whose receiver is not known, each by its file
+    /// and trait, and whether it is represented (`Dep::Derived(3)`).
+    pub(crate) fn unknown(&self) -> impl Iterator<Item = (FileId, ItemId, bool)> + '_ {
+        self.unknown
+            .iter()
+            .map(|head| (head.file, head.interface, head.represented))
+    }
     /// Built once, before signature collection, so later declarations work and
     /// each source lookup need not rescan the package's syntax trees.
     pub fn new(reader: &Reader<'_>) -> Self {
@@ -92,7 +99,7 @@ impl HeadIndex {
                 if item.kind != ItemKind::Interface {
                     continue;
                 }
-                let trait_decl = reader.tree(item.file).node(item.node);
+                let trait_decl = reader.node(item.file, item.node);
                 let receiver_root = last_segment(*receiver)
                     .and_then(|n| reader.def(file, n.index()))
                     .and_then(|d| root(reader, d));
@@ -109,8 +116,7 @@ impl HeadIndex {
                             Root::Data(id) => {
                                 let item = reader.resolved().world.item(id);
                                 reader
-                                    .tree(item.file)
-                                    .node(item.node)
+                                    .node(item.file, item.node)
                                     .child(K::Generics)
                                     .is_none()
                             }
@@ -143,7 +149,7 @@ impl HeadIndex {
         }
         record(Dep::Derived(3));
         let world = &reader.unrecorded().world;
-        let here = reader.file(file).module;
+        let here = world.file(file).module;
         let mut out = Vec::new();
         for head in self
             .roots
@@ -152,12 +158,13 @@ impl HeadIndex {
             .flatten()
             .chain(&self.unknown)
         {
+            // the head's implementation is among `ImplsOf`, or in the
+            // derived set of unknown receivers
             let item = reader.item(head.interface);
-            record(Dep::File(head.file));
             if !world.visible(item, file) {
                 continue;
             }
-            let declaration = reader.tree(item.file).node(item.node);
+            let declaration = reader.node(item.file, item.node);
             let Some(member) = declaration
                 .child(K::ItemList)
                 .into_iter()

@@ -45,6 +45,11 @@ impl<'a> Values<'a> {
         }
         this
     }
+    /// Each extern layout worked out before any body, with its answer
+    /// (`Dep::Derived(2)`).
+    pub(crate) fn layouts(&self) -> impl Iterator<Item = (ItemId, Option<&Result<(), String>>)> {
+        self.seen.iter().map(|(id, r)| (*id, r.as_ref()))
+    }
     fn cached_adt(&self, id: ItemId) -> Result<(), String> {
         // worked out before any body, over every extern type's fields
         crate::record::record(crate::record::Dep::Derived(2));
@@ -122,7 +127,7 @@ fn proof_gives(n: Node<'_>) -> bool {
 }
 pub(crate) fn function(reader: &Reader<'_>, values: &Values<'_>, f: &FnSig) -> Option<Diagnostic> {
     let sigs = values.sigs;
-    let decl = reader.tree(f.file).node(f.node);
+    let decl = reader.node(f.file, f.node);
     let keyword = decl.child(K::Extern)?;
     let result: Result<(), (Span, String)> = (|| {
         for kind in [K::Needs, K::Gives] {
@@ -232,11 +237,7 @@ pub(crate) fn types(reader: &Reader<'_>, values: &Values<'_>) -> Vec<(FileId, Di
         if matches!(
             item.kind,
             proverb_resolve::ItemKind::Perm | proverb_resolve::ItemKind::Prop
-        ) && reader
-            .tree(item.file)
-            .node(item.node)
-            .child(K::Extern)
-            .is_some()
+        ) && reader.node(item.file, item.node).child(K::Extern).is_some()
         {
             out.push((
                 item.file,
@@ -254,7 +255,7 @@ pub(crate) fn types(reader: &Reader<'_>, values: &Values<'_>) -> Vec<(FileId, Di
     let mut aliases: Vec<_> = sigs.aliases.iter().collect();
     aliases.sort_by_key(|(id, _)| id.0);
     for (id, (file, node)) in aliases {
-        let decl = reader.tree(*file).node(*node);
+        let decl = reader.node(*file, *node);
         if decl.child(K::Extern).is_none() {
             continue;
         }

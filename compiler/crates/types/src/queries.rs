@@ -183,8 +183,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
     fn function_scope(&mut self, scope: &FnSig, bounds: &[TraitApplication]) -> Result<Scope> {
         if self
             .reader
-            .tree(scope.file)
-            .node(scope.node)
+            .node(scope.file, scope.node)
             .child(K::WhereClause)
             .is_some()
         {
@@ -342,7 +341,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     && !crate::items::logical_parameters_only(
                         self.reader,
                         tr.file,
-                        self.reader.tree(tr.file).node(a.node),
+                        self.reader.node(tr.file, a.node),
                     );
                 if indexed || a.logical || self.store.read_len(l) == 0 {
                     return Err("unrepresented associated identity".into());
@@ -399,7 +398,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             .collect()
     }
     fn written_bound(&self, file: FileId, node: u32) -> Result<()> {
-        let bound = self.reader.tree(file).node(node);
+        let bound = self.reader.node(file, node);
         let path = bound
             .child(K::PathType)
             .ok_or("unrepresented source bound")?;
@@ -447,12 +446,12 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             .traits
             .get(&id)
             .ok_or("unavailable trait declaration")?;
-        let node = self.reader.tree(t.file).node(t.node);
+        let node = self.reader.node(t.file, t.node);
         if node.child(K::WhereClause).is_some() {
             return Err("unrepresented trait prerequisites".into());
         }
         // it reads the trait's declaration and the names in it
-        crate::record::record(crate::record::Dep::File(t.file));
+        crate::record::record(crate::record::Dep::At(t.file, t.node));
         if unsupported_supertrait(self.reader.unrecorded(), t, false).is_some() {
             return Err("unrepresented trait Self requirement".into());
         }
@@ -464,7 +463,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         let bounds = self.bounds(&t.bounds, true)?;
         let mut associated = vec![];
         for a in t.associated.iter().filter(|a| !a.logical) {
-            let n = self.reader.tree(t.file).node(a.node);
+            let n = self.reader.node(t.file, a.node);
             // logical parameters index it outside its identity
             let indexed =
                 a.indexed && !crate::items::logical_parameters_only(self.reader, t.file, n);
@@ -507,7 +506,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         for selected in self.sigs.impls_of_trait.get(&id).into_iter().flatten() {
             let i = selected.0 as usize;
             let imp = &self.sigs.impls[i];
-            let node = self.reader.tree(imp.file).node(imp.node);
+            let node = self.reader.node(imp.file, imp.node);
             if node.child(K::WhereClause).is_some()
                 || node
                     .children()
@@ -533,7 +532,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 {
                     continue;
                 }
-                let node = self.reader.tree(imp.file).node(a.node);
+                let node = self.reader.node(imp.file, a.node);
                 let indexed = a.indexed
                     && !crate::items::logical_parameters_only(self.reader, imp.file, node);
                 if indexed
@@ -602,7 +601,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         }) {
             return Err("unrepresented Drop implementation".into());
         }
-        let node = self.reader.tree(a.file).node(self.reader.item(id).node);
+        let node = self.reader.node(a.file, self.reader.item(id).node);
         if node.child(K::WhereClause).is_some() || node.child(K::Params).is_some() {
             return Err("unrepresented data requirements".into());
         }
@@ -883,7 +882,7 @@ pub(crate) fn comparison_arguments(
     implementation: &crate::items::ImplSig,
     receiver: Ty,
 ) -> Result<Option<Vec<Ty>>> {
-    let node = reader.tree(implementation.file).node(implementation.node);
+    let node = reader.node(implementation.file, implementation.node);
     if node.child(K::WhereClause).is_some()
         || implementation
             .generics
@@ -1008,7 +1007,7 @@ pub fn unsupported_supertrait(
     logical_interface: bool,
 ) -> Option<proverb_syntax::Span> {
     let reader = Reader::new(resolved);
-    let bounds = reader.tree(tr.file).node(tr.node).child(K::Bounds)?;
+    let bounds = reader.node(tr.file, tr.node).child(K::Bounds)?;
     bounds.children().filter(|node| node.kind() == K::Bound).find_map(|bound| {
         let path = bound.child(K::PathType);
         let target = path.and_then(last_segment).and_then(|n| reader.def(tr.file, n.index()));
@@ -1047,7 +1046,7 @@ pub(crate) fn extend_method_bounds(
             continue;
         }
         let tr = sigs.traits.get(&id).ok_or("unavailable trait header")?;
-        let decl = reader.tree(tr.file).node(tr.node);
+        let decl = reader.node(tr.file, tr.node);
         if decl.child(K::WhereClause).is_some() {
             // a `where` clause may require a trait of any type
             return close_bounds(sigs, store, available, CLOSURE_LIMIT);
@@ -1064,8 +1063,7 @@ pub(crate) fn extend_method_bounds(
                 .flat_map(|p| p.bound_nodes.iter().copied()),
         ) {
             let target = reader
-                .tree(tr.file)
-                .node(node)
+                .node(tr.file, node)
                 .child(K::PathType)
                 .and_then(last_segment)
                 .and_then(|n| reader.def(tr.file, n.index()));
@@ -1168,8 +1166,7 @@ pub(crate) fn call_requirements(
         return Err("unresolved generic argument count".into());
     }
     if reader
-        .tree(callee.file)
-        .node(callee.node)
+        .node(callee.file, callee.node)
         .child(K::WhereClause)
         .is_some()
     {
