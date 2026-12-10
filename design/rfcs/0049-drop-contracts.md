@@ -1,6 +1,6 @@
 # RFC 0049: `drop` with a contract
 
-- **Status:** proposed
+- **Status:** draft
 - **Issue:** issues/drop-needs-and-gives.md
 - **Supersedes:** none
 
@@ -263,5 +263,6 @@ An adversarial review was done on 2026-12-10 by a separate agent, on the
 earlier draft that included needs lists. It reported fifteen findings;
 the issue's log lists them and what was done with each. Its findings on
 `drop` are answered in this text. This rewrite, which replaces the list
-by two associated types, has not been reviewed afresh. The review was a
+by two associated types, has not been reviewed afresh, so the RFC is
+`draft` again until it has. The review was a
 reading, with no model and no implementation behind it.
