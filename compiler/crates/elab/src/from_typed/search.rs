@@ -1150,7 +1150,7 @@ fn beta_head(t: c::Tm) -> c::Tm {
 }
 
 /// `t` occurs in `u`.
-fn occurs(t: &c::Tm, u: &c::Tm) -> bool {
+pub(super) fn occurs(t: &c::Tm, u: &c::Tm) -> bool {
     abstract_term(u, t, 0).is_some_and(|a| a != *u)
 }
 
