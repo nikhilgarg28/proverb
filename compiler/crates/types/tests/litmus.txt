@@ -59,6 +59,5 @@ type-numeric/tuple-arity.reject.prvb: P0206
 type-numeric/unsigned-negation.reject.prvb: P0206
 types-class/linear-field-undeclared.reject.prvb: P0216
 types-primitive/unfixed-number-out-of-i32.reject.prvb: P0207
-values-alias/alias-per-iteration.accept.prvb: P0200
 values-drop/not-discard-with-drop.reject.prvb: P0216
 values-second-class/ref-not-storable.reject.prvb: P0217
