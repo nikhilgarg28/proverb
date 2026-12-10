@@ -704,3 +704,35 @@ fn an_embedded_manifest_is_one_token_before_the_declarations() {
         assert_eq!(parsed.diags[0].code, codes::BAD_FRONTMATTER);
     }
 }
+
+#[test]
+fn a_decreases_measure_is_an_expression() {
+    let parsed = parse("#[decreases(w - 1)]\nlogic fn f(w: Nat) -> Nat { 0 }\n");
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    fn find_attr(node: proverb_syntax::Node<'_>) -> Option<proverb_syntax::Node<'_>> {
+        if node.kind() == Kind::Attr {
+            return Some(node);
+        }
+        node.children().find_map(find_attr)
+    }
+    let attr = find_attr(parsed.tree.root()).expect("an attribute");
+    let kinds: Vec<_> = attr.children().map(|c| c.kind()).collect();
+    assert_eq!(
+        kinds,
+        [
+            Kind::Hash,
+            Kind::LBracket,
+            Kind::Ident,
+            Kind::LParen,
+            Kind::BinExpr,
+            Kind::RParen,
+            Kind::RBracket
+        ]
+    );
+    let parsed = parse("#[decreases(a, b)]\nlogic fn f(a: Nat, b: Nat) -> Nat { 0 }\n");
+    assert_eq!(parsed.diags.len(), 1, "{:?}", parsed.diags);
+    // other attributes keep their tokens
+    let parsed = parse("#[test(ignore)]\nfn f() {}\n");
+    let attr = find_attr(parsed.tree.root()).expect("an attribute");
+    assert!(attr.children().all(|c| c.is_token()));
+}

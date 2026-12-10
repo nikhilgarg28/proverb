@@ -90,7 +90,7 @@ struct This {
     logical: usize,
     /// For a fn with a measure, `#[decreases(m)]`, the measure over
     /// `locals`: a recursive call is a call of the recursion, the binder
-    /// after `locals` (`elab.logic.fuel`).
+    /// after `locals` (`logic.fn.total`).
     fuel: Option<c::Tm>,
 }
 
@@ -303,7 +303,8 @@ impl Types<'_> {
             t::Ty::Prop => Sort::Prop,
             t::Ty::Param(_) => Sort::Other(ty),
             t::Ty::Assoc { args, .. }
-                if matches!(args.first().map(|a| self.d.ty(*a)), Some(t::Ty::Param(_))) =>
+                if matches!(args.first().map(|a| self.d.ty(*a)), Some(t::Ty::Param(_)))
+                    || args.first().is_some_and(|a| self.bound_param(*a).is_some()) =>
             {
                 Sort::Other(ty)
             }
@@ -359,7 +360,8 @@ impl Types<'_> {
                 Some(t::Ty::Param(a)) => Ok(c::Tm::Var {
                     x: self.assoc_var(a, self.d.path_of(*r#trait), name),
                 }),
-                _ => unsupported(node, "an associated type of a concrete type in logic"),
+                Some(_) => self.bound_assoc(node, self.d.path_of(*r#trait), args, name),
+                None => unsupported(node, "an associated type of a concrete type in logic"),
             },
             t::Ty::Adt { indices, .. } if !indices.is_empty() => {
                 unsupported(node, "a logical type with indices")
@@ -919,6 +921,7 @@ impl Types<'_> {
         m: &super::Member,
         iface: &super::Interface,
         callee: &t::Callee,
+        interface: Option<&str>,
     ) -> R<c::Tm> {
         if callee.types.len() != m.trait_arity {
             return unsupported(node, "a logical member with type parameters of its own");
@@ -941,25 +944,8 @@ impl Types<'_> {
                     None => unsupported(node, "an implementation without this logical member"),
                 }
             }
-            Some(t::ImplRef::Bound(_, ty)) => {
-                let Some(a) = self.bound_param(*ty) else {
-                    return unsupported(node, "a bound on something other than a type parameter");
-                };
-                let mut args = vec![c::Tm::Var {
-                    x: self.model_var(a),
-                }];
-                for u in &callee.types[1..] {
-                    args.push(self.image(node, *u)?);
-                }
-                for n in &iface.assocs {
-                    // `Self::I::N` in the interface is `a::I::N` here.
-                    args.push(c::Tm::Var {
-                        x: self.assoc_var(a, &m.r#trait, n),
-                    });
-                }
-                let dict = c::Tm::Var {
-                    x: k::dict_name(a, &m.r#trait),
-                };
+            Some(t::ImplRef::Bound(by, ty)) => {
+                let (args, dict) = self.bound_witness(node, by, *ty, interface)?;
                 let laws: Vec<bool> = iface
                     .members
                     .iter()
@@ -990,6 +976,225 @@ impl Types<'_> {
             _ => self
                 .model_type(node, ty)
                 .or_else(|_| unsupported(node, "a logical member at a type without a model")),
+        }
+    }
+
+    /// The type parameters in scope, each with a bound's trait and the
+    /// models of that bound's arguments; in a trait's declaration, `Self`
+    /// with the trait.
+    fn scope_bounds(&self, node: t::NodeId) -> R<Vec<(String, String, Vec<c::Tm>)>> {
+        let params: &[t::TyParam] = match &self.d.kind {
+            t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f) => &f.type_params,
+            t::DeclKind::Impl(i) => &i.type_params,
+            t::DeclKind::Trait(tr) => {
+                let args = tr
+                    .type_params
+                    .iter()
+                    .map(|q| c::Tm::Var {
+                        x: self.model_var(&q.name),
+                    })
+                    .collect();
+                return Ok(vec![(
+                    "Self".to_string(),
+                    self.d.path_of(self.d.path).to_string(),
+                    args,
+                )]);
+            }
+            _ => &[],
+        };
+        let mut out = vec![];
+        for q in params {
+            for b in &q.bounds {
+                let tr = self.d.path_of(b.r#trait);
+                if tr == super::MODEL {
+                    continue;
+                }
+                let args = b
+                    .args
+                    .iter()
+                    .map(|a| self.image(node, *a))
+                    .collect::<R<Vec<_>>>()?;
+                out.push((q.name.clone(), tr.to_string(), args));
+            }
+        }
+        Ok(out)
+    }
+
+    /// The `where` bound (`gen.trait.where`) of a bound `a: I` in scope
+    /// that is `at: tr<args>` at `a` and the bound's arguments: `a`, `I`,
+    /// the `where`'s index and the values of `I`'s interface's parameters
+    /// there.
+    fn where_source(
+        &self,
+        node: t::NodeId,
+        at: t::TyId,
+        tr: &str,
+        args: &[t::TyId],
+    ) -> R<Option<WhereSource>> {
+        let scope = self.scope_bounds(node)?;
+        if !scope.iter().any(|(_, i, _)| {
+            self.env
+                .interfaces
+                .get(i)
+                .is_some_and(|f| f.wheres.iter().any(|w| w.r#trait == tr))
+        }) {
+            return Ok(None);
+        }
+        let want_at = self.image(node, at)?;
+        let want = args
+            .iter()
+            .map(|a| self.image(node, *a))
+            .collect::<R<Vec<_>>>()?;
+        for (a, i, bargs) in scope {
+            let Some(iface) = self.env.interfaces.get(&i) else {
+                continue;
+            };
+            let vals: Vec<c::Tm> = std::iter::once(c::Tm::Var {
+                x: self.model_var(&a),
+            })
+            .chain(bargs)
+            .chain(iface.assocs.iter().map(|n| c::Tm::Var {
+                x: self.assoc_var(&a, &i, n),
+            }))
+            .collect();
+            let inst: Vec<(String, c::Tm)> = iface
+                .params
+                .iter()
+                .cloned()
+                .zip(vals.iter().cloned())
+                .collect();
+            let at = |u: &c::Tm| super::holes::subst_under(u, &inst);
+            for (k, w) in iface.wheres.iter().enumerate() {
+                if w.r#trait == tr
+                    && at(&w.at) == want_at
+                    && w.args.len() == want.len()
+                    && w.args.iter().zip(&want).all(|(u, v)| at(u) == *v)
+                {
+                    return Ok(Some((a, i, k, vals)));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// Whether a bound `a: tr` in scope is on `ty` or its model.
+    fn direct_bound(&self, node: t::NodeId, ty: t::TyId, tr: &str) -> R<bool> {
+        let Some(a) = self.bound_param(ty) else {
+            return Ok(false);
+        };
+        Ok(self
+            .scope_bounds(node)?
+            .iter()
+            .any(|(b, i, _)| b == a && i == tr))
+    }
+
+    /// The witness meeting the bound `ty: by` in scope, with the values of
+    /// its trait's interface's parameters (the receiver's model, the
+    /// trait's arguments' and its associated types'): a bound `a: I`'s
+    /// variable, or, for a `where` bound of `I` (`gen.trait.where`), that
+    /// field of it, which in `I`'s own interface is the field's variable.
+    pub(super) fn bound_witness(
+        &self,
+        node: t::NodeId,
+        by: &t::TraitRef,
+        ty: t::TyId,
+        interface: Option<&str>,
+    ) -> R<(Vec<c::Tm>, c::Tm)> {
+        let tr = self.d.path_of(by.r#trait);
+        let Some(iface) = self.env.interfaces.get(tr) else {
+            return unsupported(node, "a bound whose trait has no interface");
+        };
+        if !self.direct_bound(node, ty, tr)?
+            && let Some((a, i, k, vals)) = self.where_source(node, ty, tr, &by.args)?
+        {
+            let owner = &self.env.interfaces[&i];
+            let w = &owner.wheres[k];
+            let inst: Vec<(String, c::Tm)> = owner
+                .params
+                .iter()
+                .cloned()
+                .zip(vals.iter().cloned())
+                .collect();
+            let sub = |u: &c::Tm| super::holes::subst_under(u, &inst);
+            let args = std::iter::once(sub(&w.at))
+                .chain(w.args.iter().map(sub))
+                .chain(w.assocs.iter().map(|n| c::Tm::Var {
+                    x: self.assoc_var(&a, &i, &super::where_assoc(k, n)),
+                }))
+                .collect();
+            let field = super::where_field(k);
+            if interface == Some(i.as_str()) && a == "Self" {
+                return Ok((
+                    args,
+                    c::Tm::Var {
+                        x: field_var(&field),
+                    },
+                ));
+            }
+            let Some(at) = owner.members.iter().position(|(n, _)| *n == field) else {
+                return unsupported(node, "a `where` bound whose trait has no interface");
+            };
+            let laws: Vec<bool> = owner
+                .members
+                .iter()
+                .map(|(n, _)| owner.laws.contains(n))
+                .collect();
+            let dict = project_field(
+                &owner.name,
+                &owner.params,
+                &owner.members,
+                &laws,
+                &vals,
+                at,
+                c::Tm::Var {
+                    x: k::dict_name(&a, &i),
+                },
+            );
+            return Ok((args, dict));
+        }
+        let Some(a) = self.bound_param(ty) else {
+            return unsupported(node, "a bound on something other than a type parameter");
+        };
+        let mut args = vec![c::Tm::Var {
+            x: self.model_var(a),
+        }];
+        for u in &by.args {
+            args.push(self.image(node, *u)?);
+        }
+        for n in &iface.assocs {
+            // `Self::I::N` in the interface is `a::I::N` here.
+            args.push(c::Tm::Var {
+                x: self.assoc_var(a, tr, n),
+            });
+        }
+        Ok((
+            args,
+            c::Tm::Var {
+                x: k::dict_name(a, tr),
+            },
+        ))
+    }
+
+    /// `<X as tr<..>>::N` where `X` is not a type parameter: through the
+    /// `where` bound of a bound in scope that meets it, that bound's hidden
+    /// associated type (`gen.trait.where`), else through a bound on the
+    /// parameter whose model `X` is.
+    fn bound_assoc(&self, node: t::NodeId, tr: &str, args: &[t::TyId], n: &str) -> R<c::Tm> {
+        let Some((&at, rest)) = args.split_first() else {
+            return unsupported(node, "an associated type of a concrete type in logic");
+        };
+        if !self.direct_bound(node, at, tr)?
+            && let Some((a, i, k, _)) = self.where_source(node, at, tr, rest)?
+        {
+            return Ok(c::Tm::Var {
+                x: self.assoc_var(&a, &i, &super::where_assoc(k, n)),
+            });
+        }
+        match self.bound_param(at) {
+            Some(a) => Ok(c::Tm::Var {
+                x: self.assoc_var(a, tr, n),
+            }),
+            None => unsupported(node, "an associated type of a concrete type in logic"),
         }
     }
 
@@ -1027,16 +1232,46 @@ impl Types<'_> {
         for a in &tr.args {
             args.push(self.image(node, *a)?);
         }
+        // What meets each `where` bound of the trait here
+        // (`gen.trait.where`): its witness and associated types.
+        let mut meets = vec![];
+        for (k, w) in iface.wheres.iter().enumerate() {
+            let Some(r) = i.where_impls.get(k) else {
+                return unsupported(
+                    node,
+                    "an implementation not known to meet its trait's bounds",
+                );
+            };
+            meets.push(self.where_meet(node, r, w)?);
+        }
         let mut assocs = vec![];
         for n in &iface.assocs {
-            let Some((_, u)) = i.assoc_tys.iter().find(|(m, _)| m == n) else {
-                return unsupported(node, "an implementation without an associated type");
-            };
-            assocs.push(self.image(node, *u)?);
+            if let Some((_, u)) = i.assoc_tys.iter().find(|(m, _)| m == n) {
+                assocs.push(self.image(node, *u)?);
+                continue;
+            }
+            let hidden = meets.iter().enumerate().find_map(|(k, (_, ts))| {
+                let w = &iface.wheres[k];
+                w.assocs
+                    .iter()
+                    .position(|m| super::where_assoc(k, m) == *n)
+                    .map(|j| ts[j].clone())
+            });
+            match hidden {
+                Some(u) => assocs.push(u),
+                None => return unsupported(node, "an implementation without an associated type"),
+            }
         }
         args.extend(assocs.iter().cloned());
         let mut fields = vec![];
         for (m, _) in &iface.members {
+            if let Some(k) = (0..iface.wheres.len()).find(|k| super::where_field(*k) == *m) {
+                match &meets[k].0 {
+                    Some(w) => fields.push(w.clone()),
+                    None => return unsupported(node, "a `where` bound met without a witness"),
+                }
+                continue;
+            }
             let Some((_, f)) = i.members.iter().find(|(n, _)| n == m) else {
                 return unsupported(node, "an implementation without a logical member");
             };
@@ -1047,6 +1282,36 @@ impl Types<'_> {
             args.into_iter().chain(fields),
         );
         Ok((w, assocs))
+    }
+
+    /// What meets a trait's `where` bound `w` at an implementation
+    /// (`gen.trait.where`): a known implementation's witness, or a bound's,
+    /// with the bound trait's associated types there.
+    fn where_meet(
+        &self,
+        node: t::NodeId,
+        r: &t::ImplRef,
+        w: &super::Where,
+    ) -> R<(Option<c::Tm>, Vec<c::Tm>)> {
+        match r {
+            t::ImplRef::Impl { path, args, .. } if args.is_empty() => {
+                match self.env.witnesses.get(self.d.path_of(*path)) {
+                    Some((wit, assocs)) => Ok((Some(wit.clone()), assocs.clone())),
+                    None if !w.field && w.assocs.is_empty() => Ok((None, vec![])),
+                    None => {
+                        unsupported(node, "an implementation whose logical members do not lower")
+                    }
+                }
+            }
+            t::ImplRef::Bound(by, ty) if w.field => {
+                let (mut args, dict) = self.bound_witness(node, by, *ty, None)?;
+                Ok((Some(dict), args.split_off(1 + by.args.len())))
+            }
+            _ => unsupported(
+                node,
+                "a `where` bound met by a generic or built-in implementation",
+            ),
+        }
     }
 
     /// An inductive type of the kernel with the parameters `params`, each in
@@ -1103,6 +1368,11 @@ impl Types<'_> {
         })
     }
 }
+
+/// A `where` bound met in scope (`gen.trait.where`): the type parameter
+/// `a`, the trait `I` of its bound, the `where`'s index in `I` and the
+/// values of `I`'s interface's parameters at `a`.
+type WhereSource = (String, String, usize, Vec<c::Tm>);
 
 /// The variable by which a field's type names an earlier field `f` of
 /// its constructor (a law naming a member before it).
@@ -1550,6 +1820,25 @@ impl Types<'_> {
                     r: Box::new(self.model_type(node, ty)?),
                 }
             }
+            // `<a as I>::N`: like a type parameter, the model function Core
+            // gives the bound `a: I` for it (`Kernel.modelFn`)
+            t::Ty::Assoc {
+                r#trait,
+                name,
+                args,
+                ..
+            } if self.d.path_of(*r#trait) != super::MODEL => {
+                match args.first().map(|a| self.d.ty(*a)) {
+                    Some(t::Ty::Param(a)) if self.logic_generic(a) => at,
+                    Some(t::Ty::Param(a)) => k::app(
+                        c::Tm::Var {
+                            x: k::model_fn_name(&k::assoc_name(a, self.d.path_of(*r#trait), name)),
+                        },
+                        at,
+                    ),
+                    _ => return unsupported(node, "the model of a value of this type"),
+                }
+            }
             _ => return unsupported(node, "the model of a value of this type"),
         })
     }
@@ -1586,7 +1875,7 @@ impl Types<'_> {
             );
         };
         // A fn with a measure opens to its functional at the call's
-        // arguments, its recursion the fn itself (`elab.logic.fuel`).
+        // arguments, its recursion the fn itself (`logic.fn.total`).
         if let Some(shape) = fuel {
             let lhs = self.term(call, s)?;
             let mut spine = vec![];
@@ -1719,7 +2008,7 @@ impl Types<'_> {
             if !needs.is_empty() || !callee.logical.is_empty() {
                 return unsupported(e.node, "a logical member with `needs` or logical arguments");
             }
-            let f = self.member_at(e.node, m, iface, callee)?;
+            let f = self.member_at(e.node, m, iface, callee, s.interface.as_deref())?;
             let args = args
                 .iter()
                 .map(|a| self.term(a, s))
@@ -1744,7 +2033,7 @@ impl Types<'_> {
             }
             return self.recursive_call(e, args, needs, s);
         }
-        let generic = self.generic_args(e.node, path, callee)?;
+        let generic = self.generic_args(e.node, path, callee, s.interface.as_deref())?;
         // A language item std declares without a body is the prelude
         // definition it names (`logic_lang_item`): its calls name that
         // definition, so the search meets one constant for it.
@@ -1933,7 +2222,13 @@ impl Types<'_> {
         types && bounds && impls.next().is_none()
     }
 
-    fn generic_args(&self, node: t::NodeId, path: &str, callee: &t::Callee) -> R<Vec<c::Tm>> {
+    fn generic_args(
+        &self,
+        node: t::NodeId,
+        path: &str,
+        callee: &t::Callee,
+        interface: Option<&str>,
+    ) -> R<Vec<c::Tm>> {
         let Some(generics) = self.env.logic_generics.get(path) else {
             return match callee.types.is_empty() && callee.impls.is_empty() {
                 true => Ok(vec![]),
@@ -1954,9 +2249,9 @@ impl Types<'_> {
                 let Some(r) = impls.next() else {
                     return unsupported(node, "a call of a generic logic fn");
                 };
-                let Some(iface) = self.env.interfaces.get(tr) else {
+                if !self.env.interfaces.contains_key(tr) {
                     continue;
-                };
+                }
                 match r {
                     t::ImplRef::Impl { path, args, .. } if args.is_empty() => {
                         let Some((w, assocs)) = self.env.witnesses.get(self.d.path_of(*path))
@@ -1970,20 +2265,9 @@ impl Types<'_> {
                         out.push(w.clone());
                     }
                     t::ImplRef::Bound(by, ty) if self.d.path_of(by.r#trait) == tr.as_str() => {
-                        let Some(a) = self.bound_param(*ty) else {
-                            return unsupported(
-                                node,
-                                "a bound on something other than a type parameter",
-                            );
-                        };
-                        for n in &iface.assocs {
-                            out.push(c::Tm::Var {
-                                x: self.assoc_var(a, tr, n),
-                            });
-                        }
-                        out.push(c::Tm::Var {
-                            x: k::dict_name(a, tr),
-                        });
+                        let (mut args, dict) = self.bound_witness(node, by, *ty, interface)?;
+                        out.extend(args.split_off(1 + by.args.len()));
+                        out.push(dict);
                     }
                     t::ImplRef::Impl { .. } => {
                         return unsupported(node, "a logical member of a generic implementation");
@@ -2127,7 +2411,7 @@ impl Types<'_> {
 
     /// A recursive call of a fn with a measure: the recursion applied to
     /// the fn's binders at the call and a proof, left to the search, that
-    /// the measure there is below the fn's own (`elab.logic.fuel`).
+    /// the measure there is below the fn's own (`logic.fn.total`).
     fn fuel_call(
         &self,
         e: &t::Expr,
@@ -2468,7 +2752,7 @@ impl Types<'_> {
                 let mut scope = Scope::new(&[], &[], names);
                 let params: Vec<_> = f.params.iter().map(|q| q.local).collect();
                 // A measure: the body is the functional, under one more
-                // binder, the recursion (`elab.logic.fuel`).
+                // binder, the recursion (`logic.fn.total`).
                 let measure = match &f.decreases {
                     Some(m) if member.is_none() => {
                         if !binders.is_empty() {
