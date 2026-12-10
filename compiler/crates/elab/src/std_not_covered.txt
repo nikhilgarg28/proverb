@@ -504,30 +504,42 @@ fn std::ops::impl#0::weaken	elaboration: a logic fn the kernel does not admit is
 fn std::ops::impl#0::fail	elaboration: a proof in this position is not supported yet
 fn std::ops::impl#1::weaken	elaboration: a logic fn the kernel does not admit is not supported yet
 fn std::ops::impl#1::fail	elaboration: a proof in this position is not supported yet
+fn std::ops::impl#2::within_start	uses: it uses `std::ops::impl#2`, which is not covered
+fn std::ops::impl#2::within_step	uses: it uses `std::ops::impl#2`, which is not covered
 fn std::ops::impl#2::next	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::ops::impl#3::within_start	uses: it uses `std::ops::impl#3`, which is not covered
+fn std::ops::impl#3::within_step	uses: it uses `std::ops::impl#3`, which is not covered
 fn std::ops::impl#3::next	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::ops::impl#4::within_start	uses: it uses `std::ops::impl#4`, which is not covered
+fn std::ops::impl#4::within_step	uses: it uses `std::ops::impl#4`, which is not covered
 fn std::ops::impl#4::next	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::ops::impl#5::within_start	uses: it uses `std::ops::impl#5`, which is not covered
+fn std::ops::impl#5::within_step	uses: it uses `std::ops::impl#5`, which is not covered
 fn std::ops::impl#5::next	the chapter 13 checker: two implementations of std::iter::Iterator for one type
+fn std::ops::impl#6::within_start	uses: it uses `std::ops::impl#6`, which is not covered
+fn std::ops::impl#6::within_step	uses: it uses `std::ops::impl#6`, which is not covered
 fn std::ops::impl#6::next	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::ops::impl#7::within_start	uses: it uses `std::ops::impl#7`, which is not covered
+fn std::ops::impl#7::within_step	uses: it uses `std::ops::impl#7`, which is not covered
 fn std::ops::impl#7::next	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::ops::impl#8::within_start	elaboration: no fact in scope proves what this needs
 fn std::ops::impl#8::within_step	elaboration: no fact in scope proves what this needs
-fn std::ops::impl#8::next	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::ops::impl#8::next	uses: it uses `std::ops::impl#8`, which is not covered
 fn std::ops::impl#9::within_start	elaboration: no fact in scope proves what this needs
 fn std::ops::impl#9::within_step	elaboration: no fact in scope proves what this needs
-fn std::ops::impl#9::next	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::ops::impl#9::next	uses: it uses `std::ops::impl#9`, which is not covered
 fn std::ops::impl#10::within_start	elaboration: no fact in scope proves what this needs
 fn std::ops::impl#10::within_step	elaboration: no fact in scope proves what this needs
-fn std::ops::impl#10::next	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::ops::impl#10::next	uses: it uses `std::ops::impl#10`, which is not covered
 fn std::ops::impl#11::within_start	elaboration: no fact in scope proves what this needs
 fn std::ops::impl#11::within_step	elaboration: no fact in scope proves what this needs
-fn std::ops::impl#11::next	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::ops::impl#11::next	uses: it uses `std::ops::impl#11`, which is not covered
 fn std::ops::impl#12::within_start	elaboration: no fact in scope proves what this needs
 fn std::ops::impl#12::within_step	elaboration: no fact in scope proves what this needs
-fn std::ops::impl#12::next	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::ops::impl#12::next	uses: it uses `std::ops::impl#12`, which is not covered
 fn std::ops::impl#13::within_start	elaboration: no fact in scope proves what this needs
 fn std::ops::impl#13::within_step	elaboration: no fact in scope proves what this needs
-fn std::ops::impl#13::next	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::ops::impl#13::next	uses: it uses `std::ops::impl#13`, which is not covered
 fn std::option::Option::is_some	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::option::Option::is_none	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::option::Option::unwrap	typed trees: a call of a runtime function in logical code
