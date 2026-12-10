@@ -32,8 +32,8 @@ impl std::logical::impl#21	uses: it uses `std::logical::impl#21::symmetric_diffe
 impl std::logical::impl#22	uses: it uses `std::logical::impl#22::shift_left`, which is not covered
 impl std::logical::impl#23	uses: it uses `std::logical::impl#23::shift_right`, which is not covered
 impl std::logical::impl#24	uses: it uses `std::logical::impl#24::complement`, which is not covered
-impl std::ops::impl#0	uses: it uses `std::ops::Assurance`, which is not covered
-impl std::ops::impl#1	uses: it uses `std::ops::Assurance`, which is not covered
+impl std::ops::impl#0	elaboration: an implementation without an associated type is not supported yet
+impl std::ops::impl#1	elaboration: a logical member at a type without a model is not supported yet
 impl std::option::Option	uses: it uses `std::option::Option::unwrap`, which is not covered
 impl std::option::impl#1	uses: it uses `std::option::impl#1::eq`, which is not covered
 impl std::option::impl#2	uses: it needs `std::option::impl#1`, its type's implementation of a supertrait, which is not covered

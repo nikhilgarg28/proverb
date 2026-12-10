@@ -1264,6 +1264,14 @@ impl Types<'_> {
     /// generic parameter, and whether it is a permission: a proposition's
     /// proof has the proposition as its type; a root permission is the
     /// root Core declares (`perm.root`).
+    /// `ty` is a permission type the core knows: a declared or root one
+    /// (`entry_type` reads any other as a logical value).
+    pub(super) fn perm_ty(&self, ty: t::TyId) -> bool {
+        matches!(self.d.ty(ty), t::Ty::Adt { path, .. }
+            if self.env.perms.contains(self.d.path_of(*path))
+                || root_perm(self.d.path_of(*path)).is_some())
+    }
+
     pub(super) fn entry_type(
         &self,
         node: t::NodeId,

@@ -4129,6 +4129,25 @@ impl<'a> Body<'a> {
                         t: c::kernel::c("PUnit.unit", &[1]),
                     }
                 }
+                // A shared entry of a type that is no permission type the
+                // core knows (an associated `Token`) is a logical value of
+                // the callee's signature, as `entry_type` reads it: the
+                // caller's own entry of that type is passed as a term.
+                t::Entry::Perm {
+                    ty,
+                    mode: t::Mode::Shr,
+                } if !self.tys.perm_ty(*ty) => {
+                    match self.perms.iter().find(|(_, u)| u == ty) {
+                        Some((x, _)) => c::LArg::Term {
+                            t: c::Tm::Var {
+                                x: self.names[x.0 as usize].clone(),
+                            },
+                        },
+                        None => {
+                            return unsupported(node, "a permission the caller does not hold");
+                        }
+                    }
+                }
                 t::Entry::Perm { ty, mode: m } => match self.perms.iter().find(|(_, u)| u == ty) {
                     Some((x, _)) => c::LArg::Perm {
                         k: self.names[x.0 as usize].clone(),
