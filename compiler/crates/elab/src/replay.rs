@@ -171,7 +171,9 @@ pub(crate) fn encode_lowered(
     function: &LoweredFunction,
     decl: Node<'_>,
 ) -> Option<Vec<u8>> {
-    serde_json::to_vec(&WriteLowered {
+    // MessagePack with field names: Core skips absent fields when
+    // writing, which a format without names cannot read back
+    rmp_serde::to_vec_named(&WriteLowered {
         node: decl.index(),
         start: decl.span().start,
         typed,
@@ -186,7 +188,7 @@ pub(crate) fn decode_lowered(bytes: &[u8], decl: Node<'_>) -> Option<(bool, Lowe
         start,
         typed,
         mut function,
-    } = serde_json::from_slice(bytes).ok()?;
+    } = rmp_serde::from_slice(bytes).ok()?;
     // Literal symbols use file deed indices, and typed proof metadata
     // contains both source nodes and byte spans. Recompute when these
     // position-dependent artifacts move.
