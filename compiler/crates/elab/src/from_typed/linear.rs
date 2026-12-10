@@ -15,6 +15,8 @@
 
 use std::collections::BTreeMap;
 
+use num_bigint::BigInt;
+use num_traits::{One, Signed, Zero};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::kernel::apps;
 
@@ -24,6 +26,12 @@ const FACTS: usize = 32;
 const ATOMS: usize = 32;
 const SPLITS: usize = 3;
 const ROWS: usize = 256;
+/// The largest coefficient or constant, in bits: well above the 129 that
+/// `u128` and `i128` bounds need.
+const BITS: u64 = 512;
+
+/// Coefficients and constants: integers of any size, under [`BITS`].
+type Z = BigInt;
 
 /// Why `linear` stopped without a proof (`logic.hole.linear.fail`), the
 /// first that applies.
@@ -99,11 +107,20 @@ fn spine(t: &c::Tm) -> Option<(&str, Vec<&c::Tm>)> {
     }
 }
 
-fn numeral(t: &c::Tm) -> Option<u128> {
+/// The value of a numeral: a literal, or the value of an integer
+/// constant's snapshot, `PSigma.fst (PSigma.mk n p)`, which is `n` by a
+/// projection of a constructor (the kernel converts the two).
+fn numeral(t: &c::Tm) -> Option<Z> {
     match t {
         c::Tm::Nat { n } => n.parse().ok(),
-        c::Tm::Const { name, .. } if name == "Nat.zero" => Some(0),
-        _ => None,
+        c::Tm::Const { name, .. } if name == "Nat.zero" => Some(Z::zero()),
+        _ => match spine(t)? {
+            ("PSigma.fst", args) if args.len() == 3 => match spine(args[2])? {
+                ("PSigma.mk", inner) if inner.len() == 4 => numeral(inner[2]),
+                _ => None,
+            },
+            _ => None,
+        },
     }
 }
 
@@ -136,12 +153,12 @@ fn table(entries: &[(usize, c::Tm)], default: c::Tm) -> c::Tm {
 /// and products with a numeral side.
 #[derive(Clone, Debug)]
 enum Expr {
-    Lit(c::Tm, u128),
+    Lit(c::Tm, Z),
     Atom(c::Tm, usize),
     Succ(c::Tm, Box<Expr>),
     Add(c::Tm, c::Tm, Box<Expr>, Box<Expr>),
     /// `k * t`, or `t * k` when `right`.
-    Mul(c::Tm, u128, c::Tm, Box<Expr>, bool),
+    Mul(c::Tm, Z, c::Tm, Box<Expr>, bool),
 }
 
 /// The atoms read so far, and the non-linear terms read as atoms.
@@ -214,44 +231,41 @@ impl Atoms {
 }
 
 /// An expression's form: coefficients by atom and a constant.
-fn form(e: &Expr, n: usize) -> Option<(Vec<i128>, i128)> {
-    Some(match e {
-        Expr::Lit(_, v) => (vec![0; n], i128::try_from(*v).ok()?),
+fn form(e: &Expr, n: usize) -> Option<(Vec<Z>, Z)> {
+    let (c, k) = match e {
+        Expr::Lit(_, v) => (vec![Z::zero(); n], v.clone()),
         Expr::Atom(_, i) => {
-            let mut c = vec![0; n];
-            c[*i] = 1;
-            (c, 0)
+            let mut c = vec![Z::zero(); n];
+            c[*i] = Z::one();
+            (c, Z::zero())
         }
         Expr::Succ(_, a) => {
             let (c, k) = form(a, n)?;
-            (c, k.checked_add(1)?)
+            (c, k + 1)
         }
         Expr::Add(_, _, a, b) => {
             let ((c, k), (d, m)) = (form(a, n)?, form(b, n)?);
-            let mut s = vec![0; n];
-            for j in 0..n {
-                s[j] = c[j].checked_add(d[j])?;
-            }
-            (s, k.checked_add(m)?)
+            (c.into_iter().zip(d).map(|(x, y)| x + y).collect(), k + m)
         }
         Expr::Mul(_, v, _, a, _) => {
             let (c, k) = form(a, n)?;
-            let v = i128::try_from(*v).ok()?;
-            let mut s = vec![0; n];
-            for j in 0..n {
-                s[j] = c[j].checked_mul(v)?;
-            }
-            (s, k.checked_mul(v)?)
+            (c.into_iter().map(|x| x * v).collect(), k * v)
         }
-    })
+    };
+    fits(&c, &k).then_some((c, k))
+}
+
+/// Every coefficient and the constant are under the cap.
+fn fits(e: &[Z], r: &Z) -> bool {
+    e.iter().chain([r]).all(|v| v.bits() <= BITS)
 }
 
 /// A row: `Σ e_j x_j <= r`, with the proof of its canonical statement
 /// named by `name`.
 #[derive(Clone, Debug)]
 struct Row {
-    e: Vec<i128>,
-    r: i128,
+    e: Vec<Z>,
+    r: Z,
     id: usize,
 }
 
@@ -354,18 +368,24 @@ impl Proof<'_> {
     /// The canonical coefficient terms and constants of `e`, `r`:
     /// `Σ c x + a <= Σ d x + b` with `c`, `d` the positive and negative
     /// parts of `e` and `b - a = r`.
-    fn canonical(e: &[i128], r: i128) -> (c::Tm, c::Tm, c::Tm, c::Tm) {
+    fn canonical(e: &[Z], r: &Z) -> (c::Tm, c::Tm, c::Tm, c::Tm) {
         let part = |pos: bool| {
             let entries: Vec<(usize, c::Tm)> = e
                 .iter()
                 .enumerate()
-                .filter(|(_, v)| if pos { **v > 0 } else { **v < 0 })
-                .map(|(j, v)| (j, num(v.unsigned_abs())))
+                .filter(|(_, v)| {
+                    if pos {
+                        v.is_positive()
+                    } else {
+                        v.is_negative()
+                    }
+                })
+                .map(|(j, v)| (j, num(v.abs())))
                 .collect();
             table(&entries, num(0))
         };
-        let (a, b) = if r < 0 {
-            (num(r.unsigned_abs()), num(0))
+        let (a, b) = if r.is_negative() {
+            (num(r.abs()), num(0))
         } else {
             (num(0), num(r))
         };
@@ -378,8 +398,8 @@ impl Proof<'_> {
 
     /// A canonical row from a proof of `Σc + a <= Σd + b` whose
     /// difference is `e`, `r`, by `Lin.restate`.
-    fn restate(&mut self, proof: c::Tm, from: [c::Tm; 4], e: &[i128], r: i128) -> Row {
-        let (c2, a2, d2, b2) = Self::canonical(e, r);
+    fn restate(&mut self, proof: c::Tm, from: [c::Tm; 4], e: &[Z], r: Z) -> Row {
+        let (c2, a2, d2, b2) = Self::canonical(e, &r);
         let [c, a, d, b] = from;
         let value = apps(
             konst("Lin.restate"),
@@ -402,7 +422,7 @@ impl Proof<'_> {
         self.push(value, [&c2, &a2, &d2, &b2], e, r)
     }
 
-    fn push(&mut self, value: c::Tm, statement: [&c::Tm; 4], e: &[i128], r: i128) -> Row {
+    fn push(&mut self, value: c::Tm, statement: [&c::Tm; 4], e: &[Z], r: Z) -> Row {
         let [c, a, d, b] = statement;
         let ty = self.row_ty(c, a, d, b);
         self.rows.push((ty, value));
@@ -416,12 +436,8 @@ impl Proof<'_> {
     /// The row of a fact `l <= r`.
     fn fact(&mut self, l: &Expr, r: &Expr, lt: &c::Tm, rt: &c::Tm, h: c::Tm) -> Option<Row> {
         let ((cl, kl), (cr, kr)) = (form(l, self.n)?, form(r, self.n)?);
-        let e = cl
-            .iter()
-            .zip(&cr)
-            .map(|(a, b)| a.checked_sub(*b))
-            .collect::<Option<Vec<_>>>()?;
-        let rr = kr.checked_sub(kl)?;
+        let e: Vec<Z> = cl.iter().zip(&cr).map(|(a, b)| a - b).collect();
+        let rr = kr - kl;
         let (c, a, hl) = self.nf(l);
         let (d, b, hr) = self.nf(r);
         let proof = apps(
@@ -445,15 +461,15 @@ impl Proof<'_> {
 
     /// The canonical statement terms of a row.
     fn terms(row: &Row) -> [c::Tm; 4] {
-        let (c, a, d, b) = Self::canonical(&row.e, row.r);
+        let (c, a, d, b) = Self::canonical(&row.e, &row.r);
         [c, a, d, b]
     }
 
     /// `k * row`, as a proof and its statement terms.
-    fn scaled(&self, row: &Row, k: i128) -> (c::Tm, [c::Tm; 4]) {
+    fn scaled(&self, row: &Row, k: &Z) -> (c::Tm, [c::Tm; 4]) {
         let [c, a, d, b] = Self::terms(row);
         let h = var(&self.name(row.id));
-        if k == 1 {
+        if k.is_one() {
             return (h, [c, a, d, b]);
         }
         let k = num(k);
@@ -477,13 +493,12 @@ impl Proof<'_> {
 
     /// `ka * x + kb * y`, canonical and tightened by the gcd of its
     /// coefficients.
-    fn combine(&mut self, x: &Row, ka: i128, y: &Row, kb: i128) -> Option<Row> {
-        let e =
-            x.e.iter()
-                .zip(&y.e)
-                .map(|(a, b)| a.checked_mul(ka)?.checked_add(b.checked_mul(kb)?))
-                .collect::<Option<Vec<_>>>()?;
-        let r = x.r.checked_mul(ka)?.checked_add(y.r.checked_mul(kb)?)?;
+    fn combine(&mut self, x: &Row, ka: &Z, y: &Row, kb: &Z) -> Option<Row> {
+        let e: Vec<Z> = x.e.iter().zip(&y.e).map(|(a, b)| a * ka + b * kb).collect();
+        let r = &x.r * ka + &y.r * kb;
+        if !fits(&e, &r) {
+            return None;
+        }
         let (px, [c, a, d, b]) = self.scaled(x, ka);
         let (py, [c2, a2, d2, b2]) = self.scaled(y, kb);
         let proof = apps(
@@ -517,15 +532,14 @@ impl Proof<'_> {
     /// A row with coefficients sharing a factor `g > 1`, divided by it,
     /// its constant rounded down (`Lin.tighten`).
     fn tighten(&mut self, row: Row) -> Row {
-        let g = row.e.iter().fold(0u128, |g, v| gcd(g, v.unsigned_abs()));
-        if g <= 1 {
+        let g = row.e.iter().fold(Z::zero(), |g, v| gcd(g, v.abs()));
+        if g <= Z::one() {
             return row;
         }
-        let g = g as i128;
-        let e: Vec<i128> = row.e.iter().map(|v| v / g).collect();
-        let r = row.r.div_euclid(g);
+        let e: Vec<Z> = row.e.iter().map(|v| v / &g).collect();
+        let r = floor_div(&row.r, &g);
         let [c, a, d, b] = Self::terms(&row);
-        let (c2, p, d2, q) = Self::canonical(&e, r);
+        let (c2, p, d2, q) = Self::canonical(&e, &r);
         let value = apps(
             konst("Lin.tighten"),
             [
@@ -592,8 +606,23 @@ fn mentions(t: &c::Tm, x: &str) -> bool {
     t.any_var(&|y| y == x)
 }
 
-fn gcd(a: u128, b: u128) -> u128 {
-    if b == 0 { a } else { gcd(b, a % b) }
+fn gcd(a: Z, b: Z) -> Z {
+    if b.is_zero() {
+        a
+    } else {
+        let r = &a % &b;
+        gcd(b, r)
+    }
+}
+
+/// `a / g` rounded down, for `g > 0`.
+fn floor_div(a: &Z, g: &Z) -> Z {
+    let q = a / g;
+    if a.is_negative() && !(a % g).is_zero() {
+        q - 1
+    } else {
+        q
+    }
 }
 
 /// Refutes the rows: the `False` proof's body, under the rows' `let`s, or
@@ -603,12 +632,12 @@ fn refute(p: &mut Proof<'_>, mut rows: Vec<Row>) -> Result<c::Tm, GaveUp> {
     let n = p.n;
     loop {
         // Dedupe: the strongest row per coefficient vector.
-        let mut best: BTreeMap<Vec<i128>, Row> = BTreeMap::new();
+        let mut best: BTreeMap<Vec<Z>, Row> = BTreeMap::new();
         for row in rows {
-            if row.e.iter().all(|v| *v >= 0) && row.r < 0 {
+            if row.e.iter().all(|v| !v.is_negative()) && row.r.is_negative() {
                 return Ok(p.farkas(&row));
             }
-            if row.e.iter().all(|v| *v == 0) {
+            if row.e.iter().all(Zero::is_zero) {
                 continue;
             }
             match best.get(&row.e) {
@@ -625,10 +654,10 @@ fn refute(p: &mut Proof<'_>, mut rows: Vec<Row>) -> Result<c::Tm, GaveUp> {
         // Omega's equality step: an equality (`e <= r` and `-e <= -r`)
         // with a unit coefficient eliminates its atom exactly.
         let equality = rows.iter().enumerate().find_map(|(i, x)| {
-            let j = x.e.iter().position(|v| v.abs() == 1)?;
+            let j = x.e.iter().position(|v| v.abs().is_one())?;
             let k = rows
                 .iter()
-                .position(|y| y.r == -x.r && y.e.iter().zip(&x.e).all(|(a, b)| *a == -b))?;
+                .position(|y| y.r == -&x.r && y.e.iter().zip(&x.e).all(|(a, b)| *a == -b))?;
             Some((i, k, j))
         });
         if let Some((i, k, j)) = equality {
@@ -638,20 +667,20 @@ fn refute(p: &mut Proof<'_>, mut rows: Vec<Row>) -> Result<c::Tm, GaveUp> {
                 if m == i || m == k {
                     continue;
                 }
-                let f = row.e[j];
-                if f == 0 {
+                let f = &row.e[j];
+                if f.is_zero() {
                     next.push(row.clone());
                     continue;
                 }
                 // the side of the equality whose coefficient cancels `f`
-                let (eq, ke) = if (x.e[j] > 0) != (f > 0) {
-                    (&x, x.e[j])
+                let (eq, ke) = if x.e[j].is_positive() != f.is_positive() {
+                    (&x, &x.e[j])
                 } else {
-                    (&y, y.e[j])
+                    (&y, &y.e[j])
                 };
                 let row = p
-                    .combine(row, ke.abs(), eq, f.abs())
-                    .ok_or(GaveUp::Cap("coefficients", 127))?;
+                    .combine(row, &ke.abs(), eq, &f.abs())
+                    .ok_or(GaveUp::Cap("coefficient bits", BITS as usize))?;
                 next.push(row);
             }
             rows = next;
@@ -661,12 +690,13 @@ fn refute(p: &mut Proof<'_>, mut rows: Vec<Row>) -> Result<c::Tm, GaveUp> {
         // one with the fewest new rows.
         let mut choice: Option<(bool, usize, usize)> = None;
         for j in 0..n {
-            let ups: Vec<&Row> = rows.iter().filter(|r| r.e[j] > 0).collect();
-            let downs: Vec<&Row> = rows.iter().filter(|r| r.e[j] < 0).collect();
+            let ups: Vec<&Row> = rows.iter().filter(|r| r.e[j].is_positive()).collect();
+            let downs: Vec<&Row> = rows.iter().filter(|r| r.e[j].is_negative()).collect();
             if ups.is_empty() && downs.is_empty() {
                 continue;
             }
-            let exact = ups.iter().all(|r| r.e[j] == 1) || downs.iter().all(|r| r.e[j] == -1);
+            let exact =
+                ups.iter().all(|r| r.e[j].is_one()) || downs.iter().all(|r| (-&r.e[j]).is_one());
             let cost = ups.len() * downs.len();
             if choice.is_none_or(|(x, c, _)| (exact && !x) || (exact == x && cost < c)) {
                 choice = Some((exact, cost, j));
@@ -680,17 +710,25 @@ fn refute(p: &mut Proof<'_>, mut rows: Vec<Row>) -> Result<c::Tm, GaveUp> {
             });
         };
         inexact |= !exact;
-        let mut next: Vec<Row> = rows.iter().filter(|r| r.e[j] == 0).cloned().collect();
-        let ups: Vec<Row> = rows.iter().filter(|r| r.e[j] > 0).cloned().collect();
-        let downs: Vec<Row> = rows.iter().filter(|r| r.e[j] < 0).cloned().collect();
+        let mut next: Vec<Row> = rows.iter().filter(|r| r.e[j].is_zero()).cloned().collect();
+        let ups: Vec<Row> = rows
+            .iter()
+            .filter(|r| r.e[j].is_positive())
+            .cloned()
+            .collect();
+        let downs: Vec<Row> = rows
+            .iter()
+            .filter(|r| r.e[j].is_negative())
+            .cloned()
+            .collect();
         for u in &ups {
             for d in &downs {
                 if p.rows.len() > ROWS {
                     return Err(GaveUp::Cap("rows", ROWS));
                 }
                 let row = p
-                    .combine(u, -d.e[j], d, u.e[j])
-                    .ok_or(GaveUp::Cap("coefficients", 127))?;
+                    .combine(u, &-&d.e[j], d, &u.e[j])
+                    .ok_or(GaveUp::Cap("coefficient bits", BITS as usize))?;
                 next.push(row);
             }
         }
@@ -1053,7 +1091,7 @@ fn one_case(facts: Vec<Fact>, fresh: &mut usize) -> Result<c::Tm, GaveUp> {
         );
     }
     for (i, a) in atoms.terms.iter().enumerate() {
-        let zero = Expr::Lit(num(0), 0);
+        let zero = Expr::Lit(num(0), Z::zero());
         let x = Expr::Atom(a.clone(), i);
         rows.push(
             p.fact(

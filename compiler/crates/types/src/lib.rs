@@ -144,6 +144,7 @@ fn run(
     sigs.invalid_associated_traits = founded.rejected;
     sigs.self_requiring_traits = founded.self_requiring;
     sigs.diags.extend(finite::check(&reader, &sigs));
+    implied_equalities(&mut sigs);
     defaults::lower(&reader, &mut sigs);
     let foreign = foreign::Values::new(&sigs);
     let reference = |name| {
@@ -166,6 +167,7 @@ fn run(
         shared_reference: reference("Ref"),
         mutable_reference: reference("RefMut"),
         locals,
+        impl_equalities: sigs.impls.iter().any(|i| !i.equalities.is_empty()),
     };
     let results = in_parallel(sigs.fns.len(), threads, |i| {
         let id = FnId(i as u32);
@@ -323,6 +325,98 @@ impl Checked {
             }
         }
         out
+    }
+}
+
+/// What a function's bounds fix through their traits: a bound `W: Words`
+/// with `trait Words: Source<Item = u32>` fixes `<W as Source>::Item` in
+/// the function too, through every supertrait in turn.
+fn implied_equalities(sigs: &mut items::Sigs) {
+    use ty::Store;
+    for f in 0..sigs.fns.len() {
+        let mut todo: Vec<items::TraitApplication> = sigs.fns[f].bounds.clone();
+        let mut seen: Vec<items::TraitApplication> = Vec::new();
+        let mut found = Vec::new();
+        while let Some(b) = todo.pop() {
+            if seen.contains(&b) || seen.len() > 256 {
+                continue;
+            }
+            seen.push(b.clone());
+            let Some(tr) = sigs.traits.get(&b.interface) else {
+                continue;
+            };
+            if tr.generics.len() != b.arguments.len() {
+                continue;
+            }
+            let head: Vec<Ty> = std::iter::once(b.receiver)
+                .chain(b.arguments.iter().copied())
+                .collect();
+            for e in &tr.equalities {
+                found.push(items::Equality {
+                    projection: sigs.interner.subst(e.projection, &head),
+                    value: sigs.interner.subst(e.value, &head),
+                    file: e.file,
+                    node: e.node,
+                });
+            }
+            for r in &tr.bounds {
+                let receiver = sigs.interner.subst(r.receiver, &head);
+                let arguments = r
+                    .arguments
+                    .iter()
+                    .map(|t| sigs.interner.subst(*t, &head))
+                    .collect();
+                todo.push(items::TraitApplication {
+                    interface: r.interface,
+                    receiver,
+                    arguments,
+                });
+            }
+        }
+        let own = &mut sigs.fns[f].equalities;
+        for e in found {
+            if !own.iter().any(|o| o.projection == e.projection) {
+                own.push(e);
+            }
+        }
+    }
+}
+
+/// What `Snap<arg>` is when it is not a type of its own
+/// (`types.logical.snapshot`): a logical type, `bool` and a snapshot are
+/// their own snapshots, and a deed's is the unit value
+/// (`types.logical.snapshot.perm`). `None`: an opaque snapshot type (an
+/// integer's bounded type, a run-time struct's or enum's, a parameter's
+/// that is not `Logical`), or one not known yet.
+pub(crate) fn snap_reduce<S: ty::Store>(
+    store: &mut S,
+    logical_adt: impl Fn(ItemId) -> bool,
+    generics: &[items::Generic],
+    arg: Ty,
+) -> Option<Ty> {
+    match store.kind(arg) {
+        k if k.logical() => Some(arg),
+        Kind::Bool | Kind::Unknown | Kind::Error => Some(arg),
+        Kind::Std(Std::Deed, _) => Some(store.unit()),
+        Kind::Adt(id, _) if logical_adt(id) => Some(arg),
+        Kind::Param(i) if generics.get(i as usize).is_some_and(|g| g.logical) => Some(arg),
+        _ => None,
+    }
+}
+
+/// `Snap<arg>`, reduced where it is not a type of its own.
+pub(crate) fn snap_of<S: ty::Store>(
+    store: &mut S,
+    logical_adt: impl Fn(ItemId) -> bool,
+    generics: &[items::Generic],
+    arg: Ty,
+) -> Ty {
+    match snap_reduce(store, logical_adt, generics, arg) {
+        Some(t) => t,
+        None => {
+            let l = store.mk_list(&[arg]);
+            store.mk(Kind::Std(Std::Snap, l))
+        }
     }
 }
 

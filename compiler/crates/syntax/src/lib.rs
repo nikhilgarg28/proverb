@@ -9,6 +9,7 @@ pub mod codes;
 pub mod configuration;
 pub mod diag;
 mod exprs;
+pub mod hash;
 mod items;
 pub mod kind;
 pub mod lex;

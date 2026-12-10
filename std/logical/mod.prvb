@@ -15,8 +15,19 @@ pub trait Model {
 // operators (`ops.int.bits`), and the powers of two the wrapping methods
 // are stated with (`ops.int.variants`).
 
-#[attr(Lang { item: "pow2" })]
-pub logic fn pow2(n: Nat) -> Nat { .. }
+// `b` to the power `e`. Ordinary logical code with a checked body, like
+// every library fn; the kernel unfolds it at closed arguments, and proofs
+// about a variable exponent open it with `unfold!`.
+#[decreases(e)]
+pub logic fn pow(b: Nat, e: Nat) -> Nat {
+    if e === 0 { 1 } else { b * pow(b, e - 1) }
+}
+pub logic fn pow2(n: Nat) -> Nat { pow(2, n) }
+// `b` to the power `e` over the integers, for the signed `pow` methods.
+#[decreases(e)]
+pub logic fn pow_int(b: Int, e: Nat) -> Int {
+    if e === 0 { 1 } else { b * pow_int(b, e - 1) }
+}
 
 // An `Int` known to be at least zero, as a `Nat`. Where logical code has an
 // `Int` and a `Nat` is expected, the typer calls it, and its proof is found
@@ -26,10 +37,14 @@ pub logic fn to_nat(i: Int) -> Nat needs(@(0 <= i)) { .. }
 pub logic fn bit_and(a: Nat, b: Nat) -> Nat { a & b }
 pub logic fn bit_or(a: Nat, b: Nat) -> Nat { a | b }
 pub logic fn bit_xor(a: Nat, b: Nat) -> Nat { a ^ b }
-// the complement within `w` bits
-pub logic fn bit_not(a: Nat, w: Nat) -> Nat { .. }
-pub logic fn shl(a: Nat, n: Nat) -> Nat { a << n }
-pub logic fn shr(a: Nat, n: Nat) -> Nat { a >> n }
+// the complement within `w` bits: each of the low `w` bits of `a` flipped
+#[decreases(w)]
+pub logic fn bit_not(a: Nat, w: Nat) -> Nat {
+    if w === 0 { 0 } else { (if a % 2 === 0 { 1 } else { 0 }) + 2 * bit_not(a / 2, w - 1) }
+}
+pub logic fn shl(a: Nat, n: Nat) -> Nat { a * pow2(n) }
+// floor division: `/` on `Nat` rounds down
+pub logic fn shr(a: Nat, n: Nat) -> Nat { a / pow2(n) }
 // bit `i` of `n`
 pub logic fn bit(n: Nat, i: Nat) -> bool { .. }
 
@@ -194,7 +209,11 @@ pub logic fn get<T>(l: List<T>, i: Nat) -> T
     needs(@(i < len(l)))
 {
     match l {
-        List::Nil => unreachable!(),
+        List::Nil => {
+            // one layer of `len`: `len(l) === 0`, so `i < len(l)` is false
+            let z = prove!(len(l) === unfold!(len(l)));
+            unreachable(_)
+        }
         List::Cons(x, rest) => {
             // one layer of `len`: `len(l) === len(rest) + 1`, so `i - 1 < len(rest)`
             let e = prove!(len(List::Cons(x, rest)) === unfold!(len(List::Cons(x, rest))));

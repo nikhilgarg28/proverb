@@ -638,7 +638,7 @@ fn help_and_invalid_options() {
 #[test]
 fn cli_diagnostic_pages_are_executable_examples() {
     let w = Workspace::new();
-    for page in ["P0902", "P0903", "P0904", "P0905"] {
+    for page in ["P0113", "P0902", "P0903", "P0904", "P0905"] {
         success(w.run(&["explain", page]));
         let text = fs::read_to_string(root().join(format!("diagnostics/{page}.md"))).unwrap();
         let mut examples = 0;
@@ -2784,58 +2784,67 @@ fn public_reexports_keep_private_paths_and_dependencies_private() {
 }
 
 #[test]
-fn glob_imports_deduplicate_and_only_diagnose_used_ambiguity() {
+fn a_glob_is_one_error_that_names_what_the_module_uses() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"globs\"\n");
+    // `mod.use.glob`: the error is at the `*`, and the names the module
+    // uses from there are its help, not errors of their own
     w.write(
         "src/lib.prvb",
         "
-        mod a { pub fn only() -> u32 { 1u32 } pub use crate::b::*; }
-        mod b { pub use crate::a::*; }
-        use crate::{a::*, b::*};
-        fn one() -> u32 { only() }
+        mod shapes { pub struct Circle {} pub fn unit() -> u32 { 1u32 } }
+        use crate::shapes::*;
+        fn paint() -> u32 { let c = Circle {}; unit() + unit() }
+    ",
+    );
+    let glob = w.run(&["check"]);
+    let shown = text(&glob);
+    assert!(!glob.status.success(), "{shown}");
+    assert_eq!(shown.matches("error[").count(), 1, "{shown}");
+    assert!(
+        shown.contains("glob imports are not supported")
+            && shown.contains("use crate::shapes::{Circle, unit};"),
+        "{shown}"
+    );
+
+    // whatever the path names, used or not, in a brace list or re-exported
+    for source in [
+        "use self::*;",
+        "mod a { pub fn value() -> u32 { 1u32 } } pub use crate::a::*;",
+        "mod a { pub enum Choice { Yes, No } } use crate::a::{Choice::*};",
+        "mod a { pub fn value() -> u32 { 1u32 } } fn f() -> u32 { use crate::a::*; value() }",
+    ] {
+        w.write("src/lib.prvb", source);
+        let glob = w.run(&["check"]);
+        assert!(
+            !glob.status.success() && text(&glob).contains("glob imports are not supported"),
+            "{source}: {}",
+            text(&glob)
+        );
+    }
+
+    // named re-exports resolve in any order, each by following its path;
+    // a cycle of them has nothing behind it
+    w.write(
+        "src/lib.prvb",
+        "
+        mod a { pub use crate::b::value; }
+        mod b { pub use crate::c::value; }
+        mod c { pub fn value() -> u32 { 1u32 } }
+        use crate::a::value;
+        fn one() -> u32 { value() }
     ",
     );
     success(w.run(&["check"]));
-
-    let declarations = "
-        mod a { pub fn value() -> u32 { 1u32 } pub(crate) fn local() {} fn hidden() {} }
-        mod b { pub use crate::a::*; }
-        mod c { pub fn value() -> u32 { 2u32 } }
-        mod empty_a { pub use crate::empty_b::*; }
-        mod empty_b { pub use crate::empty_a::*; }
-        pub use crate::{a::*, b::*, c::*};
-    ";
     w.write(
         "src/lib.prvb",
-        format!("{declarations} fn ok() {{ local(); }}"),
+        "mod a { pub use crate::b::Thing; } mod b { pub use crate::a::Thing; }",
     );
-    success(w.run(&["check"]));
-
-    w.write(
-        "src/lib.prvb",
-        format!("{declarations} fn bad() -> u32 {{ value() }}"),
+    let cycle = w.run(&["check"]);
+    assert!(
+        !cycle.status.success() && text(&cycle).contains("cannot resolve `Thing` in this import")
     );
-    let ambiguous = w.run(&["check"]);
-    assert!(!ambiguous.status.success() && text(&ambiguous).contains("`value` is ambiguous"));
-
-    w.write(
-        "src/lib.prvb",
-        format!("{declarations} use crate::a::value; fn ok() -> u32 {{ value() }}"),
-    );
-    success(w.run(&["check"]));
-
-    w.write(
-        "src/lib.prvb",
-        format!("{declarations} fn bad() {{ hidden(); }}"),
-    );
-    let hidden = w.run(&["check"]);
-    assert!(!hidden.status.success() && text(&hidden).contains("hidden"));
-
-    w.write("src/lib.prvb", "use crate::*;");
-    let self_glob = w.run(&["check"]);
-    assert!(!self_glob.status.success() && text(&self_glob).contains("cannot import itself"));
 }
 
 #[test]
@@ -2911,7 +2920,7 @@ fn trait_methods_require_lexical_access_and_inherent_methods_take_precedence() {
         "src/lib.prvb",
         format!(
             "{declarations} fn read(d: &values::Data) -> u32 {{
-             let n = d.n(); use crate::extensions::*; n
+             let n = d.n(); use crate::values::A as _; n
          }}"
         ),
     );
@@ -3536,7 +3545,7 @@ fn test_filters_and_json_follow_the_rust_test_workflow() {
 fn answer() -> u32 { 42u32 }
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::answer;
     use std::test::{TestResult, expect};
 
     #[test]

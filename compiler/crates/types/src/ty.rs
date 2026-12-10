@@ -7,7 +7,6 @@
 //! inference variables are resolved.
 
 use proverb_resolve::ItemId;
-use std::collections::HashMap;
 
 #[derive(
     Clone,
@@ -148,6 +147,9 @@ pub enum Std {
     Abort,
     Heap,
     Globals,
+    /// `Snap<T>`: a snapshot of a `T` value (`logic.capture`), logical,
+    /// distinct from its model `ModelOf<T>`.
+    Snap,
 }
 
 impl Std {
@@ -159,12 +161,13 @@ impl Std {
             Std::Abort => "Abort",
             Std::Heap => "Heap",
             Std::Globals => "Globals",
+            Std::Snap => "Snap",
         }
     }
 
     pub fn params(self) -> usize {
         match self {
-            Std::Ptr | Std::Alive | Std::Deed => 1,
+            Std::Ptr | Std::Alive | Std::Deed | Std::Snap => 1,
             Std::Abort | Std::Heap | Std::Globals => 0,
         }
     }
@@ -225,53 +228,21 @@ pub enum Kind {
 
 impl Kind {
     /// A type with no runtime values: the logical numbers, propositions,
-    /// proofs and logical functions.
+    /// proofs, logical functions and snapshots.
     pub fn logical(self) -> bool {
         matches!(
             self,
-            Kind::Nat | Kind::LogicInt | Kind::Prop | Kind::Proof | Kind::Arrow(..)
+            Kind::Nat
+                | Kind::LogicInt
+                | Kind::Prop
+                | Kind::Proof
+                | Kind::Arrow(..)
+                | Kind::Std(Std::Snap, _)
         )
     }
 }
 
-/// A hash for the compiler's own tables: a multiply and a rotate a word,
-/// as rustc's `FxHasher`. Its input is never chosen against it.
-#[derive(Default, Clone, Copy)]
-pub struct FastHasher(u64);
-
-impl std::hash::Hasher for FastHasher {
-    fn write(&mut self, bytes: &[u8]) {
-        for chunk in bytes.chunks(8) {
-            let mut word = [0u8; 8];
-            word[..chunk.len()].copy_from_slice(chunk);
-            self.add(u64::from_le_bytes(word));
-        }
-    }
-    fn write_u8(&mut self, n: u8) {
-        self.add(n as u64);
-    }
-    fn write_u32(&mut self, n: u32) {
-        self.add(n as u64);
-    }
-    fn write_u64(&mut self, n: u64) {
-        self.add(n);
-    }
-    fn write_usize(&mut self, n: usize) {
-        self.add(n as u64);
-    }
-    fn finish(&self) -> u64 {
-        self.0
-    }
-}
-
-impl FastHasher {
-    #[inline]
-    fn add(&mut self, word: u64) {
-        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
-    }
-}
-
-pub type FastMap<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<FastHasher>>;
+pub use proverb_syntax::hash::{FastHasher, FastMap};
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Interner {

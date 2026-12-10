@@ -161,6 +161,14 @@ enum Method {
     Missing,
 }
 
+/// How a struct or enum is read in logical code: as its structural model
+/// or as its snapshot.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum View {
+    Model,
+    Snap,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LoopKind {
     Loop,
@@ -360,6 +368,9 @@ pub(crate) struct Cx<'r> {
     /// keep the types found: of each local, to be shown, and of each
     /// expression, for the stages after this one
     pub locals: bool,
+    /// some implementation's bound fixes an associated type,
+    /// `impl<I: Tr<N = U>> ..`, which each use of it must meet
+    pub impl_equalities: bool,
 }
 
 /// An explicit parameter of a call, with the default it takes if the
@@ -731,6 +742,7 @@ pub(crate) fn check_associated(cx: &Cx<'_>, id: ImplId, k: usize) -> FnResult {
         self_ty: Some(imp.self_ty),
         trait_owner: None,
         bounds: imp.bounds.clone(),
+        equalities: imp.equalities.clone(),
         filled: Vec::new(),
     };
     let mut fcx = Fcx::new(cx, &scope);
@@ -832,6 +844,7 @@ pub(crate) fn check_struct(cx: &Cx<'_>, item: ItemId) -> FnResult {
         self_ty: None,
         trait_owner: None,
         bounds: adt.bounds.clone(),
+        equalities: Vec::new(),
         filled: Vec::new(),
     };
     let mut fcx = Fcx::new(cx, &scope);
@@ -1062,6 +1075,45 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     fn resolved_type(&mut self, t: Ty) -> Ty {
+        let t = self.projections_resolved(t);
+        match self.tys.kind(t) {
+            Kind::Std(Std::Snap, l) => {
+                let arg = self.tys.at(l, 0);
+                let arg = self.resolved_type(arg);
+                self.snap(arg)
+            }
+            _ => t,
+        }
+    }
+
+    /// `Snap<t>`, reduced where it is not a type of its own
+    /// (`types.logical.snapshot`).
+    fn snap(&mut self, t: Ty) -> Ty {
+        let mut t = self.shallow(t);
+        // a pointer-sized integer's snapshot is the bounded integer of the
+        // target's width
+        if let Kind::Int(i @ (IntTy::Usize | IntTy::Isize)) = self.tys.kind(t) {
+            let bits = i.bits(self.cx.sigs.target);
+            let fixed = IntTy::ALL
+                .into_iter()
+                .find(|f| {
+                    !matches!(f, IntTy::Usize | IntTy::Isize)
+                        && f.signed() == i.signed()
+                        && f.bits(self.cx.sigs.target) == bits
+                })
+                .unwrap_or(i);
+            t = self.mk(Kind::Int(fixed));
+        }
+        let adts = &self.cx.sigs.adts;
+        crate::snap_of(
+            &mut self.tys,
+            |id| adts.get(&id).is_some_and(|a| a.logical),
+            &self.f.generics,
+            t,
+        )
+    }
+
+    fn projections_resolved(&mut self, t: Ty) -> Ty {
         let t = self.shallow(t);
         fn contains(cx: &Fcx<'_, '_>, t: Ty) -> bool {
             let store = &cx.tys;
@@ -1082,9 +1134,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if let Some(result) = self.normalizations.get(&t) {
             return *result;
         }
+        let written = t;
+        // what a bound in scope fixes, `T: Tr<N = U>`, first
+        let t = self.equalities_applied(t);
         match crate::queries::normalize(&self.cx.reader, self.cx.sigs, &mut self.tys, self.f, t) {
             Ok(result) => {
-                self.normalizations.insert(t, result);
+                let result = self.equalities_applied(result);
+                self.normalizations.insert(written, result);
                 result
             }
             // the trait solver cannot represent every projection (a
@@ -1094,10 +1150,47 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Err(_) => {
                 let result =
                     crate::projection::direct(self.cx.sigs, &mut self.tys, self.f.owner, t);
-                self.normalizations.insert(t, result);
+                self.normalizations.insert(written, result);
                 result
             }
         }
+    }
+
+    /// `t` with each projection a bound in scope fixes, `T: Tr<N = U>`,
+    /// replaced by what it is fixed to.
+    fn equalities_applied(&mut self, t: Ty) -> Ty {
+        if self.f.equalities.is_empty() {
+            return t;
+        }
+        let t = self.shallow(t);
+        if let Some(e) = self.f.equalities.iter().find(|e| e.projection == t) {
+            let value = e.value;
+            return self.equalities_applied(value);
+        }
+        let each = |s: &mut Self, l: List| {
+            let parts: Vec<Ty> = s.tys.list(l).to_vec();
+            let parts: Vec<Ty> = parts.into_iter().map(|p| s.equalities_applied(p)).collect();
+            s.tys.mk_list(&parts)
+        };
+        let k = match self.tys.kind(t) {
+            Kind::Associated(i, m, l) => Kind::Associated(i, m, each(self, l)),
+            Kind::Tuple(l) => Kind::Tuple(each(self, l)),
+            Kind::Adt(i, l) => Kind::Adt(i, each(self, l)),
+            Kind::Std(s, l) => Kind::Std(s, each(self, l)),
+            Kind::Array(e, n) => Kind::Array(self.equalities_applied(e), n),
+            Kind::Slice(e) => Kind::Slice(self.equalities_applied(e)),
+            Kind::Arrow(a, b) => {
+                let a = self.equalities_applied(a);
+                Kind::Arrow(a, self.equalities_applied(b))
+            }
+            _ => return t,
+        };
+        let out = self.mk(k);
+        // a projection whose parts were fixed may be fixed itself
+        if out != t && matches!(k, Kind::Associated(..)) {
+            return self.equalities_applied(out);
+        }
+        out
     }
 
     fn final_type(&mut self, t: Ty) -> Ty {
@@ -2145,9 +2238,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// is structural: the logical type of `S`'s parts at their models,
     /// indexed by `S`'s own parameters (`types.logical.model.structural`,
     /// RFC 0044 T6). Its declaration and arguments.
-    fn model_view(&mut self, t: Ty) -> Option<(ItemId, List)> {
+    ///
+    /// Likewise `Snap<S<A..>>`, the type of `S`'s parts at their snapshots
+    /// (`types.logical.snapshot`), with [`View::Snap`].
+    fn model_view(&mut self, t: Ty) -> Option<(ItemId, List, View)> {
         let t = self.resolved_type(t);
         let t = self.shallow(t);
+        if let Kind::Std(Std::Snap, l) = self.tys.kind(t) {
+            let of = self.shallow(self.tys.at(l, 0));
+            return match self.tys.kind(of) {
+                Kind::Adt(id, args) if self.cx.sigs.adts.get(&id).is_some_and(|a| !a.logical) => {
+                    Some((id, args, View::Snap))
+                }
+                _ => None,
+            };
+        }
         let Kind::Associated(tr, _, l) = self.tys.kind(t) else {
             return None;
         };
@@ -2157,30 +2262,33 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let receiver = self.shallow(self.tys.at(l, 0));
         match self.tys.kind(receiver) {
             Kind::Adt(id, args) if self.cx.sigs.adts.get(&id).is_some_and(|a| !a.logical) => {
-                Some((id, args))
+                Some((id, args, View::Model))
             }
             _ => None,
         }
     }
 
     /// The arguments of a struct or enum `id` built or matched where `ty`
-    /// is expected: those of its structural model if `ty` is one, with
-    /// `true`; fresh ones otherwise.
-    fn adt_arguments(&mut self, id: ItemId, ty: Option<Ty>) -> (Vec<Ty>, bool) {
+    /// is expected: those of its structural model or snapshot if `ty` is
+    /// one, with the view; fresh ones otherwise.
+    fn adt_arguments(&mut self, id: ItemId, ty: Option<Ty>) -> (Vec<Ty>, Option<View>) {
         if let Some(ty) = ty
-            && let Some((view, l)) = self.model_view(ty)
-            && view == id
+            && let Some((of, l, view)) = self.model_view(ty)
+            && of == id
         {
-            return (self.tys.list(l).to_vec(), true);
+            return (self.tys.list(l).to_vec(), Some(view));
         }
         let n = self.cx.sigs.adts[&id].generics.len();
-        (self.fresh_args(n), false)
+        (self.fresh_args(n), None)
     }
 
-    /// A part of a struct or enum as read in its structural model: the
-    /// part's model.
-    fn part_model(&mut self, t: Ty) -> Ty {
-        self.model_projection(t).unwrap_or(t)
+    /// A part of a struct or enum as read in its structural model or its
+    /// snapshot: the part's model or snapshot.
+    fn part_model(&mut self, view: View, t: Ty) -> Ty {
+        match view {
+            View::Model => self.model_projection(t).unwrap_or(t),
+            View::Snap => self.snap(t),
+        }
     }
 
     /// `<t as Model>::M`, as far as it is known here.
@@ -2640,9 +2748,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Ok(crate::queries::CallEvidence::Missing(missing)) => {
                     self.missing_requirement(span, callee, arguments, &required, missing)
                 }
-                Ok(crate::queries::CallEvidence::Satisfied(selected, picked)) if self.cx.locals => {
-                    retain_implementations(&mut implementations, selected);
-                    *call_impls.last_mut().unwrap() = self.call_impls(&required, &picked, 0);
+                Ok(crate::queries::CallEvidence::Satisfied(selected, picked))
+                    if self.cx.locals || self.cx.impl_equalities =>
+                {
+                    let found = self.call_impls(&required, &picked, 0);
+                    if let Some(found) = &found
+                        && self.cx.impl_equalities
+                    {
+                        self.impl_equalities(span, found);
+                    }
+                    if self.cx.locals {
+                        retain_implementations(&mut implementations, selected);
+                        *call_impls.last_mut().unwrap() = found;
+                    }
                 }
                 // what the solver cannot represent may still be met
                 // directly: by the caller's own requirements, or by the
@@ -2661,6 +2779,53 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     }
                 }
                 _ => {}
+            }
+            // what the callee's bounds fix, `T: Tr<N = U>`, holds here
+            for e in &callee.equalities {
+                let written_projection = self.tys.subst(e.projection, arguments);
+                let projection = self.resolved_type(written_projection);
+                let value = self.tys.subst(e.value, arguments);
+                let value = self.resolved_type(value);
+                if self.unify(projection, value) {
+                    continue;
+                }
+                let binding = self.cx.reader.tree(e.file).node(e.node);
+                let written = binding.text(self.cx.reader.text(e.file)).to_string();
+                let (named, is, wanted) = (
+                    self.show(written_projection),
+                    self.show(projection),
+                    self.show(value),
+                );
+                let abstract_projection = matches!(self.kind(projection), Kind::Associated(..));
+                let (message, label, help) = if abstract_projection {
+                    (
+                        format!(
+                            "`{}` requires `{named}` to be `{wanted}`, which is not known here",
+                            callee.name
+                        ),
+                        format!("`{named}` is not known to be `{wanted}`"),
+                        format!("fix it in the caller's bound too: `{written}`"),
+                    )
+                } else {
+                    (
+                        format!(
+                            "`{named}` is `{is}`, and `{}` requires `{wanted}`",
+                            callee.name
+                        ),
+                        format!("this is `{is}`"),
+                        "use a type whose associated type is the one required".to_string(),
+                    )
+                };
+                let d = Diagnostic::new(codes::GENERIC_REQUIREMENT, message, span, label);
+                let d = self
+                    .point(
+                        d,
+                        e.file,
+                        binding.span(),
+                        format!("the signature requires `{written}`"),
+                    )
+                    .help(help);
+                self.report(d);
             }
         }
         // Operator applications were checked above, using the component
@@ -2973,6 +3138,53 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.call_impls(&required, &picked, 0)
             }
             _ => None,
+        }
+    }
+
+    /// What the bounds of each implementation a call uses fix,
+    /// `impl<I: Tr<N = U>> ..`, holds at the arguments it is used at.
+    fn impl_equalities(&mut self, span: Span, found: &[CallImpl]) {
+        for c in found {
+            let CallImpl::Impl { id, args, nested } = c else {
+                continue;
+            };
+            self.impl_equalities(span, nested);
+            let imp = &self.cx.sigs.impls[id.0 as usize];
+            for e in &imp.equalities {
+                let written_projection = self.tys.subst(e.projection, args);
+                let projection = self.resolved_type(written_projection);
+                let value = self.tys.subst(e.value, args);
+                let value = self.resolved_type(value);
+                if self.unify(projection, value) {
+                    continue;
+                }
+                let binding = self.cx.reader.tree(e.file).node(e.node);
+                let written = binding.text(self.cx.reader.text(e.file)).to_string();
+                let (named, is, wanted) = (
+                    self.show(written_projection),
+                    self.show(projection),
+                    self.show(value),
+                );
+                let implemented = self.tys.subst(imp.self_ty, args);
+                let implemented = self.show(implemented);
+                let d = Diagnostic::new(
+                    codes::GENERIC_REQUIREMENT,
+                    format!(
+                        "`{named}` is `{is}`, and the implementation used for `{implemented}` requires `{wanted}`"
+                    ),
+                    span,
+                    format!("uses the implementation for `{implemented}`"),
+                );
+                let d = self
+                    .point(
+                        d,
+                        e.file,
+                        binding.span(),
+                        format!("the implementation requires `{written}`"),
+                    )
+                    .help("use a type whose associated type is the one required");
+                self.report(d);
+            }
         }
     }
 
@@ -3518,6 +3730,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             expanding: Vec::new(),
             short_queries: vec![],
             filled: Some(&mut self.filled),
+            equalities: Vec::new(),
         }
     }
 
@@ -3736,7 +3949,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn check(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
         let result = self.result;
         let t = self.check_inner(n, exp);
-        let t = self.resolved_type(t);
+        let mut t = self.resolved_type(t);
+        // in logical code, `unreachable(p)` is a value of the type expected
+        // where it stands (`logic.unreachable.logic`)
+        if self.logic
+            && let Some(exp) = exp
+            && matches!(self.kind(t), Kind::Never)
+            && self.calls_unreachable(n)
+        {
+            t = exp.ty;
+        }
         if result
             && self.f.ret_mode != Mode::Val
             && matches!(
@@ -3767,6 +3989,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.by_types.push((n.index(), t));
         }
         t
+    }
+
+    /// Whether `n` is a call of std's `unreachable`.
+    fn calls_unreachable(&self, n: Node<'r>) -> bool {
+        n.kind() == K::CallExpr
+            && self.cx.sigs.unreachable.is_some_and(|id| {
+                let fid = self.cx.sigs.fn_of_item.get(&id);
+                self.calls
+                    .iter()
+                    .rev()
+                    .find(|(at, ..)| *at == n.index())
+                    .is_some_and(|(_, f, _)| Some(f) == fid)
+            })
     }
 
     fn check_inner(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
@@ -4017,6 +4252,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 t
             }
+            // `snap!(x)` in logical code: the snapshot of the place's value,
+            // a `Snap<T>` (`logic.capture`)
+            K::SnapExpr if self.logic => match first_expr(n) {
+                Some(e) => {
+                    let t = self.check(e, None);
+                    self.snap(t)
+                }
+                None => self.unknown(),
+            },
             K::ParenExpr | K::TupleExpr => {
                 let parts: Vec<Ty> = exprs(n).into_iter().map(|e| self.check(e, None)).collect();
                 if n.kind() == K::ParenExpr && parts.len() == 1 {
@@ -4595,7 +4839,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         return self.error_ty();
                     }
                     if let Some(t) = expected
-                        && self.adt_arguments(id, Some(t)).1
+                        && self.adt_arguments(id, Some(t)).1.is_some()
                     {
                         return t;
                     }
@@ -4605,6 +4849,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 None => self.unknown(),
             },
+            // the propositions `False` and `True`
+            Some(Def::Planned(i))
+                if matches!(
+                    proverb_resolve::names::PLANNED[i as usize].0,
+                    "False" | "True"
+                ) =>
+            {
+                self.mk(Kind::Prop)
+            }
             Some(Def::Builtin(_)) | Some(Def::Planned(_))
                 if !matches!(
                     std_name(self.cx.reader.def(self.file, last.index())),
@@ -4852,8 +5105,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     .iter()
                     .map(|t| self.tys.subst(*t, &targs))
                     .collect();
-                if model {
-                    payload = payload.into_iter().map(|t| self.part_model(t)).collect();
+                if let Some(view) = model {
+                    payload = payload
+                        .into_iter()
+                        .map(|t| self.part_model(view, t))
+                        .collect();
                 }
                 let what = format!(
                     "the variant `{}::{}`",
@@ -4861,7 +5117,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 );
                 let decl = Some((adt.file, adt.variants[i as usize].span));
                 self.payload_args(n, &args, &payload, &what, decl);
-                if model && let Some(t) = expected {
+                if model.is_some()
+                    && let Some(t) = expected
+                {
                     return t;
                 }
                 let l = self.tys.mk_list(&targs);
@@ -6511,8 +6769,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let shown = self.show(bty);
         // a field of a structural model is the field's model
         let (bkind, model) = match self.model_view(bty) {
-            Some((id, l)) => (Kind::Adt(id, l), true),
-            None => (self.kind(bty), false),
+            Some((id, l, view)) => (Kind::Adt(id, l), Some(view)),
+            None => (self.kind(bty), None),
         };
         match bkind {
             Kind::Adt(id, l) => {
@@ -6543,8 +6801,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         }
                         let args = self.tys.list(l).to_vec();
                         let ty = self.tys.subst(adt.fields[i].ty, &args);
-                        if model {
-                            return self.part_model(ty);
+                        if let Some(view) = model {
+                            return self.part_model(view, ty);
                         }
                         if let Kind::Param(j) = self.tys.kind(adt.fields[i].ty) {
                             self.note_default_field(n, bty, j as usize, ty);
@@ -7486,8 +7744,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         continue;
                     }
                     let mut ty = self.tys.subst(adt.fields[i].ty, &args);
-                    if model {
-                        ty = self.part_model(ty);
+                    if let Some(view) = model {
+                        ty = self.part_model(view, ty);
                     }
                     let exp = Exp {
                         ty,
@@ -7547,7 +7805,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 ),
             ));
         }
-        if model && let Some(t) = expected {
+        if model.is_some()
+            && let Some(t) = expected
+        {
             return t;
         }
         let l = self.tys.mk_list(&args);
@@ -7595,8 +7855,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 continue;
             }
             let mut ty = self.tys.subst(field.ty, &targs);
-            if model {
-                ty = self.part_model(ty);
+            if let Some(view) = model {
+                ty = self.part_model(view, ty);
             }
             let exp = Exp {
                 ty,
@@ -7608,7 +7868,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             };
             self.check(a, Some(&exp));
         }
-        if model && let Some(t) = expected {
+        if model.is_some()
+            && let Some(t) = expected
+        {
             return t;
         }
         let l = self.tys.mk_list(&targs);
@@ -8277,8 +8539,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     .map(|t| self.tys.subst(*t, &args))
                     .collect();
                 let what = format!("`{}::{}`", adt.name, adt.variants[i as usize].name);
-                let made = if model {
-                    payload = payload.into_iter().map(|t| self.part_model(t)).collect();
+                let made = if let Some(view) = model {
+                    payload = payload
+                        .into_iter()
+                        .map(|t| self.part_model(view, t))
+                        .collect();
                     ty
                 } else {
                     let l = self.tys.mk_list(&args);
@@ -8300,15 +8565,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         }
                     })
                     .collect();
-                if model {
-                    fields = fields.into_iter().map(|t| self.part_model(t)).collect();
+                if let Some(view) = model {
+                    fields = fields
+                        .into_iter()
+                        .map(|t| self.part_model(view, t))
+                        .collect();
                 }
                 for (i, f) in adt.fields.iter().enumerate() {
                     if p.kind() == K::TupleStructPat && !self.visible(f.vis, adt.file) {
                         self.field_not_visible(last, adt, i);
                     }
                 }
-                let made = if model {
+                let made = if model.is_some() {
                     ty
                 } else {
                     let l = self.tys.mk_list(&args);
@@ -8447,7 +8715,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return;
         };
         let (args, model) = self.adt_arguments(adt.item, Some(ty));
-        let made = if model {
+        let made = if model.is_some() {
             ty
         } else {
             let l = self.tys.mk_list(&args);
@@ -8471,9 +8739,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         && !matches!(self.tys.kind(adt.fields[i].ty), Kind::Std(Std::Alive, _))
                     {
                         self.unknown()
-                    } else if model {
+                    } else if let Some(view) = model {
                         let t = self.tys.subst(adt.fields[i].ty, &args);
-                        self.part_model(t)
+                        self.part_model(view, t)
                     } else {
                         self.tys.subst(adt.fields[i].ty, &args)
                     };
