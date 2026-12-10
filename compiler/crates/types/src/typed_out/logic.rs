@@ -283,6 +283,8 @@ impl<'a> Emit<'a> {
                 return self.term(inner);
             }
             K::BinExpr => self.logic_binary(n)?,
+            // `f(..)#(p)`: the call with the proofs given (`fn.contract.explicit`)
+            K::WithPerms => return self.with_givens(n),
             K::ChainExpr => self.logic_chain(n)?,
             K::PrefixExpr if self.negative_lit_at(n) => return self.lit_term(n),
             K::PrefixExpr => self.logic_prefix(n)?,
@@ -292,6 +294,7 @@ impl<'a> Emit<'a> {
             K::FieldExpr if !self.field_of_place(n) => return self.logic_field(n),
             K::PathExpr | K::FieldExpr => return self.read(n),
             K::CallExpr if self.variant_callee(n).is_some() => self.logic_variant(n)?,
+            K::CallExpr if self.applies_proof(n) => return self.apply_proof(n),
             K::CallExpr | K::MethodCall => {
                 let kind = self.logic_call(n)?;
                 // a lemma's proof: its proposition is the callee's result
@@ -334,6 +337,48 @@ impl<'a> Emit<'a> {
 
     /// A proof type whose proposition is a hole at `Prop`, to be read
     /// from the callee's signature.
+    /// Whether a call's callee is a proof, `h(a)`.
+    pub(super) fn applies_proof(&self, n: Node<'a>) -> bool {
+        n.children()
+            .find(|c| super::is_expr(c.kind()))
+            .and_then(|callee| self.body.exprs.get(&callee.index()))
+            .is_some_and(|&ty| self.view.kind(ty) == Kind::Proof)
+    }
+
+    /// `h(a, ..)`: a proof of a `forall` applied to terms
+    /// (`logic.prop.forall`).
+    pub(super) fn apply_proof(&mut self, n: Node<'a>) -> R<t::Expr> {
+        let Some(callee) = n.children().find(|c| super::is_expr(c.kind())) else {
+            return unsupported(n, "a call with no callee");
+        };
+        let was = std::mem::replace(&mut self.logic, true);
+        let applied = (|| {
+            let proof = self.term(callee)?;
+            let mut args = Vec::new();
+            for a in n
+                .child(K::Args)
+                .into_iter()
+                .flat_map(|a| a.children())
+                .filter(|c| !c.is_token())
+            {
+                args.push(self.term(a)?);
+            }
+            Ok((proof, args))
+        })();
+        self.logic = was;
+        let (proof, args) = applied?;
+        let ty = self.proof_from_callee(n);
+        Ok(t::Expr {
+            node: t::NodeId(n.index()),
+            ty,
+            role: t::Role::Proof,
+            kind: t::ExprKind::ApplyProof {
+                proof: Box::new(proof),
+                args,
+            },
+        })
+    }
+
     fn proof_from_callee(&mut self, n: Node<'a>) -> t::TyId {
         let prop = self.intern(t::Ty::Prop);
         let id = t::TermId(self.terms.len() as u32);
@@ -689,9 +734,11 @@ impl<'a> Emit<'a> {
                     indices: Vec::new(),
                 }
             }
-            // a parameter's model, `Self`'s included, is its projection
-            // `<T as Model>::M` (`types.logical.model.structural`)
-            Kind::Param(_) => match self.model_projection(at, ty)? {
+            // a model is its own model
+            Kind::Associated(id, ..) if Some(id) == self.sigs.model_trait => return Ok(None),
+            // a parameter's or a projection's model, `Self`'s included, is
+            // its projection `<T as Model>::M` (`types.logical.model.structural`)
+            Kind::Param(_) | Kind::Associated(..) => match self.model_projection(at, ty)? {
                 Some(m) => m,
                 None => return unsupported(at, "a value whose model is not computed yet"),
             },
@@ -824,13 +871,17 @@ impl<'a> Emit<'a> {
             // a parameter's type in the callee's own terms: logical or not
             // is all that is asked of it here; a type parameter is what
             // the call instantiates it with
+            // a model, `ModelOf<T>`, is a logical value
+            let model = self.sigs.model_trait;
+            let logical = |k: Kind| match k {
+                Kind::Associated(id, ..) => Some(id) == model,
+                k => k.logical(),
+            };
             let logical = match self.view.kind(p) {
                 Kind::Param(i) => instance
                     .and_then(|ts| ts.get(i as usize))
-                    .is_some_and(|t| self.view.kind(*t).logical()),
-                // a model, `ModelOf<T>`, is a logical value
-                Kind::Associated(id, ..) => Some(id) == self.sigs.model_trait,
-                k => k.logical(),
+                    .is_some_and(|t| logical(self.view.kind(*t))),
+                k => logical(k),
             };
             args.push(if logical {
                 self.term(a)?
@@ -855,7 +906,22 @@ impl<'a> Emit<'a> {
         let (Some(a), Some(b)) = (operands.next(), operands.next()) else {
             return unsupported(n, "an operator with a missing operand");
         };
+        // an operator on operands other than numbers: its trait's member
+        // (`ops.trait.logic`)
+        if self.body.calls.contains_key(&n.index()) {
+            let (sig, callee) = self.any_callee(n)?;
+            let args = vec![self.term(a)?, self.term(b)?];
+            let needs = self.call_needs(n, sig, &callee.types)?;
+            return Ok(t::ExprKind::Call {
+                callee,
+                args,
+                needs,
+            });
+        }
         let token = self.operator_token(n).unwrap_or("");
+        if let Some(operands) = self.named_chain(n, token) {
+            return self.logic_named_chain(n, token, &operands);
+        }
         let (op, props) = match token {
             "&&" => (L::And, true),
             "||" => (L::Or, true),
@@ -887,6 +953,81 @@ impl<'a> Emit<'a> {
             vec![self.term(a)?, self.term(b)?]
         };
         Ok(t::ExprKind::LogicOp { op, args })
+    }
+
+    /// A chain of `&&`, `||` or `==>` that names an operand, right-nested
+    /// (`logic.facts.flow.named`): `(h: c) op d` is `op[Named{h, c}, d]`,
+    /// `h` proving `c`, or `!c` under `||`, in `d`.
+    fn logic_named_chain(
+        &mut self,
+        n: Node<'a>,
+        token: &str,
+        operands: &[Node<'a>],
+    ) -> R<t::ExprKind> {
+        use t::LogicOp as L;
+        let op = match token {
+            "&&" => L::And,
+            "||" => L::Or,
+            _ => L::Implies,
+        };
+        let prop = self.intern(t::Ty::Prop);
+        let node = t::NodeId(n.index());
+        let mut firsts = Vec::with_capacity(operands.len());
+        let (last, before) = operands.split_last().expect("a chain has operands");
+        for &o in before {
+            let named = match (o.kind(), o.child(K::Ident)) {
+                (K::NamedCond, Some(h)) => Some(h),
+                _ => None,
+            };
+            let Some(h) = named else {
+                firsts.push(self.prop(o)?);
+                continue;
+            };
+            let Some(inner) = o.children().find(|c| !c.is_token()) else {
+                return unsupported(o, "a name on nothing");
+            };
+            let cond = self.prop(inner)?;
+            let proves = if op == L::Or {
+                t::Expr {
+                    node: cond.node,
+                    ty: prop,
+                    role: t::Role::Prop,
+                    kind: t::ExprKind::LogicOp {
+                        op: L::Not,
+                        args: vec![cond.clone()],
+                    },
+                }
+            } else {
+                cond.clone()
+            };
+            let local = self.proof_local(h, proves);
+            firsts.push(t::Expr {
+                node: t::NodeId(o.index()),
+                ty: prop,
+                role: t::Role::Prop,
+                kind: t::ExprKind::Named {
+                    local,
+                    cond: Box::new(cond),
+                },
+            });
+        }
+        let mut acc = self.prop(*last)?;
+        while let Some(first) = firsts.pop() {
+            let kind = t::ExprKind::LogicOp {
+                op,
+                args: vec![first, acc],
+            };
+            if firsts.is_empty() {
+                return Ok(kind);
+            }
+            acc = t::Expr {
+                node,
+                ty: prop,
+                role: t::Role::Prop,
+                kind,
+            };
+        }
+        unsupported(n, "a chain with one operand")
     }
 
     /// A comparison chain in logical code: the conjunction of its links
@@ -943,6 +1084,18 @@ impl<'a> Emit<'a> {
         let Some(operand) = n.children().find(|c| !c.is_token()) else {
             return unsupported(n, "an operator with a missing operand");
         };
+        // on an operand other than a number: its trait's member
+        // (`ops.trait.logic`)
+        if self.body.calls.contains_key(&n.index()) {
+            let (sig, callee) = self.any_callee(n)?;
+            let args = vec![self.term(operand)?];
+            let needs = self.call_needs(n, sig, &callee.types)?;
+            return Ok(t::ExprKind::Call {
+                callee,
+                args,
+                needs,
+            });
+        }
         let (op, arg) = match token {
             "!" if {
                 let ty = self.expr_ty(n)?;
