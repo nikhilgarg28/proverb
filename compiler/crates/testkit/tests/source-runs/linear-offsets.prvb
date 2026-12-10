@@ -1,0 +1,40 @@
+//~ exit 42
+// Linear arithmetic over offset facts: each fact `x + a <= y + b` in scope
+// (an order, an equation, `x != 0`) is an edge, and a
+// goal `x + c <= z + d` holds when a path from `x` reaches `z` with
+// enough room. `unfold!` states one outer layer of `len`, with the
+// recursive call kept as a call, so the equation is an edge too.
+#[derive(Logical)]
+enum L {
+    Nil,
+    Cons(Nat, L),
+}
+
+logic fn len(l: L) -> Nat {
+    match l {
+        L::Nil => 0,
+        L::Cons(_, rest) => len(rest) + 1,
+    }
+}
+
+logic fn get(l: L, i: Nat) -> Nat
+    needs(@(i < len(l)))
+{
+    match l {
+        L::Nil => 0,
+        L::Cons(x, rest) => {
+            let e = unfold!(len(L::Cons(x, rest)));
+            if i === 0 { x } else { get(rest, i - 1) }
+        }
+    }
+}
+
+logic fn below(i: Nat, k: Nat) -> Nat needs(@(i < k)) { i }
+
+logic fn chain(i: Nat, j: Nat, k: Nat) -> Nat
+    needs(@(i + 2 <= j && j <= k + 1))
+{
+    below(i, k)
+}
+
+fn main() -> u32 { 42 }
