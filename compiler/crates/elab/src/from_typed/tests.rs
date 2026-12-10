@@ -319,7 +319,8 @@ fn a_parameter_is_returned() {
                 c::Mode::Val,
                 c::Ty::Int {
                     width: 32,
-                    signed: true
+                    signed: true,
+                    size: false
                 }
             )
         )]

@@ -79,6 +79,7 @@ fn unsigned_width(t: &Ty) -> Option<u32> {
         Ty::Int {
             width,
             signed: false,
+            ..
         } => Some(*width),
         _ => None,
     }
@@ -95,6 +96,7 @@ fn const_ty(c: &Const) -> Chk<Ty> {
             value,
             width,
             signed,
+            size,
         } => {
             need!(
                 value.fits(*width, *signed),
@@ -104,6 +106,7 @@ fn const_ty(c: &Const) -> Chk<Ty> {
             Ok(Ty::Int {
                 width: *width,
                 signed: *signed,
+                size: *size,
             })
         }
         Const::Bool { .. } => Ok(Ty::Bool),
@@ -2023,6 +2026,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                     Ty::Int {
                         width: k.usize(),
                         signed: false,
+                        size: true,
                     },
                     k.len(&w),
                     s.clone(),
@@ -3648,7 +3652,7 @@ fn merge_payload(us: &[Ty], ts: Vec<Tm>, lts: &[Tm]) -> Vec<Tm> {
 /// The width and signedness of an integer type.
 fn int_of(t: &Ty) -> Option<(u32, bool)> {
     match t {
-        Ty::Int { width, signed } => Some((*width, *signed)),
+        Ty::Int { width, signed, .. } => Some((*width, *signed)),
         _ => None,
     }
 }
@@ -3751,6 +3755,7 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
             let u32t = Ty::Int {
                 width: 32,
                 signed: false,
+                size: false,
             };
             logicals == 0
                 && match (op, ins) {
@@ -3768,7 +3773,7 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
         (I::Bytes { op }, [a]) => {
             let bytes = |t: &Ty, w: u32| {
                 matches!(t, Ty::Array { elem, len: Len::Lit { n } }
-                    if **elem == Ty::Int { width: 8, signed: false } && u64::from(w / 8) == *n)
+                    if **elem == Ty::Int { width: 8, signed: false, size: false } && u64::from(w / 8) == *n)
             };
             logicals == 0
                 && match op {
@@ -3837,6 +3842,7 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
         Ty::Int {
             width,
             signed: false,
+            ..
         } => Some(*width),
         _ => None,
     };
@@ -3866,6 +3872,7 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
                 Ty::Int {
                     width: w,
                     signed: true,
+                    ..
                 },
             ),
             (b, tb),

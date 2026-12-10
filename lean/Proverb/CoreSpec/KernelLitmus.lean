@@ -22,7 +22,7 @@ abbrev S := Stmt KTm KTy
 abbrev Sig := FnSig KTm KTy
 
 def pair : Ty := .named "Pair" [] []
-def u8 : Ty := .int 8 false
+def u8 : Ty := .int 8 false false
 def v (x : String) : KTm := .var x
 def loc (x : String) : Place KTm KTy := .loc x
 
@@ -48,16 +48,16 @@ def fiveSig (n : Int) : Sig :=
     gives := [("pf", .ty (eq (intTy 8 false) (v "result") (intConst n 8 false)))] }
 
 def fiveBody (n : Int) : S :=
-  .ret (.const (.int n 8 false)) [.term (refl (intTy 8 false) (intConst 5 8 false))]
+  .ret (.const (.int n 8 false false)) [.term (refl (intTy 8 false) (intConst 5 8 false))]
 
 /-- `fn wide() -> (uW; pf: @(result = n))` returning the constant `n` of
 the integer type of width `w`. -/
 def wideSig (n : Int) (w : Nat) (signed : Bool) : Sig :=
-  { params := [], ret := .owned (.int w signed)
+  { params := [], ret := .owned (.int w signed false)
     gives := [("pf", .ty (eq (intTy w signed) (v "result") (intConst n w signed)))] }
 
 def wideBody (n : Int) (w : Nat) (signed : Bool) : S :=
-  .ret (.const (.int n w signed)) [.term (refl (intTy w signed) (intConst n w signed))]
+  .ret (.const (.int n w signed false)) [.term (refl (intTy w signed) (intConst n w signed))]
 
 /-- `fn make(x: bool) -> (Pair; pf: @(result.<f> = x))`. -/
 def makeSig : Sig :=
@@ -538,7 +538,7 @@ def pickOf (T R : Ty) (x : String) : S :=
 
 def pickCase (name : String) (bound : List Bound) (T R : Ty) (x : String) (expect : String)
     (sig : Sig := boundSig bound) : TraitCase :=
-  { name, traits := [pickTrait], impls := [flagImpl, pickImpl u8, pickImpl (.int 16 false)], sig,
+  { name, traits := [pickTrait], impls := [flagImpl, pickImpl u8, pickImpl (.int 16 false false)], sig,
     body := pickOf T R x, expect }
 
 /-- `Pick` whose interface is the argument's model type, so a witness is
@@ -547,7 +547,7 @@ model (`core.check.trait`). -/
 def pickValued (w8 w16 : KTm) (expect : String) (name : String) : TraitCase :=
   { pickCase name [] pair u8 "p" expect (sig := concreteSig) with
     traits := [{ pickTrait with interface := .lam (.sort 1) (.lam (.sort 1) (.bound 0)) }],
-    impls := [flagImpl, { pickImpl u8 with witness := w8 }, { pickImpl (.int 16 false) with witness := w16 }] }
+    impls := [flagImpl, { pickImpl u8 with witness := w8 }, { pickImpl (.int 16 false false) with witness := w16 }] }
 
 def traitCases : List TraitCase := [
   { name := "a member called at a concrete receiver", sig := concreteSig, body := getOf pair "p", expect := "ok" },
@@ -559,14 +559,14 @@ def traitCases : List TraitCase := [
     "an implementation's witness has the interface at its argument's snapshot type",
   { pickCase "an implementation's witness of another type" [] pair u8 "p" "core.check.trait"
       (sig := concreteSig) with
-    impls := [flagImpl, { pickImpl u8 with witness := c "Nat.zero" }, pickImpl (.int 16 false)] },
+    impls := [flagImpl, { pickImpl u8 with witness := c "Nat.zero" }, pickImpl (.int 16 false false)] },
   pickCase "a member called through a bound with an argument" [{ trait := "Pick", args := [u8] }]
     (.param "T") u8 "x" "ok",
   pickCase "a member called through a bound at another argument" [{ trait := "Pick", args := [u8] }]
-    (.param "T") (.int 16 false) "x" "core.check.trait",
-  pickCase "a member at a concrete receiver and an implemented argument" [] pair (.int 16 false) "p" "ok"
+    (.param "T") (.int 16 false false) "x" "core.check.trait",
+  pickCase "a member at a concrete receiver and an implemented argument" [] pair (.int 16 false false) "p" "ok"
     (sig := concreteSig),
-  pickCase "a member at a concrete receiver and an argument with no implementation" [] pair (.int 32 false)
+  pickCase "a member at a concrete receiver and an argument with no implementation" [] pair (.int 32 false false)
     "p" "core.check.trait" (sig := concreteSig),
   { name := "a member called at a receiver with no implementation", impls := [], sig := concreteSig,
     body := getOf pair "p", expect := "core.check.trait" },
@@ -575,7 +575,7 @@ def traitCases : List TraitCase := [
   { name := "a member called at a type parameter without the bound", sig := boundSig [],
     body := getOf (.param "T") "x", expect := "core.check.trait" },
   { name := "an associated type is the implementation's", sig := outSig, body := retBool true, expect := "ok" },
-  { name := "an associated type given as another type", impls := [flagImpl (.int 8 false)], sig := outSig,
+  { name := "an associated type given as another type", impls := [flagImpl (.int 8 false false)], sig := outSig,
     body := retBool true, expect := "core.check.return" },
   { name := "an implementation's function with another signature",
     fns := [("pair_get", { pairGetSig with params := [("x", .val, pair)] })],
@@ -589,6 +589,13 @@ def traitCases : List TraitCase := [
     expect := "core.check.trait" },
   { name := "two implementations for one type", impls := [flagImpl, flagImpl], sig := concreteSig,
     body := getOf pair "p", expect := "core.check.trait" },
+  -- `isize` and `i64` are distinct types of one layout (`core.type.int`).
+  { pickCase "implementations at a pointer-sized and a fixed-width integer" [] pair (.int 64 true true) "p" "ok"
+      (sig := concreteSig) with
+    impls := [flagImpl, pickImpl (.int 64 true false), pickImpl (.int 64 true true)] },
+  { pickCase "a pointer-sized integer is not the fixed-width one" [] pair (.int 64 true true) "p"
+      "core.check.trait" (sig := concreteSig) with
+    impls := [flagImpl, pickImpl (.int 64 true false)] },
   { name := "a value of an associated type of a type parameter",
     fns := [("pair_get", pairGetSig), ("id_out", idOutSig)],
     bodies := [("pair_get", pairGetBody), ("id_out", idOutBody)],
@@ -617,7 +624,7 @@ def traitProgram (P : Program) (t : TraitCase) : Program :=
     structs := P.structs.filter (fun d => !t.structs.any (·.name == d.name)) ++ t.structs }
 
 /-- `static LIMIT: u8 = 5`. -/
-def limit (init : Const := .int 5 8 false) (mutable := false) : StaticDecl :=
+def limit (init : Const := .int 5 8 false false) (mutable := false) : StaticDecl :=
   { name := "LIMIT", ty := u8, init, mutable }
 
 /-- A string literal's static: `str`, initialized with its text. -/
@@ -746,7 +753,7 @@ def primCases : List TraitCase :=
           [("true", none, .var "r" u8 (.assign (loc "r")
               (.call { callee := .fn "op" } [.val (.copy (loc "x")), .val (.copy (loc "y"))] [.term proof] [] [])
               (.ret (.copy (loc "r")) []))),
-           ("false", none, .ret (.const (.int 0 8 false)) [])])),
+           ("false", none, .ret (.const (.int 0 8 false false)) [])])),
       expect }
   let (mx, my) := (intModel 8 false "x", intModel 8 false "y")
   -- `fn op(a0: u8, a1: u8; pf: @(a0 < a1)) -> u8`, trusted.
@@ -805,15 +812,15 @@ def primCases : List TraitCase :=
       expect }
   let add (a b : KTm) := apps (c "Nat.add") [a, b]
   let past (a b : KTm) := apps (c "Nat.ble") [.nat 256, add a b]
-  let i8 : Ty := .int 8 true
+  let i8 : Ty := .int 8 true false
   -- `fn main() -> i8 { r := op(a, b); s := is(copy r; Eq.refl v); return copy s }`:
   -- a signed wrapping operation on constants computes its two's-complement
   -- result (`core.check.prim`); `n` is the right operand's type.
   let signed (name : String) (op : ArithOp) (a b : Int) (n : Ty) (value : Int) (expect : String) :
       TraitCase :=
     let bConst : Const := match n with
-      | .int w s => .int b w s
-      | _ => .int b 8 true
+      | .int w s z => .int b w s z
+      | _ => .int b 8 true false
     let isSig : Sig :=
       { params := [("a0", .val, i8)], ret := .owned i8,
         needs := [{ name := "pf", ty := .ty (eq (c "Int") (intModel 8 true "a0") (intLit value)) }] }
@@ -821,7 +828,7 @@ def primCases : List TraitCase :=
       bodies := [("pair_get", pairGetBody)],
       sig := { params := [], ret := .owned i8 },
       body := .var "r" i8 (.assign (loc "r")
-        (.call { callee := .fn "op" } [.val (.const (.int a 8 true)), .val (.const bConst)] [] [] [])
+        (.call { callee := .fn "op" } [.val (.const (.int a 8 true false)), .val (.const bConst)] [] [] [])
         (.var "s" i8 (.assign (loc "s")
           (.call { callee := .fn "is" } [.val (.copy (loc "r"))]
             [.term (apps (c "Eq.refl" [1]) [c "Int", intLit value])] [] [])
@@ -840,7 +847,7 @@ def primCases : List TraitCase :=
       bodies := [("pair_get", pairGetBody)],
       sig := { params := [], ret := .owned i8 },
       body := .var "r" (.tuple [i8, .bool]) (.assign (loc "r")
-        (.call { callee := .fn "op" } [.val (.const (.int a 8 true)), .val (.const (.int b 8 true))] [] [] [])
+        (.call { callee := .fn "op" } [.val (.const (.int a 8 true false)), .val (.const (.int b 8 true false))] [] [] [])
         (.var "s" i8 (.assign (loc "s")
           (.call { callee := .fn "is" } [.val (.copy (.field (loc "r") "0")), .val (.copy (.field (loc "r") "1"))]
             [.term (apps (c "Eq.refl" [1]) [c "Int", intLit value]),
@@ -957,9 +964,9 @@ def primCases : List TraitCase :=
     prim "an overflowing bitwise and" (primSig (.arith .and .overflowing) [u8, u8] (.tuple [u8, .bool]))
       (expect := "core.check.prim"),
     prim "a comparison" (primSig (.cmp .lt) [u8, u8] .bool) (expect := "ok"),
-    prim "a shift by another integer type" (primSig (.arith .shl .wrapping) [u8, .int 32 false] u8)
+    prim "a shift by another integer type" (primSig (.arith .shl .wrapping) [u8, .int 32 false false] u8)
       (expect := "ok"),
-    prim "a shift by a signed amount" (primSig (.arith .shl .wrapping) [u8, .int 32 true] u8)
+    prim "a shift by a signed amount" (primSig (.arith .shl .wrapping) [u8, .int 32 true false] u8)
       (expect := "core.check.prim"),
     prim "an addition of two types" (primSig (.arith .add .wrapping) [u8, .bool] u8)
       (expect := "core.check.prim"),
@@ -967,7 +974,7 @@ def primCases : List TraitCase :=
       (expect := "core.check.prim"),
     prim "a negation of an unsigned integer" (primSig (.neg .wrapping) [u8] u8)
       (expect := "core.check.prim"),
-    prim "an overflowing conversion" (primSig (.convert .overflowing) [.int 32 false] (.tuple [u8, .bool]))
+    prim "an overflowing conversion" (primSig (.convert .overflowing) [.int 32 false false] (.tuple [u8, .bool]))
       (expect := "ok"),
     prim "a proved addition owing a + b < 2^8" (primSig (.arith .add .proved) [u8, u8] u8 (proofOf sumFits))
       (expect := "ok"),
@@ -984,104 +991,104 @@ def primCases : List TraitCase :=
       (primSig (.arith .div .proved) [u8, u8] u8
         (proofOf (notProp (eq (c "Nat") (intModel 8 false "a0") (.nat 0))))) (expect := "core.check.prim"),
     prim "a proved signed addition owing MIN <= a + b < 2^7"
-      (primSig (.arith .add .proved) [.int 8 true, .int 8 true] (.int 8 true) (proofOf (signedFits 8 (apps (c "Int.add") [(intModel 8 true "a0"), (intModel 8 true "a1")]))))
+      (primSig (.arith .add .proved) [.int 8 true false, .int 8 true false] (.int 8 true false) (proofOf (signedFits 8 (apps (c "Int.add") [(intModel 8 true "a0"), (intModel 8 true "a1")]))))
       (expect := "ok"),
     prim "a proved signed subtraction owing MIN <= a - b < 2^7"
-      (primSig (.arith .sub .proved) [.int 8 true, .int 8 true] (.int 8 true) (proofOf (signedFits 8 (apps (c "Int.sub") [(intModel 8 true "a0"), (intModel 8 true "a1")]))))
+      (primSig (.arith .sub .proved) [.int 8 true false, .int 8 true false] (.int 8 true false) (proofOf (signedFits 8 (apps (c "Int.sub") [(intModel 8 true "a0"), (intModel 8 true "a1")]))))
       (expect := "ok"),
     prim "a proved signed multiplication owing MIN <= a * b < 2^7"
-      (primSig (.arith .mul .proved) [.int 8 true, .int 8 true] (.int 8 true) (proofOf (signedFits 8 (apps (c "Int.mul") [(intModel 8 true "a0"), (intModel 8 true "a1")]))))
+      (primSig (.arith .mul .proved) [.int 8 true false, .int 8 true false] (.int 8 true false) (proofOf (signedFits 8 (apps (c "Int.mul") [(intModel 8 true "a0"), (intModel 8 true "a1")]))))
       (expect := "ok"),
     prim "a proved signed addition owing only a + b < 2^7"
-      (primSig (.arith .add .proved) [.int 8 true, .int 8 true] (.int 8 true) (proofOf (apps (c "Int.lt") [apps (c "Int.add") [(intModel 8 true "a0"), (intModel 8 true "a1")], intLit 128])))
+      (primSig (.arith .add .proved) [.int 8 true false, .int 8 true false] (.int 8 true false) (proofOf (apps (c "Int.lt") [apps (c "Int.add") [(intModel 8 true "a0"), (intModel 8 true "a1")], intLit 128])))
       (expect := "core.check.prim"),
     prim "a proved signed subtraction owing b - a in range"
-      (primSig (.arith .sub .proved) [.int 8 true, .int 8 true] (.int 8 true) (proofOf (signedFits 8 (apps (c "Int.sub") [(intModel 8 true "a1"), (intModel 8 true "a0")]))))
+      (primSig (.arith .sub .proved) [.int 8 true false, .int 8 true false] (.int 8 true false) (proofOf (signedFits 8 (apps (c "Int.sub") [(intModel 8 true "a1"), (intModel 8 true "a0")]))))
       (expect := "core.check.prim"),
     prim "a proved signed multiplication owing the range of i16"
-      (primSig (.arith .mul .proved) [.int 8 true, .int 8 true] (.int 8 true) (proofOf (signedFits 16 (apps (c "Int.mul") [(intModel 8 true "a0"), (intModel 8 true "a1")]))))
+      (primSig (.arith .mul .proved) [.int 8 true false, .int 8 true false] (.int 8 true false) (proofOf (signedFits 16 (apps (c "Int.mul") [(intModel 8 true "a0"), (intModel 8 true "a1")]))))
       (expect := "core.check.prim"),
     prim "a proved shift owing a * 2^n < 2^8"
-      (primSig (.arith .shl .proved) [u8, .int 32 false] (u8) (proofOf (natLt (apps (c "Nat.mul") [(intModel 8 false "a0"), .app (c "pow2") (intModel 32 false "a1")]) (.nat 256))))
+      (primSig (.arith .shl .proved) [u8, .int 32 false false] (u8) (proofOf (natLt (apps (c "Nat.mul") [(intModel 8 false "a0"), .app (c "pow2") (intModel 32 false "a1")]) (.nat 256))))
       (expect := "ok"),
     prim "a proved shift owing only a < 2^8"
-      (primSig (.arith .shl .proved) [u8, .int 32 false] (u8) (proofOf (natLt (intModel 8 false "a0") (.nat 256))))
+      (primSig (.arith .shl .proved) [u8, .int 32 false false] (u8) (proofOf (natLt (intModel 8 false "a0") (.nat 256))))
       (expect := "core.check.prim"),
     prim "a proved signed shift owing MIN <= a * 2^n < 2^7"
-      (primSig (.arith .shl .proved) [.int 8 true, .int 32 false] (.int 8 true) (proofOf (signedFits 8 (apps (c "Int.mul") [(intModel 8 true "a0"), .app (c "Int.ofNat") (.app (c "pow2") (intModel 32 false "a1"))]))))
+      (primSig (.arith .shl .proved) [.int 8 true false, .int 32 false false] (.int 8 true false) (proofOf (signedFits 8 (apps (c "Int.mul") [(intModel 8 true "a0"), .app (c "Int.ofNat") (.app (c "pow2") (intModel 32 false "a1"))]))))
       (expect := "ok"),
     prim "a proved signed shift owing the range of i16"
-      (primSig (.arith .shl .proved) [.int 8 true, .int 32 false] (.int 8 true) (proofOf (signedFits 16 (apps (c "Int.mul") [(intModel 8 true "a0"), .app (c "Int.ofNat") (.app (c "pow2") (intModel 32 false "a1"))]))))
+      (primSig (.arith .shl .proved) [.int 8 true false, .int 32 false false] (.int 8 true false) (proofOf (signedFits 16 (apps (c "Int.mul") [(intModel 8 true "a0"), .app (c "Int.ofNat") (.app (c "pow2") (intModel 32 false "a1"))]))))
       (expect := "core.check.prim"),
     prim "a proved conversion from i8 to u8 owing 0 <= x"
-      (primSig (.convert .proved) [.int 8 true] (u8) (proofOf (apps (c "Int.le") [intLit 0, (intModel 8 true "a0")])))
+      (primSig (.convert .proved) [.int 8 true false] (u8) (proofOf (apps (c "Int.le") [intLit 0, (intModel 8 true "a0")])))
       (expect := "ok"),
     prim "a proved conversion from i8 to u8 owing x > 0"
-      (primSig (.convert .proved) [.int 8 true] (u8) (proofOf (apps (c "Int.lt") [intLit 0, (intModel 8 true "a0")])))
+      (primSig (.convert .proved) [.int 8 true false] (u8) (proofOf (apps (c "Int.lt") [intLit 0, (intModel 8 true "a0")])))
       (expect := "core.check.prim"),
     prim "a proved conversion from i32 to u8 owing 0 <= x < 2^8"
-      (primSig (.convert .proved) [.int 32 true] (u8) (proofOf (andProp (apps (c "Int.le") [intLit 0, (intModel 32 true "a0")]) (apps (c "Int.lt") [(intModel 32 true "a0"), intLit 256]))))
+      (primSig (.convert .proved) [.int 32 true false] (u8) (proofOf (andProp (apps (c "Int.le") [intLit 0, (intModel 32 true "a0")]) (apps (c "Int.lt") [(intModel 32 true "a0"), intLit 256]))))
       (expect := "ok"),
     prim "a proved conversion from i32 to u8 owing only 0 <= x"
-      (primSig (.convert .proved) [.int 32 true] (u8) (proofOf (apps (c "Int.le") [intLit 0, (intModel 32 true "a0")])))
+      (primSig (.convert .proved) [.int 32 true false] (u8) (proofOf (apps (c "Int.le") [intLit 0, (intModel 32 true "a0")])))
       (expect := "core.check.prim"),
     prim "a proved conversion from i32 to i8 owing MIN <= x < 2^7"
-      (primSig (.convert .proved) [.int 32 true] (.int 8 true) (proofOf (signedFits 8 (intModel 32 true "a0"))))
+      (primSig (.convert .proved) [.int 32 true false] (.int 8 true false) (proofOf (signedFits 8 (intModel 32 true "a0"))))
       (expect := "ok"),
     prim "a proved conversion from i32 to i8 owing the range of i16"
-      (primSig (.convert .proved) [.int 32 true] (.int 8 true) (proofOf (signedFits 16 (intModel 32 true "a0"))))
+      (primSig (.convert .proved) [.int 32 true false] (.int 8 true false) (proofOf (signedFits 16 (intModel 32 true "a0"))))
       (expect := "core.check.prim"),
     prim "a proved widening conversion from i8 to i32, which owes nothing"
-      (primSig (.convert .proved) [.int 8 true] (.int 32 true) (proofOf (c "True")))
+      (primSig (.convert .proved) [.int 8 true false] (.int 32 true false) (proofOf (c "True")))
       (expect := "core.check.prim"),
     prim "a proved signed division owing b != 0 and not MIN / -1"
-      (primSig (.arith .div .proved) [.int 8 true, .int 8 true] (.int 8 true)
+      (primSig (.arith .div .proved) [.int 8 true false, .int 8 true false] (.int 8 true false)
         (proofOf (andProp (notProp (eq (c "Int") (intModel 8 true "a1") (intLit 0)))
           (notProp (andProp (eq (c "Int") (intModel 8 true "a0") i8Min)
             (eq (c "Int") (intModel 8 true "a1") (intLit (-1))))))))
       (expect := "ok"),
     prim "a proved negation owing a != MIN"
-      (primSig (.neg .proved) [.int 8 true] (.int 8 true)
+      (primSig (.neg .proved) [.int 8 true false] (.int 8 true false)
         (proofOf (notProp (eq (c "Int") (intModel 8 true "a0") i8Min)))) (expect := "ok"),
     prim "a proved narrowing conversion owing x < 2^8"
-      (primSig (.convert .proved) [.int 32 false] u8 (proofOf (natLt (intModel 32 false "a0") (.nat 256))))
+      (primSig (.convert .proved) [.int 32 false false] u8 (proofOf (natLt (intModel 32 false "a0") (.nat 256))))
       (expect := "ok"),
     prim "a proved conversion to a signed type owing x < 2^7"
-      (primSig (.convert .proved) [.int 8 false] (.int 8 true)
+      (primSig (.convert .proved) [.int 8 false false] (.int 8 true false)
         (proofOf (natLt (intModel 8 false "a0") (.nat 128)))) (expect := "ok"),
     prim "a proved widening conversion, which owes nothing"
-      (primSig (.convert .proved) [u8] (.int 32 false) (proofOf (c "True"))) (expect := "core.check.prim"),
-    prim "a count of one bits" (primSig (.bits .countOnes) [.int 64 true] (.int 32 false)) (expect := "ok"),
-    prim "a count of one bits as the operand's type" (primSig (.bits .countOnes) [.int 64 false] (.int 64 false))
+      (primSig (.convert .proved) [u8] (.int 32 false false) (proofOf (c "True"))) (expect := "core.check.prim"),
+    prim "a count of one bits" (primSig (.bits .countOnes) [.int 64 true false] (.int 32 false false)) (expect := "ok"),
+    prim "a count of one bits as the operand's type" (primSig (.bits .countOnes) [.int 64 false false] (.int 64 false false))
       (expect := "core.check.prim"),
-    prim "a count of zero bits" (primSig (.bits .countZeros) [u8] (.int 32 false)) (expect := "ok"),
-    prim "a count of zero bits of a bool" (primSig (.bits .countZeros) [.bool] (.int 32 false))
+    prim "a count of zero bits" (primSig (.bits .countZeros) [u8] (.int 32 false false)) (expect := "ok"),
+    prim "a count of zero bits of a bool" (primSig (.bits .countZeros) [.bool] (.int 32 false false))
       (expect := "core.check.prim"),
-    prim "a count of leading zeros" (primSig (.bits .leadingZeros) [.int 16 false] (.int 32 false)) (expect := "ok"),
-    prim "a count of leading zeros owing a proof" (primSig (.bits .leadingZeros) [.int 16 false] (.int 32 false) (proofOf (c "True")))
+    prim "a count of leading zeros" (primSig (.bits .leadingZeros) [.int 16 false false] (.int 32 false false)) (expect := "ok"),
+    prim "a count of leading zeros owing a proof" (primSig (.bits .leadingZeros) [.int 16 false false] (.int 32 false false) (proofOf (c "True")))
       (expect := "core.check.prim"),
-    prim "a count of trailing zeros" (primSig (.bits .trailingZeros) [.int 128 false] (.int 32 false)) (expect := "ok"),
-    prim "a count of trailing zeros of two operands" (primSig (.bits .trailingZeros) [.int 128 false, .int 128 false] (.int 32 false))
+    prim "a count of trailing zeros" (primSig (.bits .trailingZeros) [.int 128 false false] (.int 32 false false)) (expect := "ok"),
+    prim "a count of trailing zeros of two operands" (primSig (.bits .trailingZeros) [.int 128 false false, .int 128 false false] (.int 32 false false))
       (expect := "core.check.prim"),
-    prim "a left rotation by a u32" (primSig (.bits .rotateLeft) [.int 32 true, .int 32 false] (.int 32 true)) (expect := "ok"),
-    prim "a left rotation by a u8" (primSig (.bits .rotateLeft) [.int 32 true, u8] (.int 32 true))
+    prim "a left rotation by a u32" (primSig (.bits .rotateLeft) [.int 32 true false, .int 32 false false] (.int 32 true false)) (expect := "ok"),
+    prim "a left rotation by a u8" (primSig (.bits .rotateLeft) [.int 32 true false, u8] (.int 32 true false))
       (expect := "core.check.prim"),
-    prim "a right rotation by a u32" (primSig (.bits .rotateRight) [u8, .int 32 false] u8) (expect := "ok"),
-    prim "a right rotation giving another type" (primSig (.bits .rotateRight) [u8, .int 32 false] (.int 8 true))
+    prim "a right rotation by a u32" (primSig (.bits .rotateRight) [u8, .int 32 false false] u8) (expect := "ok"),
+    prim "a right rotation giving another type" (primSig (.bits .rotateRight) [u8, .int 32 false false] (.int 8 true false))
       (expect := "core.check.prim"),
-    prim "a byte swap" (primSig (.bits .swapBytes) [.int 64 false] (.int 64 false)) (expect := "ok"),
-    prim "a byte swap giving a count" (primSig (.bits .swapBytes) [.int 64 false] (.int 32 false))
+    prim "a byte swap" (primSig (.bits .swapBytes) [.int 64 false false] (.int 64 false false)) (expect := "ok"),
+    prim "a byte swap giving a count" (primSig (.bits .swapBytes) [.int 64 false false] (.int 32 false false))
       (expect := "core.check.prim"),
-    prim "little-endian bytes of a u32" (primSig (.bytes .toLe) [.int 32 false] (.array u8 (.lit 4))) (expect := "ok"),
-    prim "little-endian bytes of a u32 as eight bytes" (primSig (.bytes .toLe) [.int 32 false] (.array u8 (.lit 8)))
+    prim "little-endian bytes of a u32" (primSig (.bytes .toLe) [.int 32 false false] (.array u8 (.lit 4))) (expect := "ok"),
+    prim "little-endian bytes of a u32 as eight bytes" (primSig (.bytes .toLe) [.int 32 false false] (.array u8 (.lit 8)))
       (expect := "core.check.prim"),
-    prim "big-endian bytes of an i16" (primSig (.bytes .toBe) [.int 16 true] (.array u8 (.lit 2))) (expect := "ok"),
-    prim "big-endian bytes of an i16 as signed bytes" (primSig (.bytes .toBe) [.int 16 true] (.array (.int 8 true) (.lit 2)))
+    prim "big-endian bytes of an i16" (primSig (.bytes .toBe) [.int 16 true false] (.array u8 (.lit 2))) (expect := "ok"),
+    prim "big-endian bytes of an i16 as signed bytes" (primSig (.bytes .toBe) [.int 16 true false] (.array (.int 8 true false) (.lit 2)))
       (expect := "core.check.prim"),
-    prim "a u64 from little-endian bytes" (primSig (.bytes .fromLe) [.array u8 (.lit 8)] (.int 64 false)) (expect := "ok"),
-    prim "a u64 from four bytes" (primSig (.bytes .fromLe) [.array u8 (.lit 4)] (.int 64 false))
+    prim "a u64 from little-endian bytes" (primSig (.bytes .fromLe) [.array u8 (.lit 8)] (.int 64 false false)) (expect := "ok"),
+    prim "a u64 from four bytes" (primSig (.bytes .fromLe) [.array u8 (.lit 4)] (.int 64 false false))
       (expect := "core.check.prim"),
-    prim "an i8 from big-endian bytes" (primSig (.bytes .fromBe) [.array u8 (.lit 1)] (.int 8 true)) (expect := "ok"),
+    prim "an i8 from big-endian bytes" (primSig (.bytes .fromBe) [.array u8 (.lit 1)] (.int 8 true false)) (expect := "ok"),
     prim "a bool from big-endian bytes" (primSig (.bytes .fromBe) [.array u8 (.lit 1)] .bool)
       (expect := "core.check.prim"),
     prim "a primitive operation with a body" (primSig (.arith .add .wrapping) [u8, u8] u8)
@@ -1425,22 +1432,22 @@ def indexBody (proof : KTm) : S :=
 
 /-- `fn get(a: [u32; 4], i: usize; h: @(i < bound)) -> u32`. -/
 def getSig (bound : Nat) : Sig :=
-  { params := [("a", .val, .array (.int 32 false) (.lit 4)), ("i", .val, .int 64 false)]
+  { params := [("a", .val, .array (.int 32 false false) (.lit 4)), ("i", .val, .int 64 false false)]
     needs := [{ name := "h", ty := .ty (natLt (intModel 64 false "i") (.nat bound)) }]
-    ret := .owned (.int 32 false) }
+    ret := .owned (.int 32 false false) }
 
 /-- `var r: u32; r := copy a[copy i; proof]; return copy r`, the index
 of type `ix`. -/
 def getBody (proof : KTm) (ix : Operand KTm KTy := .copy (loc "i")) : S :=
-  .var "r" (.int 32 false)
+  .var "r" (.int 32 false false)
     (.assign (loc "r") (.use (.copy (.elem (loc "a") ix proof)))
       (.ret (.copy (loc "r")) []))
 
 /-- `fn get(a: [u32; 4], i: i64; h: @True) -> u32`: a signed index. -/
 def signedGetSig : Sig :=
-  { params := [("a", .val, .array (.int 32 false) (.lit 4)), ("i", .val, .int 64 true)]
+  { params := [("a", .val, .array (.int 32 false false) (.lit 4)), ("i", .val, .int 64 true false)]
     needs := [{ name := "h", ty := .ty (c "True") }]
-    ret := .owned (.int 32 false) }
+    ret := .owned (.int 32 false false) }
 
 /-- A program whose holes and current values are filled in, with what each
 should resolve to, or the rule that rejects. -/
@@ -1477,7 +1484,7 @@ def elemCases : List Case := [
   ⟨"an element with a weaker bound", getSig 5, getBody (v "h"), "core.check.element"⟩,
   ⟨"an element whose index is signed", signedGetSig, getBody (v "h"), "core.check.element"⟩,
   ⟨"an element of a constant index proved by computation", getSig 4,
-    getBody (embed (numeralLe 2 4)) (.const (.int 1 64 false)), "ok"⟩,
+    getBody (embed (numeralLe 2 4)) (.const (.int 1 64 false false)), "ok"⟩,
   ⟨"an element bound hole left in a checked program", getSig 4, getBody (.hole 0), "core.syntax.terms"⟩]
 
 /-- Arithmetic of the prelude on numerals, which the kernel computes. -/

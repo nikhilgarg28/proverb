@@ -575,9 +575,9 @@ inductive WritesAll : State Tm LT → List (RPlace Tm × Tm) → State Tm LT →
 /-- `core.check.literal`: a constant has its type, and an integer is in its
 type's range. -/
 inductive ConstOk : Const → CTy Tm LT → Prop
-  | unsigned {n w} : 0 ≤ n → n < 2 ^ w → ConstOk (.int n w false) (.int w false)
-  | signed {n w} : 0 < w → -(2 ^ (w - 1)) ≤ n → n < 2 ^ (w - 1) →
-      ConstOk (.int n w true) (.int w true)
+  | unsigned {n w z} : 0 ≤ n → n < 2 ^ w → ConstOk (.int n w false z) (.int w false z)
+  | signed {n w z} : 0 < w → -(2 ^ (w - 1)) ≤ n → n < 2 ^ (w - 1) →
+      ConstOk (.int n w true z) (.int w true z)
   | bool {b} : ConstOk (.bool b) .bool
   | char {c} : (c < 0xD800 ∨ (0xDFFF < c ∧ c < 0x110000)) → ConstOk (.char c) .char
   | unit : ConstOk .unit (.tuple [])
@@ -617,15 +617,15 @@ inductive PlaceOk : State Tm LT → Place Tm LT → RPlace Tm → CTy Tm LT → 
       PlaceOk S (.field p f) (rp.push (.field f)) (K.substTy (K.siblings t fs) U)
         (.whole (K.part t (.field f)))
   /-- `core.check.element`. -/
-  | elem {S p rp T t U n o w i pr} :
+  | elem {S p rp T t U n o w z i pr} :
       PlaceOk S p rp T (.whole t) → K.elems T t = some (U, n) →
-      OperandOk S o (.int w false) i S →
+      OperandOk S o (.int w false z) i S →
       K.hasType S.logic pr (K.inBounds (K.indexModel w i) n) →
       PlaceOk S (.elem p o pr) (rp.push (.elem (K.indexModel w i))) U
         (.whole (K.part t (.elem (K.indexModel w i))))
-  | range {S p rp T t U n o1 o2 w lo hi pr} :
+  | range {S p rp T t U n o1 o2 w z lo hi pr} :
       PlaceOk S p rp T (.whole t) → K.elems T t = some (U, n) →
-      OperandOk S o1 (.int w false) lo S → OperandOk S o2 (.int w false) hi S →
+      OperandOk S o1 (.int w false z) lo S → OperandOk S o2 (.int w false z) hi S →
       K.hasType S.logic pr (K.rangeIn (K.indexModel w lo) (K.indexModel w hi) n) →
       PlaceOk S (.range p o1 o2 pr) (rp.push (.range (K.indexModel w lo) (K.indexModel w hi))) (.slice U)
         (.whole (K.part t (.range (K.indexModel w lo) (K.indexModel w hi))))

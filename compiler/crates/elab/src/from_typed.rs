@@ -1818,7 +1818,12 @@ impl Types<'_> {
         Ok(match self.d.ty(id) {
             t::Ty::Int(i) => {
                 let (width, signed) = self.int(*i);
-                c::Ty::Int { width, signed }
+                let size = matches!(i, t::IntTy::Isize | t::IntTy::Usize);
+                c::Ty::Int {
+                    width,
+                    signed,
+                    size,
+                }
             }
             t::Ty::Bool => c::Ty::Bool,
             t::Ty::Char => c::Ty::Char,
@@ -4273,7 +4278,12 @@ impl<'a> Body<'a> {
     fn lit(&self, e: &t::Expr, lit: &t::Lit) -> R<c::Const> {
         Ok(match lit {
             t::Lit::Int(digits) => {
-                let c::Ty::Int { width, signed } = self.ty(e)? else {
+                let c::Ty::Int {
+                    width,
+                    signed,
+                    size,
+                } = self.ty(e)?
+                else {
                     return unsupported(e.node, "a non-integer numeric literal");
                 };
                 let Ok(value) = digits.parse::<c::Integer>() else {
@@ -4283,6 +4293,7 @@ impl<'a> Body<'a> {
                     value,
                     width,
                     signed,
+                    size,
                 }
             }
             t::Lit::Bool(b) => c::Const::Bool { value: *b },
@@ -6588,6 +6599,7 @@ fn elem_place(p: &c::Place, i: u64, width: u32, proof: c::Tm) -> c::Place {
                 value: c::Integer::new(false, i.into()).expect("an index fits"),
                 width,
                 signed: false,
+                size: true,
             },
         }),
         proof,

@@ -248,9 +248,22 @@ fn sign(signed: bool) -> &'static str {
     if signed { "i" } else { "u" }
 }
 
+/// The width part of an integer type's name: `size` for `usize`/`isize`.
+fn int_width(width: u32, size: bool) -> String {
+    if size {
+        "size".into()
+    } else {
+        width.to_string()
+    }
+}
+
 pub fn ty(t: &Ty) -> String {
     match t {
-        Ty::Int { width, signed } => format!("{}{width}", sign(*signed)),
+        Ty::Int {
+            width,
+            signed,
+            size,
+        } => format!("{}{}", sign(*signed), int_width(*width, *size)),
         Ty::Bool => "bool".into(),
         Ty::Char => "char".into(),
         Ty::Float { width } => format!("f{width}"),
@@ -322,7 +335,8 @@ pub fn constant(c: &Const) -> String {
             value,
             width,
             signed,
-        } => format!("{value}{}{width}", sign(*signed)),
+            size,
+        } => format!("{value}{}{}", sign(*signed), int_width(*width, *size)),
         Const::Bool { value } => value.to_string(),
         Const::Char { scalar } => format!("char({scalar})"),
         Const::Unit => "()".into(),

@@ -35,7 +35,7 @@ places, in which every logical value is an explicit term.
 r[core.syntax.types]
 
 ```
-T ::= int(w, sign) | bool | char | float(w)   primitive; w is a concrete supported bit width
+T ::= int(w, sign, size) | bool | char | float(w)   primitive; w is a concrete supported bit width
     | Ptr T                                   non-null pointer
     | [T; n]                                  array; n a literal or const parameter
     | [T] | str                               slice, text: unsized (core.ctx.unsized)
@@ -57,7 +57,10 @@ M ::= val | & | &mut                          modes
 `usize` and `isize` reach the core with the selected target's concrete
 width. The core and its proofs do not defer a `size` width to a backend.
 Source declaration/instance identities are retained wherever needed
-independently of shared numeric representation. `char` is a Unicode scalar
+independently of shared numeric representation: `int(w, sign, size)` marks
+whether it is `usize`/`isize`, so `isize` and `i64` on a 64-bit target are
+distinct types (each may have its own implementation of a trait) with one
+layout and the same operations. An integer constant carries the same mark. `char` is a Unicode scalar
 value whose snapshot is a `Nat`. `Lifetime`, `Asset` and `Addr` are logical types
 declared in `D` like any other.
 
