@@ -68,3 +68,11 @@ the RFC; U1 is specified with U2 as a diagnostic. The owner asked what
 C1′ changes from RFC 0014; the answer is the RFC's list under section 2
 (gates supplied through `when`, literal and pattern fields, trait
 members). C1′ and C1′a await the owner.
+
+### 2026-12-10, C1′ approved
+
+After reading the three changes to C1′ (gates supplied through `when`, no
+`cfg` on a field of a struct literal or of a pattern, trait members), the
+owner answered "Yep sounds good. Approved". C1′ and C1′a are chosen as the
+RFC states them. The RFC's status is unchanged until the owner asks for
+acceptance to be recorded.
