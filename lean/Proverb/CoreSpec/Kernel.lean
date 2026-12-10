@@ -396,6 +396,23 @@ def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (proofs : Lis
           apps (c "PSigma.snd" [1, 0]) [embed domain, embed range, .var v]]]
     let (x, y) := (intModel w false a, intModel w false b)
     fitting w (apps (c f) [x, y]) (apps (c lemma) [.nat w, x, y, below a, below b])
+  -- `f x y`, at most `x` by `lemma x y`, so below `2^W` as `x` is.
+  let under (w : Nat) (a f lemma : String) (y : KTm) : KTm :=
+    let (domain, range) := intParts w false
+    let x := intModel w false a
+    let e := apps (c f) [x, y]
+    let fits := apps (c "Nat.le_trans") [e, x, .nat (2 ^ w - 1), apps (c lemma) [x, y],
+      apps (c "PSigma.snd" [1, 0]) [embed domain, embed range, .var a]]
+    apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, e, fits]
+  -- The snapshot of a signed `e` from `pf : -2^(W-1) <= e && e < 2^(W-1)`.
+  let signedExact (w : Nat) (e : KTm) (pf : String) : KTm :=
+    let (domain, range) := intParts w true
+    let half : Nat := 2 ^ (w - 1)
+    let lo := apps (c "Int.le") [intLit (-(half : Int)), e]
+    let hi := apps (c "Int.lt") [e, intLit (half : Int)]
+    apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, e,
+      apps (c "Int.fits_of_bounds") [.nat half, e, apps (c "And.left") [lo, hi, .var pf],
+        apps (c "And.right") [lo, hi, .var pf]]]
   match i, ins, proofs with
   | .arith .add .proved, [(a, .int w false _), (b, .int w' false _)], [pf] =>
     if w != w' then none else
@@ -405,6 +422,29 @@ def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (proofs : Lis
     some (exactly w (apps (c "Nat.mul") [intModel w false a, intModel w false b]) pf)
   | .arith .shl .proved, [(a, .int w false _), (n, .int wn false _)], [pf] =>
     some (exactly w (apps (c "Nat.mul") [intModel w false a, .app (c "pow2") (intModel wn false n)]) pf)
+  -- `x - y`, `x / y` and `x % y` are at most `x`, so they fit as `x` does
+  -- (`Nat.sub_le`, `Nat.div_le`, `Nat.mod_le`).
+  | .arith .sub .proved, [(a, .int w false _), (b, .int w' false _)], [_] =>
+    if w != w' then none else some (under w a "Nat.sub" "Nat.sub_le" (intModel w false b))
+  | .arith .div .proved, [(a, .int w false _), (b, .int w' false _)], [_] =>
+    if w != w' then none else some (under w a "Nat.div" "Nat.div_le" (intModel w false b))
+  | .arith .rem .proved, [(a, .int w false _), (b, .int w' false _)], [_] =>
+    if w != w' then none else some (under w a "Nat.mod" "Nat.mod_le" (intModel w false b))
+  -- A proved signed `+`, `-`, `*` or `<<` gives the exact `Int` result, which
+  -- fits by the bounds the proof parameter carries (`Int.fits_of_bounds`).
+  | .arith .add .proved, [(a, .int w true _), (b, .int w' true _)], [pf] =>
+    if w != w' || w == 0 then none else
+    some (signedExact w (apps (c "Int.add") [intModel w true a, intModel w true b]) pf)
+  | .arith .sub .proved, [(a, .int w true _), (b, .int w' true _)], [pf] =>
+    if w != w' || w == 0 then none else
+    some (signedExact w (apps (c "Int.sub") [intModel w true a, intModel w true b]) pf)
+  | .arith .mul .proved, [(a, .int w true _), (b, .int w' true _)], [pf] =>
+    if w != w' || w == 0 then none else
+    some (signedExact w (apps (c "Int.mul") [intModel w true a, intModel w true b]) pf)
+  | .arith .shl .proved, [(a, .int w true _), (n, .int wn false _)], [pf] =>
+    if w == 0 then none else
+    some (signedExact w (apps (c "Int.mul")
+      [intModel w true a, .app (c "Int.ofNat") (.app (c "pow2") (intModel wn false n))]) pf)
   -- `x & y`, `x | y` and `x ^ y` are `Nat.land`, `Nat.lor` and `Nat.xor`
   -- of the operands, below `2^W` as both operands are (`Nat.land_lt` and
   -- the rest).
