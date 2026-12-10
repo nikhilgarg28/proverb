@@ -73,7 +73,7 @@ pub fn lead(st: &mut Store, t: &super::TraitDecl) -> Vec<TyParam> {
                 .iter()
                 .map(|p| Ty::Param { name: p.clone() })
                 .collect(),
-            indices: t.indices.iter().map(|(x, _)| mk::var(st, x)).collect(),
+            bindings: vec![],
         }],
         // Any type may implement a trait, linear ones included: a default
         // body never drops a `Self` value.
@@ -1554,24 +1554,22 @@ impl<'p> Impls<'p, '_> {
         }
     }
 
-    /// [`Impls::impl_match_at`] by types alone, with no index asked about.
-    pub fn impl_match_types(&self, m: &super::Impl, ts: &[Ty]) -> Option<TySubst> {
-        let vars: Vec<&str> = m.type_params.iter().map(|q| q.name.as_str()).collect();
-        let mut s = vec![];
-        let head: Vec<Ty> = std::iter::once(m.ty.clone())
-            .chain(m.args.iter().cloned())
-            .collect();
-        match_tys(&vars, &mut s, &head, ts)?;
-        let hold = m.type_params.iter().all(|q| {
-            q.bounds.iter().all(|b| match lookup(&s, q.name.as_str()) {
-                Some(u) => {
-                    let b = b.subst(&s);
-                    self.implements_types(u, &b.r#trait, &b.args)
-                }
-                None => false,
+    /// `T` meets the bound `b`: it implements the trait, and each
+    /// associated type the bound fixes is that type
+    /// (`core.check.trait`, `core.ty.assoc`, `Kernel.meets`).
+    pub fn meets(&self, t: &Ty, b: &Bound) -> bool {
+        self.implements(t, &b.r#trait, &b.args)
+            && b.bindings.iter().all(|(n, u)| {
+                let at = Ty::Assoc {
+                    r#trait: b.r#trait.clone(),
+                    name: n.clone(),
+                    args: std::iter::once(t.clone())
+                        .chain(b.args.iter().cloned())
+                        .collect(),
+                    indices: vec![],
+                };
+                self.norm_ty(&at) == self.norm_ty(u)
             })
-        });
-        hold.then_some(s)
     }
 
     /// [`Impls::impl_at`] by types alone: the unique implementation whose
@@ -1690,6 +1688,100 @@ impl<'p> Impls<'p, '_> {
                 None => false,
             })
         })
+    }
+
+    /// A type with each associated type of a concrete receiver replaced by
+    /// the type its implementation gives, and of a type parameter by the
+    /// type a bound in scope fixes it to (`Kernel.normTy`).
+    pub fn norm_ty(&self, t: &Ty) -> Ty {
+        let all = |ts: &[Ty]| ts.iter().map(|t| self.norm_ty(t)).collect::<Vec<_>>();
+        match t {
+            Ty::Ptr { target } => Ty::Ptr {
+                target: Box::new(self.norm_ty(target)),
+            },
+            Ty::Array { elem, len } => Ty::Array {
+                elem: Box::new(self.norm_ty(elem)),
+                len: len.clone(),
+            },
+            Ty::Slice { elem } => Ty::Slice {
+                elem: Box::new(self.norm_ty(elem)),
+            },
+            Ty::Tuple { elems } => Ty::Tuple { elems: all(elems) },
+            Ty::Named {
+                name,
+                args,
+                indices,
+            } => Ty::Named {
+                name: name.clone(),
+                args: all(args),
+                indices: indices.clone(),
+            },
+            Ty::FnPtr { modes, params, ret } => Ty::FnPtr {
+                modes: modes.clone(),
+                params: all(params),
+                ret: Box::new(self.norm_ty(ret)),
+            },
+            Ty::ExternFn { params, ret } => Ty::ExternFn {
+                params: all(params),
+                ret: Box::new(self.norm_ty(ret)),
+            },
+            Ty::Assoc {
+                r#trait,
+                name,
+                args,
+                indices,
+            } => {
+                let ts = all(args);
+                let kept = || Ty::Assoc {
+                    r#trait: r#trait.clone(),
+                    name: name.clone(),
+                    args: ts.clone(),
+                    indices: indices.clone(),
+                };
+                match ts.split_first() {
+                    None => kept(),
+                    Some((recv @ Ty::Param { .. }, rest)) => {
+                        match self.fixed(recv, r#trait, rest, name) {
+                            Some(u) => self.norm_ty(&u),
+                            None => kept(),
+                        }
+                    }
+                    Some((recv, rest)) => {
+                        match self.impl_at(recv, r#trait, rest).and_then(|(m, s)| {
+                            lookup(&m.assoc_tys, name.as_str()).map(|u| u.subst(&s, &[]))
+                        }) {
+                            Some(u) => self.norm_ty(&u),
+                            None => kept(),
+                        }
+                    }
+                }
+            }
+            _ => t.clone(),
+        }
+    }
+
+    /// The type a bound in scope on the type parameter `recv` fixes its
+    /// associated type `I<args>::name` to, through the supertraits the
+    /// bound brings (`Kernel.fixedBy`).
+    fn fixed(&self, recv: &Ty, i: &str, args: &[Ty], name: &str) -> Option<Ty> {
+        let Ty::Param { name: a } = recv else {
+            return None;
+        };
+        self.scope
+            .iter()
+            .filter(|q| &q.name == a)
+            .flat_map(|q| q.bounds.iter())
+            .flat_map(|b| self.closure_at(recv, b))
+            .find_map(|c| {
+                let same = c.r#trait == i
+                    && c.args.len() == args.len()
+                    && c.args.iter().zip(args).all(|(x, y)| &self.norm_ty(x) == y);
+                if same {
+                    lookup(&c.bindings, name).cloned()
+                } else {
+                    None
+                }
+            })
     }
 
     /// The implementation of `I<args>` for a concrete receiver: the unique
@@ -1896,84 +1988,9 @@ impl<'p> Kernel<'p> {
         self.impl_at(st, recv, i, args).map(|m| m.0)
     }
 
-    /// A type with each associated type of a concrete receiver replaced by
-    /// the type its implementation gives (`Kernel.normTy`).
-    pub fn norm_ty(&self, st: &mut Store, t: &Ty) -> Ty {
-        let all =
-            |st: &mut Store, ts: &[Ty]| ts.iter().map(|t| self.norm_ty(st, t)).collect::<Vec<_>>();
-        match t {
-            Ty::Ptr { target } => Ty::Ptr {
-                target: Box::new(self.norm_ty(st, target)),
-            },
-            Ty::Array { elem, len } => Ty::Array {
-                elem: Box::new(self.norm_ty(st, elem)),
-                len: len.clone(),
-            },
-            Ty::Slice { elem } => Ty::Slice {
-                elem: Box::new(self.norm_ty(st, elem)),
-            },
-            Ty::Tuple { elems } => Ty::Tuple {
-                elems: all(st, elems),
-            },
-            Ty::Named {
-                name,
-                args,
-                indices,
-            } => Ty::Named {
-                name: name.clone(),
-                args: all(st, args),
-                indices: indices.clone(),
-            },
-            Ty::FnPtr { modes, params, ret } => Ty::FnPtr {
-                modes: modes.clone(),
-                params: all(st, params),
-                ret: Box::new(self.norm_ty(st, ret)),
-            },
-            Ty::ExternFn { params, ret } => Ty::ExternFn {
-                params: all(st, params),
-                ret: Box::new(self.norm_ty(st, ret)),
-            },
-            Ty::Any {
-                binders,
-                logicals,
-                body,
-            } => Ty::Any {
-                binders: binders.clone(),
-                logicals: logicals.clone(),
-                body: Box::new(self.norm_ty(st, body)),
-            },
-            Ty::Assoc {
-                r#trait,
-                name,
-                args,
-                indices,
-            } => {
-                let ts = all(st, args);
-                let kept = || Ty::Assoc {
-                    r#trait: r#trait.clone(),
-                    name: name.clone(),
-                    args: ts.clone(),
-                    indices: indices.clone(),
-                };
-                match ts.split_first() {
-                    Some((Ty::Param { .. }, _)) | None => kept(),
-                    Some((recv, rest)) => {
-                        match self
-                            .impls()
-                            .impl_at_indices(st, recv, r#trait, rest, None)
-                            .and_then(|(m, s, iota)| {
-                                lookup(&m.assoc_tys, name.as_str()).map(|u| (u, s, iota))
-                            })
-                            .map(|(u, s, iota)| u.subst(st, &s, &iota))
-                        {
-                            Some(u) => self.norm_ty(st, &u),
-                            None => kept(),
-                        }
-                    }
-                }
-            }
-            _ => t.clone(),
-        }
+    /// [`Impls::norm_ty`].
+    pub fn norm_ty(&self, t: &Ty) -> Ty {
+        self.impls().norm_ty(t)
     }
 
     /// A signature with type parameters replaced by types, their logical
