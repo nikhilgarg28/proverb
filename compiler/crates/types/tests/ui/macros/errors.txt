@@ -1,0 +1,90 @@
+error[P0200]: expected `u32`, found `T`
+ --> app/main.prvb:8:25
+  |
+8 |     `{ let x = $n; x + $e }`
+  |                    - the other operand
+  |                         ^ this is `T`
+
+warning[W0003]: `n` is never used
+  --> app/main.prvb:17:9
+   |
+17 |     let n = 2u32;
+   |         ^ unused name
+help: begin the name with `_`, or remove it
+   |
+17 |     let _n = 2u32;
+
+error[P0272]: the body of a macro is one template for now
+  --> app/main.prvb:18:5
+   |
+18 |     `$a`
+   |     ^^^^ a template among other code
+   |
+   = code that runs when the macro is used is not built yet
+
+warning[W0002]: the parameter `name` is never used
+  --> app/main.prvb:21:16
+   |
+21 | macro fn named(name: u32) -> Expr<u32> {
+   |                ^^^^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+21 | macro fn named(_name: u32) -> Expr<u32> {
+
+error[P0272]: a parameter of a macro is written `Expr<T>` for now
+  --> app/main.prvb:21:22
+   |
+21 | macro fn named(name: u32) -> Expr<u32> {
+   |                      ^^^ not `Expr<T>`
+   |
+   = macros that take or give anything but an expression are not built yet
+
+error[P0271]: a template is written only in a `macro fn`
+  --> app/main.prvb:29:14
+   |
+29 |     let _t = `a`;
+   |              ^^^ code between backquotes
+   |
+   = code between backquotes is what a macro generates
+
+error[P0200]: expected `bool`, found `u32`
+  --> app/main.prvb:31:20
+   |
+31 |     let _b: bool = larger!(a, a);
+   |             ---- annotated as `bool`
+   |                    ^^^^^^^^^^^^^ this is `u32`
+
+error[P0200]: expected `u32`, found `bool`
+  --> app/main.prvb:32:25
+   |
+11 | macro fn larger(a: Expr<u32>, b: Expr<u32>) -> Expr<u32> {
+   |                                  --------- the parameter `b` is `u32`
+...
+32 |     let _c = larger!(a, true);
+   |                         ^^^^ this is `bool`
+
+error[P0201]: `larger` takes 2 arguments, and 1 is given
+  --> app/main.prvb:33:14
+   |
+11 | macro fn larger(a: Expr<u32>, b: Expr<u32>) -> Expr<u32> {
+   |          ------ declared here
+...
+33 |     let _d = larger!(a);
+   |              ^^^^^^ 1 given
+
+error[P0270]: `larger` is a macro, and is used as `larger!(..)`
+  --> app/main.prvb:35:5
+   |
+35 |     larger(a, a) + plain!(a)
+   |     ^^^^^^ called as a function
+help: write the `!`
+   |
+35 |     larger!(a, a) + plain!(a)
+
+error[P0270]: `plain` is a function, not a macro
+  --> app/main.prvb:35:20
+   |
+35 |     larger(a, a) + plain!(a)
+   |                    ^^^^^ used with `!`
+help: call it without the `!`: `plain(..)`
+

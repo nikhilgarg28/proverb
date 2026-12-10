@@ -1,0 +1,41 @@
+//~ exit 41
+// Expression macros that are one template (RFC 0016, `macro.fn`,
+// `macro.template`, `macro.use.call`). A template is checked once, where
+// the macro is declared; a use places it with the arguments' code where
+// the parameters are read. `pick` evaluates only the argument of the
+// branch taken, and uses another macro in its template; `better` is
+// generic, and each use meets its bounds with its own types.
+use std::macros::Expr;
+
+trait Score {
+    fn score(self) -> u32;
+}
+
+impl Score for u32 {
+    fn score(self) -> u32 { self }
+}
+
+impl Score for bool {
+    fn score(self) -> u32 { if self { 1u32 } else { 0u32 } }
+}
+
+macro fn better<T: Score, U: Score>(a: Expr<T>, b: Expr<U>) -> Expr<u32> {
+    `{ let x = $a.score(); let y = $(b).score(); if x > y { x } else { y } }`
+}
+
+macro fn larger(a: Expr<u32>, b: Expr<u32>) -> Expr<u32> {
+    `{ let x = $a; let y = $b; if x > y { x } else { y } }`
+}
+
+macro fn pick(c: Expr<bool>, a: Expr<u32>, b: Expr<u32>) -> Expr<u32> {
+    `if $c { $a } else { larger!($a, $b) }`
+}
+
+fn main() -> u32 {
+    let x = 7u32;
+    let a = better!(true, 41u32);
+    let b = better!(x, false);
+    // the template's `x` is not this `x`
+    let c = larger!(x, 3u32);
+    pick!(a > 100u32, c, larger!(a, b))
+}
