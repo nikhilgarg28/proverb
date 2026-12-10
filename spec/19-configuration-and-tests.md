@@ -49,7 +49,7 @@ there or supplied through cfg.helpers: not a parameter or generic parameter of
 a declaration, a field, a variant, a trait member, an element of a type or an
 entry of a use tree. A declaration that is selected is therefore the one
 written; configuration decides only whether it is selected. A gated module
-gates its descendants. This is a proposed revision under RFC 0050.
+gates its descendants.
 
 r[cfg.helpers]
 The fixed built-in cfg!(predicate) produces the Boolean literal selected by
