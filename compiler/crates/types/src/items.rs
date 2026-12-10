@@ -357,7 +357,7 @@ pub struct Sigs {
     pub target: proverb_target::Target,
     /// Resolved targets of nongeneric extern aliases, for checking/publication.
     #[serde(skip)]
-    pub foreign_aliases: FastMap<ItemId, Ty>,
+    pub foreign_aliases: crate::record::ItemTable<Ty>,
     pub interner: Interner,
     /// std's `Model` trait (language item `model`), whose `M` is a type's
     /// structural model where no implementation replaces it
@@ -376,37 +376,39 @@ pub struct Sigs {
     pub adts: crate::record::ItemTable<AdtSig>,
     pub fns: crate::record::Table<FnSig, crate::record::FnKey>,
     pub traits: crate::record::ItemTable<TraitSig>,
-    pub fn_of_item: FastMap<ItemId, FnId>,
+    pub fn_of_item: crate::record::ItemTable<FnId>,
     #[serde(with = "local_functions")]
-    pub local_fns: FastMap<(FileId, u32), FnId>,
+    pub local_fns: crate::record::Map<crate::record::AtKey, FnId>,
     pub impls: crate::record::Table<ImplSig, crate::record::ImplKey>,
     /// Parameter kinds are declaration facts, read once per collection shard.
     #[serde(skip)]
     pub(crate) coherence_parameters: FastMap<ItemId, Vec<GenericKind>>,
     /// constants and statics
-    pub values: FastMap<ItemId, Ty>,
+    pub values: crate::record::ItemTable<Ty>,
     /// the impls whose type is an ADT of the program, by the ADT
     #[serde(skip)]
-    pub impls_of: FastMap<ItemId, Vec<ImplId>>,
+    pub impls_of: crate::record::Map<crate::record::HeadKey, Vec<ImplId>>,
     /// Named candidates in implementation order. Receiver constraints and
     /// visibility are still checked at the use site.
     #[serde(skip)]
-    pub(crate) adt_methods: FastMap<ItemId, FastMap<String, Vec<(ImplId, SelectedMethod)>>>,
+    pub(crate) adt_methods:
+        crate::record::Map<crate::record::HeadKey, FastMap<String, Vec<(ImplId, SelectedMethod)>>>,
     /// Every implementation of a resolved trait, including unsupported heads.
     /// Query construction must not scan unrelated packages or discard candidates.
     #[serde(skip)]
-    pub(crate) impls_of_trait: FastMap<ItemId, Vec<ImplId>>,
+    pub(crate) impls_of_trait: crate::record::Map<crate::record::TraitImplsKey, Vec<ImplId>>,
     #[serde(skip)]
-    pub primitive_methods: FastMap<Kind, FastMap<String, Vec<SelectedMethod>>>,
+    pub primitive_methods:
+        crate::record::Map<crate::record::StdKey, FastMap<String, Vec<SelectedMethod>>>,
     /// the names of the functions each trait of the program declares
-    pub interface_fns: FastMap<ItemId, Vec<String>>,
+    pub interface_fns: crate::record::ItemTable<Vec<String>>,
     /// each type alias, by where it is declared
     #[serde(skip)]
-    pub aliases: FastMap<ItemId, (FileId, u32)>,
+    pub aliases: crate::record::ItemTable<(FileId, u32)>,
     /// The default of each type parameter that declares one, lowered in its
     /// declaration's scope, by its file and the token that declares it.
     #[serde(skip)]
-    pub defaults: FastMap<(FileId, u32), Ty>,
+    pub defaults: crate::record::Map<crate::record::AtKey, Ty>,
     /// the errors found in declarations, with their files
     #[serde(skip)]
     pub diags: Vec<(FileId, Diagnostic)>,
@@ -474,15 +476,15 @@ mod local_functions {
     use serde::{Deserialize, Deserializer, Serializer};
 
     pub fn serialize<S: Serializer>(
-        functions: &FastMap<(FileId, u32), FnId>,
+        functions: &crate::record::Map<crate::record::AtKey, FnId>,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(functions.iter())
+        serializer.collect_seq(functions.unrecorded().iter())
     }
 
     pub fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
-    ) -> Result<FastMap<(FileId, u32), FnId>, D::Error> {
+    ) -> Result<crate::record::Map<crate::record::AtKey, FnId>, D::Error> {
         Vec::<((FileId, u32), FnId)>::deserialize(deserializer)
             .map(|values| values.into_iter().collect())
     }
@@ -603,7 +605,7 @@ pub(crate) struct Lower<'a, 'r, S: Store> {
     pub trait_context: Option<TraitApplication>,
     pub short_queries: Vec<(FileId, u32)>,
     pub diags: &'a mut Vec<(FileId, Diagnostic)>,
-    pub aliases: &'a FastMap<ItemId, (FileId, u32)>,
+    pub aliases: &'a crate::record::ItemTable<(FileId, u32)>,
     /// aliases being expanded, against a cycle
     pub expanding: Vec<ItemId>,
     /// Where a written reference took a default, for the notes of later
@@ -2223,7 +2225,7 @@ pub(crate) fn collect_with_cache(
 ) -> (Sigs, Reuse) {
     let world = &resolved.world;
     let heads = std::sync::Arc::new(crate::associated::HeadIndex::new(&Reader { resolved }));
-    let aliases: FastMap<ItemId, (FileId, u32)> = world
+    let aliases: crate::record::ItemTable<(FileId, u32)> = world
         .items
         .iter()
         .enumerate()
@@ -2402,7 +2404,7 @@ fn check_class_arguments(sigs: &mut Sigs, reader: &Reader<'_>, file_id: FileId) 
 fn collect_file(
     sigs: &mut Sigs,
     resolved: &Resolved,
-    aliases: &FastMap<ItemId, (FileId, u32)>,
+    aliases: &crate::record::ItemTable<(FileId, u32)>,
     items: &[ItemId],
     file_id: FileId,
 ) {
@@ -2751,7 +2753,7 @@ fn collect_file(
 /// cut into runs, and so however many threads collected them.
 fn merge(
     parts: impl IntoIterator<Item = Sigs>,
-    aliases: FastMap<ItemId, (FileId, u32)>,
+    aliases: crate::record::ItemTable<(FileId, u32)>,
     file_of: impl Fn(ItemId) -> FileId,
 ) -> Sigs {
     let mut out = Sigs::default();
@@ -3012,7 +3014,7 @@ fn merge(
 fn implementation(
     reader: &Reader<'_>,
     sigs: &mut Sigs,
-    aliases: &FastMap<ItemId, (FileId, u32)>,
+    aliases: &crate::record::ItemTable<(FileId, u32)>,
     file: FileId,
     n: Node<'_>,
 ) {
@@ -3152,7 +3154,7 @@ fn implementation(
 fn function(
     reader: &Reader<'_>,
     sigs: &mut Sigs,
-    aliases: &FastMap<ItemId, (FileId, u32)>,
+    aliases: &crate::record::ItemTable<(FileId, u32)>,
     file: FileId,
     n: Node<'_>,
     outer: &[Generic],
