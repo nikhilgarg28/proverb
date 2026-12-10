@@ -127,9 +127,9 @@ closures have no `Eq`. Integers, `bool`, `char`, `()`, tuples, arrays,
 does when `T` does.
 
 The derive list is long: `Model, PartialEq, Eq, Structural` and the
-`model` attribute. Whether `#[derive(Structural)]` alone should ask for
-the others is left as a question of ergonomics (see Unresolved
-questions); the rule is the same either way.
+`model` attribute. `#[derive(Structural)]` implies none of the others
+(owner, 2026-12-10): each is written out, and a missing one is an error
+that names what to add.
 
 For a generic type both classes are decided per instantiation, as
 `Discard` is: `Maybe<u16>` is `Literal` and `Maybe<Ptr<u8>>` is not, and
@@ -405,15 +405,15 @@ written to them.
 S7 (logical types as `Literal`) and the question of function pointers
 (S4) are left open on purpose and block nothing here.
 
-A fresh-session adversarial review on 2026-12-10 led to these changes,
-which the owner has not yet seen: `as_ptr` (S9 as amended, S10),
-`static mut` keeps `Discard` (S11), `Structural` is a trait over `Eq`
-with a law, as the owner defined it (S12), a handle is formed only when `T` is
-known beforehand and never from a `static mut` (S13). One question of
-ergonomics is new and open: whether `#[derive(Structural)]` alone should
-ask for `Model`, `PartialEq`, `Eq` and the model's relations (S14). A
-struct with a proof or logical field cannot be `Literal`, so a refined
-type cannot yet be a constant; that goes with S7.
+A fresh-session adversarial review on 2026-12-10 led to further
+choices, S10 to S14 in the issue. The owner went through each on the
+same day: `as_ptr` gives the address (S10); `static mut` keeps `Discard`
+(S11); `Structural` is a trait over `Eq` with a law, the owner's own
+definition (S12); a handle is formed only when `T` is known beforehand
+and never from a `static mut` (S13); `#[derive(Structural)]` implies no
+other derive (S14). A struct with a proof or logical field cannot be
+`Literal`, so a refined type cannot yet be a constant; that goes with
+S7.
 
 Not in this RFC: operations on handles beyond `get` and comparison, such
 as a part of a `Static<str>` as a `Static<str>` or an array handle as a
