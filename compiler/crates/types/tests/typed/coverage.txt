@@ -1,4 +1,4 @@
-trees: 291
+trees: 294
 33: a type this stage does not check yet
 17: a call this stage did not resolve to a function
 16: a declaration with a logical or const parameter
