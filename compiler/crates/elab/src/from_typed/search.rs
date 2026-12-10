@@ -661,6 +661,7 @@ pub(super) fn derive(
         .or_else(|| unfolded(k, l, goal))
         .or_else(|| modus_ponens(k, l, goal))
         .or_else(|| rewrite(k, l, goal))
+        .or_else(|| nat_difference(k, l, goal))
         .or_else(|| congruence(k, l, goal))
         .or_else(|| refine(k, l, goal))
         .or_else(|| contradiction(k, l, goal))
@@ -1191,6 +1192,72 @@ fn transport(ty: &c::Tm, t: &c::Tm, v: &c::Tm, h: &c::Tm, body: c::Tm, p: c::Tm)
         t.clone(),
         back,
     )
+}
+
+/// A difference of naturals as an `Int`, `Int.subNatNat a b`, is the
+/// natural `a - b` where `b <= a` (the prelude's `Int.subNatNat_ofNat`,
+/// its side by `linear`): the goal is rewritten there and derived again.
+/// Logic writes `a - b` on `Nat` this way; a contract stated over `Int`
+/// meets a result computed over `Nat` through it.
+fn nat_difference(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::Tm,
+) -> Option<c::Tm> {
+    let mut found = vec![];
+    differences(goal, &mut found);
+    for t in found {
+        let Some(("Int.subNatNat", _, args)) = spine(&t) else {
+            continue;
+        };
+        let [a, b] = args.as_slice() else {
+            continue;
+        };
+        let le = apps(konst("Nat.le"), [(*b).clone(), (*a).clone()]);
+        let Ok(h) = super::linear::prove(k, l, &le) else {
+            continue;
+        };
+        let v = apps(
+            konst("Int.ofNat"),
+            [apps(konst("Nat.sub"), [(*a).clone(), (*b).clone()])],
+        );
+        let eq = apps(
+            konst("Int.subNatNat_ofNat"),
+            [(*a).clone(), (*b).clone(), h],
+        );
+        let (Some(body), Some(open)) = (abstract_term(goal, &t, 1), abstract_term(goal, &t, 0))
+        else {
+            continue;
+        };
+        let at = super::holes::instantiate(&open, &v);
+        let Some(p) = derive(k, l, &c::LogicalTy::Ty { r#type: at }) else {
+            continue;
+        };
+        return Some(transport(&konst("Int"), &t, &v, &eq, body, p));
+    }
+    None
+}
+
+/// The `Int.subNatNat a b` terms of `t` that name no binder of `t`.
+fn differences(t: &c::Tm, out: &mut Vec<c::Tm>) {
+    if let Some(("Int.subNatNat", _, args)) = spine(t)
+        && args.len() == 2
+        && !loose_bound(t, 0)
+        && !out.contains(t)
+    {
+        out.push(t.clone());
+    }
+    match t {
+        c::Tm::App { f, a } => {
+            differences(f, out);
+            differences(a, out);
+        }
+        c::Tm::Lam { domain, body } | c::Tm::Pi { domain, body } => {
+            differences(domain, out);
+            differences(body, out);
+        }
+        _ => {}
+    }
 }
 
 /// `logic.match.refine`: a fact that names a variable `x` with a known
