@@ -58,7 +58,7 @@ See `logic.hole.linear` and its sub-rules in `spec/05-logic.md`. In short:
 |---|---|
 | `logic.hole.linear` | `litmus/logic-hole/linear-nonlinear.reject.prvb` |
 | `logic.hole.linear.goal` | `litmus/logic-hole/linear-tightening.accept.prvb` |
-| `logic.hole.linear.facts` | `litmus/logic-hole/linear-multi-hop.accept.prvb` |
+| `logic.hole.linear.facts` | `litmus/logic-hole/linear-multi-hop.accept.prvb`, `litmus/logic-hole/linear-pow-numerals.accept.prvb` |
 | `logic.hole.linear.split` | `litmus/logic-hole/linear-nat-sub-split.accept.prvb`, `litmus/logic-hole/linear-ne-split.accept.prvb` |
 | `logic.hole.linear.method` | `litmus/logic-hole/linear-combination.accept.prvb`, `litmus/logic-hole/linear-tightening.accept.prvb`, `litmus/logic-hole/linear-omega-shadow.reject.prvb` |
 | `logic.hole.linear.certificate` | `litmus/logic-hole/linear-combination.accept.prvb` |
