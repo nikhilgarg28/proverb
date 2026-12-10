@@ -61,11 +61,13 @@ A spec holds the declarations of its module. Each item is *complete* or
 | A struct with named fields, not `extern` | Its field list has no `..` | The last entry of its field list is `..` |
 | Every other declaration: tuple struct, enum, union, trait, type alias, constant, static, import, re-export, proposition, permission | Always | Never |
 
-A function marked `trusted "reason"` or `extern`, and a struct marked
-`extern`, are complete: they are written whole in the spec. An open
-function has neither mark and assumes nothing
-([trust.import.contract](11-trust-and-c.md)). No function written in an
-implementation, or in a plain child module of one, is marked `trusted`.
+`trusted "reason"` and `extern` are part of a function's signature. A
+function that has either mark is declared in the spec, open or complete,
+with the mark; no function written anywhere inside an implementation has
+either mark unless the spec declares it so. An open function that is not
+marked `trusted` assumes nothing
+([trust.import.contract](11-trust-and-c.md)); one that is marked assumes
+only what its body does under [trust.assume.local](11-trust-and-c.md).
 
 A declared `impl`, inherent or for a trait, is written with its head and
 where-clauses, the value of each associated type, and each member the
@@ -112,7 +114,7 @@ through a body it opens.
 r[mod.spec.restate]
 For each open function of the spec, the implementation writes the function
 again with its body. The restated signature has the same kind, the same
-generic parameters with their bounds and defaults, the same parameters and
+`trusted "reason"` and `extern` marks, the same generic parameters with their bounds and defaults, the same parameters and
 modes, the same results, and the same `needs` and `gives` entries with the
 same entry names. The two signatures must be equal after renaming
 parameters, results and generic parameters consistently, replacing

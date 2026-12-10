@@ -158,12 +158,16 @@ A declared `impl` lists its head, the value of each associated type, and
 the members it supplies. A member it does not list uses the trait's
 default.
 
-A `trusted "reason"` function is written whole in the spec, with its
-body, and no function anywhere in an implementation is `trusted`. So a
-frozen spec shows every assumption the module makes; a private trusted
-helper is a private function of the spec. `extern` functions and `extern`
-structs are written whole in the spec too, since their layout and symbols
-are published to C.
+`trusted "reason"` and `extern` are part of a function's signature. They
+are written in the spec and repeated when the function is restated, and
+neither may appear on a function the spec does not declare. The body may
+be in either block. So a frozen spec lists every function that rests on
+an assumption, with its reason and contract; a private trusted helper
+costs one declaration line in the spec. The `assume!` sites themselves
+stay in the trust report. An `extern` function is declared for the reason
+a trait implementation is: it exports a C symbol, which no visibility
+modifier controls. Whether a function that is `extern` and not `pub` is
+exported was not verified against chapter 11.
 
 A child module declared in a spec is a nested `spec mod`, completed by a
 nested `impl mod` inside the parent's implementation.
@@ -392,10 +396,10 @@ paper example awaiting syntax; none has been run.
 |---|---|
 | `mod.spec` | `litmus-packages/module-specs/configured-implementations.accept.json`, `litmus-packages/module-specs/nested-spec.accept.json`, `litmus-packages/module-specs/pair.accept.json`, `litmus-packages/module-specs/trait-impl-elsewhere.accept.json`, `litmus-packages/module-specs/different-parent.reject.json`, `litmus-packages/module-specs/impl-without-spec.reject.json`, `litmus-packages/module-specs/mod-beside-spec.reject.json`, `litmus-packages/module-specs/two-implementations.reject.json`, `litmus-packages/module-specs/two-specs.reject.json` |
 | `mod.spec.syntax` | `litmus-packages/module-specs/separate-files.accept.json`, `litmus-packages/module-specs/spec-is-a-name.accept.json`, `litmus-packages/module-specs/same-file.reject.json`, `litmus-packages/module-specs/visibility-on-impl-mod.reject.json` |
-| `mod.spec.items` | `litmus-packages/module-specs/inherent-impl.accept.json`, `litmus-packages/module-specs/items.accept.json`, `litmus-packages/module-specs/nested-spec.accept.json`, `litmus-packages/module-specs/trusted-in-spec.accept.json`, `litmus-packages/module-specs/extern-struct-open.reject.json`, `litmus-packages/module-specs/impl-mod-in-spec.reject.json`, `litmus-packages/module-specs/plain-mod-in-spec.reject.json`, `litmus-packages/module-specs/trusted-helper-in-implementation.reject.json`, `litmus-packages/module-specs/trusted-in-implementation.reject.json` |
+| `mod.spec.items` | `litmus-packages/module-specs/extern-declared.accept.json`, `litmus-packages/module-specs/inherent-impl.accept.json`, `litmus-packages/module-specs/items.accept.json`, `litmus-packages/module-specs/nested-spec.accept.json`, `litmus-packages/module-specs/trusted-declared.accept.json`, `litmus-packages/module-specs/extern-struct-open.reject.json`, `litmus-packages/module-specs/extern-undeclared.reject.json`, `litmus-packages/module-specs/impl-mod-in-spec.reject.json`, `litmus-packages/module-specs/plain-mod-in-spec.reject.json`, `litmus-packages/module-specs/trusted-helper-undeclared.reject.json` |
 | `mod.spec.closed` | `litmus-packages/module-specs/body-in-spec.accept.json`, `litmus-packages/module-specs/spec-body-uses-implementation-import.accept.json`, `litmus-packages/module-specs/spec-import-shared.accept.json`, `litmus-packages/module-specs/implementation-shadows-spec-name.reject.json`, `litmus-packages/module-specs/nested-spec-names-outer-implementation.reject.json`, `litmus-packages/module-specs/spec-field-of-implementation-type.reject.json`, `litmus-packages/module-specs/spec-names-implementation-constant.reject.json`, `litmus-packages/module-specs/spec-reexports-implementation-item.reject.json`, `litmus-packages/module-specs/spec-uses-implementation-import.reject.json` |
 | `mod.spec.final` | `litmus-packages/module-specs/body-in-spec.accept.json`, `litmus-packages/module-specs/unfold-spec-body.accept.json`, `litmus-packages/module-specs/body-written-again.reject.json`, `litmus-packages/module-specs/constant-written-again.reject.json`, `litmus-packages/module-specs/nested-spec-opens-outer-implementation.reject.json`, `litmus-packages/module-specs/unfold-implementation-body.reject.json`, `litmus-packages/module-specs/unfold-through-spec-body.reject.json` |
-| `mod.spec.restate` | `litmus-packages/module-specs/child-module-visibility.accept.json`, `litmus-packages/module-specs/inherent-impl.accept.json`, `litmus-packages/module-specs/pair.accept.json`, `litmus-packages/module-specs/renamed-binders.accept.json`, `litmus-packages/module-specs/contract-differs.reject.json`, `litmus-packages/module-specs/contract-missing.reject.json`, `litmus-packages/module-specs/field-visibility-in-implementation.reject.json`, `litmus-packages/module-specs/member-visibility-in-implementation.reject.json`, `litmus-packages/module-specs/unlisted-default-supplied.reject.json`, `litmus-packages/module-specs/visibility-in-implementation.reject.json` |
+| `mod.spec.restate` | `litmus-packages/module-specs/child-module-visibility.accept.json`, `litmus-packages/module-specs/extern-declared.accept.json`, `litmus-packages/module-specs/inherent-impl.accept.json`, `litmus-packages/module-specs/pair.accept.json`, `litmus-packages/module-specs/renamed-binders.accept.json`, `litmus-packages/module-specs/trusted-declared.accept.json`, `litmus-packages/module-specs/contract-differs.reject.json`, `litmus-packages/module-specs/contract-missing.reject.json`, `litmus-packages/module-specs/field-visibility-in-implementation.reject.json`, `litmus-packages/module-specs/member-visibility-in-implementation.reject.json`, `litmus-packages/module-specs/trusted-in-implementation.reject.json`, `litmus-packages/module-specs/trusted-reason-differs.reject.json`, `litmus-packages/module-specs/unlisted-default-supplied.reject.json`, `litmus-packages/module-specs/visibility-in-implementation.reject.json` |
 | `mod.spec.fields` | `litmus-packages/module-specs/hidden-fields.accept.json`, `litmus-packages/module-specs/model-compared.accept.json`, `litmus-packages/module-specs/size-of-whole-struct.accept.json`, `litmus-packages/module-specs/hidden-field-named.reject.json`, `litmus-packages/module-specs/layout-before-implementation.reject.json`, `litmus-packages/module-specs/listed-field-missing.reject.json`, `litmus-packages/module-specs/listed-field-type-differs.reject.json`, `litmus-packages/module-specs/open-struct-missing.reject.json`, `litmus-packages/module-specs/struct-literal-outside.reject.json` |
 | `mod.spec.private` | `litmus-packages/module-specs/body-in-spec.accept.json`, `litmus-packages/module-specs/child-module-visibility.accept.json`, `litmus-packages/module-specs/inherent-impl.accept.json`, `litmus-packages/module-specs/private-extras.accept.json`, `litmus-packages/module-specs/trait-impl-elsewhere.accept.json`, `litmus-packages/module-specs/extra-used-outside.reject.json`, `litmus-packages/module-specs/private-method-outside.reject.json`, `litmus-packages/module-specs/public-method-in-child-module.reject.json`, `litmus-packages/module-specs/public-trait-for-other-type.reject.json`, `litmus-packages/module-specs/trait-impl-in-child-module.reject.json`, `litmus-packages/module-specs/undeclared-trait-impl.reject.json` |
 | `mod.spec.complete` | `litmus-packages/module-specs/client-before-implementation.accept.json`, `litmus-packages/module-specs/spec-alone.accept.json`, `litmus-packages/module-specs/layout-before-implementation.reject.json`, `litmus-packages/module-specs/nested-implementation-missing.reject.json`, `litmus-packages/module-specs/open-struct-missing.reject.json`, `litmus-packages/module-specs/unused-item-missing.reject.json` |
@@ -413,7 +417,7 @@ not on `main`.
 | Ownership and permissions | None. Classes and `Drop` of an open struct are declared in the spec and checked against the whole struct |
 | Erasure and runtime behavior | None. No dispatch, wrapper or indirection. The merged module is what is compiled |
 | Modules, compilation and caching | The spec, with the fields of its open structs, is the module's declaration signature. `mod.spec.closed` means it can be resolved without the implementation. No caching gain over a plain module is claimed. Each open signature is parsed, resolved and compared twice |
-| C interoperability | `extern` functions and structs are written whole in the spec. An open function is not a trusted or imported declaration |
+| C interoperability | An `extern` function is declared in the spec and may be open. An `extern` struct is written whole. An open function is not an imported declaration |
 | Diagnostics | A mismatch points at both copies and the first part that differs. A missing item points at the spec. Messages use the words "spec" and "implementation" |
 | Trust model and Lean model | No trust entry. The model needs pairing, restating and completeness as a check before the merged module is formed; the merged module is checked by the existing model |
 | Finite types and impl termination (RFC 0045, RFC 0044) | Run on the merged module, where every struct is whole. Finiteness of a client type can depend on hidden fields (`mod.spec.fields`) |
@@ -517,8 +521,9 @@ found three more holes of the same kind, each now closed:
   to a spec type. `mod.spec.private` now covers it.
 
 It also found that a private `trusted` helper in the implementation
-defeated the purpose of writing `trusted` in the spec (now forbidden),
-that `extern` was inconsistent (now written whole in the spec), gaps in
+defeated the purpose of writing `trusted` in the spec, and that `extern`
+was inconsistent (both marks are now part of the signature and need a
+declaration in the spec), gaps in
 the restating relation and the hidden-field facts, and several sentences
 the rules did not support. Each is answered in the issue log.
 

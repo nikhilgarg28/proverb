@@ -1,0 +1,19 @@
+{
+  "question": "Is a restated trusted function rejected when its reason differs from the spec's?",
+  "spec": [
+    "mod.spec.restate"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    trusted \"believe me\" fn z() -> (r: u32) gives(@(r === 0));\n}\nimpl mod m {\n    trusted \"because\" fn z() -> (r: u32) gives(@(r === 0)) { 0 }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "the signature of `z` differs from the spec"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0051 spec mod / impl mod syntax awaits implementation; paper source."
+  }
+}

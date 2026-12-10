@@ -33,7 +33,7 @@ yet confirmed by him.
 | S11: attributes of an open struct | Derives and classes written in the spec only, checked against the whole struct | Restated in the implementation |
 | S12: a spec does not depend on its implementation | Outside function bodies, nothing in a spec resolves to a declaration or import of an implementation (`mod.spec.closed`). Bodies in a spec may. Tightened: it is a rejection on the merged module's resolution, not a scoping rule, and it covers enclosing modules' implementations, paths and member lookup | One scope everywhere, as agreed for imports on 2026-12-10; a spec constant could then take its value from the implementation |
 | S13: incomplete modules | Checking succeeds and reports them; the package is not built, tested, run or depended on | An error at check, which removes "clients before bodies"; or allowed in dependencies |
-| S14: `trusted` and `extern` | Written in the spec. Tightened: such functions are written whole in the spec, no function anywhere in an implementation is `trusted`, and an `extern` struct cannot be open | `trusted` helpers allowed in the implementation, with the trust report as the only record |
+| S14: `trusted` and `extern` | Part of a function's signature: written in the spec, repeated when restating, and on no function the spec does not declare. The body may be in either block. An `extern` struct cannot be open | Bodies of such functions required in the spec; or undeclared `trusted` helpers allowed in the implementation |
 | S15: trait defaults | An implementation may not supply a trait member the spec's declared impl leaves to the default | Allowed, as in a regular module |
 
 ## What it blocks
@@ -177,3 +177,14 @@ findings. Answers:
 
 RFC 0051 is `draft` again. Two reviews each found ways for a spec to
 depend on its implementation; the text as it stands has not been reviewed.
+
+### 2026-12-10, project chat
+
+The owner confirmed the tightened S10 and S12. On S14 he asked whether a
+trusted function's whole body must be in the spec, and why `extern` was
+constrained at all. The second review's answer had required both to be
+written whole in the spec. The smaller rule in the table was proposed and
+he agreed: the marks are part of the signature, a declaration in the spec
+is enough, and neither mark may be on a function the spec does not
+declare.
+
