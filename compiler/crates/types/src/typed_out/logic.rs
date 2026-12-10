@@ -618,12 +618,15 @@ impl<'a> Emit<'a> {
             }
             // a model is its own model
             Kind::Associated(id, ..) if Some(id) == self.sigs.model_trait => return Ok(None),
-            // a parameter's or a projection's model, `Self`'s included, is
-            // its projection `<T as Model>::M` (`types.logical.model.structural`)
-            Kind::Param(_) | Kind::Associated(..) => match self.model_projection(at, ty)? {
-                Some(m) => m,
-                None => return unsupported(at, "a value whose model is not computed yet"),
-            },
+            // a parameter's, a projection's and a run-time struct's or
+            // enum's model, `Self`'s included, is its projection
+            // `<T as Model>::M` (`types.logical.model.structural`)
+            Kind::Param(_) | Kind::Associated(..) | Kind::Adt(..) => {
+                match self.model_projection(at, ty)? {
+                    Some(m) => m,
+                    None => return unsupported(at, "a value whose model is not computed yet"),
+                }
+            }
             Kind::Var(_) => return unsupported(at, "a number whose type inference did not settle"),
             _ => return unsupported(at, "a value whose model is not computed yet"),
         };
