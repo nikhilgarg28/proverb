@@ -1,5 +1,5 @@
 {
-  "question": "May a generic function hide a logical parameter that is bounded `Prebuilt`?",
+  "question": "May a generic function hide a logical parameter that is bounded `Closed`?",
   "spec": [
     "gen.any.prebuilt",
     "gen.any.keys"
@@ -7,7 +7,7 @@
   "rfc": "0053",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::alloc::{AllocId, Allocator};\nuse std::vec::{VecIn};\n\ntype Pool = Any<|a: AllocId, A: Allocator<a>| (Box<A>, VecIn<a, u32>)>;\n\nfn make<a: AllocId + Prebuilt, A: Allocator<a> + Prebuilt>(alloc: A) -> Pool {\n    Any((Box::new(alloc), VecIn::new()))\n}\n"
+    "app/main.prvb": "use std::alloc::{AllocId, Allocator};\nuse std::vec::{VecIn};\n\ntype Pool = Any<|a: AllocId, A: Allocator<a>| (Box<A>, VecIn<a, u32>)>;\n\nfn make<a: AllocId + Closed, A: Allocator<a> + Closed>(alloc: A) -> Pool {\n    Any((Box::new(alloc), VecIn::new()))\n}\n"
   },
   "unparsed": {
     "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern, tuple-struct construction) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
