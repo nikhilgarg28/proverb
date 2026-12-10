@@ -1,0 +1,32 @@
+//~ question: In an arm of a `match` on a logical variable, does a fact the arm states about the variable hold at the arm's constructor?
+//~ spec: logic.match.refine
+
+#[derive(Logical)]
+pub enum Seq<T> {
+    Nil,
+    Cons(T, Seq<T>),
+}
+
+pub logic fn size<T>(l: Seq<T>) -> Nat {
+    match l {
+        Seq::Nil => 0,
+        Seq::Cons(_, rest) => size(rest) + 1,
+    }
+}
+
+// In the Nil arm `l` is `Nil`: `size(l)` opens to `0`, against `i < size(l)`.
+// In the Cons arm it opens to `size(rest) + 1`, so `i - 1 < size(rest)`.
+pub logic fn at<T>(l: Seq<T>, i: Nat) -> T
+    needs(@(i < size(l)))
+{
+    match l {
+        Seq::Nil => {
+            let zero = prove!(size(l) === unfold!(size(l)));
+            unreachable(_)
+        }
+        Seq::Cons(x, rest) => {
+            let one = prove!(size(l) === unfold!(size(l)));
+            if i === 0 { x } else { at(rest, i - 1) }
+        }
+    }
+}
