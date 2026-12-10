@@ -714,10 +714,10 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         // is reported, and working it out might not end
         for d in &key {
             if let Dependency::Trait(id) = d {
-                if self.sigs.self_requiring_traits.contains(id) {
+                if crate::record::derived(0, &self.sigs.self_requiring_traits, id) {
                     return Err("a trait requires itself".into());
                 }
-                if self.sigs.invalid_associated_traits.contains(id) {
+                if crate::record::derived(1, &self.sigs.invalid_associated_traits, id) {
                     return Err("an associated type defined against its rule".into());
                 }
             }
@@ -831,7 +831,11 @@ pub(crate) fn normalize(
 ) -> Result<Ty> {
     fn rejected(sigs: &Sigs, store: &impl Store, t: Ty) -> bool {
         match store.kind(t) {
-            Kind::Associated(id, _, _) if sigs.invalid_associated_traits.contains(&id) => true,
+            Kind::Associated(id, _, _)
+                if crate::record::derived(1, &sigs.invalid_associated_traits, &id) =>
+            {
+                true
+            }
             Kind::Associated(_, _, l) | Kind::Adt(_, l) | Kind::Tuple(l) | Kind::Std(_, l) => {
                 (0..store.len(l)).any(|i| rejected(sigs, store, store.at(l, i)))
             }
@@ -913,7 +917,7 @@ pub(crate) fn iteration_item(
             .and_then(|ids| ids.iter().find(|id| sigs.traits.contains_key(id)))
             .copied()
             .ok_or("missing standard iteration protocol")?;
-        if sigs.invalid_associated_traits.contains(&id) {
+        if crate::record::derived(1, &sigs.invalid_associated_traits, &id) {
             return Err("invalid iteration protocol".into());
         }
         Ok(id)
