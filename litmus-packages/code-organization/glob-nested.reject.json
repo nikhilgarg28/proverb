@@ -1,0 +1,17 @@
+{
+  "question": "Is a glob entry inside a brace list rejected, although the list's other entries are named?",
+  "spec": [
+    "mod.use.glob",
+    "mod.use.forms"
+  ],
+  "rfc": "0050",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\nversion=\"1.0.0\"\n",
+    "app/src/lib.prvb": "mod a { pub fn value() -> u32 { 1u32 } pub struct Thing {} }\nmod b { pub fn other() -> u32 { 2u32 } }\nuse crate::{a::*, b::other};\nfn f() -> u32 { other() }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "glob imports are not supported"
+  }
+}

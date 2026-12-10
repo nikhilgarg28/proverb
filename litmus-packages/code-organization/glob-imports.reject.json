@@ -1,17 +1,16 @@
 {
-  "question": "Does a used name with distinct glob candidates fail as ambiguous?",
+  "question": "Is a glob import of a module's contents rejected, even when every name it would supply is unambiguous?",
   "spec": [
-    "mod.use.glob",
-    "mod.names.lookup"
+    "mod.use.glob"
   ],
-  "rfc": "0006",
+  "rfc": "0050",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "[package]\nname=\"app\"\nversion=\"1.0.0\"\n",
-    "app/src/lib.prvb": "mod a { pub fn value() -> u32 { 1u32 } }\nmod b { pub fn value() -> u32 { 2u32 } }\nuse crate::a::*;\nuse crate::b::*;\nfn f() -> u32 { value() }\n"
+    "app/src/lib.prvb": "mod a { pub fn value() -> u32 { 1u32 } }\nuse crate::a::*;\nfn f() -> u32 { value() }\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "value is ambiguous"
+    "contains": "glob imports are not supported"
   }
 }

@@ -1,0 +1,16 @@
+{
+  "question": "Is a public glob re-export rejected?",
+  "spec": [
+    "mod.use.glob"
+  ],
+  "rfc": "0050",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\nversion=\"1.0.0\"\n",
+    "app/src/lib.prvb": "mod a { pub fn value() -> u32 { 1u32 } }\npub use crate::a::*;\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "glob imports are not supported"
+  }
+}
