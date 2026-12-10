@@ -2,24 +2,27 @@
 //~ spec: logic.unreachable.logic
 
 #[derive(Logical)]
-pub enum Stack<T> {
+pub enum Stack {
     Empty,
-    Push(T, Stack<T>),
+    Push(Nat, Stack),
 }
 
-pub logic fn size<T>(s: Stack<T>) -> Nat {
+pub logic fn size(s: Stack) -> Nat {
     match s {
         Stack::Empty => 0,
         Stack::Push(_, rest) => size(rest) + 1,
     }
 }
 
-// the Empty arm has `0 < size(Empty)`, which is `0 < 0`
-pub logic fn top<T>(s: Stack<T>) -> T
+// the Empty arm has `0 < size(Empty)`, and `size(Empty)` opens to `0`
+pub logic fn top(s: Stack) -> Nat
     needs(@(0 < size(s)))
 {
     match s {
-        Stack::Empty => unreachable(_),
+        Stack::Empty => {
+            let zero = prove!(size(Stack::Empty) === unfold!(size(Stack::Empty)));
+            unreachable(_)
+        }
         Stack::Push(x, _) => x,
     }
 }

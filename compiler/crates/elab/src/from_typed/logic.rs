@@ -1945,6 +1945,26 @@ impl Types<'_> {
         s: &mut Scope,
     ) -> R<c::Tm> {
         let path = self.d.path_of(callee.item);
+        // `unreachable(p)` in logic is the empty match on `p` at the type
+        // expected where it stands (`logic.unreachable.logic`).
+        if self.env.unreachable_fns.contains(path) {
+            let [p] = args else {
+                return unsupported(e.node, "an `unreachable` call without one proof");
+            };
+            // a proof left to find is one of `False`
+            let proof = match p.kind {
+                t::ExprKind::Hole => self.hole(p.node, k::c("False", &[]), "", s)?,
+                _ => self.term(p, s)?,
+            };
+            let (ty, level) = match self.d.ty(e.ty) {
+                t::Ty::Proof(_) => match self.entry_type(e.node, e.ty, s)? {
+                    (c::LogicalTy::Ty { r#type }, false) => (r#type, 0),
+                    _ => return unsupported(e.node, "an `unreachable` at this type"),
+                },
+                _ => (self.logical_type(e.node, e.ty)?, 1),
+            };
+            return Ok(k::apps(k::c("False.elim", &[level]), [ty, proof]));
+        }
         if let Some(m) = self.env.members.get(path)
             && s.interface.as_deref() == Some(m.r#trait.as_str())
             && let Some(t::ImplRef::Bound(_, ty)) = callee.impls.first()
