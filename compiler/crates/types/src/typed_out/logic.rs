@@ -294,6 +294,7 @@ impl<'a> Emit<'a> {
             K::FieldExpr if !self.field_of_place(n) => return self.logic_field(n),
             K::PathExpr | K::FieldExpr => return self.read(n),
             K::CallExpr if self.variant_callee(n).is_some() => self.logic_variant(n)?,
+            K::CallExpr if self.applies_proof(n) => return self.apply_proof(n),
             K::CallExpr | K::MethodCall => {
                 let kind = self.logic_call(n)?;
                 // a lemma's proof: its proposition is the callee's result
@@ -325,7 +326,20 @@ impl<'a> Emit<'a> {
             K::IndexExpr => return self.logic_index(n),
             _ => return unsupported(n, format!("this logical expression ({:?})", n.kind())),
         };
-        let ty = self.expr_ty(n)?;
+        // a run-time struct or enum built in logical code is a value of its
+        // model, `<S as Model>::M` (`types.logical.model.structural`)
+        let ty = match (&kind, self.body.exprs.get(&n.index()).copied()) {
+            (t::ExprKind::Variant { .. } | t::ExprKind::Struct { .. }, Some(raw))
+                if matches!(self.view.kind(raw), Kind::Adt(..))
+                    && !self.view.kind(raw).logical() =>
+            {
+                match self.model_ty(n, raw)? {
+                    Some(m) => m,
+                    None => self.expr_ty(n)?,
+                }
+            }
+            _ => self.expr_ty(n)?,
+        };
         Ok(t::Expr {
             node: t::NodeId(n.index()),
             ty,
@@ -336,6 +350,48 @@ impl<'a> Emit<'a> {
 
     /// A proof type whose proposition is a hole at `Prop`, to be read
     /// from the callee's signature.
+    /// Whether a call's callee is a proof, `h(a)`.
+    pub(super) fn applies_proof(&self, n: Node<'a>) -> bool {
+        n.children()
+            .find(|c| super::is_expr(c.kind()))
+            .and_then(|callee| self.body.exprs.get(&callee.index()))
+            .is_some_and(|&ty| self.view.kind(ty) == Kind::Proof)
+    }
+
+    /// `h(a, ..)`: a proof of a `forall` applied to terms
+    /// (`logic.prop.forall`).
+    pub(super) fn apply_proof(&mut self, n: Node<'a>) -> R<t::Expr> {
+        let Some(callee) = n.children().find(|c| super::is_expr(c.kind())) else {
+            return unsupported(n, "a call with no callee");
+        };
+        let was = std::mem::replace(&mut self.logic, true);
+        let applied = (|| {
+            let proof = self.term(callee)?;
+            let mut args = Vec::new();
+            for a in n
+                .child(K::Args)
+                .into_iter()
+                .flat_map(|a| a.children())
+                .filter(|c| !c.is_token())
+            {
+                args.push(self.term(a)?);
+            }
+            Ok((proof, args))
+        })();
+        self.logic = was;
+        let (proof, args) = applied?;
+        let ty = self.proof_from_callee(n);
+        Ok(t::Expr {
+            node: t::NodeId(n.index()),
+            ty,
+            role: t::Role::Proof,
+            kind: t::ExprKind::ApplyProof {
+                proof: Box::new(proof),
+                args,
+            },
+        })
+    }
+
     fn proof_from_callee(&mut self, n: Node<'a>) -> t::TyId {
         let prop = self.intern(t::Ty::Prop);
         let id = t::TermId(self.terms.len() as u32);
@@ -691,27 +747,15 @@ impl<'a> Emit<'a> {
                     indices: Vec::new(),
                 }
             }
-            // a parameter's model, `Self`'s included, is its projection
+            // a model is its own model
+            Kind::Associated(id, ..) if Some(id) == self.sigs.model_trait => return Ok(None),
+            // a parameter's, a projection's and a run-time struct's or
+            // enum's model, `Self`'s included, is its projection
             // `<T as Model>::M` (`types.logical.model.structural`)
-            Kind::Param(_) => match self.model_projection(at, ty)? {
-                Some(m) => m,
-                None => return unsupported(at, "a value whose model is not computed yet"),
-            },
-            // a struct or enum's structural model: the same declaration
-            // over its arguments' models (`types.logical.model.structural`)
-            Kind::Adt(item, l) => {
-                let parts = self.view.list(l).to_vec();
-                let mut args = Vec::with_capacity(parts.len());
-                for p in parts {
-                    args.push(match self.model_ty(at, p)? {
-                        Some(m) => m,
-                        None => self.ty(at, p)?,
-                    });
-                }
-                t::Ty::Adt {
-                    path: self.path(super::item_path(self.resolved, item)),
-                    args,
-                    indices: Vec::new(),
+            Kind::Param(_) | Kind::Associated(..) | Kind::Adt(..) => {
+                match self.model_projection(at, ty)? {
+                    Some(m) => m,
+                    None => return unsupported(at, "a value whose model is not computed yet"),
                 }
             }
             Kind::Var(_) => return unsupported(at, "a number whose type inference did not settle"),
@@ -761,10 +805,14 @@ impl<'a> Emit<'a> {
 
     /// `<T as Model>::M` of std's `Model` (language item `model`).
     fn model_projection(&mut self, at: Node<'a>, ty: crate::ty::Ty) -> R<Option<t::Ty>> {
+        let arg = self.ty(at, ty)?;
+        Ok(self.model_projection_of(arg))
+    }
+
+    /// `<T as Model>::M` for the typed `T`, if std declares `Model`.
+    pub(super) fn model_projection_of(&mut self, arg: t::TyId) -> Option<t::Ty> {
         let world = &self.resolved.world;
-        let Some(id) = world.lang_item("model") else {
-            return Ok(None);
-        };
+        let id = world.lang_item("model")?;
         let item = world.item(id);
         let file = world.file(item.file);
         let name = file
@@ -776,18 +824,14 @@ impl<'a> Emit<'a> {
             .flat_map(|l| l.children())
             .find(|m| m.kind() == K::TypeItem)
             .and_then(|m| m.child(K::Ident))
-            .map(|m| m.text(&file.text).to_string());
-        let Some(name) = name else {
-            return Ok(None);
-        };
+            .map(|m| m.text(&file.text).to_string())?;
         let path = self.path(super::item_path(self.resolved, id));
-        let arg = self.ty(at, ty)?;
-        Ok(Some(t::Ty::Assoc {
+        Some(t::Ty::Assoc {
             r#trait: path,
             name,
             args: vec![arg],
             indices: Vec::new(),
-        }))
+        })
     }
 
     /// A call of a logic function: a logical argument is a term, a
@@ -826,13 +870,17 @@ impl<'a> Emit<'a> {
             // a parameter's type in the callee's own terms: logical or not
             // is all that is asked of it here; a type parameter is what
             // the call instantiates it with
+            // a model, `ModelOf<T>`, is a logical value
+            let model = self.sigs.model_trait;
+            let logical = |k: Kind| match k {
+                Kind::Associated(id, ..) => Some(id) == model,
+                k => k.logical(),
+            };
             let logical = match self.view.kind(p) {
                 Kind::Param(i) => instance
                     .and_then(|ts| ts.get(i as usize))
-                    .is_some_and(|t| self.view.kind(*t).logical()),
-                // a model, `ModelOf<T>`, is a logical value
-                Kind::Associated(id, ..) => Some(id) == self.sigs.model_trait,
-                k => k.logical(),
+                    .is_some_and(|t| logical(self.view.kind(*t))),
+                k => logical(k),
             };
             args.push(if logical {
                 self.term(a)?
@@ -857,6 +905,18 @@ impl<'a> Emit<'a> {
         let (Some(a), Some(b)) = (operands.next(), operands.next()) else {
             return unsupported(n, "an operator with a missing operand");
         };
+        // an operator on operands other than numbers: its trait's member
+        // (`ops.trait.logic`)
+        if self.body.calls.contains_key(&n.index()) {
+            let (sig, callee) = self.any_callee(n)?;
+            let args = vec![self.term(a)?, self.term(b)?];
+            let needs = self.call_needs(n, sig, &callee.types)?;
+            return Ok(t::ExprKind::Call {
+                callee,
+                args,
+                needs,
+            });
+        }
         let token = self.operator_token(n).unwrap_or("");
         if let Some(operands) = self.named_chain(n, token) {
             return self.logic_named_chain(n, token, &operands);
@@ -1023,6 +1083,18 @@ impl<'a> Emit<'a> {
         let Some(operand) = n.children().find(|c| !c.is_token()) else {
             return unsupported(n, "an operator with a missing operand");
         };
+        // on an operand other than a number: its trait's member
+        // (`ops.trait.logic`)
+        if self.body.calls.contains_key(&n.index()) {
+            let (sig, callee) = self.any_callee(n)?;
+            let args = vec![self.term(operand)?];
+            let needs = self.call_needs(n, sig, &callee.types)?;
+            return Ok(t::ExprKind::Call {
+                callee,
+                args,
+                needs,
+            });
+        }
         let (op, arg) = match token {
             "!" if {
                 let ty = self.expr_ty(n)?;

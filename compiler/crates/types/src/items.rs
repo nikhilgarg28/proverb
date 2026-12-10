@@ -326,6 +326,9 @@ pub struct Sigs {
     pub(crate) checked_programs: crate::queries::CheckedPrograms,
     #[serde(skip)]
     pub(crate) invalid_associated_traits: std::collections::HashSet<ItemId>,
+    /// The traits that require themselves (`core.check.trait.acyclic`):
+    /// no query runs over a program that holds one.
+    pub(crate) self_requiring_traits: std::collections::HashSet<ItemId>,
     #[serde(skip)]
     pub(crate) short_heads: std::sync::Arc<crate::associated::HeadIndex>,
     pub target: proverb_target::Target,
@@ -1073,11 +1076,33 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             self.unknown()
         }
     }
-    fn bounds(&mut self) -> Vec<TraitApplication> {
+    /// The trait bounds of a declaration: its generic parameters' bounds,
+    /// then the predicates of its `where` clause, whatever their receiver
+    /// (`gen.trait.assoc-bound`).
+    fn bounds(&mut self, decl: Node<'r>) -> Vec<TraitApplication> {
         let mut out = vec![];
         for (i, p) in self.generics.iter().enumerate() {
             let receiver = self.interner.mk(Kind::Param(i as u32));
             out.extend(self.requirements(receiver, &p.bound_nodes));
+        }
+        for predicate in decl
+            .child(K::WhereClause)
+            .into_iter()
+            .flat_map(|w| w.children())
+            .filter(|w| w.kind() == K::WherePred)
+        {
+            let Some(receiver) = predicate.children().find(|c| is_type_node(c.kind())) else {
+                continue;
+            };
+            let receiver = self.ty(receiver);
+            let nodes = predicate
+                .child(K::Bounds)
+                .into_iter()
+                .flat_map(|b| b.children())
+                .filter(|b| b.kind() == K::Bound)
+                .map(|b| b.index())
+                .collect::<Vec<_>>();
+            out.extend(self.requirements(receiver, &nodes));
         }
         out
     }
@@ -2325,7 +2350,7 @@ fn collect_file(
                 _ => {}
             }
         }
-        let bounds = lower.bounds();
+        let bounds = lower.bounds(decl);
         sigs.adts.insert(
             id,
             AdtSig {
@@ -2446,7 +2471,7 @@ fn collect_file(
             arguments,
         };
         lower.trait_context = Some(app.clone());
-        let mut bounds = lower.bounds();
+        let mut bounds = lower.bounds(decl);
         let inherited = decl
             .child(K::Bounds)
             .into_iter()
@@ -2871,7 +2896,7 @@ fn implementation(
         }),
         _ => None,
     };
-    let bounds = lower.bounds();
+    let bounds = lower.bounds(n);
     let associated = lower.associated(n, None);
     // A class is derived by the compiler, never implemented
     // (`types.class.derive.compiler`).
@@ -3165,7 +3190,7 @@ fn function(
                         Kind::Std(Std::Alive | Std::Deed, _)
                     )
                 }));
-    let bounds = lower.bounds();
+    let bounds = lower.bounds(n);
     let mut record_entries = |clause| {
         contract_entries(n, clause)
             .enumerate()

@@ -1,0 +1,22 @@
+// A run-time struct's or enum's model is read part by part at the parts'
+// models (RFC 0044 T6): a part written at its run-time type is not one.
+use std::logical::ModelOf;
+
+enum Opt<T> { No, Yes(T) }
+
+struct R<T> { start: T, end: T }
+
+struct Pair<T>(T, T);
+
+logic fn yes(n: Nat) -> ModelOf<Opt<u8>> { Opt::Yes(n) }
+logic fn bad_payload() -> ModelOf<Opt<u8>> { Opt::Yes(true) }
+logic fn bad_field(b: bool) -> ModelOf<R<u8>> { R { start: b, end: 0 } }
+logic fn bad_pair() -> ModelOf<Pair<u8>> { Pair(1, false) }
+logic fn start(r: ModelOf<R<u8>>) -> bool { r.start }
+logic fn no(o: ModelOf<Opt<u8>>) -> Nat {
+    match o {
+        Opt::Yes(x) => x,
+    }
+}
+
+fn main() -> u32 { 0 }

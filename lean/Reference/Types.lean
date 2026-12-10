@@ -1022,6 +1022,32 @@ def boundsOf (w : World) (sc : TyScope) : Array TraitApplication := Id.run do
       out := out.push { key, receiver := .param i, arguments }
   return out
 
+/-- The trait a written bound requires of `receiver`, if it names one. -/
+def boundApplication (w : World) (sc : TyScope) (receiver : Ty) (b : Nat) : Option TraitApplication := do
+  let tf := w.files[sc.file]!
+  let f := tf.src
+  let path ← f.child b "PathType"
+  let (names, args) := segments f path
+  let name ← names.back?
+  let some (.item key) := tf.names[name]? | none
+  guard (w.kinds[key]? == some "TraitItem")
+  return { key, receiver, arguments := readTraitArguments w sc key ((args.map f.nodes).getD #[]) receiver }
+
+/-- The trait bounds of a declaration: its generic parameters' bounds, then
+the predicates of its `where` clause, whatever their receiver
+(`gen.trait.assoc-bound`). -/
+def declarationBounds (w : World) (sc : TyScope) (decl : Nat) : Array TraitApplication := Id.run do
+  let f := w.files[sc.file]!.src
+  let mut out := boundsOf w sc
+  for p in ((f.child decl "WhereClause").map f.nodes).getD #[] do
+    if f.kind p != "WherePred" then continue
+    let some r := (f.nodes p).find? (fun c => isType (f.kind c)) | continue
+    let receiver := readTy w sc r
+    for b in ((f.child p "Bounds").map f.nodes).getD #[] do
+      if f.kind b != "Bound" then continue
+      if let some a := boundApplication w sc receiver b then out := out.push a
+  return out
+
 def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : Option Ty) (traitContext : Option TraitApplication := none) : FnSig :=
   Id.run do
   let f := w.files[fi]!.src

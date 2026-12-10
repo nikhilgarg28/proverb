@@ -216,7 +216,8 @@ partial def directProjection (w : World) (s : FnSig) : Nat → Ty → Ty
     | t => t
 
 /-- The structural model of a type no `Model` implementation replaces
-(`types.logical.model.structural`); `none` where it is not known here. -/
+(`types.logical.model.structural`); `none` where it is not known here: a
+parameter, a projection, and a runtime struct or enum. -/
 partial def structuralModel (w : World) (s : FnSig) (fuel : Nat) (member : String) (t : Ty) : Option Ty :=
   let parts (ts : List Ty) : Option (List Ty) := ts.mapM (modelOf w s fuel member)
   match t with
@@ -230,8 +231,10 @@ partial def structuralModel (w : World) (s : FnSig) (fuel : Nat) (member : Strin
     let e ← modelOf w s fuel member e
     some (.adt list [e])
   | .adt k ts =>
+    -- a runtime struct's or enum's model stays its projection over its
+    -- runtime arguments, its parts read at their models (RFC 0044 T6)
     match w.adts[k]? with
-    | some a => if hasClass w a.file a.node "Logical" then some t else (parts ts).map (.adt k)
+    | some a => if hasClass w a.file a.node "Logical" then some t else none
     | none => none
   | .nat | .logicInt | .prop | .proof | .arrow .. => some t
   | _ => none
@@ -459,6 +462,48 @@ def logical {α : Type} (k : B α) : B α := do
 def instantiate (gens : Array Generic) : B (Array Ty) :=
   gens.mapM fun _ => fresh
 
+/-- `<S<A..> as Model>::M` for a runtime struct or enum `S` whose model is
+structural (`types.logical.model.structural`, RFC 0044 T6): `S`'s key and
+arguments. -/
+def modelView (t : Ty) : B (Option (String × List Ty)) := do
+  let w := (← read).w
+  match ← shallow (← resolvedType t) with
+  | .assoc key _ [r] =>
+    if w.lang.get? "model" != some key then return none
+    match ← shallow r with
+    | .adt k ts =>
+      match w.adts[k]? with
+      | some a => return if hasClass w a.file a.node "Logical" then none else some (k, ts)
+      | none => return none
+    | _ => return none
+  | _ => return none
+
+/-- The arguments of struct or enum `key` built or matched where `exp` is
+expected: those of its structural model if `exp` is one, with `true`;
+fresh ones otherwise. -/
+def adtArguments (key : String) (gens : Array Generic) (exp : Option Ty) : B (Array Ty × Bool) := do
+  if let some e := exp then
+    if let some (k, ts) ← modelView e then
+      if k == key then return (ts.toArray, true)
+  return (← instantiate gens, false)
+
+/-- A part of a struct or enum as read in its structural model: the
+part's model. -/
+def partModel (t : Ty) : B Ty := do
+  let w := (← read).w
+  match w.lang.get? "model" with
+  | some model => match modelMember w model with
+    | some m => resolvedType (.assoc model m [t])
+    | none => return t
+  | none => return t
+
+/-- What a constructor expects where logical code expects a structural
+model: that model; nothing otherwise. -/
+def modelExpected (exp : Option Ty) : B (Option Ty) := do
+  let some e := exp | return none
+  if !(← get).logic then return none
+  return if (← modelView e).isSome then some e else none
+
 /-- Whether a parameter occurs in an ordinary parameter's type, outside any
 associated type (`fn.contract.determined`). -/
 partial def occurs (i : Nat) : Ty → Bool
@@ -681,8 +726,15 @@ def endValue (f : SFile) (e : Nat) : B (Option ConstValue) := do
     | _ => return none
   | _ => return none
 
-/-- What the values of a type are, for usefulness. -/
-def shapeOf (t : Ty) : B (Usefulness.Shape Ty) := do
+/-- A type as patterns see it: a runtime struct's or enum's structural
+model is matched as the type is (`shapeOf`). -/
+def patternTy (t : Ty) : B Ty := do
+  match ← modelView t with
+  | some (k, ts) => return .adt k ts
+  | none => shallow t
+
+/-- What the values of a type are, for usefulness, as written. -/
+def ownShape (t : Ty) : B (Usefulness.Shape Ty) := do
   match ← shallow t with
   | .bool => return .variants [[], []]
   | .never => return .variants []
@@ -700,6 +752,18 @@ def shapeOf (t : Ty) : B (Usefulness.Shape Ty) := do
     return .single (a.fields.toList.map fun fl =>
       if fl.logical then Ty.unknown else fl.ty.subst args.toArray)
   | _ => return .opaque
+
+/-- What the values of a type are, for usefulness. A runtime struct's or
+enum's structural model is matched as the type is, its parts read at
+their models (RFC 0044 T6). -/
+def shapeOf (t : Ty) : B (Usefulness.Shape Ty) := do
+  let some (k, ts) ← modelView t | ownShape t
+  let models (us : List Ty) : B (List Ty) :=
+    us.mapM fun u => if u == .unknown then pure u else partModel u
+  match ← ownShape (.adt k ts) with
+  | .variants vs => return .variants (← vs.mapM models)
+  | .single us => return .single (← models us)
+  | sh => return sh
 
 /-- The variant a pattern's path names. -/
 def variantOf (f : SFile) (p : Nat) : B (Option (String × Nat)) := do
@@ -785,7 +849,7 @@ partial def lowerPat (p : Nat) (t : Ty) : StateT Bool B Usefulness.Pat := do
       | .single parts => return .ctor .single (← positional subs parts)
       | _ => reported
   | "StructPat" =>
-    let .adt key _ ← shallow t | reported
+    let .adt key _ ← patternTy t | reported
     let .single parts ← shapeOf t | reported
     let some a := (← read).w.adts[key]? | reported
     let mut fields := Array.replicate parts.length Usefulness.Pat.wild
@@ -976,7 +1040,7 @@ partial def droppedPart (p : Nat) (t : Ty) : B (Option Nat) := do
     | .single parts => positionalDropped subs parts
     | _ => return none
   | "StructPat" =>
-    let .adt key _ ← shallow t | return none
+    let .adt key _ ← patternTy t | return none
     let .single parts ← shapeOf t | return none
     let some a := (← read).w.adts[key]? | return none
     let mut named := Array.replicate parts.length false
@@ -1407,7 +1471,7 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     return t
   -- a bare name written as an index term, `A::Bound<p>`
   | "PathExpr" | "PathType" =>
-    let t ← pathValue n
+    let t ← pathValue n (← modelExpected exp)
     expect n t exp
     return t
   | "TupleExpr" =>
@@ -1704,7 +1768,7 @@ partial def literal (n : Nat) (exp : Option Ty) (negative : Bool := false) : B T
   return t
 
 /-- A path used as a value. -/
-partial def pathValue (n : Nat) : B Ty := do
+partial def pathValue (n : Nat) (mexp : Option Ty := none) : B Ty := do
   let f ← file
   let w := (← read).w
   let some last := (pathToks f n).back? | return .error
@@ -1755,8 +1819,10 @@ partial def pathValue (n : Nat) : B Ty := do
     | some a =>
       match a.variants[v]? with
       | some (_, []) =>
-        let args ← instantiate a.generics
-        return .adt key args.toList
+        let (args, model) ← adtArguments key a.generics mexp
+        match model, mexp with
+        | true, some e => return e
+        | _, _ => return .adt key args.toList
       | some _ =>
         -- a variant that holds a payload is written with it
         report "P0209" last
@@ -2580,7 +2646,8 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
       if let some i := w.fnOf[key]? then return ← callSig n w.fns[i]! false exp
       if let some a := (w.adts[key]?).filter (·.tuple) then
         -- `Name(e, ..)`: a tuple struct built by position (`types.struct.tuple.literal`)
-        let vs ← instantiate a.generics
+        let mexp ← modelExpected exp
+        let (vs, model) ← adtArguments key a.generics mexp
         let given := ((f.child n "Args").map f.nodes).getD #[]
         if given.size != a.fields.size then report "P0205" ((f.child n "Args").getD n)
         for (g, i) in given.zipIdx do
@@ -2589,8 +2656,12 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
           | some fl =>
             checkVisibility fl.vis a.file g
             if fl.logical then let _ ← expr g none
-            else let _ ← expr g (some (fl.ty.subst vs))
-        let t := Ty.adt key vs.toList
+            else
+              let u := fl.ty.subst vs
+              let _ ← expr g (some (← if model then partModel u else pure u))
+        let t := match model, mexp with
+          | true, some e => e
+          | _, _ => Ty.adt key vs.toList
         expect n t exp
         return t
       if w.adts.contains key then
@@ -2600,8 +2671,13 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
         return .error
     | .variant key v =>
       if let some a := w.adts[key]? then
-        let vs ← instantiate a.generics
+        let mexp ← modelExpected exp
+        let (vs, model) ← adtArguments key a.generics mexp
         let payload := (a.variants[v]?.map (·.2)).getD []
+        -- a variant of a structural model holds its parts' models
+        let parts ← payload.mapM fun u => do
+          let u := u.subst vs
+          if model then partModel u else pure u
         let mut bad := false
         if let some al := f.child n "Args" then
           for g in f.nodes al do
@@ -2613,16 +2689,20 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
           if let some al := f.child n "Args" then
             let given := f.nodes al
             if given.size != payload.length then report "P0201" n
-            for (g, u) in given.toList.zip (payload ++ List.replicate given.size .unknown) do
+            for (g, u) in given.toList.zip (parts ++ List.replicate given.size .unknown) do
               if f.kind g == "RefExpr" then
                 let _ ← expr (f.nodes g)[0]! none
                 record g .error
-              else let _ ← expr g (some (u.subst vs))
-          let t := Ty.adt key (vs.toList.map fun _ => Ty.error)
+              else let _ ← expr g (some u)
+          let t := match model, mexp with
+            | true, some e => e
+            | _, _ => Ty.adt key (vs.toList.map fun _ => Ty.error)
           expect n t exp
           return t
-        args n (payload.toArray.map fun t => (Mode.val, t.subst vs))
-        let t := Ty.adt key vs.toList
+        args n (parts.toArray.map fun t => (Mode.val, t))
+        let t := match model, mexp with
+          | true, some e => e
+          | _, _ => Ty.adt key vs.toList
         expect n t exp
         return t
     | .member =>
@@ -2744,6 +2824,19 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
   -- pointer, a function of `std` still to be written
   let ty ← expr callee none
   match ← shallow ty with
+  -- a proof of a `forall` applied to values: a proof of its body at them,
+  -- whose proposition the kernel finds (`logic.prop.forall`)
+  | .proof =>
+    let was := (← get).logic
+    modify fun st => { st with logic := true }
+    -- each argument is a term, its type as found: a number nothing fixes
+    -- is a `Nat` (`types.logical`)
+    if let some a := f.child n "Args" then
+      for g in f.nodes a do
+        let _ ← expr g none
+    modify fun st => { st with logic := was }
+    expect n .proof exp
+    return .proof
   | .int _ | .float _ | .bool | .char | .str | .tuple _ | .array .. | .adt .. | .ptr _ =>
     report "P0209" ((pathToks f callee).back?.getD callee)
     unknownArgs n
@@ -2938,7 +3031,12 @@ partial def fieldOf (n : Nat) : B Ty := do
   let rt ← resolvedType rt
   let some tok := (f.children n).find? (fun c => f.kind c == "Ident" || f.kind c == "Int") | return .error
   let name := f.text tok
-  match ← shallow rt with
+  -- a field of a structural model is the field's model
+  let view ← modelView rt
+  let rt ← match view with
+    | some (k, ts) => pure (Ty.adt k ts)
+    | none => shallow rt
+  match rt with
   | .tuple ts =>
     match name.toNat? >>= (ts[·]?) with
     | some t => return t
@@ -2951,7 +3049,9 @@ partial def fieldOf (n : Nat) : B Ty := do
       match a.fields.find? (·.name == name) with
       | some fl =>
         checkVisibility fl.vis a.file tok
-        return fl.ty.subst as.toArray
+        let t := fl.ty.subst as.toArray
+        if view.isSome then return ← partModel t
+        return t
       | none =>
         report "P0203" tok
         return .error
@@ -2996,7 +3096,8 @@ partial def structLit (n : Nat) (exp : Option Ty) : B Ty := do
     report "P0209" last
     fields (fun _ => some .unknown)
     return .error
-  let vs ← instantiate a.generics
+  let mexp ← modelExpected exp
+  let (vs, model) ← adtArguments key a.generics mexp
   let mut seen : Std.HashMap String Unit := {}
   for fi in f.nodes n do
     if f.kind fi != "FieldInit" then continue
@@ -3007,6 +3108,7 @@ partial def structLit (n : Nat) (exp : Option Ty) : B Ty := do
     if !(a.fields.any (·.name == name)) then report "P0205" tok
     if let some fl := a.fields.find? (·.name == f.text tok) then checkVisibility fl.vis a.file tok
     let fty := ((a.fields.find? (·.name == f.text tok)).map (·.ty.subst vs)).getD .unknown
+    let fty ← if model && fty != .unknown then partModel fty else pure fty
     match (f.nodes fi)[0]? with
     | some e => let _ ← expr e (some fty)
     | none =>
@@ -3019,7 +3121,9 @@ partial def structLit (n : Nat) (exp : Option Ty) : B Ty := do
   -- Erasure never supplies a field: logical witnesses, proofs and
   -- permissions have exactly the same explicit-presence requirement (T6).
   if a.fields.any (fun fl => !seen.contains fl.name) then report "P0205" n
-  let t := Ty.adt key vs.toList
+  let t := match model, mexp with
+    | true, some e => e
+    | _, _ => Ty.adt key vs.toList
   expect n t exp
   return t
 
@@ -3186,8 +3290,9 @@ partial def pattern (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
         if !(← unify ct t) then report "P0200" n
     | .variant key _ =>
       if let some a := w.adts[key]? then
-        let vs ← instantiate a.generics
-        if !(← unify (.adt key vs.toList) t) then report "P0200" n
+        -- a variant of a structural model is matched at that model
+        let (vs, model) ← adtArguments key a.generics (some t)
+        if !model && !(← unify (.adt key vs.toList) t) then report "P0200" n
     -- a later alternative's name for the first's local (`ops.pat.or`):
     -- the same type in each
     | .loc d _ =>
@@ -3280,34 +3385,38 @@ partial def patternOf (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
       let named := (subs.filter (fun p => f.kind p != "RestPat")).size
       let rest := subs.any (fun p => f.kind p == "RestPat")
       let before := (subs.toList.takeWhile (fun p => f.kind p != "RestPat")).length
-      let positional (payload : List Ty) (vs : Array Ty) : B Unit := do
+      let positional (payload : List Ty) (vs : Array Ty) (model : Bool) : B Unit := do
         for (p, i) in subs.zipIdx do
           if f.kind p == "RestPat" then continue
           let slot := if i < before then some i
             else if payload.length + i >= subs.size then some (payload.length + i - subs.size) else none
-          if let some u := slot.bind (payload[·]?) then pattern p (u.subst vs) mode
+          if let some u := slot.bind (payload[·]?) then
+            -- a part of a structural model is the part's model
+            let u := u.subst vs
+            let u ← if model && u != .unknown then partModel u else pure u
+            pattern p u mode
       let wrong (len : Nat) : Bool := named != len && (!rest || named > len)
       match ← nameOf last with
       | .variant key v =>
         match w.adts[key]? with
         | some a =>
-          let vs ← instantiate a.generics
-          if !(← unify (.adt key vs.toList) t) then report "P0200" n
+          let (vs, model) ← adtArguments key a.generics (some t)
+          if !model && !(← unify (.adt key vs.toList) t) then report "P0200" n
           let payload := (a.variants[v]?.map (·.2)).getD []
           if f.kind n == "TupleStructPat" &&
               ((payload.isEmpty && !subs.isEmpty) || wrong payload.length) then report "P0201" n
           if f.kind n == "PathPat" && !payload.isEmpty then report "P0201" n
-          positional payload vs
+          positional payload vs model
         | none => for p in subs do pattern p .unknown mode
       | .item key =>
         match (w.adts[key]?).filter (·.tuple) with
         | some a =>
           -- `Name(p, ..)`: a tuple struct taken apart by position
-          let vs ← instantiate a.generics
-          if !(← unify (.adt key vs.toList) t) then report "P0200" n
+          let (vs, model) ← adtArguments key a.generics (some t)
+          if !model && !(← unify (.adt key vs.toList) t) then report "P0200" n
           for fl in a.fields do checkVisibility fl.vis a.file last
           if wrong a.fields.size then report "P0205" n
-          positional (a.fields.toList.map fun fl => if fl.logical then Ty.unknown else fl.ty) vs
+          positional (a.fields.toList.map fun fl => if fl.logical then Ty.unknown else fl.ty) vs model
         | none => for p in subs do pattern p .unknown mode
       | _ => for p in subs do pattern p .unknown mode
     | none => for p in subs do pattern p .unknown mode
@@ -3318,12 +3427,15 @@ partial def patternOf (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
       | some last => match ← nameOf last with
         | .item key => match w.adts[key]? with
           | some a =>
-            let vs ← instantiate a.generics
-            if !(← unify (.adt key vs.toList) t) then report "P0200" n
+            let (vs, model) ← adtArguments key a.generics (some t)
+            if !model && !(← unify (.adt key vs.toList) t) then report "P0200" n
             for fp in f.nodes n do
               if let some tok := f.child fp "Ident" then
                 if let some fl := a.fields.find? (·.name == f.text tok) then checkVisibility fl.vis a.file tok
-            pure (some (a.fields.map fun fl => (fl.name, fl.ty.subst vs)))
+            let fields ← a.fields.mapM fun fl => do
+              let u := fl.ty.subst vs
+              return (fl.name, ← if model then partModel u else pure u)
+            pure (some fields)
           | none => pure none
         -- a variant's payload is positional (`types.enum`)
         | .variant .. => do report "P0205" n; pure none
@@ -3603,7 +3715,7 @@ def checkStruct (w : World) (a : Adt) : Option (Except String BSt) := do
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0235", "P0236", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246"]
+   "P0219", "P0220", "P0221", "P0222", "P0235", "P0236", "P0247", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool
@@ -3663,6 +3775,255 @@ def defaultErrors (w : World) (sc : TyScope) (own : Nat) (bounds : Array TraitAp
       | .ok (some _) => out := out.push ("P0225", d)
       | _ => pure ()
   return out
+
+/-! ## Termination of implementations by their form (RFC 0044)
+
+An implementation's bounds and the projections its associated types name
+are below its head (`core.check.impl.founded`,
+`core.check.impl.founded.assoc`), and the traits a trait requires never
+lead back to it (`core.check.trait.acyclic`). -/
+
+namespace Founded
+
+/-- A type's size and how often each type parameter occurs in it. -/
+structure Measure where
+  size : Nat := 0
+  occurs : Array Nat := #[]
+  deriving Inhabited
+
+def Measure.add (a b : Measure) : Measure :=
+  let n := max a.occurs.size b.occurs.size
+  {size := a.size + b.size, occurs := (Array.range n).map fun i => a.occurs.getD i 0 + b.occurs.getD i 0}
+
+/-- The first parameter that occurs in `a` more often than in `b`. -/
+def Measure.moreOften (a b : Measure) : Option Nat :=
+  (List.range a.occurs.size).find? fun i => a.occurs.getD i 0 > b.occurs.getD i 0
+
+def Measure.smaller (a b : Measure) : Bool := a.size < b.size && (a.moreOften b).isNone
+def Measure.notLarger (a b : Measure) : Bool := a.size ≤ b.size && (a.moreOften b).isNone
+
+/-- The size of a type: the names and type parameters written in it, each
+occurrence counted; logical arguments count nothing. -/
+partial def measure (gs : Array Generic) : Ty → Measure
+  | .param i =>
+    if (gs[i]?).all (·.kind == .type) then {size := 1, occurs := (Array.replicate (i+1) 0).set! i 1}
+    else {}
+  | .tuple ts | .adt _ ts | .assoc _ _ ts => ts.foldl (fun m t => m.add (measure gs t)) {size := 1}
+  | .array e _ | .slice e | .ptr e => ({size := 1} : Measure).add (measure gs e)
+  | .arrow a b => (({size := 1} : Measure).add (measure gs a)).add (measure gs b)
+  | _ => {size := 1}
+
+def measureAll (gs : Array Generic) (ts : List Ty) : Measure :=
+  ts.foldl (fun m t => m.add (measure gs t)) {}
+
+/-- Whether a type names an associated type. -/
+partial def namesAssociated : Ty → Bool
+  | .assoc .. => true
+  | .tuple ts | .adt _ ts => ts.any namesAssociated
+  | .array e _ | .slice e | .ptr e => namesAssociated e
+  | .arrow a b => namesAssociated a || namesAssociated b
+  | _ => false
+
+/-- A goal `X, B..` is below a head `H, A..`: its receiver is smaller, or no
+larger with the whole goal smaller. -/
+def below (gs : Array Generic) (goal head : List Ty) : Bool :=
+  let x := measure gs (goal.headD .unknown)
+  let h := measure gs (head.headD .unknown)
+  x.smaller h || (x.notLarger h && (measureAll gs goal).smaller (measureAll gs head))
+
+/-- The type parameters a list of types names. -/
+def params (gs : Array Generic) (ts : List Ty) : List Nat :=
+  let m := measureAll gs ts
+  (List.range m.occurs.size).filter (m.occurs.getD · 0 > 0)
+
+/-- A trait's declaration and scope: `Self`, then its own parameters. -/
+def traitScope (w : World) (key : String) : Option (Nat × Nat × TyScope) := do
+  let (fi, decl) ← w.locate key
+  let gs := genericsOf w fi decl
+  let selfParam : Generic := {decl := w.files[fi]!.src.elems.size, name := "Self", kind := .type}
+  let selfApp : TraitApplication :=
+    {key, receiver := .param 0, arguments := (Array.range gs.size).map (fun i => .param (i+1))}
+  let sc : TyScope := {file := fi, generics := #[selfParam] ++ gs, selfTy := some (.param 0),
+                       traitContext := some selfApp}
+  return (fi, decl, sc)
+
+/-- What a trait requires of `Self`: its parameters' bounds, its `where`
+clause and its supertraits. -/
+def traitBounds (w : World) (key : String) : Array TraitApplication := Id.run do
+  let some (fi, decl, sc) := traitScope w key | return #[]
+  let f := w.files[fi]!.src
+  let mut out := declarationBounds w sc decl
+  for b in ((f.child decl "Bounds").map f.nodes).getD #[] do
+    if f.kind b != "Bound" then continue
+    if let some a := boundApplication w sc (.param 0) b then out := out.push a
+  return out
+
+def instanceScope (i : TraitInstance) : TyScope :=
+  {file := i.file, generics := i.generics, selfTy := some i.application.receiver, traitContext := some i.application}
+
+def substApp (args : Array Ty) (a : TraitApplication) : TraitApplication :=
+  {a with receiver := a.receiver.subst args, arguments := a.arguments.map (·.subst args)}
+
+/-- Whether an associated type definition names only projections below
+the head (`core.check.impl.founded.assoc`). -/
+partial def definitionOk (gs : Array Generic) (head : List Ty) : Ty → Bool
+  | .assoc _ _ goal => !goal.any namesAssociated && below gs goal head
+  | .tuple ts | .adt _ ts => ts.all (definitionOk gs head)
+  | .array e _ | .slice e | .ptr e => definitionOk gs head e
+  | .arrow a b => definitionOk gs head a && definitionOk gs head b
+  | _ => true
+
+/-- What the checks below read many times, read once: each trait's
+requirements, each implementation's bounds, and the implementations of
+each trait. -/
+structure Tables where
+  traits : Std.HashMap String (Array TraitApplication)
+  bounds : Array (Array TraitApplication)
+  byTrait : Std.HashMap String (Array Nat)
+
+def tables (w : World) : Tables := Id.run do
+  let mut traits : Std.HashMap String (Array TraitApplication) := {}
+  for (k, kind) in w.kinds.toList do
+    if kind == "TraitItem" then traits := traits.insert k (traitBounds w k)
+  let mut byTrait : Std.HashMap String (Array Nat) := {}
+  for j in [:w.instances.size] do
+    let key := w.instances[j]!.application.key
+    byTrait := byTrait.insert key ((byTrait.getD key #[]).push j)
+  return {traits, byTrait,
+          bounds := w.instances.map fun i => declarationBounds w (instanceScope i) i.node}
+
+/-- The form checks of each implementation, as (file, code, node), and the
+traits whose implementations define an associated type against the rule. -/
+def check (w : World) (tb : Tables) : Array (Nat × String × Nat) × List String := Id.run do
+  let mut out := #[]
+  let mut rejected : List String := []
+  for ix in [:w.instances.size] do
+    let i := w.instances[ix]!
+    let f := w.files[i.file]!.src
+    let gs := i.generics
+    let head := i.application.receiver :: i.application.arguments.toList
+    if head.any namesAssociated then
+      out := out.push (i.file, "P0236", i.node); continue
+    let headParams := params gs head
+    for b in tb.bounds[ix]! do
+      let goal := b.receiver :: b.arguments.toList
+      if goal.any namesAssociated || (params gs goal).any (!headParams.contains ·) || !below gs goal head then
+        out := out.push (i.file, "P0236", i.node)
+    let own := (((f.child i.node "ItemList").map f.nodes).getD #[]).filter (f.kind · == "TypeItem")
+    let ownNames := own.filterMap fun m => (f.child m "Ident").map f.text
+    for m in own do
+      let some v := (f.nodes m).find? (fun c => isType (f.kind c)) | continue
+      if !definitionOk gs head (readTy w (instanceScope i) v) then
+        out := out.push (i.file, "P0236", v)
+        rejected := i.application.key :: rejected
+    -- the trait's defaults it takes
+    let some (tfi, tdecl, tsc) := traitScope w i.application.key | continue
+    let tf := w.files[tfi]!.src
+    for d in ((tf.child tdecl "ItemList").map tf.nodes).getD #[] do
+      if tf.kind d != "TypeItem" then continue
+      let some name := (tf.child d "Ident").map tf.text | continue
+      if ownNames.contains name then continue
+      let some v := (tf.nodes d).find? (fun c => isType (tf.kind c)) | continue
+      if !definitionOk gs head ((readTy w tsc v).subst head.toArray) then
+        out := out.push (i.file, "P0236", i.node)
+        rejected := i.application.key :: rejected
+  return (out, rejected)
+
+/-- `core.check.trait.acyclic`: the traits a trait requires never lead back
+to it (`P0247`), as (file, code, node). -/
+def acyclic (w : World) (tb : Tables) : Array (Nat × String × Nat) := Id.run do
+  let edges : Std.HashMap String (List String) := tb.traits.fold (init := {}) fun m k bs =>
+    m.insert k (bs.toList.map (·.key) |>.filter tb.traits.contains)
+  let mut out := #[]
+  for (k, _) in w.kinds.toList do
+    if !tb.traits.contains k then continue
+    let mut seen : Std.HashSet String := {}
+    let mut todo := edges.getD k []
+    while !todo.isEmpty && !seen.contains k do
+      let next := todo.filter (!seen.contains ·)
+      seen := next.foldl (·.insert ·) seen
+      todo := next.flatMap (edges.getD · [])
+    if !seen.contains k then continue
+    let some (fi, decl) := w.locate k | continue
+    out := out.push (fi, "P0247", (w.files[fi]!.src.child decl "Ident").getD decl)
+  return out
+
+def normalApp (w : World) (s : FnSig) (a : TraitApplication) : TraitApplication :=
+  {a with receiver := directProjection w s 65 a.receiver,
+          arguments := a.arguments.map (directProjection w s 65)}
+
+/-- `actual` is `pattern` with its parameters replaced, the replacements
+recorded. -/
+partial def matchTy (p a : Ty) (sub : Array (Option Ty)) : Option (Array (Option Ty)) :=
+  let lists (ps as : List Ty) : Option (Array (Option Ty)) :=
+    if ps.length != as.length then none
+    else (ps.zip as).foldlM (fun sub (p, a) => matchTy p a sub) sub
+  match p, a with
+  | .param i, _ =>
+    match sub[i]? with
+    | some none => some (sub.set! i (some a))
+    | some (some t) => if t == a then some sub else none
+    | none => none
+  | .tuple ps, .tuple as => lists ps as
+  | .adt x ps, .adt y as => if x == y then lists ps as else none
+  | .assoc x m ps, .assoc y n as => if x == y && m == n then lists ps as else none
+  | .ptr p, .ptr a | .slice p, .slice a => matchTy p a sub
+  | .array p n, .array a m => if n == m then matchTy p a sub else none
+  | _, _ => if p == a then some sub else none
+
+/-- Assume each bound and what its trait requires, in turn, normalized. -/
+partial def assume (w : World) (tb : Tables) (s : FnSig) :
+    List TraitApplication → Array TraitApplication → Array TraitApplication
+  | [], out => out
+  | b :: rest, out =>
+    if out.contains b || out.size > 256 then assume w tb s rest out
+    else
+      let args := #[b.receiver] ++ b.arguments
+      let more := (tb.traits.getD b.key #[]).toList.map (substApp args)
+      assume w tb s (more.reverse ++ rest) (out.push (normalApp w s b))
+
+/-- Whether a requirement holds by single lookups: an assumed bound, or the
+implementation whose head matches with its own bounds holding in turn. -/
+partial def holds (w : World) (tb : Tables) (s : FnSig) (assumed : Array TraitApplication)
+    (goal : TraitApplication) : Nat → Bool
+  | 0 => false
+  | fuel+1 =>
+    if w.lang.get? "model" == some goal.key then true else
+    let goal := normalApp w s goal
+    if assumed.contains goal then true else
+    let actual := goal.receiver :: goal.arguments.toList
+    (tb.byTrait.getD goal.key #[]).any fun jx =>
+      let j := w.instances[jx]!
+      j.application.arguments.size == goal.arguments.size &&
+      let pattern := j.application.receiver :: j.application.arguments.toList
+      match (pattern.zip actual).foldlM (fun sub (p, a) => matchTy p a sub)
+          (Array.replicate j.generics.size none) with
+      | none => false
+      | some sub =>
+        match (sub.zip j.generics).mapM (fun (t, g) => t.orElse fun _ => if g.kind != .type then some .unknown else none) with
+        | none => false
+        | some args => tb.bounds[jx]!.all fun b => holds w tb s assumed (substApp args b) fuel
+
+/-- Each requirement of an implementation's trait met where the
+implementation is declared, by its own bounds or by implementations
+(`P0225`), as (file, code, node). -/
+def requirements (w : World) (tb : Tables) : Array (Nat × String × Nat) := Id.run do
+  let mut out := #[]
+  for ix in [:w.instances.size] do
+    let i := w.instances[ix]!
+    let required := tb.traits.getD i.application.key #[]
+    if required.isEmpty then continue
+    let some (_, _, tsc) := traitScope w i.application.key | continue
+    if tsc.generics.size - 1 != i.application.arguments.size then continue
+    -- a signature inside the implementation, so its own projections are known
+    let s : FnSig := {(default : FnSig) with file := i.file, node := i.node + 1}
+    let assumed := assume w tb s tb.bounds[ix]!.toList.reverse #[]
+    let head := #[i.application.receiver] ++ i.application.arguments
+    for r in required do
+      if !holds w tb s assumed (substApp head r) 257 then out := out.push (i.file, "P0225", i.node)
+  return out
+
+end Founded
 
 /-- Whether a type holds something not understood here. -/
 partial def unclearTy : Ty → Bool
@@ -3809,16 +4170,12 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
     let skipped := (pos, stop, f.line pos, f.line (stop - 1),
       "implementation head uses a type not represented by structural coherence checking", true)
     out := out.modify fi fun r => { r with skipped := r.skipped.push skipped }
-  let cycles := Queries.declarationCycles w
-  w := {w with invalidAssociated := cycles.invalidTraits}
-  for path in cycles.paths do
-    if let some (fi,pos) := path.head? then
-      out := out.modify fi fun r => {r with errors := r.errors.push ("P0236",w.files[fi]!.src.line pos)}
-  for (fi,pos,why) in cycles.unsupported do
-    let f := w.files[fi]!.src
-    let stop := f.elems[pos]!.next
-    let skipped := (pos,stop,f.line pos,f.line (stop-1),"associated-definition checking: " ++ why,true)
-    out := out.modify fi fun r => {r with skipped := r.skipped.push skipped}
+  -- termination of implementations by their form (RFC 0044)
+  let tb := Founded.tables w
+  let (founded, rejected) := Founded.check w tb
+  w := {w with invalidAssociated := rejected}
+  for (fi, code, pos) in founded ++ Founded.acyclic w tb ++ Founded.requirements w tb do
+    out := out.modify fi fun r => {r with errors := r.errors.push (code, w.files[fi]!.src.line pos)}
   -- the defaults of generic parameters (`gen.param.default.check`)
   for (_, a) in w.adts.toList do
     let sc : TyScope := {file := a.file, generics := a.generics, selfTy := none}

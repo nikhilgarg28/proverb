@@ -45,6 +45,21 @@ only the current rules; the history lives here.
   `matches!` with each name tied; a fully named arm proves `s === p`
   (was `s == p`) (`ops.match.named`). Every arm knows its proposition
   (`ops.match.facts`).
+### Termination of implementations by their form ([RFC 0044](design/rfcs/0044-impl-termination.md))
+
+- An implementation's bounds, and the projections in its associated type
+  definitions, must be below its head: a smaller receiver, or a receiver
+  no larger and a smaller whole goal (`core.check.impl.founded`,
+  `core.check.impl.founded.assoc`). No projection appears in a bound or
+  head, and a bound fixes an associated type only to types built from the
+  head's parameters.
+- The traits a trait requires, through supertraits and `where` clauses,
+  form no cycle (`core.check.trait.acyclic`).
+- A derived implementation is bounded `P: Tr` for each parameter its
+  fields mention (`gen.derive.impl`); a type's structural model is
+  indexed by its own parameters.
+- The size-change analysis is gone: trait resolution needs no
+  termination check beyond these forms.
 
 ### Core forms for abort, absurd and proved-primitive obligations ([RFC 0038](design/rfcs/0038-core-abort-absurd-prim-bounds.md))
 

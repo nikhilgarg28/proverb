@@ -12,6 +12,7 @@ pub mod codes;
 mod coherence;
 mod defaults;
 mod foreign;
+mod founded;
 pub mod items;
 mod members;
 mod projection;
@@ -136,9 +137,11 @@ fn run(
     };
     sigs.target = target;
     let reader = Reader { resolved };
-    let (cycle_errors, rejected) = associated::cycles(&reader, &sigs);
-    sigs.diags.extend(cycle_errors);
-    sigs.invalid_associated_traits = rejected;
+    // termination by form (RFC 0044): no other analysis runs
+    let founded = founded::check(&reader, &sigs);
+    sigs.diags.extend(founded.diags);
+    sigs.invalid_associated_traits = founded.rejected;
+    sigs.self_requiring_traits = founded.self_requiring;
     defaults::lower(&reader, &mut sigs);
     let foreign = foreign::Values::new(&sigs);
     let reference = |name| {
@@ -213,6 +216,7 @@ fn run(
         .chain(own_clashes(&cx.reader, &sigs))
         .chain(coherence::check(&cx.reader, &sigs))
         .chain(members::check(&cx.reader, &sigs))
+        .chain(founded::requirements(&cx.reader, &sigs))
         .chain(defaults::check(&cx.reader, &sigs))
         .chain(foreign::types(&cx.reader, &foreign))
     {
@@ -765,6 +769,25 @@ pub(crate) fn show_in(
         Kind::Param(p) => generics
             .get(p as usize)
             .map_or_else(|| "_".to_string(), |g| g.name.clone()),
+        // `<X as Tr<B..>>::N`
+        Kind::Associated(tr, member, l) => {
+            let parts = list(l);
+            let world = &reader.resolved.world;
+            let item = world.item(tr);
+            let name = reader
+                .tree(item.file)
+                .node(member)
+                .text(reader.text(item.file));
+            let Some((receiver, args)) = parts.split_first() else {
+                return "_".to_string();
+            };
+            let tr = if args.is_empty() {
+                item.name.clone()
+            } else {
+                format!("{}<{}>", item.name, args.join(", "))
+            };
+            format!("<{receiver} as {tr}>::{name}")
+        }
         _ => "_".to_string(),
     }
 }

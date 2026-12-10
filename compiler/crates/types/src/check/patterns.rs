@@ -83,7 +83,41 @@ impl Shapes for Types<'_, '_, '_> {
 }
 
 impl<'c, 'r> Fcx<'c, 'r> {
+    /// The kind of `ty` as patterns see it: a run-time struct's or enum's
+    /// model `<S<A..> as Model>::M` is matched as `S<A..>` is, its parts
+    /// read at their models (`shape`).
+    fn pattern_kind(&mut self, ty: Ty) -> Kind {
+        match self.model_view(ty) {
+            Some((id, l)) => Kind::Adt(id, l),
+            None => self.kind(ty),
+        }
+    }
+
     fn shape(&mut self, ty: Ty) -> Shape<Ty> {
+        let Some((id, l)) = self.model_view(ty) else {
+            return self.own_shape(ty);
+        };
+        let adt = self.mk(Kind::Adt(id, l));
+        let models = |cx: &mut Self, parts: Vec<Ty>| -> Vec<Ty> {
+            parts
+                .into_iter()
+                .map(|t| match cx.kind(t) {
+                    // a logical field, not matched here
+                    Kind::Var(_) => t,
+                    _ => cx.part_model(t),
+                })
+                .collect()
+        };
+        match self.own_shape(adt) {
+            Shape::Variants(vs) => {
+                Shape::Variants(vs.into_iter().map(|p| models(self, p)).collect())
+            }
+            Shape::Single(parts) => Shape::Single(models(self, parts)),
+            s => s,
+        }
+    }
+
+    fn own_shape(&mut self, ty: Ty) -> Shape<Ty> {
         match self.kind(ty) {
             Kind::Bool => Shape::Variants(vec![vec![], vec![]]),
             Kind::Never => Shape::Variants(Vec::new()),
@@ -305,7 +339,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
             }
             K::StructPat => {
-                let Kind::Adt(id, _) = self.kind(ty) else {
+                let Kind::Adt(id, _) = self.pattern_kind(ty) else {
                     return reported(opaque);
                 };
                 let Shape::Single(parts) = self.shape(ty) else {
@@ -484,7 +518,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let Witness::Ctor(c, fields) = w else {
             return "_".into();
         };
-        match (self.kind(ty), c) {
+        match (self.pattern_kind(ty), c) {
             (Kind::Bool, Ctor::Variant(i)) => (if *i == 0 { "true" } else { "false" }).into(),
             (Kind::Int(t), Ctor::Range(v, _)) => {
                 if matches!(t, IntTy::Usize | IntTy::Isize) {
@@ -1048,7 +1082,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 _ => None,
             },
             K::StructPat => {
-                let Kind::Adt(id, _) = self.kind(ty) else {
+                let Kind::Adt(id, _) = self.pattern_kind(ty) else {
                     return None;
                 };
                 let Shape::Single(parts) = self.shape(ty) else {
