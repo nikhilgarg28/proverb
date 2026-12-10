@@ -23,9 +23,9 @@ type members, hidden constants, trait associated constants and the
 crate-wide instance rule. It changes no accepted rule's meaning for
 modules written with plain `mod`.
 
-Accepting it authorizes the nine rules of
-[chapter 51](../../spec/51-proposed-module-specs.md) and the revisions
-listed at the end of that chapter. It does not authorize module
+Accepting it authorizes the nine rules of the "Module specs" section of
+[chapter 16](../../spec/16-modules.md) and the revisions listed at the end
+of that section. It does not authorize module
 parameters, several implementations of one spec in one build, or pairing
 across parents.
 
@@ -428,8 +428,9 @@ are kept, as `mod.spec.closed` and in `mod.spec.restate`.
 
 ## Rules
 
-All rules are new and staged in
-[chapter 51](../../spec/51-proposed-module-specs.md). Every example is a
+All rules are new, in the "Module specs" section of
+[chapter 16](../../spec/16-modules.md), where they moved from the proposed
+chapter 51 on acceptance. Every example is a
 paper example awaiting syntax; none has been run.
 
 | Rule | Examples |

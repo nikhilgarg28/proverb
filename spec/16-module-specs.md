@@ -1,10 +1,10 @@
-# 51. Proposed: module specs (RFC 0051)
+# 16. Module specs
 
-**Every rule in this chapter comes from
-[RFC 0051](../design/rfcs/0051-module-specs.md), which the owner accepted
-on 2026-12-10. None is implemented.** The build moves these rules to
-chapter 16 and revises the existing rules listed at the end of this
-chapter as it says.
+These rules extend [chapter 16](16-modules.md): a module may be written as
+a spec and an implementation. [RFC 0051](../design/rfcs/0051-module-specs.md)
+defines them; it is accepted, and its build lands with the compiler
+rework. The existing rules this changes are listed at the end of the
+chapter.
 
 ## One module in two blocks
 
@@ -242,7 +242,9 @@ each one, in every configuration checked. Such a crate produces no
 artifact: it is not built, tested or run, and is not used as a dependency
 of another crate.
 
-## Rules revised on acceptance
+## Revisions to other rules
+
+These existing rules read as revised here:
 
 | Rule | Revision |
 |---|---|
