@@ -131,38 +131,16 @@ pub struct Env {
     /// parameters, by its path: those parameters' names and the proof
     /// parameters' propositions over them, from which a call finds the
     /// arguments it leaves out.
-    pub fn_proofs: LayeredMap<String, (Vec<String>, Vec<c::TmTree>)>,
-    /// Each logic fn's type parameters with their bounds' traits, in
-    /// order, by its path: what a call passes before its arguments.
-    pub logic_generics: LayeredMap<String, Vec<(String, Vec<String>)>>,
-    /// Each trait's associated types, by its path: what a `where` bound
-    /// naming it hides (`gen.trait.where`).
-    pub trait_assocs: BTreeMap<String, Vec<String>>,
-    /// The std declarations bound to the prelude's by language item, by
-    /// path: the prelude's name for each (`Charter`, `Asset`, `Deed`,
-    /// `Deed::split`). Core checks each equals the prelude's
-    /// (`core.check.bound`).
-    #[serde(default)]
-    pub bound: BTreeMap<String, String>,
-    /// Each permission step, by its path: what a call of it passes
-    /// (`fn.erase`).
-    #[serde(default)]
-    pub steps: LayeredMap<String, PermStep>,
+    pub fn_proofs: BTreeMap<String, (Vec<String>, Vec<c::Tm>)>,
+    /// Each logic fn's type parameters with their bounds' traits and the
+    /// associated types each bound fixes (`T: Tr<N = U>`), in order, by its
+    /// path: what a call passes before its arguments.
+    pub logic_generics: BTreeMap<String, Vec<LogicGeneric>>,
 }
 
-/// The prelude declaration a std language item names, if it binds one
-/// (`core.check.bound`): Core checks std's declaration is the prelude's.
-pub(crate) fn bound_name(lang: &str) -> Option<String> {
-    let name = match lang {
-        "charter" => "Charter",
-        "asset" => "Asset",
-        "deed" => "Deed",
-        // the logical twin of array and slice contents (RFC 0031)
-        "list" => "List",
-        _ => return lang.strip_prefix("deed.").map(|r| format!("Deed::{r}")),
-    };
-    Some(name.to_string())
-}
+/// A logic fn's type parameter: its name and each bound's trait with the
+/// associated types that bound fixes.
+pub type LogicGeneric = (String, Vec<(String, Vec<String>)>);
 
 /// A trait's logical members as Core's interface (`TraitDecl.dictTy`): a
 /// logical structure `name` over the receiver `Self`, the trait's
@@ -391,7 +369,10 @@ impl Env {
                         .type_params
                         .iter()
                         .map(|q| {
-                            let bounds = q.bounds.iter().map(|b| d.path_of(b.r#trait).to_string());
+                            let bounds = q.bounds.iter().map(|b| {
+                                let fixed = b.bindings.iter().map(|(n, _)| n.clone());
+                                (d.path_of(b.r#trait).to_string(), fixed.collect())
+                            });
                             (q.name.clone(), bounds.collect())
                         })
                         .collect();
