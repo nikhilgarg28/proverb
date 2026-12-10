@@ -9,19 +9,29 @@ The source rules they serve are those of [chapter 23](23-trait-values.md).
 ## Syntax
 
 r[core.any.type]
-The core type `Any<|S1: I.., .., a1: A1, ..| T>` is a trait value type. Each
-`Si` is a type binder with a set of trait bounds, each with its associated
-type equalities, and `?Discard` or not; each `aj` is a logical binder with a
-logical type. `T` mentions every binder outside a projection. Two trait
-value types are equal when they have the same number of binders, the
-binders at each position have the same kind and equal bound sets, and their
-bodies are equal after the binders are renamed by position. The type is a
-*logical trait value type* when `T` is a logical type (such as `Held<U>`,
-[gen.any.held](23-trait-values.md)); otherwise it is a *run-time trait value
-type*, and the run-time part of `T` meets [gen.any.layout](23-trait-values.md)
-against the `LayoutIndependent` declarations in `D`. A run-time body that has
-permission fields, such as `BoxIn<a, S>`, is still a run-time trait value
-type.
+The core type `Any<|I.., ..; A1, ..| T>` is a trait value type. It has one
+type binder for each bound set `I..` and one logical binder for each logical
+type `Aj`. Binders have no names in the type: `T` refers to a binder by its
+position, and mentions every type binder outside a projection. A bound set
+is a list of trait bounds, each with its associated type equalities (in the
+order the trait declares its associated types), and `?Discard` or not. A
+bound set names each trait at most once, and its bounds are in the order of
+their traits' declarations: by package, then module path, then position in
+the module. A type whose bound set is out of that order, or names a trait
+twice, is not well formed. The order depends only on the traits, never on
+their arguments, so substituting for the type parameters of a well-formed
+type keeps it well formed and keeps the position of every bound, which is
+the slot of its table ([core.any.dyn](#run-time)). Two trait value types are equal when they are the same type: with
+positions for names and one order for bounds, this is equality up to
+renaming of binders with bounds as sets ([gen.any.type](23-trait-values.md)),
+and it is the equality of interned types. The printed form writes names for
+the binders, `Any<|S1: I.., .., a1: A1, ..| T>`, and the rules below use
+them. The type is a *logical trait value type* when `T` is a logical type
+(such as `Held<U>`, [gen.any.held](23-trait-values.md)); otherwise it is a
+*run-time trait value type*, and `T` meets
+[gen.any.layout](23-trait-values.md) against the declarations in `D`. A
+run-time body that has permission fields, such as `BoxIn<a, S>`, is still a
+run-time trait value type.
 
 r[core.any.construct]
 `Any<|S: I.., a: A..| T>[C..; t..](o)` constructs a run-time trait value.
@@ -177,6 +187,12 @@ with the identity of its witness list ([gen.any.compile](23-trait-values.md)).
 depend on the witnesses. Construction stores the body and the identity of
 its witnesses. `open` reads the identity of the trait value at `p` and runs
 the body compiled for that witness list. `pack` has no run-time effect.
+
+## Revision to chapter 23
+
+**`gen.any.type`** adds: "A binder's bound names each trait at most once:
+`Any<|S: Into<A> + Into<B>| Box<S>>` is rejected. A trait that has both as
+supertraits can be bounded instead."
 
 ## Revisions to chapter 13
 
