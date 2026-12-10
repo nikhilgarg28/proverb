@@ -302,8 +302,9 @@ or enum without the derive, so no expectation changes.
 
 ## Unresolved questions
 
-The choices S1 to S9 are in [the decision issue](../../issues/static-data.md),
-each with a recommendation. The RFC is written to the recommendations.
+The choices S1 to S9 are in [the decision issue](../../issues/static-data.md).
+On 2026-12-10 the owner agreed to each recommendation, and the RFC is
+written to them.
 S7 (logical types as `Literal`) and the question of function pointers
 (S4) are left open on purpose and block nothing here.
 

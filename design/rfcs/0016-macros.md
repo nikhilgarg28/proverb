@@ -439,20 +439,20 @@ functions, 50,000 uses).
 
 ## Unresolved questions
 
-Open in [the issue](../../issues/macro-choices.md):
+Recorded in [the issue](../../issues/macro-choices.md). N1 to N3 are
+decided; N4 and N5 are deferred and block nothing here:
 
-- **N1. `macro fn` or `macro`.** Recommended: `macro fn`, as `logic fn`
-  and `extern fn` are written. Blocks only the grammar.
-- **N2. `#[when(p, a)]` back to `#[cfg_attr(p, a)]`**, which the owner
-  raised as part of this work. Recommended: yes, same meaning. Not in the
-  rules above until decided; it is a change to RFC 0028's attribute set.
+- **N1. `macro fn` or `macro`.** Decided 2026-12-10: `macro fn`.
+- **N2. `#[when(p, a)]` or `#[cfg_attr(p, a)]`.** Decided 2026-12-10:
+  `cfg_attr`, with the meaning `cfg.helpers` gives it. The main branch
+  already spells it so; RFC 0028 (not on main) had renamed it `when`, and
+  that line of its attribute set is amended where RFC 0028 lives. With
+  it the closed set is `derive`, `wrap`, `cfg`, `cfg_attr`, `test`,
+  `path`, `decreases` and `attr`.
 - **N3. A derive macro that adds a type with a computed name**
-  (`#[derive(builder)]` adding `RequestBuilder`). Allowed by the rules
-  above. Companion functions were cut because their names are not
-  visible; the same objection applies here. Recommended: keep, because
-  the name appears in the user's own code where the type is used and a
-  wrong guess is an ordinary "nothing named" error. Blocks
-  `macro.value.generated` and the builder cases.
+  (`#[derive(builder)]` adding `RequestBuilder`). Decided 2026-12-10:
+  allowed. The name is written in the user's own code where the type is
+  used, and a wrong guess is an ordinary "nothing named" error.
 - **N4. The typed fold** for checking a proof chain at the macro's
   definition. Deferred by the owner on 2026-12-10 to a follow-on RFC.
 - **N5. Logical types as constant arguments** (`Nat`). With S7 of RFC

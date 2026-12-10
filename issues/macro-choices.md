@@ -909,3 +909,10 @@ both kernels with no search. Asked how the chain is checked, the owner
 chose: lemmas and written proofs now, with the chain checked per type by
 the kernel; a typed fold that checks it at the macro's definition is a
 later RFC (N4).
+
+### 2026-12-10, owner on N1 to N3
+
+Asked the three open choices of the second draft, the owner answered yes
+to each recommendation: `macro fn` (N1); `cfg_attr` in place of `when`,
+same meaning (N2); a derive macro may add a type with a computed name
+(N3). N4 and N5 stay deferred.
