@@ -1324,7 +1324,7 @@ impl Types<'_> {
         }
         spine.reverse();
         let ty = self.logical_type(call.node, call.ty)?;
-        let rhs = k::apps(value.clone(), spine);
+        let rhs = super::opening::one_layer(self.env, head, value, spine);
         let prop = k::eq(ty.clone(), lhs.clone(), rhs);
         Ok((prop, k::apps(k::c("Eq.refl", &[1]), [ty, lhs])))
     }
@@ -1433,7 +1433,16 @@ impl Types<'_> {
             return self.recursive_call(e, args, needs, s);
         }
         let generic = self.generic_args(e.node, path, callee)?;
-        let f = k::c(path, &[]);
+        // A language item std declares without a body is the prelude
+        // definition it names (`logic_lang_item`): its calls name that
+        // definition, so the search meets one constant for it.
+        let f = match self.env.logic_fns.get(path) {
+            Some(super::LogicDef {
+                value: v @ c::Tm::Const { .. },
+                ..
+            }) => v.clone(),
+            _ => k::c(path, &[]),
+        };
         let mut lowered = generic;
         // The callee's type at the arguments so far: each binder's domain
         // is in the caller's terms.
