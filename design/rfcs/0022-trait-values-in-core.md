@@ -18,7 +18,9 @@ binders need no further forms.
 
 It revises `core.syntax.types`, `core.syntax.places`,
 `core.syntax.statements`, `core.syntax.steps`, `core.syntax.none`,
-`core.dyn.erasure` and `core.dyn.steps`, and adds the rules of
+`core.check.put` and `core.check.take` (a logical trait value type counts
+as a permission type), `core.dyn.state`, `core.dyn.erasure` and
+`core.dyn.steps`, and adds the rules of
 [spec/25-core-trait-values.md](../../spec/25-core-trait-values.md).
 Writing the core rules exposed one gap in an accepted source rule:
 `gen.any.keys` did not count a generic function's lifetime parameters as
@@ -258,6 +260,8 @@ tables agree with the witnesses is proved in erasure, not in the core.
 | `core.syntax.statements` | `litmus-packages/core-any/construct-and-open.accept.json`, `litmus-packages/core-any/logical-binder-open.accept.json` |
 | `core.syntax.steps` | `litmus-packages/core-any/held-open.accept.json` |
 | `core.syntax.none` | `litmus-packages/core-any/construct-and-open.accept.json` |
+| `core.check.put` | `litmus-packages/core-any/held-open.accept.json`, `litmus-packages/core-any/held-without-permission-dropped.reject.json` |
+| `core.dyn.state` | `litmus-packages/core-any/construct-and-open.accept.json` |
 | `core.dyn.erasure` | `litmus-packages/core-any/construct-and-open.accept.json`, `litmus-packages/core-any/held-open.accept.json` |
 | `core.dyn.steps` | `litmus-packages/core-any/construct-and-open.accept.json` |
 

@@ -4,7 +4,8 @@
     "core.any.held",
     "gen.any.held",
     "core.syntax.steps",
-    "core.dyn.erasure"
+    "core.dyn.erasure",
+    "core.check.put"
   ],
   "rfc": "0022",
   "entry": "app",
