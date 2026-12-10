@@ -2829,7 +2829,7 @@ fn a_narrowing_cast_is_proved_and_a_widening_one_exact() {
         "{p}"
     );
     let decls = [cast_fn(t::IntTy::U32, t::IntTy::U8, None)];
-    let mut p = elaborated(&decls);
+    let mut p = elaborated(&decls).after(c::prelude());
     let e = fill_holes(&mut p).unwrap_err();
     assert_eq!(e.rule, c::error::Rule::ElabHole, "{e}");
 }
@@ -3558,8 +3558,9 @@ fn a_closed_inequality_is_proved_by_computation() {
     assert_eq!(f, &c::kernel::c("Nat.beq.refute", &[]));
 }
 
-/// `prove!(12 & 10 == 8 && (5 ^ 3) | 1 == 7 && 1 << 4 == 16 >> 0)`: bit
-/// operations on `Nat` are the kernel's, and compute.
+/// `prove!(12 & 10 == 8 && (5 ^ 3) | 1 == 7)`: bit operations on `Nat` are
+/// the kernel's, and compute. (Shifts are stated with the standard library's
+/// `pow`; source-runs/shift-results.prvb runs them.)
 #[test]
 fn nat_bit_operations_compute() {
     use t::LogicOp as O;
@@ -3576,19 +3577,13 @@ fn nat_bit_operations_compute() {
         let xor = b.op(nat, O::BitXor, vec![x, y]);
         let or = b.op(nat, O::BitOr, vec![xor, z]);
         let second = eq(b, or, 7);
-        let (x, n) = (b.nat_lit(1), b.nat_lit(4));
-        let shl = b.op(nat, O::Shl, vec![x, n]);
-        let (y, m) = (b.nat_lit(16), b.nat_lit(0));
-        let shr = b.op(nat, O::Shr, vec![y, m]);
-        let third = b.op(prop, O::Eq, vec![shl, shr]);
-        let rest = b.op(prop, O::And, vec![second, third]);
-        b.op(prop, O::And, vec![first, rest])
+        b.op(prop, O::And, vec![first, second])
     });
     checks(&[d]);
 }
 
-/// `fn g(b: i32) -> i32 needs h: @(!b === (b & b) | (b ^ b) >> 1 << 2) { b }`:
-/// on `Int` the bit operations are the prelude's two's complement ones.
+/// `fn g(b: i32) -> i32 needs h: @(!b === (b & b) | (b ^ b)) { b }`: on
+/// `Int` the bit operations are the prelude's two's complement ones.
 #[test]
 fn int_bit_operations_are_the_preludes() {
     use c::kernel as k;
@@ -3602,11 +3597,7 @@ fn int_bit_operations_are_the_preludes() {
     let not = b.op(int, O::Complement, vec![m0]);
     let and = b.op(int, O::BitAnd, vec![m1, m2]);
     let xor = b.op(int, O::BitXor, vec![m3, m4]);
-    let one = b.nat_lit(1);
-    let shr = b.op(int, O::Shr, vec![xor, one]);
-    let two = b.nat_lit(2);
-    let shl = b.op(int, O::Shl, vec![shr, two]);
-    let or = b.op(int, O::BitOr, vec![and, shl]);
+    let or = b.op(int, O::BitOr, vec![and, xor]);
     let goal = b.op(prop, O::StrictEq, vec![not, or]);
     let h_ty = b.proof_of(goal);
     let h = b.local("h", h_ty);
@@ -3621,15 +3612,10 @@ fn int_bit_operations_are_the_preludes() {
     }];
     let p = checks(&[d]);
     let mb = k::int_model(32, true, "b");
-    let shr = k::nat_op(
-        "Int.shr",
-        k::nat_op("Int.xor", mb.clone(), mb.clone()),
-        k::nat(1),
-    );
     let rhs = k::nat_op(
         "Int.lor",
         k::nat_op("Int.land", mb.clone(), mb.clone()),
-        k::nat_op("Int.shl", shr, k::nat(2)),
+        k::nat_op("Int.xor", mb.clone(), mb.clone()),
     );
     let expected = k::eq(k::c("Int", &[]), k::app(k::c("Int.lnot", &[]), mb), rhs);
     let sig = &p.fns.iter().find(|f| f.0 == "app::g").unwrap().1;

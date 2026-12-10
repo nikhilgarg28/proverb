@@ -395,9 +395,9 @@ pub fn int_of_nat(n: Tm) -> Tm {
     app(c("Int.ofNat", &[]), n)
 }
 
-/// `pow2 n`, the prelude's power of two of a `Nat` term.
-pub fn pow2_of(n: Tm) -> Tm {
-    app(c("pow2", &[]), n)
+/// `pow 2 n`, with `pow` the power the program names (`Lang.pow`).
+pub fn pow2_of(pow: &str, n: Tm) -> Tm {
+    apps(c(pow, &[]), [nat(2), n])
 }
 
 /// `-2^(W-1) <= r && r < 2^(W-1)`: `r` fits the signed type of width `w`,
