@@ -3,6 +3,8 @@
 //! types (RFC 0045: `types.decl.finite`), once per program. The model is
 //! `Program.foundedOk` and `Program.finiteOk` (`CoreSpec.Kernel`).
 
+use std::collections::HashMap;
+
 use super::error::{CoreError, Rule};
 use super::kernel::ty_params_of;
 use crate::chapter13::{Program, Ty};
@@ -151,17 +153,21 @@ pub fn founded_ok(p: &Program) -> Chk<()> {
     Ok(())
 }
 
-type Held = Vec<(String, Vec<bool>)>;
+/// Which parameters each declaration holds inline, by name.
+type Held<'p> = HashMap<&'p str, Vec<bool>>;
 
 /// What a type holds inline: declarations by name and associated types as
-/// `I|N`, then type parameters.
-fn holds_inline(held: &Held, t: &Ty, nodes: &mut Vec<String>, ps: &mut Vec<String>) {
+/// `I|N`, then type parameters. An associated type holds every argument
+/// inline, whatever its definitions do with them: deliberately
+/// conservative, and the same in the Lean model (`Program.finiteOk`), so
+/// change both or neither.
+fn holds_inline(held: &Held<'_>, t: &Ty, nodes: &mut Vec<String>, ps: &mut Vec<String>) {
     match t {
         Ty::Param { name } => ps.push(name.clone()),
         Ty::Tuple { elems } => elems.iter().for_each(|t| holds_inline(held, t, nodes, ps)),
         Ty::Array { elem, .. } | Ty::Slice { elem } => holds_inline(held, elem, nodes, ps),
         Ty::Named { name, args, .. } => {
-            let Some((_, hs)) = held.iter().find(|(n, _)| n == name) else {
+            let Some(hs) = held.get(name.as_str()) else {
                 return;
             };
             nodes.push(name.clone());
@@ -185,7 +191,8 @@ fn holds_inline(held: &Held, t: &Ty, nodes: &mut Vec<String>, ps: &mut Vec<Strin
 }
 
 /// `types.decl.finite`: no struct or enum holds a value of its own type
-/// inline, also through the associated types implementations give.
+/// inline, also through the associated types implementations give. The
+/// graph is built once and its cycles found in one pass.
 pub fn finite_ok(p: &Program) -> Chk<()> {
     let decls: Vec<(&str, Vec<&str>, Vec<&Ty>)> = p
         .structs
@@ -205,65 +212,136 @@ pub fn finite_ok(p: &Program) -> Chk<()> {
             )
         }))
         .collect();
-    let mut held: Held = decls
+    let mut held: Held<'_> = decls
         .iter()
-        .map(|(n, ps, _)| (n.to_string(), vec![false; ps.len()]))
+        .map(|(n, ps, _)| (*n, vec![false; ps.len()]))
         .collect();
     loop {
-        let next: Held = decls
-            .iter()
-            .map(|(n, ps, ts)| {
-                let (mut nodes, mut inline) = (vec![], vec![]);
-                ts.iter()
-                    .for_each(|t| holds_inline(&held, t, &mut nodes, &mut inline));
-                (
-                    n.to_string(),
-                    ps.iter().map(|q| inline.iter().any(|a| a == q)).collect(),
-                )
-            })
-            .collect();
-        if next == held {
+        let mut changed = false;
+        for (n, ps, ts) in &decls {
+            let (mut nodes, mut inline) = (vec![], vec![]);
+            ts.iter()
+                .for_each(|t| holds_inline(&held, t, &mut nodes, &mut inline));
+            let own = held.get_mut(n).expect("every declaration");
+            for (h, q) in own.iter_mut().zip(ps) {
+                if !*h && inline.iter().any(|a| a == q) {
+                    *h = true;
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
             break;
         }
-        held = next;
     }
-    let edges = |node: &str| -> Vec<String> {
-        let mut nodes = vec![];
-        let mut ps = vec![];
-        if let Some((_, _, ts)) = decls.iter().find(|d| d.0 == node) {
-            ts.iter()
-                .for_each(|t| holds_inline(&held, t, &mut nodes, &mut ps));
-        } else if let Some((tr, n)) = node.split_once('|') {
-            for i in p.impls.iter().filter(|i| i.r#trait == tr) {
-                if let Some((_, t)) = i.assoc_tys.iter().find(|(m, _)| m == n) {
-                    holds_inline(&held, t, &mut nodes, &mut ps);
+    // the definitions of each associated type, by `I|N`
+    let mut defs: HashMap<String, Vec<&Ty>> = HashMap::new();
+    for i in &p.impls {
+        for (m, t) in &i.assoc_tys {
+            defs.entry(format!("{}|{m}", i.r#trait))
+                .or_default()
+                .push(t);
+        }
+    }
+    // nodes: the declarations first, then each associated type met
+    let mut names: Vec<String> = decls.iter().map(|d| d.0.to_string()).collect();
+    let mut index: HashMap<String, usize> = names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| (n.clone(), i))
+        .collect();
+    let mut edges: Vec<Vec<usize>> = Vec::new();
+    let mut k = 0;
+    while k < names.len() {
+        let (mut nodes, mut ps) = (vec![], vec![]);
+        let parts: &[&Ty] = match decls.get(k) {
+            Some(d) => &d.2,
+            None => defs.get(&names[k]).map_or(&[], |v| v.as_slice()),
+        };
+        parts
+            .iter()
+            .for_each(|t| holds_inline(&held, t, &mut nodes, &mut ps));
+        let mut out: Vec<usize> = nodes
+            .into_iter()
+            .map(|m| {
+                *index.entry(m.clone()).or_insert_with(|| {
+                    names.push(m);
+                    names.len() - 1
+                })
+            })
+            .collect();
+        out.sort_unstable();
+        out.dedup();
+        edges.push(out);
+        k += 1;
+    }
+    let looping = on_cycle(&edges);
+    match decls.iter().enumerate().find(|(i, _)| looping[*i]) {
+        Some((_, (n, _, _))) => Err(CoreError::new(
+            Rule::TypesDeclFinite,
+            format!("{n} holds a value of its own type inline"),
+        )
+        .in_decl(n)),
+        None => Ok(()),
+    }
+}
+
+/// Which nodes lie on a cycle: in a strongly connected component of more
+/// than one node, or with an edge to themselves (Tarjan, iterative).
+fn on_cycle(edges: &[Vec<usize>]) -> Vec<bool> {
+    const NONE: usize = usize::MAX;
+    let n = edges.len();
+    let (mut index, mut low) = (vec![NONE; n], vec![0; n]);
+    let (mut on_stack, mut stack) = (vec![false; n], Vec::new());
+    let mut out = vec![false; n];
+    let mut next = 0;
+    for root in 0..n {
+        if index[root] != NONE {
+            continue;
+        }
+        let mut frames = vec![(root, 0)];
+        index[root] = next;
+        low[root] = next;
+        next += 1;
+        stack.push(root);
+        on_stack[root] = true;
+        while let Some(&mut (v, ref mut k)) = frames.last_mut() {
+            if let Some(&w) = edges[v].get(*k) {
+                *k += 1;
+                out[v] |= w == v;
+                if index[w] == NONE {
+                    index[w] = next;
+                    low[w] = next;
+                    next += 1;
+                    stack.push(w);
+                    on_stack[w] = true;
+                    frames.push((w, 0));
+                } else if on_stack[w] {
+                    low[v] = low[v].min(index[w]);
+                }
+                continue;
+            }
+            frames.pop();
+            if let Some(&(u, _)) = frames.last() {
+                low[u] = low[u].min(low[v]);
+            }
+            if low[v] == index[v] {
+                let mut component = Vec::new();
+                loop {
+                    let w = stack.pop().expect("v is on the stack");
+                    on_stack[w] = false;
+                    component.push(w);
+                    if w == v {
+                        break;
+                    }
+                }
+                if component.len() > 1 {
+                    component.into_iter().for_each(|w| out[w] = true);
                 }
             }
         }
-        nodes
-    };
-    for (n, _, _) in &decls {
-        let mut seen: Vec<String> = vec![];
-        let mut next = edges(n);
-        while !next.is_empty() && !seen.iter().any(|s| s == n) {
-            let mut fresh: Vec<String> = vec![];
-            for m in next {
-                if !seen.contains(&m) && !fresh.contains(&m) {
-                    fresh.push(m);
-                }
-            }
-            seen.extend(fresh.iter().cloned());
-            next = fresh.iter().flat_map(|m| edges(m)).collect();
-        }
-        if seen.iter().any(|s| s == n) {
-            return Err(CoreError::new(
-                Rule::TypesDeclFinite,
-                format!("{n} holds a value of its own type inline"),
-            )
-            .in_decl(n));
-        }
     }
-    Ok(())
+    out
 }
 
 #[cfg(test)]
