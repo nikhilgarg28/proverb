@@ -372,7 +372,7 @@ atom        = literal | `_` | path | format
             | `continue`
             | `prove` `!`? `(` expr `)` (`by` expr)?
             | name `!` `(` .. `)`                        -- syntax.expr.builtin
-            | path `!` `(` list(expr) `)`                -- a use of a macro, macro.use.call
+            | name `!` `(` list(expr) `)`                -- a use of a macro, macro.use.call
             | template | splice
 template    = `` ` `` template-code `` ` ``              -- macro.template
 template-code = expr | (token | splice | template)*
