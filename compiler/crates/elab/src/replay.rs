@@ -182,13 +182,25 @@ pub(crate) fn encode_lowered(
     .ok()
 }
 
-pub(crate) fn decode_lowered(bytes: &[u8], decl: Node<'_>) -> Option<(bool, LoweredFunction)> {
+/// A stored lowered body: an error if it cannot be read back (which
+/// `--verify-incremental` reports: a body nested past the reader's depth
+/// limit would otherwise be lowered again in every build, unnoticed),
+/// none if it is read but has moved in ways it cannot follow.
+pub(crate) fn decode_lowered(
+    bytes: &[u8],
+    decl: Node<'_>,
+) -> Result<Option<(bool, LoweredFunction)>, rmp_serde::decode::Error> {
+    let read: ReadLowered = rmp_serde::from_slice(bytes)?;
+    Ok(relocate_lowered(read, decl))
+}
+
+fn relocate_lowered(read: ReadLowered, decl: Node<'_>) -> Option<(bool, LoweredFunction)> {
     let ReadLowered {
         node,
         start,
         typed,
         mut function,
-    } = rmp_serde::from_slice(bytes).ok()?;
+    } = read;
     // Literal symbols use file deed indices, and typed proof metadata
     // contains both source nodes and byte spans. Recompute when these
     // position-dependent artifacts move.
