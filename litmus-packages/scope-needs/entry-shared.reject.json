@@ -1,0 +1,20 @@
+{
+  "question": "Does a shared Needs borrow fail to authorize mutable entry?",
+  "spec": [
+    "ops.using.needs",
+    "core.check.enter"
+  ],
+  "rfc": "0015",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname=\"app\"\nversion=\"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::lifetime::Scope;\nfn run<S: Scope>(s: &S) needs(&S::Needs, &S::NeedsMut) { using s as value; }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "Scope::NeedsMut is available only shared"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0015 using head awaits parser support"
+  }
+}

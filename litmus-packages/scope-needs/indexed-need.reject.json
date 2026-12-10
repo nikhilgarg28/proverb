@@ -1,0 +1,19 @@
+{
+  "question": "Does authority with a different stable index fail exact lookup?",
+  "spec": [
+    "ops.using.needs"
+  ],
+  "rfc": "0015",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname=\"app\"\nversion=\"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::lifetime::{Scope, Alive, Lifetime};\nfn run<k: Lifetime, j: Lifetime, S: Scope<NeedsMut = Alive(k)>>(s: &S) needs(&S::Needs, &mut Alive(j), @(k !== j)) { using s as x; }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "missing exact Scope::NeedsMut"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0015 using head awaits parser support"
+  }
+}

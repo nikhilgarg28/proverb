@@ -1,0 +1,21 @@
+{
+  "question": "Does consuming Needs in the body leave an invalid implicit exit?",
+  "spec": [
+    "ops.using.needs",
+    "core.check.enter.token",
+    "elab.hold"
+  ],
+  "rfc": "0015",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname=\"app\"\nversion=\"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::lifetime::Scope;\nuse std::perm::Fungible;\ntrait Park<P: ?Discard + Fungible> { fn put(&mut self) needs(P); }\nfn run<S: Scope, P: Park<S::NeedsMut>>(s: &S, park: &mut P) needs(&S::Needs, S::NeedsMut) { using s as value; park.put(); }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "missing mutable Scope::NeedsMut at exit"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0015 using head awaits parser support"
+  }
+}
