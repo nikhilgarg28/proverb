@@ -143,6 +143,35 @@ def lookup (scope : ModuleId) (name : String) (space : Namespace)
     (bindings : List Binding) : List String :=
   lookupAt scope scope name space bindings
 
+/-- An entry of an import: the scope it is in (a module or a block), the
+name it binds (`_` for an anonymous trait import), what it binds, and
+whether it is a re-export. -/
+structure ImportEntry where
+  scope : String
+  name : String
+  identities : List String
+  reexport : Bool
+  deriving BEq, Repr, Lean.FromJson
+
+/-- A use of a binding in a scope: a lookup of `name` that found `identity`,
+or, with no name, a method call that resolved through the trait
+`identity`. -/
+structure BindingUse where
+  scope : String
+  name : Option String
+  identity : String
+  deriving BEq, Repr, Lean.FromJson
+
+/-- RFC 0050 U1: the entries no use went through. A lookup goes through the
+entries of its scope that bind the name it read to what it found; a method
+call through a trait goes through every entry of its scope that imports the
+trait, named or anonymous. A re-export counts as used. -/
+def unusedImports (entries : List ImportEntry) (uses : List BindingUse) : List String :=
+  (entries.filter fun e =>
+    !e.reexport && !(uses.any fun u =>
+      u.scope == e.scope && e.identities.contains u.identity &&
+        u.name.all (· == e.name))).map (·.name)
+
 /-- Each inner block can shadow the next outer scope. Empty buckets
 do not shadow anything; ambiguity in the first nonempty bucket does. -/
 def lookupLexical : List (List String) → List String

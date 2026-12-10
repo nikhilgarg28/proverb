@@ -28,31 +28,62 @@ impl Span {
     }
 }
 
-/// A permanent error code, written `Pnnnn`. Each has a page in
-/// `diagnostics/`.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// A permanent diagnostic code: an error's is written `Pnnnn`, a
+/// warning's `Wnnnn` (`Code::warning`). Each has a page in `diagnostics/`.
+/// A warning rejects nothing: it does not change the exit status unless
+/// the build asks for warnings to fail it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
 pub struct Code(pub u16);
 
-impl std::fmt::Display for Code {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "P{:04}", self.0)
+/// The bit that puts a code in the warning series.
+const WARNING: u16 = 0x8000;
+
+impl Code {
+    /// The warning `Wnnnn`.
+    pub const fn warning(n: u16) -> Code {
+        Code(WARNING | n)
+    }
+
+    /// Whether this is a warning's code rather than an error's.
+    pub const fn is_warning(self) -> bool {
+        self.0 & WARNING != 0
+    }
+
+    /// How a diagnostic with this code is introduced: `error` or `warning`.
+    pub const fn severity(self) -> &'static str {
+        if self.is_warning() {
+            "warning"
+        } else {
+            "error"
+        }
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Debug)]
+impl std::fmt::Display for Code {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.is_warning() {
+            write!(f, "W{:04}", self.0 & !WARNING)
+        } else {
+            write!(f, "P{:04}", self.0)
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Label {
     pub span: Span,
     pub text: String,
 }
 
 /// A replacement of source text that a tool can apply.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Edit {
     pub span: Span,
     pub replacement: String,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Help {
     pub text: String,
     /// the change, when it is mechanical
@@ -62,7 +93,7 @@ pub struct Help {
 /// A place in another file that bears on an error: where the thing the
 /// error is about was declared. It carries the line it points into, so that
 /// showing it needs nothing but itself.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Related {
     pub file: String,
     pub line: usize,
@@ -75,7 +106,7 @@ pub struct Related {
     pub label: String,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Diagnostic {
     pub code: Code,
     /// what is wrong, in one line
@@ -92,6 +123,11 @@ pub struct Diagnostic {
 }
 
 impl Diagnostic {
+    /// Whether this is a warning, which rejects nothing.
+    pub fn is_warning(&self) -> bool {
+        self.code.is_warning()
+    }
+
     pub fn new(
         code: Code,
         message: impl Into<String>,
@@ -256,7 +292,7 @@ fn mark<'d>(src: &Source, label: &'d Label, primary: bool) -> Mark<'d> {
 /// The diagnostic as a person reads it.
 pub fn render_text(src: &Source, d: &Diagnostic) -> String {
     let mut out = String::new();
-    let _ = writeln!(out, "error[{}]: {}", d.code, d.message);
+    let _ = writeln!(out, "{}[{}]: {}", d.code.severity(), d.code, d.message);
 
     let mut marks = vec![mark(src, &d.primary, true)];
     marks.extend(d.secondary.iter().map(|l| mark(src, l, false)));
@@ -412,6 +448,8 @@ fn json_label(out: &mut String, src: &Source, l: &Label) {
 pub fn render_json(src: &Source, d: &Diagnostic) -> String {
     let mut out = String::from("{\"code\":");
     json_str(&mut out, &d.code.to_string());
+    out.push_str(",\"severity\":");
+    json_str(&mut out, d.code.severity());
     out.push_str(",\"message\":");
     json_str(&mut out, &d.message);
     out.push_str(",\"file\":");

@@ -80,6 +80,11 @@ struct Leaf<'s> {
     types_only: bool,
     glob: bool,
     audience: Audience,
+    /// written with a visibility: a re-export, which counts as used
+    reexport: bool,
+    /// what deleting the entry deletes: the entry and a comma beside it, or
+    /// the whole `use` when it is the only entry
+    removal: Span,
 }
 
 impl<'s> Leaf<'s> {
@@ -149,12 +154,50 @@ impl<'s> std::ops::Deref for Path<'s> {
     }
 }
 
+/// Where an import's leaves are written, and what holds them.
+#[derive(Clone, Copy)]
+struct UseSite {
+    file: FileId,
+    audience: Audience,
+    reexport: bool,
+}
+
+/// What deleting a whole `use` deletes: its line too, when it stands alone
+/// on it.
+fn item_removal(text: &str, item: Span) -> Span {
+    let (start, end) = (item.start as usize, item.end as usize);
+    let line_start = text[..start].rfind('\n').map_or(0, |i| i + 1);
+    let rest = &text[end..];
+    let line_end = rest.find('\n').map_or(text.len(), |i| end + i + 1);
+    let alone = text[line_start..start].trim().is_empty() && text[end..line_end].trim().is_empty();
+    if alone {
+        Span {
+            start: line_start as u32,
+            end: line_end as u32,
+        }
+    } else {
+        item
+    }
+}
+
+impl UseSite {
+    fn of(world: &World, file: FileId, item: Node<'_>) -> Self {
+        let module = world.file(file).module;
+        let visibility = world.visibility_of(file, item);
+        Self {
+            file,
+            audience: Audience::declared(world, module, file, visibility),
+            reexport: item.child(Kind::Vis).is_some(),
+        }
+    }
+}
+
 fn leaves<'s>(
     tree: Node<'s>,
     prefix: &Path<'s>,
     parent_absolute: bool,
-    file: FileId,
-    audience: Audience,
+    site: UseSite,
+    removal: Span,
     out: &mut Vec<Leaf<'s>>,
 ) {
     let mut path = prefix.clone();
@@ -174,8 +217,27 @@ fn leaves<'s>(
         }
     }
     if let Some(group) = group {
-        for entry in group.children().filter(|n| n.kind() == Kind::UseTree) {
-            leaves(entry, &path, absolute, file, audience, out);
+        let mut entries = group
+            .children()
+            .filter(|n| n.kind() == Kind::UseTree)
+            .peekable();
+        let mut before: Option<Node<'s>> = None;
+        while let Some(entry) = entries.next() {
+            let at = entry.span();
+            let removal = match (entries.peek(), before) {
+                (Some(next), _) => Span {
+                    start: at.start,
+                    end: next.span().start,
+                },
+                (None, Some(before)) => Span {
+                    start: before.span().end,
+                    end: at.end,
+                },
+                // the only entry: deleting it deletes what holds it
+                (None, None) => removal,
+            };
+            leaves(entry, &path, absolute, site, removal, out);
+            before = Some(entry);
         }
         return;
     }
@@ -188,14 +250,16 @@ fn leaves<'s>(
         path.pop();
     }
     out.push(Leaf {
-        file,
+        file: site.file,
         path,
         alias,
         at: tree,
         absolute,
         types_only,
         glob: star,
-        audience,
+        audience: site.audience,
+        reexport: site.reexport,
+        removal,
     });
 }
 
@@ -268,6 +332,99 @@ pub(crate) struct ImportIndex {
     pub(crate) method_traits: HashMap<ModuleId, HashSet<ItemId>>,
     pub(crate) public_items: HashSet<ItemId>,
     pub(crate) public_modules: HashSet<ModuleId>,
+    /// each module-level entry that can go unused, by leaf (U1)
+    pub(crate) notes: Vec<Option<ImportNote>>,
+    /// the module-level entries another import's path read, by leaf
+    pub(crate) read: Vec<bool>,
+}
+
+/// An import entry that is reported if nothing uses it (U1): the warning,
+/// ready to report.
+#[derive(Clone, Copy)]
+pub(crate) struct ImportNote {
+    pub(crate) file: FileId,
+    /// the trait it imports, if it imports one: a method call through the
+    /// trait is a use that only type checking sees
+    pub(crate) trait_id: Option<ItemId>,
+    /// where the warning points: the alias, else the last segment
+    at: Span,
+    /// the name imported: the last segment of the path
+    imported: Span,
+    /// imported as `_`
+    anonymous: bool,
+    removal: Span,
+}
+
+impl ImportNote {
+    /// The note of a resolved leaf; none for a re-export, which counts as
+    /// used, or a leaf that binds nothing. It is only spans: the warning
+    /// is written for the few entries that turn out unused.
+    fn of(world: &World, leaf: &Leaf<'_>, imports: &Imports<'_>) -> Option<Self> {
+        if leaf.reexport || leaf.glob {
+            return None;
+        }
+        let name = imports.iter().flatten().next()?.name;
+        let trait_id = imports[1]
+            .as_ref()
+            .and_then(|i| trait_id(world, i.binding.def));
+        let at = leaf.span();
+        Some(Self {
+            file: leaf.file,
+            trait_id,
+            at,
+            imported: leaf.path.last().map_or(at, |n| n.span()),
+            anonymous: name == "_",
+            removal: leaf.removal,
+        })
+    }
+
+    fn warning(&self, world: &World) -> Diagnostic {
+        let text = |span: Span| &world.file(self.file).text[span.start as usize..span.end as usize];
+        let warning = if self.anonymous {
+            let label = match self.trait_id {
+                Some(_) => "no method call goes through this trait",
+                None => "a name imported as `_` cannot be used",
+            };
+            Diagnostic::new(
+                codes::UNUSED_IMPORT,
+                format!(
+                    "the import of `{}` as `_` is never used",
+                    text(self.imported)
+                ),
+                self.at,
+                label,
+            )
+        } else {
+            Diagnostic::new(
+                codes::UNUSED_IMPORT,
+                format!("`{}` is imported and never used", text(self.at)),
+                self.at,
+                "unused import",
+            )
+        };
+        warning.fix("remove the import", self.removal, "")
+    }
+
+    /// Report it: to its file, or, for a trait, to type checking, which
+    /// knows the method calls.
+    pub(crate) fn report(
+        self,
+        world: &World,
+        within: Option<Span>,
+        diags: &mut Vec<Diagnostic>,
+        traits: &mut Vec<crate::TraitImport>,
+    ) {
+        let warning = self.warning(world);
+        match self.trait_id {
+            Some(trait_id) => traits.push(crate::TraitImport {
+                file: self.file,
+                within,
+                trait_id,
+                warning,
+            }),
+            None => diags.push(warning),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -281,6 +438,10 @@ pub(crate) enum Lookup {
 pub(crate) struct BlockImports {
     pub(crate) locals_start: usize,
     names: Names,
+    /// each entry that can go unused, by leaf (U1)
+    notes: Vec<Option<ImportNote>>,
+    /// the entries something used, by leaf
+    used: RefCell<Vec<bool>>,
 }
 
 struct Lexical<'s> {
@@ -297,18 +458,50 @@ impl Lexical<'_> {
         origin: Option<usize>,
         demand: Option<&Demand<'_>>,
         out: &mut Vec<Binding>,
+        reads: &mut Reads,
     ) {
         if let Some(demand) = demand {
             demand.read(None, name, origin);
         }
+        fn named<'n>(names: &'n Names, name: &str, ty: bool) -> &'n [(usize, Binding)] {
+            names.get(name).map_or(&[], |b| &b[usize::from(ty)])
+        }
         let start = out.len();
-        block_candidates(self.current, name, ty, origin, out);
-        for scope in self.outer.iter().rev() {
+        for (o, binding) in named(self.current, name, ty)
+            .iter()
+            .filter(|(o, _)| Some(*o) != origin)
+        {
+            out.push(*binding);
+            reads.block.push(*o);
+        }
+        for (depth, scope) in self.outer.iter().enumerate().rev() {
             if out.len() != start {
                 return;
             }
-            block_candidates(&scope.names, name, ty, None, out);
+            for (o, binding) in named(&scope.names, name, ty) {
+                out.push(*binding);
+                reads.outer.push((depth, *o));
+            }
         }
+    }
+}
+
+/// The imports a leaf's path read on its way: each is used (U1).
+#[derive(Default, Clone)]
+struct Reads {
+    /// of the module's imports, by leaf
+    module: Vec<usize>,
+    /// of the block's own imports, by leaf
+    block: Vec<usize>,
+    /// of an enclosing block's imports: its depth, and the leaf
+    outer: Vec<(usize, usize)>,
+}
+
+impl Reads {
+    fn clear(&mut self) {
+        self.module.clear();
+        self.block.clear();
+        self.outer.clear();
     }
 }
 
@@ -330,14 +523,6 @@ fn block_candidates(
     );
 }
 
-fn select_binding(candidates: &[Binding]) -> Lookup {
-    match candidates.first() {
-        None => Lookup::Missing,
-        Some(first) if candidates.iter().any(|b| b.def != first.def) => Lookup::Ambiguous,
-        Some(first) => Lookup::Found(first.def),
-    }
-}
-
 enum ImportError {
     Missing(Span),
     Ambiguous(Span),
@@ -353,6 +538,8 @@ struct Scratch {
     current: Vec<Binding>,
     /// what its next segment names
     following: Vec<Binding>,
+    /// the imports read so far
+    reads: Reads,
 }
 
 struct ResolvedLeaf<'s> {
@@ -361,6 +548,8 @@ struct ResolvedLeaf<'s> {
     uses: Vec<Use>,
     /// of a glob: what its path names
     target: Option<Def>,
+    /// the imports its path read
+    reads: Reads,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -573,25 +762,26 @@ impl ImportIndex {
         skip: Option<usize>,
         demand: Option<&Demand<'_>>,
         out: &mut Vec<Binding>,
+        reads: &mut Vec<usize>,
     ) {
         if let Some(demand) = demand {
             demand.read(Some(module), name, skip);
         }
-        let mut see = |binding: Binding| {
-            if binding.audience.permits(world, from) {
-                out.push(binding);
-            }
-        };
         let direct = Direct::of(world, module, name);
         let imported = self.names(module).and_then(|names| names.get(name));
         for &ty in namespaces {
-            direct.each(world, ty, &mut see);
-            for (_, binding) in imported
+            direct.each(world, ty, |binding| {
+                if binding.audience.permits(world, from) {
+                    out.push(binding);
+                }
+            });
+            for (origin, binding) in imported
                 .into_iter()
                 .flat_map(|b| b[usize::from(ty)].iter())
-                .filter(|(origin, _)| Some(*origin) != skip)
+                .filter(|(origin, b)| Some(*origin) != skip && b.audience.permits(world, from))
             {
-                see(*binding);
+                out.push(*binding);
+                reads.push(*origin);
             }
         }
     }
@@ -608,6 +798,7 @@ impl ImportIndex {
         name: &str,
         ty: bool,
         file: FileId,
+        used: &mut Vec<usize>,
     ) -> Lookup {
         // `select_binding` over `candidates`, with nothing collected
         let mut first = None;
@@ -623,13 +814,21 @@ impl ImportIndex {
             }
         };
         each_direct(world, module, name, ty, &mut see);
-        for (_, binding) in self
+        let imported = self
             .names(module)
             .and_then(|names| names.get(name))
-            .into_iter()
-            .flat_map(|b| b[usize::from(ty)].iter())
-        {
+            .map_or(&[][..], |b| &b[usize::from(ty)]);
+        for (_, binding) in imported {
             see(*binding);
+        }
+        // the entries that bind what was found are used (U1)
+        if let Some(def) = first {
+            used.extend(
+                imported
+                    .iter()
+                    .filter(|(_, b)| b.def == def && b.audience.permits(world, file))
+                    .map(|(origin, _)| *origin),
+            );
         }
         match first {
             None => Lookup::Missing,
@@ -642,9 +841,9 @@ impl ImportIndex {
     /// names: a module's bindings or an enum's variants.
     pub(crate) fn in_target(&self, world: &World, target: Def, name: &str, file: FileId) -> bool {
         match target {
-            Def::Module(source) => [true, false]
-                .into_iter()
-                .any(|ty| self.lookup(world, source, name, ty, file) != Lookup::Missing),
+            Def::Module(source) => [true, false].into_iter().any(|ty| {
+                self.lookup(world, source, name, ty, file, &mut Vec::new()) != Lookup::Missing
+            }),
             Def::Item(id) => world.item(id).variants.iter().any(|(v, _)| v == name),
             _ => false,
         }
@@ -663,6 +862,7 @@ impl ImportIndex {
             imports: [None, None],
             uses: Vec::with_capacity(leaf.path.len()),
             target: None,
+            reads: Reads::default(),
         };
         let module_skip = if lexical.is_none() { skip } else { None };
         let here = leaf.module(world);
@@ -683,7 +883,12 @@ impl ImportIndex {
             audience: Audience::Public,
         };
         let selecting_prefix = segments.peek().is_some() || leaf.glob;
-        let Scratch { current, following } = scratch;
+        let Scratch {
+            current,
+            following,
+            reads,
+        } = scratch;
+        reads.clear();
         current.clear();
         if leaf.absolute {
             current.push(pub_module(
@@ -712,10 +917,10 @@ impl ImportIndex {
                     current.push(pub_module(module));
                 }
                 _ => {
-                    let in_scope = |ty, out: &mut Vec<Binding>| {
+                    let in_scope = |ty, out: &mut Vec<Binding>, reads: &mut Reads| {
                         let start = out.len();
                         if let Some(lexical) = lexical {
-                            lexical.candidates(first_name, ty, skip, demand, out);
+                            lexical.candidates(first_name, ty, skip, demand, out, reads);
                         }
                         if out.len() == start {
                             self.candidates(
@@ -727,12 +932,13 @@ impl ImportIndex {
                                 module_skip,
                                 demand,
                                 out,
+                                &mut reads.module,
                             );
                         }
                     };
-                    in_scope(true, current);
+                    in_scope(true, current, reads);
                     if !selecting_prefix && !leaf.types_only {
-                        in_scope(false, current);
+                        in_scope(false, current, reads);
                     }
                     if current.is_empty()
                         && let Some(module) = dependency()
@@ -765,6 +971,7 @@ impl ImportIndex {
                     module_skip,
                     demand,
                     following,
+                    &mut reads.module,
                 ),
                 Def::Item(id) if world.item(id).kind == ItemKind::Enum && !types_only => {
                     if let Some(variant) = world.item(id).variants.iter().position(|v| v.0 == name)
@@ -819,6 +1026,9 @@ impl ImportIndex {
                 });
             }
         }
+        if !(reads.module.is_empty() && reads.block.is_empty() && reads.outer.is_empty()) {
+            result.reads = reads.clone();
+        }
         Ok(result)
     }
 }
@@ -864,16 +1074,10 @@ impl ImportIndex {
                 .filter(|n| n.kind() == Kind::UseItem && !n.has_error())
             {
                 if let Some(tree) = item.child(Kind::UseTree) {
-                    let visibility = world.visibility_of(id, item);
-                    let audience = Audience::declared(world, file.module, id, visibility);
-                    leaves(
-                        tree,
-                        &Path::new(tree),
-                        false,
-                        id,
-                        audience,
-                        &mut declarations,
-                    );
+                    let site = UseSite::of(world, id, item);
+                    let path = Path::new(tree);
+                    let removal = item_removal(&file.text, item.span());
+                    leaves(tree, &path, false, site, removal, &mut declarations);
                 }
             }
         }
@@ -884,6 +1088,8 @@ impl ImportIndex {
         index
             .scopes
             .resize_with(world.modules.len(), Names::default);
+        index.notes = vec![None; declarations.len()];
+        index.read = vec![false; declarations.len()];
         // at most one name per leaf, so that binding never rehashes
         let mut counts = vec![0; world.modules.len()];
         for leaf in &declarations {
@@ -921,6 +1127,10 @@ impl ImportIndex {
             match result.expect("every leaf is resolved") {
                 Ok(result) => {
                     output.uses.extend(result.uses);
+                    for &read in &result.reads.module {
+                        index.read[read] = true;
+                    }
+                    index.notes[origin] = ImportNote::of(world, leaf, &result.imports);
                     if leaf.glob {
                         index.globs.push(glob(world, leaf, result.target));
                     } else {
@@ -1132,10 +1342,41 @@ fn glob(world: &World, leaf: &Leaf<'_>, target: Option<Def>) -> Glob {
 }
 
 impl BlockImports {
+    /// What `name` names among the block's imports; the entries that
+    /// bind it are used (U1).
     pub(crate) fn lookup(&self, name: &str, ty: bool) -> Lookup {
-        let mut found = Vec::new();
-        block_candidates(&self.names, name, ty, None, &mut found);
-        select_binding(&found)
+        let bindings = self
+            .names
+            .get(name)
+            .map_or(&[][..], |b| &b[usize::from(ty)]);
+        let Some((_, first)) = bindings.first() else {
+            return Lookup::Missing;
+        };
+        let mut used = self.used.borrow_mut();
+        for (origin, _) in bindings {
+            used[*origin] = true;
+        }
+        if bindings.iter().any(|(_, b)| b.def != first.def) {
+            Lookup::Ambiguous
+        } else {
+            Lookup::Found(first.def)
+        }
+    }
+
+    /// Report the entries nothing in the block used.
+    pub(crate) fn report_unused(
+        self,
+        world: &World,
+        block: Span,
+        diags: &mut Vec<Diagnostic>,
+        traits: &mut Vec<crate::TraitImport>,
+    ) {
+        let used = self.used.into_inner();
+        for (note, used) in self.notes.into_iter().zip(used) {
+            if let Some(note) = note.filter(|_| !used) {
+                note.report(world, Some(block), diags, traits);
+            }
+        }
     }
 
     pub(crate) fn method_traits(
@@ -1169,31 +1410,26 @@ impl BlockImports {
     ) -> (Self, crate::FileNames) {
         let mut scope = Self {
             locals_start,
-            names: Names::default(),
+            ..Self::default()
         };
         let mut output = crate::FileNames::default();
         let mut declarations = Vec::new();
-        let module = world.file(file).module;
         for item in block
             .children()
             .filter(|n| n.kind() == Kind::UseItem && !n.has_error())
         {
             if let Some(tree) = item.child(Kind::UseTree) {
-                let audience =
-                    Audience::declared(world, module, file, world.visibility_of(file, item));
-                leaves(
-                    tree,
-                    &Path::new(tree),
-                    false,
-                    file,
-                    audience,
-                    &mut declarations,
-                );
+                let site = UseSite::of(world, file, item);
+                let path = Path::new(tree);
+                let removal = item_removal(&world.file(file).text, item.span());
+                leaves(tree, &path, false, site, removal, &mut declarations);
             }
         }
         if declarations.is_empty() {
             return (scope, output);
         }
+        scope.notes = vec![None; declarations.len()];
+        scope.used = RefCell::new(vec![false; declarations.len()]);
         let demand = Demand::new(&declarations, world, true);
         let mut scratch = Scratch::default();
         let results = demand.settle(
@@ -1226,6 +1462,14 @@ impl BlockImports {
                 }
             };
             output.uses.extend(result.uses);
+            output.used_imports.extend(&result.reads.module);
+            for &read in &result.reads.block {
+                scope.used.get_mut()[read] = true;
+            }
+            for &(depth, read) in &result.reads.outer {
+                outer[depth].used.borrow_mut()[read] = true;
+            }
+            scope.notes[origin] = ImportNote::of(world, leaf, &result.imports);
             if leaf.glob {
                 output
                     .diags
