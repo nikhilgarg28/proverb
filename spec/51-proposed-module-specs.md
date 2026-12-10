@@ -237,10 +237,10 @@ depends on its hidden fields (`mod.spec.fields`) is an error that names
 the missing implementation. An open logic function with no body is not
 assumed and cannot be opened ([logic.unfold.checked](22-logical-unfolding.md)).
 
-Checking a package that has an incomplete module succeeds and reports
-each one, in every configuration checked. Such a package produces no
+Checking a crate that has an incomplete module succeeds and reports
+each one, in every configuration checked. Such a crate produces no
 artifact: it is not built, tested or run, and is not used as a dependency
-of another package.
+of another crate.
 
 ## Rules revised on acceptance
 

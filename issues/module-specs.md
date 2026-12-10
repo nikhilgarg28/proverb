@@ -33,14 +33,14 @@ S10, S12 and S14; he agreed to them in the project chat the same day.
 | S10: surface added from inside an implementation | A trait impl (unless its trait or a head type is not visible outside the module) is declared in the spec. Tightened: so is any inherent member for a spec type that is visible outside the module, wherever inside the implementation it is written. S8 depends on this | Allowed undeclared, as in a regular module |
 | S11: attributes of an open struct | Derives and classes written in the spec only, checked against the whole struct | Restated in the implementation |
 | S12: a spec does not depend on its implementation | Outside function bodies, nothing in a spec resolves to a declaration or import of an implementation (`mod.spec.closed`). Bodies in a spec may. Tightened: it is a rejection on the merged module's resolution, not a scoping rule, and it covers enclosing modules' implementations, paths and member lookup | One scope everywhere, as agreed for imports on 2026-12-10; a spec constant could then take its value from the implementation |
-| S13: incomplete modules | Checking succeeds and reports them; the package is not built, tested, run or depended on | An error at check, which removes "clients before bodies"; or allowed in dependencies |
+| S13: incomplete modules | Checking succeeds and reports them; the crate is not built, tested, run or depended on | An error at check, which removes "clients before bodies"; or allowed in dependencies |
 | S14: `trusted` and `extern` | Part of a function's signature: written in the spec, repeated when restating, and on no function the spec does not declare. The body may be in either block. An `extern` struct cannot be open | Bodies of such functions required in the spec; or undeclared `trusted` helpers allowed in the implementation |
 | S15: trait defaults | An implementation may not supply a trait member the spec's declared impl leaves to the default | Allowed, as in a regular module |
 | S16: one rule for what an implementation may add | Nothing written inside an implementation is used or observed outside the module unless the spec declares it. Derived cases: trait impls (unless the trait cannot be named outside, or the outermost constructor of the implementing type is declared in the implementation), outward-visible inherent members for any type, `trusted` functions, C import blocks, `pub extern` declarations. Also: the `unfold!` limit covers every place in a spec except runtime bodies, and a trait imported in an implementation is no candidate for member lookup in a spec | The earlier lists (S9, S10, S12 as worded before), which each review found a way around |
 | S17: `extern` | Revises S14. `extern` is compared when restating, but a private `extern fn` may be written in an implementation undeclared, since it exports nothing (`trust.abi.export`). An unrestricted `pub extern` function or type is never written inside an implementation | Every `extern` function declared in the spec, as S14 said on a mistaken reading of chapter 11 |
 | S18: C import blocks | Written in the spec, never in an implementation, because every imported function is an assumed contract | Allowed in an implementation, which adds trusted contracts the spec does not show; or allowed there with each function also declared in the spec |
 | S19: a spec inside an implementation | Not allowed, for now | Allowed, with "the spec" in S12, S14 and S16 meaning the outermost one |
-| S20: how far the guarantee goes (open) | A spec is checked without its implementation, and an implementation adds nothing other modules can name or select. Clashes that the private items of any module can cause inside one package (a duplicate private inherent method name) are left as they are for a regular module | No undeclared inherent member at all for a type other modules can name, so helpers on spec types are declared in the spec as private members |
+| S20: how far the guarantee goes (open) | A spec is checked without its implementation, and an implementation adds nothing other modules can name or select. Clashes that the private items of any module can cause inside one crate (a duplicate private inherent method name) are left as they are for a regular module | No undeclared inherent member at all for a type other modules can name, so helpers on spec types are declared in the spec as private members |
 | S21: the blanket impl of a derived trait (open) | Revise `gen.impl.no-blanket` for every module: the one blanket implementation is written in the module that declares the trait | Leave it; a hidden impl in one module can then decide whether another module's blanket impl is accepted |
 
 ## What it blocks
@@ -171,7 +171,7 @@ findings. Answers:
    std was not found by either reviewer.
 10. `mod.spec.complete` did not say that check succeeds. Answered. "Built",
     "tested", "run" and "dependency" still have no defining rule in the
-    specification; the rule says such a package produces no artifact.
+    specification; the rule says such a crate produces no artifact.
 11. No reason for field order. Answered: a listed field's type may refer
     only to listed fields.
 12. Placement: restating blocks are written directly in the
@@ -268,9 +268,9 @@ further findings. Answers:
    `pub` item of the implementation's child module. Answered in
    `mod.spec.final`.
 3. A private inherent method added by an implementation duplicates one
-   another module of the package writes. Not answered: S20.
-4. The blanket impl gap is real inside one package and closed across
-   packages by the orphan rule. Not answered: S21.
+   another module of the crate writes. Not answered: S20.
+4. The blanket impl gap is real inside one crate and closed across
+   crates by the orphan rule. Not answered: S21.
 5. A restated copy read as a declaration inside the implementation.
    Answered in `mod.spec.closed`.
 6. The outermost constructor is taken after aliases and associated types
@@ -289,3 +289,12 @@ further findings. Answers:
     allowed nor forbidden in a spec.
 
 Three examples added. These answers have not been reviewed.
+
+### 2026-12-10, project chat, terms
+
+The owner pointed out that a package (one manifest) holds crates, and a
+crate is one module tree. The boundaries this RFC relies on are the
+crate's: `mod.impl.package` lets only the defining crate write
+`impl Type`, and `mod.coherence.orphan` is stated per crate. The RFC,
+chapter and this issue said "package" where they meant the crate; that is
+corrected, including in `mod.spec.complete`.

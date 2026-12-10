@@ -386,9 +386,9 @@ hidden fields.
 | Something open | Misses an item, even an unused one | Error at the spec item |
 | Something open | Omitted | The module is incomplete: clients check, and checking reports it |
 
-A missing item is an error when the package is checked, not only when it
+A missing item is an error when the crate is checked, not only when it
 is built. An incomplete module is the "clients before bodies" case.
-Checking the package succeeds and lists it. The package cannot be built,
+Checking the crate succeeds and lists it. The crate cannot be built,
 tested, run or used as a dependency until it is complete, so an open lemma
 with no proof never supports anything that ships. It also cannot be opened
 (`logic.unfold.checked`).
@@ -511,17 +511,18 @@ decision. S16 to S19 come from the third review; he agreed to them the
 same day.
 
 Two gaps are known and open, as S20 and S21. Both exist for the private
-items of any module, and only within one package. A private inherent
+items of any module, and only within one crate (one rooted module tree,
+[mod.package](../../spec/16-modules.md)). A private inherent
 method that an implementation adds to a type clashes with a method of the
-same name that another module of the package writes for it. And a hidden
-`impl Tag for Hidden` decides whether another module of the package may
+same name that another module of the crate writes for it. And a hidden
+`impl Tag for Hidden` decides whether another module of the crate may
 write the one blanket implementation of `Tag`
-([gen.impl.no-blanket](../../spec/07-generics.md)); another package
-cannot write it, by the orphan rule. What this RFC claims is therefore
+([gen.impl.no-blanket](../../spec/07-generics.md)); another crate,
+of the same package or not, cannot write it, by the orphan rule. What this RFC claims is therefore
 that a spec is checked without its implementation, and that an
 implementation adds nothing other modules can name or select; it does not
 claim that no edit to an implementation can ever make another module of
-the same package fail.
+the same crate fail.
 
 Not settled by this RFC, and blocking only themselves: hidden type
 members, hidden constants, trait associated constants, pairing across
@@ -623,11 +624,11 @@ closed:
   callers a value from the implementation. The limit now covers it.
 
 It found two more that are properties of privacy in any module of a
-package, not of specs, and are left open as S20 and S21: a private
+crate, not of specs, and are left open as S20 and S21: a private
 inherent method added by an implementation is a duplicate of one another
-module of the package writes for the same type
+module of the crate writes for the same type
 ([mod.method.clash](../../spec/16-modules.md)); and a hidden
-`impl Tag for Hidden` decides whether another module of the package may
+`impl Tag for Hidden` decides whether another module of the crate may
 write the single blanket implementation of `Tag`. It also found that the
 `assume!` sites in a declared trusted function's body change the trusted
 base with no spec edit, which S14 chose. The other findings were
