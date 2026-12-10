@@ -1443,6 +1443,52 @@ fn trivial(t: &c::Tm) -> bool {
     )
 }
 
+/// The value of each power of the standard library's `pow` (language item
+/// `logic.pow`) at numerals that the facts mention, as two facts:
+/// `pow(2, 8) = 256` is `pow(2, 8) <= 256` and `256 <= pow(2, 8)`, each by
+/// `Nat.le.refl 256`, which the kernel converts by computing the power
+/// (`logic.hole.linear.facts`). The power stays an atom; no other call is
+/// computed.
+fn powers(k: &c::kernel::Kernel<'_>, facts: &[Fact]) -> Vec<Fact> {
+    let Some(pow) = k.lang_pow() else {
+        return vec![];
+    };
+    let mut found: Vec<(c::Tm, Z)> = vec![];
+    let mut visit = |t: &c::Tm| {
+        let mut stack = vec![t];
+        while let Some(t) = stack.pop() {
+            if let Some((name, args)) = spine(t)
+                && name == pow
+                && let [c::Tm::Nat { n: b }, c::Tm::Nat { n: e }] = args[..]
+                && !found.iter().any(|(u, _)| u == t)
+                && let (Ok(b), Ok(e)) = (b.parse::<Z>(), e.parse::<u32>())
+                && (b.bits() * u64::from(e)) <= BITS
+            {
+                found.push((t.clone(), num_traits::Pow::pow(b, e)));
+            }
+            if let c::Tm::App { f, a } = t {
+                stack.push(f);
+                stack.push(a);
+            }
+        }
+    };
+    for f in facts {
+        let (Fact::Le(s, t, _) | Fact::Ne(s, t, _)) = f;
+        visit(s);
+        visit(t);
+    }
+    found
+        .into_iter()
+        .flat_map(|(t, v)| {
+            let refl = apps(konst("Nat.le.refl"), [num(&v)]);
+            [
+                Fact::Le(t.clone(), num(&v), refl.clone()),
+                Fact::Le(num(&v), t, refl),
+            ]
+        })
+        .collect()
+}
+
 /// A proof of `goal` by `linear`, or why not. Goals: `a <= b` (so also
 /// `a < b`), `a = b` and `!(a = b)` on `Nat`, the same and `a < b` on
 /// `Int`, and `False`.
@@ -1457,7 +1503,9 @@ pub(super) fn prove(
         .collect();
     let mut fresh = 0;
     let refute_with = |start: Vec<Fact>, fresh: &mut usize| -> Result<c::Tm, GaveUp> {
-        let facts = reach(k, l, start, candidates.clone())?;
+        let mut facts = reach(k, l, start, candidates.clone())?;
+        let powers = powers(k, &facts);
+        facts.extend(powers);
         cases(facts, 0, fresh)
     };
     let le_goal = |x: &c::Tm, y: &c::Tm, fresh: &mut usize| -> Result<c::Tm, GaveUp> {
