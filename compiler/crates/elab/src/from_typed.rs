@@ -110,10 +110,15 @@ pub struct Env {
     /// parameters' propositions over them, from which a call finds the
     /// arguments it leaves out.
     pub fn_proofs: BTreeMap<String, (Vec<String>, Vec<c::Tm>)>,
-    /// Each logic fn's type parameters with their bounds' traits, in
-    /// order, by its path: what a call passes before its arguments.
-    pub logic_generics: BTreeMap<String, Vec<(String, Vec<String>)>>,
+    /// Each logic fn's type parameters with their bounds' traits and the
+    /// associated types each bound fixes (`T: Tr<N = U>`), in order, by its
+    /// path: what a call passes before its arguments.
+    pub logic_generics: BTreeMap<String, Vec<LogicGeneric>>,
 }
+
+/// A logic fn's type parameter: its name and each bound's trait with the
+/// associated types that bound fixes.
+pub type LogicGeneric = (String, Vec<(String, Vec<String>)>);
 
 /// A trait's logical members as Core's interface (`TraitDecl.dictTy`): a
 /// logical structure `name` over the receiver `Self`, the trait's
@@ -281,7 +286,10 @@ impl Env {
                         .type_params
                         .iter()
                         .map(|q| {
-                            let bounds = q.bounds.iter().map(|b| d.path_of(b.r#trait).to_string());
+                            let bounds = q.bounds.iter().map(|b| {
+                                let fixed = b.bindings.iter().map(|(n, _)| n.clone());
+                                (d.path_of(b.r#trait).to_string(), fixed.collect())
+                            });
                             (q.name.clone(), bounds.collect())
                         })
                         .collect();
