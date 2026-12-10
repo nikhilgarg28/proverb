@@ -1708,6 +1708,7 @@ fn a_trait_and_its_implementation_reach_core() {
                 bounds: vec![t::TraitRef {
                     r#trait: size_trait,
                     args: vec![],
+                    bindings: vec![],
                 }],
                 default: None,
                 maybe_linear: false,
@@ -1750,6 +1751,7 @@ fn a_trait_and_its_implementation_reach_core() {
             r#trait: Some(t::TraitRef {
                 r#trait: size_trait,
                 args: vec![],
+                bindings: vec![],
             }),
             self_ty: point,
             assoc_tys: vec![],
@@ -2291,6 +2293,7 @@ fn a_model_supertrait_or_bound_asks_nothing() {
             supertraits: vec![t::TraitRef {
                 r#trait: model,
                 args: vec![],
+                bindings: vec![],
             }],
             assocs: vec![],
             members: vec![],
@@ -2315,6 +2318,7 @@ fn a_model_supertrait_or_bound_asks_nothing() {
             r#trait: Some(t::TraitRef {
                 r#trait: eqish,
                 args: vec![],
+                bindings: vec![],
             }),
             self_ty: point,
             assoc_tys: vec![],

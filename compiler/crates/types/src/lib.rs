@@ -144,6 +144,7 @@ fn run(
     sigs.invalid_associated_traits = founded.rejected;
     sigs.self_requiring_traits = founded.self_requiring;
     sigs.diags.extend(finite::check(&reader, &sigs));
+    implied_equalities(&mut sigs);
     defaults::lower(&reader, &mut sigs);
     let foreign = foreign::Values::new(&sigs);
     let reference = |name| {
@@ -166,6 +167,7 @@ fn run(
         shared_reference: reference("Ref"),
         mutable_reference: reference("RefMut"),
         locals,
+        impl_equalities: sigs.impls.iter().any(|i| !i.equalities.is_empty()),
     };
     let results = in_parallel(sigs.fns.len(), threads, |i| {
         let id = FnId(i as u32);
@@ -323,6 +325,60 @@ impl Checked {
             }
         }
         out
+    }
+}
+
+/// What a function's bounds fix through their traits: a bound `W: Words`
+/// with `trait Words: Source<Item = u32>` fixes `<W as Source>::Item` in
+/// the function too, through every supertrait in turn.
+fn implied_equalities(sigs: &mut items::Sigs) {
+    use ty::Store;
+    for f in 0..sigs.fns.len() {
+        let mut todo: Vec<items::TraitApplication> = sigs.fns[f].bounds.clone();
+        let mut seen: Vec<items::TraitApplication> = Vec::new();
+        let mut found = Vec::new();
+        while let Some(b) = todo.pop() {
+            if seen.contains(&b) || seen.len() > 256 {
+                continue;
+            }
+            seen.push(b.clone());
+            let Some(tr) = sigs.traits.get(&b.interface) else {
+                continue;
+            };
+            if tr.generics.len() != b.arguments.len() {
+                continue;
+            }
+            let head: Vec<Ty> = std::iter::once(b.receiver)
+                .chain(b.arguments.iter().copied())
+                .collect();
+            for e in &tr.equalities {
+                found.push(items::Equality {
+                    projection: sigs.interner.subst(e.projection, &head),
+                    value: sigs.interner.subst(e.value, &head),
+                    file: e.file,
+                    node: e.node,
+                });
+            }
+            for r in &tr.bounds {
+                let receiver = sigs.interner.subst(r.receiver, &head);
+                let arguments = r
+                    .arguments
+                    .iter()
+                    .map(|t| sigs.interner.subst(*t, &head))
+                    .collect();
+                todo.push(items::TraitApplication {
+                    interface: r.interface,
+                    receiver,
+                    arguments,
+                });
+            }
+        }
+        let own = &mut sigs.fns[f].equalities;
+        for e in found {
+            if !own.iter().any(|o| o.projection == e.projection) {
+                own.push(e);
+            }
+        }
     }
 }
 

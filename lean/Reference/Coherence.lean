@@ -67,7 +67,7 @@ def implementationHeads (w : World) : Array ImplHead × Array (Nat × Nat) := Id
         continue
       let sc : TyScope := { file := fi, generics := genericsOf w fi n, selfTy := none }
       let parameters := genericsOf w declFile declNode
-      let args := ((segments f tys[0]!).2.map f.nodes).getD #[]
+      let args := argNodes f (segments f tys[0]!).2
       let found : Option (List Pattern) := do
         if args.size != parameters.size then none else do
           let mut parts := [← headPattern w (readTy w sc tys[1]!)]

@@ -255,6 +255,15 @@ structure TraitInstance where
   node : Nat := 0
   deriving Inhabited
 
+/-- A bound's binding `Tr<N = U>`: the projection `<X as Tr<..>>::N` is
+`value` wherever the bound is assumed; `file` and `node` are the binding. -/
+structure Equality where
+  projection : Ty
+  value : Ty
+  file : Nat
+  node : Nat
+  deriving BEq, Inhabited
+
 structure FnSig where
   vis : Nat
   visFile : Nat
@@ -274,6 +283,8 @@ structure FnSig where
   implementedTrait : Option String := none
   traitContext : Option TraitApplication := none
   bounds : Array TraitApplication := #[]
+  /-- what the bounds' bindings fix, `T: Tr<N = U>` -/
+  equalities : Array Equality := #[]
   deriving Inhabited
 
 structure World where
@@ -284,6 +295,9 @@ structure World where
   fns : Array FnSig
   traitMembers : Std.HashMap String (Array Nat) := {}
   instances : Array TraitInstance := #[]
+  /-- some implementation's bound fixes an associated type,
+  `impl<I: Tr<N = U>> ..`, which each use of it must meet -/
+  implEqualities : Bool := false
   associatedBounds : Std.HashMap (String × String) (Array TraitApplication) := {}
   /-- Components already rejected by static termination; suppress dependent
   type-mismatch cascades without treating an unsupported query as accepted. -/
@@ -411,6 +425,11 @@ def segments (f : SFile) (n : Nat) : Array Nat × Option Nat := Id.run do
         if ["Ident", "SelfUpper", "SelfLower"].contains (f.kind t) then segs := segs.push t
         if f.kind t == "GenericArgs" then args := some t
   return (segs, args)
+
+/-- The arguments written in a `GenericArgs` node, without its bindings
+`N = U`. -/
+def argNodes (f : SFile) (args : Option Nat) : Array Nat :=
+  ((args.map f.nodes).getD #[]).filter (f.kind · != "TypeBinding")
 
 def dropL (s : String) (n : Nat) : String := String.ofList (s.toList.drop n)
 def dropR (s : String) (n : Nat) : String := String.ofList (s.toList.take (s.length - n))
@@ -592,7 +611,7 @@ private def shortAssociatedCandidates (w : World) (sc : TyScope) (n : Nat)
           if w.kinds[key]? != some "TraitItem" then continue
           -- Defensive declaration-reading cycle detection; no fallback
           -- identity is manufactured from a recursive query.
-          let arguments := ((args.map f.nodes).getD #[]).map (read)
+          let arguments := (argNodes f args).map (read)
           applications := applications ++ [{key,receiver := .param i,arguments}]
     -- Concrete lookup uses already collected implementation identities. It
     -- does not inspect associated outputs or the expected result. Collecting
@@ -706,7 +725,7 @@ partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := [
     let (names, generics) := segments f n
     let declaration := (names.back?.bind (fun tok => tf.names[tok]?)).getD .unresolved
     if standardItem w declaration "perm" "PermItem" "Deed" then
-      match ((generics.map f.nodes).getD #[]).toList, f.child n "ValueArgs" with
+      match (argNodes f generics).toList, f.child n "ValueArgs" with
       | [carrier], some indices =>
         -- The source signature table represents the carrier. The charter
         -- ledger checks the two dependent indices when checking the body.
@@ -735,7 +754,7 @@ partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := [
     if (source.child own "Generics").isSome || (source.child own "Params").isSome then return .unknown
     let parameters := genericsIn source decl
     if parameters.any (fun p => p.kind != .type) then return .unknown
-    let arguments := (((segments f traitPath).2.map f.nodes).getD #[]).toList
+    let arguments := (argNodes f (segments f traitPath).2).toList
     if arguments.length != parameters.size then return .unknown
     return .assoc key member (readTy w sc receiver busy :: arguments.map (readTy w sc · busy))
   | "TupleType" => .tuple ((f.nodes n).toList.map (readTy w sc · busy))
@@ -899,7 +918,7 @@ partial def typeErrors (w : World) (fi : Nat) (n : Nat) (scope : Option TyScope 
           if let (some arguments, some count) := (f.child n "ValueArgs", logicalStructIndices w (.item key)) then
             if (f.nodes arguments).size != count then acc := acc.push ("P0201", n)
           if standardItem w (.item key) "perm" "PermItem" "Deed" &&
-              (((gargs.map f.nodes).getD #[]).size != 1 ||
+              ((argNodes f gargs).size != 1 ||
                 ((f.child n "ValueArgs" |>.map f.nodes).getD #[]).size != 2) then
             acc := acc.push ("P0201", n)
     for c in f.nodes n do
@@ -1069,7 +1088,7 @@ def boundsOf (w : World) (sc : TyScope) : Array TraitApplication := Id.run do
       let some name := names.back? | continue
       let some (.item key) := tf.names[name]? | continue
       if w.kinds[key]? != some "TraitItem" then continue
-      let arguments := readTraitArguments w sc key ((args.map f.nodes).getD #[]) (.param i)
+      let arguments := readTraitArguments w sc key (argNodes f args) (.param i)
       out := out.push { key, receiver := .param i, arguments }
   return out
 
@@ -1082,7 +1101,7 @@ def boundApplication (w : World) (sc : TyScope) (receiver : Ty) (b : Nat) : Opti
   let name ← names.back?
   let some (.item key) := tf.names[name]? | none
   guard (w.kinds[key]? == some "TraitItem")
-  return { key, receiver, arguments := readTraitArguments w sc key ((args.map f.nodes).getD #[]) receiver }
+  return { key, receiver, arguments := readTraitArguments w sc key (argNodes f args) receiver }
 
 /-- The trait bounds of a declaration: its generic parameters' bounds, then
 the predicates of its `where` clause, whatever their receiver
@@ -1098,6 +1117,84 @@ def declarationBounds (w : World) (sc : TyScope) (decl : Nat) : Array TraitAppli
       if f.kind b != "Bound" then continue
       if let some a := boundApplication w sc receiver b then out := out.push a
   return out
+
+/-- The associated types a trait declares, by name. -/
+def declaredAssociated (w : World) (key : String) : Array String := Id.run do
+  let some (fi, decl) := w.locate key | return #[]
+  let f := w.files[fi]!.src
+  let members := ((f.child decl "ItemList").map f.nodes).getD #[]
+  return (members.filter (f.kind · == "TypeItem")).filterMap fun m => (f.child m "Ident").map f.text
+
+/-- What a written bound's bindings `Tr<N = U>` fix: the projection of each
+associated type of the trait they name, at `receiver` and the bound's
+arguments, the first binding of each name. -/
+def boundEqualities (w : World) (sc : TyScope) (receiver : Ty) (b : Nat) : Array Equality := Id.run do
+  let f := w.files[sc.file]!.src
+  let some app := boundApplication w sc receiver b | return #[]
+  let some path := f.child b "PathType" | return #[]
+  let some args := (segments f path).2 | return #[]
+  let declared := declaredAssociated w app.key
+  let mut names : Array String := #[]
+  let mut out : Array Equality := #[]
+  for c in f.nodes args do
+    if f.kind c != "TypeBinding" then continue
+    let some name := (f.child c "Ident").map f.text | continue
+    if !declared.contains name || names.contains name then continue
+    names := names.push name
+    let value := match (f.nodes c).find? (fun t => isType (f.kind t)) with
+      | some t => readTy w sc t
+      | none => .unknown
+    out := out.push {projection := .assoc app.key name (app.receiver :: app.arguments.toList),
+                     value, file := sc.file, node := c}
+  return out
+
+/-- What the bindings of a declaration's bounds fix, in the order of
+`declarationBounds`. -/
+def declarationEqualities (w : World) (sc : TyScope) (decl : Nat) : Array Equality := Id.run do
+  let f := w.files[sc.file]!.src
+  let mut out := #[]
+  for i in [:sc.generics.size] do
+    for b in sc.generics[i]!.boundNodes do
+      out := out ++ boundEqualities w sc (.param i) b
+  for p in ((f.child decl "WhereClause").map f.nodes).getD #[] do
+    if f.kind p != "WherePred" then continue
+    let some r := (f.nodes p).find? (fun c => isType (f.kind c)) | continue
+    let receiver := readTy w sc r
+    for b in ((f.child p "Bounds").map f.nodes).getD #[] do
+      if f.kind b != "Bound" then continue
+      out := out ++ boundEqualities w sc receiver b
+  return out
+
+/-- What a trait's bounds fix, its supertraits' included, in the scope of
+`Self` then the trait's parameters. -/
+def traitDeclEqualities (w : World) (sc : TyScope) (decl : Nat) : Array Equality := Id.run do
+  let f := w.files[sc.file]!.src
+  let mut out := declarationEqualities w sc decl
+  for b in ((f.child decl "Bounds").map f.nodes).getD #[] do
+    if f.kind b != "Bound" then continue
+    out := out ++ boundEqualities w sc (.param 0) b
+  return out
+
+/-- `t` with each projection an equality fixes replaced by what it is fixed
+to, a projection whose parts were fixed tried again. -/
+partial def equalitiesApplied (eqs : Array Equality) (t : Ty) : Ty :=
+  if eqs.isEmpty then t else
+  match eqs.find? (·.projection == t) with
+  | some e => equalitiesApplied eqs e.value
+  | none =>
+    let go := equalitiesApplied eqs
+    match t with
+    | .assoc k m ts =>
+      let out := Ty.assoc k m (ts.map go)
+      if out != t then go out else out
+    | .tuple ts => .tuple (ts.map go)
+    | .adt n ts => .adt n (ts.map go)
+    | .array e n => .array (go e) n
+    | .slice e => .slice (go e)
+    | .ptr e => .ptr (go e)
+    | .snap e => .snap (go e)
+    | .arrow a b => .arrow (go a) (go b)
+    | t => t
 
 def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : Option Ty) (traitContext : Option TraitApplication := none) : FnSig :=
   Id.run do
@@ -1146,7 +1243,8 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
         | none => (.val, unit)
   let name := (f.child n "Ident").map f.text |>.getD ""
   return { vis := visibility f n, visFile := fi, name, file := fi, node := n, generics := gens, receiver, writtenReceiver, params, ret, retMode,
-           logic := f.has n "Logic", owner, traitContext, bounds := boundsOf w sc }
+           logic := f.has n "Logic", owner, traitContext, bounds := boundsOf w sc,
+           equalities := declarationEqualities w sc n }
 
 def itemKinds : List String :=
   ["FnItem", "StructItem", "EnumItem", "UnionItem", "TraitItem", "TypeItem",
@@ -1214,7 +1312,7 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
       let receiver := readTy w sc selfNode
       let application : TraitApplication := {
         key,receiver
-        arguments := readTraitArguments w sc key (((segments f traitPath).2.map f.nodes).getD #[]) receiver}
+        arguments := readTraitArguments w sc key (argNodes f (segments f traitPath).2) receiver}
       let candidate : TraitInstance := {generics := gens,application,file := fi,node := n}
       w := {w with instances := w.instances.push candidate}
       if let .adt owner _ := application.receiver then
@@ -1260,11 +1358,14 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
                 if w.kinds[boundKey]? != some "TraitItem" then continue
                 promised := promised.push {
                   key := boundKey,receiver
-                  arguments := ((args.map f.nodes).getD #[]).map (readTy w sc)}
+                  arguments := (argNodes f args).map (readTy w sc)}
             w := {w with associatedBounds := w.associatedBounds.insert (key,f.text tok) promised}
           if f.kind m != "FnItem" then continue
           let sig := collectFn w fi m outer (some (.param 0)) (some selfBound)
+          let traitSc : TyScope := {file := fi, generics := outer, selfTy := some (.param 0), traitContext := some selfBound}
           let sig := { sig with
+            -- what the trait's bounds fix holds in its members too
+            equalities := sig.equalities ++ traitDeclEqualities w traitSc n
             traitOwner := some key
             bounds := #[selfBound] ++ sig.bounds
             vis := visibility f n
@@ -1287,7 +1388,7 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
             if w.kinds[key]? == some "TraitItem" then some key else none
         let traitContext := implementedTrait.map fun key =>
           let (_, args) := segments f tys[0]!
-          {key,receiver := selfTy,arguments := ((args.map f.nodes).getD #[]).map (readTy w sc) : TraitApplication}
+          {key,receiver := selfTy,arguments := (argNodes f args).map (readTy w sc) : TraitApplication}
         if iface then
           if let (.adt k _, some i) := (selfTy, tys[0]?) then
             let members : Option (Array String) := do
