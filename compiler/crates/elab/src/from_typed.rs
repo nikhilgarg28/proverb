@@ -26,6 +26,7 @@ use proverb_core::chapter13 as c;
 use proverb_typed as t;
 
 mod holes;
+mod linear;
 mod logic;
 mod opening;
 mod ranges;
