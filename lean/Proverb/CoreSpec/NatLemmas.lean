@@ -507,6 +507,31 @@ theorem div_le (n m : Nat) : Nat.le (natDiv n m) n := by
     have e := div_mod_eq n (Nat.succ j)
     exact le_trans _ _ _ (le_mul_succ' _ _) (le_trans _ _ _ (le_add _ (natMod n (Nat.succ j))) (le_of_eq' _ _ e.symm))
 
+/-- A remainder is at most its dividend, for every divisor. -/
+theorem mod_le (n m : Nat) : Nat.le (natMod n m) n := by
+  have e := div_mod_eq n m
+  have k : Nat.le (natMod n m) (Nat.add (Nat.mul (natDiv n m) m) (natMod n m)) := by
+    rw [add_comm']
+    exact le_add _ _
+  exact le_trans _ _ _ k (le_of_eq' _ _ e.symm)
+
+/-- The prelude's `Int.lt` (`Kernel.Integers.order`), by the same
+recursors. -/
+noncomputable def intLt (a b : Int) : Prop :=
+  Int.rec (motive := fun _ => Prop)
+    (fun m => Int.rec (motive := fun _ => Prop) (fun n => Nat.le (Nat.succ m) n) (fun _ => False) b)
+    (fun m => Int.rec (motive := fun _ => Prop) (fun _ => True) (fun n => Nat.le (Nat.succ n) m) b) a
+
+/-- An `Int` with `-h <= e < h` fits a signed snapshot whose sign bit is
+worth `h`: its magnitude (`n` for `ofNat n` and `negSucc n`) is at most
+`h - 1`. -/
+theorem fits_of_bounds (h : Nat) (e : Int) (lo : intLe (Int.negSucc (Nat.pred h)) e)
+    (hi : intLt e (Int.ofNat h)) :
+    Nat.le (Int.rec (motive := fun _ => Nat) (fun n => n) (fun n => n) e) (Nat.pred h) := by
+  cases e with
+  | ofNat n => exact pred_le_pred' _ _ hi
+  | negSucc n => exact lo
+
 /-! ## Bit operations
 
 The prelude's `Nat.bitwiseGo` and the three operations over it, and the
@@ -676,7 +701,7 @@ theorem ofBits_fits (h r : Nat) :
     exact le_trans _ _ _ (sub_le_sub_left' _ _ _ k) (le_of_eq' _ _ e)
 
 #export_definitions exported [
-  "Nat.mod_lt", mod_lt; "Nat.div_mod_eq", div_mod_eq; "Int.ofBits_fits", ofBits_fits; "Nat.div_le", div_le;
+  "Nat.mod_lt", mod_lt; "Nat.div_mod_eq", div_mod_eq; "Int.ofBits_fits", ofBits_fits; "Nat.div_le", div_le; "Nat.mod_le", mod_le; "Int.fits_of_bounds", fits_of_bounds;
   "Nat.land_lt", land_lt; "Nat.lor_lt", lor_lt; "Nat.xor_lt", xor_lt;
 
   "Int.subNatNat_nonneg", subNatNat_nonneg; "Int.mul_ofNat_nonneg", mul_ofNat_nonneg;

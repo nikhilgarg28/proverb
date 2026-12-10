@@ -3846,7 +3846,78 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
         } => Some(*width),
         _ => None,
     };
+    // `f x y`, at most `x` by `lemma x y`, so below `2^W` as `x` is.
+    let under = |w: u32, a: &str, f: &str, lemma: &str, y: Tm| -> Option<Tm> {
+        let (domain, range) = crate::runtime_model::integer_snapshot(w, false).ok()?;
+        let x = int_model(w, false, a);
+        let e = apps(c(f, &[]), [x.clone(), y.clone()]);
+        let fits = apps(
+            c("Nat.le_trans", &[]),
+            [
+                e.clone(),
+                x.clone(),
+                nat(u128::MAX >> (128 - w.min(128))),
+                apps(c(lemma, &[]), [x, y]),
+                apps(
+                    c("PSigma.snd", &[1, 0]),
+                    [embed(&domain), embed(&range), var(a)],
+                ),
+            ],
+        );
+        Some(apps(
+            c("PSigma.mk", &[1, 0]),
+            [embed(&domain), embed(&range), e, fits],
+        ))
+    };
+    // The snapshot of a signed `e` from `pf : -2^(W-1) <= e && e < 2^(W-1)`
+    // (`Int.fits_of_bounds`).
+    let signed_exact = |w: u32, e: Tm, pf: &str| -> Option<Tm> {
+        let (domain, range) = crate::runtime_model::integer_snapshot(w, true).ok()?;
+        let half = pow2(w - 1);
+        let lo = apps(c("Int.le", &[]), [int_min(w), e.clone()]);
+        let hi = apps(c("Int.lt", &[]), [e.clone(), int_of_nat(half.clone())]);
+        let fits = apps(
+            c("Int.fits_of_bounds", &[]),
+            [
+                half,
+                e.clone(),
+                apps(c("And.left", &[]), [lo.clone(), hi.clone(), var(pf)]),
+                apps(c("And.right", &[]), [lo, hi, var(pf)]),
+            ],
+        );
+        Some(apps(
+            c("PSigma.mk", &[1, 0]),
+            [embed(&domain), embed(&range), e, fits],
+        ))
+    };
     if let (I::Arith { op, mode: Proved }, [(a, ta), (b, tb)], [pf]) = (i, ins, proofs) {
+        if let (
+            Ty::Int {
+                width: w,
+                signed: true,
+                ..
+            },
+            Some((wb, sb)),
+        ) = (ta, int_of(tb))
+        {
+            let w = *w;
+            if w == 0 {
+                return None;
+            }
+            let (x, y) = (int_model(w, true, a), int_model(wb, sb, b));
+            let same = w == wb && sb;
+            return match op {
+                A::Add if same => signed_exact(w, apps(c("Int.add", &[]), [x, y]), pf),
+                A::Sub if same => signed_exact(w, apps(c("Int.sub", &[]), [x, y]), pf),
+                A::Mul if same => signed_exact(w, apps(c("Int.mul", &[]), [x, y]), pf),
+                A::Shl if !sb => signed_exact(
+                    w,
+                    apps(c("Int.mul", &[]), [x, int_of_nat(app(c("pow2", &[]), y))]),
+                    pf,
+                ),
+                _ => None,
+            };
+        }
         let w = unsigned(ta)?;
         let wb = unsigned(tb)?;
         let (x, y) = (int_model(w, false, a), int_model(wb, false, b));
@@ -3854,6 +3925,11 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
             A::Add if w == wb => exactly(w, apps(c("Nat.add", &[]), [x, y]), pf),
             A::Mul if w == wb => exactly(w, apps(c("Nat.mul", &[]), [x, y]), pf),
             A::Shl => exactly(w, apps(c("Nat.mul", &[]), [x, app(c("pow2", &[]), y)]), pf),
+            // `x - y`, `x / y` and `x % y` are at most `x`, so they fit as
+            // `x` does.
+            A::Sub if w == wb => under(w, a, "Nat.sub", "Nat.sub_le", y),
+            A::Div if w == wb => under(w, a, "Nat.div", "Nat.div_le", y),
+            A::Rem if w == wb => under(w, a, "Nat.mod", "Nat.mod_le", y),
             _ => None,
         };
     }
