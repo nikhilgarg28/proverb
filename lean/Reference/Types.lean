@@ -1454,6 +1454,8 @@ structure FileResult where
   path : String
   uses : Array (Nat × String)
   errors : Array (String × Nat)
+  /-- the warnings (RFC 0050 U2, G5), which reject nothing -/
+  warnings : Array (String × Nat) := #[]
   /-- Bodies not checked: from and to in the tree, the lines, and why.
   The final flag includes the declaration root when its signature,
   rather than only its body, is outside the reference's representation. -/
