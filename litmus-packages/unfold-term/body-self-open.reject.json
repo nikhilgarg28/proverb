@@ -1,0 +1,18 @@
+{
+ "question": "Is a logic fn's body rejected when it opens the fn itself?",
+ "spec": [
+  "logic.unfold.application",
+  "logic.unfold.checked"
+ ],
+ "rfc": "0046",
+ "issue": "issues/unfold-term.md",
+ "entry": "app",
+ "files": {
+  "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+  "app/src/lib.prvb": "logic fn r(n: Nat) -> Nat { if n === 0 { 0 } else { unfold!(r(n - 1)) } }\n"
+ },
+ "error": {
+  "path": "app/src/lib.prvb",
+  "contains": "cyclic proof dependency"
+ }
+}

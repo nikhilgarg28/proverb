@@ -1,7 +1,9 @@
 {
  "question": "Does a caller in another package see the body a signature's `unfold!` expanded, without access to open it?",
  "spec": [
-  "logic.unfold.signature"
+  "logic.unfold.signature",
+  "logic.unfold.privacy",
+  "logic.unfold.dependencies"
  ],
  "rfc": "0046",
  "issue": "issues/unfold-term.md",
