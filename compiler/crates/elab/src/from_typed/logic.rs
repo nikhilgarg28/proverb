@@ -1409,6 +1409,21 @@ impl Types<'_> {
                 let goal = self.term(p, s)?;
                 self.hole(e.node, goal, "", s)
             }
+            // In a run-time body, `_` whose proposition the typer left
+            // open is a hole at the type wanted where it stands, which the
+            // checker's fill pass knows (`elab.hole`).
+            K::Hole
+                if s.holes.is_none()
+                    && s.binders.is_empty()
+                    && matches!(self.d.ty(e.ty), t::Ty::Proof(p)
+                        if matches!(self.d.term(*p).kind, K::Hole)) =>
+            {
+                let Some(id) = s.next_id else {
+                    return unsupported(e.node, "a proof left to find here");
+                };
+                s.next_id = Some(id + 1);
+                Ok(c::Tm::Hole { id })
+            }
             K::Hole => {
                 let (c::LogicalTy::Ty { r#type: goal }, false) =
                     self.entry_type(e.node, e.ty, s)?

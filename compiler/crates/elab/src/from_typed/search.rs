@@ -107,7 +107,9 @@ fn proofs(
             if !goal.holes().is_empty() {
                 return None;
             }
-            let p = solve(k, l, &c::LogicalTy::Ty { r#type: goal })?;
+            let goal = c::LogicalTy::Ty { r#type: goal };
+            // what the search proposes is checked before it is taken
+            let p = solve(k, l, &goal).filter(|p| k.has_type(l, p, &goal))?;
             fills.push((id, p));
             Some(())
         }

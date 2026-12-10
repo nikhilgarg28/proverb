@@ -94,6 +94,8 @@ pub struct Env {
     pub gives: BTreeMap<String, usize>,
     /// The functions that are the language item "abort", by path.
     pub abort_fns: BTreeSet<String>,
+    /// The language item "unreachable": a call of it is Core's `absurd`.
+    pub unreachable_fns: BTreeSet<String>,
     /// The interface of each trait with logical members, by the trait's
     /// path (`core.check.trait`).
     pub interfaces: BTreeMap<String, Interface>,
@@ -258,6 +260,7 @@ impl Env {
             logic_types: BTreeMap::new(),
             gives: BTreeMap::new(),
             abort_fns: BTreeSet::new(),
+            unreachable_fns: BTreeSet::new(),
             interfaces: BTreeMap::new(),
             logic_decls: BTreeSet::new(),
             impl_members: BTreeMap::new(),
@@ -271,6 +274,11 @@ impl Env {
                 && f.attrs.lang.as_deref() == Some(ABORT)
             {
                 env.abort_fns.insert(path.clone());
+            }
+            if let t::DeclKind::Fn(f) = &d.kind
+                && f.attrs.lang.as_deref() == Some(UNREACHABLE)
+            {
+                env.unreachable_fns.insert(path.clone());
             }
             match &d.kind {
                 t::DeclKind::Fn(f) if !f.gives.is_empty() => {
@@ -1932,7 +1940,12 @@ impl Types<'_> {
 
     fn sig(&self, f: &t::FnDecl, names: &[String]) -> R<(c::FnSig, Vec<holes::Hole>)> {
         let node = self.d.node;
-        if f.attrs.trusted || f.attrs.lang.as_deref().is_some_and(|l| l != ABORT) {
+        if f.attrs.trusted
+            || f.attrs
+                .lang
+                .as_deref()
+                .is_some_and(|l| l != ABORT && l != UNREACHABLE)
+        {
             return unsupported(node, "a trusted or language item");
         }
         // A proof parameter is a `needs` entry of Core's signature, before
@@ -2174,6 +2187,7 @@ enum Frame {
 
 /// The language item that ends the process abnormally (RFC 0018).
 const ABORT: &str = "abort";
+const UNREACHABLE: &str = "unreachable";
 
 /// A form whose value comes from more than one arm.
 fn arms(e: &t::Expr) -> bool {
@@ -3451,6 +3465,25 @@ impl<'a> Body<'a> {
                 };
                 if !self.ended() {
                     self.end_with(c::Stmt::Abort { k: k.clone() }, vec![]);
+                }
+                Ok(())
+            }
+            // A call of the language item "unreachable" is Core's
+            // `absurd p`: its proof of `False` ends the path
+            // (`core.check.absurd`, `logic.unreachable`).
+            K::Call { callee, args, .. }
+                if self
+                    .tys
+                    .env
+                    .unreachable_fns
+                    .contains(&self.tys.path(callee.item)) =>
+            {
+                let [p] = args.as_slice() else {
+                    return unsupported(e.node, "an `unreachable` call without one proof");
+                };
+                let t = self.logic_term(p)?;
+                if !self.ended() {
+                    self.end_with(c::Stmt::Absurd { t }, vec![]);
                 }
                 Ok(())
             }
