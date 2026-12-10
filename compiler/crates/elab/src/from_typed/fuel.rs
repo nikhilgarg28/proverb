@@ -1,5 +1,5 @@
 //! A logic fn with a measure, `#[decreases(m)]` (`logic.fn.total`), lowered
-//! to recursion on fuel (`elab.logic.fuel`).
+//! to recursion on fuel (spec ch14, "Recursion with a measure").
 //!
 //! The fn's body is lowered once, as the functional `f.body`, which takes
 //! the fn's binders and then `r`, the recursion: each recursive call
