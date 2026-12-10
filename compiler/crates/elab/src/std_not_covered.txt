@@ -2,7 +2,6 @@ type std::lifetime::Lifetime	elaboration: a logical value of this type is not su
 type std::lifetime::Ref	typed trees: a declaration with a logical or const parameter
 type std::lifetime::RefMut	typed trees: a declaration with a logical or const parameter
 type std::perm::Asset	typed trees: a declaration with bounds on its parameters
-trait std::ops::Assurance	uses: it uses `std::ops::Assurance::fail`, which is not covered
 trait std::ops::Index	uses: it uses `std::ops::Index::index`, which is not covered
 trait std::ops::IndexMut	uses: it uses `std::ops::Index`, which is not covered
 impl std::lifetime::Ref	typed trees: a declaration with a logical or const parameter
@@ -10,52 +9,161 @@ impl std::lifetime::Ref	typed trees: a declaration with a logical or const param
 impl std::lifetime::RefMut	typed trees: a declaration with a logical or const parameter
 impl std::lifetime::State	uses: it uses `std::lifetime::State::cases`, which is not covered
 impl std::lifetime::impl#4	uses: it uses `std::lifetime::impl#4::comm`, which is not covered
-impl std::logical::impl#3	uses: it uses `std::logical::impl#3::sum`, which is not covered
-impl std::logical::impl#4	uses: it uses `std::logical::impl#4::difference`, which is not covered
-impl std::logical::impl#5	uses: it uses `std::logical::impl#5::product`, which is not covered
-impl std::logical::impl#6	uses: it uses `std::logical::impl#6::quotient`, which is not covered
-impl std::logical::impl#7	uses: it uses `std::logical::impl#7::remainder`, which is not covered
-impl std::logical::impl#8	uses: it uses `std::logical::impl#8::intersection`, which is not covered
-impl std::logical::impl#9	uses: it uses `std::logical::impl#9::unite`, which is not covered
-impl std::logical::impl#10	uses: it uses `std::logical::impl#10::symmetric_difference`, which is not covered
-impl std::logical::impl#11	uses: it uses `std::logical::impl#11::shift_left`, which is not covered
-impl std::logical::impl#12	uses: it uses `std::logical::impl#12::shift_right`, which is not covered
-impl std::logical::impl#13	uses: it uses `std::logical::impl#13::sum`, which is not covered
-impl std::logical::impl#14	uses: it uses `std::logical::impl#14::difference`, which is not covered
-impl std::logical::impl#15	uses: it uses `std::logical::impl#15::product`, which is not covered
-impl std::logical::impl#16	uses: it uses `std::logical::impl#16::quotient`, which is not covered
-impl std::logical::impl#17	uses: it uses `std::logical::impl#17::remainder`, which is not covered
-impl std::logical::impl#18	uses: it uses `std::logical::impl#18::negation`, which is not covered
-impl std::logical::impl#19	uses: it uses `std::logical::impl#19::intersection`, which is not covered
-impl std::logical::impl#20	uses: it uses `std::logical::impl#20::unite`, which is not covered
-impl std::logical::impl#21	uses: it uses `std::logical::impl#21::symmetric_difference`, which is not covered
-impl std::logical::impl#22	uses: it uses `std::logical::impl#22::shift_left`, which is not covered
-impl std::logical::impl#23	uses: it uses `std::logical::impl#23::shift_right`, which is not covered
-impl std::logical::impl#24	uses: it uses `std::logical::impl#24::complement`, which is not covered
-impl std::ops::impl#0	elaboration: an implementation without an associated type is not supported yet
+impl std::ops::impl#0	uses: it uses `std::ops::impl#0::fail`, which is not covered
 impl std::ops::impl#1	elaboration: a logical member at a type without a model is not supported yet
-impl std::option::Option	uses: it uses `std::option::Option::unwrap`, which is not covered
+impl std::ops::impl#8	uses: it uses `std::ops::impl#8::within_start`, which is not covered
+impl std::ops::impl#9	uses: it uses `std::ops::impl#9::within_start`, which is not covered
+impl std::ops::impl#10	uses: it uses `std::ops::impl#10::within_start`, which is not covered
+impl std::ops::impl#11	uses: it uses `std::ops::impl#11::within_start`, which is not covered
+impl std::ops::impl#12	uses: it uses `std::ops::impl#12::within_start`, which is not covered
+impl std::ops::impl#13	uses: it uses `std::ops::impl#13::within_start`, which is not covered
+impl std::option::Option	uses: it uses `std::option::Option::get`, which is not covered
 impl std::option::impl#1	uses: it uses `std::option::impl#1::eq`, which is not covered
 impl std::option::impl#2	uses: it needs `std::option::impl#1`, its type's implementation of a supertrait, which is not covered
-impl std::option::impl#3	uses: it uses `std::option::impl#3::partial_cmp`, which is not covered
+impl std::option::impl#3	uses: it needs `std::option::impl#1`, its type's implementation of a supertrait, which is not covered
 impl std::option::impl#4	uses: it uses `std::option::impl#4::cmp`, which is not covered
 impl std::perm::impl#1	typed trees: a declaration with a logical or const parameter
-impl std::prim::impl#0	uses: it uses `std::prim::impl#0::leading_zeros`, which is not covered
-impl std::prim::impl#1	uses: it uses `std::prim::impl#1::leading_zeros`, which is not covered
-impl std::prim::impl#2	uses: it uses `std::prim::impl#2::leading_zeros`, which is not covered
-impl std::prim::impl#3	uses: it uses `std::prim::impl#3::leading_zeros`, which is not covered
-impl std::prim::impl#4	uses: it uses `std::prim::impl#4::leading_zeros`, which is not covered
-impl std::prim::impl#5	uses: it uses `std::prim::impl#5::leading_zeros`, which is not covered
-impl std::prim::impl#6	uses: it uses `std::prim::impl#6::leading_zeros`, which is not covered
-impl std::prim::impl#7	uses: it uses `std::prim::impl#7::leading_zeros`, which is not covered
-impl std::prim::impl#8	uses: it uses `std::prim::impl#8::leading_zeros`, which is not covered
-impl std::prim::impl#9	uses: it uses `std::prim::impl#9::leading_zeros`, which is not covered
-impl std::prim::impl#10	uses: it uses `std::prim::impl#10::leading_zeros`, which is not covered
-impl std::prim::impl#11	uses: it uses `std::prim::impl#11::leading_zeros`, which is not covered
-impl std::result::Result	uses: it uses `std::result::Result::unwrap`, which is not covered
+impl std::prim::impl#0	uses: it uses `std::prim::impl#0::rotate_left`, which is not covered
+impl std::prim::impl#4	uses: it uses `std::prim::impl#4::cmp`, which is not covered
+impl std::prim::impl#17	uses: it uses `std::prim::impl#17::shr`, which is not covered
+impl std::prim::impl#18	uses: it uses `std::prim::impl#18::shr_assign`, which is not covered
+impl std::prim::impl#19	uses: it uses `std::prim::impl#19::bitand`, which is not covered
+impl std::prim::impl#20	uses: it uses `std::prim::impl#20::bitand_assign`, which is not covered
+impl std::prim::impl#21	uses: it uses `std::prim::impl#21::bitor`, which is not covered
+impl std::prim::impl#22	uses: it uses `std::prim::impl#22::bitor_assign`, which is not covered
+impl std::prim::impl#23	uses: it uses `std::prim::impl#23::bitxor`, which is not covered
+impl std::prim::impl#24	uses: it uses `std::prim::impl#24::bitxor_assign`, which is not covered
+impl std::prim::impl#26	uses: it uses `std::prim::impl#26::not`, which is not covered
+impl std::prim::impl#27	uses: it uses `std::prim::impl#27::shr_ok_eq`, which is not covered
+impl std::prim::impl#28	uses: it uses `std::prim::impl#28::rotate_left`, which is not covered
+impl std::prim::impl#32	uses: it uses `std::prim::impl#32::cmp`, which is not covered
+impl std::prim::impl#45	uses: it uses `std::prim::impl#45::shr`, which is not covered
+impl std::prim::impl#46	uses: it uses `std::prim::impl#46::shr_assign`, which is not covered
+impl std::prim::impl#47	uses: it uses `std::prim::impl#47::bitand`, which is not covered
+impl std::prim::impl#48	uses: it uses `std::prim::impl#48::bitand_assign`, which is not covered
+impl std::prim::impl#49	uses: it uses `std::prim::impl#49::bitor`, which is not covered
+impl std::prim::impl#50	uses: it uses `std::prim::impl#50::bitor_assign`, which is not covered
+impl std::prim::impl#51	uses: it uses `std::prim::impl#51::bitxor`, which is not covered
+impl std::prim::impl#52	uses: it uses `std::prim::impl#52::bitxor_assign`, which is not covered
+impl std::prim::impl#54	uses: it uses `std::prim::impl#54::not`, which is not covered
+impl std::prim::impl#55	uses: it uses `std::prim::impl#55::shr_ok_eq`, which is not covered
+impl std::prim::impl#56	uses: it uses `std::prim::impl#56::rotate_left`, which is not covered
+impl std::prim::impl#60	uses: it uses `std::prim::impl#60::cmp`, which is not covered
+impl std::prim::impl#73	uses: it uses `std::prim::impl#73::shr`, which is not covered
+impl std::prim::impl#74	uses: it uses `std::prim::impl#74::shr_assign`, which is not covered
+impl std::prim::impl#75	uses: it uses `std::prim::impl#75::bitand`, which is not covered
+impl std::prim::impl#76	uses: it uses `std::prim::impl#76::bitand_assign`, which is not covered
+impl std::prim::impl#77	uses: it uses `std::prim::impl#77::bitor`, which is not covered
+impl std::prim::impl#78	uses: it uses `std::prim::impl#78::bitor_assign`, which is not covered
+impl std::prim::impl#79	uses: it uses `std::prim::impl#79::bitxor`, which is not covered
+impl std::prim::impl#80	uses: it uses `std::prim::impl#80::bitxor_assign`, which is not covered
+impl std::prim::impl#82	uses: it uses `std::prim::impl#82::not`, which is not covered
+impl std::prim::impl#83	uses: it uses `std::prim::impl#83::shr_ok_eq`, which is not covered
+impl std::prim::impl#84	uses: it uses `std::prim::impl#84::rotate_left`, which is not covered
+impl std::prim::impl#88	uses: it uses `std::prim::impl#88::cmp`, which is not covered
+impl std::prim::impl#101	uses: it uses `std::prim::impl#101::shr`, which is not covered
+impl std::prim::impl#102	uses: it uses `std::prim::impl#102::shr_assign`, which is not covered
+impl std::prim::impl#103	uses: it uses `std::prim::impl#103::bitand`, which is not covered
+impl std::prim::impl#104	uses: it uses `std::prim::impl#104::bitand_assign`, which is not covered
+impl std::prim::impl#105	uses: it uses `std::prim::impl#105::bitor`, which is not covered
+impl std::prim::impl#106	uses: it uses `std::prim::impl#106::bitor_assign`, which is not covered
+impl std::prim::impl#107	uses: it uses `std::prim::impl#107::bitxor`, which is not covered
+impl std::prim::impl#108	uses: it uses `std::prim::impl#108::bitxor_assign`, which is not covered
+impl std::prim::impl#110	uses: it uses `std::prim::impl#110::not`, which is not covered
+impl std::prim::impl#111	uses: it uses `std::prim::impl#111::shr_ok_eq`, which is not covered
+impl std::prim::impl#112	uses: it uses `std::prim::impl#112::rotate_left`, which is not covered
+impl std::prim::impl#116	uses: it uses `std::prim::impl#116::cmp`, which is not covered
+impl std::prim::impl#129	uses: it uses `std::prim::impl#129::shr`, which is not covered
+impl std::prim::impl#130	uses: it uses `std::prim::impl#130::shr_assign`, which is not covered
+impl std::prim::impl#131	uses: it uses `std::prim::impl#131::bitand`, which is not covered
+impl std::prim::impl#132	uses: it uses `std::prim::impl#132::bitand_assign`, which is not covered
+impl std::prim::impl#133	uses: it uses `std::prim::impl#133::bitor`, which is not covered
+impl std::prim::impl#134	uses: it uses `std::prim::impl#134::bitor_assign`, which is not covered
+impl std::prim::impl#135	uses: it uses `std::prim::impl#135::bitxor`, which is not covered
+impl std::prim::impl#136	uses: it uses `std::prim::impl#136::bitxor_assign`, which is not covered
+impl std::prim::impl#138	uses: it uses `std::prim::impl#138::not`, which is not covered
+impl std::prim::impl#139	uses: it uses `std::prim::impl#139::shr_ok_eq`, which is not covered
+impl std::prim::impl#140	uses: it uses `std::prim::impl#140::rotate_left`, which is not covered
+impl std::prim::impl#144	uses: it uses `std::prim::impl#144::cmp`, which is not covered
+impl std::prim::impl#157	uses: it uses `std::prim::impl#157::shr`, which is not covered
+impl std::prim::impl#158	uses: it uses `std::prim::impl#158::shr_assign`, which is not covered
+impl std::prim::impl#159	uses: it uses `std::prim::impl#159::bitand`, which is not covered
+impl std::prim::impl#160	uses: it uses `std::prim::impl#160::bitand_assign`, which is not covered
+impl std::prim::impl#161	uses: it uses `std::prim::impl#161::bitor`, which is not covered
+impl std::prim::impl#162	uses: it uses `std::prim::impl#162::bitor_assign`, which is not covered
+impl std::prim::impl#163	uses: it uses `std::prim::impl#163::bitxor`, which is not covered
+impl std::prim::impl#164	uses: it uses `std::prim::impl#164::bitxor_assign`, which is not covered
+impl std::prim::impl#166	uses: it uses `std::prim::impl#166::not`, which is not covered
+impl std::prim::impl#167	uses: it uses `std::prim::impl#167::shr_ok_eq`, which is not covered
+impl std::prim::impl#168	uses: it uses `std::prim::impl#168::rotate_left`, which is not covered
+impl std::prim::impl#185	uses: it uses `std::prim::impl#185::shr`, which is not covered
+impl std::prim::impl#186	uses: it uses `std::prim::impl#186::shr_assign`, which is not covered
+impl std::prim::impl#187	uses: it uses `std::prim::impl#187::bitand`, which is not covered
+impl std::prim::impl#188	uses: it uses `std::prim::impl#188::bitand_assign`, which is not covered
+impl std::prim::impl#189	uses: it uses `std::prim::impl#189::bitor`, which is not covered
+impl std::prim::impl#190	uses: it uses `std::prim::impl#190::bitor_assign`, which is not covered
+impl std::prim::impl#191	uses: it uses `std::prim::impl#191::bitxor`, which is not covered
+impl std::prim::impl#192	uses: it uses `std::prim::impl#192::bitxor_assign`, which is not covered
+impl std::prim::impl#193	uses: it uses `std::prim::impl#193::not`, which is not covered
+impl std::prim::impl#194	uses: it uses `std::prim::impl#194::shr_ok_eq`, which is not covered
+impl std::prim::impl#195	uses: it uses `std::prim::impl#195::rotate_left`, which is not covered
+impl std::prim::impl#212	uses: it uses `std::prim::impl#212::shr`, which is not covered
+impl std::prim::impl#213	uses: it uses `std::prim::impl#213::shr_assign`, which is not covered
+impl std::prim::impl#214	uses: it uses `std::prim::impl#214::bitand`, which is not covered
+impl std::prim::impl#215	uses: it uses `std::prim::impl#215::bitand_assign`, which is not covered
+impl std::prim::impl#216	uses: it uses `std::prim::impl#216::bitor`, which is not covered
+impl std::prim::impl#217	uses: it uses `std::prim::impl#217::bitor_assign`, which is not covered
+impl std::prim::impl#218	uses: it uses `std::prim::impl#218::bitxor`, which is not covered
+impl std::prim::impl#219	uses: it uses `std::prim::impl#219::bitxor_assign`, which is not covered
+impl std::prim::impl#220	uses: it uses `std::prim::impl#220::not`, which is not covered
+impl std::prim::impl#221	uses: it uses `std::prim::impl#221::shr_ok_eq`, which is not covered
+impl std::prim::impl#222	uses: it uses `std::prim::impl#222::rotate_left`, which is not covered
+impl std::prim::impl#239	uses: it uses `std::prim::impl#239::shr`, which is not covered
+impl std::prim::impl#240	uses: it uses `std::prim::impl#240::shr_assign`, which is not covered
+impl std::prim::impl#241	uses: it uses `std::prim::impl#241::bitand`, which is not covered
+impl std::prim::impl#242	uses: it uses `std::prim::impl#242::bitand_assign`, which is not covered
+impl std::prim::impl#243	uses: it uses `std::prim::impl#243::bitor`, which is not covered
+impl std::prim::impl#244	uses: it uses `std::prim::impl#244::bitor_assign`, which is not covered
+impl std::prim::impl#245	uses: it uses `std::prim::impl#245::bitxor`, which is not covered
+impl std::prim::impl#246	uses: it uses `std::prim::impl#246::bitxor_assign`, which is not covered
+impl std::prim::impl#247	uses: it uses `std::prim::impl#247::not`, which is not covered
+impl std::prim::impl#248	uses: it uses `std::prim::impl#248::shr_ok_eq`, which is not covered
+impl std::prim::impl#249	uses: it uses `std::prim::impl#249::rotate_left`, which is not covered
+impl std::prim::impl#266	uses: it uses `std::prim::impl#266::shr`, which is not covered
+impl std::prim::impl#267	uses: it uses `std::prim::impl#267::shr_assign`, which is not covered
+impl std::prim::impl#268	uses: it uses `std::prim::impl#268::bitand`, which is not covered
+impl std::prim::impl#269	uses: it uses `std::prim::impl#269::bitand_assign`, which is not covered
+impl std::prim::impl#270	uses: it uses `std::prim::impl#270::bitor`, which is not covered
+impl std::prim::impl#271	uses: it uses `std::prim::impl#271::bitor_assign`, which is not covered
+impl std::prim::impl#272	uses: it uses `std::prim::impl#272::bitxor`, which is not covered
+impl std::prim::impl#273	uses: it uses `std::prim::impl#273::bitxor_assign`, which is not covered
+impl std::prim::impl#274	uses: it uses `std::prim::impl#274::not`, which is not covered
+impl std::prim::impl#275	uses: it uses `std::prim::impl#275::shr_ok_eq`, which is not covered
+impl std::prim::impl#276	uses: it uses `std::prim::impl#276::rotate_left`, which is not covered
+impl std::prim::impl#293	uses: it uses `std::prim::impl#293::shr`, which is not covered
+impl std::prim::impl#294	uses: it uses `std::prim::impl#294::shr_assign`, which is not covered
+impl std::prim::impl#295	uses: it uses `std::prim::impl#295::bitand`, which is not covered
+impl std::prim::impl#296	uses: it uses `std::prim::impl#296::bitand_assign`, which is not covered
+impl std::prim::impl#297	uses: it uses `std::prim::impl#297::bitor`, which is not covered
+impl std::prim::impl#298	uses: it uses `std::prim::impl#298::bitor_assign`, which is not covered
+impl std::prim::impl#299	uses: it uses `std::prim::impl#299::bitxor`, which is not covered
+impl std::prim::impl#300	uses: it uses `std::prim::impl#300::bitxor_assign`, which is not covered
+impl std::prim::impl#301	uses: it uses `std::prim::impl#301::not`, which is not covered
+impl std::prim::impl#302	uses: it uses `std::prim::impl#302::shr_ok_eq`, which is not covered
+impl std::prim::impl#303	uses: it uses `std::prim::impl#303::rotate_left`, which is not covered
+impl std::prim::impl#320	uses: it uses `std::prim::impl#320::shr`, which is not covered
+impl std::prim::impl#321	uses: it uses `std::prim::impl#321::shr_assign`, which is not covered
+impl std::prim::impl#322	uses: it uses `std::prim::impl#322::bitand`, which is not covered
+impl std::prim::impl#323	uses: it uses `std::prim::impl#323::bitand_assign`, which is not covered
+impl std::prim::impl#324	uses: it uses `std::prim::impl#324::bitor`, which is not covered
+impl std::prim::impl#325	uses: it uses `std::prim::impl#325::bitor_assign`, which is not covered
+impl std::prim::impl#326	uses: it uses `std::prim::impl#326::bitxor`, which is not covered
+impl std::prim::impl#327	uses: it uses `std::prim::impl#327::bitxor_assign`, which is not covered
+impl std::prim::impl#328	uses: it uses `std::prim::impl#328::not`, which is not covered
+impl std::prim::impl#329	uses: it uses `std::prim::impl#329::shr_ok_eq`, which is not covered
 impl std::result::impl#1	uses: it uses `std::result::impl#1::eq`, which is not covered
 impl std::result::impl#2	uses: it needs `std::result::impl#1`, its type's implementation of a supertrait, which is not covered
-impl std::result::impl#3	uses: it uses `std::result::impl#3::partial_cmp`, which is not covered
+impl std::result::impl#3	uses: it needs `std::result::impl#1`, its type's implementation of a supertrait, which is not covered
 impl std::result::impl#4	uses: it uses `std::result::impl#4::cmp`, which is not covered
 fn std::lifetime::read	typed trees: a declaration with a logical or const parameter
 fn std::lifetime::Ref::get	typed trees: a declaration with a logical or const parameter
@@ -96,440 +204,431 @@ fn std::lifetime::new_live	typed trees: a type of the standard library's permiss
 fn std::lifetime::end_live	typed trees: a type of the standard library's permissions
 fn std::lifetime::certify_death	typed trees: a type of the standard library's permissions
 fn std::lifetime::end_with_proof	typed trees: a type of the standard library's permissions
-fn std::logical::pow2	elaboration: a logic fn without a body is not supported yet
-fn std::logical::bit_and	elaboration: a logic fn without a body is not supported yet
-fn std::logical::bit_or	elaboration: a logic fn without a body is not supported yet
-fn std::logical::bit_xor	elaboration: a logic fn without a body is not supported yet
-fn std::logical::bit_not	elaboration: a logic fn without a body is not supported yet
-fn std::logical::shl	elaboration: a logic fn without a body is not supported yet
-fn std::logical::shr	elaboration: a logic fn without a body is not supported yet
 fn std::logical::bit	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#3::sum	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#4::difference	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#5::product	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#6::quotient	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#7::remainder	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#8::intersection	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#9::unite	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#10::symmetric_difference	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#11::shift_left	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#12::shift_right	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#13::sum	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#14::difference	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#15::product	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#16::quotient	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#17::remainder	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#18::negation	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#19::intersection	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#20::unite	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#21::symmetric_difference	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#22::shift_left	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#23::shift_right	elaboration: a logic fn without a body is not supported yet
-fn std::logical::impl#24::complement	elaboration: a logic fn without a body is not supported yet
-fn std::logical::get	typed trees: a type this stage does not check yet
-fn std::ops::Assurance::weaken	uses: it uses `std::ops::Assurance`, which is not covered
-fn std::ops::Assurance::fail	elaboration: an associated type with index terms is not supported yet
 fn std::ops::Index::in_bounds	uses: it uses `std::ops::Index`, which is not covered
 fn std::ops::Index::index_value	uses: it uses `std::ops::Index`, which is not covered
 fn std::ops::Index::index	typed trees: an accessor
 fn std::ops::IndexMut::index_mut	typed trees: an accessor
-fn std::option::Option::unwrap	typed trees: a call of a runtime function in logical code
+fn std::ops::impl#0::weaken	uses: it uses `std::ops::impl#0`, which is not covered
+fn std::ops::impl#0::fail	the chapter 13 checker: std::ops::impl#0::fail does not have the signature of std::ops::Assurance::fail
+fn std::ops::impl#1::weaken	uses: it uses `std::ops::impl#1`, which is not covered
+fn std::ops::impl#1::fail	uses: it uses `std::ops::impl#1`, which is not covered
+fn std::ops::impl#8::within_start	elaboration: no fact in scope proves what this needs
+fn std::ops::impl#8::within_step	elaboration: no fact in scope proves what this needs
+fn std::ops::impl#8::next	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::ops::impl#9::within_start	elaboration: no fact in scope proves what this needs
+fn std::ops::impl#9::within_step	elaboration: no fact in scope proves what this needs
+fn std::ops::impl#9::next	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::ops::impl#10::within_start	elaboration: no fact in scope proves what this needs
+fn std::ops::impl#10::within_step	elaboration: no fact in scope proves what this needs
+fn std::ops::impl#10::next	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::ops::impl#11::within_start	elaboration: no fact in scope proves what this needs
+fn std::ops::impl#11::within_step	elaboration: no fact in scope proves what this needs
+fn std::ops::impl#11::next	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::ops::impl#12::within_start	elaboration: no fact in scope proves what this needs
+fn std::ops::impl#12::within_step	elaboration: no fact in scope proves what this needs
+fn std::ops::impl#12::next	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::ops::impl#13::within_start	elaboration: no fact in scope proves what this needs
+fn std::ops::impl#13::within_step	elaboration: no fact in scope proves what this needs
+fn std::ops::impl#13::next	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::option::Option::get	typed trees: an accessor
-fn std::option::impl#1::eq	typed trees: a `match` with nothing to match
-fn std::option::impl#3::partial_cmp	typed trees: a `match` with nothing to match
-fn std::option::impl#4::cmp	typed trees: a `match` with nothing to match
+fn std::option::impl#1::eq	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::option::impl#4::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::perm::impl#1::create	typed trees: a type this stage does not check yet
 fn std::perm::impl#1::validate	typed trees: a type of the standard library's permissions
 fn std::perm::impl#1::split	typed trees: a type of the standard library's permissions
 fn std::perm::impl#1::join	typed trees: a type of the standard library's permissions
 fn std::perm::impl#1::update	typed trees: a type of the standard library's permissions
 fn std::perm::impl#1::validate_two	typed trees: a type of the standard library's permissions
-fn std::prim::impl#0::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::checked_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::checked_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::saturating_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::wrapping_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::checked_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::overflowing_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::wrapping_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::checked_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::count_ones	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::count_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::leading_zeros	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#0::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
+fn std::prim::impl#0::wrapping_add	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#0::overflowing_add	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#0::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#0::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#0::wrapping_mul	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#0::overflowing_mul	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#0::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#0::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#0::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#0::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#0::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#0::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#0::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#0::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#0::to_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#0::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#0::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#1::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::checked_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::checked_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::saturating_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::wrapping_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::checked_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::overflowing_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::wrapping_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::checked_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::count_ones	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::count_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::leading_zeros	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#1::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#1::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#1::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#1::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#1::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#1::to_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#1::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#1::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#2::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::checked_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::checked_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::saturating_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::wrapping_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::checked_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::overflowing_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::wrapping_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::checked_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::count_ones	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::count_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::leading_zeros	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#2::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#2::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#2::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#2::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#2::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#2::to_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#2::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#2::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#3::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::checked_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::checked_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::saturating_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::wrapping_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::checked_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::overflowing_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::wrapping_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::checked_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::count_ones	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::count_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::leading_zeros	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#3::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#3::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#3::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#3::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#3::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#3::to_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#3::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#3::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#4::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::checked_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::checked_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::saturating_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::wrapping_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::checked_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::overflowing_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::wrapping_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::checked_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::count_ones	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::count_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::leading_zeros	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#4::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#4::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#4::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#4::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#4::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#4::to_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#4::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#4::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#5::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::checked_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::checked_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::saturating_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::wrapping_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::checked_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::overflowing_shl	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::wrapping_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::checked_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::overflowing_shr	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::count_ones	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::count_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::leading_zeros	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#5::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#5::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::cast_unsigned	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#5::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#5::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#5::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#5::to_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#5::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#5::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#6::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#6::checked_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#6::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#6::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#6::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#6::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#6::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#6::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#6::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#6::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#6::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#6::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#6::wrapping_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#6::checked_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#6::overflowing_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#6::wrapping_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#6::checked_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#6::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#6::leading_zeros	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#6::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#6::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#6::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#6::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#6::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#6::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#6::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#6::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#6::to_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#6::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#6::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#7::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#7::checked_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#7::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#7::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#7::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#7::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#7::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#7::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#7::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#7::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#7::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#7::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#7::wrapping_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#7::checked_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#7::overflowing_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#7::wrapping_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#7::checked_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#7::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#7::leading_zeros	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#7::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#7::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#7::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#7::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#7::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#7::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#7::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#7::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#7::to_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#7::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#7::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#8::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#8::checked_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#8::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#8::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#8::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#8::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#8::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#8::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#8::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#8::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#8::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#8::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#8::wrapping_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#8::checked_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#8::overflowing_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#8::wrapping_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#8::checked_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#8::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#8::leading_zeros	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#8::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#8::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#8::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#8::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#8::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#8::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#8::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#8::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#8::to_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#8::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#8::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#9::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#9::checked_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#9::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#9::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#9::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#9::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#9::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#9::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#9::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#9::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#9::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#9::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#9::wrapping_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#9::checked_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#9::overflowing_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#9::wrapping_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#9::checked_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#9::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#9::leading_zeros	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#9::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#9::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#9::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#9::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#9::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#9::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#9::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#9::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#9::to_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#9::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#9::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#10::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#10::checked_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#10::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#10::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#10::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#10::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#10::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#10::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#10::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#10::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#10::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#10::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#10::wrapping_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#10::checked_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#10::overflowing_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#10::wrapping_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#10::checked_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#10::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#10::leading_zeros	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#10::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#10::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#10::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#10::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#10::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#10::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#10::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#10::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#10::to_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#10::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#10::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#11::wrapping_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#11::checked_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#11::overflowing_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#11::saturating_add	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#11::wrapping_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#11::overflowing_sub	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#11::wrapping_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#11::checked_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#11::overflowing_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#11::saturating_mul	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#11::wrapping_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#11::overflowing_neg	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#11::wrapping_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#11::checked_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#11::overflowing_shl	uses: it uses `std::logical::shl`, which is not covered
-fn std::prim::impl#11::wrapping_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#11::checked_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#11::overflowing_shr	uses: it uses `std::logical::shr`, which is not covered
-fn std::prim::impl#11::leading_zeros	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#11::trailing_zeros	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#11::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#11::rotate_right	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#11::swap_bytes	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#11::cast_signed	uses: it uses `std::logical::pow2`, which is not covered
-fn std::prim::impl#11::from_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#11::from_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#11::to_le_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#11::to_be_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#11::from_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::prim::impl#11::to_ne_bytes	elaboration: a call of a generic logic fn is not supported yet
-fn std::result::Result::unwrap	typed trees: a call of a runtime function in logical code
-fn std::result::Result::or_abort	typed trees: a call this stage did not resolve to a function
-fn std::result::impl#1::eq	typed trees: a `match` with nothing to match
-fn std::result::impl#3::partial_cmp	typed trees: a `match` with nothing to match
-fn std::result::impl#4::cmp	typed trees: a `match` with nothing to match
+fn std::prim::impl#0::from_le_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#0::from_be_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#0::to_le_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#0::to_be_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#0::from_ne_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#0::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#4::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#17::shr	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#18::shr_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#19::bitand	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#20::bitand_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#21::bitor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#22::bitor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#23::bitxor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#24::bitxor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#26::not	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#27::shr_ok_eq	uses: it uses `std::prim::impl#17`, which is not covered
+fn std::prim::impl#27::shr_assign_ok_eq	uses: it uses `std::prim::impl#18`, which is not covered
+fn std::prim::impl#27::bitand_ok_eq	uses: it uses `std::prim::impl#19`, which is not covered
+fn std::prim::impl#27::bitand_assign_ok_eq	uses: it uses `std::prim::impl#20`, which is not covered
+fn std::prim::impl#27::bitor_ok_eq	uses: it uses `std::prim::impl#21`, which is not covered
+fn std::prim::impl#27::bitor_assign_ok_eq	uses: it uses `std::prim::impl#22`, which is not covered
+fn std::prim::impl#27::bitxor_ok_eq	uses: it uses `std::prim::impl#23`, which is not covered
+fn std::prim::impl#27::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#24`, which is not covered
+fn std::prim::impl#27::not_value_eq	uses: it uses `std::prim::impl#26`, which is not covered
+fn std::prim::impl#28::wrapping_add	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#28::overflowing_add	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#28::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#28::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#28::wrapping_mul	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#28::overflowing_mul	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#28::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#28::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#28::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#28::rotate_left	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#28::from_le_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#28::from_be_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#28::to_le_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#28::to_be_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#28::from_ne_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#28::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#32::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#45::shr	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#46::shr_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#47::bitand	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#48::bitand_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#49::bitor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#50::bitor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#51::bitxor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#52::bitxor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#54::not	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#55::shr_ok_eq	uses: it uses `std::prim::impl#45`, which is not covered
+fn std::prim::impl#55::shr_assign_ok_eq	uses: it uses `std::prim::impl#46`, which is not covered
+fn std::prim::impl#55::bitand_ok_eq	uses: it uses `std::prim::impl#47`, which is not covered
+fn std::prim::impl#55::bitand_assign_ok_eq	uses: it uses `std::prim::impl#48`, which is not covered
+fn std::prim::impl#55::bitor_ok_eq	uses: it uses `std::prim::impl#49`, which is not covered
+fn std::prim::impl#55::bitor_assign_ok_eq	uses: it uses `std::prim::impl#50`, which is not covered
+fn std::prim::impl#55::bitxor_ok_eq	uses: it uses `std::prim::impl#51`, which is not covered
+fn std::prim::impl#55::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#52`, which is not covered
+fn std::prim::impl#55::not_value_eq	uses: it uses `std::prim::impl#54`, which is not covered
+fn std::prim::impl#56::wrapping_add	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#56::overflowing_add	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#56::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#56::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#56::wrapping_mul	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#56::overflowing_mul	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#56::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#56::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#56::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#56::rotate_left	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#56::from_le_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#56::from_be_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#56::to_le_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#56::to_be_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#56::from_ne_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#56::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#60::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#73::shr	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#74::shr_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#75::bitand	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#76::bitand_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#77::bitor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#78::bitor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#79::bitxor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#80::bitxor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#82::not	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#83::shr_ok_eq	uses: it uses `std::prim::impl#73`, which is not covered
+fn std::prim::impl#83::shr_assign_ok_eq	uses: it uses `std::prim::impl#74`, which is not covered
+fn std::prim::impl#83::bitand_ok_eq	uses: it uses `std::prim::impl#75`, which is not covered
+fn std::prim::impl#83::bitand_assign_ok_eq	uses: it uses `std::prim::impl#76`, which is not covered
+fn std::prim::impl#83::bitor_ok_eq	uses: it uses `std::prim::impl#77`, which is not covered
+fn std::prim::impl#83::bitor_assign_ok_eq	uses: it uses `std::prim::impl#78`, which is not covered
+fn std::prim::impl#83::bitxor_ok_eq	uses: it uses `std::prim::impl#79`, which is not covered
+fn std::prim::impl#83::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#80`, which is not covered
+fn std::prim::impl#83::not_value_eq	uses: it uses `std::prim::impl#82`, which is not covered
+fn std::prim::impl#84::wrapping_add	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#84::overflowing_add	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#84::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#84::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#84::wrapping_mul	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#84::overflowing_mul	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#84::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#84::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#84::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#84::rotate_left	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#84::from_le_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#84::from_be_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#84::to_le_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#84::to_be_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#84::from_ne_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#84::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#88::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#101::shr	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#102::shr_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#103::bitand	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#104::bitand_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#105::bitor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#106::bitor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#107::bitxor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#108::bitxor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#110::not	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#111::shr_ok_eq	uses: it uses `std::prim::impl#101`, which is not covered
+fn std::prim::impl#111::shr_assign_ok_eq	uses: it uses `std::prim::impl#102`, which is not covered
+fn std::prim::impl#111::bitand_ok_eq	uses: it uses `std::prim::impl#103`, which is not covered
+fn std::prim::impl#111::bitand_assign_ok_eq	uses: it uses `std::prim::impl#104`, which is not covered
+fn std::prim::impl#111::bitor_ok_eq	uses: it uses `std::prim::impl#105`, which is not covered
+fn std::prim::impl#111::bitor_assign_ok_eq	uses: it uses `std::prim::impl#106`, which is not covered
+fn std::prim::impl#111::bitxor_ok_eq	uses: it uses `std::prim::impl#107`, which is not covered
+fn std::prim::impl#111::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#108`, which is not covered
+fn std::prim::impl#111::not_value_eq	uses: it uses `std::prim::impl#110`, which is not covered
+fn std::prim::impl#112::wrapping_add	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#112::overflowing_add	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#112::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#112::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#112::wrapping_mul	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#112::overflowing_mul	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#112::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#112::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#112::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#112::rotate_left	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#112::from_le_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#112::from_be_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#112::to_le_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#112::to_be_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#112::from_ne_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#112::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#116::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#129::shr	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#130::shr_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#131::bitand	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#132::bitand_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#133::bitor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#134::bitor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#135::bitxor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#136::bitxor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#138::not	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#139::shr_ok_eq	uses: it uses `std::prim::impl#129`, which is not covered
+fn std::prim::impl#139::shr_assign_ok_eq	uses: it uses `std::prim::impl#130`, which is not covered
+fn std::prim::impl#139::bitand_ok_eq	uses: it uses `std::prim::impl#131`, which is not covered
+fn std::prim::impl#139::bitand_assign_ok_eq	uses: it uses `std::prim::impl#132`, which is not covered
+fn std::prim::impl#139::bitor_ok_eq	uses: it uses `std::prim::impl#133`, which is not covered
+fn std::prim::impl#139::bitor_assign_ok_eq	uses: it uses `std::prim::impl#134`, which is not covered
+fn std::prim::impl#139::bitxor_ok_eq	uses: it uses `std::prim::impl#135`, which is not covered
+fn std::prim::impl#139::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#136`, which is not covered
+fn std::prim::impl#139::not_value_eq	uses: it uses `std::prim::impl#138`, which is not covered
+fn std::prim::impl#140::wrapping_add	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#140::overflowing_add	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#140::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#140::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#140::wrapping_mul	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#140::overflowing_mul	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#140::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#140::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#140::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#140::rotate_left	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#140::from_le_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#140::from_be_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#140::to_le_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#140::to_be_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#140::from_ne_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#140::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#144::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#157::shr	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#158::shr_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#159::bitand	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#160::bitand_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#161::bitor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#162::bitor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#163::bitxor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#164::bitxor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#166::not	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#167::shr_ok_eq	uses: it uses `std::prim::impl#157`, which is not covered
+fn std::prim::impl#167::shr_assign_ok_eq	uses: it uses `std::prim::impl#158`, which is not covered
+fn std::prim::impl#167::bitand_ok_eq	uses: it uses `std::prim::impl#159`, which is not covered
+fn std::prim::impl#167::bitand_assign_ok_eq	uses: it uses `std::prim::impl#160`, which is not covered
+fn std::prim::impl#167::bitor_ok_eq	uses: it uses `std::prim::impl#161`, which is not covered
+fn std::prim::impl#167::bitor_assign_ok_eq	uses: it uses `std::prim::impl#162`, which is not covered
+fn std::prim::impl#167::bitxor_ok_eq	uses: it uses `std::prim::impl#163`, which is not covered
+fn std::prim::impl#167::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#164`, which is not covered
+fn std::prim::impl#167::not_value_eq	uses: it uses `std::prim::impl#166`, which is not covered
+fn std::prim::impl#168::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#168::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#168::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#168::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#168::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#168::rotate_left	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#168::from_le_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#168::from_be_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#168::to_le_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#168::to_be_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#168::from_ne_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#168::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#185::shr	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#186::shr_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#187::bitand	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#188::bitand_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#189::bitor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#190::bitor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#191::bitxor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#192::bitxor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#193::not	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#194::shr_ok_eq	uses: it uses `std::prim::impl#185`, which is not covered
+fn std::prim::impl#194::shr_assign_ok_eq	uses: it uses `std::prim::impl#186`, which is not covered
+fn std::prim::impl#194::bitand_ok_eq	uses: it uses `std::prim::impl#187`, which is not covered
+fn std::prim::impl#194::bitand_assign_ok_eq	uses: it uses `std::prim::impl#188`, which is not covered
+fn std::prim::impl#194::bitor_ok_eq	uses: it uses `std::prim::impl#189`, which is not covered
+fn std::prim::impl#194::bitor_assign_ok_eq	uses: it uses `std::prim::impl#190`, which is not covered
+fn std::prim::impl#194::bitxor_ok_eq	uses: it uses `std::prim::impl#191`, which is not covered
+fn std::prim::impl#194::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#192`, which is not covered
+fn std::prim::impl#194::not_value_eq	uses: it uses `std::prim::impl#193`, which is not covered
+fn std::prim::impl#195::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#195::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#195::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#195::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#195::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#195::rotate_left	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#195::from_le_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#195::from_be_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#195::to_le_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#195::to_be_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#195::from_ne_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#195::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#212::shr	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#213::shr_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#214::bitand	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#215::bitand_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#216::bitor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#217::bitor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#218::bitxor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#219::bitxor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#220::not	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#221::shr_ok_eq	uses: it uses `std::prim::impl#212`, which is not covered
+fn std::prim::impl#221::shr_assign_ok_eq	uses: it uses `std::prim::impl#213`, which is not covered
+fn std::prim::impl#221::bitand_ok_eq	uses: it uses `std::prim::impl#214`, which is not covered
+fn std::prim::impl#221::bitand_assign_ok_eq	uses: it uses `std::prim::impl#215`, which is not covered
+fn std::prim::impl#221::bitor_ok_eq	uses: it uses `std::prim::impl#216`, which is not covered
+fn std::prim::impl#221::bitor_assign_ok_eq	uses: it uses `std::prim::impl#217`, which is not covered
+fn std::prim::impl#221::bitxor_ok_eq	uses: it uses `std::prim::impl#218`, which is not covered
+fn std::prim::impl#221::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#219`, which is not covered
+fn std::prim::impl#221::not_value_eq	uses: it uses `std::prim::impl#220`, which is not covered
+fn std::prim::impl#222::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#222::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#222::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#222::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#222::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#222::rotate_left	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#222::from_le_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#222::from_be_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#222::to_le_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#222::to_be_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#222::from_ne_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#222::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#239::shr	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#240::shr_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#241::bitand	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#242::bitand_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#243::bitor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#244::bitor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#245::bitxor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#246::bitxor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#247::not	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#248::shr_ok_eq	uses: it uses `std::prim::impl#239`, which is not covered
+fn std::prim::impl#248::shr_assign_ok_eq	uses: it uses `std::prim::impl#240`, which is not covered
+fn std::prim::impl#248::bitand_ok_eq	uses: it uses `std::prim::impl#241`, which is not covered
+fn std::prim::impl#248::bitand_assign_ok_eq	uses: it uses `std::prim::impl#242`, which is not covered
+fn std::prim::impl#248::bitor_ok_eq	uses: it uses `std::prim::impl#243`, which is not covered
+fn std::prim::impl#248::bitor_assign_ok_eq	uses: it uses `std::prim::impl#244`, which is not covered
+fn std::prim::impl#248::bitxor_ok_eq	uses: it uses `std::prim::impl#245`, which is not covered
+fn std::prim::impl#248::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#246`, which is not covered
+fn std::prim::impl#248::not_value_eq	uses: it uses `std::prim::impl#247`, which is not covered
+fn std::prim::impl#249::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#249::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#249::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#249::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#249::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#249::rotate_left	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#249::from_le_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#249::from_be_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#249::to_le_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#249::to_be_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#249::from_ne_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#249::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#266::shr	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#267::shr_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#268::bitand	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#269::bitand_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#270::bitor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#271::bitor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#272::bitxor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#273::bitxor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#274::not	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#275::shr_ok_eq	uses: it uses `std::prim::impl#266`, which is not covered
+fn std::prim::impl#275::shr_assign_ok_eq	uses: it uses `std::prim::impl#267`, which is not covered
+fn std::prim::impl#275::bitand_ok_eq	uses: it uses `std::prim::impl#268`, which is not covered
+fn std::prim::impl#275::bitand_assign_ok_eq	uses: it uses `std::prim::impl#269`, which is not covered
+fn std::prim::impl#275::bitor_ok_eq	uses: it uses `std::prim::impl#270`, which is not covered
+fn std::prim::impl#275::bitor_assign_ok_eq	uses: it uses `std::prim::impl#271`, which is not covered
+fn std::prim::impl#275::bitxor_ok_eq	uses: it uses `std::prim::impl#272`, which is not covered
+fn std::prim::impl#275::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#273`, which is not covered
+fn std::prim::impl#275::not_value_eq	uses: it uses `std::prim::impl#274`, which is not covered
+fn std::prim::impl#276::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#276::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#276::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#276::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#276::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#276::rotate_left	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#276::from_le_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#276::from_be_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#276::to_le_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#276::to_be_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#276::from_ne_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#276::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#293::shr	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#294::shr_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#295::bitand	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#296::bitand_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#297::bitor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#298::bitor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#299::bitxor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#300::bitxor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#301::not	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#302::shr_ok_eq	uses: it uses `std::prim::impl#293`, which is not covered
+fn std::prim::impl#302::shr_assign_ok_eq	uses: it uses `std::prim::impl#294`, which is not covered
+fn std::prim::impl#302::bitand_ok_eq	uses: it uses `std::prim::impl#295`, which is not covered
+fn std::prim::impl#302::bitand_assign_ok_eq	uses: it uses `std::prim::impl#296`, which is not covered
+fn std::prim::impl#302::bitor_ok_eq	uses: it uses `std::prim::impl#297`, which is not covered
+fn std::prim::impl#302::bitor_assign_ok_eq	uses: it uses `std::prim::impl#298`, which is not covered
+fn std::prim::impl#302::bitxor_ok_eq	uses: it uses `std::prim::impl#299`, which is not covered
+fn std::prim::impl#302::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#300`, which is not covered
+fn std::prim::impl#302::not_value_eq	uses: it uses `std::prim::impl#301`, which is not covered
+fn std::prim::impl#303::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#303::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#303::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#303::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#303::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#303::rotate_left	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#303::from_le_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#303::from_be_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#303::to_le_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#303::to_be_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#303::from_ne_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#303::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
+fn std::prim::impl#320::shr	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#321::shr_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#322::bitand	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#323::bitand_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#324::bitor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#325::bitor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#326::bitxor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#327::bitxor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#328::not	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#329::shr_ok_eq	uses: it uses `std::prim::impl#320`, which is not covered
+fn std::prim::impl#329::shr_assign_ok_eq	uses: it uses `std::prim::impl#321`, which is not covered
+fn std::prim::impl#329::bitand_ok_eq	uses: it uses `std::prim::impl#322`, which is not covered
+fn std::prim::impl#329::bitand_assign_ok_eq	uses: it uses `std::prim::impl#323`, which is not covered
+fn std::prim::impl#329::bitor_ok_eq	uses: it uses `std::prim::impl#324`, which is not covered
+fn std::prim::impl#329::bitor_assign_ok_eq	uses: it uses `std::prim::impl#325`, which is not covered
+fn std::prim::impl#329::bitxor_ok_eq	uses: it uses `std::prim::impl#326`, which is not covered
+fn std::prim::impl#329::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#327`, which is not covered
+fn std::prim::impl#329::not_value_eq	uses: it uses `std::prim::impl#328`, which is not covered
+fn std::result::impl#1::eq	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::result::impl#4::cmp	the chapter 13 checker: no fact in scope proves what the hole needs

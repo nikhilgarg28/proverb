@@ -204,6 +204,7 @@ impl B {
             },
             init,
             els: None,
+            name: None,
         }
     }
 
@@ -214,6 +215,7 @@ impl B {
                 cond: Box::new(cond),
                 then,
                 els: els.map(Box::new),
+                name: None,
             },
         )
     }
@@ -450,6 +452,7 @@ fn a_local_written_in_a_loop_is_listed_at_its_exit() {
         K::Break {
             label: None,
             value: None,
+            entries: vec![],
         },
     );
     let lbody = b.block(unit, vec![t::Stmt::Expr(assign), t::Stmt::Expr(brk)], None);
@@ -458,6 +461,7 @@ fn a_local_written_in_a_loop_is_listed_at_its_exit() {
         K::Loop {
             label: None,
             body: lbody,
+            gives: vec![],
         },
     );
     let tail = b.copy(x);
@@ -493,6 +497,10 @@ fn a_while_loop_breaks_when_its_condition_fails() {
             label: None,
             cond: Box::new(c0),
             body: lbody,
+            name: None,
+            gives: vec![],
+            els: None,
+            else_entries: vec![],
         },
     );
     let body = b.block(unit, vec![t::Stmt::Expr(w)], None);
@@ -513,6 +521,7 @@ fn a_loop_without_break_does_not_exit() {
         K::Loop {
             label: None,
             body: lbody,
+            gives: vec![],
         },
     );
     let body = b.block(i32, vec![], Some(lp));
@@ -811,7 +820,12 @@ impl B {
     }
 
     fn arm(&mut self, pat: t::Pat, guard: Option<Expr>, body: Expr) -> t::Arm {
-        t::Arm { pat, guard, body }
+        t::Arm {
+            pat,
+            guard,
+            body,
+            name: None,
+        }
     }
 
     fn match_(&mut self, ty: TyId, scrutinee: Expr, arms: Vec<t::Arm>) -> Expr {
@@ -2560,6 +2574,7 @@ fn a_logic_if_on_a_proposition_tests_its_decider() {
             cond: Box::new(cond),
             then,
             els: Some(Box::new(sum)),
+            name: None,
         },
     );
     let body = b.block(nat, vec![], Some(iff));
@@ -2933,9 +2948,9 @@ fn logical_adt(generic: bool) -> t::TypedDecl {
         (
             path,
             t::DeclKind::Struct(t::StructDecl {
+                locals: vec![],
                 type_params: vec![],
                 indices: vec![],
-                locals: vec![],
                 fields: vec![t::FieldDecl {
                     name: "n".into(),
                     ty: nat,
@@ -3294,9 +3309,9 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            locals: vec![],
             type_params: vec![],
             indices: vec![],
-            locals: vec![],
             fields: vec![
                 t::FieldDecl {
                     name: "bal".into(),
@@ -3617,4 +3632,48 @@ fn int_bit_operations_are_the_preludes() {
     let expected = k::eq(k::c("Int", &[]), k::app(k::c("Int.lnot", &[]), mb), rhs);
     let sig = &p.fns.iter().find(|f| f.0 == "app::g").unwrap().1;
     assert_eq!(sig.needs[0].ty, c::LogicalTy::Ty { r#type: expected });
+}
+
+/// `#[attr(Lang { item: "intrinsic.add.wrapping.u32" })] fn wrapping_add(a: u32, b: u32) -> u32;`
+/// is the core's wrapping addition, with no body (`core.check.intrinsic`);
+/// an item at another type, or a `gives`, is refused.
+#[test]
+fn a_language_item_binds_a_primitive() {
+    let make = |item: &str| {
+        let mut b = B::default();
+        let u32 = b.u32();
+        let (x, y) = (b.local("a", u32), b.local("b", u32));
+        let tail = b.copy(x);
+        let body = b.block(u32, vec![], Some(tail));
+        let mut d = b.func(
+            "std::wrapping_add",
+            vec![(x, t::Mode::Val), (y, t::Mode::Val)],
+            u32,
+            body,
+        );
+        let t::DeclKind::Fn(f) = &mut d.kind else {
+            unreachable!()
+        };
+        f.body = None;
+        f.attrs.lang = Some(item.into());
+        d
+    };
+    let p = checks(&[make("intrinsic.add.wrapping.u32")]);
+    let sig = &p.fns.iter().find(|f| f.0 == "std::wrapping_add").unwrap().1;
+    assert_eq!(
+        sig.intrinsic,
+        Some(c::Intrinsic::Arith {
+            op: c::ArithOp::Add,
+            mode: c::OpMode::Wrapping
+        })
+    );
+    for item in [
+        "intrinsic.add.wrapping.i32",
+        "intrinsic.add.sideways.u32",
+        "pow2",
+    ] {
+        let d = make(item);
+        let ds = std::slice::from_ref(&d);
+        assert!(elaborate_program(&env(ds), ds).is_err(), "{item}");
+    }
 }

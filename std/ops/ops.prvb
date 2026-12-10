@@ -1,6 +1,7 @@
 // Operations the library provides.
 
-use std::logical::{False, ModelOf};
+use std::logical::{False, ModelOf, Widen, widen, Sum, Difference, Product, Quotient, Remainder,
+    Negation, Intersection, Union, SymmetricDifference, ShiftLeft, ShiftRight};
 use std::perm::{Abort, Fungible};
 
 // Eliminating the supplied proof leaves no returning path (logic.unreachable).
@@ -17,37 +18,330 @@ pub fn abort() -> ! needs(&Abort) { .. }
 pub fn assert(c: bool) needs(&Abort) gives(@c) { .. }
 
 // Ways to be sure of a bound (`ops.assurance`, as RFC 0037 revises it).
-// `Bound<p>` is what a call owes for the bound `p`: a proof type at every
-// implementation, so it is erased.
+// A member that takes an assurance owes `@(A::bound(p))` for its bound
+// `p`: a proof entry, so it is erased.
 pub trait Assurance {
     // what handling a failure needs
     type Token: ?Discard + Fungible;
-    type Bound<p: Prop>;
+    // what a call owes for the bound `p`
+    logic fn bound(p: Prop) -> Prop;
     // a bound owed for `p` serves for anything `p` implies
-    logic fn weaken<p: Prop, q: Prop>(b: Self::Bound<p>, h: @(p ==> q)) -> Self::Bound<q>;
+    logic fn weaken<p: Prop, q: Prop>(b: @(Self::bound(p)), h: @(p ==> q)) -> @(Self::bound(q));
     // what a body does where its bound is false
-    fn fail<p: Prop>(b: Self::Bound<p>, h: @(!p)) -> ! needs(&Self::Token);
+    fn fail<p: Prop>(b: @(Self::bound(p)), h: @(!p)) -> ! needs(&Self::Token);
 }
 
-// The bound is proved: `Bound<p>` is a proof of `p`, and `fail` cannot be
-// reached, since `b` and `h` contradict each other.
+// The bound is proved: `bound(p)` is `p`, and `fail` cannot be reached,
+// since `b` and `h` contradict each other.
 pub struct Proved {}
 
 impl Assurance for Proved {
     type Token = ();
-    type Bound<p: Prop> = @p;
-    logic fn weaken<p: Prop, q: Prop>(b: @p, h: @(p ==> q)) -> @q { h(b) }
-    fn fail<p: Prop>(b: @p, h: @(!p)) -> ! { unreachable(h(b)) }
+    logic fn bound(p: Prop) -> Prop { p }
+    logic fn weaken<p: Prop, q: Prop>(b: @(Self::bound(p)), h: @(p ==> q)) -> @(Self::bound(q)) {
+        h(b)
+    }
+    fn fail<p: Prop>(b: @(Self::bound(p)), h: @(!p)) -> ! { unreachable(h(b)) }
 }
 
-// The bound is tested: `Bound<p>` is owed by anyone, and `fail` aborts.
+// The bound is tested: `bound(p)` is `true`, owed by anyone, and `fail`
+// aborts.
 pub struct Asserted {}
 
 impl Assurance for Asserted {
     type Token = Abort;
-    type Bound<p: Prop> = @(true);
-    logic fn weaken<p: Prop, q: Prop>(b: @(true), h: @(p ==> q)) -> @(true) { b }
-    fn fail<p: Prop>(b: @(true), h: @(!p)) -> ! needs(&Abort) { abort() }
+    logic fn bound(p: Prop) -> Prop { true }
+    logic fn weaken<p: Prop, q: Prop>(b: @(Self::bound(p)), h: @(p ==> q)) -> @(Self::bound(q)) {
+        b
+    }
+    fn fail<p: Prop>(b: @(Self::bound(p)), h: @(!p)) -> ! needs(&Abort) { abort() }
+}
+
+// The operator traits (`ops.trait`, RFC 0037). An operator on operands
+// that are not of built-in scalar types calls the member, with the left
+// operand as the receiver. Each states when the operation is defined
+// (`_ok`) and, through the logic's own operator on the models, what it
+// gives. Its member takes an assurance whose default is `Proved`, and
+// gives back the bound it was called with (`ops.trait.gives`):
+// `a + b` proves the bound, `a.add<Asserted>(b)` tests it, and
+// `a.add(b) # {bound: h}` takes it (`ops.trait.forms`).
+
+// `a + b`
+pub trait Add<Rhs = Self>
+where
+    ModelOf<Self>: Sum<ModelOf<Rhs>>,
+    ModelOf<Self::Output>: Widen<<ModelOf<Self> as Sum<ModelOf<Rhs>>>::Output>,
+{
+    type Output;
+    logic fn add_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
+    fn add<A: Assurance = Proved>(self, rhs: Rhs) -> (r: Self::Output)
+        needs(&A::Token, bound: @(A::bound(Self::add_ok(self, rhs))))
+        gives(@(Self::add_ok(self, rhs)), @(widen(r) === self + rhs));
+}
+
+// `a - b`
+pub trait Sub<Rhs = Self>
+where
+    ModelOf<Self>: Difference<ModelOf<Rhs>>,
+    ModelOf<Self::Output>: Widen<<ModelOf<Self> as Difference<ModelOf<Rhs>>>::Output>,
+{
+    type Output;
+    logic fn sub_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
+    fn sub<A: Assurance = Proved>(self, rhs: Rhs) -> (r: Self::Output)
+        needs(&A::Token, bound: @(A::bound(Self::sub_ok(self, rhs))))
+        gives(@(Self::sub_ok(self, rhs)), @(widen(r) === self - rhs));
+}
+
+// `a * b`
+pub trait Mul<Rhs = Self>
+where
+    ModelOf<Self>: Product<ModelOf<Rhs>>,
+    ModelOf<Self::Output>: Widen<<ModelOf<Self> as Product<ModelOf<Rhs>>>::Output>,
+{
+    type Output;
+    logic fn mul_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
+    fn mul<A: Assurance = Proved>(self, rhs: Rhs) -> (r: Self::Output)
+        needs(&A::Token, bound: @(A::bound(Self::mul_ok(self, rhs))))
+        gives(@(Self::mul_ok(self, rhs)), @(widen(r) === self * rhs));
+}
+
+// `a / b`
+pub trait Div<Rhs = Self>
+where
+    ModelOf<Self>: Quotient<ModelOf<Rhs>>,
+    ModelOf<Self::Output>: Widen<<ModelOf<Self> as Quotient<ModelOf<Rhs>>>::Output>,
+{
+    type Output;
+    logic fn div_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
+    fn div<A: Assurance = Proved>(self, rhs: Rhs) -> (r: Self::Output)
+        needs(&A::Token, bound: @(A::bound(Self::div_ok(self, rhs))))
+        gives(@(Self::div_ok(self, rhs)), @(widen(r) === self / rhs));
+}
+
+// `a % b`
+pub trait Rem<Rhs = Self>
+where
+    ModelOf<Self>: Remainder<ModelOf<Rhs>>,
+    ModelOf<Self::Output>: Widen<<ModelOf<Self> as Remainder<ModelOf<Rhs>>>::Output>,
+{
+    type Output;
+    logic fn rem_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
+    fn rem<A: Assurance = Proved>(self, rhs: Rhs) -> (r: Self::Output)
+        needs(&A::Token, bound: @(A::bound(Self::rem_ok(self, rhs))))
+        gives(@(Self::rem_ok(self, rhs)), @(widen(r) === self % rhs));
+}
+
+// `a & b`
+pub trait BitAnd<Rhs = Self>
+where
+    ModelOf<Self>: Intersection<ModelOf<Rhs>>,
+    ModelOf<Self::Output>: Widen<<ModelOf<Self> as Intersection<ModelOf<Rhs>>>::Output>,
+{
+    type Output;
+    logic fn bitand_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
+    fn bitand<A: Assurance = Proved>(self, rhs: Rhs) -> (r: Self::Output)
+        needs(&A::Token, bound: @(A::bound(Self::bitand_ok(self, rhs))))
+        gives(@(Self::bitand_ok(self, rhs)), @(widen(r) === self & rhs));
+}
+
+// `a | b`
+pub trait BitOr<Rhs = Self>
+where
+    ModelOf<Self>: Union<ModelOf<Rhs>>,
+    ModelOf<Self::Output>: Widen<<ModelOf<Self> as Union<ModelOf<Rhs>>>::Output>,
+{
+    type Output;
+    logic fn bitor_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
+    fn bitor<A: Assurance = Proved>(self, rhs: Rhs) -> (r: Self::Output)
+        needs(&A::Token, bound: @(A::bound(Self::bitor_ok(self, rhs))))
+        gives(@(Self::bitor_ok(self, rhs)), @(widen(r) === self | rhs));
+}
+
+// `a ^ b`
+pub trait BitXor<Rhs = Self>
+where
+    ModelOf<Self>: SymmetricDifference<ModelOf<Rhs>>,
+    ModelOf<Self::Output>: Widen<<ModelOf<Self> as SymmetricDifference<ModelOf<Rhs>>>::Output>,
+{
+    type Output;
+    logic fn bitxor_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
+    fn bitxor<A: Assurance = Proved>(self, rhs: Rhs) -> (r: Self::Output)
+        needs(&A::Token, bound: @(A::bound(Self::bitxor_ok(self, rhs))))
+        gives(@(Self::bitxor_ok(self, rhs)), @(widen(r) === self ^ rhs));
+}
+
+// `a << b`
+pub trait Shl<Rhs = Self>
+where
+    ModelOf<Self>: ShiftLeft<ModelOf<Rhs>>,
+    ModelOf<Self::Output>: Widen<<ModelOf<Self> as ShiftLeft<ModelOf<Rhs>>>::Output>,
+{
+    type Output;
+    logic fn shl_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
+    fn shl<A: Assurance = Proved>(self, rhs: Rhs) -> (r: Self::Output)
+        needs(&A::Token, bound: @(A::bound(Self::shl_ok(self, rhs))))
+        gives(@(Self::shl_ok(self, rhs)), @(widen(r) === self << rhs));
+}
+
+// `a >> b`
+pub trait Shr<Rhs = Self>
+where
+    ModelOf<Self>: ShiftRight<ModelOf<Rhs>>,
+    ModelOf<Self::Output>: Widen<<ModelOf<Self> as ShiftRight<ModelOf<Rhs>>>::Output>,
+{
+    type Output;
+    logic fn shr_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
+    fn shr<A: Assurance = Proved>(self, rhs: Rhs) -> (r: Self::Output)
+        needs(&A::Token, bound: @(A::bound(Self::shr_ok(self, rhs))))
+        gives(@(Self::shr_ok(self, rhs)), @(widen(r) === self >> rhs));
+}
+
+// `-a`
+pub trait Neg
+where
+    ModelOf<Self>: Negation,
+    ModelOf<Self::Output>: Widen<<ModelOf<Self> as Negation>::Output>,
+{
+    type Output;
+    logic fn neg_ok(a: ModelOf<Self>) -> Prop;
+    fn neg<A: Assurance = Proved>(self) -> (r: Self::Output)
+        needs(&A::Token, bound: @(A::bound(Self::neg_ok(self))))
+        gives(@(Self::neg_ok(self)), @(widen(r) === -self));
+}
+
+// `!a`. The model of an unsigned integer is a `Nat`, which has no
+// complement, so `Not` states its result with a member of its own.
+pub trait Not {
+    type Output;
+    logic fn not_ok(a: ModelOf<Self>) -> Prop;
+    logic fn not_value(a: ModelOf<Self>) -> ModelOf<Self::Output>;
+    fn not<A: Assurance = Proved>(self) -> (r: Self::Output)
+        needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
+        gives(@(Self::not_ok(self)), @(r === Self::not_value(self)));
+}
+
+// Compound assignment (`ops.trait.assign`): `x op= e` calls the member
+// with `&mut x`. Each has a bound of its own and gives the final value
+// with the logic operator. It does not require the operator's trait.
+
+// `x += e`
+pub trait AddAssign<Rhs = Self>
+where
+    ModelOf<Self>: Sum<ModelOf<Rhs>>,
+    ModelOf<Self>: Widen<<ModelOf<Self> as Sum<ModelOf<Rhs>>>::Output>,
+{
+    logic fn add_assign_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
+    fn add_assign<A: Assurance = Proved>(&mut self, rhs: Rhs)
+        needs(&A::Token, bound: @(A::bound(Self::add_assign_ok(self, rhs))))
+        gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs));
+}
+
+// `x -= e`
+pub trait SubAssign<Rhs = Self>
+where
+    ModelOf<Self>: Difference<ModelOf<Rhs>>,
+    ModelOf<Self>: Widen<<ModelOf<Self> as Difference<ModelOf<Rhs>>>::Output>,
+{
+    logic fn sub_assign_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
+    fn sub_assign<A: Assurance = Proved>(&mut self, rhs: Rhs)
+        needs(&A::Token, bound: @(A::bound(Self::sub_assign_ok(self, rhs))))
+        gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs));
+}
+
+// `x *= e`
+pub trait MulAssign<Rhs = Self>
+where
+    ModelOf<Self>: Product<ModelOf<Rhs>>,
+    ModelOf<Self>: Widen<<ModelOf<Self> as Product<ModelOf<Rhs>>>::Output>,
+{
+    logic fn mul_assign_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
+    fn mul_assign<A: Assurance = Proved>(&mut self, rhs: Rhs)
+        needs(&A::Token, bound: @(A::bound(Self::mul_assign_ok(self, rhs))))
+        gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs));
+}
+
+// `x /= e`
+pub trait DivAssign<Rhs = Self>
+where
+    ModelOf<Self>: Quotient<ModelOf<Rhs>>,
+    ModelOf<Self>: Widen<<ModelOf<Self> as Quotient<ModelOf<Rhs>>>::Output>,
+{
+    logic fn div_assign_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
+    fn div_assign<A: Assurance = Proved>(&mut self, rhs: Rhs)
+        needs(&A::Token, bound: @(A::bound(Self::div_assign_ok(self, rhs))))
+        gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs));
+}
+
+// `x %= e`
+pub trait RemAssign<Rhs = Self>
+where
+    ModelOf<Self>: Remainder<ModelOf<Rhs>>,
+    ModelOf<Self>: Widen<<ModelOf<Self> as Remainder<ModelOf<Rhs>>>::Output>,
+{
+    logic fn rem_assign_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
+    fn rem_assign<A: Assurance = Proved>(&mut self, rhs: Rhs)
+        needs(&A::Token, bound: @(A::bound(Self::rem_assign_ok(self, rhs))))
+        gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs));
+}
+
+// `x &= e`
+pub trait BitAndAssign<Rhs = Self>
+where
+    ModelOf<Self>: Intersection<ModelOf<Rhs>>,
+    ModelOf<Self>: Widen<<ModelOf<Self> as Intersection<ModelOf<Rhs>>>::Output>,
+{
+    logic fn bitand_assign_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
+    fn bitand_assign<A: Assurance = Proved>(&mut self, rhs: Rhs)
+        needs(&A::Token, bound: @(A::bound(Self::bitand_assign_ok(self, rhs))))
+        gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs));
+}
+
+// `x |= e`
+pub trait BitOrAssign<Rhs = Self>
+where
+    ModelOf<Self>: Union<ModelOf<Rhs>>,
+    ModelOf<Self>: Widen<<ModelOf<Self> as Union<ModelOf<Rhs>>>::Output>,
+{
+    logic fn bitor_assign_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
+    fn bitor_assign<A: Assurance = Proved>(&mut self, rhs: Rhs)
+        needs(&A::Token, bound: @(A::bound(Self::bitor_assign_ok(self, rhs))))
+        gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs));
+}
+
+// `x ^= e`
+pub trait BitXorAssign<Rhs = Self>
+where
+    ModelOf<Self>: SymmetricDifference<ModelOf<Rhs>>,
+    ModelOf<Self>: Widen<<ModelOf<Self> as SymmetricDifference<ModelOf<Rhs>>>::Output>,
+{
+    logic fn bitxor_assign_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
+    fn bitxor_assign<A: Assurance = Proved>(&mut self, rhs: Rhs)
+        needs(&A::Token, bound: @(A::bound(Self::bitxor_assign_ok(self, rhs))))
+        gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs));
+}
+
+// `x <<= e`
+pub trait ShlAssign<Rhs = Self>
+where
+    ModelOf<Self>: ShiftLeft<ModelOf<Rhs>>,
+    ModelOf<Self>: Widen<<ModelOf<Self> as ShiftLeft<ModelOf<Rhs>>>::Output>,
+{
+    logic fn shl_assign_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
+    fn shl_assign<A: Assurance = Proved>(&mut self, rhs: Rhs)
+        needs(&A::Token, bound: @(A::bound(Self::shl_assign_ok(self, rhs))))
+        gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs));
+}
+
+// `x >>= e`
+pub trait ShrAssign<Rhs = Self>
+where
+    ModelOf<Self>: ShiftRight<ModelOf<Rhs>>,
+    ModelOf<Self>: Widen<<ModelOf<Self> as ShiftRight<ModelOf<Rhs>>>::Output>,
+{
+    logic fn shr_assign_ok(a: ModelOf<Self>, b: ModelOf<Rhs>) -> Prop;
+    fn shr_assign<A: Assurance = Proved>(&mut self, rhs: Rhs)
+        needs(&A::Token, bound: @(A::bound(Self::shr_assign_ok(self, rhs))))
+        gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs));
 }
 
 // Indexing (`ops.index.trait`): unless `v` is an array or a slice, `v[i]`
@@ -60,7 +354,7 @@ pub trait Index<I> {
     logic fn in_bounds(v: ModelOf<Self>, i: ModelOf<I>) -> Prop;
     logic fn index_value(v: ModelOf<Self>, i: ModelOf<I>) -> ModelOf<Self::Output>;
     fn index<A: Assurance = Proved>(&self, i: I) -> (r: &Self::Output)
-        needs(&Self::Needs, &A::Token, bound: A::Bound<{Self::in_bounds(self, i)}>)
+        needs(&Self::Needs, &A::Token, bound: @(A::bound(Self::in_bounds(self, i))))
         gives(@(Self::in_bounds(self, i)), @(r === Self::index_value(self, i)));
 }
 
@@ -69,6 +363,9 @@ pub trait Index<I> {
 pub trait IndexMut<I>: Index<I> {
     fn index_mut<A: Assurance = Proved>(&mut self, i: I) -> &mut <Self as Index<I>>::Output
         needs(&<Self as Index<I>>::Needs, &A::Token,
-              bound: A::Bound<{Self::in_bounds(self, i)}>)
+              bound: @(A::bound(Self::in_bounds(self, i))))
         gives(@(Self::in_bounds(self, i)));
 }
+
+// `Range<T>` and its `Iterator` for each integer type (`ops.range`) are in
+// range.prvb, which `cargo xtask std` makes from range.template.

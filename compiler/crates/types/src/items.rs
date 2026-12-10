@@ -498,9 +498,6 @@ fn logical_std(def: Option<Def>) -> bool {
             let (_, module, standing) = BUILTIN[i as usize];
             module == "logical" && standing == Standing::Type
         }
-        // Provisional: a name std is still to declare, `#[derive(Logical)]`
-        // once it is.
-        Some(Def::Planned(i)) => PLANNED[i as usize].0 == "AllocId",
         _ => false,
     }
 }

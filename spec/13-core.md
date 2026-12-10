@@ -744,8 +744,13 @@ definitions like any other: some are written as terms, and others are
 proved with Lean's tactics and exported with the library definitions they
 use, so both kernels check every term and no axiom enters. A proved `+`, `*` or `<<` on
 unsigned operands gives the snapshot of its exact result, whose fit in the
-type follows from the operation's proof parameter; the results of other
-operations are fresh variables for now.
+type follows from the operation's proof parameter. A wrapping `+`, `-`, `*`
+or `<<` on unsigned operands gives the snapshot of the result modulo `2^W`
+(`x - y` as `(x + 2^W) - y`), whose fit follows from the prelude's
+`Nat.mod_lt`; an overflowing one gives that snapshot paired with whether it
+differs from the mathematical result (`2^W <= x + y`, or `x < y` for `-`).
+A primitive operation's declaration has no `gives`: what it gives is this
+content. The results of other operations are fresh variables for now.
 
 The type of a proved operation's proof parameter is the obligation the
 core states for the operation from its operand types, the proposition of

@@ -268,6 +268,27 @@ def keepDynBody : S :=
   .var "r" u32 (.assign (loc "r") (memberCall "keep" [V] [.shr (loc "s"), .val (.move (loc "v")), .val (int 4 32 false)])
     (.ret (.copy (loc "r")) []))
 
+/-- `trait Mix<R> { fn mix(x: &Self, r: R) -> u32; }`, implemented for `u32`
+at `u8` (`10`) and at `u16` (`20`): one type with two member tables, one
+per argument of the trait. -/
+def u8 : Ty := .int 8 false false
+def u16 : Ty := .int 16 false false
+def mixTrait : TraitDecl :=
+  { name := "Mix", interface := .lam (.sort 1) (.lam (.sort 1) boolTy), params := ["R"]
+    members := [("mix", { params := [("x", .shr, .param "Self"), ("r", .val, .param "R")], ret := .owned u32 })] }
+def mixImpl (R : Ty) (f : String) : Impl :=
+  { ty := u32, trait := "Mix", witness := star, args := [R], members := [("mix", f)] }
+def mixFn (R : Ty) : Sg := { params := [("x", .shr, u32), ("r", .val, R)], ret := .owned u32 }
+/-- `fn mix_at<T: Mix<R>>(x: &T) -> u32 { Mix::<R>::mix(x, 1) }`, at `R`
+`u8` (`by_byte`) and `u16` (`by_half`). -/
+def mixAtSig (R : Ty) : Sg :=
+  { typeParams := [{ name := "T", bounds := [{ trait := "Mix", args := [R] }] }], params := [("x", .shr, T)]
+    ret := .owned u32 }
+def mixAtBody (R : Ty) (w : Nat) : S :=
+  .var "r" u32 (.assign (loc "r")
+    (.call { callee := .member "Mix" [T, R] "mix" } [.shr (loc "x"), .val (int 1 w false)] [] [] [])
+    (.ret (.copy (loc "r")) []))
+
 /-- The generic functions every program declares. -/
 def generics : List (String × Sg × S) :=
   [("id", idSig, idBody), ("mk", mkSig, mkBody), ("swap", swapSig, swapBody), ("nest", nestSig, nestBody),
@@ -276,7 +297,8 @@ def generics : List (String × Sg × S) :=
    ("second", secondSig, secondBody), ("mixed", dropperSig, mixedBody),
    ("u8_pass", u8PassSig, .ret (.move (loc "y")) []), ("u8_keep", u8KeepSig, u8KeepBody),
    ("pass_dyn", passDynSig, passDynBody), ("pass_u32", passU32Sig, passU32Body),
-   ("keep_dyn", keepDynSig, keepDynBody)] ++ droppers
+   ("keep_dyn", keepDynSig, keepDynBody),
+   ("by_byte", mixAtSig u8, mixAtBody u8 8), ("by_half", mixAtSig u16, mixAtBody u16 16)] ++ droppers
 
 def withGenerics (P : Program) : Program :=
   let (u8Sig, u8Body) := valFn (.int 8 false false) 10
@@ -284,13 +306,16 @@ def withGenerics (P : Program) : Program :=
   { P with
     structs := P.structs ++ [gpairDecl, guardDecl, outerDecl, holderDecl, vholdDecl]
     enums := P.enums ++ [goptDecl]
-    traits := P.traits ++ [valTrait, bigTrait, passTrait]
-    impls := P.impls ++ [valImpl (.int 8 false false) "u8_val", valImpl u64 "u64_val", pairValImpl, passImpl] ++ bigImpls
+    traits := P.traits ++ [valTrait, bigTrait, passTrait, mixTrait]
+    impls := P.impls ++ [valImpl (.int 8 false false) "u8_val", valImpl u64 "u64_val", pairValImpl, passImpl,
+      mixImpl u8 "u32_mix8", mixImpl u16 "u32_mix16"] ++ bigImpls
     fns := P.fns ++ [("drop", dropSig), ("add", addSig), ("u8_val", u8Sig), ("u64_val", u64Sig),
+      ("u32_mix8", mixFn u8), ("u32_mix16", mixFn u16),
       ("u8_big", (valFn (.int 8 false false) 100).1), ("guard_drop", guardDropSig)]
       ++ generics.map (fun (n, s, _) => (n, s))
     bodies := P.bodies ++ [("u8_val", u8Body), ("u64_val", u64Body), ("u8_big", (valFn (.int 8 false false) 100).2),
-      ("guard_drop", .ret (.const .unit) [])]
+      ("guard_drop", .ret (.const .unit) []), ("u32_mix8", .ret (int 10 32 false) []),
+      ("u32_mix16", .ret (int 20 32 false) [])]
       ++ generics.map (fun (n, _, b) => (n, b)) }
 
 /-- A program whose `main` returns `R` and runs `body`. -/
@@ -336,6 +361,9 @@ def genericMembers : S :=
                 (.ret (.copy (loc "r")) [])))))))))))))
 
 def cases : List (String × Ty × S) := [
+  ("one type's member tables of one trait at two arguments, through bounds", u32,
+    .var "x" u32 (.assign (loc "x") (.use (int 3 32 false))
+      (addCalls ("by_byte", [u32], [.shr (loc "x")]) ("by_half", [u32], [.shr (loc "x")])))),
   ("generic trait members called through a bound", u32, genericMembers),
   ("a value of a type parameter dropped in a generic body", u32,
     withGuard "g" 1 (addCalls ("consume", [guard], [.val (.move (loc "g"))])
