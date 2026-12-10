@@ -1867,7 +1867,7 @@ impl<'a> Emit<'a> {
                 return self.expr(inner);
             }
             K::Lit => t::ExprKind::Lit(self.lit(n)?),
-            K::PathExpr => match self.def_of_path(n) {
+            K::PathExpr | K::PathType => match self.def_of_path(n) {
                 Some(Def::Local(l)) => match self.local_index.get(&l.decl) {
                     Some(&id) => t::ExprKind::Local(id),
                     None => return unsupported(n, "a name bound outside this function"),

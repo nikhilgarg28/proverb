@@ -1,0 +1,16 @@
+// an associated type with a logical parameter, named with an index term in
+// a signature, `Self::Bound<p>`; implementations define it with the
+// parameter in scope
+pub trait Sure {
+    type Bound<p: Prop>;
+    logic fn weaken<p: Prop, q: Prop>(b: Self::Bound<p>, h: @(p ==> q)) -> Self::Bound<q>;
+}
+
+pub struct Proved {}
+
+impl Sure for Proved {
+    type Bound<p: Prop> = @p;
+    logic fn weaken<p: Prop, q: Prop>(b: @p, h: @(p ==> q)) -> @q { h(b) }
+}
+
+fn main() {}
