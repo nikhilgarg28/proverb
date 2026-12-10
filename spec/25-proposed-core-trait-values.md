@@ -16,7 +16,8 @@ position, and mentions every type binder outside a projection. A bound set
 is a list of trait bounds, each with its associated type equalities (in the
 order the trait declares its associated types), and `?Discard` or not. A
 bound set names each trait at most once, and its bounds are in the order of
-their traits' declarations: by package, then module path, then position in
+their traits' declarations: by package (packages ordered by their names in the
+manifest, which are unique in a build), then module path, then position in
 the module. A type whose bound set is out of that order, or names a trait
 twice, is not well formed. The order depends only on the traits, never on
 their arguments, so substituting for the type parameters of a well-formed
@@ -148,22 +149,35 @@ body of an `open` whose target is outside that body:
 
 - `p` is closed by `pack`, or, with owned access, `p@any` is moved-out, and
   then `p` is moved-out, or `p` is left open under the next bullet;
-- no hold is in force on `p@any` or a part of it, except at a `return` of a
-  held place that [core.check.accessor.pass](13-core.md) passes to the
-  caller: a hold on `p@any` or a part of it whose type mentions no name the
-  `open` bound may be returned so, and `p` is then left open. Its
-  restoration obligation then includes closing `p`: when the caller
-  releases the hold ([core.check.release](13-core.md)), `p@any` is whole
-  (as every exclusive yielded component is), `p` is closed as `pack` would
-  close it, and its content is the held content for a hold of mode `&` and
-  the final content for one of mode `&mut`, which is the fresh content that
-  `pack` gives after `&mut` access;
+- no hold is in force on `p@any` or a part of it, except at a `return` of
+  held places that [core.check.accessor.pass](13-core.md) passes to the
+  caller (a *returned borrow*). A returned borrow is allowed when the type
+  of each returned place mentions no name the `open` bound, and the open
+  access `m` permits the hold's mode (`&` under any access, `&mut` only
+  under `&mut` access; owned access does not occur, since an accessor's
+  places are rooted in its held parameters,
+  [core.check.accessor-def](13-core.md)). At that return `p@any` is whole
+  except for the places the returned holds cover, so nothing moved out of
+  the payload is left out. `p` is then left open, and the holds passed with
+  the returned ones, including the holds the returned holds depend on (an
+  accessor hold on `p@any`, a hold through which `p` was reached), pass with
+  them and may mention opened names; only the returned places' types are
+  checked. The restoration obligation of the passed holds includes closing
+  `p`: when the caller releases the returned hold
+  ([core.check.release](13-core.md)), the passed holds are restored
+  innermost first; on reaching `p`, `p@any` is whole, `p` is closed as
+  `pack` closes it, and its content is `t`, the content at the `open`, when
+  `m` is read access, and a new variable otherwise; then the holds outside
+  `p` are released. Several opens (nested, or on two parameters) may each
+  be left open so; each is closed when the hold its returned borrow passes
+  through is restored;
 - the names the `open` bound leave scope. The type of every place of `G`
   that is initialized or lent at the target, of every hold in force, of
   every permission or linear variable of `L` not yet used, and of every
   argument of the jump or return, mentions none of them. A permission or
   linear value whose type mentions one is therefore consumed inside the
-  body. *Mentions* is of the type as written after substitution; the content
+  body. *Mentions* is of the type after the associated types with known
+definitions are replaced, as in [core.any.witness](#syntax); the content
   of a place may be a term built from the payload's content, as the content
   of a place read out of a struct field is.
 
@@ -171,7 +185,7 @@ The logical variables the `open` added, and those bound in `s`, are not in
 `L` at the target: `L` there is what the target's parameters and the `L` at
 the `open` give, as at any join ([core.check.join](13-core.md)). `abort` and
 `absurd` leave no state and are not exits. Other than the
-returned hold above, a `return` is not written while a hold is in force
+holds passed with a returned borrow, a `return` is not written while a hold is in force
 ([core.check.hold.exit](13-core.md)), so when `p` is reached through a hold,
 the body jumps out and the hold is released first.
 
@@ -181,24 +195,36 @@ or generic arguments mention one is rejected
 ([gen.any.fn-address](23-trait-values.md)).
 
 r[core.any.held]
-A value of a logical trait value type is always a linear logical variable
-of `L`, as a permission is, whether or not its body holds a permission; it
-is discarded only when every type binder's bound is `Discard`. The kernel
-never sees one as a term: its type is opaque there, as
-[core.any.kernel](#statements) says, and it has no eliminator. It is opened
+A value of a logical trait value type is always a logical variable of `L`
+handled as a permission is, whether or not its body holds a permission: it
+is moved only by `put`, `take` and steps, never by `move` or `:=`. It is
+`Discard` exactly when [gen.any.class](23-trait-values.md) makes its type
+`Discard`, and linear otherwise. The kernel sees only its snapshot, a value
+of the opaque type of [core.any.kernel](#statements), which has no
+eliminator. It is opened
 through a place: a variable `k` of a logical trait value type is put in a
 place of that type by `put`; `open` opens the place; `take` moves the
-payload out of `p@any` into `L`. `put` and `take` apply to it as to a
-permission, even when the payload holds none.
+payload out of `p@any` into `L`. For these
+rules a logical trait value type is a permission type: `take` and `put`
+([core.check.take](13-core.md), [core.check.put](13-core.md)) apply to it
+and to a payload place `p@any` of it, even when the payload holds no
+permission, and `end` of the place after `take` follows
+[core.check.end](13-core.md).
 [core.any.exit](#statements) applies to what is so obtained. `open` of a
 logical trait value place has no run-time effect.
 
 r[core.any.kernel]
 For each trait value type, run-time or logical, the kernel has an opaque
-type, applied to the free type, const and logical variables of the trait
-value type, in `Sort 1`. It is the type of the snapshot and of the model of
-a run-time trait value ([gen.any.model](23-trait-values.md)) and the type of
-a logical trait value. It has no constructor and no eliminator that a
+type in `Sort 1`. It is given by a constant for the trait value type with
+every type, const and logical variable it mentions abstracted, in a fixed
+order (order of first occurrence in the printed type), and also every
+subterm of a bound argument or body that is not a binder position; the
+kernel type of a trait value type is that constant applied to what was
+abstracted. So `Any<|S: Show| Box<(X, S)>>` at `X = u32` and the closed
+`Any<|S: Show| Box<(u32, S)>>` have the same kernel type: the constant for
+`Any<|S: Show| Box<(_0, S)>>` applied to `u32`. It is the type of the snapshot and of the model of
+a run-time trait value ([gen.any.model](23-trait-values.md)), and of the
+snapshot of a logical trait value. It has no constructor and no eliminator that a
 program or proof can use, and nothing is known about its values except
 equality: equal snapshots have equal models. Construction and `open` give a
 fresh content variable of it. A type binder adds `S`, `S::model` and
@@ -209,11 +235,15 @@ fresh content variable of it. A type binder adds `S`, `S::model` and
 
 r[core.any.dyn]
 In the core's run time a trait value's value is the value of its body
-together with its witnesses: the types and terms the construction gave its
-binders. Construction stores them; `open` binds the opened names to them in
-the frame, as a call binds a function's type and logical arguments, and a
-call or a trait member used at an opened name then runs that witness's
-impl, as at any type argument ([core.check.trait](13-core.md)). `pack` has
+together with its type witnesses: the types the construction gave its type
+binders, after the frame's type arguments are substituted. Logical
+witnesses are erased ([core.dyn.erasure](13-core.md)). The witnesses are
+stored in one cell placed before the body's cells, which `move`, `copy` and
+`:=` carry with the rest ([core.dyn.state](13-core.md), revised below).
+`open` binds the opened type names to them in the frame, as a call binds
+its type arguments, and a trait member called at an opened name runs the
+impl that [core.check.trait](13-core.md) selects for the bound witness.
+`pack` has
 no run-time effect. Erasure replaces the witnesses by tables: for each type
 binder and each trait of its bound, in bound order, the address of the
 witness's member table for that trait, with its type record reachable from
@@ -253,8 +283,20 @@ value place (core.any.close)".
 **`core.syntax.places`** gains `p@any`, the payload of an open trait value
 place.
 
-**`core.syntax.steps`** adds to its list: "the construction of a trait
-value whose body contains a permission (core.any.construct)".
+**`core.syntax.steps`** adds to its list: "the construction of a logical
+trait value (core.any.construct)".
+
+**`core.check.take`, `core.check.put`** read "a permission type" as
+including a logical trait value type (core.any.held); so does the ban on
+`move` and `:=` of a permission place in `core.check.put`.
+
+**`core.dyn.state`** becomes: a cell holds a primitive value, a pointer, a
+list of types (the type witnesses of a trait value, core.any.dyn), or
+nothing; a frame maps locals and hold names to block identifiers and
+offsets, and type parameters and opened type names to types. A call binds
+the callee's type parameters to its type arguments, with the caller's
+frame substituted. A trait member called at a type name runs the impl
+selected for the type the frame binds it to.
 
 **`core.syntax.none`**: "no trait values" is removed from its list, and the
 rule gains "The core has trait value types, constructed with their witnesses
@@ -269,5 +311,5 @@ trait value to the forms with no run-time effect (`pack` is already listed).
 
 | Form | Step |
 |---|---|
-| `Any<..>[C..; t..](o)` | Evaluate `o`; store its value with the witnesses `C..; t..` |
-| `open p as <..> { s }` | Bind the opened names to the witnesses stored at `p`; continue with `s` |
+| `Any<..>[C..; t..](o)` | Evaluate `o`; store the witness cell holding `C..` (frame substituted), then its cells |
+| `open p as <..> { s }` | Bind the opened type names to the types in the witness cell at `p`; continue with `s` |
