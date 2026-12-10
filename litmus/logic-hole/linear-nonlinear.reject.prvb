@@ -1,6 +1,6 @@
 //~ question: Does `linear` multiply two atoms?
 //~ spec: logic.hole.linear
-//~ rfc: 0045
+//~ rfc: 0047
 
 logic fn square(x: Nat, h: @(x >= 2)) -> @(x * x >= 4) { _ } //~ error[P0312]: no fact in scope proves
 

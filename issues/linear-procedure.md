@@ -19,7 +19,7 @@ D1 (decided by the owner on 2026-12-10 at 01:54Z) fixes the scope:
 - It never unfolds, uses lemmas, instantiates quantifiers, reasons
   non-linearly or handles general boolean structure.
 - It fails fast, listing the facts and suggesting `by`. See
-  [RFC 0045](../design/rfcs/0045-linear-procedure.md).
+  [RFC 0047](../design/rfcs/0047-linear-procedure.md).
 
 D2 (decided by the owner on 2026-12-10 at 02:06Z) asks whether the omega
 test's dark and grey shadows should be searched. They are not, for now:
