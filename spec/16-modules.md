@@ -205,19 +205,21 @@ collide. A visibility modifier still checks the target's exportability, but
 an anonymous import supplies no named public path.
 An alias after the whole list, `use a::b::{X} as n;`, is an error.
 An enum is a path prefix for its variants: `use a::Color::{Red, Green};`
-imports two variants by name. `use path::*;` and nested entries such as
-`use a::{X, b::*};` are errors under mod.use.glob.
+imports two variants by name. Trait associated items and other type members
+are not imported. `use path::*;` and nested entries such as
+`use a::{X, b::*};` are errors under mod.use.glob. The last three sentences
+are a proposed revision under RFC 0050.
 
 r[mod.use.glob]
 There is no glob import. A `*` in a use tree is an error wherever it is
 written: as the whole tree after a path, as an entry of a brace list, with
-or without a visibility modifier, and after a module, an enum or any other
-path. Every name an import or a re-export binds is written in that import,
-as its last path segment, as `self` in a brace list, or as its alias. A
-module's contents are used by naming them, or by importing the module and
-qualifying. An enum's variants are imported by name or written through the
-enum. The prelude of mod.prelude is a fixed table of names, not a glob.
-This is a proposed revision under RFC 0050.
+or without a visibility modifier, and whatever the path names. Every name an
+import or a re-export binds is written in that import, as its last path
+segment, as `self` in a brace list, or as its alias. This is a proposed
+revision under RFC 0050.
+
+A module's contents are used by naming them, or by importing the module and
+qualifying. The prelude of mod.prelude is a fixed table of names, not a glob.
 
 ```
 use app::shapes::{Circle, Square};

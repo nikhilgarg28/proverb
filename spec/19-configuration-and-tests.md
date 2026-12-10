@@ -38,17 +38,18 @@ its permitted values come from that package's feature declarations, not cfg.valu
 
 r[cfg.placement]
 Cfg gates a complete syntactic form at a supported attribute position: modules
-and items, impl members, statements, and expression positions including list
-elements and match arms. Removing a list element removes its separator. The
-selected source must form a valid program in that position. There is no
-arbitrary token substitution. Nothing inside a declaration's signature is
-gated, whether cfg is written there or supplied through cfg.helpers: not a
-parameter, generic parameter, bound, needs or gives entry, field, variant or
-trait member. A field of a struct literal and a field of a pattern are not
-gated either, since the fields they name are present in every configuration.
-A declaration that is present has the signature written; configuration decides
-only whether it is present. A gated module gates its descendants. This is a
-proposed revision under RFC 0050.
+and items, including the declarations of a C import; impl members; statements;
+and expression positions, including list elements, the corresponding struct
+field, pattern field and match-arm positions, and a closure's parameters.
+Removing a list element removes its separator. The selected source must form
+a valid program in that position. There is no arbitrary token substitution and
+no cfg on an individual needs/gives clause. Inside a declaration, nothing but
+an impl member and the contents of a body is gated, whether cfg is written
+there or supplied through cfg.helpers: not a parameter or generic parameter of
+a declaration, a field, a variant, a trait member, an element of a type or an
+entry of a use tree. A declaration that is selected is therefore the one
+written; configuration decides only whether it is selected. A gated module
+gates its descendants. This is a proposed revision under RFC 0050.
 
 r[cfg.helpers]
 The fixed built-in cfg!(predicate) produces the Boolean literal selected by
