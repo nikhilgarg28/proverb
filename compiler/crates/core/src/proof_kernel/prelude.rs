@@ -11,9 +11,9 @@ pub(super) fn arity(name: &str) -> Option<usize> {
         "Int.rec" | "Nat.rec" | "Bool.rec" | "False.elim" | "Eq" | "Eq.refl" | "PUnit"
         | "PUnit.unit" => 1,
         "Nat" | "Nat.zero" | "Nat.succ" | "Nat.pred" | "Nat.add" | "Nat.mul" | "Nat.sub"
-        | "Nat.div" | "Nat.mod" | "Nat.land" | "Nat.lor" | "Nat.xor" | "Nat.beq" | "Nat.ble"
-        | "Bool" | "Bool.false" | "Bool.true" | "True" | "True.intro" | "False" | "And"
-        | "And.intro" | "And.left" | "And.right" | "Or" | "Or.inl" | "Or.inr" | "Or.elim" => 0,
+        | "Nat.land" | "Nat.lor" | "Nat.xor" | "Nat.beq" | "Nat.ble" | "Bool" | "Bool.false"
+        | "Bool.true" | "True" | "True.intro" | "False" | "And" | "And.intro" | "And.left"
+        | "And.right" | "Or" | "Or.inl" | "Or.inr" | "Or.elim" => 0,
         _ => return None,
     })
 }
@@ -28,6 +28,7 @@ enum T {
     App(Box<T>, Box<T>),
     Pi(&'static str, Box<T>, Box<T>),
     Lam(&'static str, Box<T>, Box<T>),
+    Nat(u32),
 }
 fn v(n: &'static str) -> T {
     T::V(n)
@@ -67,6 +68,9 @@ fn close(t: &T, ctx: &mut Vec<&'static str>) -> Term {
             levels: levels.clone(),
         },
         T::Sort(level) => Term::Sort { level: *level },
+        T::Nat(n) => Term::Nat {
+            value: n.to_string(),
+        },
         T::App(f, a) => Term::App {
             r#fn: Box::new(close(f, ctx)),
             arg: Box::new(close(a, ctx)),
@@ -226,8 +230,9 @@ pub(super) fn signature(name: &str, levels: &[u32]) -> Result<Term> {
         "True" | "False" => prop.clone(),
         "Nat.zero" => nat.clone(),
         "Nat.succ" | "Nat.pred" => arrow(nat.clone(), nat.clone()),
-        "Nat.add" | "Nat.mul" | "Nat.sub" | "Nat.div" | "Nat.mod" | "Nat.land" | "Nat.lor"
-        | "Nat.xor" => arrow(nat.clone(), arrow(nat.clone(), nat.clone())),
+        "Nat.add" | "Nat.mul" | "Nat.sub" | "Nat.land" | "Nat.lor" | "Nat.xor" => {
+            arrow(nat.clone(), arrow(nat.clone(), nat.clone()))
+        }
         "Nat.beq" | "Nat.ble" => arrow(nat.clone(), arrow(nat.clone(), bool_.clone())),
         "Bool.false" | "Bool.true" => bool_.clone(),
         "True.intro" => c("True"),
@@ -402,4 +407,120 @@ pub(super) fn signature(name: &str, levels: &[u32]) -> Result<Term> {
         _ => return Err(format!("unknown primitive {name}")),
     };
     Ok(close(&t, &mut vec![]))
+}
+
+/// The prelude's division and remainder on `Nat` (`Kernel.Integers` in the
+/// Lean model, owner's decision 2026-12-10): `Nat.modGo`, `Nat.divGo`,
+/// `Nat.mod` and `Nat.div`, by recursion on a fuel that doubles the divisor
+/// at each step. They are ordinary definitions that both kernels unfold
+/// alike; the kernel computes `Nat.div` and `Nat.mod` natively on two
+/// numerals only when an admitted definition is exactly one of these
+/// (`Admitted::native`), and its tests compare that with the unfolding.
+pub fn quotient_definitions() -> Vec<super::Definition> {
+    let nat = || c("Nat");
+    let fn2 = || arrow(nat(), arrow(nat(), nat()));
+    let bnat = |f: T, t: T, x: T| apps(cu("Bool.rec", 1), [lam("_", c("Bool"), nat()), f, t, x]);
+    let ble = |a: T, b: T| apps(c("Nat.ble"), [a, b]);
+    let twice = |m: T| apps(c("Nat.mul"), [T::Nat(2), m]);
+    let succ = |x: T| app(c("Nat.succ"), x);
+    let go = |zero: T, step: T| {
+        lam(
+            "fuel",
+            nat(),
+            apps(
+                cu("Nat.rec", 1),
+                [
+                    lam("_", nat(), fn2()),
+                    zero,
+                    lam(
+                        "_",
+                        nat(),
+                        lam("ih", fn2(), lam("n", nat(), lam("m", nat(), step))),
+                    ),
+                    v("fuel"),
+                ],
+            ),
+        )
+    };
+    let recurse = || apps(v("ih"), [v("n"), twice(v("m"))]);
+    let below = || ble(succ(v("n")), v("m"));
+    let mod_step = bnat(
+        app(
+            lam(
+                "r",
+                nat(),
+                bnat(
+                    v("r"),
+                    apps(c("Nat.sub"), [v("r"), v("m")]),
+                    ble(v("m"), v("r")),
+                ),
+            ),
+            recurse(),
+        ),
+        v("n"),
+        below(),
+    );
+    let div_step = bnat(
+        app(
+            lam(
+                "q",
+                nat(),
+                apps(
+                    c("Nat.add"),
+                    [
+                        apps(c("Nat.mul"), [v("q"), T::Nat(2)]),
+                        bnat(
+                            T::Nat(0),
+                            T::Nat(1),
+                            ble(
+                                v("m"),
+                                apps(
+                                    c("Nat.sub"),
+                                    [v("n"), apps(c("Nat.mul"), [v("q"), twice(v("m"))])],
+                                ),
+                            ),
+                        ),
+                    ],
+                ),
+            ),
+            recurse(),
+        ),
+        T::Nat(0),
+        below(),
+    );
+    let top = |go_name: &'static str, zero_divisor: T| {
+        lam(
+            "n",
+            nat(),
+            lam(
+                "m",
+                nat(),
+                bnat(
+                    apps(c(go_name), [succ(v("n")), v("n"), v("m")]),
+                    zero_divisor,
+                    apps(c("Nat.beq"), [v("m"), T::Nat(0)]),
+                ),
+            ),
+        )
+    };
+    let def = |name: &str, ty: T, value: T| super::Definition {
+        name: name.into(),
+        r#type: close(&ty, &mut vec![]),
+        value: close(&value, &mut vec![]),
+        opaque_body: false,
+    };
+    vec![
+        def(
+            "Nat.modGo",
+            arrow(nat(), fn2()),
+            go(lam("n", nat(), lam("_", nat(), v("n"))), mod_step),
+        ),
+        def(
+            "Nat.divGo",
+            arrow(nat(), fn2()),
+            go(lam("_", nat(), lam("_", nat(), T::Nat(0))), div_step),
+        ),
+        def("Nat.mod", fn2(), top("Nat.modGo", v("n"))),
+        def("Nat.div", fn2(), top("Nat.divGo", T::Nat(0))),
+    ]
 }
