@@ -2,7 +2,8 @@
 
 These rules and the revisions of `gen.no-dyn` and `core.syntax.none` were
 accepted with [RFC 0012](../design/rfcs/0012-trait-values.md) and amended by
-[RFC 0053](../design/rfcs/0053-trait-values-amendment.md). They are not
+[RFC 0053](../design/rfcs/0053-trait-values-amendment.md); `gen.any.type` was narrowed by
+[RFC 0022](../design/rfcs/0022-trait-values-in-core.md). They are not
 yet implemented. Open questions about them are in
 [issues/trait-values.md](../issues/trait-values.md).
 
@@ -20,7 +21,9 @@ value types are equal when their binders have the same bounds, with the same
 traits, associated-type equalities and `?Discard` in any order and no
 supertraits added, and their bodies are equal up to renaming the binders.
 `Any` is a name in the prelude, not a keyword. A trait is not a type:
-`Box<dyn Show>` and `Box<Show>` are rejected.
+`Box<dyn Show>` and `Box<Show>` are rejected. A binder's bound names each
+trait at most once: `Any<|S: Into<A> + Into<B>| Box<S>>` is rejected; a
+trait that has both as supertraits can be bounded instead.
 
 r[gen.any.layout]
 The body holds no bound type name inline, after each associated type that

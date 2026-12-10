@@ -1,8 +1,9 @@
 # A generic function's lifetime parameter can hide a key in a trait value
 
 - **Kind:** soundness
-- **Status:** open
-- **Rules:** `gen.any.keys`, `gen.any.prebuilt`
+- **Status:** closed
+- **Closed by:** the owner, 2026-12-10, accepting RFC 0053 (PR #166), whose open-name rule replaces the key reading
+- **Rules:** `gen.any.keys`, `gen.any.closed`
 
 ## What is accepted
 
