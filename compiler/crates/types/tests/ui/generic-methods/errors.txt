@@ -35,12 +35,30 @@ error[P0200]: expected `<U as ShortFamily<u32>>::Out`, found `<T as ShortFamily<
   |                                                                      ------ the function returns `<U as ShortFamily<u32>>::Out`
   |                                                                               ^^^^^ this is `<T as ShortFamily<u32>>::Out`
 
+warning[W0002]: the parameter `value` is never used
+ --> app/associated_short.prvb:9:55
+  |
+9 | fn ambiguous<T: ShortFamily<u32> + ShortFamily<bool>>(value: T::Out) { }
+  |                                                       ^^^^^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+  |
+9 | fn ambiguous<T: ShortFamily<u32> + ShortFamily<bool>>(_value: T::Out) { }
+
 error[P0219]: more than one declared trait application supplies the associated type `Out`
  --> app/associated_short.prvb:9:65
   |
 9 | fn ambiguous<T: ShortFamily<u32> + ShortFamily<bool>>(value: T::Out) { }
   |                                                                 ^^^ ambiguous associated type
 help: write a qualified type naming the receiver and complete trait application
+
+warning[W0002]: the parameter `value` is never used
+  --> app/associated_short.prvb:11:15
+   |
+11 | fn missing<T>(value: T::Out) { }
+   |               ^^^^^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+11 | fn missing<T>(_value: T::Out) { }
 
 error[P0203]: no declared trait application supplies the associated type `Out`
   --> app/associated_short.prvb:11:25

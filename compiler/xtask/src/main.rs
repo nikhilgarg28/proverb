@@ -542,6 +542,9 @@ fn check(root: &Path) -> bool {
                 .iter()
                 .flat_map(|f| f.diags.iter().cloned())
                 .chain(checked.files.iter().flat_map(|f| f.diags.iter().cloned()))
+                // a warning changes nothing an example shows: the warning
+                // pages give theirs as `cli` examples
+                .filter(|d| !d.code.is_warning())
                 .collect();
             // These examples go through checking and elaboration when all
             // earlier stages accepted the source.

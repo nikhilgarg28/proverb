@@ -1,3 +1,21 @@
+warning[W0003]: `unused` is never used
+ --> app/main.prvb:2:41
+  |
+2 |     logic fn first(n: Nat) -> Nat { let unused = Self::second; n }
+  |                                         ^^^^^^ unused name
+help: begin the name with `_`, or remove it
+  |
+2 |     logic fn first(n: Nat) -> Nat { let _unused = Self::second; n }
+
+warning[W0003]: `unused` is never used
+ --> app/main.prvb:3:42
+  |
+3 |     logic fn second(n: Nat) -> Nat { let unused = Self::first; n }
+  |                                          ^^^^^^ unused name
+help: begin the name with `_`, or remove it
+  |
+3 |     logic fn second(n: Nat) -> Nat { let _unused = Self::first; n }
+
 error[P0300]: the compiler cannot yet check termination through these function values
  --> app/main.prvb:2:50
   |

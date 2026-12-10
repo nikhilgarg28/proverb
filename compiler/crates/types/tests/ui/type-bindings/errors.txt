@@ -26,6 +26,15 @@ error[P0203]: `Source` has no associated type `Itm`
    |
    = `Source` declares `Item`
 
+warning[W0002]: the parameter `s` is never used
+  --> app/main.prvb:17:34
+   |
+17 | fn unknown<S: Source<Itm = u32>>(s: &S) {}
+   |                                  ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+17 | fn unknown<S: Source<Itm = u32>>(_s: &S) {}
+
 error[P0201]: `Item` is fixed twice
   --> app/main.prvb:18:32
    |
@@ -33,6 +42,24 @@ error[P0201]: `Item` is fixed twice
    |                    ---------- fixed here
    |                                ^^^^^^^^^ fixed again
 help: fix each associated type once
+
+warning[W0002]: the parameter `s` is never used
+  --> app/main.prvb:18:44
+   |
+18 | fn twice<S: Source<Item = u32, Item = u8>>(s: &S) {}
+   |                                            ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+18 | fn twice<S: Source<Item = u32, Item = u8>>(_s: &S) {}
+
+warning[W0002]: the parameter `t` is never used
+  --> app/main.prvb:24:18
+   |
+24 | fn need<T: Pack>(t: &T) {}
+   |                  ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+24 | fn need<T: Pack>(_t: &T) {}
 
 error[P0225]: `<Bytes as Source>::Item` is `u8`, and the implementation used for `Wrap<Bytes>` requires `u32`
   --> app/main.prvb:26:32
@@ -52,4 +79,13 @@ error[P0225]: this implementation of `Wide` needs `<Bytes as Source>::Item` to b
    |
    = `Wide` requires `Item = u32` of every type that implements it
 help: define the associated type as the trait requires
+
+warning[W0002]: the parameter `w` is never used
+  --> app/main.prvb:32:19
+   |
+32 | fn total<W: Wide>(w: &W, x: <W as Source>::Item) -> u32 { x }
+   |                   ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+32 | fn total<W: Wide>(_w: &W, x: <W as Source>::Item) -> u32 { x }
 

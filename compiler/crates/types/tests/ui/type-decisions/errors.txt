@@ -57,3 +57,12 @@ error[P0200]: expected `()`, found `u32`
 16 |     if b { 1u32 } else { 2u32 }
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^ this is `u32`
 
+warning[W0003]: `x` is never used
+  --> app/main.prvb:17:9
+   |
+17 |     let x = 0u32;
+   |         ^ unused name
+help: begin the name with `_`, or remove it
+   |
+17 |     let _x = 0u32;
+

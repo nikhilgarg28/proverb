@@ -13,11 +13,29 @@ error[P0218]: the type `Loop` is defined in terms of itself
 4 | type Wrap = (Loop, u32);
   |              ^^^^ expanding this needs `Loop` again
 
+warning[W0002]: the parameter `p` is never used
+ --> app/main.prvb:8:6
+  |
+8 | fn f(p: Pair<u32>, q: Option<&mut u32>) -> u32 { 1 }
+  |      ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+  |
+8 | fn f(_p: Pair<u32>, q: Option<&mut u32>) -> u32 { 1 }
+
 error[P0201]: `Pair` takes 2 generic arguments, and 1 is given
  --> app/main.prvb:8:13
   |
 8 | fn f(p: Pair<u32>, q: Option<&mut u32>) -> u32 { 1 }
   |             ^^^^^ 1 here
+
+warning[W0002]: the parameter `q` is never used
+ --> app/main.prvb:8:20
+  |
+8 | fn f(p: Pair<u32>, q: Option<&mut u32>) -> u32 { 1 }
+  |                    ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+  |
+8 | fn f(p: Pair<u32>, _q: Option<&mut u32>) -> u32 { 1 }
 
 error[P0217]: `&mut` is a mode, and cannot be part of a type
  --> app/main.prvb:8:30
@@ -27,4 +45,13 @@ error[P0217]: `&mut` is a mode, and cannot be part of a type
   |
   = `&` and `&mut` mark how a parameter or a result is passed; no type contains a borrow, so a local, a field or a type argument cannot have one
 help: a reference that is a value is a library type, such as `Ref<k, T>`
+
+warning[W0002]: the parameter `x` is never used
+  --> app/main.prvb:10:6
+   |
+10 | fn g(x: Loop) {}
+   |      ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+10 | fn g(_x: Loop) {}
 

@@ -43,6 +43,15 @@ error[P0250]: this declaration may not open the body of `measure`
    = the call is resolved through a bound, so no implementation's body is known here
 help: open the body where the implementation is known, or use the trait's declared contract
 
+warning[W0002]: the parameter `n` is never used
+  --> app/main.prvb:54:21
+   |
+54 | logic fn plain_open(n: Nat) -> Nat { unfold!(plain(1)) }
+   |                     ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+54 | logic fn plain_open(_n: Nat) -> Nat { unfold!(plain(1)) }
+
 error[P0249]: `plain` has no logical body to open
   --> app/main.prvb:54:46
    |

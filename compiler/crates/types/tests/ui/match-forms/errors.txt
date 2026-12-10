@@ -61,6 +61,15 @@ error[P0201]: the pattern has 2 parts, and `[u32; 3]` has 3
 64 |     match v { [a, b] => a + b, _ => 0 }
    |               ^^^^^^ 2 parts
 
+warning[W0003]: `rest` is never used
+  --> app/main.prvb:68:23
+   |
+68 |     match v { [first, rest @ ..] => first }
+   |                       ^^^^ unused name
+help: begin the name with `_`, or remove it
+   |
+68 |     match v { [first, _rest @ ..] => first }
+
 error[P0214]: `_` is not matched by the `match` on `usize`
   --> app/main.prvb:76:5
    |
@@ -125,6 +134,15 @@ error[P0241]: no value reaches the `else` of this `if let`
 111 |     if let (a, b) = p { a } else { 0 }
     |            ^^^^^^ this pattern matches every value
 help: bind the value with `let p = e;`
+
+warning[W0003]: `b` is never used
+   --> app/main.prvb:111:16
+    |
+111 |     if let (a, b) = p { a } else { 0 }
+    |                ^ unused name
+help: begin the name with `_`, or remove it
+    |
+111 |     if let (a, _b) = p { a } else { 0 }
 
 error[P0243]: a guard cannot change `n`
    --> app/main.prvb:118:24
