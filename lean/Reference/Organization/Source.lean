@@ -31,6 +31,8 @@ inductive SelectionError where
   | unknown (option : Atom)
   | badPlacement
   | invalidTest
+  /-- `cfg.placement` (RFC 0050 C1′): a gate inside a signature -/
+  | signatureGate
   deriving BEq, Repr, Lean.FromJson, Lean.ToJson
 
 /-- Traverse every operand before evaluating the Boolean operation. In
@@ -65,15 +67,34 @@ inductive Position where
   | logicalFunction
   | foreignFunction
   | item
+  /-- a field of a declaration -/
   | field
   | variant
   | parameter
+  | genericParameter
+  | traitMember
+  /-- an element of a tuple or function type outside a body -/
+  | typeElement
+  /-- a field of a struct literal, in a body -/
+  | literalField
   | statement
   | expression
   | patternField
   | matchArm
   | contract
   deriving BEq, Repr
+
+/-- The positions inside a signature, where configuration cannot gate:
+a declaration that is selected is the one written. -/
+def Position.inSignature : Position → Bool
+  | .field | .variant | .parameter | .genericParameter | .traitMember | .typeElement => true
+  | _ => false
+
+/-- Whether an attribute is or supplies a `cfg`, whatever its condition. -/
+def Attribute.gates : Attribute → Bool
+  | .cfg _ => true
+  | .cfgAttr _ attrs => attrs.attach.any fun ⟨a, _⟩ => a.gates
+  | _ => false
 
 structure FunctionShape where
   genericParameters : Nat := 0
@@ -101,7 +122,10 @@ structure Selection where
 
 def selectAttributes (c : Configuration) (pos : Position) (attrs : List Attribute) :
     Except SelectionError Selection := do
+  let written := attrs
   let attrs := (← attrs.mapM (expand c)).flatten
+  if pos.inSignature && written.any (·.gates) then
+    throw .signatureGate
   if pos == .contract && attrs.any (fun a => match a with | .cfg _ => true | _ => false) then
     throw .badPlacement
   let flags ← attrs.mapM fun a => match a with

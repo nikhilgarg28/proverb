@@ -1,6 +1,6 @@
 //! Explicit configuration inputs and selection over parsed source.
 
-use crate::codes::{BAD_CONFIGURATION, OLD_SPELLING, UNKNOWN_ATTRIBUTE};
+use crate::codes::{BAD_CONFIGURATION, OLD_SPELLING, SIGNATURE_GATE, UNKNOWN_ATTRIBUTE};
 use crate::lex::{Tok, lex};
 use crate::tree::Elem;
 use crate::{Diagnostic, Kind, Node, Parsed, Span, Tree};
@@ -215,6 +215,38 @@ struct Selector<'a> {
     configuration: &'a Configuration,
     elems: Vec<Elem>,
     diags: Vec<Diagnostic>,
+    /// the attribute being read has a `cfg`, written or supplied
+    saw_cfg: bool,
+    /// in a body, and not in a declaration nested in it
+    in_body: bool,
+}
+
+/// What a `cfg` at this position would gate inside a signature
+/// (`cfg.placement`, RFC 0050 C1′): a declaration that is selected is the
+/// one written.
+fn signature_part(
+    kind: Kind,
+    attributed: bool,
+    parent: Option<Kind>,
+    grandparent: Option<Kind>,
+    in_body: bool,
+) -> Option<&'static str> {
+    if attributed {
+        return match parent {
+            Some(Kind::TupleType | Kind::FnType) if !in_body => Some("an element of a type"),
+            _ => None,
+        };
+    }
+    match kind {
+        Kind::Param | Kind::SelfParam => Some("a parameter"),
+        Kind::GenericParam | Kind::ConstParam => Some("a generic parameter"),
+        Kind::Field | Kind::TupleField => Some("a field"),
+        Kind::Variant => Some("a variant"),
+        _ if parent == Some(Kind::ItemList) && grandparent == Some(Kind::TraitItem) => {
+            Some("a member of a trait")
+        }
+        _ => None,
+    }
 }
 
 impl Selector<'_> {
@@ -262,6 +294,7 @@ impl Selector<'_> {
                 let p = tokens.predicate(0)?;
                 let selected = self.evaluate(&p, span);
                 if name == "cfg" {
+                    self.saw_cfg = true;
                     tokens.take(Kind::Comma);
                     tokens.require(Kind::RParen)?;
                     Ok(!active || selected)
@@ -483,6 +516,26 @@ impl Selector<'_> {
                 next: 0,
             });
         }
+        let outer_body = self.in_body;
+        if node.kind() == Kind::Block {
+            self.in_body = true;
+        } else if matches!(
+            node.kind(),
+            Kind::ModItem
+                | Kind::FnItem
+                | Kind::StructItem
+                | Kind::EnumItem
+                | Kind::UnionItem
+                | Kind::TraitItem
+                | Kind::ImplItem
+                | Kind::TypeItem
+                | Kind::ConstItem
+                | Kind::StaticItem
+                | Kind::PropItem
+                | Kind::ForeignBlock
+        ) {
+            self.in_body = false;
+        }
         let mut selected = parent_selected;
         let mut test_marker = None;
         // a derive list seen so far, and whether a `cfg_attr` supplied it; the
@@ -529,6 +582,7 @@ impl Selector<'_> {
                         at: 0,
                     };
                     let start = self.elems.len();
+                    self.saw_cfg = false;
                     let result = (|| {
                         tokens.require(Kind::Hash)?;
                         tokens.require(Kind::LBracket)?;
@@ -559,6 +613,32 @@ impl Selector<'_> {
                     match result {
                         Ok(include) => selected &= include,
                         Err(error) => self.error(attr_span, error),
+                    }
+                    if self.saw_cfg
+                        && let Some(part) = signature_part(
+                            node.kind(),
+                            attributed,
+                            parent,
+                            grandparent,
+                            self.in_body,
+                        )
+                    {
+                        self.diags.push(
+                            Diagnostic::new(
+                                SIGNATURE_GATE,
+                                "configuration cannot change a signature",
+                                attr_span,
+                                format!("gates {part}"),
+                            )
+                            .note(
+                                "configuration selects whole declarations: one that is \
+                                 selected is the one written",
+                            )
+                            .help(
+                                "gate the whole declaration instead, and write it once for \
+                                 each configuration",
+                            ),
+                        );
                     }
                     // `#[decreases(e)]` keeps its measure as the parser
                     // read it, an expression over the parameters
@@ -634,6 +714,7 @@ impl Selector<'_> {
         } else if !attributed {
             self.elems[i].next = self.elems.len() as u32;
         }
+        self.in_body = outer_body;
         selected
     }
 }
@@ -646,6 +727,8 @@ pub fn select(parsed: Parsed, text: &str, configuration: &Configuration) -> Pars
         configuration,
         elems: Vec::with_capacity(parsed.tree.len()),
         diags: parsed.diags,
+        saw_cfg: false,
+        in_body: false,
     };
     selector.node(parsed.tree.root(), true, None, None);
     selector.diags.sort_by_key(|d| d.primary.span.start);

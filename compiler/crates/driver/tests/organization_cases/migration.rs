@@ -11,6 +11,7 @@ fn migrated_package_examples_keep_their_verdict_and_rejection_reason() {
     let scratch = Scratch::new();
     let mut count = 0;
     for (topic, stage) in [
+        ("configuration-signatures", "typecheck"),
         ("logical-unfolding", "check"),
         ("rust-spellings", "check"),
         ("type-numeric", "typecheck"),
