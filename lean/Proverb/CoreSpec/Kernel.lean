@@ -112,6 +112,9 @@ inductive KTy where
   | none
   deriving DecidableEq, Inhabited
 
+deriving instance Repr for KTm, KTms, Shape, Fields
+deriving instance Repr for KTy
+
 def KTms.toList : KTms → List KTm
   | .nil => []
   | .cons t rest => t :: rest.toList
@@ -181,6 +184,68 @@ def Shape.anyVar (p : String → Bool) : Shape → Bool
 def Fields.anyVar (p : String → Bool) : Fields → Bool
   | .nil => false
   | .cons _ s rest => s.anyVar p || rest.anyVar p
+end
+
+mutual
+/-- A bound variable of the term points outside it, from `d` binders in. -/
+def KTm.loose (d : Nat) : KTm → Bool
+  | .bound i => i ≥ d
+  | .app f a => f.loose d || a.loose d
+  | .lam A b | .pi A b => A.loose d || b.loose (d + 1)
+  | .letE A v b => A.loose d || v.loose d || b.loose (d + 1)
+  | .field t _ | .isBool t _ => t.loose d
+  | .setField t _ v => t.loose d || v.loose d
+  | .record s vs | .variant s _ vs => s.loose d || vs.loose d
+  | .shapeTy s => s.loose d
+  | .cases s t R arms => s.loose d || t.loose d || R.loose d || arms.loose d
+  | .model t R => t.loose d || R.loose d
+  | _ => false
+def KTms.loose (d : Nat) : KTms → Bool
+  | .nil => false
+  | .cons t rest => t.loose d || rest.loose d
+def Shape.loose (d : Nat) : Shape → Bool
+  | .scalar A => A.loose d
+  | .record _ fs | .enum _ fs => fs.loose d
+def Fields.loose (d : Nat) : Fields → Bool
+  | .nil => false
+  | .cons _ s rest => s.loose d || rest.loose d
+end
+
+mutual
+/-- The term with every largest part that mentions no variable satisfying
+`p` (and is closed under its binders) replaced by a hole `_i`, the parts
+collected in order (`core.any.kernel`'s abstraction, for terms). The
+result does not change when a term is substituted for a variable that does
+not satisfy `p`. -/
+partial def KTm.abstr (p : String → Bool) (t : KTm) : StateM (List KTm) KTm := do
+  if !t.anyVar p && !t.loose 0 then
+    let hs ← get
+    set (hs ++ [t])
+    return .var s!"_{hs.length}"
+  match t with
+  | .app f a => return .app (← f.abstr p) (← a.abstr p)
+  | .lam A b => return .lam (← A.abstr p) (← b.abstr p)
+  | .pi A b => return .pi (← A.abstr p) (← b.abstr p)
+  | .letE A v b => return .letE (← A.abstr p) (← v.abstr p) (← b.abstr p)
+  | .field t f => return .field (← t.abstr p) f
+  | .isBool t b => return .isBool (← t.abstr p) b
+  | .setField t f v => return .setField (← t.abstr p) f (← v.abstr p)
+  | .record s vs => return .record (← s.abstr p) (← vs.abstr p)
+  | .variant s v vs => return .variant (← s.abstr p) v (← vs.abstr p)
+  | .shapeTy s => return .shapeTy (← s.abstr p)
+  | .cases s t R arms => return .cases (← s.abstr p) (← t.abstr p) (← R.abstr p) (← arms.abstr p)
+  | .model t R => return .model (← t.abstr p) (← R.abstr p)
+  | t => pure t
+partial def KTms.abstr (p : String → Bool) : KTms → StateM (List KTm) KTms
+  | .nil => pure .nil
+  | .cons t rest => return .cons (← t.abstr p) (← rest.abstr p)
+partial def Shape.abstr (p : String → Bool) : Shape → StateM (List KTm) Shape
+  | .scalar A => return .scalar (← A.abstr p)
+  | .record n fs => return .record n (← fs.abstr p)
+  | .enum n fs => return .enum n (← fs.abstr p)
+partial def Fields.abstr (p : String → Bool) : Fields → StateM (List KTm) Fields
+  | .nil => pure .nil
+  | .cons f s rest => return .cons f (← s.abstr p) (← rest.abstr p)
 end
 
 mutual
@@ -259,6 +324,12 @@ def KTy.holes : KTy → List (Nat × Option String)
   | .snap s => s.holes
   | .perm _ is => is.holes
   | _ => []
+
+def KTy.abstr (p : String → Bool) : KTy → StateM (List KTm) KTy
+  | .ty A => return .ty (← A.abstr p)
+  | .snap s => return .snap (← s.abstr p)
+  | .perm n is => return .perm n (← is.abstr p)
+  | A => pure A
 
 def KTy.anyVar (p : String → Bool) : KTy → Bool
   | .ty A => A.anyVar p
@@ -1007,6 +1078,27 @@ def anyDefinition (skeleton : String) (n : Nat) : ProofKernel.Definition :=
     value := tele .lam (.constant "PUnit" [1]) n
     opaqueBody := true }
 
+/-- The type a logical trait value has as a variable of `L`
+(`core.any.held`): a permission type named by the skeleton of its trait
+value type, indexed by what the skeleton abstracts: the snapshot types of
+the abstracted types, then the abstracted terms. The skeleton does not
+change under substitution, so the type of an instance is the instance of
+the type. -/
+def anyLT (image : Ty → KTm) : Ty → Option KTy
+  | .any bs ls (.logical B) => do
+    let bound (b : String × List Ty) : StateT (List Ty) Option String :=
+      return s!"{b.1}<{", ".intercalate (← b.2.mapM (anySkeletonAt 1))}>"
+    let binderKey (b : List (String × List Ty) × Bool) : StateT (List Ty) Option String :=
+      return (if b.2 then "?Discard + " else "") ++ " + ".intercalate (← b.1.mapM bound)
+    let (binders, tys) ← (bs.mapM binderKey).run []
+    let binder (x : String) : Bool := x.startsWith "%any"
+    let ((ls, B), tms) := (do
+      let ls ← ls.mapM (KTy.abstr binder)
+      return (ls, ← B.abstr binder) : StateM (List KTm) (List KTy × KTy)).run []
+    some (.perm s!"Any#|{", ".intercalate binders}; {reprStr ls}| {reprStr B}"
+      (.ofList (tys.map image ++ tms)))
+  | _ => none
+
 /-- The snapshot type of a runtime type, where it is represented. The fuel
 bounds the nesting of structs; a recursive struct has no snapshot type
 here. -/
@@ -1039,6 +1131,8 @@ def shapeOfTy (P : Program) : Nat → Ty → Option Shape
       if implementsTy P (.param a) I args then some (.scalar (.var (assocName a I N))) else none
     | .assoc .. => none
     | T => shapeOfTy P fuel T
+  -- `core.any.held`: a logical trait value is seen as a permission is.
+  | _, .any _ _ (.logical _) => some (.scalar unitTy)
   -- `core.any.kernel`: the opaque constant of the skeleton, applied to the
   -- snapshot types of the parts it abstracts.
   | fuel + 1, T@(.any ..) => do
@@ -1382,6 +1476,7 @@ def logic (P : Program) : Logic KTm KTy where
       | some r => r.linear
       | none => (P.perms.lookup n).getD true
     | _ => false
+  anyLT T := anyLT (image P) (normTy P T)
   permSnap
     | .perm n is =>
       match P.records.find? (·.name == n) with
@@ -2092,6 +2187,7 @@ partial def stmtTys : Stmt KTm KTy → List Ty
   | .casePlace _ _ _ arms => arms.flatMap fun a => stmtTys a.2
   | .join _ _ _ b s | .loop _ _ _ _ _ _ b s => stmtTys b ++ stmtTys s
   | .openAny _ T _ _ b => T :: stmtTys b
+  | .anyHold _ T Cs _ _ s => T :: Cs ++ stmtTys s
   | _ => []
 
 def sigTys (sig : FnSig KTm KTy) : List Ty :=
@@ -2117,7 +2213,19 @@ def Program.withAnyTypes (P : Program) : Program :=
       if acc.any (·.name == anyConst skeleton) || P.definitions.any (·.name == anyConst skeleton) then acc
       else acc ++ [anyDefinition skeleton holes.length]
     | none => acc
-  { P with definitions := P.definitions ++ defs }
+  -- a logical trait value type is a permission type of `L` (`core.any.held`),
+  -- linear exactly when its body is
+  let held := (tys.flatMap anyNodes).foldl (init := ([] : List (String × Bool))) fun acc T =>
+    match normTy P T, anyLT (image P) (normTy P T) with
+    | .any _ _ (.logical B), some (.perm n _) =>
+      if acc.any (·.1 == n) || P.perms.any (·.1 == n) then acc
+      else acc ++ [(n, match B with
+        | .perm k _ => match P.records.find? (·.name == k) with
+          | some r => r.linear
+          | none => (P.perms.lookup k).getD true
+        | _ => false)]
+    | _, _ => acc
+  { P with definitions := P.definitions ++ defs, perms := P.perms ++ held }
 
 /-- Every erased function has a body unless it is trusted, the erased
 functions call each other with no cycle, and every body checks. -/

@@ -1148,6 +1148,7 @@ def discardable (T : CTy Tm LT) (c : Content Tm LT) : Bool :=
   match c with
   | .moved => true
   | .whole _ => O.plain T
+  | .anyOpen .val _ _ .moved => true
   | .anyOpen .. => false
   | .opened fs ob =>
     O.plain T || (!ob && fs.attach.all fun e =>
@@ -1216,9 +1217,14 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     inRest <| checkStmt sig J (S.addLogic [(x, A)]) s
   | .take k p s => do
     let (rp, T, c) ← place K D O S p
-    let .logical A := T | throw (err "core.check.take" "the place does not hold a permission")
+    -- a permission, or a logical trait value (`core.any.held`)
+    let A ← match T, K.anyLT T with
+      | .logical A, _ => do
+        need (K.isPerm A) (err "core.check.take" "the place does not hold a permission")
+        pure A
+      | _, some A => pure A
+      | _, none => throw (err "core.check.take" "the place does not hold a permission")
     let .whole t := c | throw (err "core.check.take" "the place is not whole")
-    need (K.isPerm A) (err "core.check.take" "the place does not hold a permission")
     need (canWrite K S rp) (err "core.check.hold" "the place is held, or is not exclusive")
     need (decide (k ∉ S.names)) (err "core.check.take" s!"the name {k} is not fresh")
     let S1 ← writes K D O S rp .moved
@@ -1233,7 +1239,10 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     need (canWrite K S rp) (err "core.check.hold" "the place is held, or is not exclusive")
     match p, rp.path with
     | _, [] =>
-      let .logical A := T | throw (err "core.check.put" "the place does not hold a permission")
+      let A ← match T, K.anyLT T with
+        | .logical A, _ => pure A
+        | _, some A => pure A
+        | _, none => throw (err "core.check.put" "the place does not hold a permission")
       need (O.conv S.logic [] pv.ty A) (err "core.check.put" "the permission's type is not the place's")
       let S1 ← writes K D O S rp (.whole pv.snap)
       inRest <| checkStmt sig J (S1.removePerm k) s
@@ -1304,6 +1313,39 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
       need (canWrite K S rp) (err "core.check.hold" "the place is held, or is not exclusive")
       let S1 ← writes K D O S rp (.whole (K.struct T ((cs.map Prod.fst).zip ts)))
       inRest <| checkStmt sig J S1 s
+  | .anyHold x T Cs ts k s => do
+    let .any binders ls (.logical B) := T
+      | throw (err "core.any.held" "the type built is not a logical trait value type")
+    need (O.anyType T) (err "core.any.type"
+      "a binder names a trait twice or out of declaration order, or the body holds a hidden type inline")
+    let some A := K.anyLT T | throw (err "core.any.held" "the trait value type has no form in L")
+    need (Cs.length == binders.length && ts.length == ls.length)
+      (err "core.any.construct" "the witnesses differ in number from the binders")
+    let some pv := S.perms.lookup k | throw (err "core.any.construct" s!"no permission {k} in L")
+    need pv.lent.isNone (err "core.any.construct" s!"the permission {k} is borrowed")
+    need (!pinned S k) (err "core.check.enter.pinned" s!"the pinned permission {k} is hidden in a trait value")
+    need (!permHeld S k false) (err "core.check.hold" s!"the permission {k} is held")
+    let .logical B' := anyAt K Cs ts (.logical B)
+      | throw (err "core.any.construct" "the body is not a logical type at the witnesses")
+    need (O.conv S.logic [] pv.ty B')
+      (err "core.any.construct" "the value is not of the body's type at the witnesses")
+    need ((binders.zip Cs).all fun e => (boundsAt K Cs ts e.1.1).all fun b => O.implements e.2 b)
+      (err "core.any.construct" "a witness does not meet its binder's bound")
+    need ((binders.zip Cs).all fun e => e.1.2 || !O.linear e.2)
+      (err "core.any.construct" "a linear witness for a binder whose bound is not ?Discard")
+    let σ : Inst Tm LT := { terms := ts.mapIdx fun j t => (anyLogical 0 j, t) }
+    need ((ls.zip ts).all fun e => O.hasType S.logic e.2 (K.subst σ e.1))
+      (err "core.any.construct" "a logical witness does not have its binder's type")
+    need (Cs.all (typeWitnessOk K S T)) (err "core.any.witness"
+      "a witness mentions a name that is not closed and that the trait value type does not mention")
+    need (ts.all (logicWitnessOk K S))
+      (err "core.any.witness" "a logical witness mentions a name that is not closed")
+    need (decide (x ∉ S.names)) (err "core.any.construct" s!"the name {x} is not fresh")
+    let S1 := S.removePerm k
+    inRest <| checkStmt sig J
+      { S1 with
+        logic := S1.logic ++ [(x, K.permSnap A)]
+        perms := S1.perms ++ [(x, { ty := A, snap := K.var x })] } s
   | .openAny p T names lnames body => do
     let (rp, T', c) ← place K D O S p
     let .whole t := c | throw (err "core.any.open" "the place is not whole")
@@ -1601,7 +1643,7 @@ partial def erasedBody : Stmt Tm LT → Chk Unit
   | .retPlaces .. => throw (err "fn.erase.signature" "an erased function yields no places")
   | .holdCall .. => throw (err "fn.erase.body" "an accessor call in an erased body")
   | .enter .. => throw (err "fn.erase.body" "enter in an erased body")
-  | .openAny .. => throw (err "fn.erase.body" "a trait value is not opened in an erased body yet")
+  | .openAny .. | .anyHold .. => throw (err "fn.erase.body" "a trait value is not opened or built in an erased body yet")
 
 /-- The state a function body is checked from (`FnChecks`). -/
 def entryState (sig : FnSig Tm LT) : State Tm LT :=

@@ -585,7 +585,7 @@ partial def Stmt.callees : Stmt Tm LT → List (Callee Tm LT)
   | .casePlace _ _ _ arms => arms.flatMap fun a => a.2.callees
   | .join _ _ _ b s => b.callees ++ s.callees
   | .loop _ _ _ _ _ _ b s => b.callees ++ s.callees
-  | .openAny _ _ _ _ b => b.callees
+  | .openAny _ _ _ _ b | .anyHold _ _ _ _ _ b => b.callees
   | _ => []
 
 /-- The names a body's `open`s bind, as type parameters with the bounds of
@@ -604,7 +604,7 @@ partial def Stmt.openedScope : Stmt Tm LT → List (TyParam Tm LT)
       { name := e.1
         bounds := boundsAt K (names.map CTy.param) (lnames.map K.var) e.2.1
         maybeLinear := e.2.2 }) ++ b.openedScope
-  | .openAny _ _ _ _ b => b.openedScope
+  | .openAny _ _ _ _ b | .anyHold _ _ _ _ _ b => b.openedScope
   | _ => []
 
 /-- The erased functions of a program, by name with their bodies, call
@@ -661,6 +661,9 @@ type, or open with its enclosing obligation consumed and every field so. -/
 inductive Discardable : CTy Tm LT → Content Tm LT → Prop
   | plain {T c} : D.plain T → Discardable T c
   | moved {T} : Discardable T .moved
+  /-- `core.any.exit`: with owned access, an open trait value whose payload
+  is moved out is moved-out. -/
+  | anyGone {T t U} : Discardable T (.anyOpen .val t U .moved)
   | opened {T fs} : (∀ e ∈ fs, Discardable e.2.1 e.2.2) → Discardable T (.opened fs false)
 
 /-- The parameters that must be whole at a return, each with the name of
@@ -747,6 +750,41 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       S.fresh k → Writes K D S rp .moved S1 →
       Checks J { S1 with perms := S1.perms ++ [(k, { ty := A, snap := t })] } s →
       Checks J S (.take k p s)
+  /-- `core.check.take` of a logical trait value (`core.any.held`): its
+  type in `L` is the permission type of the place's trait value type. -/
+  | takeAny {J S S1 k p rp T A t s} :
+      PlaceOk K D S p rp T (.whole t) → K.anyLT T = some A → S.canWrite K rp →
+      S.fresh k → Writes K D S rp .moved S1 →
+      Checks J { S1 with perms := S1.perms ++ [(k, { ty := A, snap := t })] } s →
+      Checks J S (.take k p s)
+  /-- `core.check.put` of a logical trait value into a local of its type
+  (`core.any.held`). -/
+  | putAny {J S S1 p rp k pv T A s} :
+      PlaceOk K D S p rp T .moved → rp.path = [] → K.anyLT T = some A →
+      S.perms.lookup k = some pv → pv.lent = none → K.conv S.logic [] pv.ty A →
+      ¬ S.pinned k → ¬ S.permHeld k false → S.canWrite K rp →
+      Writes K D S rp (.whole pv.snap) S1 →
+      Checks J (S1.removePerm k) s →
+      Checks J S (.put p k s)
+  /-- `core.any.construct` as a step (`core.any.held`): the variable `k` of
+  `L`, of the body's type at the witnesses, becomes a logical trait value
+  `x` of `L`, a fresh variable about which nothing is known. -/
+  | anyHold {J S x T binders ls B B' Cs ts k pv A s} :
+      T = .any binders ls (.logical B) → D.anyType T → K.anyLT T = some A →
+      Cs.length = binders.length → ts.length = ls.length →
+      S.perms.lookup k = some pv → pv.lent = none → ¬ S.pinned k → ¬ S.permHeld k false →
+      anyAt K Cs ts (.logical B) = .logical B' → K.conv S.logic [] pv.ty B' →
+      (∀ e ∈ binders.zip Cs, ∀ b ∈ boundsAt K Cs ts e.1.1, D.implements e.2 b) →
+      (∀ e ∈ binders.zip Cs, e.1.2 = false → D.linear e.2 = false) →
+      (∀ e ∈ ls.zip ts,
+        K.hasType S.logic e.2 (K.subst { terms := ts.mapIdx fun j t => (anyLogical 0 j, t) } e.1)) →
+      (∀ C ∈ Cs, TypeWitnessOk K S T C) → (∀ t ∈ ts, LogicWitnessOk K S t) →
+      S.fresh x →
+      Checks J
+        { S.removePerm k with
+          logic := (S.removePerm k).logic ++ [(x, K.permSnap A)]
+          perms := (S.removePerm k).perms ++ [(x, { ty := A, snap := K.var x })] } s →
+      Checks J S (.anyHold x T Cs ts k s)
   /-- `core.check.put` into a permission local: its declared type equals the
   permission's. Never a pinned permission (`core.check.enter.pinned`). -/
   | put {J S S1 p rp k pv A s} :

@@ -129,6 +129,7 @@ partial def size (P : Kernel.Program) : Kernel.Ty → Except Stop Nat
   -- meets `gen.any.layout`, so its size does not depend on the witnesses and
   -- is computed with the binders left abstract: a binder held inline in it
   -- has no layout and is stuck.
+  | .any _ _ (.logical _) => pure 0
   | .any _ _ body => return 1 + (← size P body)
   | T@(.named n _ _) => do
     if let some vs := variantsOf P T then
@@ -486,6 +487,7 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
     -- A call P of an erased function has no cells to store.
     if !cs.isEmpty then write P b cs
     exec P fr s
+  | .anyHold _ _ _ _ _ s => exec P fr s
   | .letE _ _ _ s | .take _ _ s | .put _ _ s | .unpack _ s | .destruct _ s
   | .pack _ _ s | .select _ _ _ s => exec P fr s
   -- `clear p` (RFC 0032) ends a plain value: nothing to do at run time.
@@ -512,6 +514,8 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
     exec P fr s
   -- `core.any.dyn`: the opened type names are bound to the witnesses in the
   -- frame, as a call binds its type arguments; `pack` has no effect.
+  -- `core.any.held`: opening a logical trait value has no run-time effect.
+  | .openAny _ (.any _ _ (.logical _)) _ _ body => exec P fr body
   | .openAny p _ names _ body => do
     let .at l (.any ..) _ ← place P fr p | stuck "an open of a value that is not a trait value"
     let [.types Cs] ← readCells l 1 | stuck "a trait value with no witnesses"

@@ -364,7 +364,7 @@ example : ¬ FnChecks toy decls cellSig packWithoutPut := by
   cases hr
   simp [State.lookup] at hl; subst hl
   cases hrep
-  cases h with | take hp _ _ _ hw h =>
+  cases h with | takeAny _ ha => (simp [toy] at ha) | take hp _ _ _ hw h =>
   obtain ⟨_, _, _, hp0, rfl, hcase⟩ := hp.field_inv
   obtain ⟨rfl, _, hl⟩ := hp0.loc_inv
   simp [State.lookup, State.setContent, State.forget] at hl

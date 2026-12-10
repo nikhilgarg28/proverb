@@ -183,6 +183,8 @@ def CTy.unsized : CTy Tm LT → Bool
 
 def CTy.isLogical : CTy Tm LT → Bool
   | .logical _ => true
+  -- a logical trait value type (`core.any.held`)
+  | .any _ _ (.logical _) => true
   | _ => false
 
 /-- A payload's values in the order of its types `Us`: the runtime values
@@ -218,6 +220,10 @@ structure Logic (Tm LT : Type) where
   isAbort : LT → Bool
   /-- The type of a permission's snapshot. -/
   permSnap : LT → LT
+  /-- The type a logical trait value has as a variable of `L`
+  (`core.any.held`): a permission type for a logical trait value type,
+  none for any other type. -/
+  anyLT : CTy Tm LT → Option LT := fun _ => none
   subst : Inst Tm LT → LT → LT
   substTm : Inst Tm LT → Tm → Tm
   /-- The type mentions `final x` for some `x`. -/
@@ -418,6 +424,9 @@ def Content.hasAnyOpen (c : Content Tm LT) : Bool :=
           omega
         omega
       e.1.2.2.hasAnyOpen
+  -- with owned access, an open trait value whose payload is moved out is
+  -- moved-out (`core.any.exit`)
+  | .anyOpen .val _ _ .moved => false
   | .anyOpen _ _ _ _ => true
   | _ => false
 termination_by sizeOf c

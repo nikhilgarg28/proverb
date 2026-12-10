@@ -269,6 +269,8 @@ partial def stmt (d : Nat) : Stmt KTm KTy → String
       indent d ++ "case " ++ (if x then "&mut " else "&") ++ place p ++ " as " ++ h ++ " of {\n"
         ++ String.join (arms.map fun (v, s) => arm v s)
         ++ indent d ++ "}\n"
+  | .anyHold x t Cs ts k s =>
+      line (x ++ " := " ++ ty t ++ "[" ++ commas (Cs.map ty) ++ "; " ++ commas (ts.map term) ++ "](" ++ k ++ ");") s
   | .openAny p t xs ls body =>
       indent d ++ "open " ++ place p ++ ": " ++ ty t ++ " as <" ++ commas (xs ++ ls) ++ "> {\n"
         ++ stmt (d + 1) body ++ indent d ++ "}\n"

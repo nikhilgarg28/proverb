@@ -392,7 +392,7 @@ def statementCount {Tm LT : Type} : Stmt Tm LT → Nat
   | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .take _ _ s | .put _ _ s
   | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ s | .endE _ s
   | .clear _ s | .hold _ _ _ _ s | .holdCall _ _ _ _ _ _ s | .release _ _ s
-  | .enter _ _ _ _ _ s | .openAny _ _ _ _ s => 1 + statementCount s
+  | .enter _ _ _ _ _ s | .openAny _ _ _ _ s | .anyHold _ _ _ _ _ s => 1 + statementCount s
   | .case _ _ arms => 1 + armsCount arms
   | .casePlace _ _ _ arms => 1 + placeArmsCount arms
   | .join _ _ _ body rest | .loop _ _ _ _ _ _ body rest =>
@@ -2270,6 +2270,8 @@ partial def step : Stmt KTm KTy → LM Unit
   -- no run reaches.
   | .absurd _ => emit .abort
   | .openAny .. => throwE (unsupported "a trait value")
+  -- a step: nothing at run time
+  | .anyHold _ _ _ _ _ rest => chain rest
 
 /-- `case o of ..` where `o` is dynamic, its address in `l`: an `if` on its
 tag per arm, each arm's names bound to its payload's places. The arms are

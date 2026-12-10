@@ -226,6 +226,11 @@ inductive Stmt (Tm LT : Type) where
   /-- `pack p using (t..); s`; with no proofs it also closes an open trait
   value place (`core.any.close`). -/
   | pack (p : Place Tm LT) (proofs : List Tm) (rest : Stmt Tm LT)
+  /-- `x := Any<|..| T>[C..; t..](k); s`, the step that constructs a logical
+  trait value from the permission or logical trait value `k` of `L`
+  (`core.any.construct`, `core.any.held`). -/
+  | anyHold (x : String) (ty : CTy Tm LT) (witnesses : List (CTy Tm LT)) (logical : List Tm)
+      (k : String) (rest : Stmt Tm LT)
   /-- `open p as <S.., a..> { s }` (`core.any.open`): `types` names the type
   binders and `logicals` the logical binders, in order. Like an arm of
   `case`, the body has no continuation. `ty` is the type of `p`, written
