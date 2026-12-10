@@ -1,0 +1,27 @@
+//~ question: May a type whose `==` is written by hand declare `Structural`, when its model is the structural one?
+//~ spec: types.class.structural
+//~ rfc: 0052
+
+#[derive(Model, Literal, Structural)]
+#[model(derive(PartialEquiv, Equiv))]
+struct Tag { id: u32, note: u32 }
+
+impl PartialEq for Tag {
+    fn eq(&self, other: &Tag) -> (r: bool)
+        gives(@(r <==> self == other))
+    {
+        self.id == other.id && self.note == other.note
+    }
+}
+
+impl Eq for Tag {}
+
+fn same<T: Structural>(a: &T, b: &T) -> bool { a == b }
+
+fn check() -> bool {
+    let x = Tag { id: 1u32, note: 2u32 };
+    let y = Tag { id: 1u32, note: 3u32 };
+    !same(&x, &y)
+}
+
+//~ run: check() => true

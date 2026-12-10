@@ -95,17 +95,20 @@ declaration to say a promise was made.
 and that this is also when the models are the same. Integers, `bool`,
 `char`, `()`, tuples, arrays, `str` and `[T]` of such types have it, and
 `Static<T>` has it when `T` does. A struct or enum has it only with
-`#[derive(Structural)]`, only if every field's type has it, and only if
-its `PartialEq` and `Eq` are derived in the same list and its model is
+`#[derive(Structural)]`, only if every field's type has it, its model is
 the structural one with the model's relations derived
-(`gen.derive.model.relations`), which a derived `PartialEq` needs
-already. A `Structural` type implements `Eq`, so the bound alone allows
-`==`. Floats do not have it (`NaN != NaN`, `0.0 == -0.0`), and neither
+(`gen.derive.model.relations`), and it implements `Eq`. The `eq` may be
+derived or written by hand (owner, 2026-12-10): `PartialEq`'s contract
+is `r <==> self == other` over the models, and equality of structural
+models is equality of the parts, so any `eq` that passes its contract
+check is already proved to be structural. What is excluded is a model
+written by hand, which may leave a part out. A `Structural` type
+implements `Eq`, so the bound alone allows `==`. Floats do not have it (`NaN != NaN`, `0.0 == -0.0`), and neither
 do pointers, function pointers or closures.
 
 The derive list is long: `Model, PartialEq, Eq, Structural` and the
 `model` attribute. Whether `#[derive(Structural)]` alone should ask for
-the other four is left as a question of ergonomics (see Unresolved
+the others is left as a question of ergonomics (see Unresolved
 questions); the rule is the same either way.
 
 For a generic type both classes are decided per instantiation, as
@@ -262,7 +265,7 @@ a constant or a static must declare `#[derive(Literal)]`.
 | Rule | Examples |
 |---|---|
 | `types.class.literal` | `litmus/types-class/literal-struct.accept.prvb`, `litmus/types-class/literal-generic.accept.prvb`, `litmus/types-class/literal-generic-argument.reject.prvb`, `litmus/types-class/literal-pointer-field.reject.prvb`, `litmus/types-class/literal-with-drop.reject.prvb` |
-| `types.class.structural` | `litmus/types-class/structural-enum.accept.prvb`, `litmus/types-class/structural-written-eq.reject.prvb`, `litmus/types-class/structural-without-model-relations.reject.prvb`, `litmus/types-class/structural-bound-float.reject.prvb` |
+| `types.class.structural` | `litmus/types-class/structural-enum.accept.prvb`, `litmus/types-class/structural-written-eq.accept.prvb`, `litmus/types-class/structural-written-model.reject.prvb`, `litmus/types-class/structural-without-model-relations.reject.prvb`, `litmus/types-class/structural-bound-float.reject.prvb` |
 | `types.static` | `litmus/types-static/static-field.accept.prvb`, `litmus/types-static/static-equal-by-contents.accept.prvb`, `litmus/types-static/static-of-pointer.reject.prvb` |
 | `types.static.form` | `litmus/types-static/form-literals.accept.prvb`, `litmus/types-static/form-static-item.accept.prvb`, `litmus/types-static/form-nested.accept.prvb`, `litmus/types-static/form-runtime-value.reject.prvb`, `litmus/types-static/form-local-array.reject.prvb`, `litmus/types-static/form-static-mut.reject.prvb`, `litmus/types-static/form-generic-unknown.reject.prvb` |
 | `types.static.read` | `litmus/types-static/read-outlives-handle.accept.prvb`, `litmus/types-static/read-through-dot.accept.prvb`, `litmus/types-static/address-for-c.accept.prvb`, `litmus/types-static/read-not-written.reject.prvb` |
@@ -312,7 +315,7 @@ the comment at the top of `std/text/text.prvb`.
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | Two classes beside `Copy`, `Discard` and `Logical`, derived by the compiler and usable as bounds. One type, `Static<T>`, declared in `std::mem` and known to the compiler for its formation rule. `Option` and `Result` in `std` are meant to have both classes, but `std` writes their `PartialEq` by hand today and `Structural` needs it derived; they gain `Structural` when their equality is derived, which waits for derives to be built. `std` on main still lacks `String` and `StaticStr`; `StaticStr` is not written. A `Static<T>` implements `Deref`, so `self: Static<Self>` is a receiver under `fn.method.receiver` |
+| Types and interfaces | Two classes beside `Copy`, `Discard` and `Logical`, derived by the compiler and usable as bounds. One type, `Static<T>`, declared in `std::mem` and known to the compiler for its formation rule. `Option` and `Result` in `std` declare both classes; their `PartialEq` is written by hand today, which `Structural` allows. `std` on main still lacks `String` and `StaticStr`; `StaticStr` is not written. A `Static<T>` implements `Deref`, so `self: Static<Self>` is a receiver under `fn.method.receiver` |
 | Contracts, logic and proofs | The model of a `Static<T>` is the model of its `T`, so facts about a literal follow by evaluation as they do today (`text.lit.str`). `StaticAt<T>` is a proposition and may be duplicated; user code obtains it from `as_ptr`. `Structural` gives a law the logic can use: `a == b` exactly when `model!(a) === model!(b)` |
 | Ownership and permissions | A `Static<T>` holds no permission and needs none to read. It cannot hold a permission or a linear value, because `Literal` excludes them |
 | Erasure and runtime behavior | A handle is one word, or two for `str` and `[U]`. Data formed from constant expressions goes in the read-only data of the compiled program. Data with the same representation may be merged. Comparing two handles reads the data |
@@ -379,7 +382,7 @@ S7 (logical types as `Literal`) and the question of function pointers
 A fresh-session adversarial review on 2026-12-10 led to these changes,
 which the owner has not yet seen: `as_ptr` (S9 as amended, S10),
 `static mut` keeps `Discard` (S11), `Structural` implies `Eq` and needs
-the model's relations derived (S12), a handle is formed only when `T` is
+the model's relations derived, with `eq` derived or written (S12), a handle is formed only when `T` is
 known beforehand and never from a `static mut` (S13). One question of
 ergonomics is new and open: whether `#[derive(Structural)]` alone should
 ask for `Model`, `PartialEq`, `Eq` and the model's relations (S14). A

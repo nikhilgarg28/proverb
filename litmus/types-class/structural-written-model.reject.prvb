@@ -1,0 +1,11 @@
+//~ question: Is `Structural` rejected for a type whose model is written by hand?
+//~ spec: types.class.structural
+//~ rfc: 0052
+
+#[derive(PartialEq, Eq, Structural)]
+struct Tag { id: u32, note: u32 } //~ error[P0261]: the model of `Tag` is written by hand
+
+impl Model for Tag {
+    type M = Nat;
+    logic fn model(s: Snap<Tag>) -> Nat { s.id }
+}
