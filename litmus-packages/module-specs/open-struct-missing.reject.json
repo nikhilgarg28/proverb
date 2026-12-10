@@ -1,0 +1,20 @@
+{
+  "question": "Is a pair rejected when the implementation omits an open struct?",
+  "spec": [
+    "mod.spec.complete",
+    "mod.spec.fields"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    pub struct Hidden { .. }\n}\nimpl mod m {\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`Hidden` is not completed by the implementation"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0051 spec mod / impl mod syntax awaits implementation; paper source."
+  }
+}

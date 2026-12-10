@@ -1,0 +1,19 @@
+{
+  "question": "Is an enum that leaves variants to the implementation rejected?",
+  "spec": [
+    "mod.spec.items"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    pub enum Kind { Square, .. }\n}\nimpl mod m {\n    enum Kind { Square, Circle }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "only a struct's field list may end in `..`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0051 spec mod / impl mod syntax awaits implementation; paper source."
+  }
+}
