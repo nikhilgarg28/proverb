@@ -406,6 +406,9 @@ struct Fcx<'c, 'r> {
     /// at their models.
     model_expected: Option<Ty>,
     by_types: Vec<(u32, Ty)>,
+    /// each `unfold!` of the body, by its call's node, for the access
+    /// rules once the call's types are known (`logic.unfold.lookup`)
+    unfolds: Vec<(u32, Span)>,
 }
 
 /// The types made most often, made once.
@@ -610,6 +613,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             by_operands: false,
             model_expected: None,
             by_types: Vec::new(),
+            unfolds: Vec::new(),
             common: Common {
                 unit: Ty::default(),
                 bool: Ty::default(),
@@ -1715,6 +1719,224 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    /// `unfold!(f(args))` (`logic.unfold.application`): the call is
+    /// logical code, and `f` a logic function with a body; the term has
+    /// the call's type. Where it is written decides nothing here: in a
+    /// signature or a body alike it is a term.
+    fn unfold(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
+        let Some(c) = exprs(n).first().copied() else {
+            return self.error_ty();
+        };
+        if !self.logic {
+            self.report(
+                Diagnostic::new(
+                    codes::LOGICAL_IN_RUNTIME,
+                    "`unfold!` is logical code, not run-time code",
+                    n.span(),
+                    "in run-time code",
+                )
+                .note("`unfold!` names a logical body; it is written in contracts and proofs")
+                .help("state what you need in a proof, as `prove!(f(x) === unfold!(f(x)))`"),
+            );
+            self.logical(|s| s.check(c, None));
+            return self.error_ty();
+        }
+        let t = self.logical(|s| s.check(c, exp));
+        if !matches!(c.kind(), K::CallExpr | K::MethodCall) {
+            self.report(
+                Diagnostic::new(
+                    codes::UNFOLD_NOT_OPENABLE,
+                    "`unfold!` opens a call of a logic function",
+                    c.span(),
+                    "not a call",
+                )
+                .help("write the call whose body to open: `unfold!(f(x))`"),
+            );
+            return self.error_ty();
+        }
+        let callee = self
+            .calls
+            .iter()
+            .rev()
+            .find(|(i, ..)| *i == c.index())
+            .map(|c| c.1);
+        self.unfolds.push((c.index(), c.span()));
+        if let Some(fid) = callee {
+            let sig = &self.cx.sigs.fns[fid.0 as usize];
+            // a trait member's body is its implementation's, chosen by the
+            // access rules (`logic.unfold.lookup`)
+            let has_body = sig.trait_owner.is_some()
+                || sig.logic
+                    && self
+                        .cx
+                        .reader
+                        .tree(sig.file)
+                        .node(sig.node)
+                        .child(K::Block)
+                        .is_some();
+            if !has_body {
+                let name = sig.name.clone();
+                let why = if sig.logic {
+                    "a logic function with no body has nothing to open"
+                } else {
+                    "only a logic function's body can be opened; a run-time function's cannot"
+                };
+                self.report(Diagnostic::new(
+                    codes::UNFOLD_NOT_OPENABLE,
+                    format!("`{name}` has no logical body to open"),
+                    c.span(),
+                    why,
+                ));
+                return self.error_ty();
+            }
+        }
+        t
+    }
+
+    /// Whether this declaration may open the body `unfold!` names at the
+    /// call `node` (`logic.unfold.lookup`, `logic.unfold.helpers`,
+    /// `logic.unfold.defaults`, `logic.unfold.generic`): a free logic
+    /// function from its module or a descendant; an implementation's
+    /// member only from a member of an implementation for the same type
+    /// constructor, in the implementation's module or a descendant, and
+    /// only where the implementation is known and supplies the member.
+    fn unfold_access(&mut self, node: u32, span: Span) {
+        let Some((fid, args)) = self
+            .calls
+            .iter()
+            .rev()
+            .find(|(i, ..)| *i == node)
+            .map(|(_, f, a)| (*f, a.clone()))
+        else {
+            return;
+        };
+        let sigs = self.cx.sigs;
+        let world = &self.cx.reader.resolved.world;
+        let callee = &sigs.fns[fid.0 as usize];
+        let module_of = |file: FileId| world.file(file).module;
+        let here = module_of(self.file);
+        let deny = |s: &mut Self, why: String, help: &str| {
+            s.report(
+                Diagnostic::new(
+                    codes::UNFOLD_ACCESS,
+                    format!(
+                        "this declaration may not open the body of `{}`",
+                        callee.name
+                    ),
+                    span,
+                    "opened here",
+                )
+                .note(why)
+                .help(help.to_string()),
+            );
+        };
+        // the implementation whose member is opened, if any
+        let imp_id = match (callee.owner, callee.trait_owner) {
+            (None, None) => {
+                if !world.is_descendant(module_of(callee.file), here) {
+                    deny(
+                        self,
+                        format!(
+                            "`{}` may be opened only in the module that declares it and the modules inside it",
+                            callee.name
+                        ),
+                        "state the fact you need as a lemma beside the function, and use the lemma here",
+                    );
+                }
+                return;
+            }
+            (Some(i), _) => i,
+            (None, Some(tr)) => {
+                // a trait member: the implementation the call selects
+                let receiver = callee
+                    .bounds
+                    .first()
+                    .map(|b| self.tys.subst(b.receiver, &args));
+                let receiver = receiver.map(|r| self.final_type(r));
+                let head = receiver.and_then(|r| self.head_of(r));
+                let Some(head) = head else {
+                    deny(
+                        self,
+                        "the call is resolved through a bound, so no implementation's body is known here".into(),
+                        "open the body where the implementation is known, or use the trait's declared contract",
+                    );
+                    return;
+                };
+                let found = sigs.impls.iter().enumerate().find(|(_, imp)| {
+                    matches!(&imp.interface, Some((Def::Item(t), _)) if *t == tr)
+                        && self.head_of(imp.self_ty) == Some(head)
+                });
+                let Some((i, imp)) = found else {
+                    return;
+                };
+                let supplied = imp
+                    .methods
+                    .iter()
+                    .any(|m| sigs.fns[m.0 as usize].name == callee.name);
+                if !supplied {
+                    deny(
+                        self,
+                        format!(
+                            "the implementation takes the trait's default for `{}`, which has no implementation's context",
+                            callee.name
+                        ),
+                        "supply the member in the implementation to open it",
+                    );
+                    return;
+                }
+                ImplId(i as u32)
+            }
+        };
+        let imp = &sigs.impls[imp_id.0 as usize];
+        let imp_head = self.head_of(imp.self_ty);
+        let mine = self.f.owner.map(|o| &sigs.impls[o.0 as usize]);
+        let same_type =
+            mine.is_some_and(|m| self.head_of(m.self_ty) == imp_head && imp_head.is_some());
+        if !same_type {
+            let why = if self.f.owner.is_none() && self.f.trait_owner.is_some() {
+                "a trait's default has no implementation's context".to_string()
+            } else {
+                "an implementation's member may be opened only by a member of an implementation for the same type".to_string()
+            };
+            deny(
+                self,
+                why,
+                "state the fact you need as a lemma in the implementation, and use the lemma here",
+            );
+            return;
+        }
+        if !world.is_descendant(module_of(imp.file), here) {
+            deny(
+                self,
+                "an implementation's member may be opened only in the implementation's module and the modules inside it".into(),
+                "state the fact you need as a lemma in the implementation, and use the lemma here",
+            );
+        }
+    }
+
+    /// A type's outermost constructor, as `logic.unfold.context` compares
+    /// them: a struct, enum or union, or a built-in type; none for a
+    /// parameter or a projection.
+    fn head_of(&mut self, t: Ty) -> Option<(u8, u64)> {
+        let t = self.shallow(t);
+        Some(match self.tys.kind(t) {
+            Kind::Adt(id, _) => (0, id.0 as u64),
+            Kind::Int(i) => (1, i as u64),
+            Kind::Float(w) => (2, w as u64),
+            Kind::Bool => (3, 0),
+            Kind::Char => (4, 0),
+            Kind::Str => (5, 0),
+            Kind::Tuple(l) => (6, self.tys.len(l) as u64),
+            Kind::Array(..) => (7, 0),
+            Kind::Slice(_) => (8, 0),
+            Kind::Std(s, _) => (9, s as u64),
+            Kind::Nat => (10, 0),
+            Kind::LogicInt => (11, 0),
+            Kind::Prop => (12, 0),
+            _ => return None,
+        })
+    }
+
     /// Check logical code.
     fn logical<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
         let was = std::mem::replace(&mut self.logic, true);
@@ -2280,6 +2502,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .help("use a signed type, or subtract from a larger value");
                 self.report(d);
             }
+        }
+        for (node, span) in std::mem::take(&mut self.unfolds) {
+            self.unfold_access(node, span);
         }
         let mut calls = std::mem::take(&mut self.calls);
         let mut call_impls: Vec<Option<Vec<CallImpl>>> = Vec::with_capacity(calls.len());
@@ -3529,7 +3754,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::Hole if exp.is_some_and(|e| self.kind(e.ty) == Kind::Proof) => {
                 exp.map_or_else(|| self.unknown(), |e| e.ty)
             }
-            K::ProveExpr | K::UnfoldExpr | K::AssumeExpr => {
+            // `unfold!(f(args))`: a logical term of `f`'s result type, one
+            // layer of `f`'s body at `args` (`logic.unfold.application`)
+            K::UnfoldExpr => self.unfold(n, exp),
+            K::ProveExpr | K::AssumeExpr => {
                 let prop = self.mk(Kind::Prop);
                 let proof = self.mk(Kind::Proof);
                 let parts = exprs(n);
@@ -3559,13 +3787,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             s.check(*p, Some(&exp));
                         }
                     }
-                    // `unfold!(f(args))`: the call is logical code; the
-                    // equation it proves is the proof stage's
-                    _ => {
-                        if let Some(c) = parts.first() {
-                            s.check(*c, None);
-                        }
-                    }
+                    _ => {}
                 });
                 // The logical checker verifies which proposition the proof
                 // inhabits. Concrete runtime contexts can already reject it.

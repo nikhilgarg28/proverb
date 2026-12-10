@@ -106,38 +106,38 @@ impl State {
 
     // The identity and absorbing element of join.
     logic fn empty_left(b: State) -> @(State::join(State::Empty, b) === b) {
-        unfold!(State::join(State::Empty, b))
+        prove!(State::join(State::Empty, b) === unfold!(State::join(State::Empty, b)))
     }
     logic fn empty_right(a: State) -> @(State::join(a, State::Empty) === a) {
         State::cases(a, |candidate: State| State::join(candidate, State::Empty) === candidate,
-            unfold!(State::join(State::Empty, State::Empty)),
-            unfold!(State::join(State::Live, State::Empty)),
-            unfold!(State::join(State::Ended, State::Empty)),
-            unfold!(State::join(State::Conflict, State::Empty)),
+            prove!(State::join(State::Empty, State::Empty) === unfold!(State::join(State::Empty, State::Empty))),
+            prove!(State::join(State::Live, State::Empty) === unfold!(State::join(State::Live, State::Empty))),
+            prove!(State::join(State::Ended, State::Empty) === unfold!(State::join(State::Ended, State::Empty))),
+            prove!(State::join(State::Conflict, State::Empty) === unfold!(State::join(State::Conflict, State::Empty))),
         )
     }
     logic fn conflict_left(b: State) -> @(State::join(State::Conflict, b) === State::Conflict) {
-        unfold!(State::join(State::Conflict, b))
+        prove!(State::join(State::Conflict, b) === unfold!(State::join(State::Conflict, b)))
     }
     logic fn conflict_right(a: State) -> @(State::join(a, State::Conflict) === State::Conflict) {
         State::cases(a, |candidate: State| State::join(candidate, State::Conflict) === State::Conflict,
-            unfold!(State::join(State::Empty, State::Conflict)),
-            unfold!(State::join(State::Live, State::Conflict)),
-            unfold!(State::join(State::Ended, State::Conflict)),
-            unfold!(State::join(State::Conflict, State::Conflict)),
+            prove!(State::join(State::Empty, State::Conflict) === unfold!(State::join(State::Empty, State::Conflict))),
+            prove!(State::join(State::Live, State::Conflict) === unfold!(State::join(State::Live, State::Conflict))),
+            prove!(State::join(State::Ended, State::Conflict) === unfold!(State::join(State::Ended, State::Conflict))),
+            prove!(State::join(State::Conflict, State::Conflict) === unfold!(State::join(State::Conflict, State::Conflict))),
         )
     }
     logic fn live_live() -> @(State::join(State::Live, State::Live) === State::Conflict) {
-        unfold!(State::join(State::Live, State::Live))
+        prove!(State::join(State::Live, State::Live) === unfold!(State::join(State::Live, State::Live)))
     }
     logic fn live_ended() -> @(State::join(State::Live, State::Ended) === State::Conflict) {
-        unfold!(State::join(State::Live, State::Ended))
+        prove!(State::join(State::Live, State::Ended) === unfold!(State::join(State::Live, State::Ended)))
     }
     logic fn ended_live() -> @(State::join(State::Ended, State::Live) === State::Conflict) {
-        unfold!(State::join(State::Ended, State::Live))
+        prove!(State::join(State::Ended, State::Live) === unfold!(State::join(State::Ended, State::Live)))
     }
     logic fn ended_ended() -> @(State::join(State::Ended, State::Ended) === State::Ended) {
-        unfold!(State::join(State::Ended, State::Ended))
+        prove!(State::join(State::Ended, State::Ended) === unfold!(State::join(State::Ended, State::Ended)))
     }
 
     // These two rows exchange the arguments of every finite join.
@@ -405,7 +405,7 @@ impl State {
                 rewrite State::join(State::Ended, State::Empty) => State::Ended
                     using State::empty_right(State::Ended);
                 rewrite State::valid(State::Ended) => (0 === 0)
-                    using unfold!(State::valid(State::Ended));
+                    using prove!(State::valid(State::Ended) === unfold!(State::valid(State::Ended)));
                 _
             },
             arm: State::Live => {
@@ -413,7 +413,7 @@ impl State {
                 rewrite State::join(State::Live, State::Live) => State::Conflict
                     using State::live_live();
                 rewrite State::valid(State::Conflict) => False
-                    using unfold!(State::valid(State::Conflict));
+                    using prove!(State::valid(State::Conflict) === unfold!(State::valid(State::Conflict)));
                 let impossible: @False = live;
                 match impossible {}
             },
@@ -422,7 +422,7 @@ impl State {
                 rewrite State::join(State::Live, State::Ended) => State::Conflict
                     using State::live_ended();
                 rewrite State::valid(State::Conflict) => False
-                    using unfold!(State::valid(State::Conflict));
+                    using prove!(State::valid(State::Conflict) === unfold!(State::valid(State::Conflict)));
                 let impossible: @False = live;
                 match impossible {}
             },
@@ -431,7 +431,7 @@ impl State {
                 rewrite State::join(State::Live, State::Conflict) => State::Conflict
                     using State::conflict_right(State::Live);
                 rewrite State::valid(State::Conflict) => False
-                    using unfold!(State::valid(State::Conflict));
+                    using prove!(State::valid(State::Conflict) === unfold!(State::valid(State::Conflict)));
                 let impossible: @False = live;
                 match impossible {}
             },
@@ -443,7 +443,7 @@ impl State {
     }
     logic fn valid_live() -> @(State::valid(State::Live)) {
         rewrite State::valid(State::Live) => (0 === 0)
-            using unfold!(State::valid(State::Live));
+            using prove!(State::valid(State::Live) === unfold!(State::valid(State::Live)));
         _
     }
 }
@@ -512,7 +512,7 @@ impl Charter for State {
     }
     logic fn unit(a: Self) -> @(Self::join(a, Self::empty()) === a) {
         rewrite State::empty() => State::Empty
-            using unfold!(State::empty());
+            using prove!(State::empty() === unfold!(State::empty()));
         State::empty_right(a)
     }
     logic fn valid_part(a: Self, b: Self, v: @(Self::valid(Self::join(a, b)))) -> @(Self::valid(a)) {
@@ -520,19 +520,19 @@ impl Charter for State {
             arm: State::Empty => {
                 rewrite a => State::Empty using arm;
                 rewrite State::valid(State::Empty) => (0 === 0)
-                    using unfold!(State::valid(State::Empty));
+                    using prove!(State::valid(State::Empty) === unfold!(State::valid(State::Empty)));
                 _
             },
             arm: State::Live => {
                 rewrite a => State::Live using arm;
                 rewrite State::valid(State::Live) => (0 === 0)
-                    using unfold!(State::valid(State::Live));
+                    using prove!(State::valid(State::Live) === unfold!(State::valid(State::Live)));
                 _
             },
             arm: State::Ended => {
                 rewrite a => State::Ended using arm;
                 rewrite State::valid(State::Ended) => (0 === 0)
-                    using unfold!(State::valid(State::Ended));
+                    using prove!(State::valid(State::Ended) === unfold!(State::valid(State::Ended)));
                 _
             },
             arm: State::Conflict => {
@@ -540,7 +540,7 @@ impl Charter for State {
                 rewrite State::join(State::Conflict, b) => State::Conflict
                     using State::conflict_left(b);
                 rewrite State::valid(State::Conflict) => False
-                    using unfold!(State::valid(State::Conflict));
+                    using prove!(State::valid(State::Conflict) === unfold!(State::valid(State::Conflict)));
                 let impossible: @False = v;
                 match impossible {}
             },
@@ -548,9 +548,9 @@ impl Charter for State {
     }
     logic fn valid_empty() -> @(Self::valid(Self::empty())) {
         rewrite State::empty() => State::Empty
-            using unfold!(State::empty());
+            using prove!(State::empty() === unfold!(State::empty()));
         rewrite State::valid(State::Empty) => (0 === 0)
-            using unfold!(State::valid(State::Empty));
+            using prove!(State::valid(State::Empty) === unfold!(State::valid(State::Empty)));
         _
     }
 }
