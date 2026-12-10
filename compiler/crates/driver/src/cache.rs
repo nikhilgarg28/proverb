@@ -92,13 +92,17 @@ impl TargetCache {
     ) -> Option<Self> {
         let mut hash = blake3::Hasher::new();
         hash.update(&compiler()?);
-        encode(
-            &mut hash,
-            &(options.target, options.test_build, options.needs_entry()),
-        );
+        encode(&mut hash, &options.target);
         encode(&mut hash, &units.len());
-        // the configuration of each unit, kept apart from everything else
+        // The configuration of each unit, and whether this is a test build
+        // or one with an entry, kept apart from everything else: the shared
+        // stages' keys cover what each item selects and consults, so a test
+        // build reads the same shared store (RFC 0056).
         let mut configuration = blake3::Hasher::new();
+        encode(
+            &mut configuration,
+            &(options.test_build, options.needs_entry()),
+        );
         for (unit, edges) in units.iter().zip(edges) {
             // Use encoded path bytes to preserve all supported local path names.
             encode(
@@ -108,9 +112,9 @@ impl TargetCache {
                     unit.root.as_os_str().as_encoded_bytes(),
                     &unit.name,
                     unit.library,
-                    unit.test_build,
                 ),
             );
+            encode(&mut configuration, &unit.test_build);
             for atoms in [&unit.configuration.declared, &unit.configuration.enabled] {
                 encode(&mut configuration, &atoms.len());
                 for atom in atoms {
