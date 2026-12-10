@@ -1275,12 +1275,25 @@ fn run(
                 else {
                     continue;
                 };
-                if let Some(wire) = cache.read(
+                let Some(wire) = cache.read(
                     "lowered-body",
                     *archive,
                     *slot,
                     replay::entry_at(*content, revision),
-                ) && let Some((previous_typed, lowered)) = replay::decode_lowered(&wire, decl)
+                ) else {
+                    continue;
+                };
+                let decoded = match replay::decode_lowered(&wire, decl) {
+                    Ok(decoded) => decoded,
+                    // a stored body that cannot be read back is a bug to
+                    // report, not a quiet miss
+                    Err(_) if verify => {
+                        let fresh = lower::function(resolved, checked, &names, id, f, body, typed);
+                        return (Some(fresh), Some(Lowered::Differs));
+                    }
+                    Err(_) => None,
+                };
+                if let Some((previous_typed, lowered)) = decoded
                     && previous_typed == typed
                 {
                     if verify {
