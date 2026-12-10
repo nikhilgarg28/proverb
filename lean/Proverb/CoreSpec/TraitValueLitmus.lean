@@ -83,6 +83,8 @@ structure Case where
   expect : String
   /-- What `main` returns when run, for an accepted case. -/
   result : Option Int := none
+  /-- Functions the case declares beside `main`. -/
+  fns : List (String × Sg × S) := []
 
 /-- `Any<|S: Named| Guard>`: its body has cleanup, so it does too. -/
 def guarded : Ty := any1 ["Named"] guard
@@ -90,7 +92,50 @@ def guarded : Ty := any1 ["Named"] guard
 /-- `Any<|S: Named| Any<|R: Named| u32>>`, a trait value holding one. -/
 def nested : Ty := any1 ["Named"] named
 
+/-- `fn wrap<T: Named + Closed>() -> Any<|S: Named| u32> { Any(1) }` with
+`T` the witness, and the same function without `Closed`. -/
+def wrapSig (closed : Bool) : Sg :=
+  { typeParams := [{ name := "T", bounds := ["Named"] }], ret := .owned named
+    closed := if closed then ["T"] else [] }
+def wrapBody : S := build "v" named (.param "T") 1 <| ret "v"
+
+/-- `fn outer<T: Named>() -> Any<|S: Named| u32> { wrap::<T>() }` -/
+def outerBody : S :=
+  .var "v" named <| .assign (loc "v") (call "wrap" [.param "T"] []) <| ret "v"
+
 def cases : List Case := [
+  { name := "a Closed type parameter hidden as a witness, the function called at a closed type"
+    fns := [("wrap", wrapSig true, wrapBody)]
+    body :=
+      .var "v" named <| .assign (loc "v") (call "wrap" [u64] []) <|
+      .openAny (loc "v") named ["S"] [] <|
+        member "a" "Named" "id" (.param "S") <|
+        .pack (loc "v") [] <| ret "a"
+    expect := "ok", result := some 20 },
+  { name := "a type parameter that is not Closed hidden as a witness"
+    fns := [("wrap", wrapSig false, wrapBody)]
+    body := .ret (int 0 32 false) []
+    expect := "core.any.witness" },
+  { name := "an opened type given for a Closed parameter"
+    fns := [("wrap", wrapSig true, wrapBody)]
+    body :=
+      build "v" named u8 1 <|
+      .openAny (loc "v") named ["S"] [] <|
+        .var "w" named <| .assign (loc "w") (call "wrap" [.param "S"] []) <|
+        .pack (loc "v") [] <| .ret (int 0 32 false) []
+    expect := "core.any.witness" },
+  { name := "a type parameter that is not Closed given for a Closed parameter"
+    fns := [("wrap", wrapSig true, wrapBody), ("outer", wrapSig false, outerBody)]
+    body := .ret (int 0 32 false) []
+    expect := "core.any.witness" },
+  { name := "a Closed type parameter given for a Closed parameter"
+    fns := [("wrap", wrapSig true, wrapBody), ("outer", wrapSig true, outerBody)]
+    body :=
+      .var "v" named <| .assign (loc "v") (call "outer" [u8] []) <|
+      .openAny (loc "v") named ["S"] [] <|
+        member "a" "Named" "id" (.param "S") <|
+        .pack (loc "v") [] <| ret "a"
+    expect := "ok", result := some 10 },
   { name := "two trait values built at u8 and u64, each opened, each calls its own implementation"
     body :=
       build "v" named u8 1 <| build "w" named u64 2 <|
@@ -199,6 +244,8 @@ def cases : List Case := [
 /-- Each case as a program whose `main` returns `u32`. -/
 def program (P : Program) (t : Case) : Program :=
   let P := withTraitValues P
-  { P with fns := P.fns ++ [("main", { params := [], ret := .owned u32 })], bodies := P.bodies ++ [("main", t.body)] }
+  { P with
+    fns := P.fns ++ t.fns.map (fun f => (f.1, f.2.1)) ++ [("main", { params := [], ret := .owned u32 })]
+    bodies := P.bodies ++ t.fns.map (fun f => (f.1, f.2.2)) ++ [("main", t.body)] }
 
 end Proverb.CoreSpec.Kernel.TraitValueLitmus
