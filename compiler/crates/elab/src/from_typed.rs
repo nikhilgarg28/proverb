@@ -92,6 +92,8 @@ pub struct Env {
     /// How many entries each function's `gives` has, by path: a call binds
     /// a name for each (`core.check.call`).
     pub gives: BTreeMap<String, usize>,
+    /// The functions that are the language item "abort", by path.
+    pub abort_fns: BTreeSet<String>,
     /// The interface of each trait with logical members, by the trait's
     /// path (`core.check.trait`).
     pub interfaces: BTreeMap<String, Interface>,
@@ -255,6 +257,7 @@ impl Env {
             logic_fns: BTreeMap::new(),
             logic_types: BTreeMap::new(),
             gives: BTreeMap::new(),
+            abort_fns: BTreeSet::new(),
             interfaces: BTreeMap::new(),
             logic_decls: BTreeSet::new(),
             impl_members: BTreeMap::new(),
@@ -264,6 +267,11 @@ impl Env {
         };
         for d in decls {
             let path = d.path_of(d.path).to_string();
+            if let t::DeclKind::Fn(f) = &d.kind
+                && f.attrs.lang.as_deref() == Some(ABORT)
+            {
+                env.abort_fns.insert(path.clone());
+            }
             match &d.kind {
                 t::DeclKind::Fn(f) if !f.gives.is_empty() => {
                     env.gives.insert(path, f.gives.len());
@@ -738,6 +746,15 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                     )?;
                     let ((s, chain), prims) = body.run(b)?;
                     (Some(s), Origins { chain }, prims)
+                }
+                // The language item "abort" is Core's `abort &k`, `k` its
+                // one permission, `&Abort` (`core.check.abort`).
+                None if f.attrs.lang.as_deref() == Some(ABORT) => {
+                    let [k] = sig.needs.as_slice() else {
+                        return unsupported(d.node, "an `abort` item without one permission");
+                    };
+                    let body = c::Stmt::Abort { k: k.name.clone() };
+                    (Some(body), Origins::default(), BTreeMap::new())
                 }
                 None => (None, Origins::default(), BTreeMap::new()),
             };
@@ -1915,7 +1932,7 @@ impl Types<'_> {
 
     fn sig(&self, f: &t::FnDecl, names: &[String]) -> R<(c::FnSig, Vec<holes::Hole>)> {
         let node = self.d.node;
-        if f.attrs.trusted || f.attrs.lang.is_some() {
+        if f.attrs.trusted || f.attrs.lang.as_deref().is_some_and(|l| l != ABORT) {
             return unsupported(node, "a trusted or language item");
         }
         // A proof parameter is a `needs` entry of Core's signature, before
@@ -2154,6 +2171,9 @@ enum Frame {
         body: Closed,
     },
 }
+
+/// The language item that ends the process abnormally (RFC 0018).
+const ABORT: &str = "abort";
 
 /// A form whose value comes from more than one arm.
 fn arms(e: &t::Expr) -> bool {
@@ -2500,6 +2520,19 @@ impl<'a> Body<'a> {
         }
         if self.seg.tail.is_none() {
             let o = match &b.tail {
+                // A body ending in what does not return, a call of a `!`
+                // function: that `!` value is its result
+                // (`core.check.return`).
+                Some(e)
+                    if matches!(e.kind, t::ExprKind::Call { .. })
+                        && self.ty(e)? == c::Ty::Never =>
+                {
+                    let x = self.temp(c::Ty::Never);
+                    let p = c::Place::Loc { x: x.clone() };
+                    self.expr_into(e, Dest::Place(p.clone(), e.node))?;
+                    self.seg.flow.whole.remove(&x);
+                    c::Operand::Move { p }
+                }
                 Some(e) if self.result_gives.is_some() && arms(e) => self.result_operand(e)?,
                 Some(e) => self.operand(e)?,
                 None => c::Operand::Const { c: c::Const::Unit },
@@ -3377,6 +3410,21 @@ impl<'a> Body<'a> {
                 let k = self.names[x.0 as usize].clone();
                 if !self.ended() {
                     self.end_with(c::Stmt::Abort { k }, vec![]);
+                }
+                Ok(())
+            }
+            // A call of the language item "abort" is Core's `abort &k`
+            // itself, `k` the permission its `needs` entry lends, so the
+            // path ends here (`core.check.abort`).
+            K::Call { callee, needs, .. }
+                if self.tys.env.abort_fns.contains(&self.tys.path(callee.item)) =>
+            {
+                let entries = self.entries(e.node, needs)?;
+                let [c::LArg::Perm { k, .. }] = entries.as_slice() else {
+                    return unsupported(e.node, "an `abort` call without one permission");
+                };
+                if !self.ended() {
+                    self.end_with(c::Stmt::Abort { k: k.clone() }, vec![]);
                 }
                 Ok(())
             }
