@@ -91,20 +91,40 @@ field to a public struct would otherwise silently stop every static of
 that type in other packages from compiling, with nothing in the struct's
 declaration to say a promise was made.
 
-`Structural` says that `==` on the type is "same variant, equal fields",
-and that this is also when the models are the same. Integers, `bool`,
-`char`, `()`, tuples, arrays, `str` and `[T]` of such types have it, and
-`Static<T>` has it when `T` does. A struct or enum has it only with
-`#[derive(Structural)]`, only if every field's type has it, its model is
-the structural one with the model's relations derived
-(`gen.derive.model.relations`), and it implements `Eq`. The `eq` may be
-derived or written by hand (owner, 2026-12-10): `PartialEq`'s contract
-is `r <==> self == other` over the models, and equality of structural
-models is equality of the parts, so any `eq` that passes its contract
-check is already proved to be structural. What is excluded is a model
-written by hand, which may leave a part out. A `Structural` type
-implements `Eq`, so the bound alone allows `==`. Floats do not have it (`NaN != NaN`, `0.0 == -0.0`), and neither
-do pointers, function pointers or closures.
+`Structural` says that three things coincide for the type: `==` when
+the program runs, `==` of the models, and `===` of the snapshots (the
+owner's definition, 2026-12-10). `PartialEq` already ties the first two
+together. `Structural` is a trait over `Eq` with one law for the third:
+
+```
+trait Structural: Eq {
+    logic fn identical(a: Snap<Self>, b: Snap<Self>, h: @(model!(a) == model!(b)))
+        -> @(a === b);
+}
+```
+
+That is exactly what a compiler needs in order to compare two values it
+holds part by part and get the answer `==` would give. The law is proved
+once per implementation and costs nothing where the type is used.
+
+`#[derive(Structural)]` writes the proof from the fields' laws for the
+common case: the structural model with derived relations, every field
+`Structural`, and an `Eq` that may be derived or written by hand. The
+first draft made that case the definition; the review and the owner's
+questions showed it was only a sufficient condition. A type outside it
+proves the law itself:
+
+```
+struct Meters { v: u32 }
+impl Model for Meters { type M = Nat; logic fn model(s: Snap<Meters>) -> Nat { s.v } }
+impl Structural for Meters { logic fn identical(a, b, h) -> @(a === b) { .. } }      // provable: the model is faithful
+```
+
+A model that leaves a field out cannot prove it, and neither can a
+float (`0.0 == -0.0` with different snapshots); function pointers and
+closures have no `Eq`. Integers, `bool`, `char`, `()`, tuples, arrays,
+`str` and `[T]` of such types implement it in `std`, and `Static<T>`
+does when `T` does.
 
 The derive list is long: `Model, PartialEq, Eq, Structural` and the
 `model` attribute. Whether `#[derive(Structural)]` alone should ask for
@@ -119,9 +139,10 @@ The two are independent. `f64` is `Literal` and not `Structural`. A
 struct of two `u32` fields that derives only `Structural` is not
 `Literal`. A feature that needs both writes `Literal + Structural`.
 
-Both are classes in the sense of `types.class.derive.compiler`: the
-compiler derives them by checking the fields, no implementation is
-written, and each may be used as a bound.
+`Literal` is a class in the sense of `types.class.derive.compiler`: the
+compiler derives it by checking the fields and no implementation is
+written. `Structural` is an ordinary trait with a law. Each may be used
+as a bound.
 
 ```
 fn same<T: Literal + Structural>(a: &T, b: &T) -> bool { a == b }
@@ -185,7 +206,12 @@ function may take a `Static<str>` by value and return `&str`. It
 implements `Deref`, so `a.len()` works.
 
 Equality, ordering and hashing compare the values referred to, not the
-addresses. Two consequences: the compiler may keep data with the same
+addresses. The snapshot of a handle is the snapshot of the value it
+refers to, with no address in it. That is sound for the reason a `Vec`
+cannot do the same: a `Vec` holds a permission stated about its buffer's
+address, and growing and freeing reason about it, so the address must be
+in its snapshot; a `Static<T>` holds no permission and nothing writes or
+frees its data, so no rule ever needs the address. Two consequences: the compiler may keep data with the same
 representation once, and `Static<T>` is `Structural` whenever `T` is,
 which is what lets an attribute or a macro option hold text.
 
@@ -381,8 +407,8 @@ S7 (logical types as `Literal`) and the question of function pointers
 
 A fresh-session adversarial review on 2026-12-10 led to these changes,
 which the owner has not yet seen: `as_ptr` (S9 as amended, S10),
-`static mut` keeps `Discard` (S11), `Structural` implies `Eq` and needs
-the model's relations derived, with `eq` derived or written (S12), a handle is formed only when `T` is
+`static mut` keeps `Discard` (S11), `Structural` is a trait over `Eq`
+with a law, as the owner defined it (S12), a handle is formed only when `T` is
 known beforehand and never from a `static mut` (S13). One question of
 ergonomics is new and open: whether `#[derive(Structural)]` alone should
 ask for `Model`, `PartialEq`, `Eq` and the model's relations (S14). A
