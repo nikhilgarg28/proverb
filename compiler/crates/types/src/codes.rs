@@ -46,6 +46,7 @@ pub const NAMED_BRANCH: Code = Code(244);
 pub const LINEAR_UNBOUND: Code = Code(245);
 /// a pattern `matches!` does not take in logical code (`logic.matches`)
 pub const LOGICAL_PATTERN: Code = Code(246);
+pub const TRAIT_REQUIRES_ITSELF: Code = Code(247);
 
 /// Every code this crate reports.
 pub const ALL: &[Code] = &[
@@ -86,4 +87,5 @@ pub const ALL: &[Code] = &[
     NAMED_BRANCH,
     LINEAR_UNBOUND,
     LOGICAL_PATTERN,
+    TRAIT_REQUIRES_ITSELF,
 ];
