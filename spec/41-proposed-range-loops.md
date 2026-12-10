@@ -67,7 +67,9 @@ equal once those applications are opened; the implementation checks
 this, opening its own members (`logic.unfold.lookup`). A call that selects
 the implementation at concrete types sees the signature as the
 implementation wrote it; a call through a bound sees the trait's
-(`logic.unfold.generic`). A restated signature is interface like any
+(`logic.unfold.generic`). Under RFC 0046 (accepted) the implementation may
+write `unfold!` of the application instead of the body
+(`logic.unfold.signature`); the comparison uses the expansion. A restated signature is interface like any
 signature: it names only what is visible wherever the member is, and no
 body is opened for a caller.
 
