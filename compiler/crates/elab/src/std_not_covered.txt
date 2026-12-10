@@ -134,7 +134,7 @@ fn std::ops::Index::in_bounds	uses: it uses `std::ops::Index`, which is not cove
 fn std::ops::Index::index_value	uses: it uses `std::ops::Index`, which is not covered
 fn std::ops::Index::index	typed trees: an accessor
 fn std::ops::IndexMut::index_mut	typed trees: an accessor
-fn std::ops::unreachable	elaboration: a proof in this position is not supported yet
+fn std::ops::unreachable	elaboration: a trusted or language item is not supported yet
 fn std::ops::impl#0::fail	elaboration: a proof in this position is not supported yet
 fn std::ops::impl#1::fail	elaboration: a proof in this position is not supported yet
 fn std::option::Option::unwrap	typed trees: a call of a runtime function in logical code
