@@ -1,10 +1,12 @@
-# 52. Proposed: static data (RFC 0052)
+# 52. Static data (RFC 0052)
 
-**Every rule in this chapter is proposed by
-[RFC 0052](../design/rfcs/0052-static-data.md). None is accepted and none
-is implemented.** If the RFC is accepted, the `types.class.` rules and the
-`types.static` rules move to chapter 2, and the existing rules listed at
-the end of this chapter are revised as it says.
+**Every rule in this chapter comes from
+[RFC 0052](../design/rfcs/0052-static-data.md), which the owner accepted
+on 2026-12-10. None is implemented.** The existing rules listed at the end
+of this chapter are revised as the table there says; where the two
+differ, the table wins until the text of those chapters is edited. The
+`types.class.` rules and the `types.static` rules move to chapter 2 when
+that edit is made.
 
 ## Two classes
 
