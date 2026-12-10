@@ -1554,6 +1554,13 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       let result := Ty.slice t
       expect n result exp
       return result
+    -- a range index is a form of the index operation, not a `Range`
+    -- value (`ops.range`)
+    if f.kind i == "RangeExpr" then
+      for endpoint in f.nodes i do
+        let _ ← expr endpoint (some idx)
+      expect n t exp
+      return t
     let _ ← expr parts[1]! (some idx)
     expect n t exp
     return t
@@ -1575,9 +1582,7 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
   | "TryExpr" =>
     let _ ← expr parts[0]! none
     return .unknown
-  | "RangeExpr" =>
-    for p in parts do let _ ← expr p (some .unknown)
-    return .unknown
+  | "RangeExpr" => rangeValue n
   | "QuantExpr" =>
     logical do
       if let some ps := f.child n "Params" then
@@ -1983,6 +1988,65 @@ private partial def iterationProjection (receiver : Ty) (protocol member : Strin
         return Queries.protocolMember cx.w cx.sc cx.sig.bounds (keyOf f decl) member receiver
   return .error "missing standard iteration protocol"
 
+/-- `a..b` as a value: std's `Range { start: a, end: b }`, its ends of one
+type (`ops.range`); `a..=b`, `a..` and `..b` are not values. -/
+partial def rangeValue (n : Nat) : B Ty := do
+  let f ← file
+  let mut start := none
+  let mut stop := none
+  let mut after := false
+  for c in f.children n do
+    if ["DotDot", "DotDotEq"].contains (f.kind c) then after := true
+    else if !f.isToken c then
+      if after then stop := some c else start := some c
+  match start, stop, f.has n "DotDotEq" with
+  | some a, some b, false =>
+    let t ← expr a none
+    let _ ← expr b (some t)
+    match (← read).w.lang.get? "range" with
+    | some key => return .adt key [t]
+    | none => return .unknown
+  | _, _, _ =>
+    for e in f.nodes n do let _ ← expr e none
+    report "P0200" n
+    return .error
+
+/-- Give each number in `t` that nothing has fixed its default: `i32`, or
+`f64` (`types.primitive`). -/
+partial def settleNumbers (t : Ty) : B Unit := do
+  match ← shallow t with
+  | .var i =>
+    match (← get).vkinds[i]! with
+    | .int => discard <| unify (.var i) (.int "i32")
+    | .float => discard <| unify (.var i) (.float 64)
+    | .any => pure ()
+  | .tuple ps | .adt _ ps => for p in ps do settleNumbers p
+  | .array e _ | .slice e => settleNumbers e
+  | _ => pure ()
+
+/-- A `Range` whose ends nothing has fixed yet steps by its ends' type
+(`ops.range`: each integer type implements `Iterator` for a `Range` of it),
+which the loop's body or the default fixes later. -/
+partial def unsettledRange (r : Ty) : B (Option Ty) := do
+  let some k := (← read).w.lang.get? "range" | return none
+  match ← shallow r with
+  | .adt k' [t] =>
+    if k' != k then return none
+    match ← shallow t with
+    | .var i => return (if (← get).vkinds[i]! matches .int then some (.var i) else none)
+    | _ => return none
+  | _ => return none
+
+/-- What a `for` loop's call of `Iterator::next` returns, `Option` of the
+item, kept by the loop's `in` (`ops.for.iter`). -/
+partial def recordNext (n : Nat) (item : Ty) : B Unit := do
+  let f ← file
+  let w := (← read).w
+  let some inTok := f.child n "In" | return
+  let some key := w.lang.get? "iterator" | return
+  let some i := ((w.traitMembers[key]?).getD #[]).find? (fun i => w.fns[i]!.name == "next") | return
+  if let .adt k _ := w.fns[i]!.ret then record inTok (.adt k [item])
+
 private partial def iterationItem (head : Nat) (receiver : Ty) : B Ty := do
   let receiver ← zonk receiver
   let .ok direct ← iterationProjection receiver "Iterator" "Item" | return .unknown
@@ -2006,17 +2070,37 @@ partial def forExpr (n : Nat) (exp : Option Ty) : B Ty := do
   let elem ← match head with
     | some h =>
       if f.kind h == "RefExpr" then
-        -- `for x in &p` (`ops.for.lend`)
-        let _ ← expr (f.nodes h)[0]! none
-        pure .unknown
-      else if f.kind h == "RangeExpr" then
-        -- `ops.for`: over a range of integers
-        let v ← fresh .int
-        for e in f.nodes h do let _ ← expr e (some v)
-        record h .unknown
-        pure v
+        -- `for x in &mut it` steps the iterator `it` in place
+        -- (`ops.for.place`); any other borrowed head lends (`ops.for.lend`)
+        let t ← expr (f.nodes h)[0]! none
+        if f.has h "Mut" then
+          if let some item ← unsettledRange t then
+            recordNext n item
+            pure item
+          else
+          settleNumbers t
+          let r ← zonk t
+          match ← iterationProjection r "Iterator" "Item" with
+          | .ok (some item) =>
+            recordNext n item
+            pure item
+          | _ => pure .unknown
+        else pure .unknown
       else
-        iterationItem h (← expr h none)
+        -- the iterator is chosen at the head: a number nothing has fixed
+        -- takes its default (`types.primitive`, `ops.range`), but for a
+        -- range's ends, which its item's uses may fix
+        let r ← expr h none
+        if let some item ← unsettledRange r then
+          recordNext n item
+          pure item
+        else
+        settleNumbers r
+        match ← iterationProjection (← zonk r) "Iterator" "Item" with
+        | .ok (some item) =>
+          recordNext n item
+          pure item
+        | _ => iterationItem h r
     | none => pure .unknown
   if let some p := pat then
     pattern p elem .val

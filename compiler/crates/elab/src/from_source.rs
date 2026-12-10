@@ -119,7 +119,7 @@ pub fn std_declarations(
         }
     }
     uses_only_covered(&mut out, &supers);
-    core_checks_covered(&mut out, &supers, pointer_width)?;
+    core_checks_covered(&mut out, pointer_width, &supers)?;
     Ok(out)
 }
 
@@ -132,8 +132,8 @@ pub fn std_declarations(
 /// rejection no declaration owns is the error.
 fn core_checks_covered(
     decls: &mut [(String, Covered)],
-    supers: &std::collections::BTreeMap<String, Vec<String>>,
     pointer_width: u32,
+    supers: &std::collections::BTreeMap<String, Vec<String>>,
 ) -> Result<(), String> {
     loop {
         let trees: Vec<_> = decls

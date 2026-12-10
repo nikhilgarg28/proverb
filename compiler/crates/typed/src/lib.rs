@@ -418,6 +418,24 @@ pub struct Callee {
     pub impls: Vec<ImplRef>,
 }
 
+/// The `Iterator` members a `for` loop proves its facts with, at the loop's
+/// iterator (`gen.std.iter.within`): with `it₁` the iterator before the first
+/// step and `it₀` at a step's call of `next`, the loop builds
+/// `within(it₁, it₀)` by `within_start(it₁)` and then `within_step` after
+/// each call, whose `gives` proves the step.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ForWithin {
+    pub within: Callee,
+    pub start: Callee,
+    pub step: Callee,
+    /// `for x # (st, w) in ..`: the step and `within(it₁, it₀)`, in the body
+    /// and the `else` block, typed `@_` (their propositions are the loop's).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub st: Option<LocalId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub w: Option<LocalId>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Capture {
     pub local: LocalId,
@@ -640,12 +658,35 @@ pub enum ExprKind {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         else_entries: Vec<Entry>,
     },
+    /// `for pat in head { body } else { els }` (`ops.for.iter`,
+    /// `ops.for.place`): `iter` is the iterator, a local of the loop's own
+    /// that `head` initializes, or the place `head` names for
+    /// `for x in &mut it`; each step is the link `let Some(pat) = next`,
+    /// `next` a call of `Iterator::next` on `&mut iter`.
     For {
         label: Option<String>,
-        pat: Pat,
-        iter: Box<Expr>,
-        next: Callee,
+        head: Box<Expr>,
+        /// The loop's own iterator; none when it steps `head` in place.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        iter: Option<LocalId>,
+        /// The loop's own local for what a step's `next` returns, which
+        /// `step` matches.
+        item: LocalId,
+        /// `Iterator::next(&mut it)`, each step's call.
+        next: Box<Expr>,
+        /// `let Some(pat) = item`: the body runs when it matches.
+        step: Box<Link>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        gives: Vec<LoopGive>,
         body: Block,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        els: Option<Block>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        else_entries: Vec<Entry>,
+        /// What the loop knows of its iterator from where it started
+        /// (`gen.std.iter.within`); none when std has no `Iterator`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        within: Option<Box<ForWithin>>,
     },
     /// `using<K> (h, ..) as P { body }` (RFC 0030): one head or several.
     Using {
