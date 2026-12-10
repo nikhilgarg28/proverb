@@ -1,6 +1,6 @@
 # RFC 0056: Recorded dependencies for item caches
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/recorded-dependencies.md
 - **Supersedes:** none
 
@@ -148,18 +148,27 @@ cannot do this is not shared across items.
 
 ### The key
 
-1. The store holds, under each identity, up to four entries (R4). Each
-   entry has a **content hash**, the dependencies recorded when it was
-   computed with their revisions, and the result.
+1. The store files entries under each identity, with no cap per
+   identity. Each entry has a **content hash**, a **dependency list**
+   (the dependency keys recorded when it was computed), the hash of
+   those keys' revisions at that time, and the result.
 2. The content hash covers the item's selected text, its tree shape and
    its resolved names by identity, and nothing that depends on
    numbering. The item's parent (an implementation or trait header) is
    always one of its recorded dependencies.
-3. To look up, the stage finds the entries for the identity whose
-   content hash matches, computes the current revision of each recorded
-   dependency, and reuses the first entry whose revisions all match.
-   Otherwise the item is computed again and its entry replaces the least
-   recently used one.
+3. Entries of one identity and content hash that recorded the same keys
+   share one stored dependency list. Their revisions differ (a dev and a
+   test build see different implementations of a trait), so each entry
+   is filed under (identity, content hash, revision hash).
+4. To look up, the stage takes each distinct dependency list stored for
+   the identity and content hash, hashes the current revisions of its
+   keys, and probes for that entry. A hit costs one hash per distinct
+   list, usually one, however many configurations are stored. On a miss
+   the item is computed and its entry added.
+5. The whole store has one size budget (a default, and a configuration
+   key to change it). A hit marks the entry used. When a build ends over
+   budget, the least recently used entries are removed, so a
+   configuration no longer built ages out (R4).
 
 Two bodies with the same text in different implementations have
 different identities and different parents, so one never reuses the
@@ -282,7 +291,10 @@ hold. The checks above are how this design keeps them.
   too much (R2).
 - **One entry per identity.** Smaller store, but a test-only
   implementation of a trait makes dev and test builds overwrite each
-  other's entries for every body that meets that trait (R4).
+  other's entries for every body that meets that trait.
+- **A fixed number of entries per identity.** Bounds lookups and disk,
+  but a fifth configuration evicts one per item. Shared dependency lists
+  bound lookups and the global budget bounds disk without that (R4).
 - **Adopt RFC 0013 whole.** It brings rename inheritance and the content
   store with it. That is a larger decision, and W2 does not need it.
 
@@ -300,10 +312,10 @@ hold. The checks above are how this design keeps them.
 
 ## Unresolved questions
 
-R1 to R4 are in `issues/recorded-dependencies.md`, with recommendations:
+None. The owner decided R1 to R4 (`issues/recorded-dependencies.md`):
 path identities only (R1), one revision per trait and per type head (R2),
-`--verify-incremental` and the randomized edit test as gates (R3), and up
-to four entries per identity (R4). They block the build.
+`--verify-incremental` and the randomized edit test as gates (R3), and a
+global least-recently-used size budget with shared dependency lists (R4).
 
 Build sequence after acceptance:
 

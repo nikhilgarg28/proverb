@@ -1,7 +1,7 @@
 # Recorded dependencies for item caches
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
 - **Blocks:** reuse of typed bodies, lowered bodies and core memos across test builds, feature changes and unrelated edits (RFC 0056)
 
 ## Question
@@ -17,10 +17,10 @@ proposes? Three choices inside it:
 - **R3. Gates.** `--verify-incremental` plus a randomized edit test in CI
   before any stage switches over (recommended); or the randomized test
   alone.
-- **R4. Entries per identity.** Up to four entries per identity, least
-  recently used replaced (recommended); or one entry, which makes dev and
-  test builds overwrite each other when a test-only implementation meets
-  a trait that many bodies use.
+- **R4. Entries per identity.** No per-identity cap: entries sharing
+  one dependency list, filed by revision hash, under one global
+  least-recently-used size budget; or up to four entries per identity;
+  or one entry.
 
 ## Log
 
@@ -70,3 +70,12 @@ the draft RFC 0013. It reported 14 findings. All are answered in the RFC:
 Review limits: the reviewer ran no checks and did not read RFCs 0044 and
 0045, whose founded and finite checks read derived sets (covered by the
 "derived set" row).
+
+### 2026-12-10 18:00Z, owner decisions
+
+The owner walked through R1 to R4 and chose: R1 path identities only;
+R2 one revision per trait and per type head, finer records only if
+measurements warrant; R3 both `--verify-incremental` and the randomized
+edit test; R4 asked why four and not a global LRU, then chose a global
+least-recently-used size budget with shared dependency lists, no cap per
+identity. RFC 0056 accepted with these.
