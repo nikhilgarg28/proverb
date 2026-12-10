@@ -138,9 +138,10 @@ fn run(
     sigs.target = target;
     let reader = Reader { resolved };
     // termination by form (RFC 0044): no other analysis runs
-    let (form_errors, rejected) = founded::check(&reader, &sigs);
-    sigs.diags.extend(form_errors);
-    sigs.invalid_associated_traits = rejected;
+    let founded = founded::check(&reader, &sigs);
+    sigs.diags.extend(founded.diags);
+    sigs.invalid_associated_traits = founded.rejected;
+    sigs.self_requiring_traits = founded.self_requiring;
     defaults::lower(&reader, &mut sigs);
     let foreign = foreign::Values::new(&sigs);
     let reference = |name| {
