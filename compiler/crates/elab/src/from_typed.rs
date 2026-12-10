@@ -96,6 +96,9 @@ pub struct Env {
     pub abort_fns: BTreeSet<String>,
     /// The language item "unreachable": a call of it is Core's `absurd`.
     pub unreachable_fns: BTreeSet<String>,
+    /// The logic fn that is the language item "logic.pow": the power Core
+    /// states shifts with (`Lang.pow`).
+    pub pow_fn: Option<String>,
     /// The interface of each trait with logical members, by the trait's
     /// path (`core.check.trait`).
     pub interfaces: BTreeMap<String, Interface>,
@@ -261,6 +264,7 @@ impl Env {
             gives: BTreeMap::new(),
             abort_fns: BTreeSet::new(),
             unreachable_fns: BTreeSet::new(),
+            pow_fn: None,
             interfaces: BTreeMap::new(),
             logic_decls: BTreeSet::new(),
             impl_members: BTreeMap::new(),
@@ -285,6 +289,9 @@ impl Env {
                     env.gives.insert(path, f.gives.len());
                 }
                 t::DeclKind::LogicFn(f) => {
+                    if f.attrs.lang.as_deref() == Some(POW) {
+                        env.pow_fn = Some(path.clone());
+                    }
                     let generics = f
                         .type_params
                         .iter()
@@ -769,7 +776,7 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 // what the operation computes (`core.check.prim`), so it
                 // is not taken on trust.
                 None if sig.intrinsic.is_some() && !sig.gives.is_empty() => {
-                    let (body, prims) = intrinsic_body(d.node, f, &mut sig)?;
+                    let (body, prims) = intrinsic_body(env.pow_fn.as_deref(), d.node, f, &mut sig)?;
                     (Some(body), Origins::default(), prims)
                 }
                 None => (None, Origins::default(), BTreeMap::new()),
@@ -1223,7 +1230,7 @@ fn elaborate_program_over(
     p.inductives.extend(env.model_inductives.iter().cloned());
     p.inductives = inductives_in_order(mem::take(&mut p.inductives));
     if !pending.is_empty() || !sigs.is_empty() {
-        fill_definitions(&mut p, pending, sigs, true, base)?;
+        fill_definitions(&mut p, pending, sigs, true, base, env.pow_fn.as_deref())?;
     }
     p.definitions = in_dependency_order(mem::take(&mut p.definitions));
     // In the order the trait declares them.
@@ -1323,6 +1330,7 @@ pub(crate) fn fill_definitions(
     sigs: Vec<PendingSig>,
     strict: bool,
     base: &c::Program,
+    pow: Option<&str>,
 ) -> R<Vec<(String, Unsupported)>> {
     let mut failed: Vec<(String, Unsupported)> = vec![];
     let mut search = c::Program {
@@ -1452,7 +1460,9 @@ pub(crate) fn fill_definitions(
                 let functional = c::kernel::embed(&functional);
                 // A body congruence does not pass leaves the fn without its
                 // equation: `unfold!` of it then finds no proof.
+                let mut equation = false;
                 if let Ok(theorems) = fuel::equation(&k, &p.inductives, &name, shape, &functional) {
+                    equation = true;
                     for t in theorems {
                         let d = proverb_core::proof_kernel::Definition {
                             name: t.name,
@@ -1461,9 +1471,47 @@ pub(crate) fn fill_definitions(
                             opaque_body: false,
                         };
                         if k.admit_definition(d.clone()).is_err() {
+                            equation = false;
                             break;
                         }
                         p.definitions.push(d);
+                    }
+                }
+                // The power Core states shifts with: its recursion
+                // equations, from its equation, and the program names it
+                // (`Lang.pow`).
+                if pow == Some(name.as_str()) {
+                    let named = equation.then(|| pow_equations(&name)).and_then(|ds| {
+                        ds.into_iter()
+                            .map(|(n, ty, v)| {
+                                let d = proverb_core::proof_kernel::Definition {
+                                    name: n,
+                                    r#type: c::kernel::lower_closed(&ty).ok()?,
+                                    value: c::kernel::lower_closed(&v).ok()?,
+                                    opaque_body: false,
+                                };
+                                k.admit_definition(d.clone()).ok()?;
+                                Some(d)
+                            })
+                            .collect::<Option<Vec<_>>>()
+                    });
+                    match named {
+                        Some(ds) => {
+                            p.lang.pow = Some(c::LangPow {
+                                name: name.clone(),
+                                zero: ds[0].name.clone(),
+                                succ: ds[1].name.clone(),
+                            });
+                            p.definitions.extend(ds);
+                        }
+                        None => failed.push((
+                            name.clone(),
+                            Unsupported {
+                                node,
+                                construct: "a power whose recursion equations are not shown",
+                                unproved: None,
+                            },
+                        )),
                     }
                 }
             }
@@ -1537,6 +1585,93 @@ pub(crate) fn fill_definitions(
 }
 
 /// Why a logic fn is left out when the kernel does not admit it.
+/// The recursion equations of the power `f` (`Lang.pow`), by its equation
+/// `f.unfold`: `f.zero : forall b, f b 0 = 1`, by computation, and
+/// `f.succ : forall b e, f b (e + 1) = b * f b e`, where the body's
+/// recursive call is at `(e + 1) - 1` as a `Nat` (`Int.toNat` of
+/// `Int.subNatNat`), which is `e` by the prelude's `Int.toNat_subNatNat_add`.
+/// Each with its type and proof.
+fn pow_equations(f: &str) -> Vec<(String, c::Tm, c::Tm)> {
+    use c::kernel::{app, apps, c as k, eq, nat};
+    let n = || k("Nat", &[]);
+    let b = |i: u32| c::Tm::Bound { i };
+    let pi = |body: c::Tm| c::Tm::Pi {
+        domain: Box::new(n()),
+        body: Box::new(body),
+    };
+    let lam = |body: c::Tm| c::Tm::Lam {
+        domain: Box::new(n()),
+        body: Box::new(body),
+    };
+    let pow = |x: c::Tm, e: c::Tm| apps(k(f, &[]), [x, e]);
+    let unfold = |x: c::Tm, e: c::Tm| apps(k(&fuel::unfold_name(f), &[]), [x, e]);
+    let times = |x: c::Tm, e: c::Tm| apps(k("Nat.mul", &[]), [x.clone(), pow(x, e)]);
+    // Under `b` (#1) and `e` (#0).
+    let se = app(k("Nat.succ", &[]), b(0));
+    let one_le = apps(
+        k("Nat.succ_le_succ", &[]),
+        [nat(0), b(0), app(k("Nat.zero_le", &[]), b(0))],
+    );
+    let nonneg = apps(
+        k("Int.subNatNat_nonneg", &[]),
+        [se.clone(), nat(1), one_le.clone()],
+    );
+    let pred = apps(
+        k("Int.toNat", &[]),
+        [
+            apps(k("Int.subNatNat", &[]), [se.clone(), nat(1)]),
+            nonneg.clone(),
+        ],
+    );
+    // `(e + 1) - 1 = e`: `pred` of `toNat (subNatNat (e + 1) 1) + 1 = e + 1`.
+    let back = apps(
+        k("Eq.congrArg'", &[]),
+        [
+            n(),
+            n(),
+            k("Nat.pred", &[]),
+            apps(k("Nat.add", &[]), [pred.clone(), nat(1)]),
+            se.clone(),
+            apps(
+                k("Int.toNat_subNatNat_add", &[]),
+                [se.clone(), nat(1), nonneg, one_le],
+            ),
+        ],
+    );
+    // `b * f b x` at `x`, under one more binder.
+    let at = c::Tm::Lam {
+        domain: Box::new(n()),
+        body: Box::new(times(b(2), b(0))),
+    };
+    let step = apps(
+        k("Eq.congrArg'", &[]),
+        [n(), n(), at, pred.clone(), b(0), back],
+    );
+    let succ = apps(
+        k("lean.Eq.trans@1", &[]),
+        [
+            n(),
+            pow(b(1), se.clone()),
+            times(b(1), pred),
+            times(b(1), b(0)),
+            unfold(b(1), se.clone()),
+            step,
+        ],
+    );
+    vec![
+        (
+            format!("{f}.zero"),
+            pi(eq(n(), pow(b(0), nat(0)), nat(1))),
+            lam(unfold(b(0), nat(0))),
+        ),
+        (
+            format!("{f}.succ"),
+            pi(pi(eq(n(), pow(b(1), se), times(b(1), b(0))))),
+            lam(lam(succ)),
+        ),
+    ]
+}
+
 fn not_admitted() -> Unsupported {
     Unsupported {
         node: t::NodeId(0),
@@ -1612,7 +1747,14 @@ pub fn unfilled(env: &Env, items: Vec<Elaborated>) -> Vec<(String, String)> {
     }
     p.inductives.extend(env.model_inductives.iter().cloned());
     p.inductives = inductives_in_order(mem::take(&mut p.inductives));
-    match fill_definitions(&mut p, pending, sigs, false, c::prelude()) {
+    match fill_definitions(
+        &mut p,
+        pending,
+        sigs,
+        false,
+        c::prelude(),
+        env.pow_fn.as_deref(),
+    ) {
         Ok(failed) => failed
             .into_iter()
             .map(|(n, e)| (n, e.to_string()))
@@ -1652,9 +1794,14 @@ fn in_dependency_order(
 /// `+ - * <<`, negation, `/` and `%` are proved (RFC 0003: `a + b` means
 /// `a.add<Proved>(b)`, lowered to a proved primitive with no run-time
 /// test), and their proof is a hole elaboration cannot fill yet.
-fn prim_sig(op: t::PrimOp, ins: &[c::Ty], ret: &c::Ty) -> Option<(String, c::FnSig)> {
+fn prim_sig(
+    pow: Option<&str>,
+    op: t::PrimOp,
+    ins: &[c::Ty],
+    ret: &c::Ty,
+) -> Option<(String, c::FnSig)> {
     let (key, i) = prim_op(op);
-    intrinsic_sig(key, i, ins, ret)
+    intrinsic_sig(pow, key, i, ins, ret)
 }
 
 /// `x as T` between integers (`ops.int.convert`): exact when every value
@@ -1663,8 +1810,8 @@ fn prim_sig(op: t::PrimOp, ins: &[c::Ty], ret: &c::Ty) -> Option<(String, c::FnS
 fn convert_sig(from: &c::Ty, to: &c::Ty) -> Option<(String, c::FnSig)> {
     let mode = |mode| c::Intrinsic::Convert { mode };
     let from = std::slice::from_ref(from);
-    let (name, sig) = intrinsic_sig("convert.proved", mode(c::OpMode::Proved), from, to)
-        .or_else(|| intrinsic_sig("convert", mode(c::OpMode::Wrapping), from, to))?;
+    let (name, sig) = intrinsic_sig(None, "convert.proved", mode(c::OpMode::Proved), from, to)
+        .or_else(|| intrinsic_sig(None, "convert", mode(c::OpMode::Wrapping), from, to))?;
     // Named by the destination too: `$convert.u32.to.u8`.
     Some((format!("{name}.to.{}", c::print::ty(to)), sig))
 }
@@ -1715,6 +1862,7 @@ fn prim_op(op: t::PrimOp) -> (&'static str, c::Intrinsic) {
 /// The primitive operation `i` on operands of types `ins`, named by `key`
 /// and the operand types, when Core admits it (`core.check.prim`).
 fn intrinsic_sig(
+    pow: Option<&str>,
     key: &str,
     i: c::Intrinsic,
     ins: &[c::Ty],
@@ -1737,7 +1885,7 @@ fn intrinsic_sig(
             name: "h".to_string(),
             mode: c::Mode::Val,
             ty: c::LogicalTy::Ty {
-                r#type: c::check::prim_bound(i, &named, ret)?,
+                r#type: c::check::prim_bound(pow, i, &named, ret)?,
             },
             perm: false,
             after: None,
@@ -2119,6 +2267,7 @@ impl Types<'_> {
 /// a hole. The function becomes an ordinary one; the primitive is named as
 /// a bare operator's is (`$add.wrapping.u32.u32`).
 fn intrinsic_body(
+    pow: Option<&str>,
     node: t::NodeId,
     f: &t::FnDecl,
     sig: &mut c::FnSig,
@@ -2136,7 +2285,7 @@ fn intrinsic_body(
     let c::FnResult::Owned { ty: ret } = &sig.ret else {
         return unsupported(node, "a primitive operation that returns a place");
     };
-    let Some((g, prim)) = intrinsic_sig(key, i, &ins, ret) else {
+    let Some((g, prim)) = intrinsic_sig(pow, key, i, &ins, ret) else {
         return unsupported(node, "a primitive operation of this signature");
     };
     if prim.needs.len() != sig.needs.len() {
@@ -2389,6 +2538,10 @@ enum Frame {
         body: Closed,
     },
 }
+
+/// The language item that is the power on `Nat`, which Core states shifts
+/// with (`Lang.pow`).
+const POW: &str = "logic.pow";
 
 /// The language item that ends the process abnormally (RFC 0018).
 const ABORT: &str = "abort";
@@ -4835,7 +4988,8 @@ impl<'a> Body<'a> {
             }
             K::Prim { op, args, proof } => {
                 let ins = args.iter().map(|a| self.ty(a)).collect::<R<Vec<_>>>()?;
-                let Some(prim) = prim_sig(*op, &ins, &self.ty(e)?) else {
+                let Some(prim) = prim_sig(self.tys.env.pow_fn.as_deref(), *op, &ins, &self.ty(e)?)
+                else {
                     return unsupported(e.node, "this operator on these operands");
                 };
                 self.prim_call(prim, args, proof.as_deref())?
@@ -5851,7 +6005,8 @@ impl<'a> Body<'a> {
                         let Some(k) = ranges::decode(&ty, value) else {
                             return unsupported(col.pat.node, "a literal pattern of this type");
                         };
-                        let Some((g, sig)) = prim_sig(op, &[ty.clone(), ty.clone()], &c::Ty::Bool)
+                        let Some((g, sig)) =
+                            prim_sig(None, op, &[ty.clone(), ty.clone()], &c::Ty::Bool)
                         else {
                             return unsupported(col.pat.node, "a literal pattern of this type");
                         };
