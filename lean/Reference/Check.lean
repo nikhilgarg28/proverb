@@ -129,6 +129,7 @@ partial def zonk (t : Ty) : B Ty := do
   | .adt k as => return .adt k (← as.mapM zonk)
   | .assoc k m as => return .assoc k m (← as.mapM zonk)
   | .ptr e => return .ptr (← zonk e)
+  | .snap e => return .snap (← zonk e)
   | .arrow a b => return .arrow (← zonk a) (← zonk b)
   | u => return u
 
@@ -141,7 +142,7 @@ def isFloat : Ty → Bool | .float _ => true | _ => false
 private partial def containsAssociated : Ty → Bool
   | .assoc .. => true
   | .adt _ args | .tuple args => args.any containsAssociated
-  | .ptr t | .slice t | .array t _ => containsAssociated t
+  | .ptr t | .snap t | .slice t | .array t _ => containsAssociated t
   | .arrow a b => containsAssociated a || containsAssociated b
   | _ => false
 
@@ -209,6 +210,7 @@ partial def directProjection (w : World) (s : FnSig) : Nat → Ty → Ty
     | .adt n ts => .adt n (ts.map go)
     | .tuple ts => .tuple (ts.map go)
     | .ptr e => .ptr (go e)
+    | .snap e => .snap (go e)
     | .slice e => .slice (go e)
     | .array e n => .array (go e) n
     | .arrow a b => .arrow (go a) (go b)
@@ -235,7 +237,7 @@ partial def structuralModel (w : World) (s : FnSig) (fuel : Nat) (member : Strin
     match w.adts[k]? with
     | some a => if hasClass w a.file a.node "Logical" then some t else none
     | none => none
-  | .nat | .logicInt | .prop | .proof | .arrow .. => some t
+  | .nat | .logicInt | .prop | .proof | .arrow .. | .snap _ => some t
   | _ => none
 
 /-- A part's model: its written `Model` implementation's `M`, else its
@@ -250,7 +252,31 @@ partial def modelOf (w : World) (s : FnSig) (fuel : Nat) (member : String) (t : 
     else some ((structuralModel w s fuel member t).getD (.assoc model member [t]))
 end
 
-def resolvedType (t : Ty) : B Ty := do
+/-- How a struct or enum is read in logical code: as its structural model
+or as its snapshot. -/
+inductive View | model | snap
+  deriving BEq
+
+mutual
+/-- A type with its projections resolved, and a snapshot at its head
+reduced where it is not a type of its own (`types.logical.snapshot`). -/
+partial def resolvedType (t : Ty) : B Ty := do
+  match ← projectionsResolved t with
+  | .snap a => snapTy (← resolvedType a)
+  | t => return t
+
+/-- `Snap<t>`, reduced where it is not a type of its own; a pointer-sized
+integer's snapshot is the bounded integer of the target's width. -/
+partial def snapTy (t : Ty) : B Ty := do
+  let cx ← read
+  let bits := cx.w.pointerBits
+  let t := match ← shallow t with
+    | .int "usize" => Ty.int s!"u{bits}"
+    | .int "isize" => Ty.int s!"i{bits}"
+    | t => t
+  return snapOf cx.w cx.sc.file cx.sc.generics t
+
+partial def projectionsResolved (t : Ty) : B Ty := do
   let t ← zonk t
   if !containsAssociated t then return t
   let cx ← read
@@ -259,6 +285,7 @@ def resolvedType (t : Ty) : B Ty := do
   match Queries.normalize cx.w cx.sc cx.sig.bounds t with
   | .ok r => return r
   | .error _ => return directProjection cx.w cx.sig 65 t
+end
 
 /-- Whether two types agree, binding variables so that they do. A type
 not known here, or not found, agrees with every type. -/
@@ -321,7 +348,7 @@ partial def unify (a b : Ty) : B Bool := do
     -- the receiver or select a trait application backwards from a result.
     if k != l || m != n then return false
     return (← xs.mapM zonk) == (← ys.mapM zonk)
-  | .ptr x, .ptr y => unify x y
+  | .ptr x, .ptr y | .snap x, .snap y => unify x y
   | .nat, .nat | .logicInt, .logicInt | .prop, .prop => return true
   -- a proposition is outside a proof type's identity
   | .proof, .proof => return true
@@ -499,15 +526,23 @@ def instantiate (gens : Array Generic) : B (Array Ty) :=
 /-- `<S<A..> as Model>::M` for a runtime struct or enum `S` whose model is
 structural (`types.logical.model.structural`, RFC 0044 T6): `S`'s key and
 arguments. -/
-def modelView (t : Ty) : B (Option (String × List Ty)) := do
+def modelView (t : Ty) : B (Option (String × List Ty × View)) := do
   let w := (← read).w
   match ← shallow (← resolvedType t) with
+  -- likewise `Snap<S<A..>>`, `S`'s parts at their snapshots
+  | .snap r =>
+    match ← shallow r with
+    | .adt k ts =>
+      match w.adts[k]? with
+      | some a => return if hasClass w a.file a.node "Logical" then none else some (k, ts, .snap)
+      | none => return none
+    | _ => return none
   | .assoc key _ [r] =>
     if w.lang.get? "model" != some key then return none
     match ← shallow r with
     | .adt k ts =>
       match w.adts[k]? with
-      | some a => return if hasClass w a.file a.node "Logical" then none else some (k, ts)
+      | some a => return if hasClass w a.file a.node "Logical" then none else some (k, ts, .model)
       | none => return none
     | _ => return none
   | _ => return none
@@ -515,21 +550,25 @@ def modelView (t : Ty) : B (Option (String × List Ty)) := do
 /-- The arguments of struct or enum `key` built or matched where `exp` is
 expected: those of its structural model if `exp` is one, with `true`;
 fresh ones otherwise. -/
-def adtArguments (key : String) (gens : Array Generic) (exp : Option Ty) : B (Array Ty × Bool) := do
+def adtArguments (key : String) (gens : Array Generic) (exp : Option Ty) : B (Array Ty × Option View) := do
   if let some e := exp then
-    if let some (k, ts) ← modelView e then
-      if k == key then return (ts.toArray, true)
-  return (← instantiate gens, false)
+    if let some (k, ts, v) ← modelView e then
+      if k == key then return (ts.toArray, some v)
+  return (← instantiate gens, none)
 
-/-- A part of a struct or enum as read in its structural model: the
-part's model. -/
-def partModel (t : Ty) : B Ty := do
+/-- A part of a struct or enum as read in its structural model or its
+snapshot: the part's model or snapshot; as it is outside either. -/
+def partModel (view : Option View) (t : Ty) : B Ty := do
   let w := (← read).w
-  match w.lang.get? "model" with
-  | some model => match modelMember w model with
-    | some m => resolvedType (.assoc model m [t])
-    | none => return t
+  match view with
   | none => return t
+  | some .snap => snapTy t
+  | some .model =>
+    match w.lang.get? "model" with
+    | some model => match modelMember w model with
+      | some m => resolvedType (.assoc model m [t])
+      | none => return t
+    | none => return t
 
 /-- What a constructor expects where logical code expects a structural
 model: that model; nothing otherwise. -/
@@ -543,7 +582,7 @@ associated type (`fn.contract.determined`). -/
 partial def occurs (i : Nat) : Ty → Bool
   | .param j => i == j
   | .tuple ts | .adt _ ts => ts.any (occurs i)
-  | .array e _ | .slice e | .ptr e => occurs i e
+  | .array e _ | .slice e | .ptr e | .snap e => occurs i e
   | .arrow a b => occurs i a || occurs i b
   | _ => false
 
@@ -764,7 +803,7 @@ def endValue (f : SFile) (e : Nat) : B (Option ConstValue) := do
 model is matched as the type is (`shapeOf`). -/
 def patternTy (t : Ty) : B Ty := do
   match ← modelView t with
-  | some (k, ts) => return .adt k ts
+  | some (k, ts, _) => return .adt k ts
   | none => shallow t
 
 /-- What the values of a type are, for usefulness, as written. -/
@@ -791,9 +830,9 @@ def ownShape (t : Ty) : B (Usefulness.Shape Ty) := do
 enum's structural model is matched as the type is, its parts read at
 their models (RFC 0044 T6). -/
 def shapeOf (t : Ty) : B (Usefulness.Shape Ty) := do
-  let some (k, ts) ← modelView t | ownShape t
+  let some (k, ts, v) ← modelView t | ownShape t
   let models (us : List Ty) : B (List Ty) :=
-    us.mapM fun u => if u == .unknown then pure u else partModel u
+    us.mapM fun u => if u == .unknown then pure u else partModel (some v) u
   match ← ownShape (.adt k ts) with
   | .variants vs => return .variants (← vs.mapM models)
   | .single us => return .single (← models us)
@@ -1467,6 +1506,15 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       | none => pure .unknown
     expect n t exp
     return t
+  -- `snap!(x)` in logical code: the snapshot of the place's value, a
+  -- `Snap<T>` (`logic.capture`)
+  | "SnapExpr" =>
+    if !(← get).logic then return .unknown
+    let t ← match parts[0]? with
+      | some e => snapTy (← expr e none)
+      | none => pure .unknown
+    expect n t exp
+    return t
   -- a bare name written as an index term, `A::Bound<p>`
   | "PathExpr" | "PathType" =>
     let t ← pathValue n (← modelExpected exp)
@@ -1821,7 +1869,7 @@ partial def pathValue (n : Nat) (mexp : Option Ty := none) : B Ty := do
       | some (_, []) =>
         let (args, model) ← adtArguments key a.generics mexp
         match model, mexp with
-        | true, some e => return e
+        | some _, some e => return e
         | _, _ => return .adt key args.toList
       | some _ =>
         -- a variant that holds a payload is written with it
@@ -1829,6 +1877,8 @@ partial def pathValue (n : Nat) (mexp : Option Ty := none) : B Ty := do
         return .error
       | none => return .unknown
     | none => return .unknown
+  -- the propositions `False` and `True`
+  | .planned "logical" "False" | .planned "logical" "True" => return .prop
   | .builtin "prim" _ | .selfType =>
     report "P0209" last
     return .error
@@ -2191,7 +2241,7 @@ partial def hasComparison (t : Ty) (names : List String) : B Bool := do
   | t@(.param _) | t@(.assoc ..) => abstractComparison t names
   | .unknown | .error | .var _ | .never => return true
   -- logical values are compared in the logic, not at run time
-  | .nat | .logicInt | .prop | .proof | .arrow .. => return false
+  | .nat | .logicInt | .prop | .proof | .arrow .. | .snap _ => return false
   | .tuple ts => ts.allM (hasComparison · names)
   | .array elem _ | .slice elem => hasComparison elem names
   | .adt k args =>
@@ -2586,9 +2636,9 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
             if fl.logical then let _ ← expr g none
             else
               let u := fl.ty.subst vs
-              let _ ← expr g (some (← if model then partModel u else pure u))
+              let _ ← expr g (some (← partModel model u))
         let t := match model, mexp with
-          | true, some e => e
+          | some _, some e => e
           | _, _ => Ty.adt key vs.toList
         expect n t exp
         return t
@@ -2605,7 +2655,7 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
         -- a variant of a structural model holds its parts' models
         let parts ← payload.mapM fun u => do
           let u := u.subst vs
-          if model then partModel u else pure u
+          partModel model u
         let mut bad := false
         if let some al := f.child n "Args" then
           for g in f.nodes al do
@@ -2623,13 +2673,13 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
                 record g .error
               else let _ ← expr g (some u)
           let t := match model, mexp with
-            | true, some e => e
+            | some _, some e => e
             | _, _ => Ty.adt key (vs.toList.map fun _ => Ty.error)
           expect n t exp
           return t
         args n (parts.toArray.map fun t => (Mode.val, t))
         let t := match model, mexp with
-          | true, some e => e
+          | some _, some e => e
           | _, _ => Ty.adt key vs.toList
         expect n t exp
         return t
@@ -2962,7 +3012,7 @@ partial def fieldOf (n : Nat) : B Ty := do
   -- a field of a structural model is the field's model
   let view ← modelView rt
   let rt ← match view with
-    | some (k, ts) => pure (Ty.adt k ts)
+    | some (k, ts, _) => pure (Ty.adt k ts)
     | none => shallow rt
   match rt with
   | .tuple ts =>
@@ -2978,7 +3028,7 @@ partial def fieldOf (n : Nat) : B Ty := do
       | some fl =>
         checkVisibility fl.vis a.file tok
         let t := fl.ty.subst as.toArray
-        if view.isSome then return ← partModel t
+        if let some (_, _, v) := view then return ← partModel (some v) t
         return t
       | none =>
         report "P0203" tok
@@ -3036,7 +3086,7 @@ partial def structLit (n : Nat) (exp : Option Ty) : B Ty := do
     if !(a.fields.any (·.name == name)) then report "P0205" tok
     if let some fl := a.fields.find? (·.name == f.text tok) then checkVisibility fl.vis a.file tok
     let fty := ((a.fields.find? (·.name == f.text tok)).map (·.ty.subst vs)).getD .unknown
-    let fty ← if model && fty != .unknown then partModel fty else pure fty
+    let fty ← if fty != .unknown then partModel model fty else pure fty
     match (f.nodes fi)[0]? with
     | some e => let _ ← expr e (some fty)
     | none =>
@@ -3050,7 +3100,7 @@ partial def structLit (n : Nat) (exp : Option Ty) : B Ty := do
   -- permissions have exactly the same explicit-presence requirement (T6).
   if a.fields.any (fun fl => !seen.contains fl.name) then report "P0205" n
   let t := match model, mexp with
-    | true, some e => e
+    | some _, some e => e
     | _, _ => Ty.adt key vs.toList
   expect n t exp
   return t
@@ -3163,7 +3213,7 @@ partial def pattern (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
       if let some a := w.adts[key]? then
         -- a variant of a structural model is matched at that model
         let (vs, model) ← adtArguments key a.generics (some t)
-        if !model && !(← unify (.adt key vs.toList) t) then report "P0200" n
+        if model.isNone && !(← unify (.adt key vs.toList) t) then report "P0200" n
     -- a later alternative's name for the first's local (`ops.pat.or`):
     -- the same type in each
     | .loc d _ =>
@@ -3256,7 +3306,7 @@ partial def patternOf (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
       let named := (subs.filter (fun p => f.kind p != "RestPat")).size
       let rest := subs.any (fun p => f.kind p == "RestPat")
       let before := (subs.toList.takeWhile (fun p => f.kind p != "RestPat")).length
-      let positional (payload : List Ty) (vs : Array Ty) (model : Bool) : B Unit := do
+      let positional (payload : List Ty) (vs : Array Ty) (model : Option View) : B Unit := do
         for (p, i) in subs.zipIdx do
           if f.kind p == "RestPat" then continue
           let slot := if i < before then some i
@@ -3264,7 +3314,7 @@ partial def patternOf (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
           if let some u := slot.bind (payload[·]?) then
             -- a part of a structural model is the part's model
             let u := u.subst vs
-            let u ← if model && u != .unknown then partModel u else pure u
+            let u ← if u != .unknown then partModel model u else pure u
             pattern p u mode
       let wrong (len : Nat) : Bool := named != len && (!rest || named > len)
       match ← nameOf last with
@@ -3272,7 +3322,7 @@ partial def patternOf (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
         match w.adts[key]? with
         | some a =>
           let (vs, model) ← adtArguments key a.generics (some t)
-          if !model && !(← unify (.adt key vs.toList) t) then report "P0200" n
+          if model.isNone && !(← unify (.adt key vs.toList) t) then report "P0200" n
           let payload := (a.variants[v]?.map (·.2)).getD []
           if f.kind n == "TupleStructPat" &&
               ((payload.isEmpty && !subs.isEmpty) || wrong payload.length) then report "P0201" n
@@ -3284,7 +3334,7 @@ partial def patternOf (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
         | some a =>
           -- `Name(p, ..)`: a tuple struct taken apart by position
           let (vs, model) ← adtArguments key a.generics (some t)
-          if !model && !(← unify (.adt key vs.toList) t) then report "P0200" n
+          if model.isNone && !(← unify (.adt key vs.toList) t) then report "P0200" n
           for fl in a.fields do checkVisibility fl.vis a.file last
           if wrong a.fields.size then report "P0205" n
           positional (a.fields.toList.map fun fl => if fl.logical then Ty.unknown else fl.ty) vs model
@@ -3299,13 +3349,13 @@ partial def patternOf (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
         | .item key => match w.adts[key]? with
           | some a =>
             let (vs, model) ← adtArguments key a.generics (some t)
-            if !model && !(← unify (.adt key vs.toList) t) then report "P0200" n
+            if model.isNone && !(← unify (.adt key vs.toList) t) then report "P0200" n
             for fp in f.nodes n do
               if let some tok := f.child fp "Ident" then
                 if let some fl := a.fields.find? (·.name == f.text tok) then checkVisibility fl.vis a.file tok
             let fields ← a.fields.mapM fun fl => do
               let u := fl.ty.subst vs
-              return (fl.name, ← if model then partModel u else pure u)
+              return (fl.name, ← partModel model u)
             pure (some fields)
           | none => pure none
         -- a variant's payload is positional (`types.enum`)
@@ -3386,6 +3436,7 @@ def unfoldHead : Ty → Option String
   | .array .. => some "array"
   | .slice _ => some "slice"
   | .ptr _ => some "ptr"
+  | .snap _ => some "snap"
   | .param _ | .assoc .. | .var _ | .unknown | .error | .never | .arrow .. | .proof => none
   | t => some t.text
 
@@ -3659,7 +3710,7 @@ def codes : List String :=
 partial def mentions (i : Nat) : Ty → Bool
   | .param j => i == j
   | .tuple ts | .adt _ ts | .assoc _ _ ts => ts.any (mentions i)
-  | .array e _ | .slice e | .ptr e => mentions i e
+  | .array e _ | .slice e | .ptr e | .snap e => mentions i e
   | .arrow a b => mentions i a || mentions i b
   | _ => false
 
@@ -3747,7 +3798,7 @@ partial def measure (gs : Array Generic) : Ty → Measure
     if (gs[i]?).all (·.kind == .type) then {size := 1, occurs := (Array.replicate (i+1) 0).set! i 1}
     else {}
   | .tuple ts | .adt _ ts | .assoc _ _ ts => ts.foldl (fun m t => m.add (measure gs t)) {size := 1}
-  | .array e _ | .slice e | .ptr e => ({size := 1} : Measure).add (measure gs e)
+  | .array e _ | .slice e | .ptr e | .snap e => ({size := 1} : Measure).add (measure gs e)
   | .arrow a b => (({size := 1} : Measure).add (measure gs a)).add (measure gs b)
   | _ => {size := 1}
 
@@ -3758,7 +3809,7 @@ def measureAll (gs : Array Generic) (ts : List Ty) : Measure :=
 partial def namesAssociated : Ty → Bool
   | .assoc .. => true
   | .tuple ts | .adt _ ts => ts.any namesAssociated
-  | .array e _ | .slice e | .ptr e => namesAssociated e
+  | .array e _ | .slice e | .ptr e | .snap e => namesAssociated e
   | .arrow a b => namesAssociated a || namesAssociated b
   | _ => false
 
@@ -3807,7 +3858,7 @@ the head (`core.check.impl.founded.assoc`). -/
 partial def definitionOk (gs : Array Generic) (head : List Ty) : Ty → Bool
   | .assoc _ _ goal => !goal.any namesAssociated && below gs goal head
   | .tuple ts | .adt _ ts => ts.all (definitionOk gs head)
-  | .array e _ | .slice e | .ptr e => definitionOk gs head e
+  | .array e _ | .slice e | .ptr e | .snap e => definitionOk gs head e
   | .arrow a b => definitionOk gs head a && definitionOk gs head b
   | _ => true
 
@@ -3905,7 +3956,7 @@ partial def matchTy (p a : Ty) (sub : Array (Option Ty)) : Option (Array (Option
   | .tuple ps, .tuple as => lists ps as
   | .adt x ps, .adt y as => if x == y then lists ps as else none
   | .assoc x m ps, .assoc y n as => if x == y && m == n then lists ps as else none
-  | .ptr p, .ptr a | .slice p, .slice a => matchTy p a sub
+  | .ptr p, .ptr a | .snap p, .snap a | .slice p, .slice a => matchTy p a sub
   | .array p n, .array a m => if n == m then matchTy p a sub else none
   | _, _ => if p == a then some sub else none
 
@@ -4058,7 +4109,7 @@ end Finite
 partial def unclearTy : Ty → Bool
   | .unknown | .error | .var _ => true
   | .tuple ts | .adt _ ts | .assoc _ _ ts => ts.any unclearTy
-  | .array e _ | .slice e | .ptr e => unclearTy e
+  | .array e _ | .slice e | .ptr e | .snap e => unclearTy e
   | .arrow a b => unclearTy a || unclearTy b
   | _ => false
 

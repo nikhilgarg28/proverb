@@ -42,6 +42,9 @@ inductive Ty where
   not represented as ordinary types by this frontend slice. -/
   | assoc (traitKey member : String) (arguments : List Ty)
   | ptr (target : Ty)
+  /-- `Snap<T>`, a snapshot of a `T` value (`logic.capture`), logical and
+  apart from its model -/
+  | snap (of : Ty)
   /-- the generic parameter at this position among those in scope -/
   | param (i : Nat)
   | never
@@ -102,6 +105,7 @@ partial def Ty.text : Ty → String
   | .adt k as => k ++ "<" ++ ", ".intercalate (as.map Ty.text) ++ ">"
   | .assoc k m as => "assoc " ++ k ++ "::" ++ m ++ "<" ++ ", ".intercalate (as.map Ty.text) ++ ">"
   | .ptr t => s!"Ptr<{t.text}>"
+  | .snap t => s!"Snap<{t.text}>"
   | .param i => s!"param {i}"
   | .never => "!"
   | .var _ => "_"
@@ -122,6 +126,7 @@ partial def Ty.subst (args : Array Ty) : Ty → Ty
   | .adt k as => .adt k (as.map (Ty.subst args))
   | .assoc k m as => .assoc k m (as.map (Ty.subst args))
   | .ptr t => .ptr (t.subst args)
+  | .snap t => .snap (t.subst args)
   | .arrow a b => .arrow (a.subst args) (b.subst args)
   | t => t
 
@@ -355,7 +360,7 @@ partial def hasLogicalIndices (w : World) : Ty → Bool
         (f.child a.node "Params").any fun params => (f.nodes params).any (fun p => f.kind p == "Param"))).getD false ||
       args.any (hasLogicalIndices w)
   | .tuple parts => parts.any (hasLogicalIndices w)
-  | .array t _ | .slice t | .ptr t => hasLogicalIndices w t
+  | .array t _ | .slice t | .ptr t | .snap t => hasLogicalIndices w t
   | _ => false
 
 /-- Only the declarations in the standard option/result modules receive
@@ -471,6 +476,34 @@ def hasClass (w : World) (fi n : Nat) (name : String) : Bool :=
   ((f.child n "Bounds").map fun bs => (f.nodes bs).any fun b =>
     !(f.has b "Bang") && !(f.has b "Question") &&
     (f.nodes b).any fun p => ((segments f p).1.back?.bind (fun t => tf.names[t]?)) == some (.builtin "class" name)).getD false
+
+/-- Whether a type parameter, declared in file `fi`, is bound by
+`Logical`: its snapshot is itself (`types.logical.snapshot`). -/
+def genericLogical (w : World) (fi : Nat) (g : Generic) : Bool :=
+  let tf := w.files[fi]!
+  g.boundNodes.any fun b =>
+    ((tf.src.child b "PathType").bind (fun p => (segments tf.src p).1.back?)).any fun tok =>
+      match tf.names[tok]? with
+      | some (.builtin _ "Logical") | some (.planned _ "Logical") => true
+      | _ => false
+
+/-- What `Snap<t>` is when it is not a type of its own
+(`types.logical.snapshot`): a logical type, `bool` and a snapshot are their
+own snapshots, a deed's is the unit value (`types.logical.snapshot.perm`).
+`none`: an opaque snapshot type, or one not known yet. -/
+def snapReduce (w : World) (fi : Nat) (gens : Array Generic) (t : Ty) : Option Ty :=
+  match t with
+  | .nat | .logicInt | .prop | .proof | .arrow .. | .snap _ | .bool | .unknown | .error => some t
+  | .adt "Deed" [_] => some (.tuple [])
+  | .adt k _ => match w.adts[k]? with
+    | some a => if hasClass w a.file a.node "Logical" then some t else none
+    | none => none
+  | .param i => if (gens[i]?).any (genericLogical w fi) then some t else none
+  | _ => none
+
+/-- `Snap<t>`, reduced where it is not a type of its own. -/
+def snapOf (w : World) (fi : Nat) (gens : Array Generic) (t : Ty) : Ty :=
+  (snapReduce w fi gens t).getD (.snap t)
 
 def logicalBound (w : World) (d : RDef) (fuel : Nat) : Bool :=
   match fuel, d with
@@ -753,6 +786,7 @@ where
       | .builtin "logical" "Nat" => .nat
       | .builtin "logical" "Int" => .logicInt
       | .builtin "logical" "Prop" => .prop
+      | .builtin "logical" "Snap" => snapOf w sc.file sc.generics ((fit 1).head!)
       -- the root permissions (`perm.root`), by their bare names
       | .builtin "perm" name => .adt name []
       | .builtin _ _ => .unknown
@@ -873,7 +907,7 @@ def unsupportedShortAssociated (w : World) (sc : TyScope) (root : Nat) : Bool :=
 partial def hasInvalidAssociated (w : World) : Ty → Bool
   | .assoc key _ args => w.invalidAssociated.contains key || args.any (hasInvalidAssociated w)
   | .adt _ args | .tuple args => args.any (hasInvalidAssociated w)
-  | .ptr t | .slice t | .array t _ => hasInvalidAssociated w t
+  | .ptr t | .snap t | .slice t | .array t _ => hasInvalidAssociated w t
   | .arrow a b => hasInvalidAssociated w a || hasInvalidAssociated w b
   | _ => false
 

@@ -825,6 +825,9 @@ pub enum Ty {
     Prop,
     /// `@P`, the type of a proof of the proposition term `P`.
     Proof(TermId),
+    /// `Snap<T>`: a snapshot of a `T` value (`logic.capture`), apart from
+    /// its model `ModelOf<T>`.
+    Snap(TyId),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
