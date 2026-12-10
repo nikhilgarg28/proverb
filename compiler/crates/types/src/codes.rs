@@ -54,6 +54,9 @@ pub const UNFOLD_ACCESS: Code = Code(250);
 pub const UNUSED_PARAMETER: Code = Code::warning(2);
 /// RFC 0050 U2: a local name nothing uses
 pub const UNUSED_LOCAL: Code = Code::warning(3);
+/// A pattern name that binds and is also a variant of the matched enum
+/// (RFC 0050 G5). `W0004` is kept for an unused `needs` entry.
+pub const BINDING_NAMED_AS_VARIANT: Code = Code::warning(5);
 
 /// Every code this crate reports.
 pub const ALL: &[Code] = &[
@@ -100,4 +103,5 @@ pub const ALL: &[Code] = &[
     UNFOLD_ACCESS,
     UNUSED_PARAMETER,
     UNUSED_LOCAL,
+    BINDING_NAMED_AS_VARIANT,
 ];
