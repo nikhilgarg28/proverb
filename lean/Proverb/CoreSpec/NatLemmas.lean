@@ -273,6 +273,22 @@ theorem toNat_subNatNat_add (a b : Nat) (h0 : intLe (Int.ofNat 0) (subNatNat a b
   rw [sub_eq_zero_of_le' b a h]
   exact sub_add_cancel' a b h
 
+/-- `b <= a -> (a - b : Int) = a - b` with the right side on `Nat`: a
+non-negative difference of naturals is the natural difference (`logic.int`). -/
+theorem subNatNat_ofNat (a b : Nat) (h : Nat.le b a) : subNatNat a b = Int.ofNat (Nat.sub a b) := by
+  unfold subNatNat
+  rw [sub_eq_zero_of_le' b a h]
+  exact Eq.refl _
+
+/-- `0 <= x -> x % m = to_nat(x) % m` with the right side on `Nat`: the
+remainder of a non-negative `Int` by a natural is the natural remainder
+(`ops.int.div`). -/
+theorem tmod_ofNat (x : Int) (m : Nat) (h : intLe (Int.ofNat 0) x) :
+    intTmod x (Int.ofNat m) = Int.ofNat (Nat.mod (intToNat x h) m) := by
+  cases x with
+  | ofNat k => exact Eq.refl _
+  | negSucc k => exact False.elim h
+
 /-! Congruence of equality over types in `Sort 1`, for the equation of a
 logic fn lowered to fuel recursion (`logic.fn.total`): its body over two
 equal recursive results is equal. -/
@@ -705,7 +721,7 @@ theorem ofBits_fits (h r : Nat) :
   "Nat.land_lt", land_lt; "Nat.lor_lt", lor_lt; "Nat.xor_lt", xor_lt;
 
   "Int.subNatNat_nonneg", subNatNat_nonneg; "Int.mul_ofNat_nonneg", mul_ofNat_nonneg;
-  "Int.tmod_nonneg", tmod_nonneg;
+  "Int.tmod_nonneg", tmod_nonneg; "Int.subNatNat_ofNat", subNatNat_ofNat; "Int.tmod_ofNat", tmod_ofNat;
   "Nat.lt_le", lt_le; "Nat.le_trans", le_trans; "Nat.sub_le", sub_le; "Nat.le_add", le_add; "Nat.pred_le", pred_le;
   "Nat.zero_le'", zero_le'; "Nat.le_add_comm", le_add_comm;
   "Nat.le_chain", le_chain; "Nat.le_shift", le_shift; "Nat.le_of_eq'", le_of_eq'; "Nat.ge_of_eq'", ge_of_eq';
