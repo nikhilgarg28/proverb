@@ -638,16 +638,15 @@ impl<'r> Reader<'r> {
     /// struct and the spec's file.
     pub fn listed_in_spec(&self, item: ItemId, field: &str) -> Option<bool> {
         crate::record::record(crate::record::Dep::Item(item));
-        let &(spec, _) = self.resolved.world.spec_declarations.get(&item)?;
-        crate::record::record(crate::record::Dep::File(spec));
+        let &(spec, node) = self.resolved.world.spec_declarations.get(&item)?;
+        crate::record::record(crate::record::Dep::At(spec, node));
         self.resolved.listed_in_spec(item, field)
     }
 
     /// Whether a file is written inside an implementation (`mod.spec`).
-    /// The answer follows the chain of files that declare it, which a
-    /// change of the file's own module declaration changes.
+    /// The answer follows the chain of files that declare it, which the
+    /// organization of the package fixes: it records nothing.
     pub fn inside_implementation(&self, file: FileId) -> bool {
-        crate::record::record(crate::record::Dep::File(file));
         self.resolved.inside_implementation(file)
     }
 
@@ -2668,7 +2667,7 @@ fn collect_file(
         derive_arguments(
             &reader,
             class_file,
-            reader.tree(class_file).node(class_node),
+            reader.node(class_file, class_node),
             &mut sigs.diags,
         );
         let args: Vec<Ty> = (0..generics.len() as u32)

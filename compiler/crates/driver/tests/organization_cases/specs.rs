@@ -75,7 +75,7 @@ fn generic_sig(t: &str, copy: bool) -> Value {
 fn item(name: &str, kind: &str, block: &str) -> Value {
     json!({
         "name": name, "kind": kind, "block": block, "visibility": false, "sig": null,
-        "complete": true, "fields": [], "ext": false, "attributes": [],
+        "complete": true, "fields": [], "ext": false, "attributes": [], "generics": [],
     })
 }
 
@@ -392,6 +392,49 @@ fn variations() -> Vec<Variation> {
             "fn keep<T>(a: T) -> T { a }",
             json!({"items": [open_fn("keep", generic_sig("T", true)),
                              impl_fn("keep", generic_sig("T", false))]}),
+        ),
+        variation(
+            "restated with another default for a generic parameter",
+            "pub fn dflt<T: Copy = u32>(a: T) -> T;",
+            "fn dflt<T: Copy = bool>(a: T) -> T { a }",
+            json!({"items": [
+                open_fn("dflt", with(generic_sig("T", true), "generics",
+                    json!([{"name": "T", "bounds": [decl("Copy")], "default": decl("u32")}]))),
+                impl_fn("dflt", with(generic_sig("T", true), "generics",
+                    json!([{"name": "T", "bounds": [decl("Copy")], "default": decl("bool")}])))]}),
+        ),
+        variation(
+            "an open struct written with the spec's generic parameter renamed",
+            "pub struct Box11<T: Copy> { pub v: T, .. }",
+            "struct Box11<U: Copy> { v: U, n: u32 }",
+            json!({"items": [
+                with(with(with(item("Box11", "struct", "spec"), "complete", json!(false)),
+                    "generics", json!([{"name": "T", "bounds": [decl("Copy")]}])),
+                    "fields", json!([{"name": "v", "ty": bound("T")}])),
+                with(with(item("Box11", "struct", "impl"),
+                    "generics", json!([{"name": "U", "bounds": [decl("Copy")]}])),
+                    "fields", json!([{"name": "v", "ty": bound("U")}, field("n", "u32")]))]}),
+        ),
+        variation(
+            "an open struct written without the spec's generic parameter",
+            "pub struct Box12<T> { .. }",
+            "struct Box12 { n: u32 }",
+            json!({"items": [
+                with(with(item("Box12", "struct", "spec"), "complete", json!(false)),
+                    "generics", json!([{"name": "T", "bounds": []}])),
+                with(item("Box12", "struct", "impl"), "fields", json!([field("n", "u32")]))]}),
+        ),
+        variation(
+            "a declared inherent member restated with a trusted mark the spec does not write",
+            "pub struct Sq13 { pub side: u32 } impl Sq13 { pub fn get(&self) -> u32; }",
+            "impl Sq13 { trusted \"believe me\" fn get(&self) -> u32 { self.side } }",
+            json!({"declaredImpls": [{
+                "head": "impl Sq13", "isTrait": false,
+                "members": [{"name": "get", "isOpen": true, "sig": same_sig()}],
+                "restated": [{"name": "get", "isOpen": false,
+                    "sig": sig("x", "r", vec![], vec![], Some("believe me"))}],
+                "restatedTypes": [],
+            }]}),
         ),
         variation(
             "a spec contract selecting a field the spec does not list",

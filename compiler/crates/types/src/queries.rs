@@ -609,8 +609,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         let (class_file, class_node) = self.reader.unrecorded().world.attributed(id);
         for b in self
             .reader
-            .tree(class_file)
-            .node(class_node)
+            .node(class_file, class_node)
             .child(K::Bounds)
             .into_iter()
             .flat_map(|b| b.children())
