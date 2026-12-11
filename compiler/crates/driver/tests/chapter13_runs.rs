@@ -7,14 +7,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-/// The toolchain's standard library for these runs, built once.
-fn sysroot() -> PathBuf {
-    PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("chapter13-sysroot")
-}
-
 fn proverb(dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_proverb"))
-        .env("PROVERB_SYSROOT", sysroot())
         .current_dir(dir)
         .args(args)
         .output()
@@ -26,12 +20,6 @@ fn source_programs_run_the_same_through_chapter_13() {
     let sources = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../testkit/tests/source-runs");
     let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("chapter13-runs");
     let _ = std::fs::remove_dir_all(&scratch);
-    let built = proverb(Path::new(env!("CARGO_MANIFEST_DIR")), &["std", "build"]);
-    assert!(
-        built.status.success(),
-        "proverb std build failed:\n{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
     let mut paths: Vec<PathBuf> = std::fs::read_dir(&sources)
         .unwrap()
         .map(|e| e.unwrap().path())
