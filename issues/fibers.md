@@ -6,13 +6,13 @@
 
 ## Scope
 
-[design/fibers.md](../design/fibers.md) studies concurrency without `async`: a function that may suspend needs a pinned token in its contract, tasks live only in scopes, cancellation arrives through `Result`, the right to reach the kernel is a root permission, every thread runs one scheduler loop over a pluggable driver, and a task's state lives in split-stack records. It lists sixteen proposed decisions, F1 to F16, and its open questions. None is taken, and no rule is proposed yet.
+[design/fibers.md](../design/fibers.md) studies concurrency without `async`: a function that may suspend needs a pinned token in its contract, tasks live only in scopes, cancellation arrives through `Result`, the right to reach the kernel is a root permission, every thread runs one scheduler loop over a pluggable driver, and a task's state lives in split-stack records. It lists sixteen proposed decisions, F1 to F16, twelve open problems, P1 to P12, where a sketch does not check against the rules as they stand, and its open questions. No decision is taken, and no rule is proposed yet.
 
 ## Questions it must answer
 
 - Which of F1 to F16 the owner takes. Each one taken becomes an RFC with rules and examples.
 - Whether the study survives an independent adversarial review: of its claims about Proverb's own rules, of its comparison with Rust async, and of its account of io_uring and epoll.
-- Whether state shared by one thread's tasks can be reached by an accessor rooted in a token, under `core.check.accessor` as it stands.
+- How open problems P1 to P12 are settled. P1 (a job that borrows from its parent), P2 (inferring the task index) and P3 (one token for two parts of an adapter) come first, because every example depends on them.
 - How fast re-entry is on Cranelift. F1 waits on that measurement.
 
 Three subjects are set aside by the owner and are not answered here: the design of `Here(t)`, lock levels for deadlock freedom, and the rule that confines a token to its task or thread.
@@ -26,3 +26,7 @@ Three subjects are set aside by the owner and are not answered here: the design 
 ### 2026-12-10, fiber study
 
 Raised with the study. Decisions F1 to F16 are proposals. The study has not had a fresh review.
+
+### 2026-12-11, two reviews answered
+
+Two independent reviews on pull request 177 raised 31 inline findings, and none was disputed. The protocol faults are fixed in the study: a wake lost while a task leaves its stack, a channel that woke one receiver twice, a check before a register across threads, one cancel flag per task, io_uring slots reused before every completion had arrived, and a zero-copy send that waited for a completion that may never come. The findings about the language are places where a sketch does not check against the rules as they stand. The study lists them as open problems P1 to P12, each with a candidate fix, and none is decided. Against Rust async the count went from 14 problems gone to 12, three of them conditional on an open problem, and the costs went from eight to sixteen. One earlier question is answered: state shared by a thread's tasks cannot be reached by a checked accessor, so the accessor is trusted (P9).

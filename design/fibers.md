@@ -17,11 +17,13 @@ The design in five statements:
    second family of traits.
 2. **A task lives in a scope, never in a value you hold.** It cannot be
    dropped half-run, leaked or detached, and its result is linear. Children
-   may therefore borrow from their parent, even from other threads.
+   can therefore be allowed to borrow from their parent, even from other
+   threads. The rule that lets a job hold such a borrow is not written yet
+   (open problem P1).
 3. **Cancellation is a request, delivered through `Result` and acknowledged.**
    Linear values must be handled on the cancelled path, so the checker
-   enforces cancel safety. An I/O call keeps its borrowed buffer until the
-   kernel is done with it.
+   enforces that part of cancel safety. An I/O call keeps its borrowed buffer
+   until the kernel is done with it.
 4. **Nothing is ambient.** I/O, timers and spawning come from values, as
    allocators do, and the right to reach the kernel starts as a root
    permission in `main`. Every thread runs the same scheduler loop, and a
@@ -30,18 +32,21 @@ The design in five statements:
    only the slots that are live across the suspension, at addresses that never
    move. Each function is compiled once.
 
-Of the 24 Rust async problems catalogued in "Against Rust async", 14 are gone,
-2 become compile-time checks, 7 are reduced and 1 remains (starvation, since
-there is no preemption). The design adds eight costs of its own.
+Of the 24 Rust async problems catalogued in "Against Rust async", 12 are gone,
+1 becomes a compile-time check, 10 are reduced and 1 remains (starvation,
+since there is no preemption). Three of those verdicts depend on an open
+problem. The design adds sixteen costs of its own, and twelve open problems
+stand between this document and a design that checks.
 
 This is a paper design. Nothing here has been run through Proverb's compiler.
 The code follows Proverb's syntax but is a sketch, not checked against the
-grammar. The only measurements are the earlier fiber spike's. The sixteen
-decisions listed at the end are proposals, and none has been taken. They are
-questions for the owner, tracked in [issues/fibers.md](../issues/fibers.md),
-and each one taken becomes an RFC. Two names are provisional: `Suspend(k)` for
-the token (decision F12), and `Here(t)`, whose own design is still under
-discussion.
+grammar. The only measurements are the earlier fiber spike's. Several sketches
+do not check against the language rules as they stand, and the twelve open
+problems listed before the decisions say where. The sixteen decisions listed
+at the end are proposals, and none has been taken. They are questions for the
+owner, tracked in [issues/fibers.md](../issues/fibers.md), and each one taken
+becomes an RFC. Two names are provisional: `Suspend(k)` for the token
+(decision F12), and `Here(t)`, whose own design is still under discussion.
 
 ## The model in one example
 
@@ -54,13 +59,13 @@ fn main<t: ThreadId, k: TaskId>() needs(Abort, Heap, Os, Here(t), Suspend(k)) {
 }
 
 fn serve<I: Net, t: ThreadId, k: TaskId>(io: &I, port: u16) -> Result<(), IoError>
-    needs(&Here(t), &mut Suspend(k), &Heap)
+    needs(&Here(t), &mut Suspend(k), &Heap, &Abort)
 {
     let listener = io.listen(port)?;
     using conns = Scope::local(System);                 // children run on this thread
     loop {
         let conn = io.accept(&listener)?;               // may suspend
-        conns.launch(move || echo(io, conn))?;          // one task per connection
+        conns.launch(move || echo(io, conn)).or_abort();   // one task per connection. No memory for it: abort (P10)
     }
 }                                                       // leaving the scope waits for every connection
 
@@ -105,8 +110,8 @@ Whether it lists them in full, as here, or through a shorter form is open.
 | --- | --- |
 | Task | A sequential computation with its own chain of calls. A thread's own code is a task too |
 | Suspend | The running task gives up its thread until it is woken |
-| Wait for X | Check X. If it is not ready, leave a waiter with X, suspend, and check again on return |
-| Yield | Suspend with an immediate wake, so that other tasks get a turn |
+| Wait for X | Check X. If it is not ready, leave a waiter with X, check once more where X can change from another thread, suspend, and check again on return |
+| Yield | Go to the back of the run queue and give up the thread, so that other tasks get a turn. It is a transition of its own, not a wake followed by a suspension |
 | Wake | Make a suspended task runnable. It never runs the task inline |
 | Block | The OS thread itself stops in the kernel, and nothing else runs on it |
 | Scope | A block that owns the tasks spawned in it, and waits for them when it is left |
@@ -138,10 +143,14 @@ fn fetch<I: Net, k: TaskId>(io: &I, addr: Addr) -> Result<Page, IoError>
   its contract needs `&mut Suspend` once generic arguments are filled in. Such
   a function keeps its long-lived slots in the task's record. All other code
   compiles as it does today and pays nothing.
-- **No trait needs a twin.** `Iterator`, closures and `Drop` already carry
-  `Needs` and `NeedsMut` (RFC 0049), so generic code suspends exactly when the
-  code it was given does. Recursion and trait values need no boxing, because a
-  callee pushes its own record.
+- **No trait needs a twin.** `Iterator`, closures and `Drop` would carry
+  `Needs` and `NeedsMut` under RFC 0049, which is proposed and not accepted.
+  Today only a `move` closure's shared `Needs` exists
+  (`fn.closure.move.needs`). Generic code would then suspend exactly when the
+  code it was given does, with one limit: an adapter whose two parts both
+  suspend asks for the token twice, which `gen.trait.perm.modes` rejects (open
+  problem P3). Recursion and trait values need no boxing, because a callee
+  pushes its own record.
 - **A plain thread is a task.** A thread's entry receives a `Suspend(k)` whose
   suspension blocks the thread. A library is compiled once and runs under a
   bare thread, under a scheduler with a million tasks, or in the simulator.
@@ -168,8 +177,11 @@ library pattern over that primitive, shown under "How it runs".
 - **Cancellation is seen only here.**
 - **It may return early**, on a stale wake. The caller checks its condition
   again.
-- **A wake that arrives first is remembered.** "Check, then suspend" therefore
-  loses no wake, even across threads.
+- **A wake that arrives first is remembered.** A wake that lands before the
+  task has finished suspending makes that suspension return at once, on one
+  thread or across threads. This covers wakes only. A value that turns up
+  before the waiter is registered is covered by registering before the last
+  check.
 - **It is never forced.** No task is suspended at a point it did not call.
 
 The converse is the useful half. A function whose contract has no
@@ -199,9 +211,9 @@ between.
 
 ### Identity in signatures
 
-`k` is a logical generic parameter, written as a lifetime key is. Each call
-infers it from the one `Suspend` in scope. It is erased, so it never causes
-another compiled copy.
+`k` is a logical generic parameter, written as a lifetime key is. Each call is
+meant to infer it from the one `Suspend` in scope. It is erased, so it never
+causes another compiled copy.
 
 ```
 trusted "Returns at the next wake of this task, or when it is cancelled"
@@ -224,8 +236,12 @@ fn lock<k: TaskId, T>(m: &Mutex<T>) -> Result<Guard<T>, Cancelled>
     gives(@(final(task).held === task.held.insert(m.level)));
 ```
 
-If `<k: TaskId>` on every suspending function proves noisy, a short form that
-leaves the index out is a separate syntax decision. It would serve `Here` too.
+Inferring `k` is itself open. As the proposed contract rules stand, a
+parameter that occurs only in a `needs` entry must be written at the call or
+passed with `#`, and is never taken from a permission in scope
+(`fn.contract.determined`). The calls in this document assume that it is. Open
+problem P2 weighs a rule that allows it against a bare `Suspend` with no
+index. `Here(t)` has the same gap wherever no parameter's type names `t`.
 
 ### Why this name
 
@@ -250,7 +266,14 @@ fn both<I: Net, t: ThreadId, k: TaskId>(io: &I, a: Addr, b: Addr) -> Result<(Pag
 {
     using s = Scope::local(System);
     let ha = s.spawn(move || fetch(io, a))?;      // queued. The parent keeps running
-    let hb = s.spawn(move || fetch(io, b))?;
+    let hb = match s.spawn(move || fetch(io, b)) {
+        Ok(h) => h,
+        Err(failed) => {                          // `ha` is linear, so it is joined before leaving
+            s.cancel();
+            let _ = ha.join();
+            return Err(failed.into());
+        }
+    };
     let pa = ha.join();                           // suspends until that child has finished
     let pb = hb.join();
     Ok((pa?, pb?))
@@ -258,7 +281,9 @@ fn both<I: Net, t: ThreadId, k: TaskId>(io: &I, a: Addr, b: Addr) -> Result<(Pag
 ```
 
 Writing `ha.join()?` on the first join would not check, because `hb` is linear
-and that path would drop it.
+and that path would drop it. The second `spawn` cannot use `?` either, because
+`ha` is already in hand, so its failure is handled by cancelling and joining
+first. Early exits are wordy as a result (cost N12, open problem P10).
 
 - **A task exists only inside a scope.** `using` already inserts the scope's
   exit at every `return`, `break` and `?`, and already pins the scope's token.
@@ -269,15 +294,21 @@ and that path would drop it.
 - **Children may borrow from the parent, run concurrently with it, and run in
   parallel**, all three. A child borrows through references lent before the
   scope was entered. Scopes exit in reverse order, so the scope has waited for
-  every child before the loan ends.
+  every child before the loan ends. The rules for this are not written. The
+  examples capture `io: &I` in a `move` closure, which
+  `fn.closure.move.capture` rejects, and nothing yet ties what a job borrows
+  to its scope (open problem P1).
 - **Spawning never suspends the parent.** It needs only `&Suspend(k)`. The
   child is queued and first runs when the parent next suspends. Suspension
   points stay exactly the calls that need `&mut Suspend`.
 - **`join` cannot be cancelled.** Cancelling the parent cancels its children,
   and `join` returns what the child returned. A linear result is never lost.
+  Two consequences are open (P7): a deadline opened around a `join` does not
+  bound it, and two tasks handed each other's handles would wait forever.
 - **A scope is a cancel scope.** `cancel()` reaches every child. As written,
   leaving a scope through `?` waits without cancelling, and an error path
-  calls `cancel()` first.
+  calls `cancel()` first. The exit suspends, which the `Scope` trait's `exit`
+  cannot declare today (open problem P4).
 - **The record stack comes from the scope's allocator.** A job with a known
   bound gets its exact size. A job with none goes through `spawn_growable`,
   which needs `&Abort`. A failed spawn hands the job back. `System` is the
@@ -316,7 +347,7 @@ needs no synchronization.
 | `pool.each(..)` | One task pinned to each pool thread, with local scopes inside | `LocalJob<t>` for that thread | Its own thread's values | One thread per core |
 
 ```
-using pool = Pool::start(System, 8, |core| Uring::new());    // 8 OS threads, each a loop plus a driver
+using pool = Pool::start(System, 8, |core| Uring::new());    // 8 OS threads. Each makes its own driver on its own thread, then runs a loop
 
 pool.each(move |io, core| serve(io, 8080));                   // one thread per core, each running `serve`
 
@@ -328,7 +359,9 @@ let total = h.join();
 ### What a job is
 
 A job is a value that implements one of three entry traits. A `move` closure
-implements each of them, as it does `Entry` today.
+implements each of them, as it does `Entry` today. As written they carry no
+`Needs`, so a closure that borrows cannot implement them. That is part of open
+problem P1.
 
 ```
 trait Job {                                   // a task that may move between threads
@@ -396,7 +429,10 @@ Where the two tokens meet:
 3. **Blocking the thread needs `&mut Here(t)`.** A thread's entry has it. A
    scheduler borrows it for as long as it runs tasks, and lends them only
    `&Here(t)`. A blocking system call therefore compiles in plain threaded
-   code and is rejected in a task under a scheduler.
+   code and is rejected in a task under a scheduler. This asks one token to do
+   two jobs, and the borrows conflict: the loop needs it exclusively in order
+   to block, while its suspended local tasks still hold it shared (open
+   problem P6).
 4. **A wake on the same thread needs `&Here(t)`.** A `LocalWaker<t>` wakes
    with no atomic operation. A `Waker` usable from any thread pays for one.
 5. **A per-thread driver is a thread-bound value.** A single-issuer io_uring
@@ -435,15 +471,16 @@ fn fetch_within<I: Net + Sleep, k: TaskId>(io: &I, addr: Addr, limit: Duration) 
   suspension inside returns `Err(Cancelled)` at once, and keeps doing so. A
   task that handles one report and carries on meets the next.
 - **Code leaves by ordinary `?`.** Every linear value on that path must be
-  handled, or the function does not check. That is cancel safety, enforced.
+  handled, or the function does not check. That is the part of cancel safety
+  the checker enforces.
 - **A cancelled operation returns what it did.** `send` gives the message
   back. `write` gives the count written.
 - **The canceller waits for the acknowledgement** at the scope's exit. An
   in-flight io_uring read therefore keeps its borrowed buffer until the kernel
   confirms.
 - **Cleanup that must suspend runs under `shield`**, which carries its own
-  deadline. A destructor that suspends is a `drop` whose `Needs` include
-  `Suspend` (RFC 0049).
+  deadline. A destructor that suspends, which is open problem P8, would be a
+  `drop` whose `Needs` include `Suspend` (RFC 0049).
 
 ### Opening a cancel scope
 
@@ -456,12 +493,24 @@ A cancel scope is always a `using` block. There are four forms.
 | Source | `using stop = Cancel::when(&shutdown);` | The source becomes ready: a channel closes, a signal arrives, a child finishes |
 | Task scope | `using s = Scope::local(..);` and later `s.cancel()` | `cancel()` is called. It cancels the scope's children, not the caller |
 
-All four work the same way. Entering the block records the scope in the task's
-control block. Firing sets the cancel flag and wakes the task if it is
-suspended. Leaving the block clears the flag, and that is the acknowledgement.
-A deadline is a trigger that the scheduler's timer fires. Firing an outer
-scope is seen inside every scope nested in it, and by the children spawned
-there.
+All four work the same way. Each scope keeps its own fired bit, in the slot
+that its `using` statement owns. The control block points at the innermost
+scope the task is in, and each scope points at the one outside it, so a task's
+scopes form a chain that continues into the scope the task was spawned in. A
+suspension is cancelled when some scope on that chain has fired, looking
+outward from the innermost and stopping at a shield that is still in force.
+Firing sets the scope's bit and wakes the tasks suspended inside it. Leaving
+the block takes that one scope off the chain, and that is the acknowledgement.
+A scope outside it that has fired stays fired, so the next suspension still
+reports it.
+
+A deadline is a trigger that the loop's timer fires, and `Cancel::when` is a
+trigger that its source fires. Both use a waiter that fires the scope, as
+described under "Wakers and waiters". A task scope's `cancel()` fires for the
+scope's children and not for the caller. Reaching every task under a fired
+scope has a cost that is not designed yet: the scope must find the children of
+the task scopes opened inside it, and across threads that needs
+synchronization.
 
 Only the deadline form asks anything of the runtime. It needs a timer, so
 `deadline` is a method of `Sleep`, and that is why `fetch_within` asks for
@@ -483,7 +532,7 @@ fn serve_until<I: Net, S: Source, t: ThreadId, k: TaskId>(io: &I, port: u16, shu
 A handle that fires a scope from another thread raises the same lifetime
 question as a cross-thread wake handle, and is open.
 
-### Cancel safety is checked
+### What the checker enforces on a cancelled path
 
 The checker turns a classic lost-message bug into a compile error:
 
@@ -504,20 +553,31 @@ fn forward<k: TaskId>(inbox: &Receiver<Job>, out: &Sender<Job>) -> Option<Job>
 In Rust, dropping this loop's future while it is inside `send` loses the job,
 and no signature shows it.
 
+The check covers linear values and nothing else. A value that may be discarded
+is still lost when `?` drops the error that carried it: a plain message, or
+the count of bytes a cancelled `write` had sent. An invariant updated in two
+steps with a suspension between them is still left half-done, with every
+linear value correctly consumed. What changes for those cases is that the
+callee sees the cancellation as a value and chooses what to do, where Rust
+gives it no chance. Keeping a caller's progress through an adapter such as
+`write_all` needs the adapter's error to carry it.
+
 ### Cleanup under `shield`
 
 Once cancellation is raised, every suspension returns `Err(Cancelled)` at
 once, so cleanup that has to suspend, such as a flush or a graceful close,
 could never run. A shield is a scope that hides cancellation from the code
-inside it for a bounded time. Suspensions inside behave normally until the
-shield's own deadline passes, and then they report cancellation again. The
+inside it for a bounded time. It hides what fired outside it and nothing else,
+so a deadline opened inside a shield still fires. When the shield's own
+deadline passes it stops hiding, and a cancellation raised outside is reported
+again. If nothing outside has fired, the deadline passing changes nothing. The
 deadline is required, so a shield cannot make a task uncancellable. It is
 Trio's shielded scope, or Kotlin's `NonCancellable`, with a time limit.
 
 ```
 fn finish<I: Net + Sleep, k: TaskId>(io: &I, conn: Conn) needs(&mut Suspend(k)) {
     using quiet = io.shield(Duration::millis(200));     // cancellation is not reported inside, for at most 200 ms
-    if let Err(back) = io.shutdown(conn) {              // graceful: suspends until the peer has read everything
+    if let Err(back) = io.shutdown(conn) {              // graceful: sends what is queued, then half-closes
         back.conn.close_now();                          // the deadline passed. The last resort never suspends
     }
 }
@@ -571,8 +631,8 @@ trait, and it is the four-step wait from "How it runs" applied to two sources.
 trait Source {                                    // contracts left out
     type Item: ?Discard;
     fn try_take(&self) -> Option<Self::Item>;     // take a value if one is ready. Never suspends
-    fn register(&self, w: &mut Waiter);           // have `w` woken when a value may be ready
-    fn unregister(&self, w: &mut Waiter);
+    fn register(&self, w: &mut Waiter) -> bool;   // link `w`, and say whether a value is ready now. One step
+    fn unregister(&self, w: &mut Waiter);         // after it returns, no wake touches `w`
 }
 
 fn select<A: Source, B: Source, k: TaskId>(a: &A, b: &B) -> Result<Either<A::Item, B::Item>, Cancelled>
@@ -583,15 +643,18 @@ fn select<A: Source, B: Source, k: TaskId>(a: &A, b: &B) -> Result<Either<A::Ite
         if let Some(y) = b.try_take() { return Ok(Either::B(y)); }
         let mut wa = Waiter::new(task.waker());
         let mut wb = Waiter::new(task.waker());
-        a.register(&mut wa);                                           // register with both
-        b.register(&mut wb);
-        let woken = suspend();                                         // suspend once
+        let ready = a.register(&mut wa) | b.register(&mut wb);         // register with both
+        let woken = if ready { Ok(()) } else { suspend() };            // suspend once, unless one became ready meanwhile
         a.unregister(&mut wa);
         b.unregister(&mut wb);
         woken?;
     }                                                                  // check again
 }
 ```
+
+`select` tries its sources in the order written, so a source that is always
+ready starves the ones after it. Whether std's `select` keeps that bias or
+rotates its starting point is open.
 
 `race` is shorter. It opens a local scope, spawns each branch, selects over
 the join handles to learn which finished first, calls `cancel()` on the scope,
@@ -619,7 +682,7 @@ suspensions. They can share mutable state with no lock, provided no borrow of
 that state is held across a suspension. The checker enforces that.
 
 ```
-fn record<I: Sleep, t: ThreadId, k: TaskId>(io: &I, stats: &LocalCell<Stats>) -> Result<(), Cancelled>
+fn record<I: Sleep, t: ThreadId, k: TaskId>(io: &I, stats: &LocalCell<t, Stats>) -> Result<(), Cancelled>
     needs(&Here(t), &mut Suspend(k))
 {
     let s = stats.open();          // borrows the shared state through the token
@@ -641,11 +704,20 @@ again after it:
 
 - **Shared state is reached through the token.** A suspension needs the token
   exclusively, so the hold rule (`core.check.accessor`) forbids keeping a
-  borrow of shared state across one. Whether the accessor rules can express
-  this as they stand is an open question.
-- **Facts about shared state do not survive a suspension.** They are
-  re-established from the state's own invariants. This removes the "it changed
-  while I awaited" bug, which Rust's `await` only hints at.
+  borrow of shared state across one. The accessor cannot be a checked one.
+  `core.check.accessor-def` wants a returned place rooted in a parameter or in
+  storage reached through a permission, and a `&mut` result wants a `&mut`
+  root, while `send` in "How it runs" changes a channel through two shared
+  permissions. So `open` and `state` are trusted declarations. What they trust
+  is a fact about scheduling: between two calls that need `&mut Suspend(k)`,
+  no other task of thread `t` runs, and the cell is reachable only from thread
+  `t`. That is why the cell carries `t` and `open` needs `&Here(t)`. It is new
+  trust, listed as open problem P9.
+- **Facts about shared state do not survive a suspension.** They do not
+  survive a second `open` either, since each one yields contents the checker
+  knows nothing about. They are re-established from the state's own
+  invariants. This removes the "it changed while I awaited" bug, which Rust's
+  `await` only hints at.
 - **`Rc` and cells work unchanged in tasks.** Their `Access(d)` travels with
   the task. Only values that are truly thread-bound are restricted, through
   `Here(t)`.
@@ -686,9 +758,9 @@ were, and the native stack above the scheduler loop is free for the next task.
 
 | Part of the allocation | What it holds | Size |
 | --- | --- | --- |
-| Control block | The run state and a "notified" bit, the cancel flag, `rec_sp`, the limit of the record stack, the run-queue link, the wake hook, and the link to the task's scope | A few machine words. About 64 bytes by estimate, not measured |
+| Control block | The run state and a "notified" bit, a pointer to the innermost cancel scope, `rec_sp`, the limit of the record stack, the run-queue link, the wake hook, and the link to the task's scope | A few machine words. About 64 bytes by estimate, not measured |
 | The job and its result | The closure's captures, and room for its `Out` | As large as they are |
-| Record stack | One record for each active function that may suspend, pushed and popped as frames are. It grows down, and `rec_sp` is its top | With a bound, the largest sum down the chain of calls. Without one, chunks |
+| Record stack | One record for each active function that may suspend, pushed and popped as frames are. It grows down, and `rec_sp` is its top | With a bound, the largest sum down the chain of calls plus the link space below it. Without one, chunks |
 | Free space below `rec_sp` | Room for deeper calls. While the task is suspended, its saved links sit here | 16 bytes per frame while suspended |
 
 Nothing else exists per task. There is no native stack of its own, no
@@ -696,6 +768,15 @@ state-machine value, and no allocation per wait, per waker or per I/O
 operation: waiters and I/O requests are slots in records. In the spike, a
 suspended task with a chain four deep took 1,842 bytes against 1,820 for
 Rust's future, and a server connection took 4,356 bytes against 3,745.
+
+The spike's time figures are mixed. A suspend and resume took 206 ns against
+432 ns for Rust `async`, with 100,000 tasks and a chain four deep. In its
+server benchmark with 16,000 connections, split stacks used 0.78 µs of user
+CPU per request against 0.56 µs for Rust `async` on a minimal executor, and
+total CPU per request was level at 5.95 µs against 5.96 µs. One result is
+unexplained: with 16,000 tasks in memory, an in-process run of the same
+handler took about twice Rust's time per request. Cold caches are the best
+guess.
 
 ### One native stack, many record stacks
 
@@ -825,8 +906,12 @@ model is worth a small cost.
 ### Sizes
 
 - **Every function has a record extent**, and an entry's bound is the largest
-  sum down its chains of calls. It is a compile-time constant when recursion
-  is bounded and each call through a trait value declares a bound.
+  sum down its chains of calls, plus the space a suspension needs for saved
+  control. Under link saving that is 16 bytes for each frame in the chain. A
+  chunked record stack keeps that much free at every call that may suspend, so
+  a suspension never needs memory. Re-entry keeps its resume points inside the
+  records and needs none. It is a compile-time constant when recursion is
+  bounded and each call through a trait value declares a bound.
 - **With a bound**, a child's record stack can sit inside its parent's record,
   so `race` and joins allocate nothing, as Rust's `join!` does. A task can
   live in a static with no allocator. The growth check on each call
@@ -855,7 +940,8 @@ already use that register, since they find their record through it.
 ### Every wait is four steps
 
 Check, register, suspend, check again. A channel receive on one thread shows
-them.
+them. A source that another thread can change needs one more check between the
+register and the suspend, and the rules after the example say why.
 
 The example is a channel between tasks of one thread. Its two ends share one
 piece of state: the items sent and not yet received, and the list of tasks
@@ -880,7 +966,7 @@ impl<t: ThreadId, T> LocalReceiver<t, T> {
             let mut w = Waiter::new(task.waker());              // lives in this function's record
             self.state().waiting.link(&mut w);                  // 2. register
             let woken = suspend();                              // 3. suspend
-            self.state().waiting.unlink(&mut w);
+            self.state().waiting.unlink(&mut w);                //    a no-op if the sender took it off
             woken?;                                             //    cancelled: report it
         }                                                       // 4. check again
     }
@@ -888,11 +974,11 @@ impl<t: ThreadId, T> LocalReceiver<t, T> {
 ```
 
 `task` is the name that the `needs` clause gives the token, as a parameter
-list names a value. The specification writes `needs(b: &mut Budget(..))` in
-the same way. The token is erased, so `task.waker()` passes nothing at run
-time. It is a std function that needs `&Suspend(k)` and returns the pointer
-held in the context register, which is the address of this task's control
-block.
+list names a value. Contract entries may be named
+(`fn.contract.explicit.named`). The token is erased, so `task.waker()` passes
+nothing at run time. It is a std function that needs `&Suspend(k)` and returns
+the pointer held in the context register, which is the address of this task's
+control block.
 
 `self.state()` is the channel's shared state: the `Chan<T>` above, lent
 through the token until the end of each statement, as any state shared by one
@@ -910,8 +996,8 @@ impl<t: ThreadId, T> LocalSender<t, T> {
         needs(&Here(t), &Suspend(k))
     {
         self.state().items.push_back(x)?;
-        if let Some(w) = self.state().waiting.first() {
-            wake(w);                                            // the receiver becomes runnable. It does not run yet
+        if let Some(waker) = self.state().waiting.take_first() {    // unlinks the first waiter and hands back its waker
+            wake(waker);                                            // the receiver becomes runnable. It does not run yet
         }
         Ok(())
     }
@@ -932,6 +1018,29 @@ who calls `wake`. The table follows one message through both halves.
 | 6 | Scheduler | Resumes the receiver when its turn comes |
 | 7 | Receiver | `suspend` returns `Ok`. It unlinks the waiter, loops, and pops the item |
 
+### Three rules every wait follows
+
+- **Whoever wakes a waiter takes it off its list first.** `take_first` unlinks
+  before the wake, so a second `send` wakes the next receiver and not the same
+  one twice. The waiter's own `unlink` is then a no-op. It still does the work
+  on the cancelled path, where nobody took the waiter off.
+- **A woken task that leaves without taking what it was woken for passes the
+  wake on.** A receiver that is cancelled, or that loses a `select`, after a
+  sender picked it wakes the next waiter if an item is still queued. Otherwise
+  that item sits beside a sleeping receiver.
+- **Across threads, the register comes before the last check.** On one thread
+  nothing can run between the check and the register, so the order in `recv`
+  is safe. A source fed from another thread is different. An item can arrive
+  after the check found nothing and before the waiter is linked. The producer
+  then sees no waiter and wakes nobody, and the task sleeps beside a ready
+  item. So `register` links the waiter and reports whether the source is ready
+  in one step, under the source's own lock, and a wait suspends only when
+  every `register` said no. `unregister` promises in turn that no wake touches
+  the waiter after it returns.
+
+The rules are part of the contract of `Source`, described under "Choosing
+between events", so a source that a user writes is held to them.
+
 ### Wakers and waiters
 
 A waker names one task. It is a pointer to that task's control block, with no
@@ -943,6 +1052,7 @@ A waiter is where a waker lives while its task waits.
 ```
 struct Waiter {              // a slot in the waiting function's record. Linear
     waker: ..,               // which task to make runnable: a pointer to its control block
+    fires: ..,               // empty, or a cancel scope to mark as fired before the task is woken
     link: ..,                // its place in the list it was put on
 }
 ```
@@ -961,8 +1071,16 @@ struct Waiter {              // a slot in the waiting function's record. Linear
   a nudge to the target thread's driver. How long a cross-thread `Waker` may
   live is open.
 
-For comparison, Rust's `Waker` is a data pointer and a vtable, normally
-reference-counted with atomics and cloned into every registration.
+A waiter can do one thing besides waking its task: it can fire a cancel scope
+first. A deadline's timer entry does, and so does the waiter that
+`Cancel::when` leaves with its source. Each carries the scope, and waking it
+sets the scope's fired bit before the task is made runnable. A plain wake
+could not cancel anything: the task would wake inside whatever it was waiting
+on, see no cancellation, and suspend again.
+
+For comparison, Rust's `Waker` is a data pointer and a vtable, whose ownership
+is the executor's choice. Common executors count references to it with atomics
+and clone it into each registration.
 
 ### `suspend`, `resume` and `wake`
 
@@ -985,31 +1103,36 @@ through the context register, and it gives control back to whoever called
 Under link saving the three do this:
 
 ```
+// The control block keeps one state word: Running, Suspended or Runnable, plus a Notified bit.
+// Every change to it is one atomic step wherever a waker on another thread can exist.
+
 resume(task):                            // called by a scheduler loop
     keep this frame's stack pointer and frame pointer in the thread's scheduler slot
-    context register = task
+    context register = task; state = Running
     first run:  call the job's entry. Its frames build on the native stack above this one
     later runs: write the task's saved links back above this frame, and return into the leaf frame.
                 That return is `suspend` returning to its caller
-    ...  control comes back here when the task suspends or its entry returns  ...
-    return Suspended or Finished
+    ...  control comes back here when the task suspends, yields or its entry returns  ...
+    if the entry returned: return Finished
+    in one step: if Notified is set or the task yielded, clear Notified and make the state Runnable;
+                 otherwise make the state Suspended
+    if that made it Runnable: task.sched.enqueue(task)      // a wake or a cancellation landed while it was leaving
+    return Suspended
 
 suspend():                               // called by the running task
     tcb = the context register
-    if tcb.cancelled and not tcb.shielded: return Err(Cancelled)
-    if tcb.notified: clear it; return Ok              // a wake already arrived
+    if cancelled(tcb): return Err(Cancelled)          // a scope on its chain has fired. See "Opening a cancel scope"
+    if Notified is set: clear it; return Ok           // a wake already arrived
     walk the frame-pointer chain from here up to resume's frame, copying each frame's
         saved frame pointer and return address to just below tcb.rec_sp       // 16 bytes per frame
     switch the stack pointer and frame pointer back to resume's frame
-    ...  resume marks the task Suspended and returns to the loop  ...
     ...  later the loop calls resume(task) again, and execution continues here  ...
-    if tcb.cancelled and not tcb.shielded: Err(Cancelled) else Ok
+    if cancelled(tcb): Err(Cancelled) else Ok
 
-wake(w):
+wake(w):                                 // the same steps on one thread and across threads
     tcb = w's task
-    if tcb.state == Suspended: tcb.state = Runnable; tcb.sched.enqueue(tcb)   // the wake hook
-    else: tcb.notified = true                         // still running: remember it
-    from another thread: the same steps atomically, and enqueue nudges that thread's driver
+    in one step: if the state is Suspended, make it Runnable; otherwise set Notified
+    if that made it Runnable: tcb.sched.enqueue(tcb)   // the wake hook. Across threads it also nudges the driver
 ```
 
 - **After a resume, every native byte of the task's frames other than the
@@ -1017,9 +1140,20 @@ wake(w):
   from its record after a call that may suspend. The spike's tests write
   garbage to every register and to the native stack at each resume to check
   exactly this.
-- **`resume`, not the task, marks the task `Suspended`**, after the switch. A
-  wake from another thread therefore cannot resume a task that is still
-  leaving its stack.
+- **`resume`, not the task, marks the task `Suspended`**, after the switch,
+  and in the same step it looks at the Notified bit. A wake or a cancellation
+  from another thread that lands while the task is still leaving its stack
+  re-queues it at once. So a task is never resumed while it is leaving, and no
+  wake is lost. This ordering decides correctness. It is part of the design,
+  not of the sketch.
+- **Two more transitions are std's own.** `yield_now` goes through the same
+  switch, but `resume` always re-queues the task at the back, whatever the
+  Notified bit says. A wake followed by a `suspend` would not yield, because
+  that suspension returns at once. The other is a `suspend` that does not look
+  at cancellation. `join` uses it, and so does a driver that is waiting for
+  the kernel to give a buffer back, because neither may return early. Such a
+  wait is bounded by no deadline, and the cancellation is still pending when
+  it returns.
 - **Under re-entry** `suspend` saves nothing and returns a "pending" marker,
   each frame returns it up to `resume`, and a later `resume` calls down again
   through each function's resume entry. The signatures and the rest of this
@@ -1062,7 +1196,7 @@ driver and under a readiness driver.
 
 | Step | io_uring | epoll |
 | --- | --- | --- |
-| 1. Start | `perform` builds a request in its own record: the waker, the operation and an empty result. It fills a submission entry whose user data is the request's address. No system call is made yet | `read` tries `read(2)` on the non-blocking descriptor and gets "would block". It links a waiter in its record to the driver's entry for that descriptor, which `epoll_ctl` registered on first use |
+| 1. Start | `perform` builds a request in its own record: the waker, the operation and an empty result. It fills a submission entry whose user data is the request's address. No system call is made yet | `read` tries `read(2)` on the non-blocking descriptor and gets "would block". It links a waiter in its record to the driver's entry for that descriptor, which `epoll_ctl` registered on first use, edge-triggered. The entry stores readiness, so an edge that is reaped while no waiter is linked is kept |
 | 2. Suspend | `suspend` saves the links and returns into the loop | The same |
 | 3. Block | The loop runs whatever else can run. Then `driver.wait` makes one `io_uring_enter` call, which submits every queued entry and sleeps until a completion arrives | `driver.wait` is `epoll_wait` |
 | 4. Kernel | Reads into `buf`, which has not moved, and posts a completion that carries the user data and the byte count | Reports the descriptor readable, with the driver's entry as the event's data |
@@ -1077,11 +1211,12 @@ and no memory outside its own allocation.
 
 Two variations take the same path:
 
-- **Cancellation.** The canceller sets the task's cancel flag and calls the
+- **Cancellation.** The canceller sets its scope's fired bit and calls the
   same `wake`. `suspend` returns `Err(Cancelled)`. On io_uring, `perform` then
-  submits a cancel for the request and suspends again, shielded, until the
-  request's own completion arrives, because the kernel still holds the buffer.
-  On epoll, `read` unlinks its waiter and returns.
+  submits a cancel for the request and suspends again, with cancellation not
+  reported, until the completions of both the request and the cancel have
+  arrived. The kernel holds the buffer until the first, and the second names
+  the same record. On epoll, `read` unlinks its waiter and returns.
 - **A wake from another thread.** `wake` changes the state atomically, pushes
   the task on the owning thread's inbox, and calls that thread's `nudge`,
   which makes its `driver.wait` return. A nudge is an eventfd write, a message
@@ -1195,7 +1330,12 @@ path. Without the root, any library could build a driver of its own, and
 This changes the specification, which today says that what an operation does
 inside the host needs no root. Trusted `extern` code stays outside the
 guarantee, as it is outside every other. Whether one root is enough, or the
-network, files and the clock each want their own, is open.
+network, files and the clock each want their own, is open. The roots
+themselves are in a proposed chapter. There, `perm.root` says a root takes no
+parameters and `fn.entry.roots` lets `main` list roots only. `Here(t)` and
+`Suspend(k)` take parameters, so both rules would change for the first
+example's `main`. Open problem P5 covers a further conflict, with
+`trust.import.roots`.
 
 ### One call, two kinds of kernel interface
 
@@ -1204,7 +1344,7 @@ network, files and the clock each want their own, is open.
 | Start | Fill a request in the caller's record and queue it on the ring. The request's address is the kernel's user data | Try the non-blocking system call. If it succeeds, return at once |
 | Wait | Suspend. The scheduler submits everything queued with one system call per loop turn | On "would block", link a waiter in the record to the descriptor, and suspend |
 | Finish | The completion's user data leads straight to the request. Store the result and wake the task | Readiness wakes the task, which tries the call again |
-| Cancel | Submit a cancel for the request, and keep waiting until the request's own completion arrives. If it finished anyway, return the real result | Unlink the waiter and return. The kernel holds nothing |
+| Cancel | Submit a cancel for the request, and keep waiting until both completions have arrived, the request's and the cancel's. If the request finished anyway, return the real result | Unlink the waiter and return. The kernel holds nothing |
 | Buffer | Borrowed until the request's completion arrives | Borrowed for the call |
 
 Three properties of the design carry this:
@@ -1220,6 +1360,14 @@ Three properties of the design carry this:
   completions arrive in either order
   ([io_uring_cancelation(7)](https://www.man7.org/linux/man-pages/man7/io_uring_cancelation.7.html)).
   Such a request returns its data here, where a dropped future would lose it.
+
+One rule keeps the record safe. A request's slot is released only after every
+completion that can name it has been reaped: its own, the completion of a
+cancel aimed at it, and that of a linked timeout. They arrive in no fixed
+order, and a late one must not find the slot reused. A zero-copy send has a
+second completion only when the first carries the kernel's "more" flag. The
+first holds the byte count, and the buffer stays borrowed until the second
+arrives. Without the flag, the first completion ends the operation.
 
 ### The driver layer
 
@@ -1261,13 +1409,13 @@ trait Ready {                                 // epoll, kqueue, poll
 | Provided buffer rings | The kernel picks the buffer. The call returns a linear lease that goes back to the pool |
 | Multishot accept and receive | A source: one request, many completions. Closing it waits for the last completion, so its `drop` needs `Suspend` |
 | Linked timeout | A deadline around a single operation is pushed into the kernel beside it |
-| Zero-copy send | The call returns when the kernel's release notice arrives, so the borrow covers all the time the kernel reads the buffer ([io_uring_prep_send_zc(3)](https://man7.org/linux/man-pages/man3/io_uring_prep_send_zc.3.html)) |
+| Zero-copy send | The call returns when the kernel's release notice arrives, where the first completion promised one, so the borrow covers all the time the kernel reads the buffer. That is about one round trip to the peer, and cancellation cannot shorten it ([io_uring_prep_send_zc(3)](https://man7.org/linux/man-pages/man3/io_uring_prep_send_zc.3.html)) |
 | Zero-copy receive | Linear leases on buffers the kernel owns |
-| Single-issuer rings | A `Ring<t>`. Submitting needs `&Here(t)` |
+| Single-issuer rings | A `Ring<t>`. The kernel binds such a ring to the thread that made it, so making one and submitting to it both need `&Here(t)` |
 | Waking a thread blocked in its ring | A message to that ring, or an eventfd |
 | A full queue | The task waits for space. Never an abort |
 
-Three limits are known:
+Four limits are known:
 
 - **A task suspended on a per-thread ring resumes where its completion
   arrives.** That suits local tasks and one ring per core. Work-stealing over
@@ -1276,6 +1424,9 @@ Three limits are known:
   return while it still holds a borrow.
 - **Some requests cannot be cancelled once running**, disk I/O already issued
   to hardware among them. Their wait lasts until the kernel answers.
+- **Under epoll, closing a descriptor must deregister it first.** epoll tracks
+  the open file and not the descriptor number, so a duplicate of the
+  descriptor would keep a stale entry alive.
 
 ## Failure
 
@@ -1351,45 +1502,49 @@ the opposite choice is open.
 | Destructors are synchronous and not guaranteed | Leaking is safe in Rust, so nothing may rely on a destructor running | Linear values must be consumed. `drop` has a contract and may borrow permissions (RFC 0049) |
 | Thread safety is `Send` and `Sync` on whole types | Authority cannot be attached to an operation, only to a type | Permissions: an operation states the authority it needs (`Access(d)`, fractions, `Here(t)`) |
 | The runtime is found through thread-locals | Passing a handle through every call is too noisy | No ambient state exists, and `needs` finds a capability by its type, so call sites stay quiet |
-| Async is a separate family of types | Waiting changes a function's return type, so every trait needs a twin | Effects live in contracts. Closures, `Iterator` and `Drop` already carry `Needs` and `NeedsMut` |
+| Async is a separate family of types | Waiting changes a function's return type, so every trait needs a twin | Effects live in contracts. Closures, `Iterator` and `Drop` would carry `Needs` and `NeedsMut` |
 | `await` marks a wait but enforces nothing | The borrow checker has no notion of state lent between waits | The hold rule: a place reached through an accessor cannot be held across a call that needs its root exclusively |
 
 ### The 24 problems
 
 The problems are grouped by the choice that causes them. Notes on Rust's
 status are from the Rust project's [2026 "Just add async"
-roadmap](https://goals.rust-lang.org/2026/roadmap-just-add-async.html).
-Fourteen are gone, two become compile-time checks, seven are reduced and one
-remains.
+roadmap](https://goals.rust-lang.org/2026/roadmap-just-add-async.html). Twelve
+are gone, one becomes a compile-time check, ten are reduced and one remains.
+Three of those verdicts are conditional on an open problem, and the table says
+which. The Rust column describes stable Rust with its common runtimes. Rows
+14, 18, 19 and 21 are conventions of those runtimes and not requirements of
+the language, and a Rust library can avoid them with explicit handles and
+cooperative cancellation.
 
 | # | Problem | In Rust | In this design | Result |
 | --- | --- | --- | --- | --- |
 |  | **Async is a second world of types** |  |  |  |
 | 1 | Function colours | Sync code cannot call an `async fn` without a runtime. Libraries ship a blocking and an async version | One kind of function. "May suspend" is a contract entry, like "may allocate", and still spreads up signatures | Reduced |
-| 2 | Every abstraction is built twice | Async closures are stable but still hit wrong `Send` errors. Async trait methods have no dynamic dispatch. Async iteration is not a 2026 focus, and destructors are still synchronous | Traits carry `Needs` and `NeedsMut`. One `Iterator`, one closure family, one `Drop` | Gone |
+| 2 | Every abstraction is built twice | Async closures are stable but still hit wrong `Send` errors. Async trait methods have no dynamic dispatch. Async iteration is not a 2026 focus, and destructors are still synchronous | Traits carry `Needs` and `NeedsMut`, so there is one `Iterator`, one closure family and one `Drop`. Two limits remain. An adapter whose two parts both suspend asks for the token twice (P3). A trait whose result cannot carry an error has nowhere to report a cancellation | Reduced |
 | 3 | Recursion | A recursive `async fn` needs `Box::pin`, because its state would contain itself | A callee pushes its own record | Gone |
 | 4 | The `Send` bound problem | Generic code cannot say that a trait method's future is `Send`. Return type notation is not stable | No future type exists to bound | Gone |
 |  | **A computation is a value the caller holds** |  |  |  |
 | 5 | `Pin` | State machines refer to themselves, so they must not move after the first poll. Hand-written futures need pin projection and often `unsafe` | Records never move | Gone |
-| 6 | Inert futures | Nothing runs until polled. A missing `.await` does nothing, silently | A call runs. A spawned task is scheduled | Gone |
+| 6 | Inert futures | Nothing runs until polled. A missing `.await` does nothing, with only a compiler warning | A call runs. A spawned task is scheduled | Gone |
 | 7 | Futurelock | A task stops polling a future that holds a resource another of its futures needs. Seen with `select!` on `&mut future`, `FuturesUnordered` and buffered streams ([Oxide RFD 609](https://rfd.shared.oxide.computer/rfd/609)) | Every started computation is a scheduled task | Gone |
 | 8 | Size and copies | A future is as large as its largest state, with callees nested inline. Large futures are copied when moved or spawned and can overflow the stack | Records are laid out by liveness and never copied. Tasks with no bound pay chunk slack | Reduced |
 | 9 | Compile time and errors | Every `async fn` is its own anonymous type, nested in its callers' types. Auto-trait checks see through them, and errors print them | No state-machine types. Adds a liveness and layout pass per function that may suspend. Not measured | Reduced |
 |  | **Cancelling is dropping** |  |  |  |
-| 10 | Cancel safety | `select!`, timeouts and `try_join` drop the losers at whatever `await` they reached. Messages are lost, writes are cut short, invariants are left broken. No signature shows it ([Oxide RFD 400](https://rfd.shared.oxide.computer/rfd/400)) | A cancelled suspension returns an error. Linear values must be handled on that path | Checked |
-| 11 | No cleanup that waits | `Drop` is synchronous, so a destructor cannot flush, close gracefully or wait for the kernel | `drop` may need `Suspend` (RFC 0049) | Gone |
+| 10 | Cancel safety | `select!`, timeouts and `try_join` drop the losers at whatever `await` they reached. Messages are lost, writes are cut short, invariants are left broken. No signature shows it ([Oxide RFD 400](https://rfd.shared.oxide.computer/rfd/400)) | A cancelled suspension returns an error, and the callee chooses what to do. Linear values must be handled on that path. A value that may be discarded, a count of bytes written or a half-updated invariant can still be lost on `?` | Reduced. Checked for linear values |
+| 11 | No cleanup that waits | `Drop` is synchronous, so a destructor cannot flush, close gracefully or wait for the kernel | `drop` may need `Suspend`, if RFC 0049 is accepted and P8 is settled | Gone, conditionally |
 | 12 | Completion I/O cannot borrow | With io_uring the kernel may still write into a buffer after its future is dropped. APIs must take owned buffers | An operation holds its buffer until completion or acknowledged cancel | Gone |
-| 13 | The scoped task trilemma | Children cannot be concurrent, parallel and borrow from the parent all at once, because a future holding the scope can be leaked ([Boats, 2023](https://without.boats/blog/the-scoped-task-trilemma/)). Spawn needs `'static`, hence `Arc` everywhere | Tasks cannot leak, and a scope waits for its children | Gone |
+| 13 | The scoped task trilemma | Children cannot be concurrent, parallel and borrow from the parent all at once, because a future holding the scope can be leaked ([Boats, 2023](https://without.boats/blog/the-scoped-task-trilemma/)). Spawn needs `'static`, hence `Arc` everywhere | Tasks cannot leak, and a scope waits for its children. How a job holds a borrow of its parent's is not designed yet (P1) | Gone, if P1 is settled |
 | 14 | Detached tasks | Dropping a join handle detaches the task. Its error or panic is lost unless someone asks | No detach. Results are linear | Gone |
 |  | **Thread safety is a marker on the whole value** |  |  |  |
 | 15 | `Send + 'static` on spawn | One `Rc` or guard held across one `await` makes the whole future non-`Send`. The error appears at the spawn, far from the cause | No marker traits. Only thread-bound values are restricted, at their use | Reduced |
-| 16 | Mutex across `await` | A std guard held across a wait deadlocks or fails the `Send` check. The async mutex is slower and invites problem 10 | A thread-bound guard cannot cross a suspension that may migrate. Depends on the `Here(t)` design | Checked |
-| 17 | Wakers are always `Send + Sync` | A single-threaded runtime still pays for atomic reference counts on every wake | A same-thread wake is plain. A cross-thread wake handle is a separate type | Gone |
+| 16 | Mutex across `await` | A std guard held across a wait deadlocks or fails the `Send` check. The async mutex is slower and invites problem 10 | A thread-bound guard cannot cross a suspension that may migrate. Among the tasks of one thread, a blocking lock held across a suspension still deadlocks, unless taking it needs the right to block (P6) | Checked, conditionally |
+| 17 | Wakers are always `Send + Sync` | A single-threaded runtime must still supply a thread-safe waker. In common executors that means atomic reference counts when it is cloned and dropped | A same-thread wake is plain. A cross-thread wake handle is a separate type | Gone |
 |  | **The runtime is ambient** |  |  |  |
 | 18 | Runtime lock-in | Reactor, timers and spawn are found through thread-locals. I/O traits differ per runtime. A library built on one fails at run time under another | No ambient state, and std owns the traits. A library can still name one runtime's type | Reduced |
 | 19 | Nested runtimes | `block_on` inside async code panics or deadlocks | Starting a runtime blocks the thread, which a task under a scheduler has no permission to do | Gone |
 | 20 | Blocking calls | A blocking system call or a long computation stalls a worker thread. Nothing in a signature says "may block" | A blocking call needs a permission that a task under a scheduler lacks. Long computations are not caught | Reduced |
-| 21 | Non-determinism | Time, randomness and I/O are ambient, so deterministic simulation needs every library to opt in | Every effect needs an `io` value or `&Os`, so `Sim` covers any library that is not handed `&Os` | Gone |
+| 21 | Non-determinism | Time, randomness and I/O are ambient, so deterministic simulation needs every library to opt in | Every effect needs an `io` value or `&Os`, so single-threaded code that is not handed `&Os` is deterministic under `Sim`. The interleavings of a pool's threads are not covered | Reduced |
 |  | **Scheduling is cooperative and hidden** |  |  |  |
 | 22 | Starvation | There is no preemption. Fairness relies on manual yields and runtime budgets | No preemption. Unchanged | Remains |
 | 23 | Debugging | A backtrace shows the executor's poll stack. A suspended task has no stack to inspect | Real stacks while running, and a chain of calls per suspended task. Tooling still to build | Reduced |
@@ -1409,30 +1564,74 @@ Rust async has strengths that a replacement must keep.
 
 ## Costs this design adds
 
-Eight costs are new, and none of them is a soundness risk. The first four are
-felt by users, the rest by the implementation.
+Sixteen costs are new. N1 to N4 and N12 are felt in the code users write, N13
+to N16 in how a program behaves under load, and the rest by the
+implementation. They are separate from the open problems listed before the
+decisions. A cost is a price the design pays when it works, and an open
+problem is a place where it does not work yet.
 
 | # | Cost | Why it arises | Mitigation |
 | --- | --- | --- | --- |
-| N1 | Contracts carry the colour | `Suspend` appears in every signature that may suspend, and each std trait must decide whether it carries `Needs` | The token is found by type, so call sites do not change. Decide the list of polymorphic std traits once |
+| N1 | Contracts carry the colour | `Suspend` appears in every signature that may suspend, and each std trait must decide whether it carries `Needs` | The token is found by type, so call sites do not change once P2 is settled. Decide the list of polymorphic std traits once |
 | N2 | Suspensions are unmarked at the call site | There is no `await` | The checker enforces what the mark only signalled: no borrow of shared state crosses a suspension. Editors can show suspensions from contracts |
-| N3 | Cancellation is not prompt | A task that computes without suspending, or shields for long, delays its canceller. Rust's drop is immediate | Cancellation stays raised once set. `shield` requires a deadline. `Sim` and development builds report slow acknowledgements |
-| N4 | Every suspending call returns a `Result` | Cancellation arrives as a value, so error types must carry `Cancelled` | A std convention for error types. Needs its own design |
-| N5 | A branch is a task | Without a static bound, each branch of a `race` or join needs a record stack from the allocator | Inline child stacks for branches with a bound. Pooled record stacks otherwise |
+| N3 | Cancellation is not prompt | A task that computes without suspending, or shields for long, delays its canceller. In Rust, dropping a future that is not running ends it at once | Cancellation stays raised once set. `shield` requires a deadline. `Sim` and development builds report slow acknowledgements |
+| N4 | Cancellation is reported through `Result`, where there is one | Cancellation arrives as a value, so error types must carry `Cancelled`. An interface whose result has no room for it, such as `join`, `Iterator::next`, `drop` or a comparator, must absorb the cancellation or not suspend (P7, P8) | A std convention for error types. Needs its own design |
+| N5 | A branch is a task | Without a static bound, each branch of a `race` or join needs a record stack from the allocator. Even with inline storage, a branch pays for a control block, queue operations and a join, which a Rust combinator inside one task does not | Inline child stacks for branches with a bound. Pooled record stacks otherwise |
 | N6 | Tasks with no bound need a chunk policy | A first chunk that is too large wastes memory. One too small is crossed often, at about 21 ns a crossing in the spike | Chunks are kept once allocated. Declared bounds remove the question where they exist |
 | N7 | Backend burden | Link saving needs B1 and a check after register allocation. Re-entry adds a resume entry per function | Two strategies over one layout, chosen per backend |
 | N8 | A call that could suspend but does not still pays | About 0.5 ns per frame for the store and reload. It shows in tight loops over buffered I/O | Keep hot loops in functions that need no `Suspend`. Under re-entry, spill only on the pending path |
+| N9 | Compile time grows per instantiation | Whether a call may suspend is known only once the generic arguments are, so liveness, layout and the layout check run for each instantiation of a function that may suspend. Not measured | Measure on the compile-time benchmark before F1 is taken. Share one layout between instantiations whose suspending calls agree |
+| N10 | Finding the running task | `suspend` and `task.waker()` read the control block through a context register. Reserving a register costs all code that register. A thread-local costs a load at each use | Choose per target, and measure both in the F1 spike |
+| N11 | No value stays in a register across a call that may suspend | A resume restores only the links, so every live value is reloaded from its record afterwards. A loop around such a call loses register allocation across its iterations. N8 counts only the store and the reload | Under re-entry only the resumed path reloads. Keep hot loops in functions that need no `Suspend` |
+| N12 | Early exits are wordy | A `Join` handle is linear, so no `?` may sit between a spawn and its join, and a failed spawn hands back a job that must be dealt with | Open problem P10 |
+| N13 | Lazy start and acknowledged cancel add latency | In a local scope a child first runs when its parent next suspends. A canceller waits for every acknowledgement, and for a disk operation the kernel sets no bound on that wait | A pool scope can start a child on an idle thread at once. Measure both |
+| N14 | Memory stays at its high-water mark | A declared bound is reserved in full, and a chunk once grown is kept. A long-lived task that briefly needed a large record keeps it. The spike reported one figure per connection, not reserved and live bytes apart | Report reserved and live bytes separately. Return wholly unused chunks at a suspension |
+| N15 | Nothing bounds a burst or a turn | Spawning never suspends, so a producer can queue any number of children before one runs. A multishot source queues completions the same way. The loop's batch counts tasks and not time, so one long turn delays every completion behind it | A limit on a scope's children with a suspending wait for room, and a queue bound on multishot sources. Both need design. Measure tail latency before fixing the batch rule |
+| N16 | A suspension costs more the deeper the call chain | Link saving copies a pair of links per frame, and re-entry returns and re-enters through every frame. The spike measured a chain of four | Measure at several depths in the F1 spike, against Rust tasks and against Rust combinators inside one task |
 
-Two abilities are lost outright. A paused computation cannot be stored in a
+Three abilities are lost outright. A paused computation cannot be stored in a
 struct and polled by hand; sources and tasks replace that. A callback entered
-from foreign code cannot suspend, because foreign frames cannot be saved.
+from foreign code cannot suspend, because foreign frames cannot be saved. Many
+operations cannot be in flight inside one task at no cost per operation, as
+`FuturesUnordered` or `join_all` over a `Vec` allow in Rust; here each one is
+a task (N5). A fourth is in doubt. A foreign event loop, such as a GUI
+toolkit's, can drive tasks only if its callback holds `&mut Here(t)`, and
+where it would get one belongs to open problem P6.
 
 ## Decisions and open questions
+
+### Open problems
+
+Twelve places where the design does not hold yet. In each one, a sketch in
+this document does not check against the language rules as they stand, or a
+protocol is left unspecified. Each has a candidate fix, and none is decided.
+The rules cited from RFC 0003 (`fn.contract.determined`, `trust.import.roots`)
+and from RFC 0049 are themselves proposed. The last column names the decisions
+and the Rust problems that wait on each one.
+
+| # | Problem | Why it does not hold today | Candidate fix | Holds up |
+| --- | --- | --- | --- | --- |
+| P1 | A job cannot borrow from its parent | A `move` closure may not capture a place held by `&` or `&mut` (`fn.closure.move.capture`), so the job closures in the examples, which capture `io: &I`, are rejected. The entry traits carry no `Needs`, so a closure that borrows through a lent reference cannot implement them either. Nothing ties what a job borrows to the scope that runs it, so a loan that ends before the scope exits is not caught | Give the entry traits `Needs`. Have the scope hold what its jobs borrow until its exit. Hand shared values to a child as a parameter of its job, as `spawn` does in the async design record, where the runtime passes `io` to the child | F4, F13, problem 13 |
+| P2 | The task index cannot be inferred | A generic parameter that occurs only in a `needs` entry is explicit. The call must write it or pass the entry with `#`, and it is never taken from a permission in scope (`fn.contract.determined`). So `io.read(..)` cannot find `k` from the one `Suspend` in scope, as every call here assumes. `Here(t)` has the same gap wherever no parameter's type names `t` | Make `Suspend` a bare token with no index, which reverses F8. Or let such a parameter default to the index of the only matching permission in scope, which changes that rule | F8, every signature that suspends |
+| P3 | One token cannot serve two parts of an adapter | An adapter combines its parts' permissions as a tuple, and a tuple in which two parts borrow one permission exclusively is rejected (`gen.trait.perm.modes` in RFC 0049). A `map` over a suspending iterator with a suspending closure asks for `&mut Suspend(k)` twice | Let a permission tuple merge entries that name the same permission. The parts run one after the other, so each borrow ends before the next begins. This changes RFC 0049 | F2, problem 2 |
+| P4 | A scope's exit cannot suspend | `Scope::exit` needs only the scope's own token (`ops.using`). A task scope's exit waits for its children and a deadline's exit unlinks a timer entry, so they need `&mut Suspend(k)` or `&Here(t)`. An exit that suspends also puts a suspension at every `return`, `break` and `?` that leaves the block | Give `Scope` the associated `Needs` and `NeedsMut` that RFC 0049 gives `Drop`, and check each exit as the call it is | F4, F16 |
+| P5 | A driver's effects are missing from its callers' contracts | `fetch` needs only `&mut Suspend(k)`, but the driver behind `I` may need more. The blocking driver needs `&mut Here(t)` at each call. A kernel call needs `&Os` at each operation under `trust.import.roots`, not only when the driver is made. `Conn::close_now` reaches the kernel with neither | Carry them as `I::Needs` and `I::NeedsMut`, listed by every generic caller, with `Os` borrowed at each operation as `Heap` is. Or state that the driver value is the authority, and amend `trust.import.roots` to allow that | F11, F15, problem 21 |
+| P6 | `Here(t)` means two things | It says "this code runs on thread `t`", and it is also the right to block that thread. The loop needs the second exclusively while its suspended local tasks still hold the first shared, which no borrow expresses. A plain thread whose own task waits for a local child hangs if that suspension blocks the thread. Whether a short OS lock needs the right to block decides problem 16 | Split them: `&Here(t)` shared freely, and a separate linear right to block that the loop holds and never lends. Start a thread's own code as the first task of its loop. Both belong to the `Here(t)` design, which is parked | F9, F14, problems 16 and 19 |
+| P7 | `join` cannot be bounded | `join` ignores cancellation, so a deadline opened around it has no effect, and two tasks that were handed each other's handles wait forever. It returns the child's result bare, so it could not report a cancellation if it saw one | Tie a handle to the task that spawned it, so that joins form a tree. Under a fired scope, `join` cancels that child and keeps waiting for its result | F3, F13 |
+| P8 | A `drop` that suspends | Every block end, `break` and `?` that drops such a value becomes a suspension the reader cannot see. `drop` returns nothing, so it cannot report a cancellation and must shield itself or swallow it | Either a suspending `drop` shields itself with a deadline fixed by its type, or a value whose cleanup suspends is linear and closed by an explicit call, and no `drop` suspends. RFC 0049 allows both | F3, problem 11 |
+| P9 | The accessor for shared state is trusted, not checked | `open()` returns a place that none of its parameters roots, and mutates through shared borrows of the tokens. `core.check.accessor-def` rejects both. What makes it sound is a fact about scheduling: between two calls that need `&mut Suspend`, no other task of that thread runs | Declare it trusted with that fact as its stated condition, and index the cell by its thread. State the condition in the Lean model so that it can be checked later | The shared-state section |
+| P10 | An early exit with children still running | With a `Join` in hand, `?` does not check. A failed spawn hands back the job, and a closure that owns a linear value can be neither dropped nor taken apart, which is why the first example aborts. Whether a child may capture its scope to spawn siblings is not said | Reserve a child's storage in a step that can fail before anything is moved, and make the spawn itself unable to fail. Let the scope's exit join the handles whose results may be discarded | F13, cost N12 |
+| P11 | Waiters that outlive a migration | A task in a pool scope links a timer entry or an epoll waiter on one thread and may resume on another, where unlinking would touch the first thread's structures. Firing a scope must also reach every task under it, across threads | Keep a task on its thread while it has a waiter linked there, or send the unlink to the owning thread. Keep each scope's children on a list that a fire walks under a lock | F14, F16 |
+| P12 | The name `Scope` is taken | `Scope` is the trait that every `using` target implements (`ops.using`), so the task scope would be an `impl Scope for Scope` | Rename the task scope, for example `Tasks::local(..)`, `TaskScope` or `Nursery` | F13 |
+
+P1, P2 and P3 come first, because every example in this document depends on
+them.
 
 ### Decisions
 
 Sixteen decisions, in the order the document presents them. Each is proposed
-with a recommendation of yes, and none has been taken. C numbers refer to
+with a recommendation of yes, and none has been taken. Ten of them wait on an
+open problem above, which names them in its last column. C numbers refer to
 [Async as a library](async.md) and to its split-stack section in pull request 108.
 
 | # | Decision | Section | Note |
@@ -1458,11 +1657,6 @@ with a recommendation of yes, and none has been taken. C numbers refer to
 
 Language rules:
 
-- Can state shared by a thread's tasks be reached by an accessor rooted in a
-  token? This needs checking against `core.check.accessor` and the hold rule.
-- How does a `using` scope keep a borrowed permission for its whole block? If
-  the accessor rules cannot express it, a scope takes a closure instead, and
-  `return` and `?` inside it no longer leave the caller.
 - Which confinement rule keeps `Here` and `Suspend` from being lent to another
   task or thread? This is parked with the `Here(t)` design, as is the question
   of lock levels on the two tokens.
@@ -1471,8 +1665,6 @@ Language rules:
   form?
 - Is one `Os` root enough, or do the network, files and the clock each want
   their own?
-- `Suspend(k)` and `Here(t)` each add an identity index to signatures. Is a
-  short form wanted?
 - Which std traits carry `Needs`? `Ord`, `Hash` and formatting are the hard
   cases.
 - How do error types carry `Cancelled`?
@@ -1483,13 +1675,8 @@ Tasks and scheduling:
 
 - Does leaving a scope through `?` cancel the children, or only wait for them?
   As written it waits.
-- A job closure handed back by a failed spawn can only be retried or run in
-  place when its captures are linear, since they cannot be taken out. A named
-  job struct avoids that. Is that enough?
 - Should a child start at once instead of being queued? That runs the child to
   its first suspension, and makes `spawn` a suspension point.
-- Does a short OS lock inside a task under a scheduler need `&mut Here(t)`
-  like any blocking call, or a lighter rule?
 - Work-stealing needs cross-thread wake handles whose lifetime the threading
   study left open, and a forwarding policy for completions on per-thread
   rings. A handle that fires a cancel scope from another thread has the same
@@ -1514,7 +1701,16 @@ Implementation:
 - The order of steps inside `resume` and `suspend` is a sketch. The spike's
   code is not in the repository to compare against.
 - Are the loop's batch size and its timer structure fixed by std, or chosen by
-  the runtime?
+  the runtime? Either way the timer structure must link its entries in place,
+  as a pairing heap or a timing wheel does, because a heap kept in an array
+  would allocate on a wait.
+- The wait protocol has no executable model. A small Lean or TLA+ model of the
+  state word would check a wake before the register, a wake during a suspend,
+  a repeated wake, a cancellation during `join` and both orders of io_uring's
+  two completions, before any code is written.
+- No litmus cases exist for the open problems. Three would pin the first ones
+  down: a child that borrows across an early exit, two suspending adapters
+  that share one token, and a scope exit that suspends.
 
 ## Sources
 
