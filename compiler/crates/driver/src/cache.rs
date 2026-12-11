@@ -502,7 +502,9 @@ impl Stamps {
             return None;
         }
         let entries = records
-            .chunks_exact(28)
+            .as_chunks::<28>()
+            .0
+            .iter()
             .map(|record| {
                 let key: [u8; 16] = record[..16].try_into().unwrap();
                 let generation = u64::from_le_bytes(record[16..24].try_into().unwrap());
