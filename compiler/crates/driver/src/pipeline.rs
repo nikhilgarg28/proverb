@@ -603,11 +603,14 @@ pub fn load(
             .map(|(id, _)| proverb_types::typed_out::fn_path(&resolved, &checked.sigs, id));
         let width = options.target.pointer_width.bits();
         let library = timings.measure("std-load", || crate::sysroot::load(width))?;
-        let library_fns = crate::sysroot::checked_fns(&library);
+        let library_fns = crate::sysroot::checked_fns(&library.program);
         let (program, origins) = timings
             .measure("chapter13-frontend", || {
                 proverb_elab::from_source::chapter13_program_after(
-                    &resolved, &checked, width, &library,
+                    &resolved,
+                    &checked,
+                    &library.env,
+                    &library.program,
                 )
             })
             .map_err(|stop| {
