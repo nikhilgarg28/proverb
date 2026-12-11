@@ -422,6 +422,13 @@ fn corpus(root: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// What one run of a macro's code yielded, as recorded beside a program.
+#[derive(serde::Deserialize)]
+struct Recorded {
+    constants: Vec<proverb_typed::Lit>,
+    made: proverb_typed::Made,
+}
+
 pub fn compare(root: &Path, filter: Option<&str>, verbose: bool) -> bool {
     let exe = root.join("lean/.lake/build/bin/reference");
     if !exe.is_file() {
@@ -457,11 +464,27 @@ pub fn compare(root: &Path, filter: Option<&str>, verbose: bool) -> bool {
             return false;
         }
         let (before, templates) = typed_out::emit_before_placing(&resolved, &checked);
-        let after = typed_out::emit_all(&resolved, &checked);
+        // What each run of a macro's code yielded, recorded beside the
+        // program by the macro's path. No code is run here: a use whose
+        // run is not recorded is refused by both.
+        let recorded: std::collections::BTreeMap<String, Vec<Recorded>> =
+            fs::read_to_string(path.with_extension("runs.json"))
+                .ok()
+                .map(|text| serde_json::from_str(&text).expect("recorded runs are read"))
+                .unwrap_or_default();
+        let mut run = |m: &proverb_typed::Macro, constants: &[proverb_typed::Lit]| {
+            recorded
+                .get(&m.path)
+                .and_then(|runs| runs.iter().find(|r| r.constants == constants))
+                .map(|r| r.made.clone())
+                .ok_or_else(|| "a macro whose code was not run".to_string())
+        };
+        let mut after = typed_out::emit_unplaced(&resolved, &checked);
+        typed_out::place_macros(&templates, &mut after, &mut run);
         assert_eq!(before.len(), after.len());
         let mut decls = Vec::new();
         let mut placed = Vec::new();
-        for ((_, b), (_, a)) in before.iter().zip(&after) {
+        for ((_, b), (_, _, a)) in before.iter().zip(&after) {
             // a declaration with no tree before placement is not placement's
             let Ok(b) = b else { continue };
             decls.push(marked(b));
@@ -472,10 +495,14 @@ pub fn compare(root: &Path, filter: Option<&str>, verbose: bool) -> bool {
         }
         let macros: Vec<J> = templates
             .iter()
-            // no code of a macro is run here: a use of a macro that has
-            // code to run is refused by both
             .map(|(path, tree)| {
-                json!({ "path": path, "tree": tree.as_ref().ok().map(marked), "runs": [] })
+                let runs: Vec<J> = recorded
+                    .get(path)
+                    .into_iter()
+                    .flatten()
+                    .map(|r| json!({ "constants": marked(&r.constants), "made": marked(&r.made) }))
+                    .collect();
+                json!({ "path": path, "tree": tree.as_ref().ok().map(marked), "runs": runs })
             })
             .collect();
         cases.push(json!({ "name": name, "decls": decls, "macros": macros }));

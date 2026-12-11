@@ -1,0 +1,117 @@
+{
+  "code::pick": [
+    {
+      "constants": [
+        {
+          "bool": true
+        }
+      ],
+      "made": {
+        "template": {
+          "template": "code::pick::template#0",
+          "parts": [
+            {
+              "argument": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "constants": [
+        {
+          "bool": false
+        }
+      ],
+      "made": {
+        "template": {
+          "template": "code::pick::template#1",
+          "parts": [
+            {
+              "argument": 1
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "code::twice": [
+    {
+      "constants": [
+        {
+          "int": "0"
+        }
+      ],
+      "made": {
+        "template": {
+          "template": "code::twice::template#1",
+          "parts": [
+            {
+              "template": {
+                "template": "code::twice::template#0",
+                "parts": [
+                  {
+                    "argument": 0
+                  },
+                  {
+                    "argument": 0
+                  }
+                ]
+              }
+            },
+            {
+              "lit": {
+                "int": "1"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "code::sum": [
+    {
+      "constants": [
+        {
+          "int": "3"
+        }
+      ],
+      "made": {
+        "template": {
+          "template": "code::sum::template#1",
+          "parts": [
+            {
+              "template": {
+                "template": "code::sum::template#1",
+                "parts": [
+                  {
+                    "template": {
+                      "template": "code::sum::template#1",
+                      "parts": [
+                        {
+                          "template": {
+                            "template": "code::sum::template#0",
+                            "parts": []
+                          }
+                        },
+                        {
+                          "argument": 0
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "argument": 0
+                  }
+                ]
+              }
+            },
+            {
+              "argument": 0
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+//~ exit 43
+// Macros that run code of their own (RFC 0016, `macro.fn.code`,
+// `macro.template.splice`). The code runs once for each list of constant
+// arguments; what it yields is a tree of its templates, placed at the use.
+// `pick` chooses a template by a constant; `twice` builds one template
+// from another and places a value it computed as a literal; `sum` builds
+// a template in a loop.
+use std::macros::Expr;
+
+macro fn pick<T>(a: Expr<T>, b: Expr<T>, first: bool) -> Expr<T> {
+    if first { `$a` } else { `$b` }
+}
+
+macro fn twice(a: Expr<u32>, n: u32) -> Expr<u32> {
+    let doubled: Expr<u32> = `$a + $a`;
+    let k = if n < 100u32 { n + 1u32 } else { n };
+    `$doubled + $(k)`
+}
+
+macro fn sum(a: Expr<u32>, times: u32) -> Expr<u32> {
+    let mut all: Expr<u32> = `0u32`;
+    let mut i = 0u32;
+    while i < times {
+        all = `$all + $a`;
+        i = if i < 100u32 { i + 1u32 } else { times };
+    }
+    all
+}
+
+fn main() -> u32 {
+    let x = pick!(30u32, 2u32, true);
+    // the argument is placed three times: 2 + 2 + 2
+    let y = sum!(2u32, 3u32);
+    // 30 + 6 + (2 + 2 + 1) + 2
+    x + y + twice!(2u32, 0u32) + pick!(0u32, 2u32, false)
+}

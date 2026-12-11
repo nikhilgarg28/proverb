@@ -618,11 +618,40 @@ pub fn load(
         let library_fns = crate::sysroot::checked_fns(&library);
         let (program, origins) = timings
             .measure("chapter13-frontend", || {
-                proverb_elab::from_source::chapter13_program_after(
-                    &resolved, &checked, width, &library,
+                proverb_elab::from_source::chapter13_program_running(
+                    &resolved,
+                    &checked,
+                    width,
+                    &library,
+                    &mut crate::macro_code::MacroRun::new(&library_fns, options.threads),
                 )
             })
             .map_err(|stop| {
+                if let Some(stopped) = &stop.stopped
+                    && let Some(f) = resolved.world.files.get(stopped.file as usize)
+                {
+                    let file = &SourceFile {
+                        path: f.path.clone(),
+                        text: f.text.clone(),
+                        tree: f.parsed.tree.clone(),
+                    };
+                    let name = stopped.name.rsplit("::").next().unwrap_or(&stopped.name);
+                    let d = Diagnostic::new(
+                        Code(906),
+                        format!(
+                            "the macro `{name}` gives no code here: its code {}",
+                            stopped.how
+                        ),
+                        file.tree.node(stopped.node.0).span(),
+                        "this use",
+                    )
+                    .note(
+                        "a macro's code runs when the macro is used, within fixed bounds, \
+                         and must end with the code to place",
+                    );
+                    diagnostic(file, &d, options.json);
+                    return Failure::reported();
+                }
                 if let Some((file, node, help)) = &stop.unproved
                     && let Some(f) = resolved.world.files.get(*file as usize)
                 {

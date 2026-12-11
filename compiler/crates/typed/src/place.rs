@@ -924,7 +924,7 @@ impl<'f> Placer<'f, '_> {
                 for part in parts {
                     placed.push(match part {
                         Made::Lit(l) => Part::Lit(l.clone()),
-                        other => Part::Code(self.made(u, other, times)?),
+                        other => Part::Code(Box::new(self.made(u, other, times)?)),
                     });
                 }
                 self.parts -= 1;
@@ -984,7 +984,7 @@ impl<'f> Placer<'f, '_> {
         };
         for (p, part) in f.params.iter().zip(parts) {
             let code = match part {
-                Part::Code(code) => code,
+                Part::Code(code) => *code,
                 // a value is placed as its literal, of the type the
                 // template has there
                 Part::Lit(l) => Expr {
@@ -1036,6 +1036,6 @@ struct Use<'f> {
 
 /// What a splice of a template places.
 enum Part {
-    Code(Expr),
+    Code(Box<Expr>),
     Lit(Lit),
 }

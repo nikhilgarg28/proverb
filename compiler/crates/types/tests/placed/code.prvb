@@ -1,0 +1,35 @@
+// Macros that run code of their own. What each run yields is recorded in
+// `code.runs.json`, by the macro and the constant arguments: placement is
+// compared with its reference on those, and running is compared apart.
+use std::macros::Expr;
+
+macro fn pick<T>(a: Expr<T>, b: Expr<T>, first: bool) -> Expr<T> {
+    if first { `$a` } else { `$b` }
+}
+
+macro fn twice(a: Expr<u32>, n: u32) -> Expr<u32> {
+    let doubled: Expr<u32> = `$a + $a`;
+    let k = if n < 100u32 { n + 1u32 } else { n };
+    `$doubled + $(k)`
+}
+
+macro fn sum(a: Expr<u32>, times: u32) -> Expr<u32> {
+    let mut all: Expr<u32> = `0u32`;
+    let mut i = 0u32;
+    while i < times {
+        all = `$all + $a`;
+        i = if i < 100u32 { i + 1u32 } else { times };
+    }
+    all
+}
+
+fn f(n: u32) -> u32 {
+    let x = pick!(30u32, 2u32, true);
+    let y = sum!({ let m = n; m }, 3u32);
+    x + y + twice!(2u32, 0u32) + pick!(0u32, 2u32, false)
+}
+
+// no run is recorded for these constants: the use is refused
+fn g(n: u32) -> u32 {
+    sum!(n, 4u32)
+}

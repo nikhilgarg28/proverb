@@ -4039,6 +4039,20 @@ pub fn emit_all(resolved: &Resolved, checked: &crate::Checked) -> Vec<(u32, R<t:
     .collect()
 }
 
+/// [`emit_all`] before any use of a macro is placed, each declaration with
+/// its name as [`emit_std_named`] gives it: what [`place_macros`] takes.
+pub fn emit_unplaced(
+    resolved: &Resolved,
+    checked: &crate::Checked,
+) -> Vec<(u32, String, R<t::TypedDecl>)> {
+    emit_where(
+        resolved,
+        checked,
+        |file| !resolved.world.beside_std(file),
+        None,
+    )
+}
+
 /// The typed trees of the standard library's declarations, in the order
 /// of [`emit_all`]. The standard library is checked once, as a package of
 /// its own, and joined with each program after.

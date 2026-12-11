@@ -67,3 +67,76 @@ help: Establish the fact before this point with `needs` or an `assert`, or pass 
 ";
     assert!(stderr.contains(expected), "{stderr}");
 }
+
+/// A scratch directory holding `main.prvb`, with the standard library
+/// built for these tests.
+fn scratch(name: &str, source: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let built = proverb(Path::new(env!("CARGO_MANIFEST_DIR")), &["std", "build"]);
+    assert!(
+        built.status.success(),
+        "proverb std build failed:\n{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    std::fs::write(dir.join("main.prvb"), source).unwrap();
+    dir
+}
+
+fn report(dir: &Path) -> String {
+    let out = proverb(dir, &["check", "--chapter13", "main.prvb"]);
+    assert!(!out.status.success());
+    String::from_utf8_lossy(&out.stderr)
+        .replace(&format!("{}/", dir.display()), "")
+        .replace(&format!("{}/", dir.canonicalize().unwrap().display()), "")
+}
+
+/// A macro's own code is checked as any other (`macro.fn.code`): a proof
+/// it lacks is reported in the macro, once, whatever its uses.
+#[test]
+fn a_proof_the_code_of_a_macro_lacks_is_reported_in_the_macro() {
+    let dir = scratch(
+        "macro-code-unproved",
+        "use std::macros::Expr;\n\
+         \n\
+         macro fn bump(a: Expr<u32>, n: u32) -> Expr<u32> {\n    let k = n + 1u32;\n    `$a + $(k)`\n}\n\
+         \n\
+         fn main() -> u32 { bump!(1u32, 2u32) }\n",
+    );
+    let stderr = report(&dir);
+    let expected = "\
+error[P0312]: no fact in scope proves what this needs
+ --> main.prvb:4:9
+  |
+4 |     let k = n + 1u32;
+  |         ^ here
+help: Establish the fact with an `if` around it, or write its proof: a macro's own code is checked as any other.
+";
+    assert!(stderr.contains(expected), "{stderr}");
+}
+
+/// A run that passes a bound gives nothing to place: the use is the
+/// error (`macro.fn.code`).
+#[test]
+fn a_macro_whose_code_does_not_end_is_reported_at_the_use() {
+    let dir = scratch(
+        "macro-code-stopped",
+        "use std::macros::Expr;\n\
+         \n\
+         macro fn spin(a: Expr<u32>, n: u32) -> Expr<u32> {\n    let mut i = n;\n    while i < 5u32 { i = n; }\n    `$a + $(i)`\n}\n\
+         \n\
+         fn main() -> u32 { spin!(1u32, 2u32) }\n",
+    );
+    let stderr = report(&dir);
+    let expected = "\
+error[P0906]: the macro `spin` gives no code here: its code takes more than ten million steps
+ --> main.prvb:9:20
+  |
+9 | fn main() -> u32 { spin!(1u32, 2u32) }
+  |                    ^^^^^^^^^^^^^^^^^ this use
+  |
+  = a macro's code runs when the macro is used, within fixed bounds, and must end with the code to place
+";
+    assert!(stderr.contains(expected), "{stderr}");
+}
