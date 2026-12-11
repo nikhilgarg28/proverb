@@ -190,7 +190,7 @@ def larg : LArg KTm KTy → String
 def target (f : CoreSpec.Target KTm KTy) : String :=
   let head := match f.callee with
     | .fn g => g
-    | .member i args m => i ++ generics (args.map ty) [] ++ "::" ++ m
+    | .member i args m is => i ++ generics (args.map ty) (is.map term) ++ "::" ++ m
   head ++ generics (f.types.map ty) (f.indices.map term)
 
 /-- ` -> (x..)`, nothing when there is none. -/

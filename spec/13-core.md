@@ -833,7 +833,18 @@ taking the type it matches and each of their bounds holding there; every
 `a` occurs in the head. Two implementations of one trait whose heads unify,
 with their parameters renamed apart, are rejected, so at most one applies.
 Each function an implementation names takes `a..` first, as declared, and
-then the member's own parameters. A trait's supertraits are implemented for every type
+then the member's own parameters. A trait may take logical indices
+(`I<U..; t..>`), and so may an implementation (`impl<a..; i..>`); a call
+names the trait's indices with the trait (`I<T, U..; t..>::m`). An
+implementation is selected by types alone: its head's indices take no part
+in matching or in the overlap test. Each of `i..` occurs alone at an index
+position of its head, receiver, arguments or the trait's indices, and takes
+the term at the first such position where the head stands; every other index
+position of the head must then be that same term, or the implementation
+does not apply. A bound's indices are the trait's indices it brings; a
+receiver that is a type parameter implements `I` only at the indices of a
+bound it has. Each function an implementation names takes `i..` first among
+its logical parameters. A trait's supertraits are implemented for every type
 that implements it: an implementation of `I` for `T` is accepted only where
 each supertrait of `I` holds for `T` under the implementation's own
 parameters and bounds, and no trait is its own supertrait. A member with a
@@ -864,7 +875,13 @@ entries before it, so an implementation may state its contract with logic
 fns unfolded ([gen.trait.contract](07-generics.md)). A bound
 brings a variable of the interface at the bounded parameter, and an
 implementation gives a witness, which is checked to have the interface at
-its receiver, arguments and associated types. The kernel checks logical calls
+its receiver, arguments and associated types. The trait's indices are not
+among the interface's arguments: a logical member whose type mentions them
+takes them as its first arguments, so a witness serves every index of its
+uses. An implementation's index that only its receiver's or arguments'
+indices fix, not the trait's, is therefore not available to its logical
+members, since a model type carries no indices: a witness that mentions
+one is rejected. The kernel checks logical calls
 against their declarations and checks their definitions under the ordinary
 totality rules; an implementation is not evidence for its own unproved law.
 The interface and its witnesses exist only in the core: a program never
