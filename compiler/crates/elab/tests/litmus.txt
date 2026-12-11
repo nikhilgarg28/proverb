@@ -148,6 +148,17 @@ ops-using/using-in-loop.accept.prvb: 1 left out
 ops-using/using-key-escapes.reject.prvb: 1 left out
 ops-using/using-place-held.reject.prvb: 1 left out
 perm-record/declared.accept.prvb: 6 left out
+range-loops/for-range-bound-past.reject.prvb: 1 left out
+range-loops/for-range-bound.accept.prvb: 1 left out
+range-loops/not-restated.reject.prvb: P0200
+range-loops/range-ends-differ.reject.prvb: 1 left out
+range-loops/range-inclusive-value.reject.prvb: 1 left out
+range-loops/range-value.accept.prvb: 1 left out
+range-loops/restated-concrete.accept.prvb: 1 left out
+range-loops/restated-generic.reject.prvb: 3 left out
+range-loops/restated-stronger.reject.prvb: P0200
+range-loops/within-kept.accept.prvb: 6 left out
+range-loops/within-unproved.reject.prvb: 5 left out
 static-class/static-linear.reject.prvb: 1 left out
 static-mut/static-mut-acquire.accept.prvb: 2 left out
 static-mut/static-mut-initial-value.reject.prvb: 2 left out
@@ -229,6 +240,19 @@ types-param/linear-in-unmarked-param.reject.prvb: 1 left out
 types-param/param-used-twice.reject.prvb: 1 left out
 types-primitive/number-fixed-by-use.accept.prvb: core accepts
 types-primitive/unfixed-number-is-i32.accept.prvb: 1 left out
+unfold-term/body-term.accept.prvb: P0200
+unfold-term/body-unfold.accept.prvb: P0200
+unfold-term/equation-by-hole.accept.prvb: P0200 P0312
+unfold-term/fold-fact.accept.prvb: P0200
+unfold-term/no-equation-without-unfold.reject.prvb: P0312
+unfold-term/no-silent-open.reject.prvb: 1 left out
+unfold-term/open-fact.accept.prvb: 1 left out
+unfold-term/open-through-callee.reject.prvb: P0200
+unfold-term/open-wrong-application.reject.prvb: P0200
+unfold-term/restate-wrong-application.reject.prvb: P0200
+unfold-term/signature-lemma.accept.prvb: P0200
+unfold-term/signature-one-layer.reject.prvb: P0200
+unfold-term/signature-restated.accept.prvb: 6 left out
 values-alias/alias-as-accessor-result.accept.prvb: 3 left out
 values-alias/alias-index-frozen.accept.prvb: core accepts
 values-alias/alias-left-moved-out.reject.prvb: P0309
