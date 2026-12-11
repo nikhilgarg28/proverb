@@ -134,6 +134,24 @@ impl P<'_> {
     /// not named, at most once, and in a slice `rest @ ..` binds them
     /// (`ops.pat.slice`). Whether the list is one pattern with no `,` and
     /// no `..`, for telling `(p)` from `(p,)` and `(..)`.
+    /// `<S, _>` after `::` in a pattern: a name or `_` for each hidden
+    /// type or logical value of a trait value, in order.
+    fn any_names(&mut self) {
+        self.list(
+            Gt,
+            AnyNames,
+            "the names of the hidden types",
+            |p| p.at(Underscore) || p.at_type_start(),
+            |p| {
+                if p.at_any(&[Ident, Underscore]) && matches!(p.nth(1), Comma | Gt) {
+                    p.bump();
+                } else {
+                    p.expected("a name or `_` for each hidden type");
+                }
+            },
+        );
+    }
+
     fn positional_patterns(&mut self, close: crate::Kind, what: &str) -> bool {
         let mut rest = false;
         let mut count = 0;
@@ -226,17 +244,37 @@ impl P<'_> {
                 let absolute = self.explicit_modules && self.eat(ColonColon);
                 // before the body of a `using`, a `{` is the body's
                 let brace = self.nth(1) == LBrace && !self.no_struct;
-                let single = !absolute && !matches!(self.nth(1), ColonColon | LParen) && !brace;
+                // in a pattern `<` after a name always begins its type
+                // arguments: no comparison can stand there
+                let single =
+                    !absolute && !matches!(self.nth(1), ColonColon | LParen | Lt) && !brace;
                 self.bump();
                 if single {
                     // a new name, or a constant or variant with nothing in it
                     IdentPat
                 } else {
+                    if self.at(Lt) {
+                        self.generic_args();
+                    }
+                    // `::<S, _>` names the hidden types of a trait value
+                    // (`syntax.any.pattern`)
+                    let mut names = false;
                     while self.at(ColonColon) {
                         self.bump();
+                        if self.at(Lt) {
+                            self.any_names();
+                            names = true;
+                            break;
+                        }
                         if !self.expect(Ident, "a name") {
                             break;
                         }
+                        if self.at(Lt) {
+                            self.generic_args();
+                        }
+                    }
+                    if names && !self.at(LParen) {
+                        self.expected("`(` and the pattern of what the trait value holds");
                     }
                     match self.nth(0) {
                         LParen => {
