@@ -766,7 +766,9 @@ impl<'a> Emit<'a> {
             Kind::Tuple(l) => self.view.list(l).iter().all(|t| self.is_copy(*t)),
             Kind::Array(elem, _) => self.is_copy(elem),
             Kind::Adt(item, _) => self.sigs.adts.get(&item).is_some_and(|a| a.copy),
-            Kind::Param(i) => self.generics[i as usize].copy,
+            // a type a pattern opened (after the declaration's own
+            // generics) is not `Copy`: a binder's `Copy` bound is not built
+            Kind::Param(i) => self.generics.get(i as usize).is_some_and(|g| g.copy),
             _ => false,
         }
     }
