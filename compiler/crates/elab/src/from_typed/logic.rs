@@ -75,6 +75,11 @@ pub(super) struct Scope<'s> {
     /// its proposition is the one expected there (a `match`, a block):
     /// taken by the next term lowered, so it reaches only that one.
     goal: Option<c::Tm>,
+    /// The proofs a `rewrite` has bound again (`logic.rewrite.compare`):
+    /// the local, the depth of `binders` it is bound at, and its rewritten
+    /// proposition over the binders before it; the newest of a local is
+    /// its proposition, not the one it was declared with.
+    rewritten: Vec<(t::LocalId, usize, c::Tm)>,
 }
 
 /// The short name of the logic fn being defined, for a hole's message.
@@ -153,6 +158,7 @@ impl<'s> Scope<'s> {
             holes: None,
             interface: None,
             goal: None,
+            rewritten: vec![],
         }
     }
 
@@ -2320,7 +2326,9 @@ impl Types<'_> {
         let Some(((x, ty), rest)) = params.split_first() else {
             return self.term(body, s);
         };
-        let domain = self.logical_type(body.node, *ty)?;
+        // a parameter's type is reported at the parameter
+        let at = self.d_fn_local(body.node, *x).map_or(body.node, |l| l.node);
+        let domain = self.logical_type(at, *ty)?;
         let body = s.under(Some(*x), |s| self.lambda(rest, body, s))?;
         Ok(c::Tm::Lam {
             domain: Box::new(domain),
@@ -3203,7 +3211,12 @@ impl Types<'_> {
         }
         let mut lets = vec![];
         for (x, prop) in rebound {
-            let p = close_binders(&self.term(self.d.term(prop), s)?, n);
+            let p = match s.rewritten.iter().rev().find(|(l, ..)| *l == x) {
+                // already rewritten: its proposition at the depth it was bound
+                Some((_, depth, p)) => super::holes::shift(p, n - *depth as u32),
+                None => self.term(self.d.term(prop), s)?,
+            };
+            let p = close_binders(&p, n);
             if !super::search::occurs(&t_c, &p) {
                 continue;
             }
@@ -3254,9 +3267,12 @@ impl Types<'_> {
         };
         let shifted = |t: &c::Tm| super::holes::shift(t, i as u32);
         let goal = super::holes::shift(goal, 1);
+        s.rewritten.push((*x, s.binders.len(), shifted(ty)));
         let body = s.under(Some(*x), |s| {
             self.rebound(lets, i + 1, &goal, rest, tail, s)
-        })?;
+        });
+        s.rewritten.pop();
+        let body = body?;
         Ok(c::Tm::LetE {
             ty: Box::new(shifted(ty)),
             value: Box::new(shifted(value)),
