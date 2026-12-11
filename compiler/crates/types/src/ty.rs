@@ -6,7 +6,7 @@
 //! top (`Types`). Two types are equal exactly when their numbers are, once
 //! inference variables are resolved.
 
-use proverb_resolve::ItemId;
+use proverb_resolve::{FileId, ItemId};
 
 #[derive(
     Clone,
@@ -279,6 +279,11 @@ pub struct Interner {
     lists: Vec<Ty>,
     #[serde(skip)]
     list_map: FastMap<Vec<Ty>, List>,
+    /// Where each trait value type made here is first written: its file
+    /// and the closure-type node that names its binders. The checks of the
+    /// whole type that need every declaration (`gen.any.layout`) report
+    /// there, with the binders' names.
+    pub(crate) written: Vec<(Ty, FileId, u32)>,
 }
 
 impl Interner {
@@ -415,6 +420,12 @@ pub struct Types<'g> {
 }
 
 impl<'g> Types<'g> {
+    /// The trait value types this body wrote that the declarations do not
+    /// hold, with where each is first written.
+    pub(crate) fn written_here(&self) -> &[(Ty, FileId, u32)] {
+        &self.local.written
+    }
+
     pub fn new(global: &'g Interner) -> Types<'g> {
         Types {
             global,
@@ -548,6 +559,9 @@ pub trait Store {
     /// The `i`th type of a list.
     fn at(&self, l: List, i: usize) -> Ty;
 
+    /// Record where a trait value type is written, the first time.
+    fn written(&mut self, ty: Ty, file: FileId, node: u32);
+
     fn unit(&mut self) -> Ty {
         let l = self.mk_list(&[]);
         self.mk(Kind::Tuple(l))
@@ -640,6 +654,11 @@ impl Store for Interner {
     fn at(&self, l: List, i: usize) -> Ty {
         self.global_list(l)[i]
     }
+    fn written(&mut self, ty: Ty, file: FileId, node: u32) {
+        if !self.written.iter().any(|&(t, _, _)| t == ty) {
+            self.written.push((ty, file, node));
+        }
+    }
 }
 
 impl Store for Types<'_> {
@@ -654,5 +673,11 @@ impl Store for Types<'_> {
     }
     fn at(&self, l: List, i: usize) -> Ty {
         Types::list(self, l)[i]
+    }
+    fn written(&mut self, ty: Ty, file: FileId, node: u32) {
+        // a type the declarations hold was recorded with them
+        if ty.0 & LOCAL != 0 && !self.local.written.iter().any(|&(t, _, _)| t == ty) {
+            self.local.written.push((ty, file, node));
+        }
     }
 }

@@ -2409,11 +2409,18 @@ std/test/test.prvb:
   53:24 failure: TestFailure
   58:15 condition: bool
 app/main.prvb:
-  21:13 v: Any<|S: Show| -> Holder<S>>
-  25:16 v: Any<|S: Show| -> Holder<S>>
-  29:19 v: Any<|S: Show| -> (Holder<S>, u32)>
-  33:14 v: Any<|S: Source<Item = u32>| -> Holder<S>>
-  37:15 v: Any<|S: Show| -> Holder<Any<|S1: Source<Item = S>| -> Holder<S1>>>>
-  41:19 v: _
-  45:15 v: _
-  49:14 v: Any<|S: Into<u32>| -> Holder<S>>
+  31:13 v: Any<|S: Show| -> Holder<S>>
+  35:16 v: Any<|S: Show| -> Holder<S>>
+  39:19 v: Any<|S: Show| -> (Holder<S>, u32)>
+  43:14 v: Any<|S: Source<Item = u32>| -> Holder<S>>
+  47:15 v: Any<|S: Show| -> Holder<Any<|S1: Source<Item = S>| -> Holder<S1>>>>
+  51:19 v: _
+  55:15 v: _
+  59:14 v: Any<|S: Into<u32>| -> Holder<S>>
+  63:14 v: Any<|S: Show| -> (S, u32)>
+  67:15 v: Any<|S: Show| -> Inline<S>>
+  71:14 v: Any<|S: Show| -> Outer<S>>
+  75:23 v: Any<|S: Show| -> Ptr<Inline<S>>>
+  79:21 v: Any<|S: Source<Item = u32>| -> (Holder<S>, <S as Source>::Item)>
+  83:21 v: Any<|S: Show| -> (Holder<S>, Holder<Any<|S1: Show| -> Inline<(S1, u16)>>>)>
+  88:9 f: Option<Any<|S: Show| -> (u8, Inline<S>)>>

@@ -361,6 +361,11 @@ pub type SelectedMethod = (FnId, Option<ImplId>);
 pub struct Sigs {
     #[serde(skip)]
     pub(crate) checked_programs: crate::queries::CheckedPrograms,
+    /// Which parameters each run-time struct and enum holds inline
+    /// (`types.decl.finite`), for the bodies' trait value types
+    /// (`gen.any.layout`).
+    #[serde(skip)]
+    pub(crate) held_inline: crate::finite::HeldInline,
     /// How many files, from the first, the passes over every declaration
     /// have been through already: a prefix's (`TypesPrefix`). What those
     /// passes find of a declaration there reads only declarations there.
@@ -923,7 +928,9 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             }
         }
         let l = self.interner.mk_list(&binders);
-        self.mk(Kind::Any(l, body_ty))
+        let ty = self.mk(Kind::Any(l, body_ty));
+        self.interner.written(ty, self.file, form.index());
+        ty
     }
 
     /// The binder a token declares among those around: how many trait
@@ -3469,6 +3476,10 @@ fn merge(
                 ),
             "a run's signatures are in file order"
         );
+        let written: Vec<_> = from.written.iter().map(|&(t, f, n)| (mv(t), f, n)).collect();
+        for (t, f, n) in written {
+            Store::written(&mut out.interner, t, f, n);
+        }
         // One insertion at a time, never `extend`: a map's layout, and so
         // the order it is walked in, depends on how much it reserved.
         for (id, adt) in adts {
