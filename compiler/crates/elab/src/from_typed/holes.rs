@@ -10,7 +10,7 @@ use super::search;
 use proverb_core::chapter13 as c;
 
 /// A hole of a logic fn's body: its id and the node that leaves it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Hole {
     pub id: u32,
     pub node: proverb_typed::NodeId,
