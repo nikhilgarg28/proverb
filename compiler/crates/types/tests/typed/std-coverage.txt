@@ -1,5 +1,6 @@
-trees: 2018
+trees: 2023
 13: a declaration with a logical or const parameter
-9: a type of the standard library's permissions
+2: a proposition named by its declaration
+2: a type of the standard library's permissions
 2: a type parameter out of place
 2: a type this stage does not check yet
