@@ -1312,6 +1312,7 @@ pub mod fill;
 pub mod founded;
 pub mod kernel;
 pub mod print;
+pub mod shared;
 
 #[cfg(test)]
 mod tests;

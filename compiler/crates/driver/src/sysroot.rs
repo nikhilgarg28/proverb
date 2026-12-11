@@ -67,24 +67,10 @@ pub fn load(width: u32) -> Result<c::Program> {
     read_program(program).ok_or_else(|| missing("is damaged"))
 }
 
-/// A stored program. Proof terms nest far deeper than JSON readers allow by
-/// default, so the depth limit is off and the reading thread gets the
-/// stack the nesting needs.
-fn read_program(json: &[u8]) -> Option<c::Program> {
-    std::thread::scope(|s| {
-        std::thread::Builder::new()
-            .stack_size(1 << 30)
-            .spawn_scoped(s, || {
-                let mut de = serde_json::Deserializer::from_slice(json);
-                de.disable_recursion_limit();
-                let program = serde::Deserialize::deserialize(&mut de).ok()?;
-                de.end().ok()?;
-                Some(program)
-            })
-            .ok()?
-            .join()
-            .ok()?
-    })
+/// A stored program, in its form with shared subterms
+/// (`chapter13::shared`).
+fn read_program(stored: &[u8]) -> Option<c::Program> {
+    c::shared::from_slice(stored)
 }
 
 /// The names of the library's functions, whose bodies are checked
@@ -137,7 +123,7 @@ pub fn command(args: &[String]) -> ExitCode {
             }
         };
         let mut bytes = compiler.to_vec();
-        serde_json::to_writer(&mut bytes, &library).expect("a program serializes");
+        bytes.extend(c::shared::to_vec(&library).expect("a program serializes"));
         let path = dir.join(format!("std-{width}.core"));
         // Written whole, then moved in place, so a build never reads half.
         let part = path.with_extension("part");
