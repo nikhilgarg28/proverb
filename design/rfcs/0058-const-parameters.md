@@ -489,10 +489,13 @@ inside its declaration except to write types. That is the rule:
 checked for every `N`, and a specialized instance merely lets the
 optimizer drop one side. Which implementation `Tag<1>` has is settled at
 the use that writes the 1, outside any declaration that has `N`; inside
-one, `Tag<N>` has an implementation only if one exists for every `N`. This is decision C6. The alternative is
-to always specialize declarations with const parameters; it gives up
-"compiled once" in development builds for exactly the declarations that
-are most numerous in array code, and buys nothing the rule above forbids.
+one, `Tag<N>` has an implementation only if one exists for every `N`.
+
+The owner chose shared bodies (2026-12-11, decision C6) over always
+specializing declarations with const parameters. That alternative gives
+up "compiled once" in development builds for exactly the declarations
+that are most numerous in array code, and buys nothing the rule above
+forbids.
 
 ### One notion of compile-time code
 
@@ -513,9 +516,10 @@ are accepted, the sentences of `macro.fn.code` about what code runs and
 how far are replaced by a reference to `const.eval.code`,
 `const.eval.supplied` and `const.eval.bounds`. And a constant argument of
 a macro use (`macro.use.const`) is a constant expression in this RFC's
-sense, but that rule's limits are written over the argument's syntax (it
-bans `size_of` by name, which `slots = f()` gets around); they need
-restating over the code the argument reaches, in RFC 0016. The macros
+sense. That rule's limits were written over the argument's syntax (it
+banned `size_of` by name, which `slots = f()` got around); the macros
+thread restated them over the code the argument reaches on 2026-12-11,
+on RFC 0016's branch. The macros
 thread agreed to this split on 2026-12-11. Macro values such as `Expr`
 and `Type` are compile-time values of another kind: they are not
 `Literal` and enter the program only by being placed.
@@ -688,9 +692,8 @@ filled at startup.
 ## Unresolved questions
 
 Decisions are in [const-parameters](../../issues/const-parameters.md).
-C1 to C4 are decided. Open, each with its recommendation there: C5 (reach
-checked before running; blocks `const.eval.code`), C6 (shared bodies and
-no selection of code; blocks `gen.compile.const`), C7 (where a type too
+C1 to C4 and C6 are decided. Open, each with its recommendation there:
+C5 (reach checked before running; blocks `const.eval.code`), C7 (where a type too
 large for the target is rejected; blocks `types.layout.fits` and the
 erasure build), C8 (the bounds and the definition of bytes; blocks
 `const.eval.bounds`), C9 (`comptime` parameters; waits for the macros
@@ -722,10 +725,11 @@ comparison of the two:
 5. Constant evaluation: the reach check, the order of evaluation in the
    early pass shared with macros, the two new kinds of recorded
    dependency, and the evaluator of PR 174 behind today's folding of
-   operator expressions. The evaluator needs four changes first: the
-   target's integer widths, float values that can be copied, reading a
-   static through a handle, and a step for each element of an array of
-   elements with no scalar.
+   operator expressions. The evaluator needs four changes first: a step
+   for each element of an array of elements with no scalar, which the
+   macros build made on 2026-12-11, and the target's integer widths,
+   float values that can be copied and reading a static through a
+   handle, which it has started.
 6. `std`: the array functions that take a length.
 
 Acceptance of the build: the 98 cases give their verdicts; the
