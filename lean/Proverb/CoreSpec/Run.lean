@@ -194,13 +194,13 @@ def resolve (P : Kernel.Program) (fr : Frame) (f : Target KTm KTy) : M (Option (
   let types := f.types.map (close P fr)
   match f.callee with
   | .fn g => pure ((runtimeSig P g).map fun _ => (g, types))
-  | .member I args m =>
+  | .member I args m _ =>
     match args.map (close P fr) with
     | recv :: rest =>
       -- The implementation's function takes its parameters first; a member
       -- it names no function for is the trait's default, which takes the
       -- receiver and the trait's arguments first (`core.check.trait`).
-      let some (i, σ) := implAt P recv I rest | stuck "a member call P with no implementation"
+      let some (i, σ, _) := implAt P recv I rest | stuck "a member call P with no implementation"
       match i.members.lookup m with
       | some g =>
         let some ps := i.typeParams.mapM (fun q => σ.lookup q.name)
