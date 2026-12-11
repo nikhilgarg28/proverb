@@ -855,6 +855,20 @@ pub type Unadmitted = (String, String);
 /// The kernel environment of a program's inductive types and definitions,
 /// in order; an error names the first declaration not admitted.
 fn admit(program: &Program) -> Result<CheckedLogicEnv, Unadmitted> {
+    admit_after(program, &|_| false)
+}
+
+/// The admitted environment of a program's own logical declarations.
+pub(crate) fn admitted(program: &Program) -> Result<CheckedLogicEnv, Unadmitted> {
+    admit(program)
+}
+
+/// [`admit`], with the definitions `checked` names (a library checked
+/// when it was built) taken as checked.
+fn admit_after(
+    program: &Program,
+    checked: &dyn Fn(&str) -> bool,
+) -> Result<CheckedLogicEnv, Unadmitted> {
     let mut env = CheckedLogicEnv::with_inductives(&program.inductives, vec![]).map_err(|e| {
         (
             String::new(),
@@ -862,9 +876,12 @@ fn admit(program: &Program) -> Result<CheckedLogicEnv, Unadmitted> {
         )
     })?;
     for d in &program.definitions {
-        env = env
-            .with_definition(d.clone())
-            .map_err(|e| (d.name.clone(), format!("`{}` is not admitted: {e}", d.name)))?;
+        let admitted = if checked(&d.name) {
+            env.admit_checked(d.clone())
+        } else {
+            env.admit(d.clone())
+        };
+        admitted.map_err(|e| (d.name.clone(), format!("`{}` is not admitted: {e}", d.name)))?;
     }
     Ok(env)
 }
@@ -1320,6 +1337,16 @@ impl<'p> Kernel<'p> {
         Kernel {
             program,
             env: Rc::new(RefCell::new(admit(program))),
+            scope: vec![],
+        }
+    }
+
+    /// A kernel whose definitions `checked` names are a library's,
+    /// checked when it was built, and admitted without checking again.
+    pub fn new_after(program: &'p Program, checked: &dyn Fn(&str) -> bool) -> Kernel<'p> {
+        Kernel {
+            program,
+            env: Rc::new(RefCell::new(admit_after(program, checked))),
             scope: vec![],
         }
     }
@@ -2073,6 +2100,12 @@ impl<'p> Kernel<'p> {
             .with_env(|env| env.whnf_opaque_in_context(&types, &lowered))
             .ok()?;
         (w != lowered).then(|| embed_named(&w, &names, 0))
+    }
+
+    /// The standard library's `pow` (language item `logic.pow`), where
+    /// the program names one.
+    pub fn lang_pow(&self) -> Option<&str> {
+        self.program.lang.pow_name()
     }
 
     pub fn snap(&self, t: &Ty) -> LogicalTy {

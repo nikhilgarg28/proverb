@@ -3942,10 +3942,10 @@ pub fn prim_value(
             _ => None,
         };
     }
-    // Signed, the bits are those of the unsigned operation on the operands'
-    // bits (`Int.toBits`), read back as a signed value (`Int.ofBits`, which
-    // fits by `Int.ofBits_fits`); it overflows when the mathematical result
-    // is outside the type.
+    // Signed, the result is the mathematical one `e` wrapped into the type,
+    // `((e + h) % 2h + 2h) % 2h - h` with `h = 2^(W-1)`, as the `ops.int`
+    // wrapping rules state it, which fits by `Int.wrap_fits`; it overflows
+    // when `e` is outside the type.
     if let (
         I::Arith {
             op,
@@ -3971,43 +3971,52 @@ pub fn prim_value(
         let (wb, sb) = int_of(tb)?;
         let lim = pow2(w);
         let half = pow2(w - 1);
-        let bits = |x: Tm| apps(c("Int.toBits", &[]), [lim.clone(), x]);
         let (x, y) = (int_model(w, true, a), int_model(wb, sb, b));
         let same = wb == w && sb;
-        let (s, exact) = match op {
-            A::Add if same => (
-                apps(c("Nat.add", &[]), [bits(x.clone()), bits(y.clone())]),
-                apps(c("Int.add", &[]), [x, y]),
-            ),
-            A::Sub if same => (
-                apps(
-                    c("Nat.sub", &[]),
-                    [
-                        apps(c("Nat.add", &[]), [bits(x.clone()), lim.clone()]),
-                        bits(y.clone()),
-                    ],
-                ),
-                apps(c("Int.sub", &[]), [x, y]),
-            ),
-            A::Mul if same => (
-                apps(c("Nat.mul", &[]), [bits(x.clone()), bits(y.clone())]),
-                apps(c("Int.mul", &[]), [x, y]),
-            ),
-            A::Shl if !sb => (
-                apps(c("Nat.mul", &[]), [bits(x.clone()), two(y.clone())?]),
-                apps(c("Int.mul", &[]), [x, int_of_nat(two(y)?)]),
-            ),
+        let exact = match op {
+            A::Add if same => apps(c("Int.add", &[]), [x, y]),
+            A::Sub if same => apps(c("Int.sub", &[]), [x, y]),
+            A::Mul if same => apps(c("Int.mul", &[]), [x, y]),
+            A::Shl if !sb => apps(c("Int.mul", &[]), [x, int_of_nat(two(y)?)]),
             _ => return None,
         };
         let (domain, range) = super::kernel::int_parts(w, true).ok()?;
-        let r = apps(c("Nat.mod", &[]), [s, lim.clone()]);
+        let z = apps(c("Int.add", &[]), [exact.clone(), int_of_nat(half.clone())]);
+        let mod_m = |t: Tm| apps(c("Int.tmod", &[]), [t, int_of_nat(lim.clone())]);
+        let wrapped = apps(
+            c("Int.sub", &[]),
+            [
+                mod_m(apps(
+                    c("Int.add", &[]),
+                    [mod_m(z.clone()), int_of_nat(lim.clone())],
+                )),
+                int_of_nat(half.clone()),
+            ],
+        );
+        let one = apps(
+            c("Nat.ble.sound", &[]),
+            [
+                nat(1),
+                half.clone(),
+                apps(c("Eq.refl", &[1]), [c("Bool", &[]), c("Bool.true", &[])]),
+            ],
+        );
         let value = apps(
             c("PSigma.mk", &[1, 0]),
             [
                 embed(&domain),
                 embed(&range),
-                apps(c("Int.ofBits", &[]), [half.clone(), r.clone()]),
-                apps(c("Int.ofBits_fits", &[]), [half.clone(), r]),
+                wrapped,
+                apps(
+                    c("Int.wrap_fits", &[]),
+                    [
+                        half.clone(),
+                        lim.clone(),
+                        apps(c("Eq.refl", &[1]), [c("Nat", &[]), lim]),
+                        one,
+                        z,
+                    ],
+                ),
             ],
         );
         if mode == Wrapping {
@@ -4528,7 +4537,7 @@ fn check_program_bodies(
         }
         None => Err(e),
     };
-    let mut k = Kernel::new(p);
+    let mut k = Kernel::new_after(p, checked);
     if let Some((decl, why)) = k.admission_error() {
         return Err(CoreError::new(Rule::SyntaxDecls, why).in_decl(&decl));
     }

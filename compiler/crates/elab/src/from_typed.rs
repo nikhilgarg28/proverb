@@ -1352,7 +1352,11 @@ pub(crate) fn fill_definitions(
     .linked_after(base);
     search.fns.clear();
     search.bodies.clear();
-    let mut k = c::kernel::Kernel::new(&search);
+    // the base's definitions are checked (the prelude, or a library
+    // checked when it was built, whose proofs it does not keep), and the
+    // checker admits the program again on its own
+    let base_names: BTreeSet<&str> = base.definitions.iter().map(|d| d.name.as_str()).collect();
+    let mut k = c::kernel::Kernel::new_after(&search, &|n| base_names.contains(n));
     let names: BTreeSet<String> = p
         .definitions
         .iter()

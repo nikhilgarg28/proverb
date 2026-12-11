@@ -12,9 +12,6 @@ impl std::lifetime::impl#4	uses: it uses `std::lifetime::impl#4::comm`, which is
 impl std::ops::impl#0	uses: it uses `std::ops::impl#0::fail`, which is not covered
 impl std::ops::impl#1	elaboration: a logical member at a type without a model is not supported yet
 impl std::option::Option	uses: it uses `std::option::Option::get`, which is not covered
-impl std::option::impl#1	uses: it uses `std::option::impl#1::eq`, which is not covered
-impl std::option::impl#2	uses: it needs `std::option::impl#1`, its type's implementation of a supertrait, which is not covered
-impl std::option::impl#3	uses: it needs `std::option::impl#1`, its type's implementation of a supertrait, which is not covered
 impl std::option::impl#4	uses: it uses `std::option::impl#4::cmp`, which is not covered
 impl std::perm::impl#1	typed trees: a declaration with a logical or const parameter
 impl std::prim::impl#0	uses: it uses `std::prim::impl#0::rotate_left`, which is not covered
@@ -101,9 +98,6 @@ impl std::prim::impl#302	uses: it uses `std::prim::impl#302::not_value_eq`, whic
 impl std::prim::impl#303	uses: it uses `std::prim::impl#303::rotate_left`, which is not covered
 impl std::prim::impl#328	uses: it uses `std::prim::impl#328::not`, which is not covered
 impl std::prim::impl#329	uses: it uses `std::prim::impl#329::not_value_eq`, which is not covered
-impl std::result::impl#1	uses: it uses `std::result::impl#1::eq`, which is not covered
-impl std::result::impl#2	uses: it needs `std::result::impl#1`, its type's implementation of a supertrait, which is not covered
-impl std::result::impl#3	uses: it needs `std::result::impl#1`, its type's implementation of a supertrait, which is not covered
 impl std::result::impl#4	uses: it uses `std::result::impl#4::cmp`, which is not covered
 fn std::lifetime::read	typed trees: a declaration with a logical or const parameter
 fn std::lifetime::Ref::get	typed trees: a declaration with a logical or const parameter
@@ -154,7 +148,6 @@ fn std::ops::impl#0::fail	the chapter 13 checker: std::ops::impl#0::fail does no
 fn std::ops::impl#1::weaken	uses: it uses `std::ops::impl#1`, which is not covered
 fn std::ops::impl#1::fail	uses: it uses `std::ops::impl#1`, which is not covered
 fn std::option::Option::get	typed trees: an accessor
-fn std::option::impl#1::eq	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::option::impl#4::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::perm::impl#1::create	typed trees: a type this stage does not check yet
 fn std::perm::impl#1::validate	typed trees: a type of the standard library's permissions
@@ -162,14 +155,6 @@ fn std::perm::impl#1::split	typed trees: a type of the standard library's permis
 fn std::perm::impl#1::join	typed trees: a type of the standard library's permissions
 fn std::perm::impl#1::update	typed trees: a type of the standard library's permissions
 fn std::perm::impl#1::validate_two	typed trees: a type of the standard library's permissions
-fn std::prim::impl#0::wrapping_add	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#0::overflowing_add	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#0::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#0::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#0::wrapping_mul	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#0::overflowing_mul	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#0::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#0::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#0::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#0::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#0::from_le_bytes	elaboration: the model of a value of this type is not supported yet
@@ -196,14 +181,6 @@ fn std::prim::impl#27::bitor_assign_ok_eq	uses: it uses `std::prim::impl#22`, wh
 fn std::prim::impl#27::bitxor_ok_eq	uses: it uses `std::prim::impl#23`, which is not covered
 fn std::prim::impl#27::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#24`, which is not covered
 fn std::prim::impl#27::not_value_eq	uses: it uses `std::prim::impl#26`, which is not covered
-fn std::prim::impl#28::wrapping_add	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#28::overflowing_add	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#28::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#28::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#28::wrapping_mul	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#28::overflowing_mul	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#28::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#28::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#28::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#28::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#28::from_le_bytes	elaboration: the model of a value of this type is not supported yet
@@ -230,14 +207,6 @@ fn std::prim::impl#55::bitor_assign_ok_eq	uses: it uses `std::prim::impl#50`, wh
 fn std::prim::impl#55::bitxor_ok_eq	uses: it uses `std::prim::impl#51`, which is not covered
 fn std::prim::impl#55::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#52`, which is not covered
 fn std::prim::impl#55::not_value_eq	uses: it uses `std::prim::impl#54`, which is not covered
-fn std::prim::impl#56::wrapping_add	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#56::overflowing_add	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#56::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#56::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#56::wrapping_mul	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#56::overflowing_mul	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#56::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#56::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#56::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#56::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#56::from_le_bytes	elaboration: the model of a value of this type is not supported yet
@@ -264,14 +233,6 @@ fn std::prim::impl#83::bitor_assign_ok_eq	uses: it uses `std::prim::impl#78`, wh
 fn std::prim::impl#83::bitxor_ok_eq	uses: it uses `std::prim::impl#79`, which is not covered
 fn std::prim::impl#83::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#80`, which is not covered
 fn std::prim::impl#83::not_value_eq	uses: it uses `std::prim::impl#82`, which is not covered
-fn std::prim::impl#84::wrapping_add	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#84::overflowing_add	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#84::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#84::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#84::wrapping_mul	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#84::overflowing_mul	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#84::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#84::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#84::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#84::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#84::from_le_bytes	elaboration: the model of a value of this type is not supported yet
@@ -298,14 +259,6 @@ fn std::prim::impl#111::bitor_assign_ok_eq	uses: it uses `std::prim::impl#106`, 
 fn std::prim::impl#111::bitxor_ok_eq	uses: it uses `std::prim::impl#107`, which is not covered
 fn std::prim::impl#111::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#108`, which is not covered
 fn std::prim::impl#111::not_value_eq	uses: it uses `std::prim::impl#110`, which is not covered
-fn std::prim::impl#112::wrapping_add	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#112::overflowing_add	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#112::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#112::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#112::wrapping_mul	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#112::overflowing_mul	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#112::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#112::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#112::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#112::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#112::from_le_bytes	elaboration: the model of a value of this type is not supported yet
@@ -332,14 +285,6 @@ fn std::prim::impl#139::bitor_assign_ok_eq	uses: it uses `std::prim::impl#134`, 
 fn std::prim::impl#139::bitxor_ok_eq	uses: it uses `std::prim::impl#135`, which is not covered
 fn std::prim::impl#139::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#136`, which is not covered
 fn std::prim::impl#139::not_value_eq	uses: it uses `std::prim::impl#138`, which is not covered
-fn std::prim::impl#140::wrapping_add	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#140::overflowing_add	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#140::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#140::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#140::wrapping_mul	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#140::overflowing_mul	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#140::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#140::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#140::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#140::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#140::from_le_bytes	elaboration: the model of a value of this type is not supported yet
@@ -432,5 +377,4 @@ fn std::prim::impl#303::from_ne_bytes	elaboration: the model of a value of this 
 fn std::prim::impl#303::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#328::not	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#329::not_value_eq	uses: it uses `std::prim::impl#328`, which is not covered
-fn std::result::impl#1::eq	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::result::impl#4::cmp	the chapter 13 checker: no fact in scope proves what the hole needs

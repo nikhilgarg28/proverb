@@ -501,32 +501,30 @@ def primValue (pow : Option String) (i : Intrinsic) (ins : List (String × CTy K
       if mode == .wrapping then value else
       .record (.record "()" (.ofList [("0", .scalar (intTy w false)), ("1", .scalar boolTy)]))
         (.ofList [value, over])
-  -- Signed, the bits are those of the unsigned operation on the operands'
-  -- bits (`Int.toBits`), read back as a signed value (`Int.ofBits`, which
-  -- fits by `Int.ofBits_fits`); it overflows when the mathematical result
-  -- is outside the type.
+  -- Signed, the result is the mathematical one `e` wrapped into the type,
+  -- `((e + h) % 2h + 2h) % 2h - h` with `h = 2^(W-1)`, as the `ops.int`
+  -- wrapping rules state it, which fits by `Int.wrap_fits`; it overflows
+  -- when `e` is outside the type.
   | .arith op mode, [(a, .int w true _), (b, .int w' sb _)], _ =>
     if mode == .proved || w == 0 then none else
     let lim : KTm := .nat (2 ^ w)
     let half : KTm := .nat (2 ^ (w - 1))
-    let bits (x : KTm) : KTm := apps (c "Int.toBits") [lim, x]
     let (x, y) := (intModel w true a, intModel w' sb b)
-    let parts : Option (KTm × KTm) := match op, sb with
-      | .add, true => if w != w' then none else
-        some (apps (c "Nat.add") [bits x, bits y], apps (c "Int.add") [x, y])
-      | .sub, true => if w != w' then none else
-        some (apps (c "Nat.sub") [apps (c "Nat.add") [bits x, lim], bits y], apps (c "Int.sub") [x, y])
-      | .mul, true => if w != w' then none else
-        some (apps (c "Nat.mul") [bits x, bits y], apps (c "Int.mul") [x, y])
-      | .shl, false => pow.map fun p =>
-        (apps (c "Nat.mul") [bits x, two p y],
-          apps (c "Int.mul") [x, .app (c "Int.ofNat") (two p y)])
+    let exact : Option KTm := match op, sb with
+      | .add, true => if w != w' then none else some (apps (c "Int.add") [x, y])
+      | .sub, true => if w != w' then none else some (apps (c "Int.sub") [x, y])
+      | .mul, true => if w != w' then none else some (apps (c "Int.mul") [x, y])
+      | .shl, false => pow.map fun p => apps (c "Int.mul") [x, .app (c "Int.ofNat") (two p y)]
       | _, _ => none
-    parts.map fun (s, exact) =>
+    exact.map fun exact =>
       let (domain, range) := intParts w true
-      let r := apps (c "Nat.mod") [s, lim]
-      let value := apps (c "PSigma.mk" [1, 0]) [embed domain, embed range,
-        apps (c "Int.ofBits") [half, r], apps (c "Int.ofBits_fits") [half, r]]
+      let z := apps (c "Int.add") [exact, .app (c "Int.ofNat") half]
+      let modM (t : KTm) := apps (c "Int.tmod") [t, .app (c "Int.ofNat") lim]
+      let wrapped := apps (c "Int.sub")
+        [modM (apps (c "Int.add") [modM z, .app (c "Int.ofNat") lim]), .app (c "Int.ofNat") half]
+      let one := apps (c "Nat.ble.sound") [.nat 1, half, apps (c "Eq.refl" [1]) [c "Bool", c "Bool.true"]]
+      let value := apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, wrapped,
+        apps (c "Int.wrap_fits") [half, lim, apps (c "Eq.refl" [1]) [c "Nat", lim], one, z]]
       if mode == .wrapping then value else
       let over := apps (c "Bool.or")
         [apps (c "Int.blt") [exact, intLit (-(2 ^ (w - 1) : Int))], apps (c "Int.ble") [.app (c "Int.ofNat") half, exact]]
