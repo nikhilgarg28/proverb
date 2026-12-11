@@ -1369,6 +1369,7 @@ pub mod error;
 pub mod fill;
 pub mod founded;
 pub mod kernel;
+pub mod mentions;
 pub mod print;
 
 #[cfg(test)]

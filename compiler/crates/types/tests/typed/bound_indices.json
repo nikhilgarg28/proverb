@@ -66,10 +66,10 @@
 {
   "path": 0,
   "paths": [
-    "bound_indices::impl#0",
+    "bound_indices::impl#bde8c088",
     "bound_indices::Sure",
     "bound_indices::Proved",
-    "bound_indices::impl#0::weaken"
+    "bound_indices::impl#bde8c088::weaken"
   ],
   "file": 0,
   "node": 106,
@@ -308,7 +308,7 @@
 {
   "path": 0,
   "paths": [
-    "bound_indices::impl#0::weaken"
+    "bound_indices::impl#bde8c088::weaken"
   ],
   "file": 0,
   "node": 138,

@@ -14,11 +14,15 @@ mod defaults;
 mod finite;
 mod foreign;
 mod founded;
+pub mod identity;
 pub mod items;
+pub mod keys;
 mod members;
 mod projection;
 mod queries;
+pub mod record;
 pub mod replay;
+mod specs;
 pub mod ty;
 pub mod typed_out;
 
@@ -67,6 +71,53 @@ pub struct Checked {
     pub structs: FastMap<ItemId, Body>,
     /// Present for bodies checked with source artifact reuse.
     pub revisions: Vec<Option<replay::Revision>>,
+    /// The identities stored results are filed under, when checked with
+    /// source artifact reuse.
+    pub identities: Option<std::sync::Arc<identity::Identities>>,
+    /// What the stages after type checking key their results by, when
+    /// checked with source artifact reuse (RFC 0056).
+    pub incremental: Option<Incremental>,
+}
+
+/// The revisions of this build and, for each function, the keys its typed
+/// body's stored entry recorded.
+pub struct Incremental {
+    revisions: replay::Revisions,
+    layouts: replay::Revision,
+    impl_equalities: bool,
+    body_keys: Vec<Option<Vec<keys::Key>>>,
+    /// each function's content hash, where its body was checked
+    contents: Vec<Option<replay::Revision>>,
+}
+
+impl Checked {
+    /// The current revisions of recorded dependencies, for a later stage
+    /// (RFC 0056); none without source artifact reuse.
+    pub fn current<'a>(&'a self, resolved: &'a Resolved) -> Option<keys::Current<'a>> {
+        let incremental = self.incremental.as_ref()?;
+        Some(keys::Current::new(
+            resolved,
+            &incremental.revisions,
+            &self.sigs,
+            incremental.layouts,
+            incremental.impl_equalities,
+        ))
+    }
+
+    /// The content hash of function `id`'s text, if its body was checked
+    /// with source artifact reuse.
+    pub fn content(&self, id: FnId) -> Option<replay::Revision> {
+        *self.incremental.as_ref()?.contents.get(id.0 as usize)?
+    }
+
+    /// The keys function `id`'s typed body was stored under, if it was.
+    pub fn body_keys(&self, id: FnId) -> Option<&[keys::Key]> {
+        self.incremental
+            .as_ref()?
+            .body_keys
+            .get(id.0 as usize)?
+            .as_deref()
+    }
 }
 
 /// Check the bodies of every function of the packages on `threads` threads
@@ -112,14 +163,21 @@ pub fn check_with_cache(
     threads: usize,
     target: proverb_target::Target,
     cache: &dyn replay::SourceCache,
+    verify: bool,
 ) -> (Checked, SourceReuse) {
-    run(resolved, threads, true, target, Some(cache))
+    run(resolved, threads, true, target, Some((cache, verify)))
 }
 
 #[derive(Default)]
 pub struct SourceReuse {
     pub signatures: replay::Reuse,
     pub bodies: replay::Reuse,
+    /// With verification (`--verify-incremental`, RFC 0056): each function
+    /// whose reused body differs from the one computed afresh.
+    pub differs: Vec<FnId>,
+    /// With verification: each file whose reused signatures differ from
+    /// those collected afresh.
+    pub signatures_differ: Vec<FileId>,
 }
 
 fn run(
@@ -127,17 +185,28 @@ fn run(
     threads: usize,
     locals: bool,
     target: proverb_target::Target,
-    cache: Option<&dyn replay::SourceCache>,
+    cache: Option<(&dyn replay::SourceCache, bool)>,
 ) -> (Checked, SourceReuse) {
-    let revisions = cache.map(|_| replay::Revisions::new(resolved, target));
-    let incremental = cache.zip(revisions.as_ref());
-    let (mut sigs, signatures) = if incremental.is_some() {
-        items::collect_with_cache(resolved, threads, incremental)
+    let verify = cache.is_some_and(|(_, verify)| verify);
+    let cache = cache.map(|(cache, _)| cache);
+    // every declaration's identity: what stored results are filed under
+    // and what keeps the names of nested functions and implementations
+    // apart (RFC 0056)
+    let identities = std::sync::Arc::new(identity::Identities::new(&resolved.world));
+    let table = cache.map(|_| replay::Revisions::new(resolved, target, identities.clone()));
+    let incremental = cache.zip(table.as_ref());
+    let (mut sigs, signatures, signatures_differ) = if incremental.is_some() {
+        items::collect_with_cache(resolved, threads, incremental, verify)
     } else {
-        (items::collect(resolved, threads), replay::Reuse::default())
+        (
+            items::collect(resolved, threads),
+            replay::Reuse::default(),
+            Vec::new(),
+        )
     };
     sigs.target = target;
-    let reader = Reader { resolved };
+    sigs.identities = identities.clone();
+    let reader = Reader::new(resolved);
     // termination by form (RFC 0044): no other analysis runs
     let founded = founded::check(&reader, &sigs);
     sigs.diags.extend(founded.diags);
@@ -146,6 +215,7 @@ fn run(
     sigs.diags.extend(finite::check(&reader, &sigs));
     implied_equalities(&mut sigs);
     defaults::lower(&reader, &mut sigs);
+    specs::check(&reader, &mut sigs);
     let foreign = foreign::Values::new(&sigs);
     let reference = |name| {
         sigs.adts.iter().find_map(|(&id, declaration)| {
@@ -169,32 +239,141 @@ fn run(
         locals,
         impl_equalities: sigs.impls.iter().any(|i| !i.equalities.is_empty()),
     };
+    let lookup = incremental.map(|_| replay::Lookup::new(&sigs));
+    let layouts = keys::layouts(&identities, &resolved.world, &foreign);
+    let current = incremental.map(|(_, revisions)| {
+        keys::Current::new(resolved, revisions, &sigs, layouts, cx.impl_equalities)
+    });
     let results = in_parallel(sigs.fns.len(), threads, |i| {
-        let id = FnId(i as u32);
-        let Some((cache, revisions)) = incremental else {
-            return (check::check_fn(&cx, id), None);
+        // the keys of the stored entry this body was reused from or added
+        // as, for the stages after it (RFC 0056)
+        let mut used: Option<Vec<keys::Key>> = None;
+        let mut text: Option<replay::Revision> = None;
+        let mut body = || {
+            let id = FnId(i as u32);
+            let Some((cache, revisions)) = incremental else {
+                return (check::check_fn(&cx, id), None);
+            };
+            let signature = &sigs.fns[i];
+            let file = resolved.world.file(signature.file);
+            let decl = file.parsed.tree.node(signature.node);
+            if decl.child(proverb_syntax::Kind::Block).is_none() {
+                return (check::check_fn(&cx, id), None);
+            }
+            let content = revisions.content(resolved, signature.file, decl);
+            text = Some(content);
+            // the key of the stages still keyed by numbering
+            // what the stages after this one find the body by
+            let key = content;
+            if signature.logic {
+                // checked each build, but what it read keys its proofs
+                let (body, deps) = record::scoped(|| {
+                    record::record(record::Dep::Std);
+                    check::check_fn(&cx, id)
+                });
+                used = current
+                    .as_ref()
+                    .and_then(|current| current.keys(&deps, signature.file, decl));
+                return (body, Some((key, Outcome::Logical)));
+            }
+            let archive = revisions.identities.file(signature.file);
+            let (Some(slot), Some(current)) = (
+                revisions.identities.of(signature.file, signature.node),
+                current.as_ref(),
+            ) else {
+                return (check::check_fn(&cx, id), None);
+            };
+            // RFC 0056: the dependency lists stored for this text, then the
+            // entry of the list whose revisions are those of this build
+            let mut lists: Vec<Vec<keys::Key>> = cache
+                .read("typed-body", archive, slot, replay::lists_at(content))
+                .and_then(|wire| postcard::from_bytes(&wire).ok())
+                .unwrap_or_default();
+            for list in &lists {
+                let Some(revision) = current.list(list) else {
+                    continue;
+                };
+                if let Some(wire) = cache.read(
+                    "typed-body",
+                    archive,
+                    slot,
+                    replay::entry_at(content, revision),
+                ) && let Some(lookup) = &lookup
+                    && let Some(body) = replay::decode_body(
+                        &sigs,
+                        &resolved.world,
+                        &revisions.identities,
+                        lookup,
+                        signature.file,
+                        decl,
+                        &wire,
+                    )
+                {
+                    if verify {
+                        // the same bytes as a fresh check, or a reported difference
+                        let fresh = check::check_fn(&cx, id);
+                        let same = replay::encode_body(
+                            &sigs,
+                            &resolved.world,
+                            &revisions.identities,
+                            decl,
+                            &fresh,
+                        )
+                        .is_some_and(|fresh| {
+                            replay::encode_body(
+                                &sigs,
+                                &resolved.world,
+                                &revisions.identities,
+                                decl,
+                                &body,
+                            )
+                            .is_some_and(|reused| reused == fresh)
+                        });
+                        if !same {
+                            return (fresh, Some((key, Outcome::Differs)));
+                        }
+                    }
+                    // a signature's logical code alone is not counted
+                    used = Some(list.clone());
+                    let status = body.body.is_some().then_some((key, Outcome::Reused));
+                    return (body, status);
+                }
+            }
+            // what the check consults, by identity, is stored with the result
+            let (body, deps) = record::scoped(|| {
+                // every body reads the standard library
+                record::record(record::Dep::Std);
+                check::check_fn(&cx, id)
+            });
+            if deps.contains(&record::Dep::Whole) {
+                WHOLE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            let counted = body.body.is_some() || !body.diags.is_empty();
+            if let Some(keys) = current.keys(&deps, signature.file, decl)
+                && let Some(wire) =
+                    replay::encode_body(&sigs, &resolved.world, &revisions.identities, decl, &body)
+                && let Some(revision) = current.list(&keys)
+            {
+                if !lists.contains(&keys) {
+                    lists.push(keys);
+                    if let Ok(bytes) = postcard::to_allocvec(&lists) {
+                        cache.write(
+                            "typed-body",
+                            archive,
+                            slot,
+                            replay::lists_at(content),
+                            bytes,
+                        );
+                    }
+                }
+                let at = replay::entry_at(content, revision);
+                cache.write("typed-body", archive, slot, at, wire);
+                used = lists.last().cloned();
+            }
+            (body, counted.then_some((key, Outcome::Computed)))
         };
-        let signature = &sigs.fns[i];
-        let file = resolved.world.file(signature.file);
-        let decl = file.parsed.tree.node(signature.node);
-        if decl.child(proverb_syntax::Kind::Block).is_none() {
-            return (check::check_fn(&cx, id), None);
-        }
-        let key = revisions.body(resolved, signature, id);
-        if signature.logic {
-            return (check::check_fn(&cx, id), Some((key, None)));
-        }
-        if let Some(wire) = cache.read("typed-body", signature.file.0 as usize, i, key)
-            && let Some(body) = replay::decode_body(&sigs, signature.file, decl, &wire)
-        {
-            return (body, Some((key, Some(true))));
-        }
-        let body = check::check_fn(&cx, id);
-        let counted = body.body.is_some() || !body.diags.is_empty();
-        if let Some(wire) = replay::encode_body(&sigs, decl, &body) {
-            cache.write("typed-body", signature.file.0 as usize, i, key, wire);
-        }
-        (body, counted.then_some((key, Some(false))))
+        let (result, status) = body();
+        (result, status, used, text)
     });
     let associated_results = in_parallel(sigs.impls.len(), threads, |i| {
         (0..sigs.impls[i].associated.len())
@@ -235,9 +414,20 @@ fn run(
     } else {
         vec![]
     };
-    for (f, (r, status)) in sigs.fns.iter().zip(results) {
-        if let Some((_, Some(hit))) = status {
-            body_reuse.record(hit);
+    let mut differs = Vec::new();
+    let mut body_keys = Vec::with_capacity(results.len());
+    let mut contents = Vec::with_capacity(results.len());
+    for (i, (f, (r, status, used, text))) in sigs.fns.iter().zip(results).enumerate() {
+        body_keys.push(used);
+        contents.push(text);
+        match status {
+            Some((_, Outcome::Reused)) => body_reuse.record(true),
+            Some((_, Outcome::Computed)) => body_reuse.record(false),
+            Some((_, Outcome::Differs)) => {
+                body_reuse.record(true);
+                differs.push(FnId(i as u32));
+            }
+            _ => {}
         }
         if incremental.is_some() {
             revisions.push(status.map(|(key, _)| key));
@@ -279,6 +469,10 @@ fn run(
         f.diags.dedup();
         f.locals.sort_by_key(|(s, _, _)| s.start);
     }
+    let impl_equalities = cx.impl_equalities;
+    drop(current);
+    drop(lookup);
+    drop(foreign);
     (
         Checked {
             files,
@@ -288,12 +482,47 @@ fn run(
             associated,
             structs,
             revisions,
+            identities: table.as_ref().map(|table| table.identities.clone()),
+            incremental: table.map(|revisions| Incremental {
+                revisions,
+                layouts,
+                impl_equalities,
+                body_keys,
+                contents,
+            }),
         },
         SourceReuse {
             signatures,
             bodies: body_reuse,
+            differs,
+            signatures_differ,
         },
     )
+}
+
+/// Bodies computed afresh whose check read a whole table (RFC 0056 step 2:
+/// these are the reads still to narrow).
+static WHOLE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// How many bodies computed so far read a whole table.
+pub fn whole_reads() -> usize {
+    if std::env::var_os("PROVERB_WIDE_READS").is_some() {
+        for (at, n) in record::wide_reads().iter().take(40) {
+            eprintln!("{n:8} {at}");
+        }
+    }
+    WHOLE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// What became of a body under source artifact reuse.
+#[derive(Clone, Copy)]
+enum Outcome {
+    /// a logical function's body: checked, never stored
+    Logical,
+    Reused,
+    Computed,
+    /// reused, and found different from a fresh check, which is kept
+    Differs,
 }
 
 /// The trait imports that neither a name nor a method call used (RFC 0050
@@ -580,7 +809,7 @@ fn copy_parameters(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)
     seen.into_iter()
         .map(|(file, decl, name)| {
             let file = FileId(file);
-            let span = reader.tree(file).node(decl).span();
+            let span = reader.node(file, decl).span();
             (
                 file,
                 Diagnostic::new(
@@ -725,7 +954,7 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
             }
             (_, true, Some(i)) => {
                 let imp = &sigs.impls[i.0 as usize];
-                let at = reader.tree(imp.file).node(imp.node).span();
+                let at = reader.node(imp.file, imp.node).span();
                 let d = Diagnostic::new(
                     codes::LINEAR_FIELD,
                     format!("`{}` is declared `!Discard` and also implements `Drop`", adt.name),
@@ -736,7 +965,7 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                 let d = if imp.file == adt.file {
                     d.also(at, "and `Drop` is implemented here")
                 } else {
-                    let f = reader.resolved.world.file(imp.file);
+                    let f = reader.resolved().world.file(imp.file);
                     d.related(
                         &Source::new(&f.path, &f.text),
                         at,
@@ -803,11 +1032,11 @@ fn associated_classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnost
                 span,
                 format!("`{shown}` {what}"),
             );
-            let at = reader.tree(tr.file).node(declared.node).span();
+            let at = reader.node(tr.file, declared.node).span();
             let d = if tr.file == imp.file {
                 d.also(at, "declared here")
             } else {
-                let f = reader.resolved.world.file(tr.file);
+                let f = reader.resolved().world.file(tr.file);
                 d.related(&Source::new(&f.path, &f.text), at, "declared here")
             };
             out.push((imp.file, d));
@@ -820,7 +1049,7 @@ fn associated_classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnost
 /// (`mod.method.clash`). A type's own methods are those of its `impl`
 /// blocks in the module that declares it, traits' included.
 fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
-    let world = &reader.resolved.world;
+    let world = &reader.resolved().world;
     let mut out = Vec::new();
     let mut adts: Vec<(&proverb_resolve::ItemId, &Vec<items::ImplId>)> =
         sigs.impls_of.iter().collect();
@@ -874,13 +1103,13 @@ fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
 }
 
 fn name_span(reader: &Reader<'_>, adt: &AdtSig) -> Span {
-    reader.resolved.world.item(adt.item).name_span
+    reader.resolved().world.item(adt.item).name_span
 }
 
 /// Where a class would be written: after the name and its generics.
 fn adt_name_end(reader: &Reader<'_>, adt: &AdtSig) -> u32 {
-    let item = reader.resolved.world.item(adt.item);
-    let decl = reader.tree(item.file).node(item.node);
+    let item = reader.resolved().world.item(adt.item);
+    let decl = reader.node(item.file, item.node);
     decl.child(proverb_syntax::Kind::Generics)
         .map_or(item.name_span.end, |g| g.span().end)
 }
@@ -912,7 +1141,7 @@ pub(crate) fn show_in(
         Kind::Array(e, None) => format!("[{}; _]", show_in(reader, i, generics, e)),
         Kind::Slice(e) => format!("[{}]", show_in(reader, i, generics, e)),
         Kind::Adt(id, l) => {
-            let name = &reader.resolved.world.item(id).name;
+            let name = &reader.resolved().world.item(id).name;
             let args = list(l);
             if args.is_empty() {
                 name.clone()
@@ -937,12 +1166,9 @@ pub(crate) fn show_in(
         // `<X as Tr<B..>>::N`
         Kind::Associated(tr, member, l) => {
             let parts = list(l);
-            let world = &reader.resolved.world;
+            let world = &reader.resolved().world;
             let item = world.item(tr);
-            let name = reader
-                .tree(item.file)
-                .node(member)
-                .text(reader.text(item.file));
+            let name = reader.node(item.file, member).text(reader.text(item.file));
             let Some((receiver, args)) = parts.split_first() else {
                 return "_".to_string();
             };

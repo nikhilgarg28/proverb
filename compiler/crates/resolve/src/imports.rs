@@ -330,12 +330,18 @@ pub(crate) struct ImportIndex {
     /// uses are known
     pub(crate) globs: Vec<Glob>,
     pub(crate) method_traits: HashMap<ModuleId, HashSet<ItemId>>,
+    /// In a module with a spec, the traits of `method_traits` that only
+    /// imports written inside an implementation bind: no candidates for
+    /// member lookup in the spec (`mod.spec.closed`, RFC 0051)
+    pub(crate) implementation_traits: HashMap<ModuleId, HashSet<ItemId>>,
     pub(crate) public_items: HashSet<ItemId>,
     pub(crate) public_modules: HashSet<ModuleId>,
     /// each module-level entry that can go unused, by leaf (U1)
     pub(crate) notes: Vec<Option<ImportNote>>,
     /// the module-level entries another import's path read, by leaf
     pub(crate) read: Vec<bool>,
+    /// the file each module-level entry is written in, by leaf
+    pub(crate) leaf_files: Vec<FileId>,
 }
 
 /// An import entry that is reported if nothing uses it (U1): the warning,
@@ -1091,6 +1097,7 @@ impl ImportIndex {
             .scopes
             .resize_with(world.modules.len(), Names::default);
         index.notes = vec![None; declarations.len()];
+        index.leaf_files = declarations.iter().map(|leaf| leaf.file).collect();
         index.read = vec![false; declarations.len()];
         // at most one name per leaf, so that binding never rehashes
         let mut counts = vec![0; world.modules.len()];
@@ -1203,12 +1210,41 @@ impl ImportIndex {
             };
             // the traits the module's imports bind; a declared trait of the
             // same name would be a clash
-            let traits = names
+            let bound: Vec<(usize, ItemId)> = names
                 .values()
                 .flat_map(|buckets| buckets[1].iter())
                 .filter(|(_, binding)| binding.audience.permits(world, file))
-                .filter_map(|(_, binding)| trait_id(world, binding.def))
+                .filter_map(|(leaf, binding)| Some((*leaf, trait_id(world, binding.def)?)))
                 .collect();
+            if world
+                .module(module)
+                .files
+                .iter()
+                .any(|f| world.spec_blocks.contains_key(f))
+            {
+                let inside = |leaf: usize| {
+                    self.leaf_files
+                        .get(leaf)
+                        .is_some_and(|&f| crate::specs::inside_implementation(world, f))
+                };
+                // per trait: how many bindings bind it, and how many of
+                // those are written inside an implementation
+                let mut counts: HashMap<ItemId, (usize, usize)> = HashMap::new();
+                for &(leaf, t) in &bound {
+                    let c = counts.entry(t).or_default();
+                    c.0 += 1;
+                    c.1 += usize::from(inside(leaf));
+                }
+                let hidden: HashSet<ItemId> = counts
+                    .into_iter()
+                    .filter(|(_, (all, inside))| all == inside)
+                    .map(|(t, _)| t)
+                    .collect();
+                if !hidden.is_empty() {
+                    self.implementation_traits.insert(module, hidden);
+                }
+            }
+            let traits = bound.into_iter().map(|(_, t)| t).collect();
             self.method_traits.insert(module, traits);
         }
     }
