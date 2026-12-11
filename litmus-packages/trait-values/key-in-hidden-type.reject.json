@@ -6,10 +6,10 @@
   "rfc": "0012",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::lifetime::{Alive, Lifetime, Ref};\n\ntrait Show { fn show(&self) -> u32; }\n\nstruct Keep<k: Lifetime> { r: Ref<k, Set<u32>>, n: u32 }\nimpl<k: Lifetime> Show for Keep<k> { fn show(&self) -> u32 { self.n } }\ntype AnyShow = Any<|S: Show| Box<S>>;\n\nfn inside(set: &Set<u32>) -> u32 {\n    using r = set.lend();\n    let d = AnyShow(Box::new(Keep { r, n: 7 }));\n    0\n}\n"
+    "app/main.prvb": "use std::lifetime::{Alive, Lifetime, Ref};\n\ntrait Show { fn show(&self) -> u32; }\n\nstruct Keep<k: Lifetime> { r: Ref<k, Set<u32>>, n: u32 }\nimpl<k: Lifetime> Show for Keep<k> { fn show(&self) -> u32 { self.n } }\ntype AnyShow = Any<|S: Show| -> Box<S>>;\n\nfn inside(set: &Set<u32>) -> u32 {\n    using r = set.lend();\n    let d = AnyShow(Box::new(Keep { r, n: 7 }));\n    0\n}\n"
   },
   "unparsed": {
-    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern, tuple-struct construction) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
+    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| -> Body>`, its constructor and destructuring pattern, tuple-struct construction) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
   },
   "error": {
     "path": "app/main.prvb",

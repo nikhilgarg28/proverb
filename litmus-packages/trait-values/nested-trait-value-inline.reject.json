@@ -6,10 +6,7 @@
   "rfc": "0053",
   "entry": "app",
   "files": {
-    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\n\nfn g(d: Any<|S: Show| Any<|T: Show| (Box<T>, S)>>) {}\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern, tuple-struct construction) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\n\nfn g(d: Any<|S: Show| -> Any<|T: Show| -> (Box<T>, S)>>) {}\n"
   },
   "error": {
     "path": "app/main.prvb",

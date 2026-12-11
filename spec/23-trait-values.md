@@ -3,14 +3,15 @@
 These rules and the revisions of `gen.no-dyn` and `core.syntax.none` were
 accepted with [RFC 0012](../design/rfcs/0012-trait-values.md) and amended by
 [RFC 0053](../design/rfcs/0053-trait-values-amendment.md); `gen.any.type` was narrowed by
-[RFC 0022](../design/rfcs/0022-trait-values-in-core.md). They are not
+[RFC 0022](../design/rfcs/0022-trait-values-in-core.md), and the type's spelling with `->` is from
+[RFC 0057](../design/rfcs/0057-trait-value-syntax.md). They are not
 yet implemented. Open questions about them are in
 [issues/trait-values.md](../issues/trait-values.md).
 
 ## The type
 
 r[gen.any.type]
-`Any<|S: B| Body>` is a trait value type. The binder list holds one or more
+`Any<|S: B| -> Body>` is a trait value type. The binder list holds one or more
 names. Each is a runtime type with a bound, written as on a type parameter
 and naming at least one trait, or an opaque logical parameter (`a: AllocId`,
 `k: Lifetime`). `Body` is a runtime type in which every bound type name
@@ -22,7 +23,7 @@ traits, associated-type equalities and `?Discard` in any order and no
 supertraits added, and their bodies are equal up to renaming the binders.
 `Any` is a name in the prelude, not a keyword. A trait is not a type:
 `Box<dyn Show>` and `Box<Show>` are rejected. A binder's bound names each
-trait at most once: `Any<|S: Into<A> + Into<B>| Box<S>>` is rejected; a
+trait at most once: `Any<|S: Into<A> + Into<B>| -> Box<S>>` is rejected; a
 trait that has both as supertraits can be bounded instead.
 
 r[gen.any.layout]
@@ -56,8 +57,8 @@ about the earlier content, and snapshots captured before the destructure,
 remain true of that earlier content.
 
 r[gen.any.held]
-The `Held` of a trait value type `Any<|S: B| Body>` is the logical trait
-value type `Any<|S: B| Held<Body>>`, with the same binders and bounds. The
+The `Held` of a trait value type `Any<|S: B| -> Body>` is the logical trait
+value type `Any<|S: B| -> Held<Body>>`, with the same binders and bounds. The
 `Held` of a trait value built as `Any(e)` is `Any(held(e))`, with the same
 witnesses. In erased code the constructor and the destructuring pattern
 apply to it as to a trait value, with `gen.any.construct`, `gen.any.keys`,
@@ -71,7 +72,7 @@ bound makes it `Discard`, or ended through its bound, for example by
 `Dissolve`.
 
 ```
-type Node<a: AllocId> = Any<|S: Show| BoxIn<a, S>>;
+type Node<a: AllocId> = Any<|S: Show| -> BoxIn<a, S>>;
 
 logic fn dissolve_node<a: AllocId>(h: Held<Node<a>>, book: &mut Book<a>)
     gives(@(final(book).outstanding() + 1 === book.outstanding()))
@@ -86,7 +87,9 @@ logic fn dissolve_node<a: AllocId>(h: Held<Node<a>>, book: &mut Book<a>)
 
 r[gen.any.construct]
 `Any` and every alias of a trait value type are the constructor of that type,
-called with one argument as a tuple struct's constructor is: `AnyShow(e)`.
+called with one argument as a tuple struct's constructor is: `AnyShow(e)`. `Any`
+written with its type argument, `Any<|S: Show| -> Box<S>>(e)`, is the
+constructor of that type and needs no expected type.
 Bare `Any(e)` requires an expected trait value type, from a type annotation,
 a declaration, the type of a parameter at a call or the result type of the
 enclosing function. The type of `e` must be the body with each binder
@@ -145,7 +148,8 @@ r[gen.any.destructure]
 The pattern `Any(p)`, or `Alias(p)` for an alias, matches every value of a
 trait value type and is irrefutable. It may appear in `let`, in `match` and
 nested in other patterns. `Any::<T>(p)`, with one name for each binder in
-order, also names the hidden types and logical values; `_` leaves one
+order, or `Alias::<T>(p)` after an alias and its own type arguments
+([syntax.any.pattern](57-proposed-trait-value-syntax.md)), also names the hidden types and logical values; `_` leaves one
 unnamed. The mode of the scrutinee applies. By value, the trait value is
 consumed and `p` binds the body. Under `&` or `&mut`, `p` binds aliases of the body by the alias rules
 ([values.alias](03-values-and-places.md)). In the scope of the binding,
