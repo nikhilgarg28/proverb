@@ -14,7 +14,7 @@ impl Identity for u32 { logic fn same_eq(a: Nat,b: Nat) -> @(Self::same(a,b) ===
 impl Identity for u64 { logic fn same_eq(a: Nat,b: Nat) -> @(Self::same(a,b) === (a === b)) { prove!(Self::same(a,b) === unfold!(Self::same(a,b))) }
     logic fn same(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop { a === b }
     fn identity(x: u64) -> (r: u64) gives(@(Self::same(x,r))) {
-        rewrite Self::same(x,x) => (x === x) using unfold!(Self::same(x,x));
+        rewrite Self::same(x,x) => (x === x) using prove!(Self::same(x,x) === unfold!(Self::same(x,x)));
         x
     }
 }

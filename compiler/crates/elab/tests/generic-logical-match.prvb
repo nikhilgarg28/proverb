@@ -15,7 +15,7 @@ logic fn positive(x:ModelOf<Choice>)->@(number(x) === number(x)) {
     match x { Choice::Empty=>_, Choice::One(n)=>_, Choice::Other(n)=>_ }
 }
 fn read(x:Choice)->(r:u32) gives(@(number(x) === r)) {
-    rewrite number(x) => (match x { Choice::Empty=>0, Choice::One(n)=>n, Choice::Other(n)=>n }) using unfold!(number(x));
+    rewrite number(x) => (match x { Choice::Empty=>0, Choice::One(n)=>n, Choice::Other(n)=>n }) using prove!(number(x) === unfold!(number(x)));
     match x {
     Choice::Empty=> { rewrite x => Choice::Empty using prove(x === Choice::Empty); 0 },
     Choice::One(n)=> { rewrite x => Choice::One(n) using prove(x === Choice::One(n)); n },
@@ -24,8 +24,8 @@ fn read(x:Choice)->(r:u32) gives(@(number(x) === r)) {
 }
 logic fn value<T:Copy>(n:ModelOf<T>)->ModelOf<Maybe<T>> { Maybe<T>::Value(n) }
 logic fn value_law<T:Copy>(n:ModelOf<T>)->@(fallback<T>(value<T>(n),n) === n) {
-    rewrite value<T>(n) => Maybe<T>::Value(n) using unfold!(value<T>(n));
-    rewrite fallback<T>(Maybe<T>::Value(n),n) => (match Maybe<T>::Value(n) { Maybe::Nothing=>n, Maybe::Value(v)=>v }) using unfold!(fallback<T>(Maybe<T>::Value(n),n));
+    rewrite value<T>(n) => Maybe<T>::Value(n) using prove!(value<T>(n) === unfold!(value<T>(n)));
+    rewrite fallback<T>(Maybe<T>::Value(n),n) => (match Maybe<T>::Value(n) { Maybe::Nothing=>n, Maybe::Value(v)=>v }) using prove!(fallback<T>(Maybe<T>::Value(n),n) === unfold!(fallback<T>(Maybe<T>::Value(n),n)));
     _
 }
 logic fn nested(x:ModelOf<Maybe<Pair>>,otherwise:ModelOf<Pair>)->Nat {
@@ -35,7 +35,7 @@ logic fn nested(x:ModelOf<Maybe<Pair>>,otherwise:ModelOf<Pair>)->Nat {
 logic fn need_model<T:Copy>()->Prop { let identity=|x:ModelOf<T>| x; 0 === 0 }
 logic fn forward_model<T:Copy>()->Prop { need_model<T>() }
 fn choose<T:Copy>(x:Maybe<T>,otherwise:T)->(r:T) gives(@(fallback<T>(x,otherwise) === r)) {
-    rewrite fallback<T>(x,otherwise) => (match x { Maybe::Nothing=>otherwise, Maybe::Value(n)=>n }) using unfold!(fallback<T>(x,otherwise));
+    rewrite fallback<T>(x,otherwise) => (match x { Maybe::Nothing=>otherwise, Maybe::Value(n)=>n }) using prove!(fallback<T>(x,otherwise) === unfold!(fallback<T>(x,otherwise)));
     match x {
         Maybe::Nothing => { rewrite x => Maybe<T>::Nothing using prove(x === Maybe<T>::Nothing); otherwise },
         Maybe::Value(n) => { rewrite x => Maybe<T>::Value(n) using prove(x === Maybe<T>::Value(n)); n }

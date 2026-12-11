@@ -4,27 +4,27 @@ logic fn less(a: Nat,b: Nat) -> Prop { a < b }
 logic fn before(a: bool,b: bool) -> Prop { a === false && b === true }
 fn equal(a: u32,b: u32) -> (r: bool)
     gives(@((r === true ==> same<Nat>(a,b)) && (r === false ==> (same<Nat>(a,b) ==> False)))) {
-    rewrite same<Nat>(a,b) => (a === b) using unfold!(same<Nat>(a,b));
+    rewrite same<Nat>(a,b) => (a === b) using prove!(same<Nat>(a,b) === unfold!(same<Nat>(a,b)));
     a == b
 }
 fn different(a: u32,b: u32) -> (r: bool)
     gives(@((r === false ==> same<Nat>(a,b)) && (r === true ==> (same<Nat>(a,b) ==> False)))) {
-    rewrite same<Nat>(a,b) => (a === b) using unfold!(same<Nat>(a,b));
+    rewrite same<Nat>(a,b) => (a === b) using prove!(same<Nat>(a,b) === unfold!(same<Nat>(a,b)));
     a != b
 }
 fn smaller(a: u32,b: u32) -> (r: bool)
     gives(@((r === true ==> less(a,b)) && (r === false ==> b <= a))) {
-    rewrite less(a,b) => (a < b) using unfold!(less(a,b));
+    rewrite less(a,b) => (a < b) using prove!(less(a,b) === unfold!(less(a,b)));
     a < b
 }
 fn bool_equal(a: bool,b: bool) -> (r: bool)
     gives(@((r === true ==> same<ModelOf<bool>>(a,b)) && (r === false ==> (same<ModelOf<bool>>(a,b) ==> False)))) {
-    rewrite same<ModelOf<bool>>(a,b) => (a === b) using unfold!(same<ModelOf<bool>>(a,b));
+    rewrite same<ModelOf<bool>>(a,b) => (a === b) using prove!(same<ModelOf<bool>>(a,b) === unfold!(same<ModelOf<bool>>(a,b)));
     a == b
 }
 fn bool_smaller(a: bool,b: bool) -> (r: bool)
     gives(@((r === true ==> before(a,b)) && (r === false ==> (before(a,b) ==> False)))) {
-    rewrite before(a,b) => (a === false && b === true) using unfold!(before(a,b));
+    rewrite before(a,b) => (a === false && b === true) using prove!(before(a,b) === unfold!(before(a,b)));
     a < b
 }
 logic fn weaken(a: Nat,b: Nat,h: @(a < b)) -> @(a <= b) { _ }

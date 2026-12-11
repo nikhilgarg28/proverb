@@ -4,7 +4,7 @@ trait Law {
 }
 logic fn same<T: Law>(a: ModelOf<T>, b: ModelOf<T>) -> Prop { a === b }
 logic fn equal(a: Nat, b: Nat) -> Prop { a === b }
-fn identity<T: Law>(x: T) -> (r: T) gives(@(same<T>(x,r))) { rewrite same<T>(x,x) => (x === x) using unfold!(same<T>(x,x)); x }
+fn identity<T: Law>(x: T) -> (r: T) gives(@(same<T>(x,r))) { rewrite same<T>(x,x) => (x === x) using prove!(same<T>(x,x) === unfold!(same<T>(x,x))); x }
 fn forward(x: u32) -> (r: u32) gives(@(same<u32>(x,r))) { identity<u32>(x) }
 impl Law for u32 {
     logic fn refl(a: ModelOf<Self>) -> @(a === a) { _ }
