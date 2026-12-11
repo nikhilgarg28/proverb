@@ -1239,10 +1239,17 @@ impl P<'_> {
     /// `generic_args` takes without error passes, so the scan only spares
     /// tries that would fail.
     ///
-    /// The scan from a `<` inside the one scanned decides that `<` too,
-    /// since it sees the same tokens from the same state; each is recorded,
-    /// so no token outside a group is scanned twice and the parse stays
-    /// linear however the `<` are arranged.
+    /// The scan from a `<` inside the one scanned is recorded for that
+    /// `<` too, so no token outside a group is scanned twice and the parse
+    /// stays linear however the `<` are arranged. The record is not always
+    /// what a scan from that `<` would find, because the outer scan may be
+    /// between a closure type's bars: in `|y: b<c + d>(e)` it accepts the
+    /// inner `<`, which a fresh scan rejects at `+`. A recorded success
+    /// costs one failed try. A recorded failure is still right: the outer
+    /// scan fails inside the inner list only at a bar after a token that
+    /// ends a type, outside the bars it counts, and such a bar makes the
+    /// inner list invalid too. So the recorded successes cover every list
+    /// `generic_args` takes.
     fn scan_generic_args(
         toks: &[Tok],
         tables: &mut crate::parser::GenericTables,
@@ -1294,6 +1301,9 @@ impl P<'_> {
                     ended = Some(false);
                     ok
                 }
+                // a bar right after a type, with no bars open, begins no
+                // type: `a < b | c`
+                Pipe if bars == 0 && ended == Some(true) => false,
                 Pipe => {
                     // a bar after something that ended, or right after
                     // another bar, closes; otherwise it opens
