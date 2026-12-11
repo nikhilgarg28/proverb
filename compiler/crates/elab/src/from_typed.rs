@@ -2208,6 +2208,10 @@ impl Types<'_> {
         if f.attrs.trusted {
             return unsupported(node, "a trusted item");
         }
+        // an accessor's calls are holds (`elab.accessor-extent`)
+        if f.ret_mode != t::Mode::Val {
+            return unsupported(node, "an accessor");
+        }
         // A function of `std` that is a primitive of the core carries its
         // language item and has no body (`core.check.intrinsic`).
         let intrinsic = match &f.attrs.lang {
