@@ -3,10 +3,10 @@
 
 struct Point { x: u32, y: u32 }
 
-fn bump(n: &mut u32) needs(@(n < 100)) gives(@(final(n) === n + 1)) { n = n + 1; }
+fn bump(n: &mut u32) needs(@(n < 100)) gives(@(final!(n) === n + 1)) { n = n + 1; }
 
 fn f(p: &mut Point) needs(@(p.x === 1)) {
     bump(&mut p.x);
-    prove(p.x === 1); //~ error[P0312]: cannot prove p.x === 1
+    prove!(p.x === 1); //~ error[P0312]: cannot prove p.x === 1
 }
 //~ if-run: the fact would be about the version of p before the call; p.x is now 2

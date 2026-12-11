@@ -20,7 +20,7 @@ an implementation is a proof of it.
 
 ```
 trait Fungible: Logical {
-    logic fn same(a: &Self, b: &Self) -> @(snap(a) === snap(b));
+    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b));
 }
 ```
 

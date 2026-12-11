@@ -22,7 +22,7 @@ fn nested() {
     let n = outer[0].len();
     // Index yields the place of cell 0 by `&`. Reading through it reaches the
     // inner vector's fields, and its permissions by `&` only. Nothing moved.
-    prove(n == 2);
+    prove!(n == 2);
 
     {
         let row = &mut outer[0];
@@ -36,7 +36,7 @@ fn nested() {
     // `take` inside pop moves the value and its holdings out of the cell
     // together. `back` is a whole local and their home again. The cell is
     // uninitialized and holds nothing.
-    prove(back.len() == 3);
+    prove!(back.len() == 3);
 
     outer.push(back);
     // Back in a cell.

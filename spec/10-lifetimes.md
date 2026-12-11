@@ -82,14 +82,14 @@ values, so the names prove nothing about distinctness.
 The rules are stated over any permission, not only memory.
 
 r[life.final]
-`final(r)` for a `RefMut` `r` is the value the referent has when the borrow
+`final!(r)` for a `RefMut` `r` is the value the referent has when the borrow
 ends. It is subject to [logic.final.pending](05-logic.md).
 
 ```
 fn smaller_mut<k: Lifetime>(a: RefMut<k, u32>, b: RefMut<k, u32>) -> (r: RefMut<k, u32>)
     needs(&Alive(k))
-    gives(@(if a <= b { r === a && final(a) === final(r) && final(b) === b }
-            else      { r === b && final(b) === final(r) && final(a) === a }))
+    gives(@(if a <= b { r === a && final!(a) === final!(r) && final!(b) === b }
+            else      { r === b && final!(b) === final!(r) && final!(a) === a }))
 { if *a <= *b { a } else { b } }
 ```
 

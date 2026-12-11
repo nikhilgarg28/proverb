@@ -9,6 +9,6 @@ fn value(s: &Slot) -> (r: &u32)
     gives(@(Some(r) === s.val))
 {
     let r = &s.val.get() # (s.full);     // Option::get: needs is_some, gives s.val === Some(r)
-    prove(Some(r) === s.val) by sym(_);
+    prove!(Some(r) === s.val) by sym(_);
     r
 }
