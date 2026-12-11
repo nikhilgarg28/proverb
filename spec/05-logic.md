@@ -276,8 +276,11 @@ form: a part of a `&&` fact; a side of a `||` goal; the conclusion of a
 `==>` fact whose premise is known; and a goal that holds in each case of a
 `||` fact, or in each value of a `bool` atom that a fact mentions, each
 case with the facts it decides (a `bool` equation and a `||` goal included).
-Each case is searched like the hole itself. Reading a fact this way never
-opens a definition.
+An equation between two values of an enum or struct model, after evaluation,
+is read by their constructors: between different constructors it is a
+contradiction, which proves any goal; between one constructor it gives each
+field's equation, and the fields' equations prove it. Each case is searched
+like the hole itself. Reading a fact this way never opens a definition.
 
 ```proverb
 logic fn either(p: bool, q: bool, r: bool,
