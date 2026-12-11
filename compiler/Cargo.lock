@@ -699,6 +699,7 @@ dependencies = [
  "proverb-core",
  "proverb-elab",
  "proverb-resolve",
+ "proverb-target",
  "proverb-types",
  "rmp-serde",
  "serde",
