@@ -868,8 +868,43 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 let b = self.ty(b);
                 self.mk(Kind::Arrow(a, b))
             }
-            // function pointers, closures: not this stage's yet
-            K::FnType | K::ClosureType => self.unknown(),
+            // `fn(P1, .., Pn) -> R` (`fn.pointer`): a parameter keeps its
+            // mode; the result is a value, `()` when it is not written
+            K::FnType => {
+                let ext = n.child(K::Extern).is_some();
+                let mut params = Vec::new();
+                let mut result = None;
+                let mut after_arrow = false;
+                for c in n.children() {
+                    match c.kind() {
+                        K::Arrow => after_arrow = true,
+                        // a C function takes its parameters by value
+                        // (`trust.abi.definition`)
+                        K::RefType if !after_arrow && !ext => {
+                            let mutable = c.child(K::Mut).is_some();
+                            let inner = match c.children().find(|x| is_type_node(x.kind())) {
+                                Some(t) => self.ty(t),
+                                None => self.unknown(),
+                            };
+                            params.push(self.mk(Kind::Lent(inner, mutable)));
+                        }
+                        k if is_type_node(k) && after_arrow => result = Some(self.ty(c)),
+                        k if is_type_node(k) => params.push(self.ty(c)),
+                        _ => {}
+                    }
+                }
+                let result = match result {
+                    Some(r) => r,
+                    None => {
+                        let l = self.interner.mk_list(&[]);
+                        self.mk(Kind::Tuple(l))
+                    }
+                };
+                let l = self.interner.mk_list(&params);
+                self.mk(Kind::FnPtr(l, result, ext))
+            }
+            // closures: not this stage's yet
+            K::ClosureType => self.unknown(),
             _ => self.unknown(),
         }
     }
@@ -4176,12 +4211,16 @@ fn occurs(
         | Kind::Trait(_, l)
         | Kind::Hidden(l, _) => list(l, depth, inside, found),
         Kind::Associated(_, _, l) => list(l, depth, true, found),
-        Kind::Array(t, _) | Kind::Slice(t) | Kind::HiddenValue(t) => {
+        Kind::Array(t, _) | Kind::Slice(t) | Kind::HiddenValue(t) | Kind::Lent(t, _) => {
             occurs(store, t, depth, i, inside, found)
         }
         Kind::Arrow(a, b) | Kind::Equal(a, b) => {
             occurs(store, a, depth, i, inside, found);
             occurs(store, b, depth, i, inside, found);
+        }
+        Kind::FnPtr(l, r, _) => {
+            list(l, depth, inside, found);
+            occurs(store, r, depth, i, inside, found);
         }
         Kind::Any(l, body) => {
             list(l, depth + 1, inside, found);
@@ -4219,6 +4258,10 @@ pub(crate) fn shift(store: &mut impl Store, ty: Ty, by: u32, cutoff: u32) -> Ty 
         Kind::Array(t, n) => Kind::Array(shift(store, t, by, cutoff), n),
         Kind::Slice(t) => Kind::Slice(shift(store, t, by, cutoff)),
         Kind::HiddenValue(t) => Kind::HiddenValue(shift(store, t, by, cutoff)),
+        Kind::Lent(t, m) => Kind::Lent(shift(store, t, by, cutoff), m),
+        Kind::FnPtr(l, r, ext) => {
+            Kind::FnPtr(list(store, l, by, cutoff), shift(store, r, by, cutoff), ext)
+        }
         Kind::Arrow(a, b) => Kind::Arrow(shift(store, a, by, cutoff), shift(store, b, by, cutoff)),
         Kind::Equal(a, b) => Kind::Equal(shift(store, a, by, cutoff), shift(store, b, by, cutoff)),
         Kind::Any(l, b) => Kind::Any(
@@ -4260,6 +4303,12 @@ pub(crate) fn instantiate(store: &mut impl Store, ty: Ty, witnesses: &[Ty], dept
         Kind::Array(t, n) => Kind::Array(instantiate(store, t, witnesses, depth), n),
         Kind::Slice(t) => Kind::Slice(instantiate(store, t, witnesses, depth)),
         Kind::HiddenValue(t) => Kind::HiddenValue(instantiate(store, t, witnesses, depth)),
+        Kind::Lent(t, m) => Kind::Lent(instantiate(store, t, witnesses, depth), m),
+        Kind::FnPtr(l, r, ext) => Kind::FnPtr(
+            list(store, l, witnesses, depth),
+            instantiate(store, r, witnesses, depth),
+            ext,
+        ),
         Kind::Arrow(a, b) => Kind::Arrow(
             instantiate(store, a, witnesses, depth),
             instantiate(store, b, witnesses, depth),

@@ -244,6 +244,13 @@ pub enum Kind {
     /// trait value types out from the innermost one around it, and its
     /// position there.
     BoundVar(u32, u32),
+    /// `fn(P1, .., Pn) -> R` (`fn.pointer`), or `extern fn(..) -> R` when
+    /// the flag is set (`fn.pointer.extern`): its parameters, each a type
+    /// or a `Lent` one, and its result.
+    FnPtr(List, Ty, bool),
+    /// A parameter of a function pointer type passed by `&` or, when the
+    /// flag is set, by `&mut`. Only in a `FnPtr`'s parameter list.
+    Lent(Ty, bool),
 }
 
 /// A type binder's bound includes `?Discard`.
@@ -381,8 +388,11 @@ impl Interner {
                 | Kind::Associated(_, _, l)
                 | Kind::Hidden(l, _)
                 | Kind::Trait(_, l) => list(l),
-                Kind::Any(l, ty) => list(l) && in_scope(ty, i),
-                Kind::Array(ty, _) | Kind::Slice(ty) | Kind::HiddenValue(ty) => in_scope(ty, i),
+                Kind::Any(l, ty) | Kind::FnPtr(l, ty, _) => list(l) && in_scope(ty, i),
+                Kind::Array(ty, _)
+                | Kind::Slice(ty)
+                | Kind::HiddenValue(ty)
+                | Kind::Lent(ty, _) => in_scope(ty, i),
                 Kind::Arrow(a, b) | Kind::Equal(a, b) => in_scope(a, i) && in_scope(b, i),
                 _ => true,
             }
@@ -538,6 +548,12 @@ pub(crate) fn import_type(
         ),
         Kind::Hidden(l, flags) => Kind::Hidden(list(into, from, l, memo), flags),
         Kind::HiddenValue(t) => Kind::HiddenValue(import_type(into, from, t, memo)),
+        Kind::FnPtr(l, r, ext) => Kind::FnPtr(
+            list(into, from, l, memo),
+            import_type(into, from, r, memo),
+            ext,
+        ),
+        Kind::Lent(t, m) => Kind::Lent(import_type(into, from, t, memo), m),
         Kind::Trait(id, l) => Kind::Trait(id, list(into, from, l, memo)),
         Kind::Equal(a, b) => Kind::Equal(
             import_type(into, from, a, memo),
@@ -629,6 +645,15 @@ pub trait Store {
             Kind::HiddenValue(t) => {
                 let t = self.subst(t, args);
                 self.mk(Kind::HiddenValue(t))
+            }
+            Kind::FnPtr(l, r, ext) => {
+                let l = each(self, l);
+                let r = self.subst(r, args);
+                self.mk(Kind::FnPtr(l, r, ext))
+            }
+            Kind::Lent(t, m) => {
+                let t = self.subst(t, args);
+                self.mk(Kind::Lent(t, m))
             }
             Kind::Trait(id, l) => {
                 let l = each(self, l);
