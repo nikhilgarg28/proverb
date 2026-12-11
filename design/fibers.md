@@ -36,7 +36,11 @@ Of the 24 Rust async problems catalogued in "Against Rust async", 12 are gone,
 1 becomes a compile-time check, 10 are reduced and 1 remains (starvation,
 since there is no preemption). Three of those verdicts depend on an open
 problem. The design adds sixteen costs of its own, and twelve open problems
-stand between this document and a design that checks.
+stand between this document and a design that checks. What that supports is a
+prototype, and not yet a claim that the design is better than Rust async or
+than the closest designs in other languages, which "Beside other systems"
+compares. The safety claims wait on P1 and P9, and the claim that generic code
+is written once waits on P3.
 
 This is a paper design. Nothing here has been run through Proverb's compiler.
 The code follows Proverb's syntax but is a sketch, not checked against the
@@ -1598,9 +1602,9 @@ problem is a place where it does not work yet.
 | --- | --- | --- | --- |
 | N1 | Contracts carry the colour | `Suspend` appears in every signature that may suspend, and each std trait must decide whether it carries `Needs` | The token is found by type, so call sites do not change, unless P2 is settled by writing the index at each call. Decide the list of polymorphic std traits once |
 | N2 | Suspensions are unmarked at the call site | There is no `await` | The checker enforces what the mark only signalled: no borrow of shared state crosses a suspension. Editors can show suspensions from contracts |
-| N3 | Cancellation is not prompt | A task that computes without suspending, or shields for long, delays its canceller. In Rust, dropping a future that is not running ends it at once | Cancellation stays raised once set. `shield` requires a deadline. `Sim` and development builds report slow acknowledgements |
+| N3 | Cancellation is not prompt | A task that computes without suspending, or shields for long, delays its canceller. In Rust, dropping a future that is not running ends it at once. Here a parent cannot abandon a child, or a kernel operation, that still uses its memory, so part of this wait cannot be designed away | Cancellation stays raised once set. `shield` requires a deadline. `Sim` and development builds report slow acknowledgements |
 | N4 | Cancellation is reported through `Result`, where there is one | Cancellation arrives as a value, so error types must carry `Cancelled`. An interface whose result has no room for it, such as `join`, `Iterator::next`, `drop` or a comparator, must absorb the cancellation or not suspend (P7, P8) | A std convention for error types. Needs its own design |
-| N5 | A branch is a task | Without a static bound, each branch of a `race` or join needs a record stack from the allocator. Even with inline storage, a branch pays for a control block, queue operations and a join, which a Rust combinator inside one task does not | Inline child stacks for branches with a bound. Pooled record stacks otherwise |
+| N5 | A branch is a task | Without a static bound, each branch of a `race` or join needs a record stack from the allocator. Even with inline storage, a branch pays for a control block, queue operations and a join, which a Rust combinator inside one task does not | Inline child stacks for branches with a bound. Pooled record stacks otherwise. For I/O, operations started and finished in two steps would need no task at all (direction 2, not designed) |
 | N6 | Tasks with no bound need a chunk policy | A first chunk that is too large wastes memory. One too small is crossed often, at about 21 ns a crossing in the spike | Chunks are kept once allocated. Declared bounds remove the question where they exist |
 | N7 | Backend burden | Link saving needs B1 and a check after register allocation. Re-entry adds a resume entry per function | Two strategies over one layout, chosen per backend |
 | N8 | A call that could suspend but does not still pays | About 0.5 ns per frame for the store and reload. It shows in tight loops over buffered I/O | Keep hot loops in functions that need no `Suspend`. Under re-entry, spill only on the pending path |
@@ -1622,6 +1626,61 @@ a task (N5). A fourth is in doubt. A foreign event loop, such as a GUI
 toolkit's, can drive tasks only if its callback holds `&mut Here(t)`, and
 where it would get one belongs to open problem P6.
 
+## Beside other systems
+
+Rust is the comparison this document was asked for, and it is not the only one
+that matters. Most of the model already runs elsewhere: tasks in direct style,
+scopes that wait for their children, cancellation that arrives at a
+suspension, and authority handed down as a value. What would be new here is
+the combination with ownership checked at compile time, linear values,
+contracts the checker reads, and no collector. Whether that combination holds
+together is what the open problems ask. Every system in the table is built and
+in use, and nothing in this document is. No row says that one design is better
+overall, because that depends on the workload.
+
+| System | What it already does | Where this design differs |
+| --- | --- | --- |
+| [OCaml Eio](https://github.com/ocaml-multicore/eio) | Fibers in direct style. A switch waits for its fibers and releases its resources when its block ends. Cancellation contexts form a tree, with `Cancel.protect` for cleanup. The network, the file system and the clock are reached through values handed down from `main`. It has backends for io_uring and POSIX, and mocks for tests | The closest design to this one. In Eio a collector owns a fiber's memory, and passing authority as a value is a convention the compiler does not enforce. Here the checker is meant to enforce that a child's borrow ends before its scope does (P1), that no result or resource is dropped unseen, and that a contract names the authority a function uses (P5) |
+| [Trio](https://trio.readthedocs.io/en/stable/reference-core.html) | Nurseries, and cancel scopes with deadlines and shields. It states two rules for every operation. Each one is a checkpoint, where a cancellation is delivered and the scheduler may switch, even when the work is ready. A cancelled operation did not happen, with each exception documented | The most precise semantics of the group, on a different implementation and with different performance goals. Its first rule answers starvation, which stays open here (problem 22). Its second is the precision this design has for queues and not yet for I/O operations |
+| [Swift](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0304-structured-concurrency.md) and [Kotlin](https://kotlinlang.org/docs/coroutines-cancellation.html) | Child tasks that cannot outlive their scope, and cooperative cancellation, in shipped compilers. Swift also checks at compile time what a child may capture, and rejects a child that mutates a variable of its parent | Both keep a marked family of functions, `async` in Swift and `suspend` in Kotlin. In both, as here, a computation that never suspends is not cancelled |
+| [Go](https://go.dev/doc/go1.14) and [Java virtual threads](https://docs.oracle.com/en/java/javase/25/core/virtual-threads.html) | Direct style at scale, with no mark on a function that may wait. Since Go 1.14 a goroutine is preempted asynchronously, so a loop with no calls no longer holds up the scheduler. A Java virtual thread is pinned to its carrier thread during a foreign call | Both show that dropping the mark is not new. Neither tracks ownership or effects in types, and both rely on a collector. Preemption removes starvation, and this design cannot copy it as it stands, because its shared state rests on no other task running between two suspensions. Java's pinning is the limit this design has for a callback entered from foreign code |
+| [Koka](https://koka-lang.github.io/koka/doc/book.html) and [Effekt](https://effekt-lang.org/docs/concepts/effect-safety) | Effects in function types, and functions that are polymorphic in the effects of their arguments. Koka's `map` has exactly the effect of the function it is given. In Effekt an effect in a signature is a capability the caller must supply | The references for P3. A `Needs` list is the same idea for permissions. Neither is evidence about a low-level I/O runtime |
+| [Concurrent ML](https://cml.cs.uchicago.edu/pages/cml.html) | Synchronisation as a first-class value. An event can be offered, combined with `choose`, wrapped with `wrap`, and told through `withNack` that another event was chosen | Richer than `Source`, which only reports that a value is ready. Direction 5, after the open questions, takes this up |
+| [Erlang and Elixir OTP](https://www.erlang.org/doc/system/sup_princ.html) | Isolated processes, supervisors that restart children under a restart limit, and shutdown with a time limit after which a child is killed | Stronger at containing faults. A process shares no memory, so it can be killed at any time. A task here may hold a borrow of its parent's memory, so it cannot be, and that is why decision F10 has no abort of one task |
+| [Pony](https://tutorial.ponylang.io/reference-capabilities/reference-capabilities.html) | Reference capabilities, checked at compile time, that decide which references may be sent to another actor | A precedent for capabilities that make sharing between threads safe. Its unit is an actor that owns its data, and not a task that borrows from its parent |
+| [Haskell `async`](https://hackage.haskell.org/package/async/docs/Control-Concurrent-Async.html) with STM | Scoped tasks: `withAsync` cancels its child when its block ends. `race` and `concurrently`. Waits that can be combined inside one transaction | Stronger at composing shared state. A cancellation there is an asynchronous exception, which can arrive between any two steps. Here it arrives only at a suspension |
+
+Three things in these systems bear on this document directly.
+
+- **A value that has arrived is not lost to a race.** Eio warns that with
+  io_uring two reads may both have completed before the library learns of the
+  first, so its `Fiber.first` cannot promise that only one branch did its
+  work. This design meets the same fact from the other side: `select` takes
+  only from sources that keep their values, and `race` returns every branch's
+  outcome.
+- **A cancelled operation did not happen.** Trio states this for every
+  operation and documents each exception. The wait rule here says the same for
+  queues: a wait takes before it leaves, so `Err(Cancelled)` means that
+  nothing was taken. The I/O operations do not have their table yet (direction
+  3).
+- **One requirement for all the parts.** Koka's `while` takes a condition and
+  a body and gives both the same effect variable, so one row of effects covers
+  both. That is the shape of P3's candidate. What an effect row does not have
+  is exclusivity. Both parts may use an effect at any time, and a permission
+  borrowed exclusively can be with one part at a time, so the candidate also
+  needs the hold rule.
+
+What all of this leaves established is narrow. On paper there is a catalogue
+of Rust's problems with a verdict for each, three of them conditional, a wait
+protocol that review accepted as a paper design, and the spike's figures,
+which are mixed: a suspend and resume took about half Rust's time in one
+benchmark, while a server request used more user CPU and a connection more
+memory. Not established: that the safety claims hold (P1, P9), that generic
+code is written once (P3), that the contracts are simpler than what they
+replace once P2, P3 and P5 are settled, and that the whole is faster than Rust
+on a real workload. A prototype is what would settle these. It is the last of
+the directions listed after the open questions.
+
 ## Decisions and open questions
 
 ### Open problems
@@ -1631,7 +1690,12 @@ this document does not check against the language rules as they stand, or a
 protocol is left unspecified. Each has a candidate fix, and none is decided.
 The rules cited from RFC 0003 (`fn.contract.determined`, `trust.import.roots`)
 and from RFC 0049 are themselves proposed. The last column names the decisions
-and the Rust problems that wait on each one.
+and the Rust problems that wait on each one. The twelve differ in weight. P1
+and P9 are about safety: until they are settled, the claims that a child may
+borrow from its parent and that one thread's tasks may share state with no
+lock are not established. P3 decides whether generic code is written once. P4
+and P5 are integration, with the checker and with the I/O contracts. P2 is
+mostly ergonomics, because writing the index at each call works today.
 
 | # | Problem | Why it does not hold today | Candidate fix | Holds up |
 | --- | --- | --- | --- | --- |
@@ -2025,7 +2089,7 @@ Tasks and scheduling:
   rings. A handle that fires a cancel scope from another thread has the same
   lifetime question.
 - Starvation remains. Is a hog detector in `Sim` and development builds
-  enough, or is a yield budget wanted?
+  enough, or is a yield budget wanted? Direction 4 below sketches one.
 
 Implementation:
 
@@ -2057,6 +2121,79 @@ Implementation:
   litmus file yet, because the compiler does not build the proposed chapters
   they rest on. P6, P7, P8, P10 and P11 have no cases at all.
 
+### Directions not yet in the design
+
+Six directions came out of review. Each would add to the design or reshape a
+part of it. None is designed and none is a decision. They are in the order the
+review ranked them.
+
+1. **One permission for each fact.** Two tokens carry five facts today.
+   `Here(t)` says which thread the code runs on and is also the right to block
+   it (P6). `Suspend(k)` names the task, is the right to suspend, and guards
+   the state that one thread's tasks share (P9). Keeping apart the facts that
+   some signature needs apart would settle P6 and supply the split that
+   candidate (a) of P9 waits for. It bears on P2 as well, because a right to
+   suspend that is separate from the task's identity need not carry an index.
+   Each new permission lengthens contracts (N1), so the split should stop
+   where no signature tells two facts apart. This is the `Here(t)` design,
+   which is parked, and it needs P3's rule for one requirement that serves
+   several calls in turn.
+2. **Operations that are started and finished in two steps.** Starting an
+   operation would return a linear handle bound to a scope. The handle keeps
+   the loan of the buffer, it is a `Source`, and taking the result consumes
+   it. Leaving the scope with a handle outstanding cancels the operation and
+   waits until the kernel has retired it, and only then does the loan end. One
+   task could then keep many operations in flight, as pipelined requests need,
+   with no child task for each. For I/O that gives back most of what N5 and
+   the third lost ability give up. It is built from parts the design has:
+   linear values, scopes and `Source`. It needs a scope exit that may suspend
+   (P4), a home for an operation's state that does not move while the kernel
+   points at it, and a bound on how many are outstanding.
+3. **What cancellation means for each operation.** Three events are distinct:
+   the caller sees `Err(Cancelled)`, a result becomes visible, and the kernel
+   stops using the buffer. For each operation the design owes a row that says
+   whether a cancelled call did nothing or made progress it must report, and
+   who owns each linear value afterwards. The cases that decide it are a read
+   cancelled after bytes arrived, a write that was partly sent, an accept that
+   produced a connection, and a zero-copy send whose buffer the kernel still
+   holds. The I/O section says how a cancel request is retired, and that a
+   request which finished anyway returns its real result. It does not give
+   this table.
+4. **Fairness and limits as contracts.** A call that finds its work ready
+   returns without suspending. A task whose work is always ready therefore
+   never yields and never sees a cancellation. One direction is a budget for
+   each task, kept in its control block and spent by calls that complete
+   without suspending. When it runs out, the next such call goes through the
+   scheduler and reports a pending cancellation. Only calls that already need
+   `&mut Suspend` are touched, so a region that must not suspend stays whole.
+   [Tokio's
+   budget](https://docs.rs/tokio/1.49.0/src/tokio/task/coop/mod.rs.html) is
+   the precedent: a task has 128 units, and the library's operations spend
+   them. That would bring parity with Rust on Tokio for loops over I/O. A loop
+   that computes with no call that may suspend still never yields, so problem
+   22 remains. Limits belong with the budget: on a scope's children, on
+   outstanding operations and on buffered data (N15), with capacity reserved
+   before a linear value is moved (P10).
+5. **Selection by offer.** A `Source` reports that a value is ready, and the
+   task then takes it. That settles ownership when the operation is a take.
+   The channel's `send` never waits, since a full queue hands the message
+   back. A send that waits for room, or a channel with no buffer, puts a
+   linear message into the choice: several sends are offered and exactly one
+   may commit. A Concurrent ML event is offered, then committed or withdrawn,
+   and the branches not chosen are told. A `Source` with those three steps
+   would cover sends and rendezvous. The rule that a wait takes before it
+   leaves is the commit step for the one case of taking.
+6. **A small executable core before more claims.** One local scheduler, scoped
+   borrowing, generic composition of requirements, cancellation, and I/O on
+   borrowed buffers. With it come cases that must check and cases that must be
+   rejected, a model of the wake, cancel and retire protocols, and link saving
+   measured against re-entry on the same workloads, including tail latency,
+   retained memory, deep call chains and loops whose work is always ready.
+   This is the step that would show whether the guarantees survive being
+   combined. It is building and not design, it rests on proposed chapters that
+   the compiler does not build yet (RFC 0003 and RFC 0049), and when it
+   happens is not decided here.
+
 ## Sources
 
 - [Just add
@@ -2077,3 +2214,6 @@ Implementation:
   request 124, the Lean model of the layout checker in pull request 111, the
   threading study in pull request 39, and RFC 0049 in pull request 162. Spike
   figures are from pull request 108.
+
+The systems in "Beside other systems" are linked from its table. Each row was
+checked against the page it links on December 10, 2026.
