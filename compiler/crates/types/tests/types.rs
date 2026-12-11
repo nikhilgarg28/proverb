@@ -102,6 +102,37 @@ fn beside_std(
     check_beside_checked_std(resolved, threads, locals, proverb_target::Target::host())
 }
 
+/// The standard library's prefix on the host target, built once for every
+/// test here.
+fn prefix() -> &'static (proverb_resolve::StdPrefix, proverb_types::TypesPrefix) {
+    static PREFIX: std::sync::OnceLock<(proverb_resolve::StdPrefix, proverb_types::TypesPrefix)> =
+        std::sync::OnceLock::new();
+    PREFIX.get_or_init(|| {
+        let std = proverb_resolve::StdPrefix::new(proverb_target::Target::host(), 0);
+        let types = proverb_types::TypesPrefix::new(&std, 0);
+        (std, types)
+    })
+}
+
+/// A program resolved and checked after the prefix, on one thread: what
+/// `resolve` and `beside_std` find of it
+/// (`checking_beside_the_prefix_is_checking_with_the_library`).
+fn after_prefix(
+    sources: Vec<PackageSource>,
+) -> (proverb_resolve::Resolved, proverb_types::Checked) {
+    let (std, types) = prefix();
+    let parsed = parse_all(&sources, 1);
+    let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);
+    let checked = proverb_types::check_beside_prefix(
+        types,
+        &resolved,
+        1,
+        false,
+        proverb_target::Target::host(),
+    );
+    (resolved, checked)
+}
+
 /// Resolution and type checking at `threads` threads, written out in full:
 /// every error, every use, every signature, and every type found in every
 /// body. Two runs agree exactly when the texts are byte-identical.
@@ -241,8 +272,7 @@ fn the_litmus_programs_check_as_recorded() {
     let lines = proverb_resolve::in_parallel(paths.len(), 0, |i| {
         let path = &paths[i];
         let text = fs::read_to_string(path).unwrap();
-        let resolved = resolve(PackageSource::from_example(&text));
-        let checked = beside_std(&resolved, 1, false);
+        let (_, checked) = after_prefix(PackageSource::from_example(&text));
         let found: Vec<String> = checked
             .files
             .iter()
@@ -409,8 +439,7 @@ fn name_binding_litmus_frontend_verdicts() {
         .filter(|p| p.to_string_lossy().contains("name-binding/"))
     {
         let text = fs::read_to_string(&path).unwrap();
-        let resolved = resolve(PackageSource::from_example(&text));
-        let checked = beside_std(&resolved, 1, false);
+        let (resolved, checked) = after_prefix(PackageSource::from_example(&text));
         let errors = resolved.errors() + checked.errors();
         if path.to_string_lossy().ends_with(".accept.prvb") {
             assert_eq!(
@@ -492,8 +521,7 @@ fn found(resolved: &proverb_resolve::Resolved, checked: &proverb_types::Checked)
 #[test]
 fn checking_beside_the_prefix_is_checking_with_the_library() {
     let target = proverb_target::Target::host();
-    let std = proverb_resolve::StdPrefix::new(target, 1);
-    let prefix = proverb_types::TypesPrefix::new(&std, 1);
+    let (std, prefix) = prefix();
     let mut cases: Vec<(String, Vec<PackageSource>)> = sorted(&here().join("tests/ui"))
         .into_iter()
         .map(|case| {
@@ -520,8 +548,8 @@ fn checking_beside_the_prefix_is_checking_with_the_library() {
         let whole = resolve(sources.clone());
         let a = found(&whole, &beside_std(&whole, 1, true));
         let parsed = parse_all(sources, 1);
-        let resolved = proverb_resolve::resolve_beside(&std, sources.clone(), parsed, 1);
-        let checked = proverb_types::check_beside_prefix(&prefix, &resolved, 1, true, target);
+        let resolved = proverb_resolve::resolve_beside(std, sources.clone(), parsed, 1);
+        let checked = proverb_types::check_beside_prefix(prefix, &resolved, 1, true, target);
         let b = found(&resolved, &checked);
         if let Some(at) = a.iter().zip(&b).position(|(x, y)| x != y) {
             let around = |bytes: &[u8]| {

@@ -2357,25 +2357,22 @@ fn linear_logical_result(reader: &Reader<'_>, file: FileId, node: Node<'_>) -> b
 /// on its own, on `threads` threads, then put together in the order of the
 /// files.
 pub(crate) fn collect(resolved: &Resolved, threads: usize) -> Sigs {
-    collect_with_cache(resolved, threads, None, false).0
+    collect_with_cache(resolved, threads, None, false, None).0
 }
 
+/// The signatures of every file, each reused from `cache` where it can be.
+/// With a `prefix` of the files collected alone, as the standard library's
+/// are, the program's files are merged after its signatures, which are not
+/// collected again.
 pub(crate) fn collect_with_cache(
     resolved: &Resolved,
     threads: usize,
     cache: Option<(&dyn SourceCache, &Revisions)>,
     verify: bool,
+    prefix: Option<&Merged>,
 ) -> (Sigs, Reuse, Vec<FileId>) {
-    let (sigs, reuse, differs) = collect_merged(resolved, threads, cache, verify, None);
+    let (sigs, reuse, differs) = collect_merged(resolved, threads, cache, verify, prefix);
     (finish(sigs, resolved), reuse, differs)
-}
-
-/// The signatures of the program's files merged after those of a prefix of
-/// its files collected alone, as the standard library's are: what
-/// `collect` gives, without collecting the prefix's files again.
-pub(crate) fn collect_after(resolved: &Resolved, threads: usize, prefix: &Merged) -> Sigs {
-    let (sigs, _, _) = collect_merged(resolved, threads, None, false, Some(prefix));
-    finish(sigs, resolved)
 }
 
 /// The signatures of a world's files, with what the passes over every
@@ -2405,10 +2402,6 @@ fn collect_merged(
     verify: bool,
     prefix: Option<&Merged>,
 ) -> (Sigs, Reuse, Vec<FileId>) {
-    assert!(
-        cache.is_none() || prefix.is_none(),
-        "a prefix is collected without a cache"
-    );
     // the files the prefix has: the runs start after them
     let done = prefix.map_or(0, |p| p.files);
     let world = &resolved.world;
