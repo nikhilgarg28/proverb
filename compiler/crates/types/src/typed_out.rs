@@ -233,6 +233,8 @@ pub fn emit_impl(
     let mut e = Emit::new(resolved, sigs, &empty, &imp.generics, imp.file);
     e.equalities = &imp.equalities;
     let path = e.path(impl_path(resolved, sigs, id));
+    // its opaque indices: locals, which its types name
+    let indices = e.opaque_indices(decl, &imp.generics)?;
     let (type_params, wheres) = e.type_params(decl, &imp.generics, &imp.bounds, false)?;
     let r#trait = match &imp.interface {
         None => None,
@@ -322,8 +324,11 @@ pub fn emit_impl(
         };
         where_impls.push(e.impl_ref(decl, found)?);
     }
+    let locals = std::mem::take(&mut e.locals);
     let kind = t::DeclKind::Impl(t::ImplDecl {
         type_params,
+        indices,
+        locals,
         wheres,
         where_impls,
         r#trait,
@@ -535,6 +540,48 @@ impl<'a> Emit<'a> {
         tys.iter().map(|ty| self.ty_in(at, *ty, args)).collect()
     }
 
+    /// The type of an index typed by the opaque logical type `item`
+    /// (`types.logical.opaque`): `Lifetime`, `AllocId`.
+    fn opaque_ty(&mut self, at: Node<'_>, item: ItemId) -> R<t::TyId> {
+        if self.sigs.adts.get(&item).is_none_or(|a| !a.generics.is_empty()) {
+            return unsupported(at, "an opaque index type with parameters");
+        }
+        let path = self.path(item_path(self.resolved, item));
+        Ok(self.intern(t::Ty::Adt {
+            path,
+            args: Vec::new(),
+            indices: Vec::new(),
+        }))
+    }
+
+    /// The index term the typer's argument `part` of an opaque logical
+    /// parameter stands for: a logical parameter in scope.
+    fn index_arg(&mut self, at: Node<'_>, part: Ty) -> R<t::TermId> {
+        let term = self.index_expr(at, part)?;
+        let id = t::TermId(self.terms.len() as u32);
+        self.terms.push(term);
+        Ok(id)
+    }
+
+    fn index_expr(&mut self, at: Node<'_>, part: Ty) -> R<t::Expr> {
+        let Kind::Param(i) = self.view.kind(part) else {
+            return unsupported(at, "an index that is not a parameter in scope");
+        };
+        let Some(g) = self.generics.get(i as usize) else {
+            return unsupported(at, "a type parameter out of place");
+        };
+        let Some(&local) = self.local_index.get(&g.decl) else {
+            return unsupported(at, "an index parameter out of place");
+        };
+        let ty = self.locals[local.0 as usize].ty;
+        Ok(t::Expr {
+            node: t::NodeId(g.decl),
+            ty,
+            role: t::Role::Term,
+            kind: t::ExprKind::Local(local),
+        })
+    }
+
     fn ty_in(&mut self, at: Node<'_>, ty: Ty, args: Option<&[t::TyId]>) -> R<t::TyId> {
         let out = match self.view.kind(ty) {
             Kind::Int(i) => t::Ty::Int(int_ty(i)),
@@ -590,10 +637,31 @@ impl<'a> Emit<'a> {
             Kind::Slice(elem) => t::Ty::Slice(self.ty_in(at, elem, args)?),
             Kind::Adt(item, l) => {
                 let parts = self.view.list(l).to_vec();
+                // an opaque logical parameter's argument is an index term,
+                // outside type identity (`types.logical.opaque`)
+                let opaque: Vec<bool> = match self.sigs.adts.get(&item) {
+                    Some(adt) if adt.generics.len() == parts.len() => adt
+                        .generics
+                        .iter()
+                        .map(|g| g.kind == GenericKind::Logical && g.opaque_index.is_some())
+                        .collect(),
+                    _ => vec![false; parts.len()],
+                };
+                let (mut types, mut indices) = (Vec::new(), Vec::new());
+                for (part, opaque) in parts.into_iter().zip(opaque) {
+                    if opaque {
+                        if args.is_some() {
+                            return unsupported(at, "an index argument of a signature's type");
+                        }
+                        indices.push(self.index_arg(at, part)?);
+                    } else {
+                        types.push(self.ty_in(at, part, args)?);
+                    }
+                }
                 t::Ty::Adt {
                     path: self.path(item_path(self.resolved, item)),
-                    args: self.ty_list_in(at, &parts, args)?,
-                    indices: Vec::new(),
+                    args: types,
+                    indices,
                 }
             }
             Kind::Std(Std::Ptr, l) => {
@@ -718,10 +786,9 @@ impl<'a> Emit<'a> {
         if !f.record_needs.is_empty() || !f.record_gives.is_empty() {
             return unsupported(decl, "a deed record in `needs` or `gives`");
         }
-        let (type_params, wheres) = self.type_params(decl, &f.generics, &f.bounds, true)?;
         let tree = &self.resolved.world.file(self.file).parsed.tree;
-        // the logical parameters, `<p: Prop>`: locals at their types, which
-        // the signature's terms name
+        // the logical parameters, `<p: Prop>`, `<k: Lifetime>`: locals at
+        // their types, which the signature's types and terms name
         let mut generic = Vec::new();
         for (g, lt) in f.generics.iter().zip(&f.logical_tys) {
             if g.kind != GenericKind::Logical {
@@ -730,13 +797,17 @@ impl<'a> Emit<'a> {
             if g.default.is_some() {
                 return unsupported(decl, "a logical parameter with a default");
             }
-            let Some(lt) = lt else {
-                return unsupported(decl, "a declaration with a logical index parameter");
+            let ty = match (lt, g.opaque_index) {
+                (_, Some(item)) => self.opaque_ty(decl, item)?,
+                (Some(lt), None) => self.ty(decl, *lt)?,
+                (None, None) => {
+                    return unsupported(decl, "a declaration with a logical index parameter");
+                }
             };
-            let ty = self.ty(decl, *lt)?;
             let local = self.declare(tree.node(g.decl), &g.name, ty, false);
             generic.push((local, None));
         }
+        let (type_params, wheres) = self.type_params(decl, &f.generics, &f.bounds, true)?;
         let mut params = Vec::new();
         if let Some((m, token)) = f.receiver {
             let Some(self_ty) = f.written_receiver.or(f.self_ty) else {
@@ -998,6 +1069,34 @@ impl<'a> Emit<'a> {
         Ok((mode(e.mode), ty))
     }
 
+    /// The opaque logical parameters (`k: Lifetime`) among `generics`, each
+    /// declared a local at its type.
+    fn opaque_indices(
+        &mut self,
+        decl: Node<'_>,
+        generics: &[crate::items::Generic],
+    ) -> R<Vec<t::LogicalParam>> {
+        let mut out = Vec::new();
+        for g in generics {
+            let (GenericKind::Logical, Some(item)) = (g.kind, g.opaque_index) else {
+                continue;
+            };
+            if g.default.is_some() {
+                return unsupported(decl, "a logical parameter with a default");
+            }
+            let ty = self.opaque_ty(decl, item)?;
+            let token = self.resolved.world.file(self.file).parsed.tree.node(g.decl);
+            self.declare(token, &g.name, ty, false);
+            out.push(t::LogicalParam {
+                name: g.name.clone(),
+                ty,
+                default: None,
+                opaque: true,
+            });
+        }
+        Ok(out)
+    }
+
     /// The type parameters in scope, each with the bounds whose receiver
     /// it is, in declaration order.
     fn type_params(
@@ -1012,7 +1111,10 @@ impl<'a> Emit<'a> {
         // a generic's position among the type parameters
         let mut position = Vec::new();
         for g in generics {
-            if logical_ok && g.kind == GenericKind::Logical && g.opaque_index.is_none() {
+            // a logical parameter is not a type parameter: a function's
+            // are locals, an opaque index (`k: Lifetime`) is an index of
+            // any declaration (`types.logical.opaque`)
+            if g.kind == GenericKind::Logical && (logical_ok || g.opaque_index.is_some()) {
                 position.push(None);
                 continue;
             }
@@ -1165,6 +1267,22 @@ impl<'a> Emit<'a> {
         let mut logical = Vec::new();
         for (i, g) in sig.generics.iter().enumerate() {
             if g.kind != GenericKind::Logical {
+                continue;
+            }
+            // an opaque index: the parameter in scope the call's types fix
+            // it to, else a hole at its type
+            if let Some(opaque) = g.opaque_index {
+                let ty = self.opaque_ty(n, opaque)?;
+                let known = match call.arguments.get(i) {
+                    Some(&a) => self.index_expr(n, a).ok(),
+                    None => None,
+                };
+                logical.push(known.unwrap_or(t::Expr {
+                    node: t::NodeId(n.index()),
+                    ty,
+                    role: t::Role::Term,
+                    kind: t::ExprKind::Hole,
+                }));
                 continue;
             }
             let Some(Some(lt)) = sig.logical_tys.get(i) else {
@@ -3954,11 +4072,12 @@ pub fn emit_adt(
         adt.file,
     );
     let path = e.path(item_path(resolved, item));
-    // each parameter with the bounds whose receiver it is (`Asset<C:
-    // Charter>`); a bound on another type has no place in a type's tree
+    // its opaque indices (`types.logical.opaque`): locals first, which the
+    // field types may name
+    let indices = e.opaque_indices(decl, &adt.generics)?;
     let (type_params, wheres) = e.type_params(decl, &adt.generics, &adt.bounds, false)?;
     if !wheres.is_empty() {
-        return unsupported(decl, "a type whose `where` bounds are on other types");
+        return unsupported(decl, "a declaration with bounds on types other than its parameters");
     }
     let kind = match adt.kind {
         crate::items::AdtKind::Struct => {
@@ -4005,7 +4124,7 @@ pub fn emit_adt(
             if dependent {
                 for (i, f) in adt.fields.iter().enumerate() {
                     if f.proof {
-                        e.locals[i].ty = out[i].ty;
+                        e.locals[indices.len() + i].ty = out[i].ty;
                     }
                 }
             }
@@ -4013,7 +4132,7 @@ pub fn emit_adt(
             let locals = std::mem::take(&mut e.locals);
             t::DeclKind::Struct(t::StructDecl {
                 type_params,
-                indices: Vec::new(),
+                indices,
                 fields,
                 tuple: adt.tuple,
                 locals,
