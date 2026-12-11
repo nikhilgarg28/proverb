@@ -731,8 +731,8 @@ impl<'k, 'p> Checker<'k, 'p> {
         let snap = self.k.snap(r);
         match fs.intrinsic.and_then(|i| prim_value(pow, i, &ins, &proofs)) {
             Some(v) => LogicalTy::Defined {
-                r#type: Box::new(snap),
-                value: self.k.subst_tm(inst, &v),
+                r#type: std::sync::Arc::new(snap),
+                value: std::sync::Arc::new(self.k.subst_tm(inst, &v)),
             },
             None => snap,
         }
