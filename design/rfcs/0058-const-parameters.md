@@ -296,7 +296,7 @@ it calls may be declared in the spec with its body in the
 implementation; the constant's value would then come from the
 implementation. `const.eval.spec` forbids that, as RFC 0051 already
 forbids an `unfold!` in a spec from opening a body in an implementation.
-It is decision C13.
+The owner chose this (2026-12-11, decision C13).
 
 ### A const parameter is a value
 
@@ -599,7 +599,7 @@ cases are under `const.eval.code` and `types.layout.fits`.
 | Ownership and permissions | A constant expression holds `&Abort` and nothing else. A use of a const parameter copies the value, as a use of a constant does. The types of constants and statics are unchanged (`const.item`, `static.class`, RFC 0052). Every evaluated value has a `Literal` type and holds no permission or proof; a `static mut` of another type is written as a literal form |
 | Erasure and runtime behavior | Shared bodies gain one argument per const parameter and treat types that mention one as types of a size known at run time. A type too large for the target is rejected when the program is compiled, at the use that gives the values, under both strategies (`types.layout.fits`, C7); a shared body's layout arithmetic therefore never wraps. The evaluator computes for the target: today's evaluator assumes a 64-bit `usize` and must take the target's widths before it evaluates constants |
 | Modules, compilation and caching | `mod.signature`, `mod.check` and `mod.declaration.complete` are revised: a signature that mentions a computed constant waits for the code that constant reaches to be checked, elaborated and erased, in the early pass that macro code already needs. RFC 0056's table gains three kinds of recorded dependency: the value of a constant expression, a reached body, and the record of a declaration's types that `types.layout.fits` reads. Each constant expression is evaluated once; its dependents are rechecked only when its value changes. A use that gives values depends on the records of the declarations it reaches, so `gen.compile`'s "calls are signature-only" gets that exception. Nothing is evaluated per instance. A package keeps, for its dependents, the checked core of functions a dependent's constant may run; it keeps that for specialization already |
-| Module specs (RFC 0051) | A constant written in a spec has its initializer there. `const.eval.spec` keeps that initializer from reaching a body written in an implementation, so that the constant's value follows from specs, as RFC 0051 says a module's signature does and as its rule for `unfold!` in a spec already requires (C13) |
+| Module specs (RFC 0051) | A constant written in a spec has its initializer there. `const.eval.spec` keeps that initializer from reaching a body written in an implementation, so that the constant's value follows from specs, as RFC 0051 says a module's signature does and as its rule for `unfold!` in a spec already requires (C13, decided) |
 | C interoperability | An imported C function and a `trusted` function are never run by the compiler. An `extern fn` defined in Proverb has a checked body and runs like any function. An imported constant (`trust.import.const`) is unchanged |
 | Diagnostics | A failed evaluation is reported at the constant expression with the calls in progress, in source names: what aborted, which bound, which assumed fact is false, or which function cannot be run and the chain of calls that reaches it. A type too large for the target names the type, the declaration that writes it and the use that gave the value. A use of a const parameter in a constant expression says to give the result its own parameter and state the relation in `needs`. Two array types that differ by a parameter and a value say that a proof does not make them one type. The macros build reports its failed runs as P0906; one code should serve both |
 | Trust model and Lean model | No new trust: `design/TRUST.md` is unchanged, by `const.eval.value` and the core's check of the evaluated value. A constant expression's `Abort` is not a root and changes no report of roots. The core's syntax and checker gain const parameters, in the Lean model first. The evaluator's Lean model exists (`TreeRun.lean`). The reach check, the ordering of evaluation and the layout check at uses are new stages and need Lean references and comparisons like every other stage |
@@ -696,12 +696,11 @@ filled at startup.
 ## Unresolved questions
 
 Decisions are in [const-parameters](../../issues/const-parameters.md).
-C1 to C4, C6, C7 and C12 are decided. Open, each with its recommendation
+C1 to C4, C6, C7, C12 and C13 are decided. Open, each with its recommendation
 there: C5 (reach checked before running; blocks `const.eval.code`), C8 (the bounds and the definition of bytes; blocks
 `const.eval.bounds`), C9 (`comptime` parameters; waits for the macros
 decision; blocks nothing here), C10 (no float arithmetic), C11 (no
-associated constants of traits), C13 (a constant in a spec runs no body of an
-implementation; blocks `const.eval.spec`).
+associated constants of traits).
 
 Known to be loose: the bound on bytes counts sizes that depend on how
 the compiler lays out its erased code, so the same constant could pass

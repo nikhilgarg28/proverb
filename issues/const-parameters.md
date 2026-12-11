@@ -29,7 +29,7 @@ brings both in line with the evaluator built for macros.
 | C10 | Does the compiler evaluate float arithmetic? | (a) no, a float constant stays a literal; (b) yes | (a), until `floating-point-runtime-semantics` is decided | Open |
 | C11 | Are associated constants of traits part of this RFC? | (a) no; (b) yes, with `T::NAME` as a third form of const argument | (a) | Open |
 | C12 | Do const arguments take part in finding an implementation? | (a) yes: `Tag<1>` and `Tag<2>` may have different implementations; (b) no, as RFC 0044 says: the head of an implementation gives a const position only a parameter | (a) was recommended, for `impl From<[u8; 4]> for Ipv4` | Decided (b), 2026-12-11 |
-| C13 | May a constant written in a spec (RFC 0051) run a function whose body is in the implementation? | (a) no: it reaches no body written inside an implementation; (b) yes: the value of a spec's constant may depend on the implementation | (a): RFC 0051 says a module's signature is its spec, and has the same rule for `unfold!` in a spec | Open |
+| C13 | May a constant written in a spec (RFC 0051) run a function whose body is in the implementation? | (a) no: it reaches no body written inside an implementation; (b) yes: the value of a spec's constant may depend on the implementation | (a): RFC 0051 says a module's signature is its spec, and has the same rule for `unfold!` in a spec | Decided (a), 2026-12-11 |
 
 ## Log
 
@@ -166,3 +166,8 @@ rejections. There are 97.
 One reading is this RFC's and not yet the owner's: the rule is applied
 to `impl` blocks without a trait as well, so that two inherent blocks
 for `Tag<1>` and `Tag<2>` cannot select a method by value. To confirm.
+
+### 2026-12-11, C13
+
+The owner decided C13 (a): a constant expression written in a spec
+reaches no body written inside an implementation.
