@@ -95,3 +95,8 @@ A second fresh review, of the revised text, found:
    function's address is noted as a separate question.
 
 The text after these changes has not been reviewed again.
+
+### 2026-12-11, G2
+
+The owner decided G2 (a) on the card: the pattern names hidden types as
+`Any<T>(p)`, with no `::`. G1, G3, G4 and G5 remain open.
