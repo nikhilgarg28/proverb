@@ -1,0 +1,18 @@
+{
+  "question": "Is a binder form with no binder rejected?",
+  "spec": [
+    "syntax.any.type"
+  ],
+  "rfc": "0057",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\ntype AnyThing = Any<|| Box<u8>>;\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0057 syntax (the binder form `|S: B| Body` as a type argument, `Any(e)` and `Any<T>(p)`) is not implemented; this is paper source. `Box` and `BoxIn` are RFC 0012's assumed declarations."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "a binder form names at least one hidden type"
+  }
+}

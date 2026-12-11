@@ -1,14 +1,18 @@
 {
-  "question": "May the constructor write its type, as a name in an expression takes type arguments?",
+  "question": "Is `Any` rejected with two binder forms?",
   "spec": [
     "syntax.any.type"
   ],
   "rfc": "0057",
   "entry": "app",
   "files": {
-    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nfn wrap<C: Show + Closed>(b: Box<C>) -> Any<|S: Show| Box<S>> {\n    Any<|S: Show| Box<S>>(b)\n}\n"
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\ntype Two = Any<|S: Show| Box<S>, |T: Show| Box<T>>;\n"
   },
   "unparsed": {
     "app/main.prvb": "RFC 0057 syntax (the binder form `|S: B| Body` as a type argument, `Any(e)` and `Any<T>(p)`) is not implemented; this is paper source. `Box` and `BoxIn` are RFC 0012's assumed declarations."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Any` takes one binder form, `|S: B| Body`"
   }
 }
