@@ -9,8 +9,5 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/lib.prvb": "fn total(v: &[u32; 8]) -> u32 {\n    let mut s = 0u32;\n    for i # (st, w) in 0usize..8usize {\n        let step = st;\n        let kept = w;\n        s = s.wrapping_add(v[i]);\n    }\n    s\n}\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "a loop's `# (..)` names are not read by the parser yet (RFC 0040)"
   }
 }
