@@ -18,6 +18,7 @@ mod rfc;
 mod runtime;
 mod source_fact_scope;
 mod stdgen;
+mod term_store;
 mod unfolding;
 
 use repo::{Example, Outcome};
@@ -86,6 +87,15 @@ fn main() -> ExitCode {
             flag(&args, "--fuzz")
                 .and_then(|n| n.parse().ok())
                 .unwrap_or(2000),
+        ),
+        Some("diff-store") => term_store::compare(
+            &root,
+            flag(&args, "--fuzz")
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(2000),
+            flag(&args, "--damage")
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(4000),
         ),
         Some("diff-proof") => proof_kernel::compare(
             &root,
@@ -166,6 +176,7 @@ fn usage() -> bool {
          \x20 pr-check [--base <ref>]   the guards on a pull request\n\
          \x20 diff-core [--fuzz <n>]    the compiler's core checker against the Lean checker\n\
          \x20 diff-proof [--fuzz <n>] explicit proofs against Lean kernel\n\
+         \x20 diff-store [--fuzz <n>] [--damage <n>] stored kernel terms against Lean\n\
          \x20 diff-proof-plan [--fuzz <n>] runtime proof contexts against Lean\n\
          \x20 diff-proof-loop [--fuzz <n>] typed loop obligations against Lean\n\
          \x20 diff-proof-control [--fuzz <n>] scoped branch proof contexts against Lean\n\

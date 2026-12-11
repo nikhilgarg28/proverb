@@ -27,15 +27,18 @@
 //! (16 bytes each: tag, then three operands, `u32` each); then three
 //! open-addressing indexes (`u32` each, `u32::MAX` for an empty slot) from
 //! the FNV-1a hash of a node's 16 bytes, a name's bytes and a list's items'
-//! bytes, probing linearly. Every index is a power of two larger than what
-//! it indexes.
+//! bytes, probing linearly. Every index's size is the least power of two
+//! above twice what it indexes.
 //!
 //! Reading checks the whole form in one pass without allocating per node:
 //! every tag is known and every operand is of its kind and in range, every
 //! child id is below its parent's (so the store is acyclic), names are
-//! UTF-8 and numerals are decimal digits, and every node, name and list is
-//! where its index's probe finds it, with no two equal. A store that passes
-//! means exactly the terms its nodes unfold to.
+//! UTF-8 and numerals are decimal digits, padding
+//! is zero, the length is exactly what the header says, and every node,
+//! name and list sits in its index where inserting everything in id order
+//! puts it, with no two equal. So a store that passes is exactly the bytes
+//! that writing its terms gives, and means exactly the terms its nodes
+//! unfold to.
 
 use crate::bytes::{Bytes, pad16, u32_at};
 use std::collections::HashMap;
@@ -263,6 +266,11 @@ pub struct Frozen {
     l: Layout,
 }
 
+/// Whether `s` is a numeral as stored: decimal digits, as written.
+pub fn numeral(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit())
+}
+
 impl std::fmt::Debug for Frozen {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "Frozen({} nodes)", self.l.nodes)
@@ -346,23 +354,72 @@ impl Frozen {
         self.probe(2, list_hash(items), |i| self.list(i) == items)
     }
 
-    /// The store stored at `start` in `bytes`, checked whole (see the
+    /// The hash of entry `i` of index `which`.
+    fn hash(&self, which: usize, i: u32) -> u64 {
+        match which {
+            0 => fnv(self.node(i).bytes()),
+            1 => fnv(self.name(i).bytes()),
+            _ => list_hash(&self.list(i)),
+        }
+    }
+
+    /// Whether entries `a` and `b` of index `which` hold the same thing.
+    fn same(&self, which: usize, a: u32, b: u32) -> bool {
+        match which {
+            0 => self.node(a) == self.node(b),
+            1 => self.name(a) == self.name(b),
+            _ => {
+                self.list_range(a).len() == self.list_range(b).len() && self.list(a) == self.list(b)
+            }
+        }
+    }
+
+    /// The store stored in `bytes[within]`, checked whole (see the
     /// module's documentation), or why it is refused.
-    pub fn open(bytes: Bytes, start: usize) -> Result<Frozen, String> {
-        let b = bytes.get(start..).ok_or("the store lies past the file's end")?;
+    pub fn open(bytes: Bytes, within: std::ops::Range<usize>) -> Result<Frozen, String> {
+        let start = within.start;
+        let b = bytes
+            .get(within)
+            .ok_or("the store lies past the file's end")?;
         let w = |i: usize| u32_at(b, 4 * i).ok_or("the store's header is cut short");
         let counts = [w(0)?, w(1)?, w(2)?, w(3)?, w(4)?].map(|c| c as usize);
         let bits = [w(5)?, w(6)?, w(7)?];
         let l = Layout::new(counts, bits).ok_or("the store's sizes are out of range")?;
-        if l.end > b.len() {
-            return Err("the store is cut short".into());
+        if l.end != b.len() {
+            return Err("the store's length is not what its header says".into());
         }
-        for (which, n) in [l.nodes, l.names, l.lists].into_iter().enumerate() {
-            if (1usize << l.bits[which]) <= n {
-                return Err("an index of the store is too small".into());
+        // padding: every byte between the parts is zero
+        let parts = [
+            (0, HEADER),
+            (l.name_ends, l.names * 4),
+            (l.name_data, l.name_bytes),
+            (l.list_ends, l.lists * 4),
+            (l.list_data, l.list_items * 4),
+            (l.node_data, l.nodes * 16),
+            (l.indexes[0], 4 << l.bits[0]),
+            (l.indexes[1], 4 << l.bits[1]),
+            (l.indexes[2], 4 << l.bits[2]),
+        ];
+        for w in parts.windows(2) {
+            let (at, len) = w[0];
+            if b[at + len..w[1].0].iter().any(|&x| x != 0) {
+                return Err("the store's padding is not zero".into());
             }
         }
-        let f = Frozen { bytes: bytes.clone(), start, l };
+        let (at, len) = parts[parts.len() - 1];
+        if b[at + len..].iter().any(|&x| x != 0) {
+            return Err("the store's padding is not zero".into());
+        }
+        for (which, n) in [l.nodes, l.names, l.lists].into_iter().enumerate() {
+            if l.bits[which] != index_bits(n) {
+                return Err("an index of the store is not of its size".into());
+            }
+        }
+        let f = Frozen {
+            bytes: bytes.clone(),
+            start,
+            l,
+        };
         let l = &f.l;
         // names: ends rise within the bytes, each is UTF-8
         let mut prev = 0;
@@ -406,15 +463,14 @@ impl Frozen {
                     return Err("a node's operand is out of range".into());
                 }
             }
-            if n.tag == tag::NAT {
-                let s = f.name(n.ops[0]);
-                if s.is_empty() || !s.bytes().all(|c| c.is_ascii_digit()) {
-                    return Err("a numeral is not decimal digits".into());
-                }
+            if n.tag == tag::NAT && !numeral(f.name(n.ops[0])) {
+                return Err("a numeral is not decimal digits".into());
             }
         }
-        // indexes: each entry in range and found where its probe looks, so
-        // nothing is held twice
+        // indexes: each entry in range, and each thing where inserting
+        // everything in id order puts it: its probe passes only things made
+        // before it and none equal to it. So nothing is held twice, and the
+        // stored form is the one writing these terms gives.
         for (which, n) in [l.nodes, l.names, l.lists].into_iter().enumerate() {
             let mut used = 0;
             for slot in 0..1usize << l.bits[which] {
@@ -431,13 +487,18 @@ impl Frozen {
                 return Err("an index does not name everything once".into());
             }
             for i in 0..n as u32 {
-                let found = match which {
-                    0 => f.find_node(&f.node(i)),
-                    1 => f.find_name(f.name(i)),
-                    _ => f.find_list(&f.list(i)),
-                };
-                if found != Some(i) {
-                    return Err("the store holds something twice or out of its index".into());
+                let hash = f.hash(which, i);
+                let mask = (1usize << l.bits[which]) - 1;
+                let mut slot = hash as usize & mask;
+                loop {
+                    let e = f.word(l.indexes[which] + 4 * slot);
+                    if e == i {
+                        break;
+                    }
+                    if e == EMPTY || e > i || f.same(which, e, i) {
+                        return Err("the store holds something twice or out of its place".into());
+                    }
+                    slot = (slot + 1) & mask;
                 }
             }
         }
@@ -538,7 +599,11 @@ impl Store {
         let n = v.node();
         let (base, names, lists) = self.base_counts();
         let len = self.len();
-        for (k, o) in ops(n.tag).expect("a view has a known tag").iter().zip(n.ops) {
+        for (k, o) in ops(n.tag)
+            .expect("a view has a known tag")
+            .iter()
+            .zip(n.ops)
+        {
             let ok = match k {
                 Op::Id => o < len,
                 Op::Sym => o < names + self.names.len() as u32,
@@ -597,8 +662,9 @@ impl Store {
             body,
         })
     }
-    /// The numeral `digits`, written in decimal without leading zeros.
+    /// The numeral `digits`, decimal digits as written.
     pub fn nat(&mut self, digits: &str) -> Id {
+        assert!(numeral(digits), "a numeral as stored: {digits:?}");
         let value = self.sym(digits);
         self.mk(View::Nat { value })
     }
@@ -719,7 +785,7 @@ mod tests {
         let mut s = Store::new();
         let a = sample(&mut s);
         let bytes = s.write();
-        let f = Arc::new(Frozen::open(Bytes::from(bytes.clone()), 0).unwrap());
+        let f = Arc::new(Frozen::open(Bytes::from(bytes.clone()), 0..bytes.len()).unwrap());
         let mut over = Store::over(f.clone());
         // what the base holds keeps its id; new terms come after
         assert_eq!(sample(&mut over), a);
@@ -744,7 +810,10 @@ mod tests {
             [5, 6, 7].map(|i| u32_at(&good, 4 * i).unwrap()),
         )
         .unwrap();
-        let open = |b: Vec<u8>| Frozen::open(Bytes::from(b), 0);
+        let open = |b: Vec<u8>| {
+            let n = b.len();
+            Frozen::open(Bytes::from(b), 0..n)
+        };
         assert!(open(good.clone()).is_ok());
         // a child that is not made before its parent
         let mut bad = good.clone();
@@ -763,5 +832,33 @@ mod tests {
         let first: Vec<u8> = bad[a..a + 16].to_vec();
         bad[b..b + 16].copy_from_slice(&first);
         assert!(open(bad).is_err());
+        // a byte of padding set
+        let mut bad = good.clone();
+        let pad = l.name_data + l.name_bytes;
+        assert!(!pad.is_multiple_of(16), "the sample's names leave padding");
+        bad[pad] = 1;
+        assert!(open(bad).is_err());
+        // index entries swapped from where inserting in order puts them
+        let mut bad = good.clone();
+        let ix = l.indexes[0];
+        let full: Vec<usize> = (0..1usize << l.bits[0])
+            .filter(|s| u32_at(&good, ix + 4 * s) != Some(EMPTY))
+            .collect();
+        let (x, y) = (ix + 4 * full[0], ix + 4 * full[1]);
+        let (vx, vy) = (good[x..x + 4].to_vec(), good[y..y + 4].to_vec());
+        bad[x..x + 4].copy_from_slice(&vy);
+        bad[y..y + 4].copy_from_slice(&vx);
+        // swapping two entries is accepted only when both sit at their home
+        // slot's place for the other, which the probe check refuses unless
+        // the bytes are what writing gives
+        if open(bad.clone()).is_ok() {
+            assert_eq!(bad, good);
+        }
+        // a numeral that is not digits
+        let mut z = Store::new();
+        let sy = z.sym("7a");
+        z.mk(View::Nat { value: sy });
+        let b = z.write();
+        assert!(open(b).is_err());
     }
 }
