@@ -8,6 +8,12 @@
 //! files: both sides must accept the same ones, and read the same terms
 //! from those they accept. Rust must also write an accepted file back to
 //! its own bytes (reading accepts only the bytes writing gives).
+//!
+//! Then Core terms (`lean/Proverb/CoreSpec/TermStore.lean`): the terms of
+//! each exported chapter 13 program, in a store of their own, written and
+//! read back alike, and damaged copies accepted and read alike.
+use proverb_core::chapter13::Tm;
+use proverb_core::chapter13::terms::{self as core_terms, TmId};
 use proverb_core::proof_kernel::stored::{intern, unfold};
 use proverb_core::proof_kernel::{Request, Term, corpus};
 use proverb_store::Bytes;
@@ -62,8 +68,35 @@ fn rust_read(bytes: &[u8], roots: &[u32]) -> Option<Option<Vec<Term>>> {
     Some(
         roots
             .iter()
-            .map(|&r| (r < s.len()).then(|| unfold(&s, Id(r))))
+            .map(|&r| if r < s.len() { unfold(&s, Id(r)) } else { None })
             .collect(),
+    )
+}
+
+/// What Rust reads from `bytes` at `roots` as Core terms: as [`rust_read`].
+fn rust_read_core(bytes: &[u8], roots: &[u32]) -> Option<Option<Vec<Tm>>> {
+    let n = bytes.len();
+    let f = Arc::new(Frozen::open(Bytes::from(bytes.to_vec()), 0..n).ok()?);
+    let s = Store::over(f);
+    Some(
+        roots
+            .iter()
+            .map(|&r| {
+                (r < s.len() && core_terms::is_tm(&s, Id(r)))
+                    .then(|| core_terms::unfold(&s, TmId(Id(r))))
+            })
+            .collect(),
+    )
+}
+
+fn lean_read_core(lean: &mut Lean, path: &Path, roots: &[u32]) -> Option<Option<Vec<Tm>>> {
+    let a = lean.ask(&json!({"core read": path, "roots": roots}));
+    if a.get("accept") != Some(&Value::Bool(true)) {
+        return None;
+    }
+    Some(
+        a.get("terms")
+            .and_then(|t| serde_json::from_value::<Vec<Tm>>(t.clone()).ok()),
     )
 }
 
@@ -328,11 +361,115 @@ fn run(root: &Path, generated: usize, damage: usize) -> bool {
             }
         }
     }
+    let (core_stores, core_disagreements) = core_phase(root, &mut lean, &path, &mut rng, damage);
+    disagreements += core_disagreements;
     drop(lean);
     let _ = child.wait();
     println!(
         "term store: {stores} stores written alike and read back both ways ({refused} refused by both for their numerals), {} damaged files ({damaged_accepted} accepted), {disagreements} disagreements",
         damage.min(written.len() * 64)
     );
+    println!(
+        "term store: {core_stores} Core stores (one per corpus program) written alike and read back both ways"
+    );
     disagreements == 0
+}
+
+/// The Core terms of each exported chapter 13 program: both sides put them
+/// in an empty store and write it; ids and bytes must be the same, and each
+/// side must read the other's file back to the same terms. Then damaged
+/// copies, as for kernel terms. Answers the stores compared and the
+/// disagreements.
+fn core_phase(
+    root: &Path,
+    lean: &mut Lean,
+    path: &dyn Fn(&str) -> PathBuf,
+    rng: &mut Rng,
+    damage: usize,
+) -> (usize, usize) {
+    let mut paths: Vec<PathBuf> = fs::read_dir(root.join("litmus-chapter13"))
+        .map(|d| d.filter_map(|e| e.ok().map(|e| e.path())).collect())
+        .unwrap_or_default();
+    paths.retain(|p| p.extension().is_some_and(|e| e == "json"));
+    paths.sort();
+    let (mut stores, mut disagreements) = (0, 0);
+    let mut written: Vec<(Vec<u8>, Vec<u32>)> = vec![];
+    for p in &paths {
+        let name = p.display();
+        let Ok(text) = fs::read_to_string(p) else {
+            continue;
+        };
+        let mut de = serde_json::Deserializer::from_str(&text);
+        de.disable_recursion_limit();
+        let Ok(v) = <Value as serde::Deserialize>::deserialize(&mut de) else {
+            continue;
+        };
+        let mut terms = vec![];
+        core_terms::terms_in_json(&v, &mut terms);
+        if terms.is_empty() {
+            continue;
+        }
+        let mut s = Store::new();
+        let rust: Result<Vec<u32>, String> = terms
+            .iter()
+            .map(|t| core_terms::intern(&mut s, t).map(|i| i.0.0))
+            .collect();
+        let answer = lean.ask(&json!({"core write": path("lean.bin"), "terms": terms}));
+        let lean_roots = answer
+            .get("roots")
+            .and_then(|r| serde_json::from_value::<Vec<u32>>(r.clone()).ok());
+        let roots = match (rust, lean_roots) {
+            (Ok(r), Some(l)) if r == l => r,
+            (r, _) => {
+                disagreements += 1;
+                eprintln!("Core store {name}: Rust ids {r:?}, Lean {answer}");
+                continue;
+            }
+        };
+        let bytes = s.write();
+        let lean_bytes = fs::read(path("lean.bin")).unwrap_or_default();
+        if bytes != lean_bytes {
+            disagreements += 1;
+            eprintln!(
+                "Core store {name}: written forms differ ({} Rust bytes, {} Lean)",
+                bytes.len(),
+                lean_bytes.len()
+            );
+            continue;
+        }
+        stores += 1;
+        let _ = fs::write(path("rust.bin"), &bytes);
+        let want = Some(Some(terms.clone()));
+        if lean_read_core(lean, &path("rust.bin"), &roots) != want {
+            disagreements += 1;
+            eprintln!("Core store {name}: Lean does not read Rust's file back");
+        }
+        if rust_read_core(&lean_bytes, &roots) != want {
+            disagreements += 1;
+            eprintln!("Core store {name}: Rust does not read Lean's file back");
+        }
+        if written.len() < 64 {
+            written.push((bytes, roots));
+        }
+    }
+    let n = damage.min(written.len() * 32);
+    for k in 0..n {
+        let (good, roots) = &written[k % written.len()];
+        let bad = damaged(good, rng);
+        if fs::write(path("bad.bin"), &bad).is_err() {
+            return (stores, disagreements + 1);
+        }
+        let rust = rust_read_core(&bad, roots);
+        let lean = lean_read_core(lean, &path("bad.bin"), roots);
+        if rust != lean {
+            disagreements += 1;
+            eprintln!(
+                "damaged Core case {k}: Rust {}, Lean {}",
+                if rust.is_some() { "accepts" } else { "refuses" },
+                if lean.is_some() { "accepts" } else { "refuses" },
+            );
+        }
+    }
+    println!("term store: {n} damaged Core files");
+    (stores, disagreements)
 }
