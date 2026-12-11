@@ -1,0 +1,9 @@
+//~ question: Is a long chain of proved additions accepted, each result's fit known from the ones before it?
+//~ spec: core.check.prim, core.ctx
+fn sum() -> u32 {
+    let a = 1u32 + 1u32 + 1u32 + 1u32 + 1u32 + 1u32 + 1u32 + 1u32;
+    let b = a + a + a + a + 1u32 + 1u32 + 1u32 + 1u32;
+    let c = b + b + 2u32 + 2u32 + 2u32 + 2u32 + 2u32 + 2u32;
+    c + c + c + 1u32
+}
+//~ run: sum() => 253
