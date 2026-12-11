@@ -1,6 +1,8 @@
 // Trait value types (`gen.any.type`): one type up to renaming its
 // binders, each trait once in a bound, each binder in the body outside a
-// projection.
+// projection, no hidden type held inline (`gen.any.layout`).
+use std::mem::Ptr;
+
 pub trait Show {
     fn show(&self) -> u32;
 }
@@ -15,7 +17,15 @@ pub trait Into<T> {
 }
 
 pub struct Holder<T> {
+    t: Ptr<T>,
+}
+
+pub struct Inline<T> {
     t: T,
+}
+
+pub struct Outer<T> {
+    i: Inline<T>,
 }
 
 pub fn take(v: Any<|S: Show| -> Holder<S>>) -> u32 {
@@ -47,5 +57,34 @@ pub fn absent(v: Any<|S: Source, T: Show| -> Holder<S>>) -> u32 {
 }
 
 pub fn twice(v: Any<|S: Into<u32> + Into<u64>| -> Holder<S>>) -> u32 {
+    0
+}
+
+pub fn tuple(v: Any<|S: Show| -> (S, u32)>) -> u32 {
+    0
+}
+
+pub fn inline(v: Any<|S: Show| -> Inline<S>>) -> u32 {
+    0
+}
+
+pub fn outer(v: Any<|S: Show| -> Outer<S>>) -> u32 {
+    0
+}
+
+pub fn behind_pointer(v: Any<|S: Show| -> Ptr<Inline<S>>>) -> u32 {
+    0
+}
+
+pub fn fixed_inline(v: Any<|S: Source<Item = u32>| -> (Holder<S>, S::Item)>) -> u32 {
+    0
+}
+
+pub fn inner_inline(v: Any<|S: Show| -> (Holder<S>, Holder<Any<|T: Show| -> Inline<(T, u16)>>>)>) -> u32 {
+    0
+}
+
+pub fn in_body() -> u32 {
+    let f: Option<Any<|S: Show| -> (u8, Inline<S>)>> = None;
     0
 }
