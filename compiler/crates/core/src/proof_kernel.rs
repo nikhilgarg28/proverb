@@ -1143,6 +1143,31 @@ impl Kernel {
         }
         Ok(())
     }
+    /// Admit a definition of a library checked when it was built
+    /// (`proverb std build`): its type and value are taken as checked
+    /// then, so only read in. A proof's value is not stored: the library
+    /// keeps the statement, opaque, so nothing unfolds it.
+    fn admit_checked(&mut self, d: &Definition) -> Result<()> {
+        if self.definitions.contains_key(&d.name)
+            || prelude::arity(&d.name).is_some()
+            || self.inductive_of(&d.name).is_some()
+        {
+            return Err(format!("duplicate logical definition {}", d.name));
+        }
+        let ty = self.input(&d.r#type)?;
+        let value = self.input(&d.value)?;
+        self.definitions.insert(
+            d.name.clone(),
+            Admitted {
+                ty,
+                value,
+                opaque: d.opaque_body,
+                native: false,
+            },
+        );
+        Ok(())
+    }
+
     fn admit(&mut self, d: &Definition) -> Result<()> {
         if self.definitions.contains_key(&d.name)
             || prelude::arity(&d.name).is_some()
@@ -1260,6 +1285,21 @@ impl CheckedLogicEnv {
         self.kernel.admit(&definition)?;
         Arc::make_mut(&mut self.definitions).push(definition);
         Ok(())
+    }
+    /// Admit a definition of a library checked when it was built, without
+    /// checking it again: trusted, as the library's build checked it.
+    pub fn admit_checked(&mut self, definition: Definition) -> Result<()> {
+        self.kernel.admit_checked(&definition)?;
+        Arc::make_mut(&mut self.definitions).push(definition);
+        Ok(())
+    }
+    /// Whether `ty`, a closed type, is a proposition: a proof of it is
+    /// never unfolded.
+    pub fn is_proposition(&mut self, ty: &Term) -> Result<bool> {
+        let input = self.kernel.input(ty)?;
+        let sort = self.kernel.infer(&mut Context::default(), input)?;
+        let sort = self.kernel.whnf(&mut Context::default(), sort)?;
+        Ok(self.kernel.output(sort) == Term::Sort { level: 0 })
     }
     /// Infer a closed term's type while checking every subterm. Elaborators
     /// may use this to construct candidates; later core admission remains
