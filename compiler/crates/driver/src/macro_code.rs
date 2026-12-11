@@ -37,6 +37,10 @@ struct Templates {
 impl Host for Templates {
     fn call(&mut self, name: &str, args: Vec<Val>) -> Option<Result<Val, String>> {
         let at = self.names.iter().position(|n| n == name)?;
+        // The numbers of made values are one space: a function's index for
+        // a template, and past the last function, an argument of the use
+        // (`MacroRun::run`). Whatever else comes to make values takes
+        // numbers from the same place.
         Some(Ok(Val::Made(at as u32, args)))
     }
 }
