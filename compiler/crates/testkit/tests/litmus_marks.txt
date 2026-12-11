@@ -35,7 +35,7 @@ gen-assoc/definition-names-itself.reject.prvb:10 P0236: reported
 gen-assoc/definitions-name-each-other.reject.prvb:11 P0236: reported
 gen-assoc/linear-item-undeclared.reject.prvb:18 P0225: reported
 gen-assoc/two-bounds-two-types.reject.prvb:15 P0200: reported
-gen-impl/identity-differs.reject.prvb:16 P0225: not yet: an unsupported trait declaration requirement
+gen-impl/identity-differs.reject.prvb:16 P0225: reported
 gen-impl/overlapping.reject.prvb:10 P0235: reported
 gen-instance/argument-not-copy.reject.prvb:12 P0225: reported
 gen-instance/unequal-keys-miss-bound.reject.prvb:17 P0225: reported
