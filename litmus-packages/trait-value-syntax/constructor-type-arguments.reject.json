@@ -1,0 +1,18 @@
+{
+  "question": "Are type arguments rejected on `Any` written as a constructor?",
+  "spec": [
+    "syntax.any.type"
+  ],
+  "rfc": "0057",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nstruct Box<T> { t: T }\n\nfn wrap(b: Box<u32>) -> Any<|S: Show| Box<S>> {\n    Any<u32>(b)\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0057 syntax (the binder form `|S: B| Body` as a type argument, `Any(e)` and `Any<T>(p)`) is not implemented; this is paper source. `Box` and `BoxIn` are RFC 0012's assumed declarations."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Any` takes no type arguments as a constructor"
+  }
+}
