@@ -1321,7 +1321,7 @@ fn elaborate_program_over(
     if let Some(l) = &env.list
         && p.inductives.iter().any(|i| i.name == l.name)
     {
-        p.lang.list = Some(l.clone());
+        p.lang.list = Some(Box::new(l.clone()));
     }
     // In the order the trait declares them.
     for d in decls {

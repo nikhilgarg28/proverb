@@ -1173,7 +1173,7 @@ pub struct Lang {
     #[serde(default)]
     pub pow: Option<LangPow>,
     #[serde(default)]
-    pub list: Option<LangList>,
+    pub list: Option<Box<LangList>>,
 }
 
 /// The standard library's list (`Kernel.LangList`, RFC 0031,
