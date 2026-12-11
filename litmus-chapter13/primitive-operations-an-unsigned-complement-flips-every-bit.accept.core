@@ -1,0 +1,215 @@
+linear perm Token;
+
+perm record Box(x: Asset Bool) { tag: Bool; d: Deed(Bool, @1c38616e, x, Bool.true) }
+
+#[plain]
+struct Pair { a: bool, b: bool }
+
+enum Opt { None, Some(bool) }
+
+trait Flag {
+    interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
+    type Out;
+    fn get(x: &Self) -> (result: val bool);
+}
+
+impl Flag for Pair {
+    witness := Bool.true;
+    type Out = bool;
+    get = pair_get;
+}
+
+fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
+
+fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
+
+fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn takes_true<; p: True>() -> (result: val bool);
+
+fn pair_get(x: &Pair) -> (result: val bool) {
+    return (copy x.a)
+}
+
+#[intrinsic(not)]
+fn op(a0: u8) -> (result: val u8);
+
+fn is(a0: u8; pf: Eq.{1} Nat (PSigma.fst.{1, 0} Nat u8.fits a0) 250) -> (result: val u8);
+
+fn main() -> (result: val u8) {
+    var r: u8;
+    r := op(5u8);
+    var s: u8;
+    s := is(copy r; Eq.refl.{1} Nat 250);
+    return (copy s)
+}
+
+@ce3899f3 := (_: Bool) -> Eq.{1} Bool (#6 (#6 #2 #1) #0) (#6 #2 (#6 #1 #0))
+@c02c4db2 := (_: Bool) -> @ce3899f3
+@298cafb4 := (_: Bool) -> @c02c4db2
+@8f06d1f3 := fun _: (_: Bool) -> (_: Bool) -> (_: #6 (#7 #1 #0)) -> #7 #2 => PSigma.{0, 0} (#5 #4) (fun _: #5 #4 => True)
+@96a904f9 := PSigma.{0, 1} ((_: Bool) -> (_: Bool) -> (_: #6 (#7 #1 #0)) -> #7 #2) @8f06d1f3
+@4fb0cc6b := fun _: (_: Bool) -> Eq.{1} Bool (#5 #0 #3) #0 => @96a904f9
+@19f06355 := PSigma.{0, 1} ((_: Bool) -> Eq.{1} Bool (#5 #0 #3) #0) @4fb0cc6b
+@d20e5778 := fun _: @298cafb4 => @19f06355
+@31dda79a := PSigma.{0, 1} @298cafb4 @d20e5778
+@c3449601 := fun _: (_: Bool) -> (_: Bool) -> Eq.{1} Bool (#4 #1 #0) (#4 #0 #1) => @31dda79a
+@3a901225 := PSigma.{0, 1} ((_: Bool) -> (_: Bool) -> Eq.{1} Bool (#4 #1 #0) (#4 #0 #1)) @c3449601
+@cd3c0b2b := fun _: Bool => @3a901225
+@a1294819 := PSigma.{1, 1} Bool @cd3c0b2b
+@8bf46742 := fun _: (_: Bool) -> Sort 0 => @a1294819
+@2289ed91 := PSigma.{1, 1} ((_: Bool) -> Sort 0) @8bf46742
+@523b1d0e := fun _: (_: Bool) -> (_: Bool) -> Bool => @2289ed91
+@7e3c7ce4 := fun _: Bool => Bool.rec.{1} (fun _: Bool => Bool) #0 Bool.true #1
+@ae177031 := fun _: Bool => @7e3c7ce4
+@b5a025f5 := @ae177031 #1 #0
+@45cfc8a7 := @ae177031 #0 #1
+@0a02a12f := Eq.{1} Bool @b5a025f5 @45cfc8a7
+@777a7f07 := (_: Bool) -> @0a02a12f
+@7d0bb786 := (_: Bool) -> @777a7f07
+@6028fba9 := @ae177031 #2 #1
+@c3e737df := @ae177031 @6028fba9 #0
+@eb8f499f := @ae177031 #2 @b5a025f5
+@7f639495 := Eq.{1} Bool @c3e737df @eb8f499f
+@0972e475 := (_: Bool) -> @7f639495
+@68f83b93 := (_: Bool) -> @0972e475
+@2743dbe9 := (_: Bool) -> @68f83b93
+@45cfcc0d := @ae177031 #0 #3
+@3c8c7c15 := Eq.{1} Bool @45cfcc0d #0
+@a21001eb := (_: Bool) -> @3c8c7c15
+@ed2cd2ac := #6 @b5a025f5
+@62f261b3 := (_: @ed2cd2ac) -> #7 #2
+@b49f2a9e := (_: Bool) -> @62f261b3
+@da80c22a := (_: Bool) -> @b49f2a9e
+@590871f5 := fun _: @da80c22a => PSigma.{0, 0} (#5 #4) (fun _: #5 #4 => True)
+@6bf78081 := PSigma.{0, 1} @da80c22a @590871f5
+@5df3b4b8 := fun _: @a21001eb => @6bf78081
+@62add239 := PSigma.{0, 1} @a21001eb @5df3b4b8
+@0ec8d54f := fun _: @2743dbe9 => @62add239
+@7b7a9742 := PSigma.{0, 1} @2743dbe9 @0ec8d54f
+@f83653f1 := fun _: @7d0bb786 => @7b7a9742
+@a65a4793 := PSigma.{0, 1} @7d0bb786 @f83653f1
+@022a7284 := fun _: Bool => @a65a4793
+@4c5d778c := PSigma.{1, 1} Bool @022a7284
+@e6a075d4 := fun _: (_: Bool) -> Sort 0 => @4c5d778c
+@0e378370 := (fun _: Bool => Eq.{1} Bool #0 #0) @b5a025f5
+@5f56ea69 := (_: @0e378370) -> (fun _: Bool => Eq.{1} Bool #0 #0) #2
+@0d2c7993 := (_: Bool) -> @5f56ea69
+@b1882683 := (_: Bool) -> @0d2c7993
+@7d0631a3 := PSigma.{0, 0} ((fun _: Bool => Eq.{1} Bool #0 #0) #4) (fun _: (fun _: Bool => Eq.{1} Bool #0 #0) #4 => True)
+@55388c33 := fun _: @b1882683 => @7d0631a3
+@cc5cbe27 := PSigma.{0, 1} @b1882683 @55388c33
+@64ee4220 := fun _: @a21001eb => @cc5cbe27
+@f113d327 := PSigma.{0, 1} @a21001eb @64ee4220
+@e7bd00b3 := fun _: @2743dbe9 => @f113d327
+@139ac0fe := PSigma.{0, 1} @2743dbe9 @e7bd00b3
+@31c1bc36 := fun _: @7d0bb786 => @139ac0fe
+@f76cc98b := PSigma.{0, 1} @7d0bb786 @31c1bc36
+@19b4388e := fun _: Bool => @f76cc98b
+@fa080fa6 := @ae177031 #0 Bool.false
+@927c1cf1 := Eq.{1} Bool @fa080fa6 #0
+@e23ce5c8 := (_: Bool) -> @927c1cf1
+@5fea6cdf := PSigma.{0, 0} ((fun _: Bool => Eq.{1} Bool #0 #0) Bool.false) (fun _: (fun _: Bool => Eq.{1} Bool #0 #0) Bool.false => True)
+@fe450c0e := fun _: @b1882683 => @5fea6cdf
+@2950da2d := PSigma.{0, 1} @b1882683 @fe450c0e
+@633dcbdf := fun _: @e23ce5c8 => @2950da2d
+@ce051c32 := PSigma.{0, 1} @e23ce5c8 @633dcbdf
+@bc4a4126 := fun _: @2743dbe9 => @ce051c32
+@a0d5d0d8 := PSigma.{0, 1} @2743dbe9 @bc4a4126
+@786b1dd4 := fun _: @7d0bb786 => @a0d5d0d8
+@d9ffc5f6 := fun _: Bool => @777a7f07
+@a82e68ae := @ae177031 Bool.false #0
+@5f9295a2 := Eq.{1} Bool @a82e68ae @fa080fa6
+@09d0c835 := fun _: Bool => @5f9295a2
+@c3f5b204 := @ae177031 Bool.false Bool.false
+@773ebcb0 := Eq.refl.{1} Bool @c3f5b204
+@7ed99749 := @ae177031 Bool.false Bool.true
+@f82a099f := Eq.refl.{1} Bool @7ed99749
+@adefb6a4 := Bool.rec.{0} @09d0c835 @773ebcb0 @f82a099f #0
+@910b3c6f := fun _: Bool => @adefb6a4
+@31d2ac6f := @ae177031 Bool.true #0
+@71a9561b := @ae177031 #0 Bool.true
+@e0adf24a := Eq.{1} Bool @31d2ac6f @71a9561b
+@4a1b59af := fun _: Bool => @e0adf24a
+@efecc2dd := @ae177031 Bool.true Bool.false
+@1324af81 := Eq.refl.{1} Bool @efecc2dd
+@657aacea := @ae177031 Bool.true Bool.true
+@bcb6ef2c := Eq.refl.{1} Bool @657aacea
+@ec2e77c4 := Bool.rec.{0} @4a1b59af @1324af81 @bcb6ef2c #0
+@df3290b4 := fun _: Bool => @ec2e77c4
+@ffc5bf17 := Bool.rec.{0} @d9ffc5f6 @910b3c6f @df3290b4 #0
+@37eb3e3c := fun _: Bool => @ffc5bf17
+@306af959 := fun _: Bool => @68f83b93
+@a82e6a61 := @ae177031 Bool.false #1
+@2b518829 := @ae177031 @a82e6a61 #0
+@61675567 := @ae177031 Bool.false @b5a025f5
+@00f02e52 := Eq.{1} Bool @2b518829 @61675567
+@1bbd6f10 := (_: Bool) -> @00f02e52
+@c43c5ef4 := fun _: Bool => @1bbd6f10
+@ad2bf380 := @ae177031 @c3f5b204 #0
+@3a05ae9b := @ae177031 Bool.false @a82e68ae
+@85813076 := Eq.{1} Bool @ad2bf380 @3a05ae9b
+@24d576f2 := fun _: Bool => @85813076
+@16f0d05a := @ae177031 @c3f5b204 Bool.false
+@9b1e2aa4 := Eq.refl.{1} Bool @16f0d05a
+@0728e957 := @ae177031 @c3f5b204 Bool.true
+@f98e039e := Eq.refl.{1} Bool @0728e957
+@185aeb48 := Bool.rec.{0} @24d576f2 @9b1e2aa4 @f98e039e #0
+@5e9e85e8 := fun _: Bool => @185aeb48
+@5b378f75 := @ae177031 @7ed99749 #0
+@5ee64111 := @ae177031 Bool.false @31d2ac6f
+@e2d076fd := Eq.{1} Bool @5b378f75 @5ee64111
+@e05199f4 := fun _: Bool => @e2d076fd
+@3ca0eea7 := @ae177031 @7ed99749 Bool.false
+@47cec49e := Eq.refl.{1} Bool @3ca0eea7
+@8d11d474 := @ae177031 @7ed99749 Bool.true
+@83e39d0a := Eq.refl.{1} Bool @8d11d474
+@f7c95810 := Bool.rec.{0} @e05199f4 @47cec49e @83e39d0a #0
+@cfee214b := fun _: Bool => @f7c95810
+@33bd6799 := Bool.rec.{0} @c43c5ef4 @5e9e85e8 @cfee214b #0
+@1d05f499 := fun _: Bool => @33bd6799
+@31d2aabc := @ae177031 Bool.true #1
+@0fff38d8 := @ae177031 @31d2aabc #0
+@f4460f8c := @ae177031 Bool.true @b5a025f5
+@a27ccf00 := Eq.{1} Bool @0fff38d8 @f4460f8c
+@9b7658fc := (_: Bool) -> @a27ccf00
+@47c78bbc := fun _: Bool => @9b7658fc
+@0181a6f3 := @ae177031 @efecc2dd #0
+@cbc79080 := @ae177031 Bool.true @a82e68ae
+@63f3f884 := Eq.{1} Bool @0181a6f3 @cbc79080
+@e3cbebee := fun _: Bool => @63f3f884
+@4ea0d129 := @ae177031 @efecc2dd Bool.false
+@59bb6093 := Eq.refl.{1} Bool @4ea0d129
+@7958ff2e := @ae177031 @efecc2dd Bool.true
+@5a4f590b := Eq.refl.{1} Bool @7958ff2e
+@b33de52c := Bool.rec.{0} @e3cbebee @59bb6093 @5a4f590b #0
+@494d084d := fun _: Bool => @b33de52c
+@db5a39a0 := @ae177031 @657aacea #0
+@ae61ee3e := @ae177031 Bool.true @31d2ac6f
+@03537c52 := Eq.{1} Bool @db5a39a0 @ae61ee3e
+@5ecd6c9c := fun _: Bool => @03537c52
+@e5ee9bba := @ae177031 @657aacea Bool.false
+@e4c0a84d := Eq.refl.{1} Bool @e5ee9bba
+@58b9d537 := @ae177031 @657aacea Bool.true
+@61b42d4e := Eq.refl.{1} Bool @58b9d537
+@f280bddd := Bool.rec.{0} @5ecd6c9c @e4c0a84d @61b42d4e #0
+@d74932b6 := fun _: Bool => @f280bddd
+@d0172166 := Bool.rec.{0} @47c78bbc @494d084d @d74932b6 #0
+@9e38889d := fun _: Bool => @d0172166
+@dbb69e39 := Bool.rec.{0} @306af959 @1d05f499 @9e38889d #0
+@7e65abdc := fun _: Bool => @dbb69e39
+@3ed42258 := fun _: Bool => @927c1cf1
+@62c8bca0 := Bool.rec.{0} @3ed42258 @773ebcb0 @1324af81 #0
+@ee5ced11 := fun _: Bool => @62c8bca0
+@d169d996 := Eq.{1} Bool @b5a025f5 @b5a025f5
+@352f6ff7 := fun _: @d169d996 => Eq.refl.{1} Bool #2
+@7332085f := fun _: Bool => @352f6ff7
+@87348ac4 := fun _: Bool => @7332085f
+@bbad58a9 := PSigma.mk.{0, 0} ((fun _: Bool => Eq.{1} Bool #0 #0) Bool.false) (fun _: (fun _: Bool => Eq.{1} Bool #0 #0) Bool.false => True) (Eq.refl.{1} Bool Bool.false) True.intro
+@3a4b1ec3 := PSigma.mk.{0, 1} @b1882683 @fe450c0e @87348ac4 @bbad58a9
+@7f3c3bd3 := PSigma.mk.{0, 1} @e23ce5c8 @633dcbdf @ee5ced11 @3a4b1ec3
+@c4e461b6 := PSigma.mk.{0, 1} @2743dbe9 @bc4a4126 @7e65abdc @7f3c3bd3
+@85b720f5 := PSigma.mk.{0, 1} @7d0bb786 @786b1dd4 @37eb3e3c @c4e461b6
+@b36fb64a := PSigma.mk.{1, 1} Bool @19b4388e Bool.false @85b720f5
+@9e8ea419 := PSigma.mk.{1, 1} ((_: Bool) -> Sort 0) @e6a075d4 (fun _: Bool => Eq.{1} Bool #0 #0) @b36fb64a
+@1c38616e := PSigma.mk.{1, 1} ((_: Bool) -> (_: Bool) -> Bool) @523b1d0e @ae177031 @9e8ea419
