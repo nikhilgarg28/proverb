@@ -60,7 +60,7 @@ struct Head {
     interface: ItemId,
     represented: bool,
 }
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct HeadIndex {
     roots: FastMap<Root, Vec<Head>>,
     unknown: Vec<Head>,
@@ -77,7 +77,14 @@ impl HeadIndex {
     /// each source lookup need not rescan the package's syntax trees.
     pub fn new(reader: &Reader<'_>) -> Self {
         let mut out = Self::default();
-        for (i, _) in reader.resolved().world.files.iter().enumerate() {
+        out.extend(reader, 0);
+        out
+    }
+    /// The heads of the implementations in the files from `from` on, after
+    /// those of the files before it: what `new` finds of every file.
+    pub fn extend(&mut self, reader: &Reader<'_>, from: usize) {
+        let out = self;
+        for (i, _) in reader.resolved().world.files.iter().enumerate().skip(from) {
             let file = FileId(i as u32);
             for declaration in reader.tree(file).all().filter(|n| n.kind() == K::ImplItem) {
                 if declaration.child(K::For).is_none() {
@@ -129,7 +136,6 @@ impl HeadIndex {
                 }
             }
         }
-        out
     }
     /// None is an explicit representation gap, not permission to drop a
     /// potentially matching head and select another implementation instead.

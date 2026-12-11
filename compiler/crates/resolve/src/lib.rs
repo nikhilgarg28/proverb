@@ -180,6 +180,7 @@ pub fn resolve_parsed(
 /// library is loaded first and resolves the same whatever is beside it.
 pub struct StdPrefix {
     resolved: Resolved,
+    target: proverb_target::Target,
 }
 
 impl StdPrefix {
@@ -193,11 +194,16 @@ impl StdPrefix {
         for f in &mut resolved.files {
             f.diags.retain(|d| !d.code.is_warning());
         }
-        StdPrefix { resolved }
+        StdPrefix { resolved, target }
     }
 
     pub fn resolved(&self) -> &Resolved {
         &self.resolved
+    }
+
+    /// The target the library was configured for.
+    pub fn target(&self) -> proverb_target::Target {
+        self.target
     }
 }
 
