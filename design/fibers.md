@@ -2137,7 +2137,14 @@ review ranked them.
    Each new permission lengthens contracts (N1), so the split should stop
    where no signature tells two facts apart. This is the `Here(t)` design,
    which is parked, and it needs P3's rule for one requirement that serves
-   several calls in turn.
+   several calls in turn. The spelling of `Here(t)` is open with it. `Pin(t)`
+   and `Bind(t)` have been suggested as sharper. `Pin` would be read as Rust's
+   address pinning, and it sits beside "pinned token", which means something
+   else in this language. `Bind` meets a socket's `bind`. Both also name a
+   consequence: what the token says is where code is running, and a task is
+   tied to its thread because it holds the token across a suspension.
+   `OnThread(t)` says the fact, and `Block(t)` would name the right to block
+   if the two are split. Nothing is renamed until the split is decided.
 2. **Operations that are started and finished in two steps.** Starting an
    operation would return a linear handle bound to a scope. The handle keeps
    the loan of the buffer, it is a `Source`, and taking the result consumes
