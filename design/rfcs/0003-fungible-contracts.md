@@ -1,6 +1,6 @@
 # RFC 0003: Contracts, fungibility and capabilities
 
-- **Status:** draft
+- **Status:** accepted
 - **Issue:** issues/fungible-contracts.md
 - **Supersedes:** none
 
@@ -68,14 +68,14 @@ its `Budget` becomes a parameter. The memory primitives that leave `f`,
 `lo`, `hi` and `n` to the permission found (`mem.trusted`), and
 `Scope::exit`, keep their declarations, and each call fixes them with a
 generic argument or by passing the permission. One decided example is
-retired and four have a call rewritten; they are listed under Rules. The associated permission types `Needs` and `Token<k>` gain a
+retired and six have a call rewritten; they are listed under Rules. The associated permission types `Needs` and `Token<k>` gain a
 bound. From the second part: the checked column of `ops.split` joins the
 proved column, which reverses the decision that arithmetic is checked at
 run time; `ops.checked.elide`, `compile.overflow` and `mem.containers.sys`
 are withdrawn; `abort`, `assert` and `acquire` gain a root in their
 contracts; an entry may have a `needs` block; and the checked primitives
 leave the core. The decided examples the second part touches have been
-counted and not yet read one by one (F23).
+read one by one, and what changes in each is listed (F23).
 
 Accepting the RFC authorizes those revisions and the build work: in the
 type checker and elaboration for the first part, and for the second also
@@ -285,7 +285,9 @@ A call fixes an explicit parameter by writing it, or by passing with `#`
 an entry whose type shows it: the caller has then said which permission
 it means, and the parameter is read back from that permission's type as
 it would be from an ordinary argument's. If a call does both, or passes
-two entries that show the parameter, they must agree. A call that does
+two entries that show the parameter, that they agree is an obligation at
+the call, discharged as a hole as `perm.index-eq` discharges the indices
+of a passed permission. A call that does
 neither, with no default to take, is rejected whatever is in scope.
 
 ```
@@ -386,9 +388,12 @@ for.
 This is what makes the justification local. What a call asks for can be
 read from the signature and what the call writes. A permission added to
 the scope is either of the type needed, and then the same as the others,
-or of another type, and then not looked at. So adding one never turns an
-accepted call into a rejected one, and changes nothing about a call but
-which of several equal permissions it takes. Lookup is an exact match,
+or of another type, and then not looked at. So adding one never makes a
+call's permission step fail, and changes nothing about the step but which
+of several equal permissions it takes. A proposition the contract states
+about the permission taken is then checked against that one
+(`fn.contract.find.choice`), so a fact known only of an older
+permission can stop proving it; the call names the one it means with `#`. Lookup is an exact match,
 with no search for a permission that makes the parameters come out.
 
 `#` has three uses: to give a proof that a hole does not find, to say
@@ -528,7 +533,7 @@ have no fields.
 
 A value of a root type therefore exists only because an entry was granted
 it. A root permission is otherwise an ordinary permission (`perm.value`):
-never `Copy`, `Discard`, borrowed by `&`, and allowed in a field
+never `Copy`, but `Discard`, borrowed by `&`, and allowed in a field
 (`perm.fields`). A use costs a line in the signature and nothing at the
 call:
 
@@ -552,7 +557,7 @@ inside the host is part of it and needs no second root.
 
 | Authority | Operation | Carried by |
 |---|---|---|
-| `Abort` | Ending the process abnormally | The core's `abort`, and a trusted import that may end the process |
+| `Abort` | Ending the process in any way other than returning from the entry (`abort`, C `exit` or `_exit`, a signal that ends it) | The core's `abort`, and a trusted import that may end the process |
 | `Heap` | Obtaining a block from the system allocator | The trusted import of the allocating function |
 | The block token `Block(SYS, a, n)` | Returning that block | The trusted import of `free`. No root: giving back what is owned needs no new authority |
 | `Globals` | Acquiring a `static mut` | `acquire` |
@@ -564,7 +569,10 @@ independent effects needs both.
 
 ### Entries
 
-The launcher grants the roots listed by the selected executable `main`.
+The launcher grants the roots listed by the selected executable `main`,
+and the test harness those listed by a generated test entry
+(`test.permissions`). `Termination::report` needs `&Abort`, and the
+harness passes it the `Abort` it granted the test.
 Each root is listed by value at most once. The checked entry declares no
 other requirements. An ordinary Proverb call of `main` supplies its
 requirements like any other call. The source contract remains checked
@@ -716,8 +724,10 @@ the interface bounds and a proof, so both are `Fungible`.
 | `a.add<Asserted>(b)` | `&Abort`, and `Asserted::exempt() \|\| p` | The fact `Asserted::exempt()`, stated once in the function with the lemma `Asserted::exempted` |
 | `a.add<A>(b)`, in a function with its own `A` | `&A::Token`, and `A::exempt() \|\| p` | `linear`, from the function's own bound `A::exempt() \|\| q` and what relates `q` to `p` |
 
-`a + b` is `a.add<Proved>(b)`, and each operator likewise. The language
-knows which method each operator names. It knows nothing else of
+`a + b` means what `a.add<Proved>(b)` means, and each operator likewise,
+but it lowers to a primitive of the core with the bound as a proof
+operand, so no dictionary is passed and no branch is compiled in any
+build. The language knows which method each operator names. It knows nothing else of
 `Assurance`, `Proved` or `Asserted`, which are ordinary library
 declarations, and a program may write another implementation.
 
@@ -925,13 +935,17 @@ block takes (`trust.import.all-trusted`). The assertion grows by one
 clause (`trust.import.roots`): the function performs no operation of a
 root unless its `needs` block borrows that root. For example, an import
 that can end the process lists `&Abort`. Its declaration appears in the
-build trust report.
+build trust report. A trusted declaration also may not give a root, or a
+value of a type that holds one, unless it takes that root by value
+(`trust.import.roots.give`). Unlike the clause above, this is checked on
+the declaration: without it, `trusted fn grant() gives(Abort);` would
+bring a root into existence that no entry was granted.
 
 The existing package and dependency trust rules continue to apply.
 
 ### What can be concluded
 
-| Not in the function's reach | Then, up to `debug` and given true trusted contracts |
+| Not in the function's reach | Then, up to `debug`, up to exhausting its stack, and given true trusted contracts |
 |---|---|
 | `Abort` | It does not end the process |
 | `Heap` | It obtains no block from the system allocator. It may return one it owns |
@@ -976,7 +990,7 @@ to existing rules that acceptance would make.
 | `fn.contract.unit` | `litmus-packages/fn-contract-entries/positional-unit.accept.json`, `litmus-packages/fn-contract-entries/missing-positional-unit.reject.json`, `litmus-packages/fn-contract-entries/implicit-unit.accept.json`, `litmus-packages/fn-contract-entries/aliased-explicit-unit.reject.json` |
 | `perm.tuple.mut` | `litmus-packages/fn-contract-entries/borrow-tuple-place.accept.json`, `litmus-packages/fn-contract-entries/borrow-separate-places.reject.json` |
 | `perm.root` | `litmus-packages/perm-root/borrowed-down.accept.json`, `litmus-packages/perm-root/held-in-a-field.accept.json`, `litmus-packages/perm-root/made-from-nothing.reject.json` |
-| `fn.entry.roots` | `litmus-packages/fn-entry/main-lists-roots.accept.json`, `litmus-packages/fn-entry/extern-cannot-request-root.reject.json`, `litmus-packages/fn-entry/main-lists-a-proof.reject.json`, `litmus-packages/fn-entry/entry-called-without-root.reject.json` |
+| `fn.entry.roots` | `litmus-packages/fn-entry/main-lists-roots.accept.json`, `litmus-packages/fn-entry/extern-cannot-request-root.reject.json`, `litmus-packages/fn-entry/main-lists-a-proof.reject.json`, `litmus-packages/fn-entry/entry-called-without-root.reject.json`, `litmus-packages/fn-entry/main-lists-a-root-twice.reject.json`, `litmus-packages/fn-entry/main-borrows-a-root.reject.json` |
 | `ops.abort.authority` | `litmus-packages/ops-abort/abort-with-authority.accept.json`, `litmus-packages/ops-abort/abort-without-authority.reject.json` |
 | `ops.no-test` | `litmus-packages/ops-no-test/increment-below-bound.accept.json`, `litmus-packages/ops-no-test/assert-then-add.accept.json`, `litmus-packages/ops-no-test/increment-unbounded.reject.json`, `litmus-packages/ops-no-test/abort-does-not-excuse.reject.json` |
 | `ops.as.value` | `litmus-packages/ops-as/widening.accept.json`, `litmus-packages/ops-as/narrowing-bounded.accept.json`, `litmus-packages/ops-as/narrowing-unbounded.reject.json`, `litmus-packages/ops-as/bool-source.reject.json` |
@@ -984,6 +998,7 @@ to existing rules that acceptance would make.
 | `mem.alloc.heap` | `litmus-packages/mem-heap/system-needs-heap.accept.json`, `litmus-packages/mem-heap/generic-states-the-need.accept.json`, `litmus-packages/mem-heap/push-without-heap.reject.json`, `litmus-packages/mem-heap/container-not-released.reject.json` |
 | `static.mut.globals` | `litmus-packages/static-globals/acquire-with-globals.accept.json`, `litmus-packages/static-globals/lent-storage-written.accept.json`, `litmus-packages/static-globals/acquire-without-globals.reject.json` |
 | `trust.import.roots` | `litmus-packages/trust-roots/import-lists-abort.accept.json`, `litmus-packages/trust-roots/call-without-abort.reject.json` |
+| `trust.import.roots.give` | `litmus-packages/trust-roots/import-returns-root-taken.accept.json`, `litmus-packages/trust-roots/import-mints-root.reject.json`, `litmus-packages/trust-roots/import-mints-root-in-field.reject.json` |
 
 The examples are single programs written as package cases. A new file
 under `litmus/` adds a line to the recorded results in
@@ -1037,7 +1052,8 @@ Three notes on the examples of the second part.
 - `trust.import.roots` has no example that rejects a declaration. A
   trusted declaration is not checked against the function it describes;
   that is what trusted means. Its rejected example is a caller that lacks
-  the root the declaration lists.
+  the root the declaration lists. `trust.import.roots.give` is checked on
+  the declaration, and its rejected example is a declaration.
 - `ops.abort.authority` has no example in the core's own syntax. Its two
   examples are source programs; the core checker's rejection of an `abort`
   with no operand is an example for the build work to add beside the
@@ -1051,9 +1067,14 @@ The second part touches a wider set of decided examples. The refreshed
 [static audit](../../issues/assurance-arithmetic.md) covers the 364 decided
 source examples and 1,024 tracked Core cases at `06b8361a`. It identified
 93 candidate source files and flags the 13 files with existing parser
-errors for manual review. These are candidate counts. F23 still requires
-checking the exact effects on verdicts against the new proof and
-authority path before proposing to switch bare operators.
+errors for manual review. The F23 reading of 2026-12-08, at `715732c2`
+with 1,450 tracked Core cases, classifies each of them in the same issue,
+under "F23 audit of decided examples": per example, whether it keeps its
+verdict, needs a bound, needs `&Abort`, an allocator's `Needs` or
+`&Globals`, or keeps its code with a new message. In Core the change is
+two changes to the model's exporter (the shared `assert` and the
+arithmetic helpers) and the split of three overflow cases. The reading is
+static; the verdicts are confirmed when the checker runs them.
 
 ## Interactions
 
@@ -1253,7 +1274,7 @@ build work. In short, with the recommendation:
 | F7 | How each memory primitive has its indices written | Decided by the owner: the declarations stand, and a call writes a generic argument or passes the permission |
 | F8 | A generic parameter, logical or type, that no ordinary parameter determines, in an entry's type | Allowed as an explicit parameter: the call fixes it with a generic argument or a passed entry, or it takes a declared default; nothing in scope fixes it |
 | F9 | An entry whose type mentions an earlier entry, and a `gives` entry that mentions the `needs` entries | Allowed, entries taken in order (`fn.contract.determined.gives`) |
-| F10 | Where roots are granted | The selected executable `main`. A designated foreign entry is deferred |
+| F10 | Where roots are granted | The selected executable `main` and a generated test entry. A designated foreign entry is deferred |
 | F11 | How the roots are defined | `Abort`, `Heap` and `Globals` are built-in permissions |
 | F12 | `abort` takes `&Abort`, in the core as in the library, and `assert` with it | Yes |
 | F13 | No built-in operation tests at run time: arithmetic, a narrowing `as` and signed `MIN / -1` are proved | Yes. Reverses the checked column of `ops.split` |
@@ -1266,7 +1287,7 @@ build work. In short, with the recommendation:
 | F20 | A trusted import lists the root of each operation it performs | Yes |
 | F21 | `debug` stays ambient | Yes, as a named diagnostic exception |
 | F22 | C callbacks | Existing eligibility and entry rules apply |
-| F23 | The decided examples the second part changes | Read each of those counted under Rules and list what changes, before the RFC is proposed |
+| F23 | The decided examples the second part changes | Read and classified on 2026-12-08 in [assurance-arithmetic](../../issues/assurance-arithmetic.md); the rewrites are proposed with acceptance as expectation changes |
 | F24 | A test inside a function generic in its assurance, in a development build | Kept: one copy with a dictionary, and a test that cannot fire when given `Proved` |
 | F25 | `()` as an entry's type and as the `Token` of `Proved` | `()` is both a logical and a runtime type. Its contract position is retained. An omitted unit argument is supplied by the call, including for [generated calls](../../issues/contract-unit-at-generated-calls.md) |
 
@@ -1313,8 +1334,10 @@ Limits of what has been verified:
 - That a struct of permissions with dependent fields derives `Fungible`
   through its shape has not been tried.
 - The claim of "What is and is not guaranteed" is argued, not proved.
-- No fresh-session adversarial review has been done; the RFC stays `draft`
-  until one is.
+- A fresh-session adversarial review was done on 2026-12-08; its findings
+  and their answers are logged in
+  [fungible-contracts](../../issues/fungible-contracts.md). The owner
+  accepted the RFC on 2026-12-08.
 
 Verification of the build: the examples as litmus programs on every
 stage; each new check weakened in turn to see its rejected examples
