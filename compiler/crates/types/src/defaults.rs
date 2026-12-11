@@ -106,6 +106,7 @@ pub(crate) fn lower(reader: &Reader<'_>, sigs: &mut Sigs) {
             aliases,
             expanding: Vec::new(),
             binders: Vec::new(),
+            extra_bounds: &[],
             trait_context: None,
             short_queries: vec![],
             filled: None,
