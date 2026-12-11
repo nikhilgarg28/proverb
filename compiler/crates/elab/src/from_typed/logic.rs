@@ -344,7 +344,10 @@ pub(super) fn quotient_gives(a: &c::Tm, m: &c::Tm) -> [(c::Tm, c::Tm); 2] {
     let below = if positive {
         k::nat_lt(r.clone(), m.clone())
     } else {
-        pi(k::nat_le(one.clone(), m.clone()), k::nat_lt(r.clone(), m.clone()))
+        pi(
+            k::nat_le(one.clone(), m.clone()),
+            k::nat_lt(r.clone(), m.clone()),
+        )
     };
     let split = k::eq(
         k::c("Nat", &[]),
@@ -364,10 +367,7 @@ pub(super) fn quotient_gives(a: &c::Tm, m: &c::Tm) -> [(c::Tm, c::Tm); 2] {
     } else {
         lemma("Nat.mod_lt")
     };
-    [
-        (below, below_proof),
-        (split, lemma("Nat.div_mod_eq")),
-    ]
+    [(below, below_proof), (split, lemma("Nat.div_mod_eq"))]
 }
 
 /// The name a binder of the scope stands under while a term is taken
