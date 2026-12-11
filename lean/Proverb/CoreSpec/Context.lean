@@ -179,6 +179,8 @@ structure Logic (Tm LT : Type) where
   comparison holds of the operands' models. `none` leaves the result a
   fresh variable. -/
   primValue : Intrinsic → List (String × CTy Tm LT) → List String → Option Tm
+  /-- `A := t`: the type of a variable defined as `t` (`core.ctx`). -/
+  defined : LT → Tm → LT
   /-- `@(i < len)` (`core.check.element`). -/
   inBounds : Tm → Tm → LT
   /-- `@(lo <= hi && hi <= len)` -/
@@ -203,14 +205,15 @@ def withPath (t : Tm) : List (RProj Tm) → Tm → Tm
   | [], v => v
   | j :: π, v => K.withPart t j (withPath (K.part t j) π v)
 
-/-- The content of the result `r` of a call of a function with the
-signature `fs`, its parameters bound by `σ`: the value a primitive
-operation computes, where the logic states one, and otherwise `r`
-(`core.check.call`, `core.check.prim`). -/
-def callResult (fs : FnSig Tm LT) (σ : Inst Tm LT) (r : String) : Tm :=
+/-- The logical type of the fresh variable `r` that is the content of a
+call's result, for a function with the signature `fs` and the result type
+`R`, its parameters bound by `σ`: defined as the value a primitive operation
+computes, where the logic states one (`core.check.call`,
+`core.check.prim`, `core.ctx`). -/
+def resultTy (fs : FnSig Tm LT) (σ : Inst Tm LT) (R : CTy Tm LT) : LT :=
   match fs.intrinsic.bind (K.primValue · (fs.params.map fun p => (p.1, p.2.2)) (fs.needs.map (·.name))) with
-  | some v => K.substTm σ v
-  | none => K.var r
+  | some v => K.defined (K.snap (K.substTy σ R)) (K.substTm σ v)
+  | none => K.snap (K.substTy σ R)
 
 /-- The fields of a struct value as arguments for the sibling names its
 field types mention (`core.check.unpack`). -/

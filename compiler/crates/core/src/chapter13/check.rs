@@ -720,16 +720,21 @@ impl<'k, 'p> Checker<'k, 'p> {
         }
     }
 
-    /// The content of the result `r` of a call of `fs`, its parameters
-    /// bound by `inst` (`Logic.callResult`): the value a primitive operation
-    /// computes, where the logic states one, and otherwise `r`.
-    fn call_result(&self, fs: &FnSig, inst: &Inst, r: &str) -> Tm {
+    /// The logical type of the fresh variable that is the content of the
+    /// result, of type `r`, of a call of `fs`, its parameters bound by
+    /// `inst` (`Logic.resultTy`): defined as the value a primitive
+    /// operation computes, where the logic states one (`core.ctx`).
+    fn result_ty(&self, fs: &FnSig, inst: &Inst, r: &Ty) -> LogicalTy {
         let ins: Vec<(&str, &Ty)> = fs.params.iter().map(|p| (p.0.as_str(), &p.1.1)).collect();
         let proofs: Vec<&str> = fs.needs.iter().map(|q| q.name.as_str()).collect();
         let pow = self.k.program.lang.pow_name();
+        let snap = self.k.snap(r);
         match fs.intrinsic.and_then(|i| prim_value(pow, i, &ins, &proofs)) {
-            Some(v) => self.k.subst_tm(inst, &v),
-            None => var(r),
+            Some(v) => LogicalTy::Defined {
+                r#type: Box::new(snap),
+                value: self.k.subst_tm(inst, &v),
+            },
+            None => snap,
         }
     }
 
@@ -1847,8 +1852,8 @@ impl<'k, 'p> Checker<'k, 'p> {
                     let s3 = self.writes_all(s2, &ws)?;
                     let res = self.fresh(&s3)?;
                     let r = k.subst_ty(&inst, r);
-                    let s3 = s3.add_logic([(res.clone(), k.snap(&r))]);
-                    let v = self.call_result(&fs, &inst, &res);
+                    let s3 = s3.add_logic([(res.clone(), self.result_ty(&fs, &inst, &r))]);
+                    let v = var(&res);
                     let (s4, _) =
                         self.gives(s3, inst.bind(&fs.result, v.clone()), binds, &fs.gives)?;
                     Ok((r, v, s4))
@@ -3815,28 +3820,35 @@ pub fn prim_value(
         ArithOp as A, CmpOp as C, Intrinsic as I, OpMode::Overflowing, OpMode::Proved,
         OpMode::Wrapping,
     };
-    // The value `e` of a `W`-bit unsigned result, from `pf : e + 1 <= 2^W`.
+    // The value `e` of a `W`-bit unsigned result, from `pf : e + 1 <= 2^W`,
+    // `e` bound once by a `let` (its fit mentions it twice more): `pf` has
+    // no loose bound variables.
     let fitting = |w: u32, e: Tm, pf: Tm| -> Option<Tm> {
         let (domain, range) = super::kernel::int_parts(w, false).ok()?;
         let lim = pow2(w);
-        // `2^W - 1`, the largest value of the type.
         let below = nat(u128::MAX >> (128 - w.min(128)));
+        let e0 = Tm::Bound { i: 0 };
         let fits = apps(
             c("Nat.ble.sound", &[]),
             [
-                e.clone(),
+                e0.clone(),
                 below,
                 apps(
                     c("Nat.ble.complete", &[]),
-                    [app(c("Nat.succ", &[]), e.clone()), lim, pf],
+                    [app(c("Nat.succ", &[]), e0.clone()), lim, pf],
                 ),
             ],
         );
-        Some(apps(
-            c("PSigma.mk", &[1, 0]),
-            [embed(&domain), embed(&range), e, fits],
-        ))
+        Some(Tm::LetE {
+            ty: Box::new(c("Nat", &[])),
+            value: Box::new(e),
+            body: Box::new(apps(
+                c("PSigma.mk", &[1, 0]),
+                [embed(&domain), embed(&range), e0, fits],
+            )),
+        })
     };
+
     let exactly = |w: u32, e: Tm, pf: &str| fitting(w, e, var(pf));
     // `s mod 2^W`, which fits by `Nat.mod_lt` at `1 <= 2^W`, decided.
     let wrapped = |w: u32, s: Tm| -> Option<Tm> {
@@ -4663,7 +4675,7 @@ fn check_program_bodies(
         }
         None => Err(e),
     };
-    let mut k = Kernel::new(p);
+    let mut k = Kernel::new_after(p, checked);
     if let Some((decl, why)) = k.admission_error() {
         return Err(CoreError::new(Rule::SyntaxDecls, why).in_decl(&decl));
     }

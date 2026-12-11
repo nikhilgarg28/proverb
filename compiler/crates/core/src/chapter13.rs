@@ -167,6 +167,11 @@ pub enum LogicalTy {
         r: RootPerm,
     },
     None,
+    /// A defined variable's type and value, `v : A := t` (`core.ctx`).
+    Defined {
+        r#type: Box<LogicalTy>,
+        value: Tm,
+    },
 }
 
 /// The root permission types (`perm.root`, RFC 0003).
@@ -1051,6 +1056,50 @@ impl Program {
             }
         }
         self
+    }
+
+    /// The program with its bodies' terms and logical types taken out,
+    /// as a checked library is stored (`proverb std build`): its bodies
+    /// are checked once, then only erasure reads them, which ignores
+    /// every term. Each term becomes the constant `$erased`, which no
+    /// check accepts, so a body read as unchecked is refused.
+    pub fn without_body_terms(mut self) -> Program {
+        let m = fill::Map {
+            tm: &|_| Tm::Const {
+                name: "$erased".into(),
+                levels: vec![],
+            },
+            lty: &|_| LogicalTy::None,
+        };
+        for (_, b) in &mut self.bodies {
+            b.map(&m);
+        }
+        for (_, (_, b)) in &mut self.erased_fns {
+            if let Some(b) = b {
+                b.map(&m);
+            }
+        }
+        self
+    }
+
+    /// The program as a checked library is stored: its bodies without
+    /// their terms ([`Program::without_body_terms`]) and each proof among
+    /// its definitions as its statement alone, opaque with no value. A
+    /// build checks its own program after it with those definitions taken
+    /// as checked (`check::check_program_after`).
+    pub fn stored_library(self) -> Result<Program, String> {
+        let mut env = match kernel::admitted(&self) {
+            Ok(env) => env,
+            Err((_, why)) => return Err(why),
+        };
+        let mut out = self.without_body_terms();
+        for d in &mut out.definitions {
+            if env.is_proposition(&d.r#type)? {
+                d.value = crate::proof_kernel::Term::Sort { level: 0 };
+                d.opaque_body = true;
+            }
+        }
+        Ok(out)
     }
 
     /// The program's own declarations after those of a prelude.
