@@ -203,6 +203,7 @@ fn standing(s: Standing) -> &'static str {
         Standing::Family => "family",
         Standing::Function => "function",
         Standing::Value => "value",
+        Standing::TypeAndConstructor => "type-and-constructor",
     }
 }
 
@@ -309,6 +310,8 @@ fn local_kind(k: LocalKind) -> &'static str {
         LocalKind::Associated => "associated",
         LocalKind::Nested => "nested",
         LocalKind::SelfValue => "self",
+        LocalKind::Binder => "binder",
+        LocalKind::Hidden => "hidden",
     }
 }
 
