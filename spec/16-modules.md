@@ -288,6 +288,7 @@ the inventory remains checked against the existing compiler, not the proposal.
 | `Nat`, `Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`, `Model`, `model`, `snap`, `final` | `std::logical` |
 | `Lifetime` | `std::lifetime` |
 | `Abort`, `Heap`, `Globals` | `std::perm` |
+| `Any` | `std::any` |
 
 A declaration or import of the module, with one of these
 names hides it. Every other name of `std` is imported. Built-in bang forms
@@ -422,7 +423,9 @@ source: the primitive types of [types.primitive](02-types.md), in
 `Int`, `Seq`, `Set`, `Prop`, `Snap` and `Held`,
 in `std::logical`; and the root permissions `Abort`, `Heap` and `Globals`
 ([perm.root](18-proposed-fungible-contracts.md)), in `std::perm`, beside
-`Deed`, which are also in the prelude. For `mod.coherence` and `mod.method.own` that module is
+`Deed`, which are also in the prelude; and `Any`, the type former of trait
+values ([gen.any.type](23-trait-values.md)), in `std::any`, also in the
+prelude. For `mod.coherence` and `mod.method.own` that module is
 the one that declares them, and an `impl` block with no trait for one
 of the primitive types is written nowhere else. The names of the primitive
 types are usable in every file without an import, as the prelude's are.
