@@ -616,6 +616,9 @@ pub struct LogicDef {
     /// A fn with a measure: `value` is its functional, `f.body`
     /// (`logic.fn.total`).
     pub fuel: Option<fuel::Fuel>,
+    /// Declared with its body elided: a language item, `value` the
+    /// prelude definition it names (`logic_lang_item`). Nothing to open.
+    pub elided: bool,
 }
 
 /// A form of the source this stage does not elaborate yet.
@@ -2108,7 +2111,7 @@ impl Types<'_> {
             t::Ty::Closure(_) => return unsupported(node, "a closure"),
             // A logical value in a run-time position (a field, a
             // parameter): its logical type (`core.syntax.types`).
-            t::Ty::Nat | t::Ty::IntLogic | t::Ty::Prop => c::Ty::Logical {
+            t::Ty::Nat | t::Ty::IntLogic | t::Ty::Prop | t::Ty::Arrow { .. } => c::Ty::Logical {
                 ty: c::LogicalTy::Ty {
                     r#type: self.logical_type(node, id)?,
                 },
@@ -3695,6 +3698,7 @@ impl<'a> Body<'a> {
         self.at = match s {
             t::Stmt::Let { pat, .. } => pat.node,
             t::Stmt::Expr(e) => e.node,
+            t::Stmt::Rewrite { from, .. } => from.node,
         };
         match s {
             t::Stmt::Let {
@@ -3748,6 +3752,9 @@ impl<'a> Body<'a> {
                 }
             }
             t::Stmt::Expr(e) => self.expr_into(e, Dest::Discard)?,
+            t::Stmt::Rewrite { from, .. } => {
+                return unsupported(from.node, "a rewrite in a run-time function");
+            }
         }
         if !self.ended() {
             self.end_temps(depth)?;

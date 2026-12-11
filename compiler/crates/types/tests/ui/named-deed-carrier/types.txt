@@ -30,10 +30,14 @@ std/lifetime/lifetime.prvb:
   100:13 arm: @(..)
   108:25 b: State
   111:26 a: State
+  112:26 candidate: State
   119:28 b: State
   122:29 a: State
+  123:26 candidate: State
   144:24 b: State
+  145:26 candidate: State
   170:25 b: State
+  171:26 candidate: State
   198:28 a: State
   198:38 b: State
   198:48 c: State
@@ -45,13 +49,19 @@ std/lifetime/lifetime.prvb:
   200:9 left: @(..)
   200:49 right: @(..)
   208:30 c: State
+  210:26 candidate: State
   243:31 c: State
+  245:26 candidate: State
   278:25 b: State
   278:35 c: State
+  280:26 candidate: State
   303:31 c: State
+  305:26 candidate: State
   338:32 c: State
+  340:26 candidate: State
   373:26 b: State
   373:36 c: State
+  375:26 candidate: State
   400:29 f: State
   400:39 live: @(..)
   403:13 arm: @(..)
@@ -67,9 +77,11 @@ std/lifetime/lifetime.prvb:
   464:20 a: State
   470:19 a: State
   470:28 b: State
+  471:26 candidate: State
   490:20 a: State
   490:29 b: State
   490:38 c: State
+  492:26 candidate: State
   513:19 a: State
   518:25 a: State
   518:34 b: State
