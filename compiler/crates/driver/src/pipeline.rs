@@ -40,6 +40,12 @@ pub struct SourceFile {
     pub text: String,
     tree: proverb_syntax::Tree,
 }
+impl SourceFile {
+    /// Where the node `node` of the file is.
+    pub fn span_of(&self, node: u32) -> proverb_syntax::Span {
+        self.tree.node(node).span()
+    }
+}
 pub struct Location {
     pub name: String,
     pub file: usize,
@@ -158,7 +164,7 @@ fn root_main<'r>(
     resolved: &'r proverb_resolve::Resolved,
     checked: &proverb_types::Checked,
 ) -> Option<(proverb_types::FnId, &'r proverb_resolve::Item)> {
-    let root = resolved.world.packages[0].root;
+    let root = resolved.world.packages[resolved.world.root_package().0 as usize].root;
     let (id, item) = resolved.world.items.iter().enumerate().find(|(_, i)| {
         i.module == root && i.name == "main" && i.kind == proverb_resolve::ItemKind::Fn
     })?;
@@ -444,7 +450,7 @@ pub fn load(
             let remembered: Option<Frontend> = timings.measure("frontend-cache-read", || {
                 target_cache.read_keyed("frontend.json", key)
             });
-            if let Some((program, locations, tests, warnings)) = remembered
+            if let Some((program, locations, tests, warnings, incomplete)) = remembered
                 && let Some(locations) = source_locations(&sources, &parsed, locations)
             {
                 let files: Vec<SourceFile> = sources
@@ -466,6 +472,11 @@ pub fn load(
                 // a warning is stored with the result it is about, and
                 // reported again whenever the result is reused (RFC 0050 W1)
                 replay_warnings(&files, &warnings, options)?;
+                refuse_incomplete(&incomplete, options, |file, d| {
+                    if let Some(f) = files.get(file) {
+                        diagnostic(f, d, options.json);
+                    }
+                })?;
                 return Ok(Loaded {
                     core: Core::Legacy(program),
                     files,
@@ -548,8 +559,42 @@ pub fn load(
     }
     let checked = if let Some(cache) = cache.as_ref().filter(|_| frontend_key.is_some()) {
         let (checked, reuse) = timings.measure("typecheck", || {
-            proverb_types::check_with_cache(&resolved, options.threads, options.target, cache)
+            proverb_types::check_with_cache(
+                &resolved,
+                options.threads,
+                options.target,
+                cache,
+                options.verify_incremental,
+            )
         });
+        if std::env::var_os("PROVERB_WIDE_READS").is_some() {
+            eprintln!(
+                "bodies whose check read the whole program: {}",
+                proverb_types::whole_reads()
+            );
+        }
+        if let Some(&file) = reuse.signatures_differ.first() {
+            return Err(Failure::new(
+                906,
+                format!(
+                    "the stored signatures of {} differ from those collected afresh",
+                    resolved.world.file(file).path
+                ),
+                "This is a compiler bug: please report it. Removing target/proverb-cache works around it.",
+            ));
+        }
+        if let Some(&id) = reuse.differs.first() {
+            let f = &checked.sigs.fns[id.0 as usize];
+            return Err(Failure::new(
+                906,
+                format!(
+                    "the stored check of `{}` in {} differs from a fresh check",
+                    f.name,
+                    resolved.world.file(f.file).path
+                ),
+                "This is a compiler bug: please report it. Removing target/proverb-cache works around it.",
+            ));
+        }
         timings.reuse(
             "module-signatures",
             reuse.signatures.reused,
@@ -597,17 +642,27 @@ pub fn load(
         eprintln!("{}", crate::denied_warnings(warnings.len()));
         return Err(Failure::reported());
     }
+    // a crate with a module that has no implementation is checked, and
+    // produces no artifact (`mod.spec.complete`); a reused front end
+    // carries the refusal with it
+    let incomplete = incomplete_modules(&resolved);
+    refuse_incomplete(&incomplete, options, |file, d| {
+        report_source(&resolved, file, d, options.json)
+    })?;
     source_entry(&resolved, &checked, options)?;
     if options.chapter13 {
         let main = root_main(&resolved, &checked)
             .map(|(id, _)| proverb_types::typed_out::fn_path(&resolved, &checked.sigs, id));
         let width = options.target.pointer_width.bits();
         let library = timings.measure("std-load", || crate::sysroot::load(width))?;
-        let library_fns = crate::sysroot::checked_fns(&library);
+        let library_fns = library.checked_fns();
         let (program, origins) = timings
             .measure("chapter13-frontend", || {
                 proverb_elab::from_source::chapter13_program_after(
-                    &resolved, &checked, width, &library,
+                    &resolved,
+                    &checked,
+                    width,
+                    &library.program,
                 )
             })
             .map_err(|stop| {
@@ -667,8 +722,26 @@ pub fn load(
     };
     let elaborated = if let Some(cache) = cache.as_ref().filter(|_| frontend_key.is_some()) {
         let (elaborated, reuse) = timings.measure("elaborate", || {
-            proverb_elab::elaborate_with_cache(&resolved, &checked, options.threads, cache)
+            proverb_elab::elaborate_with_cache(
+                &resolved,
+                &checked,
+                options.threads,
+                cache,
+                options.verify_incremental,
+            )
         });
+        if let Some(&id) = reuse.differs.first() {
+            let f = &checked.sigs.fns[id.0 as usize];
+            return Err(Failure::new(
+                906,
+                format!(
+                    "the stored lowering of `{}` in {} differs from a fresh one",
+                    f.name,
+                    resolved.world.file(f.file).path
+                ),
+                "This is a compiler bug: please report it. Removing target/proverb-cache works around it.",
+            ));
+        }
         timings.reuse("lowered-body", reuse.bodies.reused, reuse.bodies.recomputed);
         timings.reuse(
             "source-proofs",
@@ -730,7 +803,7 @@ pub fn load(
             cache.write_keyed(
                 "frontend.json",
                 key,
-                &(&elaborated.program, origins, &tests, &warnings),
+                &(&elaborated.program, origins, &tests, &warnings, &incomplete),
             );
         });
     }
@@ -790,7 +863,46 @@ type Frontend = (
     Vec<(String, usize, u32)>,
     Vec<crate::testing::Test>,
     Vec<(usize, Diagnostic)>,
+    Vec<(usize, Diagnostic)>,
 );
+
+/// The refusal for each module with no implementation, by the index of its
+/// file (`mod.spec.complete`).
+fn incomplete_modules(resolved: &proverb_resolve::Resolved) -> Vec<(usize, Diagnostic)> {
+    resolved
+        .incomplete_modules()
+        .into_iter()
+        .map(|(file, at, name)| {
+            let d = Diagnostic::new(
+                proverb_resolve::codes::INCOMPLETE_CRATE,
+                format!("the module `{name}` has no implementation"),
+                at,
+                "a spec with open items",
+            )
+            .note("a crate with a module that has no implementation is checked, and is not built, tested, run or used as a dependency")
+            .help(format!("write `impl mod {name}`, or check the crate with `proverb check`"));
+            (file.0 as usize, d)
+        })
+        .collect()
+}
+
+/// Refuse to build, test or run a crate with a module that has no
+/// implementation; checking it succeeds.
+fn refuse_incomplete(
+    incomplete: &[(usize, Diagnostic)],
+    options: &Options,
+    mut report: impl FnMut(usize, &Diagnostic),
+) -> Result<()> {
+    if incomplete.is_empty()
+        || options.mode == crate::build_options::Mode::Check && !options.test_build
+    {
+        return Ok(());
+    }
+    for (file, d) in incomplete {
+        report(*file, d);
+    }
+    Err(Failure::reported())
+}
 
 /// Report the warnings of a reused front end, by the index of their file,
 /// as the run that computed it did.

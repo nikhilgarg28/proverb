@@ -493,10 +493,13 @@ fn check(root: &Path) -> bool {
             }
             continue;
         }
+        // An internal code reports a compiler bug (P0906, RFC 0056): no
+        // program can show it.
         if !text.contains(&format!("proverb reject {page}"))
             && !text.contains(&format!("core reject {page}"))
             && !text.contains(&format!("cli reject {page}"))
             && !text.contains("- **Status:** retired")
+            && !text.contains("- **Status:** internal")
         {
             r.error(
                 &at,
@@ -601,6 +604,7 @@ fn check(root: &Path) -> bool {
         .chain(proverb_resolve::codes::ALL)
         .chain(proverb_types::codes::ALL)
         .chain(proverb_elab::codes::ALL)
+        .chain([proverb_elab::from_typed::UNUSED_NEED].iter())
         .chain(
             [
                 proverb_syntax::Code(900),

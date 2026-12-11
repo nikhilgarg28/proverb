@@ -9,7 +9,7 @@ logic fn inspect<key: Asset<Piece>>()
 
 impl Piece {
     logic fn any_valid(value: Piece) -> @(Self::valid(value)) {
-        rewrite Self::valid(value) => (0 === 0) using unfold!(Self::valid(value));
+        rewrite Self::valid(value) => (0 === 0) using prove!(Self::valid(value) === unfold!(Self::valid(value)));
         _
     }
 }

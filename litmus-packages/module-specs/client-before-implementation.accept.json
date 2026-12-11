@@ -1,0 +1,12 @@
+{
+  "question": "Is a client checked against a spec whose implementation does not exist yet?",
+  "spec": [
+    "mod.spec.complete"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod arith {\n    pub fn next(x: u32) -> (r: u32)\n        needs(@(x < 100))\n        gives(@(r === x + 1));\n}\npub fn two(x: u32) -> (r: u32) needs(@(x < 50)) { arith::next(arith::next(x)) }\n"
+  }
+}

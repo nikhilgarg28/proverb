@@ -276,6 +276,9 @@ struct R<'w> {
     glob_names: Vec<(usize, String)>,
     /// the module-level import entries this file used, by leaf (U1)
     used_imports: Vec<usize>,
+    /// each name found through a module-level import: its token and the
+    /// import's leaf (`mod.spec.closed`)
+    import_uses: Vec<(u32, usize)>,
     /// the block-level trait imports no name used
     trait_imports: Vec<crate::TraitImport>,
     /// inside a declaration with a syntax error, where a name may be the
@@ -311,9 +314,10 @@ struct R<'w> {
 /// The errors that concern more than one file: a name declared twice in a
 /// module, and packages that use each other. Each with the file it is
 /// reported in.
-pub(crate) fn across_files(w: &World) -> Vec<(FileId, Diagnostic)> {
+/// `from`: the first module not already checked, as a prefix's are.
+pub(crate) fn across_files(w: &World, from: usize) -> Vec<(FileId, Diagnostic)> {
     let mut out = Vec::new();
-    for module in &w.modules {
+    for module in &w.modules[from..] {
         let mut names: Vec<_> = module.names.iter().collect();
         names.sort_by_key(|(n, _)| n.as_str());
         for (name, ids) in names {
@@ -531,6 +535,7 @@ pub(crate) fn file(w: &World, id: FileId) -> FileNames {
         diags: r.diags,
         glob_names: r.glob_names,
         used_imports: r.used_imports,
+        import_uses: r.import_uses,
         trait_imports: r.trait_imports,
     }
 }
@@ -564,6 +569,7 @@ impl<'w> R<'w> {
             missing: Vec::new(),
             glob_names: Vec::new(),
             used_imports: Vec::new(),
+            import_uses: Vec::new(),
             trait_imports: Vec::new(),
             quiet: false,
             signature: None,
@@ -655,10 +661,11 @@ impl<'w> R<'w> {
                     if it.kind == ItemKind::Interface {
                         continue;
                     }
-                    let f = self.w.file(it.file);
-                    let decl = f.parsed.tree.node(it.node);
+                    // an open struct's classes are written in its spec
+                    let (file, node) = self.w.attributed(id);
+                    let decl = self.w.file(file).parsed.tree.node(node);
                     crate::package::is_perm_record(decl) || decl.child(Kind::Bounds).is_some_and(|bs| {
-                        let mut r = Self::imported_file(self.w, it.file);
+                        let mut r = Self::imported_file(self.w, file);
                         r.type_namespace = true;
                         bs.children().flat_map(|b| b.children()).filter(|b| b.kind() == Kind::PathType)
                             .any(|p| matches!(r.path(&r.segments(p), absolute_path(p)), Def::Builtin(i) if BUILTIN[i as usize].0 == "Logical" && BUILTIN[i as usize].1 == "marker"))
@@ -964,12 +971,22 @@ impl<'w> R<'w> {
             return;
         };
         let Some(package) = self.w.package_named_from(self.f.module, self.text(first)) else {
-            let known: Vec<String> = self
+            // the program's own packages, then the standard library, which
+            // is loaded first
+            let mut known: Vec<(bool, String)> = self
                 .w
                 .packages
                 .iter()
-                .map(|p| format!("`{}`", p.name))
+                .enumerate()
+                .map(|(i, p)| {
+                    (
+                        self.w.std == Some(crate::PackageId(i as u32)),
+                        format!("`{}`", p.name),
+                    )
+                })
                 .collect();
+            known.sort_by_key(|(standard, _)| *standard);
+            let known: Vec<String> = known.into_iter().map(|(_, name)| name).collect();
             self.error(
                 Diagnostic::new(
                     codes::BAD_IMPORT,
@@ -1293,6 +1310,7 @@ impl<'w> R<'w> {
     }
 
     fn indexed_name(&mut self, module: ModuleId, name: Node<'w>) -> Option<Def> {
+        let before = self.used_imports.len();
         let lookup = self.w.imports.lookup(
             self.w,
             module,
@@ -1301,6 +1319,9 @@ impl<'w> R<'w> {
             self.id,
             &mut self.used_imports,
         );
+        for &origin in &self.used_imports[before..] {
+            self.import_uses.push((name.index(), origin));
+        }
         self.select_name(name, lookup)
     }
 
@@ -2663,7 +2684,15 @@ impl<'w> R<'w> {
                 Some("a trusted C import must declare a runtime function")
             } else if site == DeclarationSite::BlockHeader && !in_std && !has_body {
                 Some("move this trusted C import to module scope so its binding can be checked")
-            } else if !in_c_import && !in_std && !has_body {
+            } else if !in_c_import
+                && !in_std
+                && !has_body
+                // an open function of a spec, completed by its
+                // implementation (`mod.spec.items`)
+                && !self.w.spec_blocks.get(&self.id).is_some_and(|b| {
+                    b.kind == crate::organization::BlockKind::Spec
+                })
+            {
                 Some("a trusted declaration outside a C import is allowed only in `std`")
             } else if (self.in_header || in_std) && has_body {
                 Some("a trusted declaration ends in `;` and cannot have a body")

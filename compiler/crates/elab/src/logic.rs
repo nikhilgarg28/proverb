@@ -72,7 +72,7 @@ pub(crate) fn opaque_type(
     if decl.child(K::WhereClause).is_some() || decl.child(K::Params).is_some() {
         return None;
     }
-    let builtin = |path: Node<'_>| {
+    let builtin = |file, path: Node<'_>| {
         if path.child(K::ValueArgs).is_some()
             || path.children().any(|n| n.child(K::GenericArgs).is_some())
         {
@@ -83,18 +83,27 @@ pub(crate) fn opaque_type(
             .filter(|n| n.kind() == K::PathSeg)
             .last()?
             .child(K::Ident)?;
-        let Def::Builtin(i) = resolved_at(resolved, item.file, token.index())? else {
+        let Def::Builtin(i) = resolved_at(resolved, file, token.index())? else {
             return None;
         };
         Some(proverb_resolve::names::BUILTIN[i as usize].0)
     };
-    for bound in decl
+    // an open struct's classes are written in its spec
+    let (class_file, class_node) = resolved.world.attributed(adt.item);
+    for bound in resolved
+        .world
+        .file(class_file)
+        .parsed
+        .tree
+        .node(class_node)
         .child(K::Bounds)?
         .children()
         .filter(|n| n.kind() == K::Bound)
     {
-        if !matches!(builtin(bound.child(K::PathType)?)?, "Logical" | "Copy")
-            || bound.child(K::Bang).is_some()
+        if !matches!(
+            builtin(class_file, bound.child(K::PathType)?)?,
+            "Logical" | "Copy"
+        ) || bound.child(K::Bang).is_some()
             || bound.child(K::Question).is_some()
         {
             return None;
@@ -106,7 +115,7 @@ pub(crate) fn opaque_type(
     };
     let source_type = field.child(K::PathType)?;
     let name = format!("$source opaque type {}", adt.item.0);
-    let representation = match builtin(source_type) {
+    let representation = match builtin(item.file, source_type) {
         Some("Nat") => c("Nat"),
         Some("Int") => c("Int"),
         _ if !asset_family => {
@@ -2470,11 +2479,7 @@ pub(crate) fn elaborate(
         }
         let cached = task.function.and_then(|function| {
             let cache = cache.as_deref()?;
-            let revision = checked
-                .revisions
-                .get(function.0 as usize)
-                .copied()
-                .flatten()?;
+            let revision = cache.source(checked, function)?;
             let stage = match part {
                 Body(_) => "logical-body",
                 Predicate(_) => "logical-predicate",
@@ -2494,12 +2499,14 @@ pub(crate) fn elaborate(
                 )
             });
             let key = cache.key(revision, &(&task.name, runtime, source_predicates.get(&id)));
-            Some((stage, key))
+            let identities = checked.identities.as_ref()?;
+            let signature = &checked.sigs.fns[function.0 as usize];
+            let archive = identities.file(signature.file);
+            let slot = identities.of(signature.file, signature.node)?;
+            Some((stage, key, archive, slot))
         });
-        let previous = cached.and_then(|(stage, key)| {
-            cache
-                .as_deref_mut()?
-                .read(stage, task.file.0 as usize, id as usize, key)
+        let previous = cached.and_then(|(stage, key, archive, slot)| {
+            cache.as_deref_mut()?.read(stage, archive, slot, key)
         });
         let hit = previous.is_some();
         let mut prepared_body = None;
@@ -2654,10 +2661,12 @@ pub(crate) fn elaborate(
         });
         match lowered {
             Ok(d) => {
-                let snapshot = cached.filter(|_| !hit).map(|(stage, key)| {
+                let snapshot = cached.filter(|_| !hit).map(|(stage, key, archive, slot)| {
                     (
                         stage,
                         key,
+                        archive,
+                        slot,
                         crate::replay::ProofSnapshot {
                             definition: d.0.clone(),
                             level: d.1,
@@ -2693,10 +2702,10 @@ pub(crate) fn elaborate(
                     Ok(next)
                 });
                 if environment.is_ok()
-                    && let Some((stage, key, snapshot)) = snapshot
+                    && let Some((stage, key, archive, slot, snapshot)) = snapshot
                     && let Some(cache) = cache.as_deref()
                 {
-                    cache.write(stage, task.file.0 as usize, id as usize, key, &snapshot);
+                    cache.write(stage, archive, slot, key, &snapshot);
                 }
             }
             Err(d) => {

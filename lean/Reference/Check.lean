@@ -1803,8 +1803,50 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       | _ => report "P0200" n; return .error
     if let some t := exp then let _ ← unify t .proof
     return .proof
-  -- logical code is not this stage's (TYPES.md), nor are closures
-  | "ClosureExpr" | "TakeExpr" => return .unknown
+  -- `|x: A, ..| e` in logic: a function of the logic, typed
+  -- `A -> .. -> B`; what is expected gives the types not written
+  -- (`logic.fn.closure`). A closure where a proof is expected proves a
+  -- `forall`: not yet.
+  | "ClosureExpr" =>
+    let isProof ← match exp with
+      | some e => pure ((← shallow e) == .proof)
+      | none => pure false
+    if !(← get).logic || isProof then return .unknown
+    logical do
+      let mut expected := exp
+      let mut params : Array Ty := #[]
+      if let some ps := f.child n "Params" then
+        for p in f.nodes ps do
+          if f.kind p != "ClosureParam" then continue
+          let given ← match expected with
+            | some e => match ← shallow e with
+              | .arrow a b => expected := some b; pure (some a)
+              | _ => expected := none; pure none
+            | none => pure none
+          let cx ← read
+          let ty ← match (f.nodes p).find? (fun c => isType (f.kind c)) with
+            | some t =>
+              let written := readTy cx.w cx.sc t
+              -- a mismatch is reported here once: the closure is then of
+              -- the type expected
+              match given with
+              | some a => expect t written (some a); pure a
+              | none => pure written
+            | none => match given with
+              | some a => pure a
+              | none => fresh
+          if let some pat := (f.nodes p).find? (fun c => isPatternKind (f.kind c)) then
+            pattern pat ty .val
+          params := params.push ty
+      let ret ← match parts.find? (fun c => f.kind c != "Params" && !isType (f.kind c)) with
+        | some body => match expected with
+          | some r => let _ ← expr body (some r); pure r
+          | none => expr body none
+        | none => pure .unknown
+      let ty := params.foldr (fun a b => Ty.arrow a b) ret
+      expect n ty exp
+      return ty
+  | "TakeExpr" => return .unknown
   -- `e # (p, q)`: the call, with what the logic passes it
   | "WithPerms" =>
     -- `v # (p)` ending a loop's `else` block (`ops.loop.gives`)
@@ -2479,8 +2521,14 @@ partial def prefixExpr (n : Nat) (exp : Option Ty) : B Ty := do
     return .logicInt
   match op with
   | "*" =>
-    let _ ← expr inner none
-    return .unknown
+    -- through `Deref`, the library's (`ops.deref`): a built-in type
+    -- implements none
+    let t ← expr inner none
+    match ← shallow t with
+    | .int _ | .float _ | .bool | .char | .str | .tuple _ | .array _ _ | .slice _ =>
+      report "P0206" n
+      return .error
+    | _ => return .unknown
   | "-" =>
     -- a negative number is one literal
     let t ← if f.kind inner == "Lit" then literal inner exp true else expr inner exp
@@ -3001,6 +3049,28 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
     report "P0209" ((pathToks f callee).back?.getD callee)
     unknownArgs n
     return .error
+  -- a function of the logic applied to terms: each argument at its
+  -- parameter's type, one at a time (`logic.fn.closure`)
+  | .arrow .. =>
+    let args := match f.child n "Args" with
+      | some a => f.nodes a
+      | none => #[]
+    let mut fty := ty
+    for i in [0:args.size] do
+      match ← shallow fty with
+      | .arrow p r =>
+        let was := (← get).logic
+        modify fun st => { st with logic := true }
+        let _ ← expr args[i]! (some p)
+        modify fun st => { st with logic := was }
+        fty := r
+      | _ =>
+        report "P0201" args[i]!
+        for g in args.extract i args.size do
+          let _ ← expr g (some .unknown)
+        return .error
+    expect n fty exp
+    return fty
   | _ =>
     unknownArgs n
     return .unknown
@@ -4706,7 +4776,12 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
     out := out.modify fi fun r => {r with errors := r.errors.push (code, w.files[fi]!.src.line pos)}
   for (fi, pos) in externTypeErrors w do
     out := out.modify fi fun r => { r with errors := r.errors.push ("P0222", w.files[fi]!.src.line pos) }
+  -- The standard library's own declarations are checked in a case of
+  -- their own (`alone`): in a package's case their results are dropped,
+  -- so they are not checked again (the compiler, too, checks std once).
+  let skipped (fi : Nat) : Bool := !alone && files[fi]!.standard
   for s in w.fns do
+    if skipped s.file then continue
     let f := w.files[s.file]!.src
     let sc : TyScope := {file := s.file,generics := s.generics,selfTy := s.owner,traitContext := s.traitContext}
     if unsupportedShortAssociated w sc s.node then
@@ -4751,6 +4826,7 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
       out := out.modify s.file fun r => { r with uses := r.uses ++ uses, errors := r.errors ++ st.errors, warnings := r.warnings ++ st.warnings }
   -- the logical code of struct field types
   for (_, a) in w.adts.toList do
+    if skipped a.file then continue
     let f := w.files[a.file]!.src
     match checkStruct w a with
     | none => pure ()
@@ -4763,6 +4839,7 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
       out := out.modify a.file fun r => { r with uses := r.uses ++ uses, errors := r.errors ++ st.errors, warnings := r.warnings ++ st.warnings }
   -- the logical code of associated values with indices
   for i in w.instances do
+    if skipped i.file then continue
     let f := w.files[i.file]!.src
     let some items := f.child i.node "ItemList" | continue
     for m in f.nodes items do

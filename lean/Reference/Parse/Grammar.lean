@@ -223,12 +223,21 @@ def wordFromRust : P (Option String) := do
   let w ← textOf 0
   return if w == "mod" || w == "unsafe" then some w else none
 
+/-- `spec mod name`: `spec` is a word only here (`syntax.lex.contextual`). -/
+def atSpecMod : P Bool := do
+  return (← atWord 0 "spec") && (← atWord 1 "mod") && (← nth 2) == "Ident"
+
+/-- `impl mod name`: a module's implementation block (`mod.spec.syntax`). -/
+def atImplMod : P Bool := do
+  return (← at_ "Impl") && (← atWord 1 "mod") && (← nth 2) == "Ident"
+
 def atItemStart : P Bool := do
   return (← atAny itemStart)
     || (← atAny ["Type", "Const", "Extern", "OldInterface", "OldImport"])
     || (← atAttribute)
     || ((← atWord 0 "derive") && (← nth 1) == "Impl")
     || ((← atWord 0 "perm") && (← nth 1) == "Ident")
+    || (← atSpecMod)
     || (← wordFromRust).isSome
 
 def atItemInBlock : P Bool := do
@@ -521,7 +530,13 @@ partial def item : P Unit := do
     | "Struct" => structure_
     | "Enum" | "Union" => enumeration
     | "Trait" => interface
-    | "Impl" => implementation
+    | "Impl" =>
+      if ← atImplMod then
+        if vis then expected
+        bumpN 2
+        moduleRest
+        pure "ImplModItem"
+      else implementation
     | "Type" => typeItem
     | "Const" | "Static" => constant
     | "Prop" => proposition
@@ -530,13 +545,21 @@ partial def item : P Unit := do
       else if (← atWord 0 "perm") && (← nth 1) == "Ident" then proposition
       else if ← atWord 0 "mod" then
         bump
-        expect "Ident"
-        if ← at_ "LBrace" then discard itemList else expect "Semi"
+        moduleRest
         pure "ModItem"
+      else if ← atSpecMod then
+        bumpN 2
+        moduleRest
+        pure "SpecModItem"
       else if (← wordFromRust).isSome then fail RUST_WORD (← tok 0).start
       else expected
     | _ => expected
   discard <| close m kind
+
+/-- The name and the inline body or `;` of a module declaration. -/
+partial def moduleRest : P Unit := do
+  expect "Ident"
+  if ← at_ "LBrace" then discard itemList else expect "Semi"
 
 /-- `#[...]`: its contents are kept as tokens, but for the measure of
 `#[decreases(e)]`. -/

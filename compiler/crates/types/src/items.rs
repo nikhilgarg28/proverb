@@ -239,6 +239,17 @@ pub struct FnSig {
     /// The references in the signature that took defaults.
     #[serde(default)]
     pub filled: Vec<Filled>,
+    /// For an open function of a spec, the implementation's copy that
+    /// completes it (`mod.spec.restate`, RFC 0051). Its signature is
+    /// compared with the copy's; it is neither checked as a body nor
+    /// emitted, and the module's item is the copy.
+    #[serde(default)]
+    pub restated_by: Option<FnId>,
+    /// For the implementation's copy of an open function or member of a
+    /// spec, the spec's declaration it restates: the reverse of
+    /// `restated_by`.
+    #[serde(default)]
+    pub restates: Option<FnId>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -343,21 +354,30 @@ impl ImplSig {
 /// A public declaration and, for concrete trait selection, its implementation.
 pub type SelectedMethod = (FnId, Option<ImplId>);
 
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Sigs {
     #[serde(skip)]
     pub(crate) checked_programs: crate::queries::CheckedPrograms,
+    /// How many files, from the first, the passes over every declaration
+    /// have been through already: a prefix's (`TypesPrefix`). What those
+    /// passes find of a declaration there reads only declarations there.
+    #[serde(skip)]
+    pub(crate) done_files: u32,
     #[serde(skip)]
     pub(crate) invalid_associated_traits: std::collections::HashSet<ItemId>,
     /// The traits that require themselves (`core.check.trait.acyclic`):
     /// no query runs over a program that holds one.
+    #[serde(serialize_with = "crate::record::sorted_set")]
     pub(crate) self_requiring_traits: std::collections::HashSet<ItemId>,
     #[serde(skip)]
     pub(crate) short_heads: std::sync::Arc<crate::associated::HeadIndex>,
     pub target: proverb_target::Target,
+    /// Every declaration's identity (RFC 0056).
+    #[serde(skip)]
+    pub identities: std::sync::Arc<crate::identity::Identities>,
     /// Resolved targets of nongeneric extern aliases, for checking/publication.
     #[serde(skip)]
-    pub foreign_aliases: FastMap<ItemId, Ty>,
+    pub foreign_aliases: crate::record::ItemTable<Ty>,
     pub interner: Interner,
     /// std's `Model` trait (language item `model`), whose `M` is a type's
     /// structural model where no implementation replaces it
@@ -373,46 +393,53 @@ pub struct Sigs {
     /// (`logic.unreachable.logic`)
     #[serde(skip)]
     pub unreachable: Option<ItemId>,
-    pub adts: FastMap<ItemId, AdtSig>,
-    pub fns: Vec<FnSig>,
-    pub traits: FastMap<ItemId, TraitSig>,
-    pub fn_of_item: FastMap<ItemId, FnId>,
+    pub adts: crate::record::ItemTable<AdtSig>,
+    pub fns: crate::record::Table<FnSig, crate::record::FnKey>,
+    pub traits: crate::record::ItemTable<TraitSig>,
+    pub fn_of_item: crate::record::ItemTable<FnId>,
     #[serde(with = "local_functions")]
-    pub local_fns: FastMap<(FileId, u32), FnId>,
-    pub impls: Vec<ImplSig>,
+    pub local_fns: crate::record::Map<crate::record::AtKey, FnId>,
+    pub impls: crate::record::Table<ImplSig, crate::record::ImplKey>,
     /// Parameter kinds are declaration facts, read once per collection shard.
     #[serde(skip)]
     pub(crate) coherence_parameters: FastMap<ItemId, Vec<GenericKind>>,
     /// constants and statics
-    pub values: FastMap<ItemId, Ty>,
+    pub values: crate::record::ItemTable<Ty>,
     /// the impls whose type is an ADT of the program, by the ADT
     #[serde(skip)]
-    pub impls_of: FastMap<ItemId, Vec<ImplId>>,
+    pub impls_of: crate::record::Map<crate::record::HeadKey, Vec<ImplId>>,
     /// Named candidates in implementation order. Receiver constraints and
     /// visibility are still checked at the use site.
     #[serde(skip)]
-    pub(crate) adt_methods: FastMap<ItemId, FastMap<String, Vec<(ImplId, SelectedMethod)>>>,
+    pub(crate) adt_methods:
+        crate::record::Map<crate::record::HeadKey, FastMap<String, Vec<(ImplId, SelectedMethod)>>>,
     /// Every implementation of a resolved trait, including unsupported heads.
     /// Query construction must not scan unrelated packages or discard candidates.
     #[serde(skip)]
-    pub(crate) impls_of_trait: FastMap<ItemId, Vec<ImplId>>,
+    pub(crate) impls_of_trait: crate::record::Map<crate::record::TraitImplsKey, Vec<ImplId>>,
     #[serde(skip)]
-    pub primitive_methods: FastMap<Kind, FastMap<String, Vec<SelectedMethod>>>,
+    pub primitive_methods:
+        crate::record::Map<crate::record::StdKey, FastMap<String, Vec<SelectedMethod>>>,
     /// the names of the functions each trait of the program declares
-    pub interface_fns: FastMap<ItemId, Vec<String>>,
+    pub interface_fns: crate::record::ItemTable<Vec<String>>,
     /// each type alias, by where it is declared
     #[serde(skip)]
-    pub aliases: FastMap<ItemId, (FileId, u32)>,
+    pub aliases: crate::record::ItemTable<(FileId, u32)>,
     /// The default of each type parameter that declares one, lowered in its
     /// declaration's scope, by its file and the token that declares it.
     #[serde(skip)]
-    pub defaults: FastMap<(FileId, u32), Ty>,
+    pub defaults: crate::record::Map<crate::record::AtKey, Ty>,
     /// the errors found in declarations, with their files
     #[serde(skip)]
     pub diags: Vec<(FileId, Diagnostic)>,
 }
 
 impl Sigs {
+    /// Whether the passes over every declaration have been through `file`.
+    pub(crate) fn done(&self, file: FileId) -> bool {
+        file.0 < self.done_files
+    }
+
     /// An erased record whose nominal head can be used by type queries.
     pub fn erased_permission_head(&self, resolved: &Resolved, id: ItemId) -> bool {
         if !self.erased_permission_record(resolved, id) {
@@ -474,15 +501,17 @@ mod local_functions {
     use serde::{Deserialize, Deserializer, Serializer};
 
     pub fn serialize<S: Serializer>(
-        functions: &FastMap<(FileId, u32), FnId>,
+        functions: &crate::record::Map<crate::record::AtKey, FnId>,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(functions.iter())
+        let mut entries: Vec<_> = functions.unrecorded().iter().collect();
+        entries.sort_unstable_by_key(|(at, _)| **at);
+        serializer.collect_seq(entries)
     }
 
     pub fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
-    ) -> Result<FastMap<(FileId, u32), FnId>, D::Error> {
+    ) -> Result<crate::record::Map<crate::record::AtKey, FnId>, D::Error> {
         Vec::<((FileId, u32), FnId)>::deserialize(deserializer)
             .map(|values| values.into_iter().collect())
     }
@@ -520,21 +549,137 @@ pub(crate) fn std_name(def: Option<Def>) -> Option<(&'static str, Standing, bool
 }
 
 /// What is needed to read a file's declarations.
+/// The resolved program, read by the checker. Each read records what it
+/// consults into the current body's scope (RFC 0056): a file's syntax and
+/// names record that file, and the raw resolution records the whole
+/// program until the read is narrowed.
+#[derive(Clone, Copy)]
 pub(crate) struct Reader<'r> {
-    pub resolved: &'r Resolved,
+    resolved: &'r Resolved,
 }
 
 impl<'r> Reader<'r> {
+    pub fn new(resolved: &'r Resolved) -> Self {
+        Self { resolved }
+    }
+
+    /// The whole resolved program: a read not narrowed yet.
+    #[track_caller]
+    pub fn resolved(&self) -> &'r Resolved {
+        crate::record::record(crate::record::Dep::Whole);
+        self.resolved
+    }
+
+    /// The resolved program, read without recording: for code that runs
+    /// outside any body's check, or that records what it reads itself.
+    pub fn unrecorded(&self) -> &'r Resolved {
+        self.resolved
+    }
+
+    /// An item: its name, kind, place and visibility.
+    pub fn item(&self, id: ItemId) -> &'r proverb_resolve::Item {
+        crate::record::record(crate::record::Dep::Item(id));
+        self.resolved.world.item(id)
+    }
+
+    /// What is known of the standard library: its language items, the
+    /// prelude and which modules are std's.
+    pub fn std(&self) -> &'r proverb_resolve::World {
+        crate::record::record(crate::record::Dep::Std);
+        &self.resolved.world
+    }
+
+    /// Whether a trait is in scope at a place of a file.
+    pub fn trait_in_scope(&self, file: FileId, at: Span, id: ItemId) -> bool {
+        // the block imports around `at` are in the body's own text
+        crate::record::record(crate::record::Dep::Imports(file));
+        crate::record::record(crate::record::Dep::Item(id));
+        self.resolved.trait_in_scope(file, at, id)
+    }
+
+    /// Whether a file's module is laid out as an organized package.
+    pub fn organized(&self, file: FileId) -> bool {
+        crate::record::record(crate::record::Dep::Imports(file));
+        let world = &self.resolved.world;
+        world
+            .organized_modules
+            .contains_key(&world.file(file).module)
+    }
+
+    /// Whether a declaration with this visibility in `file` can be used in
+    /// `here`.
+    pub fn visibility_permits(&self, vis: Vis, file: FileId, here: FileId) -> bool {
+        // the visibility is read with its declaration's header, and the
+        // modules of both files are in their identities
+        self.resolved.world.visibility_permits(vis, file, here)
+    }
+
+    /// A file's text, for the text of its nodes: reading a node records
+    /// the declaration that holds it ([`Reader::node`]).
     pub fn text(&self, file: FileId) -> &'r str {
         &self.resolved.world.file(file).text
     }
 
+    /// A file's whole tree: a read of every declaration in it. Prefer
+    /// [`Reader::node`].
     pub fn tree(&self, file: FileId) -> &'r proverb_syntax::Tree {
+        crate::record::record(crate::record::Dep::File(file));
         &self.resolved.world.file(file).parsed.tree
+    }
+
+    /// A node of a file, recorded as a read of the declaration that holds
+    /// it. A node reaches only what is under it.
+    pub fn node(&self, file: FileId, node: u32) -> proverb_syntax::Node<'r> {
+        crate::record::record(crate::record::Dep::At(file, node));
+        self.resolved.world.file(file).parsed.tree.node(node)
+    }
+
+    /// Whether `at` is in a spec outside every function body, where
+    /// `mod.spec.closed` applies (RFC 0051). It reads only the file.
+    pub fn in_spec_signature(&self, file: FileId, at: Span) -> bool {
+        // Most files hold no spec: answer them without recording, since a
+        // body's check depends on its own file already.
+        if self.resolved.world.spec_blocks.is_empty() || !self.resolved.world.is_spec_block(file) {
+            return false;
+        }
+        crate::record::record(crate::record::Dep::File(file));
+        self.resolved.in_spec_signature(file, at)
+    }
+
+    /// For a field of an open struct of a spec, whether the spec lists it;
+    /// `None` for any other struct (`mod.spec.fields`). It reads the
+    /// struct and the spec's file.
+    pub fn listed_in_spec(&self, item: ItemId, field: &str) -> Option<bool> {
+        crate::record::record(crate::record::Dep::Item(item));
+        let &(spec, node) = self.resolved.world.spec_declarations.get(&item)?;
+        crate::record::record(crate::record::Dep::At(spec, node));
+        self.resolved.listed_in_spec(item, field)
+    }
+
+    /// Whether a file is written inside an implementation (`mod.spec`).
+    /// The answer follows the chain of files that declare it, which the
+    /// organization of the package fixes: it records nothing.
+    pub fn inside_implementation(&self, file: FileId) -> bool {
+        self.resolved.inside_implementation(file)
+    }
+
+    /// Whether a trait is out of reach of the spec of a file's module
+    /// (`mod.spec.closed`): declared inside an implementation, or brought
+    /// into scope only by imports written inside one. The answer depends
+    /// on the imports of every file of the module, and on the trait.
+    pub fn implementation_trait(&self, file: FileId, trait_id: ItemId) -> Option<&'static str> {
+        let world = &self.resolved.world;
+        let module = world.file(file).module;
+        for &f in &world.module(module).files {
+            crate::record::record(crate::record::Dep::File(f));
+        }
+        crate::record::record(crate::record::Dep::Item(trait_id));
+        self.resolved.implementation_trait(module, trait_id)
     }
 
     /// What the name at a token refers to.
     pub fn def(&self, file: FileId, tok: u32) -> Option<Def> {
+        crate::record::record(crate::record::Dep::At(file, tok));
         let uses = &self.resolved.files[file.0 as usize].uses;
         uses.binary_search_by_key(&tok, |u| u.at)
             .ok()
@@ -600,7 +745,7 @@ pub(crate) struct Lower<'a, 'r, S: Store> {
     pub trait_context: Option<TraitApplication>,
     pub short_queries: Vec<(FileId, u32)>,
     pub diags: &'a mut Vec<(FileId, Diagnostic)>,
-    pub aliases: &'a FastMap<ItemId, (FileId, u32)>,
+    pub aliases: &'a crate::record::ItemTable<(FileId, u32)>,
     /// aliases being expanded, against a cycle
     pub expanding: Vec<ItemId>,
     /// Where a written reference took a default, for the notes of later
@@ -715,15 +860,14 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     /// that projection of std's `Model` (language item `model`).
     fn model_of(&mut self, n: Node<'r>) -> Ty {
         let args = self.args(n);
-        let world = &self.reader.resolved.world;
+        let world = self.reader.std();
         let (Some(id), [arg]) = (world.lang_item("model"), args.as_slice()) else {
             return self.unknown();
         };
         let item = world.item(id);
         let member = self
             .reader
-            .tree(item.file)
-            .node(item.node)
+            .node(item.file, item.node)
             .child(K::ItemList)
             .into_iter()
             .flat_map(|l| l.children())
@@ -749,14 +893,14 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         else {
             return self.unknown();
         };
-        let item = self.reader.resolved.world.item(id);
+        let item = self.reader.item(id);
         if item.kind != ItemKind::Interface {
             return self.unknown();
         }
         let Some(name) = n.child(K::Ident) else {
             return self.unknown();
         };
-        let decl = self.reader.tree(item.file).node(item.node);
+        let decl = self.reader.node(item.file, item.node);
         let member = decl
             .child(K::ItemList)
             .into_iter()
@@ -842,7 +986,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         args: &mut Vec<Ty>,
         receiver: Option<Ty>,
     ) -> Option<usize> {
-        let file = self.reader.resolved.world.item(owner).file;
+        let file = self.reader.item(owner).file;
         let mut scope = Vec::new();
         if receiver.is_some() {
             scope.push(self_generic());
@@ -857,7 +1001,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 args.push(self.interner.mk(Kind::Unknown));
                 continue;
             };
-            let default = self.reader.tree(file).node(node);
+            let default = self.reader.node(file, node);
             // the default's own errors are reported at its declaration
             let mut scratch = Vec::new();
             let self_param = receiver.map(|_| self.interner.mk(Kind::Param(0)));
@@ -934,7 +1078,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     }
 
     pub(crate) fn applied_data(&mut self, id: ItemId, written: Option<Node<'r>>, at: Span) -> Ty {
-        let item = self.reader.resolved.world.item(id);
+        let item = self.reader.item(id);
         let parameters = generics_of(self.reader, id);
         let args = if parameters.iter().any(|p| p.opaque_index.is_some()) {
             written
@@ -1002,13 +1146,13 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             && parameter.kind == GenericKind::Logical
             && parameter.opaque_index.is_none()
             && parameter.bound_nodes.iter().any(|&bound| {
-                let node = self.reader.tree(self.file).node(bound);
+                let node = self.reader.node(self.file, bound);
                 node.child(K::PathType)
                     .and_then(last_segment)
                     .and_then(|n| self.reader.def(self.file, n.index()))
                     .is_some_and(|d| {
                         matches!(d, Def::Item(id)
-                        if self.reader.resolved.world.item(id).kind == ItemKind::Struct
+                        if self.reader.item(id).kind == ItemKind::Struct
                             && declared_class(self.reader, id).2)
                     })
             })
@@ -1018,7 +1162,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             // an unknown argument cannot construct a checked indexed shape.
             return self.unknown();
         }
-        let expected = &self.reader.resolved.world.item(expected).name;
+        let expected = &self.reader.item(expected).name;
         self.error(Diagnostic::new(
             codes::MISMATCH,
             format!("expected a logical parameter of type `{expected}` as this index"),
@@ -1030,7 +1174,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     fn requirements(&mut self, receiver: Ty, nodes: &[u32]) -> Vec<TraitApplication> {
         let mut out = vec![];
         for &node in nodes {
-            let bound = self.reader.tree(self.file).node(node);
+            let bound = self.reader.node(self.file, node);
             let Some(path) = bound.child(K::PathType) else {
                 continue;
             };
@@ -1040,7 +1184,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             let Some(Def::Item(interface)) = self.reader.def(self.file, last.index()) else {
                 continue;
             };
-            if self.reader.resolved.world.item(interface).kind != ItemKind::Interface {
+            if self.reader.item(interface).kind != ItemKind::Interface {
                 continue;
             }
             let parameters = generics_of(self.reader, interface);
@@ -1072,11 +1216,10 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     /// The bindings `N = U` of a bound's trait, written after its
     /// arguments: each fixes one associated type of the trait, once.
     fn bindings(&mut self, interface: ItemId, receiver: Ty, arguments: &[Ty], written: Node<'r>) {
-        let item = self.reader.resolved.world.item(interface);
+        let item = self.reader.item(interface);
         let declared = self
             .reader
-            .tree(item.file)
-            .node(item.node)
+            .node(item.file, item.node)
             .child(K::ItemList)
             .into_iter()
             .flat_map(|l| l.children())
@@ -1236,7 +1379,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 .map(|b| b.index())
                 .collect::<Vec<_>>();
             for &node in &nodes {
-                let bound = self.reader.tree(self.file).node(node);
+                let bound = self.reader.node(self.file, node);
                 let class = bound
                     .child(K::PathType)
                     .and_then(last_segment)
@@ -1345,7 +1488,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             // Bound arguments are read in the same declaration scope.
             // Recursive short-path queries do not invent an identity.
             for node in nodes {
-                let bound = self.reader.tree(self.file).node(node);
+                let bound = self.reader.node(self.file, node);
                 let Some(written) = bound.child(K::PathType) else {
                     continue;
                 };
@@ -1417,8 +1560,8 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         }
         let mut candidates = vec![];
         for app in applications {
-            let item = self.reader.resolved.world.item(app.interface);
-            let declaration = self.reader.tree(item.file).node(item.node);
+            let item = self.reader.item(app.interface);
+            let declaration = self.reader.node(item.file, item.node);
             let member = declaration
                 .child(K::ItemList)
                 .into_iter()
@@ -1488,7 +1631,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     }
 
     fn alive_type(&mut self, item: ItemId, use_site: Node<'r>) -> Ty {
-        let declaration = self.reader.resolved.world.item(item);
+        let declaration = self.reader.item(item);
         let tree = self.reader.tree(declaration.file);
         let Some(parameter) = tree
             .node(declaration.node)
@@ -1535,7 +1678,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         };
         let def = self.reader.def(self.file, last.index());
         if let Some(Def::Item(id)) = def
-            && self.reader.resolved.world.item(id).kind == ItemKind::Perm
+            && self.reader.item(id).kind == ItemKind::Perm
             && self
                 .reader
                 .resolved
@@ -1545,8 +1688,9 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             return self.alive_type(id, n);
         }
         if let Some(Def::Item(id)) = def
-            && self.reader.resolved.world.item(id).kind == ItemKind::Perm
-            && self.reader.resolved.world.is_std_item(id, "perm", "Deed")
+            && self.reader.item(id).kind == ItemKind::Perm
+            // the item read above is std's or not by its identity
+            && self.reader.unrecorded().world.is_std_item(id, "perm", "Deed")
         {
             let args = self.args(n);
             if args.len() != 1
@@ -1567,8 +1711,8 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             let Some(Def::Item(id)) = def else {
                 return self.unknown();
             };
-            let item = self.reader.resolved.world.item(id);
-            let declaration = self.reader.tree(item.file).node(item.node);
+            let item = self.reader.item(id);
+            let declaration = self.reader.node(item.file, item.node);
             let Some(indices) = declaration.child(K::Params) else {
                 return self.unknown();
             };
@@ -1654,7 +1798,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 self.unknown()
             }
             Some(Def::Item(id)) => {
-                let item = self.reader.resolved.world.item(id);
+                let item = self.reader.item(id);
                 match item.kind {
                     ItemKind::Struct | ItemKind::Enum | ItemKind::Union => {
                         self.applied_data(id, last_args(n), last.span())
@@ -1704,7 +1848,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             return self.unknown();
         };
         if self.expanding.contains(&id) {
-            let name = self.reader.resolved.world.item(id).name.clone();
+            let name = self.reader.item(id).name.clone();
             let d = Diagnostic::new(
                 codes::ALIAS_CYCLE,
                 format!("the type `{name}` is defined in terms of itself"),
@@ -1714,7 +1858,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             return self.error(d);
         }
         let mut args = self.args(at);
-        let decl = self.reader.tree(file).node(node);
+        let decl = self.reader.node(file, node);
         let declared = read_generics(self.reader, file, decl, &[]);
         if args.len() < declared.len() {
             self.fill_defaults(id, &declared, &mut args, None);
@@ -1754,12 +1898,12 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
 /// through another trait: its `Self` and a parameter it bounds are then
 /// `Logical` (`types.logical.snapshot`).
 pub(crate) fn trait_logical(reader: &Reader<'_>, id: ItemId, seen: &mut Vec<ItemId>) -> bool {
-    let item = reader.resolved.world.item(id);
+    let item = reader.item(id);
     if item.kind != ItemKind::Interface || seen.contains(&id) {
         return false;
     }
     seen.push(id);
-    let decl = reader.tree(item.file).node(item.node);
+    let decl = reader.node(item.file, item.node);
     let Some(bounds) = decl.child(K::Bounds) else {
         return false;
     };
@@ -1787,7 +1931,7 @@ fn logical_bound(reader: &Reader<'_>, mut def: Def) -> bool {
                     return false;
                 }
                 seen.push(id);
-                let it = reader.resolved.world.item(id);
+                let it = reader.item(id);
                 if it.kind == ItemKind::Interface {
                     return false;
                 }
@@ -1795,8 +1939,7 @@ fn logical_bound(reader: &Reader<'_>, mut def: Def) -> bool {
                     return declared_class(reader, id).2;
                 }
                 let Some(target) = reader
-                    .tree(it.file)
-                    .node(it.node)
+                    .node(it.file, it.node)
                     .child(K::PathType)
                     .and_then(last_segment)
                     .and_then(|n| reader.def(it.file, n.index()))
@@ -1817,8 +1960,8 @@ fn opaque_index_type(reader: &Reader<'_>, mut def: Def) -> Option<ItemId> {
             return None;
         }
         seen.push(id);
-        let item = reader.resolved.world.item(id);
-        let decl = reader.tree(item.file).node(item.node);
+        let item = reader.item(id);
+        let decl = reader.node(item.file, item.node);
         if decl.child(K::Generics).is_some() {
             return None;
         }
@@ -1859,7 +2002,7 @@ pub(crate) fn index_parameters<S: Store>(
     interface: ItemId,
     member_token: u32,
 ) -> Vec<(FileId, Span, Ty)> {
-    let item = lower.reader.resolved.world.item(interface);
+    let item = lower.reader.item(interface);
     let file = item.file;
     let tree = lower.reader.tree(file);
     let Some(member) = tree
@@ -2029,16 +2172,23 @@ pub(crate) fn self_generic() -> Generic {
 }
 
 fn generics_of(reader: &Reader<'_>, id: ItemId) -> Vec<Generic> {
-    let item = reader.resolved.world.item(id);
-    let decl = reader.tree(item.file).node(item.node);
+    let item = reader.item(id);
+    let decl = reader.node(item.file, item.node);
     read_generics(reader, item.file, decl, &[])
 }
 
 /// What the class of a struct, enum or union says: `Copy`, `!Discard`,
 /// `Logical`; and where the class is written.
 pub(crate) fn declared_class(reader: &Reader<'_>, id: ItemId) -> (bool, bool, bool, Option<Span>) {
-    let item = reader.resolved.world.item(id);
-    let decl = reader.tree(item.file).node(item.node);
+    let item = reader.item(id);
+    // An open struct of a spec has its classes where the spec writes them
+    // (`mod.spec.fields`, RFC 0051).
+    let (file, node) = if reader.unrecorded().world.spec_declarations.is_empty() {
+        (item.file, item.node)
+    } else {
+        reader.unrecorded().world.attributed(id)
+    };
+    let decl = reader.node(file, node);
     // A permission record is logical without saying so.
     let (mut copy, mut not_discard, mut logical) =
         (false, false, proverb_resolve::package::is_perm_record(decl));
@@ -2051,7 +2201,7 @@ pub(crate) fn declared_class(reader: &Reader<'_>, id: ItemId) -> (bool, bool, bo
             continue;
         };
         match last_segment(path)
-            .and_then(|n| reader.def(item.file, n.index()))
+            .and_then(|n| reader.def(file, n.index()))
             .and_then(|d| std_name(Some(d)))
             .map(|(name, _, _)| name)
         {
@@ -2100,7 +2250,7 @@ fn derive_list_arguments(
         let name = last.text(text);
         let generates = matches!(
             reader.def(file, last.index()),
-            Some(Def::Item(id)) if reader.resolved.world.is_std_item(id, "logical", "Model")
+            Some(Def::Item(id)) if reader.resolved().world.is_std_item(id, "logical", "Model")
         );
         if !generates {
             diags.push((
@@ -2174,7 +2324,7 @@ fn logical_type_node(reader: &Reader<'_>, file: FileId, n: Node<'_>) -> bool {
                             .is_some_and(|(_, standing, _)| standing == Standing::Family)
                 }
                 Some(Def::Item(id)) => {
-                    let item = reader.resolved.world.item(id);
+                    let item = reader.item(id);
                     match item.kind {
                         ItemKind::Perm | ItemKind::Prop => true,
                         ItemKind::Struct | ItemKind::Enum => declared_class(reader, id).2,
@@ -2196,10 +2346,7 @@ fn linear_logical_result(reader: &Reader<'_>, file: FileId, node: Node<'_>) -> b
     else {
         return false;
     };
-    if !matches!(
-        reader.resolved.world.item(id).kind,
-        ItemKind::Struct | ItemKind::Enum
-    ) {
+    if !matches!(reader.item(id).kind, ItemKind::Struct | ItemKind::Enum) {
         return false;
     }
     let (_, linear, logical, _) = declared_class(reader, id);
@@ -2210,17 +2357,71 @@ fn linear_logical_result(reader: &Reader<'_>, file: FileId, node: Node<'_>) -> b
 /// on its own, on `threads` threads, then put together in the order of the
 /// files.
 pub(crate) fn collect(resolved: &Resolved, threads: usize) -> Sigs {
-    collect_with_cache(resolved, threads, None).0
+    collect_with_cache(resolved, threads, None, false).0
 }
 
 pub(crate) fn collect_with_cache(
     resolved: &Resolved,
     threads: usize,
     cache: Option<(&dyn SourceCache, &Revisions)>,
-) -> (Sigs, Reuse) {
+    verify: bool,
+) -> (Sigs, Reuse, Vec<FileId>) {
+    let (sigs, reuse, differs) = collect_merged(resolved, threads, cache, verify, None);
+    (finish(sigs, resolved), reuse, differs)
+}
+
+/// The signatures of the program's files merged after those of a prefix of
+/// its files collected alone, as the standard library's are: what
+/// `collect` gives, without collecting the prefix's files again.
+pub(crate) fn collect_after(resolved: &Resolved, threads: usize, prefix: &Merged) -> Sigs {
+    let (sigs, _, _) = collect_merged(resolved, threads, None, false, Some(prefix));
+    finish(sigs, resolved)
+}
+
+/// The signatures of a world's files, with what the passes over every
+/// declaration derive from them: what a program's files are collected
+/// after, and those passes skip (`Sigs::done`).
+#[derive(Clone)]
+pub struct Merged {
+    sigs: Sigs,
+    files: usize,
+}
+
+impl Merged {
+    /// `sigs`, of every file of `resolved`, through those passes.
+    pub(crate) fn done(mut sigs: Sigs, resolved: &Resolved) -> Merged {
+        let files = resolved.world.files.len();
+        sigs.done_files = files as u32;
+        // what the passes' queries met: a program's are its own
+        sigs.checked_programs = Default::default();
+        Merged { sigs, files }
+    }
+}
+
+fn collect_merged(
+    resolved: &Resolved,
+    threads: usize,
+    cache: Option<(&dyn SourceCache, &Revisions)>,
+    verify: bool,
+    prefix: Option<&Merged>,
+) -> (Sigs, Reuse, Vec<FileId>) {
+    assert!(
+        cache.is_none() || prefix.is_none(),
+        "a prefix is collected without a cache"
+    );
+    // the files the prefix has: the runs start after them
+    let done = prefix.map_or(0, |p| p.files);
     let world = &resolved.world;
-    let heads = std::sync::Arc::new(crate::associated::HeadIndex::new(&Reader { resolved }));
-    let aliases: FastMap<ItemId, (FileId, u32)> = world
+    // the prefix's heads, then those of the files after it
+    let heads = std::sync::Arc::new(match prefix {
+        Some(p) => {
+            let mut heads = (*p.sigs.short_heads).clone();
+            heads.extend(&Reader::new(resolved), done);
+            heads
+        }
+        None => crate::associated::HeadIndex::new(&Reader::new(resolved)),
+    });
+    let aliases: crate::record::ItemTable<(FileId, u32)> = world
         .items
         .iter()
         .enumerate()
@@ -2238,60 +2439,101 @@ pub(crate) fn collect_with_cache(
         0 => std::thread::available_parallelism().map_or(1, |t| t.get()),
         t => t,
     };
-    let runs = (threads * 4).min(world.files.len()).max(1);
+    let todo = world.files.len() - done;
+    let runs = (threads * 4).min(todo).max(1);
     let per = if cache.is_some() {
         1
     } else {
-        world.files.len().div_ceil(runs).max(1)
+        todo.div_ceil(runs).max(1)
     };
-    let parts = proverb_resolve::in_parallel(world.files.len().div_ceil(per), threads, |r| {
-        let start = r * per;
+    // what collecting a file may record reads no signatures
+    let empty = Sigs::default();
+    let current = cache.map(|(_, revisions)| {
+        crate::keys::Current::new(resolved, revisions, &empty, [0; 32], false)
+    });
+    let cache = cache.map(|(cache, _)| cache);
+    let parts = proverb_resolve::in_parallel(todo.div_ceil(per), threads, |r| {
+        let start = done + r * per;
         let end = (start + per).min(world.files.len());
         let mut sigs = Sigs {
             short_heads: heads.clone(),
             ..Default::default()
         };
-        let cached = cache.map(|(cache, revisions)| (cache, revisions.signature_shard(start, end)));
-        if let Some((cache, key)) = cached
-            && let Some(bytes) = cache.read("module-signatures", r, 0, key)
-            && let Ok(mut previous) = postcard::from_bytes::<Sigs>(&bytes)
-            && previous.interner.standalone()
-        {
-            for index in start..end {
-                check_class_arguments(&mut previous, &Reader { resolved }, FileId(index as u32));
+        // with a cache, each run is one file (`per` is 1), filed by the
+        // file's text and what collecting it read (RFC 0056)
+        if let Some((cache, current)) = cache.zip(current.as_ref()) {
+            let file = FileId(start as u32);
+            let shard = crate::replay::Shard::new(resolved, current, file);
+            if let Some(mut previous) = shard.lookup(cache)
+                && previous.interner.standalone()
+            {
+                let mut differs = false;
+                if verify {
+                    // the same signatures as collecting afresh, or a
+                    // reported difference
+                    collect_file(&mut sigs, resolved, &aliases, &items_of[start], file);
+                    if shard.encode(&sigs) != shard.encode(&previous) {
+                        differs = true;
+                        previous = sigs;
+                    }
+                }
+                check_class_arguments(&mut previous, &Reader::new(resolved), file);
+                return (previous, true, differs);
             }
-            return (previous, true);
+            let ((), deps) = crate::record::scoped(|| {
+                collect_file(&mut sigs, resolved, &aliases, &items_of[start], file);
+            });
+            if sigs.diags.is_empty() {
+                shard.store(cache, &sigs, &deps);
+            }
+            check_class_arguments(&mut sigs, &Reader::new(resolved), file);
+            return (sigs, false, false);
         }
         for (i, items) in items_of.iter().enumerate().skip(start).take(per) {
             collect_file(&mut sigs, resolved, &aliases, items, FileId(i as u32));
         }
-        if let Some((cache, key)) = cached
-            && sigs.diags.is_empty()
-            && let Ok(bytes) = postcard::to_allocvec(&sigs)
-        {
-            cache.write("module-signatures", r, 0, key, bytes);
-        }
         for index in start..end {
-            check_class_arguments(&mut sigs, &Reader { resolved }, FileId(index as u32));
+            check_class_arguments(&mut sigs, &Reader::new(resolved), FileId(index as u32));
         }
-        (sigs, false)
+        (sigs, false, false)
     });
     let mut reuse = Reuse::default();
-    let mut sigs = merge(
-        parts.into_iter().map(|(sigs, hit)| {
-            reuse.record(hit);
-            sigs
-        }),
+    let mut differs = Vec::new();
+    let sigs = merge(
+        prefix.map(|p| p.sigs.clone()).unwrap_or_default(),
+        parts
+            .into_iter()
+            .enumerate()
+            .map(|(i, (sigs, hit, differ))| {
+                reuse.record(hit);
+                if differ {
+                    differs.push(FileId((done + i) as u32));
+                }
+                sigs
+            }),
         aliases,
         |id| world.item(id).file,
     );
+    let mut sigs = sigs;
     sigs.short_heads = heads;
-    let reader = Reader { resolved };
+    (sigs, reuse, differs)
+}
+
+/// What is derived from the merged signatures of every file.
+fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
+    // module specs: restating `impl` blocks join their declared `impl`s
+    if crate::specs::fold(&mut sigs, resolved) {
+        index_impls(&mut sigs);
+    }
+    let reader = Reader::new(resolved);
     let mut ids: Vec<_> = sigs.aliases.keys().copied().collect();
     ids.sort_by_key(|id| id.0);
     for id in ids {
         let (file, node) = sigs.aliases[&id];
-        let decl = reader.tree(file).node(node);
+        if sigs.done(file) {
+            continue;
+        }
+        let decl = reader.node(file, node);
         if decl.child(K::Extern).is_none() || decl.child(K::Generics).is_some() {
             continue;
         }
@@ -2324,7 +2566,8 @@ pub(crate) fn collect_with_cache(
             if sigs.adts.get(&item).is_some_and(|adt| adt.logical && adt.fields.iter().any(|field|
                 matches!(sigs.interner.global_kind(field.ty), Kind::Std(Std::Deed, _)))))
     };
-    for f in &mut sigs.fns {
+    let done = sigs.done_files;
+    for f in sigs.fns.iter_mut().filter(|f| f.file.0 >= done) {
         f.record_needs.retain(|need| has_deed_record(need.ty));
         f.record_gives.retain(|given| has_deed_record(given.ty));
         if !f.logic || f.permission_step {
@@ -2347,7 +2590,7 @@ pub(crate) fn collect_with_cache(
     sigs.model_trait = resolved.world.lang_item("model");
     sigs.list_adt = resolved.world.lang_item("list");
     sigs.unreachable = resolved.world.lang_item("unreachable");
-    (sigs, reuse)
+    sigs
 }
 
 fn check_class_arguments(sigs: &mut Sigs, reader: &Reader<'_>, file_id: FileId) {
@@ -2388,15 +2631,117 @@ fn check_class_arguments(sigs: &mut Sigs, reader: &Reader<'_>, file_id: FileId) 
     }
 }
 
+/// The fields an open struct of a spec lists, with their types in the
+/// struct's scope (`mod.spec.fields`, RFC 0051): the struct's item is the
+/// implementation's copy, so the spec's declaration is read here.
+pub(crate) fn spec_struct(
+    reader: &Reader<'_>,
+    sigs: &mut Sigs,
+    id: ItemId,
+    file: FileId,
+    node: u32,
+) -> SpecStruct {
+    let decl = reader.tree(file).node(node);
+    let text = reader.text(file);
+    let generics = read_generics(reader, file, decl, &[]);
+    let args: Vec<Ty> = (0..generics.len() as u32)
+        .map(|i| sigs.interner.mk(Kind::Param(i)))
+        .collect();
+    let l = sigs.interner.mk_list(&args);
+    let self_ty = sigs.interner.mk(Kind::Adt(id, l));
+    let heads = sigs.short_heads.clone();
+    let mut diags = Vec::new();
+    let mut lower = Lower {
+        heads: &heads,
+        reader,
+        interner: &mut sigs.interner,
+        file,
+        generics: &generics,
+        scoped_indices: None,
+        self_ty: Some(self_ty),
+        diags: &mut diags,
+        aliases: &sigs.aliases,
+        expanding: Vec::new(),
+        trait_context: None,
+        short_queries: vec![],
+        filled: None,
+        equalities: Vec::new(),
+    };
+    let mut fields = Vec::new();
+    for f in decl
+        .child(K::FieldList)
+        .into_iter()
+        .flat_map(|c| c.children())
+        .filter(|f| f.kind() == K::Field)
+    {
+        let (Some(name), Some(tnode)) = (
+            f.child(K::Ident),
+            f.children().find(|x| is_type_node(x.kind())),
+        ) else {
+            continue;
+        };
+        fields.push((name.text(text).to_string(), lower.ty(tnode), name.span()));
+    }
+    let bounds = lower.bounds(decl);
+    let defaults = generics
+        .iter()
+        .map(|g| match (g.kind, g.default) {
+            (GenericKind::Type, Some(n)) => Some(lower.ty(reader.tree(file).node(n))),
+            _ => None,
+        })
+        .collect();
+    // the spec's declaration is lowered only here
+    sigs.diags.extend(diags);
+    SpecStruct {
+        generics,
+        bounds,
+        defaults,
+        fields,
+    }
+}
+
+/// A type written at the top of a file, outside every generic scope, as
+/// signatures lower it.
+pub(crate) fn lower_in_file(reader: &Reader<'_>, sigs: &mut Sigs, file: FileId, t: Node<'_>) -> Ty {
+    let heads = sigs.short_heads.clone();
+    let mut diags = Vec::new();
+    Lower {
+        heads: &heads,
+        reader,
+        interner: &mut sigs.interner,
+        file,
+        generics: &[],
+        scoped_indices: None,
+        self_ty: None,
+        diags: &mut diags,
+        aliases: &sigs.aliases,
+        expanding: Vec::new(),
+        trait_context: None,
+        short_queries: vec![],
+        filled: None,
+        equalities: Vec::new(),
+    }
+    .ty(t)
+}
+
+/// An open struct as its spec declares it (`mod.spec.fields`): its generic
+/// parameters, their bounds and type defaults, and the fields it lists.
+pub(crate) struct SpecStruct {
+    pub generics: Vec<Generic>,
+    pub bounds: Vec<TraitApplication>,
+    pub defaults: Vec<Option<Ty>>,
+    pub fields: Vec<(String, Ty, Span)>,
+}
+
 /// Add the signatures of one file to `sigs`.
 fn collect_file(
     sigs: &mut Sigs,
     resolved: &Resolved,
-    aliases: &FastMap<ItemId, (FileId, u32)>,
+    aliases: &crate::record::ItemTable<(FileId, u32)>,
     items: &[ItemId],
     file_id: FileId,
 ) {
-    let reader = Reader { resolved };
+    let reader = Reader::new(resolved);
     let world = &resolved.world;
 
     // structs, enums and unions
@@ -2414,7 +2759,13 @@ fn collect_file(
         let decl = tree.node(item.node);
         let generics = read_generics(&reader, file, decl, &[]);
         let (copy, not_discard, logical, class_span) = declared_class(&reader, id);
-        derive_arguments(&reader, file, decl, &mut sigs.diags);
+        let (class_file, class_node) = world.attributed(id);
+        derive_arguments(
+            &reader,
+            class_file,
+            reader.node(class_file, class_node),
+            &mut sigs.diags,
+        );
         let args: Vec<Ty> = (0..generics.len() as u32)
             .map(|i| sigs.interner.mk(Kind::Param(i)))
             .collect();
@@ -2452,7 +2803,11 @@ fn collect_file(
                         fields.push(FieldSig {
                             name: name.text(text).to_string(),
                             ty: lower.ty(tnode),
-                            vis: reader.resolved.world.visibility_of(file, f).min(item.vis),
+                            vis: reader
+                                .unrecorded()
+                                .world
+                                .visibility_of(file, f)
+                                .min(item.vis),
                             span: name.span(),
                             logical,
                             proof: tnode.kind() == K::ProofType,
@@ -2473,7 +2828,7 @@ fn collect_file(
                         fields.push(FieldSig {
                             name: i.to_string(),
                             ty: lower.ty(tnode),
-                            vis: reader.resolved.world.visibility_of(file, f).min(item.vis),
+                            vis: reader.resolved().world.visibility_of(file, f).min(item.vis),
                             span: f.span(),
                             logical,
                             proof: tnode.kind() == K::ProofType,
@@ -2531,7 +2886,7 @@ fn collect_file(
         if item.kind != ItemKind::Interface {
             continue;
         }
-        let decl = reader.tree(item.file).node(item.node);
+        let decl = reader.node(item.file, item.node);
         let text = reader.text(item.file);
         let names = decl
             .child(K::ItemList)
@@ -2549,7 +2904,7 @@ fn collect_file(
         if item.kind != ItemKind::Interface {
             continue;
         }
-        let decl = reader.tree(item.file).node(item.node);
+        let decl = reader.node(item.file, item.node);
         let generics = read_generics(&reader, item.file, decl, &[]);
         let mut outer = vec![Generic {
             decl: u32::MAX,
@@ -2663,7 +3018,7 @@ fn collect_file(
         if !matches!(item.kind, ItemKind::Const | ItemKind::Static) {
             continue;
         }
-        let decl = reader.tree(item.file).node(item.node);
+        let decl = reader.node(item.file, item.node);
         let Some(tnode) = decl.children().find(|c| is_type_node(c.kind())) else {
             continue;
         };
@@ -2720,7 +3075,7 @@ fn collect_file(
     // Resolution already visits block-local declarations. Reuse its index
     // instead of walking every expression in every body a second time.
     for &node in &resolved.files[file_id.0 as usize].local_functions {
-        let decl = reader.tree(file_id).node(node);
+        let decl = reader.node(file_id, node);
         let f = function(&reader, sigs, aliases, file_id, decl, &[], None, None, None);
         if let Some(name) = decl.child(K::Ident) {
             sigs.local_fns.insert((file_id, name.index()), f);
@@ -2739,12 +3094,15 @@ fn collect_file(
 /// and every map is filled in that order. The merged signatures, the number
 /// of every type included, are therefore the same however the files were
 /// cut into runs, and so however many threads collected them.
+/// Merge the signatures of runs of files, after those of `out`'s files.
 fn merge(
+    mut out: Sigs,
     parts: impl IntoIterator<Item = Sigs>,
-    aliases: FastMap<ItemId, (FileId, u32)>,
+    aliases: crate::record::ItemTable<(FileId, u32)>,
     file_of: impl Fn(ItemId) -> FileId,
 ) -> Sigs {
-    let mut out = Sigs::default();
+    // what `out` starts with is indexed already
+    let indexed = out.impls.len();
     for part in parts {
         let fn_base = out.fns.len() as u32;
         let impl_base = out.impls.len() as u32;
@@ -2936,7 +3294,26 @@ fn merge(
         }
         out.diags.extend(part.diags);
     }
-    for (i, imp) in out.impls.iter().enumerate() {
+    index_impls_from(&mut out, indexed);
+    out.aliases = aliases;
+    out
+}
+
+/// What the `impl`s are found by: each trait's and each type's, and the
+/// methods of each type by name. Built once the `impl`s are all known, and
+/// again when module specs fold some together (RFC 0051).
+pub(crate) fn index_impls(out: &mut Sigs) {
+    out.impls_of_trait = Default::default();
+    out.impls_of = Default::default();
+    out.adt_methods = Default::default();
+    out.primitive_methods = Default::default();
+    index_impls_from(out, 0);
+}
+
+/// `index_impls` for the `impl`s from `from` on, after those before it,
+/// which are indexed already: each list keeps `impl` order.
+fn index_impls_from(out: &mut Sigs, from: usize) {
+    for (i, imp) in out.impls.iter().enumerate().skip(from) {
         if let Some((Def::Item(trait_id), _)) = imp.interface.as_ref() {
             out.impls_of_trait
                 .entry(*trait_id)
@@ -2947,7 +3324,7 @@ fn merge(
             out.impls_of.entry(adt).or_default().push(ImplId(i as u32));
         }
     }
-    for (i, imp) in out.impls.iter().enumerate() {
+    for (i, imp) in out.impls.iter().enumerate().skip(from) {
         let head = out.interner.global_kind(imp.self_ty);
         // Associated operations on the Deed family dispatch by the
         // declaration; inference still checks the member's full signature.
@@ -2995,14 +3372,12 @@ fn merge(
             }
         }
     }
-    out.aliases = aliases;
-    out
 }
 
 fn implementation(
     reader: &Reader<'_>,
     sigs: &mut Sigs,
-    aliases: &FastMap<ItemId, (FileId, u32)>,
+    aliases: &crate::record::ItemTable<(FileId, u32)>,
     file: FileId,
     n: Node<'_>,
 ) {
@@ -3101,7 +3476,7 @@ fn implementation(
             .note("the compiler derives `Copy`, `Logical` and `!Discard`, and checks what each requires of the fields"),
         ));
     }
-    let id = ImplId(sigs.impls.len() as u32);
+    let id = ImplId(sigs.impls.unrecorded().len() as u32);
     sigs.impls.push(ImplSig {
         file,
         node: n.index(),
@@ -3130,7 +3505,7 @@ fn implementation(
             sigs.impls[id.0 as usize].application(),
         );
         if let Some((Def::Item(iface), _)) = &sigs.impls[id.0 as usize].interface {
-            let decl = reader.resolved.world.item(*iface);
+            let decl = reader.item(*iface);
             sigs.fns[fid.0 as usize].vis = decl.vis;
             sigs.fns[fid.0 as usize].visibility_file = decl.file;
         }
@@ -3142,7 +3517,7 @@ fn implementation(
 fn function(
     reader: &Reader<'_>,
     sigs: &mut Sigs,
-    aliases: &FastMap<ItemId, (FileId, u32)>,
+    aliases: &crate::record::ItemTable<(FileId, u32)>,
     file: FileId,
     n: Node<'_>,
     outer: &[Generic],
@@ -3171,7 +3546,7 @@ fn function(
     if reader
         .resolved
         .world
-        .in_std(reader.resolved.world.file(file).module)
+        .in_std(reader.unrecorded().world.file(file).module)
         && n.child(K::TrustedNote).is_some()
         && let Some(named) = n.child(K::Ret).and_then(|ret| ret.child(K::NamedRet))
     {
@@ -3222,7 +3597,7 @@ fn function(
             .filter_map(last_segment)
             .any(|token| {
                 matches!(reader.def(file, token.index()), Some(Def::Item(id))
-                if reader.resolved.world.item(id).kind == ItemKind::Perm)
+                if reader.item(id).kind == ItemKind::Perm)
             });
     let mut filled = Vec::new();
     let mut lower = Lower {
@@ -3319,7 +3694,8 @@ fn function(
                         None
                     };
                     let deed = matches!(declaration, Some(Def::Item(id))
-                        if reader.resolved.world.is_std_item(id, "perm", "Deed"));
+                        if reader.item(id).kind == ItemKind::Perm
+                            && reader.unrecorded().world.is_std_item(id, "perm", "Deed"));
                     returns_named_deed |= logic && deed;
                     if logical_type_node(lower.reader, file, tnode)
                         && !deed
@@ -3386,10 +3762,7 @@ fn function(
                 let Def::Item(item) = reader.def(file, name.index())? else {
                     return None;
                 };
-                if !matches!(
-                    reader.resolved.world.item(item).kind,
-                    ItemKind::Struct | ItemKind::Type
-                ) {
+                if !matches!(reader.item(item).kind, ItemKind::Struct | ItemKind::Type) {
                     return None;
                 }
                 Some(RecordEntry {
@@ -3442,17 +3815,18 @@ fn function(
             if g.kind != GenericKind::Logical || g.opaque_index.is_some() {
                 return None;
             }
-            let bound = reader.tree(file).node(*g.bound_nodes.first()?);
+            let bound = reader.node(file, *g.bound_nodes.first()?);
             Some(lower.ty(bound.child(K::PathType)?))
         })
         .collect();
-    let id = FnId(sigs.fns.len() as u32);
+    let id = FnId(sigs.fns.unrecorded().len() as u32);
     sigs.fns.push(FnSig {
         name: name.map_or_else(String::new, |n| n.text(text).to_string()),
         file,
         node: n.index(),
         name_span: name.map_or(n.span(), |n| n.span()),
-        vis: reader.resolved.world.visibility_of(file, n),
+        // the file's own declaration, which its text covers
+        vis: reader.unrecorded().world.visibility_of(file, n),
         visibility_file: file,
         generics,
         logical_results,
@@ -3475,6 +3849,8 @@ fn function(
         bounds,
         equalities,
         filled,
+        restated_by: None,
+        restates: None,
     });
     id
 }

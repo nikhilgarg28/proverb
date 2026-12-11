@@ -1,5 +1,6 @@
 import Reference.Organization.Modules
 import Reference.Organization.Packages
+import Reference.Organization.Specs
 
 /-! Inputs for the manifest-backed differential tests. The inputs describe
 declarations, imports and manifests independently of either compiler's resolver. -/
@@ -47,6 +48,9 @@ private def compareCase (input : Json) : Except String Json := do
     let entries ← input.getObjValAs? (List ImportEntry) "entries"
     let uses ← input.getObjValAs? (List BindingUse) "uses"
     return toJson (unusedImports entries uses)
+  | "moduleSpec" =>
+    let m ← input.getObjValAs? Specs.Module "module"
+    return Specs.answer m
   | kind => throw s!"unknown organization query: {kind}"
 
 def compareCases (input : Json) : Except String Json := do

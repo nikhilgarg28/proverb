@@ -3,7 +3,7 @@
   "paths": [
     "bound_member::Proved"
   ],
-  "file": 0,
+  "file": 31,
   "node": 39,
   "tys": [],
   "terms": [],
@@ -27,7 +27,7 @@
     "bound_member::Assurance",
     "bound_member::Assurance::bound"
   ],
-  "file": 0,
+  "file": 31,
   "node": 1,
   "tys": [],
   "terms": [],
@@ -59,12 +59,12 @@
 {
   "path": 0,
   "paths": [
-    "bound_member::impl#0",
+    "bound_member::impl#b61a1c7e",
     "bound_member::Assurance",
     "bound_member::Proved",
-    "bound_member::impl#0::bound"
+    "bound_member::impl#b61a1c7e::bound"
   ],
-  "file": 0,
+  "file": 31,
   "node": 47,
   "tys": [
     {
@@ -108,7 +108,7 @@
     "bound_member::Assurance::bound",
     "bound_member::Assurance"
   ],
-  "file": 0,
+  "file": 31,
   "node": 19,
   "tys": [
     "prop"
@@ -163,9 +163,9 @@
 {
   "path": 0,
   "paths": [
-    "bound_member::impl#0::bound"
+    "bound_member::impl#b61a1c7e::bound"
   ],
-  "file": 0,
+  "file": 31,
   "node": 66,
   "tys": [
     "prop"
@@ -223,7 +223,7 @@
     "bound_member::Assurance",
     "bound_member::Assurance::bound"
   ],
-  "file": 0,
+  "file": 31,
   "node": 92,
   "tys": [
     {
@@ -407,9 +407,9 @@
     "bound_member::call",
     "bound_member::add",
     "bound_member::Proved",
-    "bound_member::impl#0"
+    "bound_member::impl#b61a1c7e"
   ],
-  "file": 0,
+  "file": 31,
   "node": 163,
   "tys": [
     {
@@ -588,9 +588,9 @@
     "bound_member::hole",
     "bound_member::add",
     "bound_member::Proved",
-    "bound_member::impl#0"
+    "bound_member::impl#b61a1c7e"
   ],
-  "file": 0,
+  "file": 31,
   "node": 230,
   "tys": [
     {

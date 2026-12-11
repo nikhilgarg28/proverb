@@ -1,0 +1,8 @@
+//~ question: Is an inclusive range, which builds no `Range`, rejected as a value?
+//~ spec: ops.range
+//~ rfc: 0041
+
+fn last() -> u32 {
+    let r = 3u32..=7u32; //~ error[P0200]: this range form is not a value
+    7u32
+}

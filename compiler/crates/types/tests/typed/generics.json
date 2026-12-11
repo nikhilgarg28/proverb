@@ -3,7 +3,7 @@
   "paths": [
     "generics::A"
   ],
-  "file": 0,
+  "file": 31,
   "node": 22,
   "tys": [
     {
@@ -36,7 +36,7 @@
   "paths": [
     "generics::W"
   ],
-  "file": 0,
+  "file": 31,
   "node": 35,
   "tys": [
     {
@@ -78,7 +78,7 @@
     "generics::Show",
     "generics::Show::show"
   ],
-  "file": 0,
+  "file": 31,
   "node": 1,
   "tys": [],
   "terms": [],
@@ -99,12 +99,12 @@
 {
   "path": 0,
   "paths": [
-    "generics::impl#0",
+    "generics::impl#8dfbef9c",
     "generics::Show",
     "generics::A",
-    "generics::impl#0::show"
+    "generics::impl#8dfbef9c::show"
   ],
-  "file": 0,
+  "file": 31,
   "node": 53,
   "tys": [
     {
@@ -137,12 +137,12 @@
 {
   "path": 0,
   "paths": [
-    "generics::impl#1",
+    "generics::impl#f06e555f",
     "generics::Show",
     "generics::W",
-    "generics::impl#1::show"
+    "generics::impl#f06e555f::show"
   ],
-  "file": 0,
+  "file": 31,
   "node": 89,
   "tys": [
     {
@@ -196,7 +196,7 @@
     "generics::Show::show",
     "generics::Show"
   ],
-  "file": 0,
+  "file": 31,
   "node": 6,
   "tys": [
     {
@@ -256,10 +256,10 @@
 {
   "path": 0,
   "paths": [
-    "generics::impl#0::show",
+    "generics::impl#8dfbef9c::show",
     "generics::A"
   ],
-  "file": 0,
+  "file": 31,
   "node": 64,
   "tys": [
     {
@@ -342,12 +342,12 @@
 {
   "path": 0,
   "paths": [
-    "generics::impl#1::show",
+    "generics::impl#f06e555f::show",
     "generics::Show",
     "generics::W",
     "generics::Show::show"
   ],
-  "file": 0,
+  "file": 31,
   "node": 117,
   "tys": [
     {
@@ -503,7 +503,7 @@
     "generics::Show",
     "generics::Show::show"
   ],
-  "file": 0,
+  "file": 31,
   "node": 152,
   "tys": [
     {
@@ -618,7 +618,7 @@
     "generics::Show",
     "generics::total"
   ],
-  "file": 0,
+  "file": 31,
   "node": 195,
   "tys": [
     {
@@ -792,10 +792,10 @@
     "generics::A",
     "generics::W",
     "generics::twice",
-    "generics::impl#1",
-    "generics::impl#0"
+    "generics::impl#f06e555f",
+    "generics::impl#8dfbef9c"
   ],
-  "file": 0,
+  "file": 31,
   "node": 255,
   "tys": [
     {

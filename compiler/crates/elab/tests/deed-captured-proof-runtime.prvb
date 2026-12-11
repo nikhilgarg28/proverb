@@ -1,7 +1,7 @@
 use std::perm::Deed;
 logic fn stake<R: ?Discard + Charter>(at: Snap<u32>) -> R { R::empty() }
 logic fn valid_at<R: ?Discard + Charter>(at: Snap<u32>) -> @(R::valid(stake<R>(at))) {
-    rewrite stake<R>(at) => R::empty() using unfold!(stake<R>(at));
+    rewrite stake<R>(at) => R::empty() using prove!(stake<R>(at) === unfold!(stake<R>(at)));
     R::valid_empty()
 }
 

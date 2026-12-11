@@ -3,7 +3,7 @@
   "paths": [
     "call_projections::Counter"
   ],
-  "file": 0,
+  "file": 31,
   "node": 42,
   "tys": [
     {
@@ -37,7 +37,7 @@
     "call_projections::Step",
     "call_projections::Step::step"
   ],
-  "file": 0,
+  "file": 31,
   "node": 1,
   "tys": [],
   "terms": [],
@@ -60,12 +60,12 @@
 {
   "path": 0,
   "paths": [
-    "call_projections::impl#0",
+    "call_projections::impl#59eae8ec",
     "call_projections::Step",
     "call_projections::Counter",
-    "call_projections::impl#0::step"
+    "call_projections::impl#59eae8ec::step"
   ],
-  "file": 0,
+  "file": 31,
   "node": 57,
   "tys": [
     {
@@ -109,7 +109,7 @@
     "call_projections::Step::step",
     "call_projections::Step"
   ],
-  "file": 0,
+  "file": 31,
   "node": 12,
   "tys": [
     {
@@ -191,10 +191,10 @@
 {
   "path": 0,
   "paths": [
-    "call_projections::impl#0::step",
+    "call_projections::impl#59eae8ec::step",
     "call_projections::Counter"
   ],
-  "file": 0,
+  "file": 31,
   "node": 76,
   "tys": [
     {
@@ -278,9 +278,9 @@
     "call_projections::twice",
     "call_projections::Counter",
     "call_projections::Step::step",
-    "call_projections::impl#0"
+    "call_projections::impl#59eae8ec"
   ],
-  "file": 0,
+  "file": 31,
   "node": 108,
   "tys": [
     {

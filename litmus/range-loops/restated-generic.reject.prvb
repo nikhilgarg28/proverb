@@ -1,0 +1,12 @@
+//~ question: Does generic code over `I: Iterator` see only the trait's contract for `next`, not a restatement?
+//~ spec: gen.trait.contract.restate
+//~ rfc: 0041
+
+use std::iter::Iterator;
+
+fn nonempty<I: Iterator>(it: &mut I) -> bool needs(&I::Needs) {
+    let x = it.next();
+    prove!(x !== None);                 //~ error[P0312]: cannot prove
+    true
+}
+//~ if-run: an empty iterator returns `None`, which the claim denies

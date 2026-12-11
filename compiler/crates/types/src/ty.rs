@@ -244,7 +244,7 @@ impl Kind {
 
 pub use proverb_syntax::hash::{FastHasher, FastMap};
 
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Interner {
     kinds: Vec<Kind>,
     #[serde(skip)]
@@ -348,6 +348,29 @@ impl Interner {
                 _ => true,
             }
         })
+    }
+
+    /// Rewrite every declaration a standalone arena names, and the member
+    /// token of each associated type with it; none if `f` fails for one.
+    /// Stored results name declarations by identity (RFC 0056), so the
+    /// arena is rewritten on the way out and on the way in. The arena's
+    /// lookup tables are dropped: it is only read after this.
+    pub(crate) fn map_items(
+        &mut self,
+        f: &mut impl FnMut(ItemId, Option<&mut u32>) -> Option<ItemId>,
+    ) -> Option<()> {
+        self.map.clear();
+        self.list_map.clear();
+        for kind in &mut self.kinds {
+            match kind {
+                Kind::Adt(id, _) | Kind::ScopedIndex(_, id) | Kind::LocalIndex(_, id) => {
+                    *id = f(*id, None)?;
+                }
+                Kind::Associated(id, token, _) => *id = f(*id, Some(token))?,
+                _ => {}
+            }
+        }
+        Some(())
     }
 }
 

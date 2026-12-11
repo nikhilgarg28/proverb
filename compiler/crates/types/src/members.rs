@@ -12,6 +12,9 @@ use proverb_syntax::{Diagnostic, Source, Span};
 pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = vec![];
     for (i, imp) in sigs.impls.iter().enumerate() {
+        if sigs.done(imp.file) {
+            continue;
+        }
         let Some((Def::Item(interface), _)) = &imp.interface else {
             continue;
         };
@@ -23,7 +26,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
         {
             continue;
         }
-        let trait_name = &reader.resolved.world.item(*interface).name;
+        let trait_name = &reader.resolved().world.item(*interface).name;
         for &f in &imp.methods {
             let own = &sigs.fns[f.0 as usize];
             let Some(declared) = tr
@@ -245,7 +248,7 @@ impl Member<'_, '_> {
         let d = if self.declared.file == self.own.file {
             d.also(there, label)
         } else {
-            let f = self.reader.resolved.world.file(self.declared.file);
+            let f = self.reader.resolved().world.file(self.declared.file);
             d.related(&Source::new(&f.path, &f.text), there, label)
         };
         self.found = Some(d);
