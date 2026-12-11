@@ -727,7 +727,7 @@ def gives (S : State Tm LT) : Inst Tm LT → List String → List (String × LT)
 `core.check.trait`). -/
 def noSig : Callee Tm LT → CoreError
   | .fn _ => (err "core.check.call" "no such function")
-  | .member I _ m => (err "core.check.trait" s!"{I}::{m} has no implementation for this receiver")
+  | .member I _ m _ => (err "core.check.trait" s!"{I}::{m} has no implementation for this receiver")
 
 /-- A call's indices with their holes and current values filled in where
 the call stands (`elab.hole`), each at its parameter's type. -/
