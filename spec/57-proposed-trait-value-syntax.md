@@ -5,7 +5,7 @@
 None is accepted and none is implemented.** If accepted,
 `syntax.any.type` joins `syntax.type` in chapter 30, `syntax.any.pattern`
 joins `syntax.pattern` there, and chapters 23 and 25 are respelled as the
-RFC's revised rules say.
+RFC's revised rules say. The pattern keeps chapter 23's spelling.
 
 r[syntax.any.type]
 A trait value type is written `Any<|S: B| -> Body>`: the one type
@@ -35,23 +35,21 @@ resolution does, by what the path before the `<` resolves to:
   with a binding is rejected.
 
 r[syntax.any.pattern]
-In a pattern, `<` after a segment of a path always begins its arguments,
-and the last segment may write `_` among them:
+In a pattern, `::<..>` after a path and before a parenthesized pattern
+introduces names for hidden types and logical values:
 
 ```
-pattern-path = `::`? (segment `::`)* last-segment
-last-segment = (name | `Self`) pat-args?
-pat-args     = `<` list(generic-arg | `_`) `>`
+pattern1    = .. | path any-names? `(` list(attr* (pattern | `..`)) `)`
+any-names   = `::` `<` list(name | `_`) `>`
 ```
 
-When the path resolves to the prelude's `Any` and a parenthesized pattern
-follows, the arguments are names for the hidden types and logical values
-(`gen.any.destructure`), not types: each is one name or `_`, one for each
-binder in order, and `Any(p)` names none. Name resolution rejects
-anything else there, a type with arguments, a path of several segments or
-a literal, and introduces each name (`gen.any.destructure.fresh`). When
-the path resolves to anything else, an alias of a trait value type
-included, the arguments are that name's own type arguments as in any
-path, a `_` among them is rejected by name resolution, and the pattern
-names no hidden type. `::` before the `<` is the error of
-`syntax.expr.generic-args`, reported by the parser.
+Each entry is one name or `_`; anything else between the angle brackets
+is an error of the parser. The path names a trait value type: the
+prelude's `Any`, or an alias of a trait value type with the alias's own
+type arguments, `Node<a>::<S>(b)`. There is one entry for each binder, in
+order, and each name is introduced (`gen.any.destructure`,
+`gen.any.destructure.fresh`). `Any(p)` and `Node<a>(p)` name none. After
+any other path `::<..>` is rejected. Angle brackets directly after a
+segment of a pattern's path hold type arguments as in any path, never new
+names: `Any<S>(p)` is rejected, with a message that gives `Any::<S>(p)`.
+In an expression `::<` remains the error of `syntax.expr.generic-args`.
