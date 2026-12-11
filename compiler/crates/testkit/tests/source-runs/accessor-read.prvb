@@ -1,0 +1,20 @@
+//~ exit 9
+// An accessor yields a place of its argument (`fn.accessor`); a call of
+// it read for its value is a hold, copied out and released at once
+// (`elab.accessor-extent`).
+struct Pair { a: u32, b: u32 }
+
+fn left(p: &Pair) -> &u32 {
+    p.a
+}
+
+fn right(p: &Pair) -> &u32 {
+    if p.a > p.b { p.a } else { p.b }
+}
+
+fn main() -> u32 {
+    let p = Pair { a: 7, b: 9 };
+    let x = left(&p);
+    let y = right(&p);
+    if x == 7 { y } else { 0 }
+}
