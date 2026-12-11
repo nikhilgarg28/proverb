@@ -42,6 +42,7 @@ predate numbered RFCs without changing their status.
 | [20-builtin-forms](20-builtin-forms.md) | Reserved bang syntax and assertion wrappers (RFC 0006) |
 | [23-trait-values](23-trait-values.md) | Trait values: `Any`, its constructor and destructuring (RFC 0012, RFC 0053) |
 | [25-core-trait-values](25-core-trait-values.md) | Trait values in the core calculus (RFC 0022) |
+| [62-proposed-generic-pointer-calls](62-proposed-generic-pointer-calls.md) | Calls through function pointers at generic types: specialization in development builds, limits in trait values (RFC 0062, proposed) |
 
 ## Conventions
 

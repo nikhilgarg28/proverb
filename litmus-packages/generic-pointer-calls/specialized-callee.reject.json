@@ -1,0 +1,19 @@
+{
+  "question": "Inside a destructure, may code call a generic function at the opened type when that function's body calls a function pointer at its type parameter?",
+  "spec": [
+    "gen.any.fn-call",
+    "elab.pointer.specialize"
+  ],
+  "rfc": "0062",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Make { fn maker() -> fn() -> Self; fn size(&self) -> u32; }\nstruct Tag<T> { n: u32 }\n\nfn build<T: Make>() -> u32 {\n    let f = T::maker();\n    let t = f();\n    t.size()\n}\n\ntype Made = Any<|S: Make| -> Tag<S>>;\n\nfn fresh(v: Made) -> u32 {\n    match v {\n        Any::<S>(_t) => build<S>(),\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0057 syntax (`Any<|S: B| -> Body>`, `Any(e)`, `Any::<S>(b)`) is not on this branch; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`build` calls a function pointer at its type parameter `T`, so it cannot be called at `S`"
+  }
+}

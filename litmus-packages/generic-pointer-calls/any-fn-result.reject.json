@@ -1,0 +1,15 @@
+{
+  "question": "May a trait value's body be a function pointer that returns the hidden type?",
+  "spec": [
+    "gen.any.fn-type"
+  ],
+  "rfc": "0062",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nstruct Num { n: u32 }\nimpl Show for Num { fn show(&self) -> u32 { self.n } }\nfn mk() -> Num { Num { n: 7 } }\n\ntype Maker = Any<|S: Show| -> fn() -> S>;\n\nfn main() -> u32 {\n    let m: Maker = Any(mk);\n    0\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "a function pointer type in the body mentions `S`"
+  }
+}

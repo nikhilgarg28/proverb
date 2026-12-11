@@ -1,0 +1,14 @@
+{
+  "question": "May a trait value's body hold a function pointer whose type does not mention the hidden type?",
+  "spec": [
+    "gen.any.fn-type"
+  ],
+  "rfc": "0062",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nstruct Num { n: u32 }\nimpl Show for Num { fn show(&self) -> u32 { self.n } }\nuse std::mem::Ptr;\n\nstruct Scaled<T> { at: Ptr<T>, scale: fn(u32) -> u32 }\n\ntype AnyScaled = Any<|S: Show| -> Scaled<S>>;\n\nfn apply(v: &AnyScaled, n: u32) -> u32 {\n    match &v {\n        Any::<S>(s) => (s.scale)(n),\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0057 syntax (`Any<|S: B| -> Body>`, `Any(e)`, `Any::<S>(b)`) is not on this branch; this is paper source."
+  }
+}
