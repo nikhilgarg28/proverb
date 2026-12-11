@@ -1,0 +1,387 @@
+# RFC 0060: Floating-point numbers, end to end
+
+- **Status:** draft
+- **Issue:** issues/floats.md
+- **Supersedes:** none
+
+## Summary
+
+Floats become a full part of the language: written, computed, proved
+about, compiled and evaluated, with one meaning everywhere.
+
+- **Types.** `f16`, `f32`, `f64` and `f128`, the IEEE 754 binary
+  interchange formats of 16, 32, 64 and 128 bits (decision F6 asks about
+  `bf16`).
+- **One exact semantics.** Every arithmetic operation gives the IEEE 754
+  result rounded to nearest, ties to even, on every target, backend and in
+  the compiler's evaluator. This extends RFC 0058's `ops.float.exact`
+  (decided as C10 on 2026-12-11) to all four widths and to the operations
+  this RFC adds. The one thing left to the machine is which NaN an
+  operation gives, and the proposal states exactly how little a proof may
+  assume about it.
+- **Proofs see floats.** A float's model is its IEEE 754 value (a finite
+  number, an infinity or NaN), and the logic computes every operation on
+  it. A proof can state `0.0 <= r && r <= 1.0`, and the checker finds the
+  NaN case a function forgot. This replaces `types.float.opaque`.
+- **The core has float operations.** Constants, arithmetic, comparison,
+  conversion, square root and fused multiply-add are core primitives, each
+  stated by the IEEE definitions in the logic, so the core checker, the
+  erasure, the three backends and the evaluator all implement one table.
+- **The library.** `PartialEq` and `PartialOrd` by IEEE comparison,
+  `total_cmp`, a `Total<F>` wrapper with `Eq`, `Ord` and `Hash`, the
+  operator traits, and the usual methods (`abs`, `copysign`, `min`,
+  `floor`, `is_nan`, ...), written in Proverb over the core primitives.
+
+Accepting this RFC authorizes the proposed rules in
+`spec/60-proposed-floats.md` (to be written once F1 to F3 are decided) and
+a build in slices: logic and Lean model first, then the core, elaboration,
+erasure, backends and evaluator. It answers
+[floating-point-runtime-semantics](../../issues/floating-point-runtime-semantics.md).
+It revises `types.primitive`, `types.float.opaque`, `ops.float.bits`,
+`ops.int.convert`, `gen.std.compare` (the sentence on floats) and
+`core.syntax.types`, and adds to RFC 0058's `ops.float.exact` and
+`const.eval.supplied`.
+
+Nothing here is implemented. What exists today, read on 2026-12-11 from
+the branches of the new pipeline:
+
+| Stage | Today |
+|---|---|
+| Spec | `f32`, `f64` types and literals (`types.primitive`); floats opaque in the logic (`types.float.opaque`); `to_bits` and `from_bits` (`ops.float.bits`) |
+| Core (spec ch. 13, Lean `CoreSpec`) | the type `float(w)`; no float constant, no arithmetic, no comparison; only the bit conversions |
+| Elaboration (`from_typed.rs`) | refuses a float literal ("a floating-point literal" is unsupported) |
+| Erasure IR | `Type::Float(w)` and `FloatBitConversion`; no float operand, no arithmetic |
+| Backends | float storage and ABI only; no chapter-13 float operation |
+| Evaluator (`eval`, `TreeRun.lean`) | stuck on any float operation |
+| RFC 0058 | decided: constants evaluate `+ - * /`, negation and comparison exactly; a NaN result is a compile error |
+
+## Motivation
+
+A systems language without floats cannot be used for graphics, audio,
+simulation, statistics, machine learning, geometry or parsing of any
+common data format. Proverb has the types and nothing else.
+
+Proofs about floats matter more than in other languages, because the bug
+everyone writes is the NaN case:
+
+```
+fn clamp01(x: f32) -> (r: f32)
+    gives(@(0.0 <= r && r <= 1.0))
+{
+    if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x }
+}
+```
+
+When `x` is NaN, both comparisons are false and the function returns NaN,
+which is not between 0 and 1. Under this RFC the checker rejects the
+function and shows the case: `x` is NaN, `r` is `x`, and `0.0 <= r` is
+false. Adding `else if x.is_nan() { 0.0 }` makes it check. Today the
+contract cannot even be written, since floats are opaque in the logic.
+
+## Design
+
+### Types and literals
+
+```
+let a: f16 = 0.5;
+let b = 2.5f32;
+let c = 1e-300f64;
+let d: f128 = 3.14159265358979323846264338327950288;
+let e = 0x1.8p3f64;          // 12.0, written exactly
+let f = f64::INFINITY;
+let g = f64::NAN;            // one fixed bit pattern, 0x7FF8000000000000
+```
+
+`f16`, `f32`, `f64` and `f128` are binary16, binary32, binary64 and
+binary128. Each is `Copy`, has size and alignment of its width in bytes
+(alignment of `f128` is 16), and is passed to C as `_Float16`, `float`,
+`double` and `_Float128`.
+
+A decimal literal denotes the float nearest its exact decimal value, ties
+to even: `0.1f32` is the binary32 nearest one tenth. A literal whose value
+rounds to an infinity is an error (`1e39f32`), as is a nonzero literal
+that rounds to zero (`1e-50f32`). A hexadecimal literal must be exact.
+There is no literal for an infinity or a NaN; the constants
+`INFINITY`, `NEG_INFINITY` and `NAN` are written with `from_bits`.
+F8 asks about the rounding of decimal literals.
+
+### What a float means in a proof
+
+Every float has two logical views (F1, F3):
+
+- its **snapshot**, the bit pattern, a `Nat` below `2^W`. Snapshot
+  identity `a === b` is equality of bits, so `+0.0 !== -0.0`, and two NaNs
+  with different payloads are different snapshots;
+- its **model**, a value of the logical type `Ieee<F>` for its format `F`:
+
+```
+pub logic enum Ieee<F: Format> {
+    Nan,
+    Inf { neg: bool },
+    Fin { neg: bool, exp: Int, sig: Nat },   // (-1)^neg * sig * 2^exp, normalized for F
+}
+```
+
+The model collapses every NaN into `Nan`, keeps both zeros, and is
+otherwise the number. `model(x)` reads it from the bits. The library
+defines, as ordinary logic code with checked bodies, the IEEE operations
+on models: `add`, `sub`, `mul`, `div`, `rem`, `sqrt`, `fma`, `neg`, the
+conversions, the comparisons `eq`, `lt`, `le`, `total_le`, and `round`, the
+rounding of an exact dyadic value (an `Int` times a power of two) to the
+format, from which the arithmetic is built. These are the semantics. The
+core states each primitive's result with them (F11 says where they are
+declared).
+
+In contracts, `x == y` on floats is the model's equivalence, IEEE
+equality: `NaN == NaN` is false and `0.0 == -0.0` is true. It is a partial
+equivalence relation, as `PartialEq` requires (`gen.std.compare`).
+`x < y` is IEEE less-than. Logic code may write `x + y` on models, meaning
+IEEE `add` (`ops.trait.model`).
+
+Because the logic computes, a closed float expression is decided by
+evaluation:
+
+```
+const HALF: f32 = 0.5;
+fn one() -> (r: f32) gives(@(r == 1.0)) { HALF + HALF }   // accept: the kernel computes 0.5 + 0.5
+```
+
+and a proof over variables reasons through the definitions and the
+library's lemmas:
+
+```
+fn abs_nonneg(x: f64) -> (r: f64)
+    gives(@(!x.is_nan() ==> 0.0 <= r))
+{ x.abs() }                                                 // accept
+```
+
+No real-number reading of float arithmetic is given: `x + y` is not the
+real sum, and no law of real arithmetic (associativity, `x + 0.0 === x`)
+holds by default. A later library may add lemmas relating a finite float
+to its exact dyadic value and bounding rounding error; they would be
+proved, not assumed.
+
+### Which NaN an operation gives
+
+IEEE 754 fixes the value of every result but leaves the bits of a NaN
+result to the machine, and machines differ: x86 gives `0xFFC00000` for
+`0.0f32 / 0.0`, ARM gives `0x7FC00000`, and an optimizer folding the same
+expression may give a third. Proverb does not pay to canonicalize at run
+time (F2). Instead each arithmetic operation's result is defined in the
+core as
+
+```
+r := encode(op(model(a), model(b)), n)        n : fresh, with @(is_nan_bits(n))
+```
+
+`encode(v, n)` is the bits of `v` when `v` is not `Nan`, and `n` when it
+is. So a non-NaN result is known exactly and computes, and a NaN result
+is known to be a NaN and nothing more. Each operation has its own `n`,
+so two evaluations of `0.0 / 0.0` are not known to give the same bits,
+which is true of real machines and of constant folding.
+
+Moves, copies, `to_bits`, `from_bits`, negation, `abs` and `copysign`
+keep or change exactly the bits they say (F3): NaN boxing can be proved.
+
+```
+fn boxed(tag: u64) -> (r: f64)
+    needs(@(tag < pow2(51)))
+    gives(@(r.to_bits() === 0x7FF8_0000_0000_0000 + tag))
+{ f64::from_bits(0x7FF8_0000_0000_0000 + tag) }            // accept
+```
+
+```
+fn nan_bits() -> (r: u32) gives(@(r === 0x7FC0_0000)) {
+    let n = 0.0f32 / 0.0;
+    n.to_bits()                                             // reject: only that `r` is a NaN's bits is known
+}
+```
+
+RFC 0058's constants keep their rule: an evaluated `+ - * /` that gives a
+NaN is a compile error, since the core could not name the constant's bits.
+
+### Operations
+
+The core primitives on a float format `F` (F5):
+
+| Operation | Written | Result |
+|---|---|---|
+| `+ - * /` | `a + b` | IEEE, round to nearest even |
+| `%` | `a % b` | IEEE-style remainder with the sign of `a` (C `fmod`), which is exact |
+| `sqrt` | `x.sqrt()` | correctly rounded |
+| `mul_add` | `a.mul_add(b, c)` | `a * b + c` rounded once |
+| negation | `-a` | flips the sign bit only |
+| comparisons | `== != < <= > >=` | IEEE: NaN unordered, `-0.0 == 0.0` |
+| round to integral | `floor ceil trunc round round_ties_even` | exact |
+| float to float | `as` widening, `F::round_from(x)` narrowing | widening exact; narrowing rounds |
+| int to float | `as` when every value is exact, `F::round_from(i)` otherwise | see F7 |
+| float to int | `as` proved, `T::try_from`, `T::saturating_from` | see F7 |
+| bits | `to_bits`, `from_bits` | every bit kept |
+
+None aborts or needs a proof: division by zero gives an infinity or NaN,
+as IEEE says. Everything else is library code over these:
+`abs`, `copysign`, `signum` and the classification tests over the bits;
+`min`, `max`, `clamp`, `total_cmp` over comparisons and bits; `recip`,
+`powi`, `to_degrees` over arithmetic.
+
+The run-time rules (`ops.float.exact`, extended): no operation is carried
+out at a wider precision, no multiply and add are fused unless written as
+`mul_add`, subnormal inputs and results are kept (no flush to zero), the
+rounding mode is always to nearest even, and the floating-point
+environment (rounding mode, exception flags, traps) cannot be read or
+changed (F9). Backends must compile accordingly: LLVM without fast-math
+flags, C with `-ffp-contract=off` and without `-ffast-math`, and a target
+whose float moves can change a NaN's bits (x87 return values) is not
+supported.
+
+### Elementary functions
+
+`sin`, `exp`, `ln`, `powf` and their kin are not correctly rounded by
+platform math libraries, so their results differ by target. F10 asks
+whether the library offers them now with an opaque result (any float,
+nothing known, not usable in constants) by calling the C math library, or
+waits for correctly rounded implementations written in Proverb.
+
+### Library traits
+
+```
+impl PartialEq for f32 { .. }       // IEEE ==
+impl PartialOrd for f32 { .. }      // IEEE order; None when either is NaN
+// no Eq, no Ord, no Hash on f32
+
+pub struct Total<F>(F);             // model: the bits; order: IEEE totalOrder
+impl Eq for Total<f32> {}  impl Ord for Total<f32> { .. }  impl Hash for Total<f32> { .. }
+```
+
+`f32` implements `Add`, `Sub`, `Mul`, `Div`, `Rem` and `Neg` with no
+bound, so generic code over `T: Add` runs on floats. `x.total_cmp(&y)`
+is IEEE `totalOrder`: `-NaN < -inf < ... < -0.0 < +0.0 < ... < +inf < +NaN`,
+equal exactly when the bits are. Floats are not `Literal + Structural`
+const parameter types under RFC 0058 (`Structural` needs `Eq`). F4 asks
+about this story.
+
+### Core
+
+`core.syntax.types` keeps `float(w)` for `w` in 16, 32, 64, 128. Added:
+
+- a float constant `float(w, bits)`, validated like an integer constant;
+- primitives `fadd`, `fsub`, `fmul`, `fdiv`, `frem`, `fsqrt`, `ffma`,
+  `fneg`, the six comparisons, `fround(mode)`, `fconv(w)` between widths,
+  `itof` and `ftoi` (proved: the operand is not NaN and its truncation
+  fits) with their declarations in `D` like other primitives
+  (`core.check.prim`);
+- the result rule above: a comparison's result is the decider applied to
+  the models, like integer comparisons, so a `case` arm knows the outcome;
+  an arithmetic result is `encode(op(..), n)` with its own fresh NaN
+  variable. This is the one primitive result that is not a closed
+  function of its operands; the core states it so.
+
+The Lean model (`CoreSpec`) gets the same definitions, proved there
+against a relational statement of IEEE rounding (the result is the
+representable value nearest the exact one, ties to even), and exported to
+both kernels like the prelude's other lemmas.
+
+### Erasure, backends and evaluator
+
+The erase IR gets `Operand::Float { width, bits }` and the primitives
+above. LLVM maps them to `fadd`, `fcmp`, `llvm.sqrt`, `llvm.fma`, `fptrunc`
+and so on with no fast-math flags; Cranelift to its float instructions;
+C to the C operators and `sqrt`/`fma`/`fmod` from `<math.h>` on
+`float`, `double`, `_Float16` and `_Float128`. Where a backend or target
+lacks a width or an operation (Cranelift's `f16`/`f128` arithmetic, C
+compilers without `_Float128`), it calls a software routine (the
+`compiler-rt` soft-float builtins), never an approximation. `f16` and
+`bf16` arithmetic may be carried out in `f32` and rounded back, which is
+exact for `+ - * / sqrt` because binary32 has more than twice their
+precision plus two bits; `mul_add` may not, and gets a software routine.
+
+The evaluator (`compiler/crates/eval`, `TreeRun.lean`) evaluates
+everything in the primitive table, by the host's IEEE instructions for
+`f32` and `f64` and by a software implementation for the others. RFC
+0058 limits constants to `+ - * /`, negation and comparison; F12 asks
+whether to widen that to the whole primitive table, which is exact too.
+
+### Testing
+
+Every stage gets the differential test the project requires, plus one
+more oracle that the integers never had, the hardware:
+
+- the logic definitions computed by the Lean kernel against the Rust
+  kernel, on edge and random operands of every width;
+- the same operands against the host's `f32`/`f64` instructions and a
+  software reference (`rustc_apfloat`, a port of LLVM's `APFloat`) for
+  `f16`, `bf16` and `f128`;
+- the evaluator and `TreeRun.lean` against each other and the kernel;
+- programs compiled by the three backends, run, and compared bit for bit
+  on non-NaN results and by "is a NaN" on NaN results.
+
+## Rules
+
+Written after F1 to F3 are decided, in `spec/60-proposed-floats.md`.
+The rules expected: `types.float` (widths, layout, C names),
+`types.float.literal`, `types.float.model` (replaces `types.float.opaque`),
+`ops.float.exact` (extended), `ops.float.nan`, `ops.float.prims`,
+`ops.float.convert`, `ops.float.bits` (revised), `ops.float.env`,
+`gen.std.float`, `core.syntax.float`, `core.check.float`,
+`const.eval.supplied` (extended).
+
+The table of rules and their package cases (`litmus-packages/floats/`)
+is added with the chapter.
+
+## Interactions
+
+| Area | Effect |
+|---|---|
+| Types and interfaces | Two new types, `f16` and `f128`; float literals of four widths; `as` gains float conversions |
+| Contracts, logic and proofs | `types.float.opaque` goes; floats have a computing IEEE model; `==` on floats is a partial equivalence |
+| Ownership and permissions | None: floats are `Copy` plain data |
+| Erasure and runtime behavior | New IR operand and primitives; exact IEEE on every backend; NaN bits per operation unspecified |
+| Modules, compilation and caching | The IEEE library definitions are part of the std sysroot, checked once |
+| C interoperability | `_Float16`, `float`, `double`, `_Float128`; `long double` stays unsupported |
+| Diagnostics | Literal overflow/underflow; proofs that fail on a NaN case show the NaN case; no core names in messages |
+| Trust model and Lean model | No new trust if the IEEE definitions are ordinary checked code (F11); F10's math library would be trusted to return some float and do nothing else |
+
+## Alternatives
+
+- **Keep floats opaque in the logic.** Cheapest; no proof about a float
+  is possible, and `clamp01` cannot be specified. Rejected in the
+  recommendation of F1.
+- **Read floats as real numbers in proofs.** What many verifiers do for
+  convenience. Unsound: `(1e20 + 1.0) - 1e20` is `0.0`, not `1.0`.
+- **Canonical NaN at run time.** Makes every result's bits known, at the
+  cost of a test after every operation that may give a NaN. F2.
+- **Collapse NaNs in the snapshot.** Simpler core (every result a closed
+  function), but no proof about NaN boxing. F3.
+
+## Prior art
+
+- Rust [RFC 3514](https://rust-lang.github.io/rfcs/3514-float-semantics.html):
+  IEEE results except NaN bits, which are chosen nondeterministically from
+  a set (preferred NaN or a propagated input payload); `-`, `abs`,
+  `copysign` are bitwise; no fast-math, no flush to zero, no environment.
+  Proverb takes the same frame and promises less about NaN bits (any NaN).
+- Rust `f16`/`f128` ([RFC 3453](https://rust-lang.github.io/rfcs/3453-f16-and-f128.html)):
+  `f16` stabilizing in 2026 (LLVM 22 clears its blockers, Cranelift still
+  lacks builtins), `f128` further off, tied to `long double` interop
+  ([project goal](https://goals.rust-lang.org/2026/stabilizing-f16.html)).
+- Flocq (Coq) and the IEEE model in Isabelle/HOL: floats as a format plus
+  a rounding of exact values, with proofs relating it to IEEE's text. The
+  `Ieee<F>` model and `round` follow the same shape.
+- Zig: `f16`, `f32`, `f64`, `f80`, `f128`, software where the target lacks
+  them; `@setFloatMode` opts into fast math. Proverb has no fast mode.
+- Why3, SPARK, Frama-C: an IEEE theory in the logic, with float values
+  rounding exact reals; SMT float theory does the proving there.
+
+## Unresolved questions
+
+All are rows of [issues/floats.md](../../issues/floats.md), with
+recommendations; asked one at a time.
+
+Implementation sequence after acceptance: (1) the IEEE library
+definitions and their Lean proofs, kernel/kernel differential test;
+(2) core constants, primitives and the checker, Lean then Rust;
+(3) elaboration of literals, operators and conversions, std impls;
+(4) erasure IR and the three backends, `f32`/`f64` first, then `f16`
+and `f128` with software routines; (5) the evaluator and `TreeRun.lean`.
+Owners: agent 4 for core, erasure and backends; the macros thread for the
+evaluator.

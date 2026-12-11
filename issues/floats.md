@@ -1,0 +1,47 @@
+# Floating-point numbers, end to end
+
+- **Kind:** decision
+- **Status:** open
+- **Blocks:** RFC 0060; every float operation past type checking (elaboration refuses float literals today); proofs about floats; float support in the three backends and the evaluator
+- **Rules:** `types.primitive`, `types.float.opaque`, `ops.float.bits`, `ops.int.convert`, `gen.std`, `core.syntax.types`, `core.check.prim`, `core.check.literal`
+
+## Scope
+
+The owner asked on 2026-12-11 for floats through the whole language:
+`f16` and the other widths, the core, proofs, traits, elaboration,
+erasure, the three backends and the evaluator, starting with an RFC.
+[RFC 0060](../design/rfcs/0060-floats.md) proposes it. It must agree with
+RFC 0058's decision C10 (`ops.float.exact`: exact IEEE 754 `+ - * /`,
+negation and comparison at run time and in constants; a NaN result in a
+constant is a compile error). It answers
+[floating-point-runtime-semantics](floating-point-runtime-semantics.md).
+
+## Decision
+
+| # | Question | Options | Recommended | State |
+|---|---|---|---|---|
+| F1 | What can a proof know about a float? | (a) nothing but bits and snapshot identity, as today (`types.float.opaque`); (b) its IEEE 754 value: the logic defines every operation exactly and computes it, so a proof reasons about NaN, infinities, zeros and order; (c) a real-number reading of float arithmetic | (b): (a) cannot state `clamp01`'s contract; (c) is unsound (`(1e20 + 1.0) - 1e20` is `0.0`) | Open |
+| F2 | Which NaN does an operation that gives a NaN give at run time? | (a) any NaN, chosen per execution; a proof knows only that it is a NaN; (b) Rust's set: a quiet NaN that is the preferred NaN or a propagated input payload, sign arbitrary; (c) one canonical NaN, enforced at run time | (a): no run-time cost, true of every target and of constant folding; (b) promises a little more that no proof seems to need; (c) costs a test after every operation | Open |
+| F3 | Does a float's snapshot keep a NaN's payload? | (a) yes: the snapshot is the bits; moves, `to_bits`, `from_bits`, negation, `abs`, `copysign` are exact on bits; an arithmetic result is `encode(value, n)` with a fresh NaN `n` per operation; (b) no: the snapshot is the IEEE value with one NaN, `to_bits` of a NaN gives an unknown NaN pattern | (a): NaN boxing can be proved, and the round trip of `ops.float.bits` stays true. Its cost is one fresh logical variable per float arithmetic operation in the core | Open |
+| F4 | Which comparison traits do floats implement? | (a) `PartialEq`, `PartialOrd` by IEEE; no `Eq`, `Ord`, `Hash`; `total_cmp`; a std wrapper `Total<F>` with `Eq`, `Ord`, `Hash`, `Structural` by IEEE totalOrder; (b) as (a) without the wrapper; (c) floats themselves `Eq` and `Ord` by totalOrder, with `==` still IEEE | (a): IEEE `==` is a partial equivalence, so it fits `PartialEq`'s law exactly; (c) makes `==` and `Eq` disagree | Open |
+| F5 | Which float operations are core primitives? | (a) the operations IEEE requires correctly rounded and the hardware has: `+ - * / %`, `sqrt`, `mul_add`, negation, comparisons, round to integral, conversions, bits; everything else std over them; (b) only `+ - * /`, negation, comparisons, conversions, bits; `sqrt`, `mul_add`, `%`, rounding in std code over bits; (c) (a) plus `min`, `max`, `abs`, `copysign` | (a): (b) makes `sqrt` and `floor` software loops, many times slower than one instruction; `abs` and `copysign` are bit masks the backends compile to one instruction anyway | Open |
+| F6 | Which widths? | (a) `f16`, `f32`, `f64`, `f128` now; `bf16` later; (b) those and `bf16` now; (c) `f32`, `f64` now, the rest later | (a): one format-generic definition in the logic covers all; backends use software routines where needed. `bf16` is not an IEEE interchange format and has no C type on most compilers yet | Open |
+| F7 | What does `as` do between floats and integers? | (a) as for integers, `as` keeps the value: int to float only when every value is exact (`i32 as f64`), float to float only widening, float to int proved (not NaN, truncation fits); `round_from`, `try_from`, `saturating_from` for the rest; (b) Rust's `as`: rounding and saturating, NaN to 0 | (a): matches `ops.int.convert`, where `as` never changes a value silently | Open |
+| F8 | What does a decimal literal that is not exact mean? | (a) the nearest float, ties to even; an error if it rounds to an infinity or a nonzero literal rounds to zero; (b) an error unless exact (hexadecimal literals for exact values); (c) the nearest float, never an error | (a): (b) rejects `0.1`; (c) lets `1e39f32` silently mean infinity | Open |
+| F9 | Rounding modes and the floating-point environment? | (a) always round to nearest even; flags, traps and modes cannot be read or set; directed rounding later as explicit library operations; (b) expose the C environment | (a): the environment is global hidden state the optimizer and proofs cannot see | Open |
+| F10 | Elementary functions (`sin`, `exp`, `ln`, `powf`)? | (a) now, from the C math library, with an opaque result (some float; nothing known; not in constants), trusted only to return; (b) later, as correctly rounded implementations in Proverb (CORE-MATH style), with exact models; (c) (a) now, replaced by (b) later | (c): users need them now; the trust is narrow; (b) makes them deterministic later without changing signatures | Open |
+| F11 | Where are the IEEE definitions declared? | (a) in std as ordinary logic code with checked bodies, named by lang items for the core, like `pow`; (b) in the kernel prelude | (a): the owner's rule that library functions have kernel-checked bodies and are not bound to prelude definitions | Open |
+| F12 | Which float operations may a constant evaluate? | (a) RFC 0058's narrow set (`+ - * /`, negation, comparisons, bits); (b) the whole primitive table of F5, all exact | (b): every primitive is deterministic except for NaN bits, which already make a constant an error. Changes one sentence of RFC 0058's `const.eval.supplied` | Open |
+| F13 | May a float literal be a pattern? | (a) no: compare with `==`; (b) yes, except NaN, matching by `==` | (a): `-0.0` and `0.0` would match each other's arm, and NaN cannot be matched | Open |
+
+## Log
+
+### 2026-12-11, RFC 0060
+
+The owner asked for floats end to end, starting with an RFC. Survey of
+the branches of the new pipeline: the core has `float(w)` and the bit
+conversions only; elaboration refuses float literals; the erase IR has the
+type but no operand; no backend has a chapter-13 float path; the
+evaluator is stuck on floats. RFC 0058's C10, decided earlier the same
+day, already fixes exact IEEE semantics for `+ - * /`, negation and
+comparison and leaves the NaN bits open; F2 and F3 answer that.
