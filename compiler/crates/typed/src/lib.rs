@@ -498,6 +498,19 @@ pub enum ExprKind {
         index: Box<Expr>,
         via: Option<Callee>,
     },
+    /// `base[start..end]` on a built-in array or slice (`elab.element`):
+    /// the range place, a slice. A missing start is 0 and a missing end
+    /// the length.
+    IndexRange {
+        base: Box<Expr>,
+        start: Option<Box<Expr>>,
+        end: Option<Box<Expr>>,
+    },
+    /// `base.len()` on a built-in array, slice or `str`: its length, a
+    /// `usize`.
+    Len {
+        base: Box<Expr>,
+    },
     /// `*base`, written or automatic; `via` is the `Deref` member when not
     /// built in.
     Deref {
