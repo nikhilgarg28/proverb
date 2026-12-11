@@ -78,12 +78,11 @@ pub fn chapter13_program(
     })
 }
 
-/// The typed trees of a program's own declarations, and of the standard
-/// library's covered ones (`std_not_covered.txt` lists those left out).
-fn trees(
+/// The typed trees of a program's own declarations.
+fn own_trees(
     resolved: &Resolved,
     checked: &proverb_types::Checked,
-) -> Result<(Vec<proverb_typed::TypedDecl>, Vec<proverb_typed::TypedDecl>), Stop> {
+) -> Result<Vec<proverb_typed::TypedDecl>, Stop> {
     let mut own = vec![];
     for (_, tree) in typed_out::emit_all(resolved, checked) {
         own.push(tree.map_err(|why| Stop {
@@ -92,6 +91,15 @@ fn trees(
             unproved: None,
         })?);
     }
+    Ok(own)
+}
+
+/// The typed trees of the standard library's covered declarations
+/// (`std_not_covered.txt` lists those left out).
+fn std_trees(
+    resolved: &Resolved,
+    checked: &proverb_types::Checked,
+) -> Result<Vec<proverb_typed::TypedDecl>, Stop> {
     let mut std = vec![];
     for (_, path, tree) in typed_out::emit_std_named(resolved, checked) {
         if crate::std_coverage::listed(&path).is_some() {
@@ -103,7 +111,19 @@ fn trees(
             unproved: None,
         })?);
     }
-    Ok((own, std))
+    Ok(std)
+}
+
+/// What elaboration knows of the standard library's covered declarations,
+/// built once with the library ([`std_library`]): a build extends it
+/// with its own declarations ([`Env::with`]) instead of building it again.
+pub fn std_env(
+    resolved: &Resolved,
+    checked: &proverb_types::Checked,
+    pointer_width: u32,
+) -> Result<Env, String> {
+    let std = std_trees(resolved, checked).map_err(|s| s.why)?;
+    Ok(Env::of(pointer_width, &std))
 }
 
 fn elaboration_stop(e: crate::from_typed::Unsupported) -> Stop {
@@ -124,7 +144,7 @@ pub fn std_library(
     checked: &proverb_types::Checked,
     pointer_width: u32,
 ) -> Result<c::Program, String> {
-    let (_, std) = trees(resolved, checked).map_err(|s| s.why)?;
+    let std = std_trees(resolved, checked).map_err(|s| s.why)?;
     let env = Env::of(pointer_width, &std);
     let (program, _) = elaborate_program_with_origins(&env, &std)
         .map_err(|e| format!("the standard library does not elaborate: {e}"))?;
@@ -135,18 +155,18 @@ pub fn std_library(
 }
 
 /// [`chapter13_program`] against `library`, the standard library as
-/// [`std_library`] made it: only the program's own declarations are
-/// elaborated, and they follow the library. Check the result with
+/// [`std_library`] made it, and `std_env`, its view as [`std_env`] made
+/// it: only the program's own declarations are elaborated, and they
+/// follow the library. Check the result with
 /// [`c::check::check_program_after`], naming the library's functions.
 pub fn chapter13_program_after(
     resolved: &Resolved,
     checked: &proverb_types::Checked,
-    pointer_width: u32,
+    std_env: &Env,
     library: &c::Program,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
-    let (own, std) = trees(resolved, checked)?;
-    let all: Vec<_> = own.iter().chain(&std).cloned().collect();
-    let env = Env::of(pointer_width, &all);
+    let own = own_trees(resolved, checked)?;
+    let env = std_env.clone().with(&own);
     elaborate_program_after(&env, &own, library).map_err(elaboration_stop)
 }
 
@@ -375,6 +395,36 @@ fn uses_only_covered(
         }
         if !changed {
             break;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A library's view extended with a program's declarations is the view
+    /// of both together.
+    #[test]
+    fn the_library_view_extended_is_the_whole_view() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../testkit/tests/source-runs/");
+        for name in [
+            "size-int-impls.prvb",
+            "where-bound-call.prvb",
+            "where-bounds.prvb",
+            "member-models.prvb",
+        ] {
+            let text = std::fs::read_to_string(format!("{dir}{name}")).expect("the program reads");
+            let resolved =
+                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&text));
+            let checked = proverb_types::check_with_locals(&resolved, 1);
+            let own = own_trees(&resolved, &checked).expect("typed trees");
+            let std = std_trees(&resolved, &checked).expect("typed trees");
+            let all: Vec<_> = std.iter().chain(&own).cloned().collect();
+            assert!(
+                Env::of(64, &std).with(&own) == Env::of(64, &all),
+                "{name}: the extended view differs"
+            );
         }
     }
 }
