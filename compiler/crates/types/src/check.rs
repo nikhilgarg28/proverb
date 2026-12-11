@@ -143,6 +143,19 @@ struct Local {
     origin: Origin,
 }
 
+/// A type a destructure introduced (`gen.any.destructure`).
+#[derive(Clone, Copy, Debug)]
+struct Opened {
+    /// its parameter, `Param(index)`, in the extended scope
+    index: u32,
+    /// the trait value type it came from, and its binder there
+    any: Ty,
+    binder: u32,
+    /// the block or `match` arm it is in scope in (`gen.any.scope`)
+    scope: Span,
+    ended: bool,
+}
+
 /// What declared a local: for saying how to make it changeable.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Origin {
@@ -421,7 +434,11 @@ struct Fcx<'c, 'r> {
     default_notes: FastMap<u32, String>,
     file: FileId,
     text: &'r str,
-    f: &'r FnSig,
+    /// the scope: the function's signature, extended in a body by the
+    /// types each destructure of a trait value introduces
+    f: std::borrow::Cow<'r, FnSig>,
+    /// the function's signature as declared
+    sig: &'r FnSig,
     tys: Types<'r>,
     vars: Vec<Var>,
     locals: FastMap<u32, Local>,
@@ -489,6 +506,12 @@ struct Fcx<'c, 'r> {
     /// type and the witness found for each binder, checked against the
     /// bounds once the body's types are known
     constructions: Vec<(u32, Ty, Vec<Ty>)>,
+    /// each type a destructure introduced (`gen.any.destructure`): its
+    /// parameter in the extended scope, the trait value type it came
+    /// from, its binder, and the block or arm it is in scope in
+    opened: Vec<Opened>,
+    /// the `match` arm whose pattern is being checked, if any
+    arm_scope: Option<Span>,
     by_types: Vec<(u32, Ty)>,
     /// each `unfold!` of the body, by its call's node, for the access
     /// rules once the call's types are known (`logic.unfold.lookup`)
@@ -669,7 +692,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             cx,
             file: f.file,
             text: cx.reader.text(f.file),
-            f,
+            f: std::borrow::Cow::Borrowed(f),
+            sig: f,
             tys: Types::new(&cx.sigs.interner),
             vars: Vec::new(),
             locals: FastMap::default(),
@@ -705,6 +729,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             model_expected: None,
             any_expected: None,
             constructions: Vec::new(),
+            opened: Vec::new(),
+            arm_scope: None,
             by_types: Vec::new(),
             unfolds: Vec::new(),
             common: Common {
@@ -1207,7 +1233,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let written = t;
         // what a bound in scope fixes, `T: Tr<N = U>`, first
         let t = self.equalities_applied(t);
-        match crate::queries::normalize(&self.cx.reader, self.cx.sigs, &mut self.tys, self.f, t) {
+        match crate::queries::normalize(&self.cx.reader, self.cx.sigs, &mut self.tys, &self.f, t) {
             Ok(result) => {
                 let result = self.equalities_applied(result);
                 self.normalizations.insert(written, result);
@@ -1780,7 +1806,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     // ---- the signature ---------------------------------------------------
 
     fn params(&mut self, decl: Node<'r>) {
-        let f = self.f;
+        let f = self.sig;
         if let Some((mode, tok)) = f.receiver {
             let self_ty = f
                 .written_receiver
@@ -2898,7 +2924,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 &self.cx.reader,
                 self.cx.sigs,
                 &self.tys,
-                self.f,
+                &self.f,
                 callee,
                 arguments,
                 &required,
@@ -3164,7 +3190,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     &self.cx.reader,
                     sigs,
                     &self.tys,
-                    self.f,
+                    &self.f,
                     (imp.file, &imp.generics),
                     &args,
                     &own,
@@ -3306,7 +3332,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             &self.cx.reader,
             self.cx.sigs,
             &self.tys,
-            self.f,
+            &self.f,
             f,
             arguments,
             &required,
@@ -3468,6 +3494,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let parent = self.lexical_block.replace(n.span());
         let mut t = self.block_inner(n, exp, body);
         self.lexical_block = parent;
+        let end = n.children().last().map_or(n.span(), |c| c.span());
+        self.end_opened(n.span(), t, end);
         if self.reject_escaping_index(t, n.span().start, body, n.span()) {
             t = self.error_ty();
         }
@@ -4019,6 +4047,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             aliases: &self.cx.sigs.aliases,
             expanding: Vec::new(),
             binders: Vec::new(),
+            extra_bounds: &self.f.bounds[self.sig.bounds.len()..],
             short_queries: vec![],
             filled: Some(&mut self.filled),
             equalities: Vec::new(),
@@ -4682,7 +4711,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             K::AbortExpr => self.never(),
             K::ReturnExpr => {
-                let f = self.f;
+                let f = self.sig;
                 let exp = Exp {
                     ty: f.ret,
                     why: f.ret_span.map(|span| Why {
@@ -5860,7 +5889,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 &self.cx.reader,
                 self.cx.sigs,
                 &self.tys,
-                self.f,
+                &self.f,
                 &TraitApplication {
                     interface,
                     receiver,
@@ -6871,7 +6900,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             &self.cx.reader,
             self.cx.sigs,
             &mut self.tys,
-            self.f,
+            &self.f,
             receiver,
         )
         .ok()?
@@ -7448,7 +7477,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     &self.cx.reader,
                     sigs,
                     &mut self.tys,
-                    self.f,
+                    &self.f,
                     implementation,
                     actual,
                 ) else {
@@ -7489,7 +7518,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         &self.cx.reader,
                         sigs,
                         &self.tys,
-                        self.f,
+                        &self.f,
                         (implementation.file, &implementation.generics),
                         &arguments,
                         &required,
@@ -7605,7 +7634,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 &self.cx.reader,
                 self.cx.sigs,
                 &self.tys,
-                self.f,
+                &self.f,
                 f,
                 &[receiver],
                 &[application],
@@ -8444,7 +8473,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     &self.cx.reader,
                     self.cx.sigs,
                     &self.tys,
-                    self.f,
+                    &self.f,
                     (self.file, &generics),
                     &witnesses,
                     &applications,
@@ -8558,6 +8587,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let hidden: Vec<Ty> = self.tys.list(binders).to_vec();
         for (i, (&h, &w)) in hidden.iter().zip(witnesses).enumerate() {
             let name = binder_name(0, i as u32);
+            // a type a destructure introduced, hidden again
+            if let Some(o) = self.opened_as(w) {
+                self.rehidden(span, &visible, h, o, &name);
+                continue;
+            }
             let mut open = Vec::new();
             self.open_names(w, &mut open);
             if matches!(self.kind(h), Kind::HiddenValue(_)) {
@@ -9046,7 +9080,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         for arm in &arms {
             let pat = arm.children().find(|c| is_pattern(c.kind()));
             if let Some(p) = pat {
+                let outer = self.arm_scope.replace(arm.span());
                 self.pattern(p, sty, mode);
+                self.arm_scope = outer;
             }
             // `h: p =>` (`ops.match.named`)
             if let Some(h) = arm.child(K::Ident) {
@@ -9093,6 +9129,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             if result.is_none() && !matches!(self.kind(t), Kind::Never) {
                 result = Some((t, self.why(body.span(), Reason::FirstArm)));
             }
+            self.end_opened(arm.span(), t, body.span());
             out = Some(match out {
                 None => t,
                 Some(o) => self.join(o, t),
@@ -9400,6 +9437,313 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    /// A trait value taken apart (`gen.any.destructure`): each binder
+    /// becomes a new type of the scope, a type parameter with the
+    /// binder's bound, named by `::<..>` or not; the one pattern inside
+    /// matches the body with those types in place.
+    fn any_pattern(&mut self, p: Node<'r>, ty: Ty, mode: Mode, alias: Option<ItemId>) {
+        let subs: Vec<Node<'r>> = p.children().filter(|c| is_pattern(c.kind())).collect();
+        let mut any = self.resolved_type(ty);
+        if !matches!(self.kind(any), Kind::Any(..)) {
+            // an alias with no parameters names its type
+            let named = alias
+                .filter(|id| {
+                    self.cx.sigs.aliases.get(id).is_some_and(|&(file, node)| {
+                        self.cx.reader.node(file, node).child(K::Generics).is_none()
+                    })
+                })
+                .map(|id| self.type_lowerer().alias(id, p));
+            match named {
+                Some(t) if matches!(self.kind(t), Kind::Any(..)) => {
+                    let exp = Exp { ty, why: None };
+                    self.expect(p, t, Some(&exp));
+                    any = t;
+                }
+                _ => {
+                    if !matches!(self.kind(any), Kind::Unknown | Kind::Error) {
+                        let shown = self.show(any);
+                        let message = if matches!(self.kind(any), Kind::Var(_)) {
+                            "the trait value type taken apart here is not known".to_string()
+                        } else {
+                            format!("a trait value pattern matches a trait value, and this is `{shown}`")
+                        };
+                        self.report(
+                            Diagnostic::new(codes::MISMATCH, message, p.span(), "a trait value pattern")
+                                .help("annotate the value with its trait value type"),
+                        );
+                    }
+                    for s in subs {
+                        let u = self.unknown();
+                        self.pattern(s, u, mode);
+                    }
+                    return;
+                }
+            }
+        }
+        let Kind::Any(binders, body) = self.kind(any) else {
+            return;
+        };
+        let hidden: Vec<Ty> = self.tys.list(binders).to_vec();
+        let names: Option<Vec<Node<'r>>> = p.child(K::AnyNames).map(|n| {
+            n.children()
+                .filter(|c| matches!(c.kind(), K::Ident | K::Underscore))
+                .collect()
+        });
+        if let Some(names) = &names
+            && names.len() != hidden.len()
+        {
+            let shown = self.show(any);
+            self.report(Diagnostic::new(
+                codes::WRONG_COUNT,
+                format!(
+                    "`{shown}` hides {} value{}, and the pattern names {}",
+                    hidden.len(),
+                    if hidden.len() == 1 { "" } else { "s" },
+                    names.len()
+                ),
+                p.child(K::AnyNames).map_or(p.span(), |n| n.span()),
+                "one name for each binder, `_` for one left unnamed",
+            ));
+        }
+        let scope = self.arm_scope.or(self.lexical_block).unwrap_or(p.span());
+        let first = self.f.generics.len() as u32;
+        let opened: Vec<Ty> = (0..hidden.len() as u32)
+            .map(|i| self.mk(Kind::Param(first + i)))
+            .collect();
+        for (i, &h) in hidden.iter().enumerate() {
+            let token = names
+                .as_ref()
+                .and_then(|n| n.get(i).copied())
+                .filter(|t| t.kind() == K::Ident);
+            let name = token.map_or_else(|| binder_name(0, i as u32), |t| t.text(self.text).to_string());
+            let (kind, opaque_index, flags) = match self.kind(h) {
+                Kind::Hidden(_, flags) => (crate::items::GenericKind::Type, None, flags),
+                Kind::HiddenValue(t) => (
+                    crate::items::GenericKind::Logical,
+                    match self.kind(t) {
+                        Kind::Adt(id, _) => Some(id),
+                        _ => None,
+                    },
+                    0,
+                ),
+                _ => (crate::items::GenericKind::Type, None, 0),
+            };
+            self.f.to_mut().generics.push(crate::items::Generic {
+                decl: token.map_or(u32::MAX, |t| t.index()),
+                name,
+                kind,
+                opaque_index,
+                maybe_linear: flags & HIDDEN_LINEAR != 0,
+                copy: flags & HIDDEN_COPY != 0,
+                logical: flags & HIDDEN_LOGICAL != 0,
+                bound_nodes: Vec::new(),
+                default: None,
+                in_contract: false,
+                closed: false,
+            });
+            self.opened.push(Opened {
+                index: first + i as u32,
+                any,
+                binder: i as u32,
+                scope,
+                ended: false,
+            });
+        }
+        // what each binder's bound gives it, with the new types in place
+        for (i, &h) in hidden.iter().enumerate() {
+            let Kind::Hidden(entries, _) = self.kind(h) else {
+                continue;
+            };
+            for e in self.tys.list(entries).to_vec() {
+                match self.kind(e) {
+                    Kind::Trait(interface, args) => {
+                        let arguments = self
+                            .tys
+                            .list(args)
+                            .to_vec()
+                            .into_iter()
+                            .map(|t| crate::items::instantiate(&mut self.tys, t, &opened, 0))
+                            .collect();
+                        self.f.to_mut().bounds.push(TraitApplication {
+                            interface,
+                            receiver: opened[i],
+                            arguments,
+                        });
+                    }
+                    Kind::Equal(projection, value) => {
+                        let projection = crate::items::instantiate(&mut self.tys, projection, &opened, 0);
+                        let value = crate::items::instantiate(&mut self.tys, value, &opened, 0);
+                        self.f.to_mut().equalities.push(crate::items::Equality {
+                            projection,
+                            value,
+                            file: self.file,
+                            node: p.index(),
+                        });
+                    }
+                    _ => {}
+                }
+            }
+        }
+        // what the scope's queries found before holds still; only new
+        // questions meet the new types
+        let payload = crate::items::instantiate(&mut self.tys, body, &opened, 0);
+        match subs.as_slice() {
+            [s] => self.pattern(*s, payload, mode),
+            _ => {
+                self.report(Diagnostic::new(
+                    codes::WRONG_COUNT,
+                    format!("a trait value holds one value, and the pattern has {}", subs.len()),
+                    p.span(),
+                    format!("{} here", subs.len()),
+                ));
+                for s in subs {
+                    let u = self.unknown();
+                    self.pattern(s, u, mode);
+                }
+            }
+        }
+    }
+
+    /// The destructure that introduced `t`, when `t` is exactly such a
+    /// type or logical value.
+    fn opened_as(&mut self, t: Ty) -> Option<Opened> {
+        let t = self.final_type(t);
+        let Kind::Param(i) = self.kind(t) else {
+            return None;
+        };
+        self.opened.iter().copied().find(|o| o.index == i)
+    }
+
+    /// A type a destructure introduced, hidden again (`gen.any.construct`,
+    /// `gen.any.keys`): only under the traits of the bound it was
+    /// destructured with and their supertraits, and the open names the
+    /// trait value type it came from mentions stay visible.
+    fn rehidden(&mut self, span: Span, visible: &[(Ty, bool)], h: Ty, o: Opened, name: &str) {
+        let Kind::Any(from, _) = self.kind(o.any) else {
+            return;
+        };
+        let own = self.tys.at(from, o.binder as usize);
+        let mut allowed = Vec::new();
+        if let Kind::Hidden(entries, _) = self.kind(own) {
+            for e in self.tys.list(entries).to_vec() {
+                if let Kind::Trait(id, _) = self.kind(e) {
+                    self.supertraits(id, &mut allowed);
+                }
+            }
+        }
+        let shown = self.f.generics[o.index as usize].name.clone();
+        if let Kind::Hidden(entries, _) = self.kind(h) {
+            for e in self.tys.list(entries).to_vec() {
+                let Kind::Trait(id, _) = self.kind(e) else {
+                    continue;
+                };
+                if allowed.contains(&id) {
+                    continue;
+                }
+                let tr = self.cx.reader.resolved().world.item(id).name.clone();
+                self.report(
+                    Diagnostic::new(
+                        codes::GENERIC_REQUIREMENT,
+                        format!("`{tr}` is not a trait of the bound it was destructured with"),
+                        span,
+                        format!("`{shown}` is hidden as `{name}`"),
+                    )
+                    .note(format!("`{shown}` is hidden again only under the traits of its own bound and their supertraits, whose member tables the trait value carries"))
+                    .help(format!("hide `{shown}` under its own bound, or under a trait that bound has as a supertrait")),
+                );
+                return;
+            }
+        }
+        let mut carried = Vec::new();
+        self.open_names(o.any, &mut carried);
+        if let Some(&(k, _)) = carried.iter().find(|n| !visible.contains(n)) {
+            let (key, from) = (self.index_name(k), self.show(o.any));
+            self.report(
+                Diagnostic::new(
+                    codes::GENERIC_REQUIREMENT,
+                    format!("`{shown}` may hold `{key}`, which the trait value type does not mention"),
+                    span,
+                    format!("`{shown}` is hidden as `{name}`"),
+                )
+                .note(format!("`{shown}` came from `{from}`, which mentions `{key}`, so hiding it again keeps `{key}` visible"))
+                .help(format!("name `{key}` in the trait value type as `{from}` does")),
+            );
+        }
+    }
+
+    /// `id` and its supertraits, each once.
+    fn supertraits(&self, id: ItemId, out: &mut Vec<ItemId>) {
+        if out.contains(&id) {
+            return;
+        }
+        out.push(id);
+        if let Some(t) = self.cx.sigs.traits.get(&id) {
+            for b in &t.bounds {
+                self.supertraits(b.interface, out);
+            }
+        }
+    }
+
+    /// The end of a block or `match` arm (`gen.any.scope`): a type a
+    /// destructure introduced in it is in scope no longer, so neither its
+    /// value nor a local declared outside it mentions the type.
+    fn end_opened(&mut self, scope: Span, value: Ty, at: Span) {
+        let ending: Vec<Opened> = self
+            .opened
+            .iter()
+            .filter(|o| !o.ended && o.scope == scope)
+            .copied()
+            .collect();
+        if ending.is_empty() {
+            return;
+        }
+        for o in self.opened.iter_mut().filter(|o| o.scope == scope) {
+            o.ended = true;
+        }
+        let mentions = |s: &mut Self, t: Ty| -> Option<Opened> {
+            let mut names = Vec::new();
+            s.open_names(t, &mut names);
+            ending.iter().copied().find(|o| {
+                names.iter().any(|(n, _)| matches!(s.kind(*n), Kind::Param(i) if i == o.index))
+            })
+        };
+        if let Some(o) = mentions(self, value) {
+            let (name, shown) = (self.f.generics[o.index as usize].name.clone(), self.show(value));
+            self.report(
+                Diagnostic::new(
+                    codes::TRAIT_VALUE_TYPE,
+                    format!("this value's type `{shown}` mentions `{name}`, which is in scope only inside the block"),
+                    at,
+                    format!("`{name}` ends here"),
+                )
+                .note("a type a trait value hides is known only where it is taken apart")
+                .help("give the value a type that does not mention it, or build a trait value of it again"),
+            );
+        }
+        let outside: Vec<(u32, String, Ty)> = self
+            .locals
+            .iter()
+            .filter(|(_, l)| l.span.start < scope.start || l.span.end > scope.end)
+            .map(|(&d, l)| (d, l.name.clone(), l.ty))
+            .collect();
+        for (_, local, ty) in outside {
+            if let Some(o) = mentions(self, ty) {
+                let name = self.f.generics[o.index as usize].name.clone();
+                let shown = self.show(ty);
+                self.report(
+                    Diagnostic::new(
+                        codes::TRAIT_VALUE_TYPE,
+                        format!("`{local}` is `{shown}`, which mentions `{name}` after its scope"),
+                        at,
+                        format!("`{name}` ends here"),
+                    )
+                    .note("a type a trait value hides is known only where it is taken apart, so nothing outside holds a value of it")
+                    .help(format!("keep the value of `{local}` inside the block, or build a trait value of it again")),
+                );
+            }
+        }
+    }
+
     fn variant_pattern(&mut self, p: Node<'r>, ty: Ty, mode: Mode) {
         let names: Vec<Node<'r>> = p
             .children()
@@ -9411,6 +9755,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return;
         };
         let def = self.cx.reader.def(self.file, last.index());
+        match def {
+            Some(Def::Builtin(i)) if is_any_builtin(i) => return self.any_pattern(p, ty, mode, None),
+            Some(Def::Item(id)) if self.trait_value_alias(id, 0) => {
+                return self.any_pattern(p, ty, mode, Some(id));
+            }
+            _ => {}
+        }
         let (made, payload, what): (Ty, Vec<Ty>, String) = match def {
             Some(Def::Variant(id, i)) => {
                 if !self.cx.sigs.adts.contains_key(&id) {
