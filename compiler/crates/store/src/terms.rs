@@ -1,0 +1,767 @@
+//! A hash-consed store of terms (`Kernel.Store` in the Lean model).
+//!
+//! A term is an [`Id`]: the number of a 16-byte node, whose children are
+//! ids made before it. Building a node that is already in the store returns
+//! the id it has, so equal terms have equal ids, every repeated subterm is
+//! held once, and comparing two terms for being the same is comparing two
+//! numbers. Names and numerals are interned strings ([`Sym`]); universe
+//! level lists are interned lists of numbers ([`List`]).
+//!
+//! A store may sit over a frozen one ([`Frozen`]): a store read in place
+//! from a file, shared by every thread. Its ids, names and lists keep their
+//! numbers; a store over it numbers what it adds after them, and finds what
+//! the frozen store already holds through the frozen store's own index.
+//!
+//! # Stored form
+//!
+//! All numbers little-endian. A header of eight `u32`:
+//!
+//! ```text
+//! names, name bytes, lists, list items, nodes,
+//! log2 of the node index's size, of the name index's, of the list index's
+//! ```
+//!
+//! then, each starting at a multiple of 16: the end offset of each name in
+//! the name bytes (`u32` each); the name bytes (UTF-8); the end of each list
+//! in the list items (`u32` each); the list items (`u32` each); the nodes
+//! (16 bytes each: tag, then three operands, `u32` each); then three
+//! open-addressing indexes (`u32` each, `u32::MAX` for an empty slot) from
+//! the FNV-1a hash of a node's 16 bytes, a name's bytes and a list's items'
+//! bytes, probing linearly. Every index is a power of two larger than what
+//! it indexes.
+//!
+//! Reading checks the whole form in one pass without allocating per node:
+//! every tag is known and every operand is of its kind and in range, every
+//! child id is below its parent's (so the store is acyclic), names are
+//! UTF-8 and numerals are decimal digits, and every node, name and list is
+//! where its index's probe finds it, with no two equal. A store that passes
+//! means exactly the terms its nodes unfold to.
+
+use crate::bytes::{Bytes, pad16, u32_at};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// A term: the number of its node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Id(pub u32);
+
+/// An interned name or numeral.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Sym(pub u32);
+
+/// An interned list of numbers (universe levels).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct List(pub u32);
+
+/// The node kinds. Kernel terms take the first eight; Core terms will
+/// number theirs from 32.
+pub mod tag {
+    pub const SORT: u32 = 1;
+    pub const BOUND: u32 = 2;
+    pub const CONSTANT: u32 = 3;
+    pub const APP: u32 = 4;
+    pub const LAM: u32 = 5;
+    pub const PI: u32 = 6;
+    pub const LET_E: u32 = 7;
+    pub const NAT: u32 = 8;
+}
+
+/// What each operand of a node of a tag is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Op {
+    Unused,
+    Num,
+    Id,
+    Sym,
+    List,
+}
+
+fn ops(t: u32) -> Option<[Op; 3]> {
+    use Op::*;
+    Some(match t {
+        tag::SORT | tag::BOUND => [Num, Unused, Unused],
+        tag::CONSTANT => [Sym, List, Unused],
+        tag::APP | tag::LAM | tag::PI => [Id, Id, Unused],
+        tag::LET_E => [Id, Id, Id],
+        tag::NAT => [Sym, Unused, Unused],
+        _ => return None,
+    })
+}
+
+/// A node: a tag and three operands, unused ones zero.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Node {
+    pub tag: u32,
+    pub ops: [u32; 3],
+}
+
+impl Node {
+    fn bytes(&self) -> [u8; 16] {
+        let mut b = [0; 16];
+        b[0..4].copy_from_slice(&self.tag.to_le_bytes());
+        for (i, o) in self.ops.iter().enumerate() {
+            b[4 + 4 * i..8 + 4 * i].copy_from_slice(&o.to_le_bytes());
+        }
+        b
+    }
+}
+
+/// A term's head, with its parts as ids, names and lists. The variants
+/// and fields are those of `proof_kernel::Term`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum View {
+    Sort { level: u32 },
+    Bound { index: u32 },
+    Constant { name: Sym, levels: List },
+    App { r#fn: Id, arg: Id },
+    Lam { domain: Id, body: Id },
+    Pi { domain: Id, body: Id },
+    LetE { r#type: Id, value: Id, body: Id },
+    Nat { value: Sym },
+}
+
+impl View {
+    fn node(self) -> Node {
+        let n = |tag, ops| Node { tag, ops };
+        match self {
+            View::Sort { level } => n(tag::SORT, [level, 0, 0]),
+            View::Bound { index } => n(tag::BOUND, [index, 0, 0]),
+            View::Constant { name, levels } => n(tag::CONSTANT, [name.0, levels.0, 0]),
+            View::App { r#fn, arg } => n(tag::APP, [r#fn.0, arg.0, 0]),
+            View::Lam { domain, body } => n(tag::LAM, [domain.0, body.0, 0]),
+            View::Pi { domain, body } => n(tag::PI, [domain.0, body.0, 0]),
+            View::LetE {
+                r#type,
+                value,
+                body,
+            } => n(tag::LET_E, [r#type.0, value.0, body.0]),
+            View::Nat { value } => n(tag::NAT, [value.0, 0, 0]),
+        }
+    }
+
+    fn of(n: Node) -> View {
+        let [a, b, c] = n.ops;
+        match n.tag {
+            tag::SORT => View::Sort { level: a },
+            tag::BOUND => View::Bound { index: a },
+            tag::CONSTANT => View::Constant {
+                name: Sym(a),
+                levels: List(b),
+            },
+            tag::APP => View::App {
+                r#fn: Id(a),
+                arg: Id(b),
+            },
+            tag::LAM => View::Lam {
+                domain: Id(a),
+                body: Id(b),
+            },
+            tag::PI => View::Pi {
+                domain: Id(a),
+                body: Id(b),
+            },
+            tag::LET_E => View::LetE {
+                r#type: Id(a),
+                value: Id(b),
+                body: Id(c),
+            },
+            tag::NAT => View::Nat { value: Sym(a) },
+            t => unreachable!("a store holds only known tags, not {t}"),
+        }
+    }
+}
+
+const EMPTY: u32 = u32::MAX;
+const HEADER: usize = 32;
+
+/// FNV-1a, 64-bit.
+fn fnv(bytes: impl IntoIterator<Item = u8>) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in bytes {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+fn list_hash(items: &[u32]) -> u64 {
+    fnv(items.iter().flat_map(|i| i.to_le_bytes()))
+}
+
+/// The base-2 logarithm of an index's size for `n` entries: the least
+/// power of two above `2n`.
+fn index_bits(n: usize) -> u32 {
+    let mut bits = 0;
+    while (1usize << bits) <= 2 * n {
+        bits += 1;
+    }
+    bits
+}
+
+/// Where each section of a stored store lies.
+#[derive(Clone, Debug)]
+struct Layout {
+    names: usize,
+    name_bytes: usize,
+    lists: usize,
+    list_items: usize,
+    nodes: usize,
+    bits: [u32; 3],
+    name_ends: usize,
+    name_data: usize,
+    list_ends: usize,
+    list_data: usize,
+    node_data: usize,
+    indexes: [usize; 3],
+    end: usize,
+}
+
+impl Layout {
+    fn new(counts: [usize; 5], bits: [u32; 3]) -> Option<Layout> {
+        let [names, name_bytes, lists, list_items, nodes] = counts;
+        let up = |x: usize| x.checked_add(15).map(|y| y & !15);
+        let mut at = HEADER;
+        let mut next = |len: usize| -> Option<usize> {
+            let here = at;
+            at = up(here.checked_add(len)?)?;
+            Some(here)
+        };
+        let name_ends = next(names.checked_mul(4)?)?;
+        let name_data = next(name_bytes)?;
+        let list_ends = next(lists.checked_mul(4)?)?;
+        let list_data = next(list_items.checked_mul(4)?)?;
+        let node_data = next(nodes.checked_mul(16)?)?;
+        let mut indexes = [0; 3];
+        for (i, b) in bits.iter().enumerate() {
+            if *b > 31 {
+                return None;
+            }
+            indexes[i] = next((1usize << b).checked_mul(4)?)?;
+        }
+        Some(Layout {
+            names,
+            name_bytes,
+            lists,
+            list_items,
+            nodes,
+            bits,
+            name_ends,
+            name_data,
+            list_ends,
+            list_data,
+            node_data,
+            indexes,
+            end: at,
+        })
+    }
+}
+
+/// A store read in place from its stored form.
+pub struct Frozen {
+    bytes: Bytes,
+    start: usize,
+    l: Layout,
+}
+
+impl std::fmt::Debug for Frozen {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Frozen({} nodes)", self.l.nodes)
+    }
+}
+
+impl Frozen {
+    fn b(&self) -> &[u8] {
+        &self.bytes[self.start..]
+    }
+    fn word(&self, at: usize) -> u32 {
+        u32_at(self.b(), at).expect("checked when read")
+    }
+    pub fn len(&self) -> u32 {
+        self.l.nodes as u32
+    }
+    pub fn is_empty(&self) -> bool {
+        self.l.nodes == 0
+    }
+    pub fn names(&self) -> u32 {
+        self.l.names as u32
+    }
+    pub fn lists(&self) -> u32 {
+        self.l.lists as u32
+    }
+    fn node(&self, i: u32) -> Node {
+        let at = self.l.node_data + 16 * i as usize;
+        Node {
+            tag: self.word(at),
+            ops: [self.word(at + 4), self.word(at + 8), self.word(at + 12)],
+        }
+    }
+    fn name_range(&self, i: u32) -> std::ops::Range<usize> {
+        let end = self.word(self.l.name_ends + 4 * i as usize) as usize;
+        let start = if i == 0 {
+            0
+        } else {
+            self.word(self.l.name_ends + 4 * (i as usize - 1)) as usize
+        };
+        self.l.name_data + start..self.l.name_data + end
+    }
+    fn name(&self, i: u32) -> &str {
+        std::str::from_utf8(&self.b()[self.name_range(i)]).expect("checked when read")
+    }
+    fn list_range(&self, i: u32) -> std::ops::Range<usize> {
+        let end = self.word(self.l.list_ends + 4 * i as usize) as usize;
+        let start = if i == 0 {
+            0
+        } else {
+            self.word(self.l.list_ends + 4 * (i as usize - 1)) as usize
+        };
+        start..end
+    }
+    fn list(&self, i: u32) -> Vec<u32> {
+        self.list_range(i)
+            .map(|k| self.word(self.l.list_data + 4 * k))
+            .collect()
+    }
+    /// Probe index `which` for an entry `is` accepts, from `hash`.
+    fn probe(&self, which: usize, hash: u64, is: impl Fn(u32) -> bool) -> Option<u32> {
+        let mask = (1usize << self.l.bits[which]) - 1;
+        let mut slot = hash as usize & mask;
+        loop {
+            let e = self.word(self.l.indexes[which] + 4 * slot);
+            if e == EMPTY {
+                return None;
+            }
+            if is(e) {
+                return Some(e);
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+    fn find_node(&self, n: &Node) -> Option<u32> {
+        self.probe(0, fnv(n.bytes()), |i| self.node(i) == *n)
+    }
+    fn find_name(&self, s: &str) -> Option<u32> {
+        self.probe(1, fnv(s.bytes()), |i| self.name(i) == s)
+    }
+    fn find_list(&self, items: &[u32]) -> Option<u32> {
+        self.probe(2, list_hash(items), |i| self.list(i) == items)
+    }
+
+    /// The store stored at `start` in `bytes`, checked whole (see the
+    /// module's documentation), or why it is refused.
+    pub fn open(bytes: Bytes, start: usize) -> Result<Frozen, String> {
+        let b = bytes.get(start..).ok_or("the store lies past the file's end")?;
+        let w = |i: usize| u32_at(b, 4 * i).ok_or("the store's header is cut short");
+        let counts = [w(0)?, w(1)?, w(2)?, w(3)?, w(4)?].map(|c| c as usize);
+        let bits = [w(5)?, w(6)?, w(7)?];
+        let l = Layout::new(counts, bits).ok_or("the store's sizes are out of range")?;
+        if l.end > b.len() {
+            return Err("the store is cut short".into());
+        }
+        for (which, n) in [l.nodes, l.names, l.lists].into_iter().enumerate() {
+            if (1usize << l.bits[which]) <= n {
+                return Err("an index of the store is too small".into());
+            }
+        }
+        let f = Frozen { bytes: bytes.clone(), start, l };
+        let l = &f.l;
+        // names: ends rise within the bytes, each is UTF-8
+        let mut prev = 0;
+        for i in 0..l.names {
+            let end = f.word(l.name_ends + 4 * i) as usize;
+            if end < prev || end > l.name_bytes {
+                return Err("a name lies outside the name bytes".into());
+            }
+            if std::str::from_utf8(&f.b()[l.name_data + prev..l.name_data + end]).is_err() {
+                return Err("a name is not UTF-8".into());
+            }
+            prev = end;
+        }
+        if prev != l.name_bytes {
+            return Err("the name bytes hold more than the names".into());
+        }
+        let mut prev = 0;
+        for i in 0..l.lists {
+            let end = f.word(l.list_ends + 4 * i) as usize;
+            if end < prev || end > l.list_items {
+                return Err("a list lies outside the list items".into());
+            }
+            prev = end;
+        }
+        if prev != l.list_items {
+            return Err("the list items hold more than the lists".into());
+        }
+        // nodes: known tags, operands of their kind and in range, children first
+        for i in 0..l.nodes as u32 {
+            let n = f.node(i);
+            let kinds = ops(n.tag).ok_or("a node has an unknown tag")?;
+            for (k, o) in kinds.iter().zip(n.ops) {
+                let ok = match k {
+                    Op::Unused => o == 0,
+                    Op::Num => true,
+                    Op::Id => o < i,
+                    Op::Sym => (o as usize) < l.names,
+                    Op::List => (o as usize) < l.lists,
+                };
+                if !ok {
+                    return Err("a node's operand is out of range".into());
+                }
+            }
+            if n.tag == tag::NAT {
+                let s = f.name(n.ops[0]);
+                if s.is_empty() || !s.bytes().all(|c| c.is_ascii_digit()) {
+                    return Err("a numeral is not decimal digits".into());
+                }
+            }
+        }
+        // indexes: each entry in range and found where its probe looks, so
+        // nothing is held twice
+        for (which, n) in [l.nodes, l.names, l.lists].into_iter().enumerate() {
+            let mut used = 0;
+            for slot in 0..1usize << l.bits[which] {
+                let e = f.word(l.indexes[which] + 4 * slot);
+                if e == EMPTY {
+                    continue;
+                }
+                if e as usize >= n {
+                    return Err("an index names nothing in the store".into());
+                }
+                used += 1;
+            }
+            if used != n {
+                return Err("an index does not name everything once".into());
+            }
+            for i in 0..n as u32 {
+                let found = match which {
+                    0 => f.find_node(&f.node(i)),
+                    1 => f.find_name(f.name(i)),
+                    _ => f.find_list(&f.list(i)),
+                };
+                if found != Some(i) {
+                    return Err("the store holds something twice or out of its index".into());
+                }
+            }
+        }
+        Ok(f)
+    }
+}
+
+/// A store: what a frozen store under it holds, and what it adds.
+#[derive(Default)]
+pub struct Store {
+    base: Option<Arc<Frozen>>,
+    nodes: Vec<Node>,
+    index: HashMap<Node, u32>,
+    names: Vec<Box<str>>,
+    name_index: HashMap<Box<str>, u32>,
+    lists: Vec<Box<[u32]>>,
+    list_index: HashMap<Box<[u32]>, u32>,
+}
+
+impl Store {
+    pub fn new() -> Store {
+        Store::default()
+    }
+
+    /// An empty store over `base`.
+    pub fn over(base: Arc<Frozen>) -> Store {
+        Store {
+            base: Some(base),
+            ..Store::default()
+        }
+    }
+
+    fn base_counts(&self) -> (u32, u32, u32) {
+        self.base
+            .as_ref()
+            .map_or((0, 0, 0), |b| (b.len(), b.names(), b.lists()))
+    }
+
+    /// How many nodes the store holds, with its base's.
+    pub fn len(&self) -> u32 {
+        self.base_counts().0 + self.nodes.len() as u32
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The interned name `s`.
+    pub fn sym(&mut self, s: &str) -> Sym {
+        if let Some(i) = self.base.as_ref().and_then(|b| b.find_name(s)) {
+            return Sym(i);
+        }
+        if let Some(&i) = self.name_index.get(s) {
+            return Sym(i);
+        }
+        let i = self.base_counts().1 + self.names.len() as u32;
+        self.names.push(s.into());
+        self.name_index.insert(s.into(), i);
+        Sym(i)
+    }
+
+    pub fn name(&self, s: Sym) -> &str {
+        let (_, base, _) = self.base_counts();
+        match &self.base {
+            Some(b) if s.0 < base => b.name(s.0),
+            _ => &self.names[(s.0 - base) as usize],
+        }
+    }
+
+    /// The interned list `items`.
+    pub fn list(&mut self, items: &[u32]) -> List {
+        if let Some(i) = self.base.as_ref().and_then(|b| b.find_list(items)) {
+            return List(i);
+        }
+        if let Some(&i) = self.list_index.get(items) {
+            return List(i);
+        }
+        let i = self.base_counts().2 + self.lists.len() as u32;
+        self.lists.push(items.into());
+        self.list_index.insert(items.into(), i);
+        List(i)
+    }
+
+    pub fn items(&self, l: List) -> Vec<u32> {
+        let (_, _, base) = self.base_counts();
+        match &self.base {
+            Some(b) if l.0 < base => b.list(l.0),
+            _ => self.lists[(l.0 - base) as usize].to_vec(),
+        }
+    }
+
+    /// The id of the term whose head is `v`.
+    ///
+    /// # Panics
+    /// When a part of `v` is not in the store: ids are only ever made by
+    /// the store they are used with.
+    pub fn mk(&mut self, v: View) -> Id {
+        let n = v.node();
+        let (base, names, lists) = self.base_counts();
+        let len = self.len();
+        for (k, o) in ops(n.tag).expect("a view has a known tag").iter().zip(n.ops) {
+            let ok = match k {
+                Op::Id => o < len,
+                Op::Sym => o < names + self.names.len() as u32,
+                Op::List => o < lists + self.lists.len() as u32,
+                Op::Unused | Op::Num => true,
+            };
+            assert!(ok, "a part of a term from another store");
+        }
+        if let Some(i) = self.base.as_ref().and_then(|b| b.find_node(&n)) {
+            return Id(i);
+        }
+        if let Some(&i) = self.index.get(&n) {
+            return Id(i);
+        }
+        let i = base + self.nodes.len() as u32;
+        self.nodes.push(n);
+        self.index.insert(n, i);
+        Id(i)
+    }
+
+    pub fn view(&self, id: Id) -> View {
+        View::of(self.node(id))
+    }
+
+    fn node(&self, id: Id) -> Node {
+        let (base, _, _) = self.base_counts();
+        match &self.base {
+            Some(b) if id.0 < base => b.node(id.0),
+            _ => self.nodes[(id.0 - base) as usize],
+        }
+    }
+
+    pub fn sort(&mut self, level: u32) -> Id {
+        self.mk(View::Sort { level })
+    }
+    pub fn bound(&mut self, index: u32) -> Id {
+        self.mk(View::Bound { index })
+    }
+    pub fn constant(&mut self, name: &str, levels: &[u32]) -> Id {
+        let (name, levels) = (self.sym(name), self.list(levels));
+        self.mk(View::Constant { name, levels })
+    }
+    pub fn app(&mut self, r#fn: Id, arg: Id) -> Id {
+        self.mk(View::App { r#fn, arg })
+    }
+    pub fn lam(&mut self, domain: Id, body: Id) -> Id {
+        self.mk(View::Lam { domain, body })
+    }
+    pub fn pi(&mut self, domain: Id, body: Id) -> Id {
+        self.mk(View::Pi { domain, body })
+    }
+    pub fn let_e(&mut self, r#type: Id, value: Id, body: Id) -> Id {
+        self.mk(View::LetE {
+            r#type,
+            value,
+            body,
+        })
+    }
+    /// The numeral `digits`, written in decimal without leading zeros.
+    pub fn nat(&mut self, digits: &str) -> Id {
+        let value = self.sym(digits);
+        self.mk(View::Nat { value })
+    }
+
+    /// The stored form of the whole store, its base's terms included, at
+    /// their ids. The same store gives the same bytes.
+    pub fn write(&self) -> Vec<u8> {
+        let (base, names, lists) = self.base_counts();
+        let name_of = |i: u32| self.name(Sym(i)).as_bytes().to_vec();
+        let all_names: Vec<Vec<u8>> = (0..names + self.names.len() as u32).map(name_of).collect();
+        let all_lists: Vec<Vec<u32>> = (0..lists + self.lists.len() as u32)
+            .map(|i| self.items(List(i)))
+            .collect();
+        let all_nodes: Vec<Node> = (0..base + self.nodes.len() as u32)
+            .map(|i| self.node(Id(i)))
+            .collect();
+        let name_bytes: usize = all_names.iter().map(Vec::len).sum();
+        let list_items: usize = all_lists.iter().map(Vec::len).sum();
+        let bits = [
+            index_bits(all_nodes.len()),
+            index_bits(all_names.len()),
+            index_bits(all_lists.len()),
+        ];
+        let mut out = Vec::new();
+        for w in [
+            all_names.len(),
+            name_bytes,
+            all_lists.len(),
+            list_items,
+            all_nodes.len(),
+        ] {
+            out.extend_from_slice(&(w as u32).to_le_bytes());
+        }
+        for b in bits {
+            out.extend_from_slice(&b.to_le_bytes());
+        }
+        let put = |out: &mut Vec<u8>, w: u32| out.extend_from_slice(&w.to_le_bytes());
+        let mut end = 0;
+        for n in &all_names {
+            end += n.len();
+            put(&mut out, end as u32);
+        }
+        pad16(&mut out);
+        for n in &all_names {
+            out.extend_from_slice(n);
+        }
+        pad16(&mut out);
+        let mut end = 0;
+        for l in &all_lists {
+            end += l.len();
+            put(&mut out, end as u32);
+        }
+        pad16(&mut out);
+        for l in &all_lists {
+            for w in l {
+                put(&mut out, *w);
+            }
+        }
+        pad16(&mut out);
+        for n in &all_nodes {
+            out.extend_from_slice(&n.bytes());
+        }
+        pad16(&mut out);
+        let hashes: [Vec<u64>; 3] = [
+            all_nodes.iter().map(|n| fnv(n.bytes())).collect(),
+            all_names.iter().map(|n| fnv(n.iter().copied())).collect(),
+            all_lists.iter().map(|l| list_hash(l)).collect(),
+        ];
+        for (which, hs) in hashes.iter().enumerate() {
+            let size = 1usize << bits[which];
+            let mut table = vec![EMPTY; size];
+            for (i, h) in hs.iter().enumerate() {
+                let mut slot = *h as usize & (size - 1);
+                while table[slot] != EMPTY {
+                    slot = (slot + 1) & (size - 1);
+                }
+                table[slot] = i as u32;
+            }
+            for e in table {
+                put(&mut out, e);
+            }
+            pad16(&mut out);
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample(s: &mut Store) -> Id {
+        let nat = s.constant("Nat", &[]);
+        let succ = s.constant("Nat.succ", &[]);
+        let one = s.nat("1");
+        let x = s.app(succ, one);
+        let eq = s.constant("Eq", &[1]);
+        let a = s.app(eq, nat);
+        let b = s.app(a, x);
+        let c = s.app(b, x);
+        let body = s.bound(0);
+        let lam = s.lam(nat, body);
+        let t = s.sort(0);
+        s.let_e(t, lam, c)
+    }
+
+    #[test]
+    fn equal_terms_have_one_id() {
+        let mut s = Store::new();
+        let a = sample(&mut s);
+        let n = s.len();
+        assert_eq!(sample(&mut s), a);
+        assert_eq!(s.len(), n);
+    }
+
+    #[test]
+    fn a_written_store_reads_back_in_place() {
+        let mut s = Store::new();
+        let a = sample(&mut s);
+        let bytes = s.write();
+        let f = Arc::new(Frozen::open(Bytes::from(bytes.clone()), 0).unwrap());
+        let mut over = Store::over(f.clone());
+        // what the base holds keeps its id; new terms come after
+        assert_eq!(sample(&mut over), a);
+        assert_eq!(over.len(), s.len());
+        let extra = over.nat("42");
+        assert_eq!(extra.0, s.len());
+        assert_eq!(over.view(a), s.view(a));
+        assert_eq!(over.name(Sym(1)), s.name(Sym(1)));
+        // writing the same terms gives the same bytes
+        let mut again = Store::over(f);
+        sample(&mut again);
+        assert_eq!(again.write(), bytes);
+    }
+
+    #[test]
+    fn damage_is_refused() {
+        let mut s = Store::new();
+        sample(&mut s);
+        let good = s.write();
+        let l = Layout::new(
+            [0, 1, 2, 3, 4].map(|i| u32_at(&good, 4 * i).unwrap() as usize),
+            [5, 6, 7].map(|i| u32_at(&good, 4 * i).unwrap()),
+        )
+        .unwrap();
+        let open = |b: Vec<u8>| Frozen::open(Bytes::from(b), 0);
+        assert!(open(good.clone()).is_ok());
+        // a child that is not made before its parent
+        let mut bad = good.clone();
+        let last = l.node_data + 16 * (l.nodes - 1);
+        bad[last + 4..last + 8].copy_from_slice(&(l.nodes as u32 - 1).to_le_bytes());
+        assert!(open(bad).is_err());
+        // an unknown tag
+        let mut bad = good.clone();
+        bad[l.node_data..l.node_data + 4].copy_from_slice(&99u32.to_le_bytes());
+        assert!(open(bad).is_err());
+        // cut short
+        assert!(open(good[..good.len() - 4].to_vec()).is_err());
+        // a node held twice: the second node made a copy of the first
+        let mut bad = good.clone();
+        let (a, b) = (l.node_data, l.node_data + 16);
+        let first: Vec<u8> = bad[a..a + 16].to_vec();
+        bad[b..b + 16].copy_from_slice(&first);
+        assert!(open(bad).is_err());
+    }
+}
