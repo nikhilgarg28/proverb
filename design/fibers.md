@@ -240,8 +240,9 @@ Inferring `k` is itself open. As the proposed contract rules stand, a
 parameter that occurs only in a `needs` entry must be written at the call or
 passed with `#`, and is never taken from a permission in scope
 (`fn.contract.determined`). The calls in this document assume that it is. Open
-problem P2 weighs a rule that allows it against a bare `Suspend` with no
-index. `Here(t)` has the same gap wherever no parameter's type names `t`.
+problem P2 weighs three ways out: a bare `Suspend` with no index, writing the
+index at each call, and a rule that allows the inference. `Here(t)` has the
+same gap wherever no parameter's type names `t`.
 
 ### Why this name
 
@@ -469,7 +470,10 @@ fn fetch_within<I: Net + Sleep, k: TaskId>(io: &I, addr: Addr, limit: Duration) 
 
 - **A cancel scope has a deadline or a trigger.** Once it fires, every
   suspension inside returns `Err(Cancelled)` at once, and keeps doing so. A
-  task that handles one report and carries on meets the next.
+  task that handles one report and carries on meets the next. A deadline says
+  when cancellation is requested, not when the block has returned. Code that
+  does not suspend, a shield, and a kernel operation that cannot be cancelled
+  all outlast it (cost N3).
 - **Code leaves by ordinary `?`.** Every linear value on that path must be
   handled, or the function does not check. That is the part of cancel safety
   the checker enforces.
@@ -1587,7 +1591,7 @@ problem is a place where it does not work yet.
 
 | # | Cost | Why it arises | Mitigation |
 | --- | --- | --- | --- |
-| N1 | Contracts carry the colour | `Suspend` appears in every signature that may suspend, and each std trait must decide whether it carries `Needs` | The token is found by type, so call sites do not change once P2 is settled. Decide the list of polymorphic std traits once |
+| N1 | Contracts carry the colour | `Suspend` appears in every signature that may suspend, and each std trait must decide whether it carries `Needs` | The token is found by type, so call sites do not change, unless P2 is settled by writing the index at each call. Decide the list of polymorphic std traits once |
 | N2 | Suspensions are unmarked at the call site | There is no `await` | The checker enforces what the mark only signalled: no borrow of shared state crosses a suspension. Editors can show suspensions from contracts |
 | N3 | Cancellation is not prompt | A task that computes without suspending, or shields for long, delays its canceller. In Rust, dropping a future that is not running ends it at once | Cancellation stays raised once set. `shield` requires a deadline. `Sim` and development builds report slow acknowledgements |
 | N4 | Cancellation is reported through `Result`, where there is one | Cancellation arrives as a value, so error types must carry `Cancelled`. An interface whose result has no room for it, such as `join`, `Iterator::next`, `drop` or a comparator, must absorb the cancellation or not suspend (P7, P8) | A std convention for error types. Needs its own design |
@@ -1627,12 +1631,12 @@ and the Rust problems that wait on each one.
 | # | Problem | Why it does not hold today | Candidate fix | Holds up |
 | --- | --- | --- | --- | --- |
 | P1 | A job cannot borrow from its parent | A `move` closure may not capture a place held by `&` or `&mut` (`fn.closure.move.capture`), so the job closures in the examples, which capture `io: &I`, are rejected. The entry traits carry no `Needs`, so a closure that borrows through a lent reference cannot implement them either. Nothing ties what a job borrows to the scope that runs it, so a loan that ends before the scope exits is not caught | Give the entry traits `Needs`. Have the scope hold what its jobs borrow until its exit. Hand shared values to a child as a parameter of its job, as `spawn` does in the async design record, where the runtime passes `io` to the child | F4, F13, problem 13 |
-| P2 | The task index cannot be inferred | A generic parameter that occurs only in a `needs` entry is explicit. The call must write it or pass the entry with `#`, and it is never taken from a permission in scope (`fn.contract.determined`). So `io.read(..)` cannot find `k` from the one `Suspend` in scope, as every call here assumes. `Here(t)` has the same gap wherever no parameter's type names `t` | Make `Suspend` a bare token with no index, which reverses F8. Or let such a parameter default to the index of the only matching permission in scope, which changes that rule | F8, every signature that suspends |
-| P3 | One token cannot serve two parts of an adapter | An adapter combines its parts' permissions as a tuple, and a tuple in which two parts borrow one permission exclusively is rejected (`gen.trait.perm.modes` in RFC 0049). A `map` over a suspending iterator with a suspending closure asks for `&mut Suspend(k)` twice | Let a permission tuple merge entries that name the same permission. The parts run one after the other, so each borrow ends before the next begins. This changes RFC 0049 | F2, problem 2 |
+| P2 | The task index cannot be inferred | A generic parameter that occurs only in a `needs` entry is explicit. The call must write it or pass the entry with `#`, and it is never taken from a permission in scope (`fn.contract.determined`). So `io.read(..)` cannot find `k` from the one `Suspend` in scope, as every call here assumes. `Here(t)` has the same gap wherever no parameter's type names `t` | Three candidates. Make `Suspend` a bare token with no index, which reverses F8. Or keep the index and write it at each call, as a generic argument or by passing the token with `#`. That needs no change of rule, and every direct call of a function that may suspend then carries one more argument, which also marks it for the reader. Or let such a parameter default to the index of the only matching permission in scope, which changes that rule | F8, every signature that suspends |
+| P3 | One token cannot serve two parts of an adapter | An adapter combines its parts' permissions as a tuple, and a tuple in which two parts borrow one permission exclusively is rejected (`gen.trait.perm.modes` in RFC 0049). A `map` over a suspending iterator with a suspending closure asks for `&mut Suspend(k)` twice | Do not pass the token twice. Give the adapter one requirement that covers both parts' lists, in which a permission that both name appears once. Each call in the body borrows its part out of that one requirement and gives it back, and the hold rule rejects a body that still holds something borrowed through one part when it calls the other. That is not a merging of tuple entries. A tuple's parts are usable at the same time, so they must stay disjoint. How a contract writes such a requirement, as a union of lists or as a bound that one list covers another, is not designed. It changes RFC 0049 | F2, problem 2 |
 | P4 | A scope's exit cannot suspend | `Scope::exit` needs only the scope's own token (`ops.using`). A task scope's exit waits for its children and a deadline's exit unlinks a timer entry, so they need `&mut Suspend(k)` or `&Here(t)`. An exit that suspends also puts a suspension at every `return`, `break` and `?` that leaves the block | Give `Scope` the associated `Needs` and `NeedsMut` that RFC 0049 gives `Drop`, and check each exit as the call it is | F4, F16 |
-| P5 | A driver's effects are missing from its callers' contracts | `fetch` needs only `&mut Suspend(k)`, but the driver behind `I` may need more. The blocking driver needs `&mut Here(t)` at each call. A kernel call needs `&Os` at each operation under `trust.import.roots`, not only when the driver is made. `Conn::close_now` reaches the kernel with neither | Carry them as `I::Needs` and `I::NeedsMut`, listed by every generic caller, with `Os` borrowed at each operation as `Heap` is. Or state that the driver value is the authority, and amend `trust.import.roots` to allow that | F11, F15, problem 21 |
+| P5 | A driver's effects are missing from its callers' contracts | Two things are missing, and they are separate. Authority: a kernel call needs `&Os` at each operation under `trust.import.roots`, not only when the driver is made, and `Conn::close_now` reaches the kernel with nothing. Effect on the thread: the blocking driver blocks it and needs `&mut Here(t)` at each call, a ring bound to its thread needs `&Here(t)`, and `Sim` needs neither. `fetch` lists only `&mut Suspend(k)`, whatever driver is behind `I` | Both need an answer. For authority, either `Os` is borrowed at each operation as `Heap` is, or the driver value is the authority, which amends `trust.import.roots`. That choice settles nothing about the thread. For the effect on the thread, either each driver states what a call needs as `I::Needs` and `I::NeedsMut` and every generic caller lists them, or the blocking driver hands each call to a worker thread and asks nothing of the caller's thread. A task of a scheduler loop cannot supply `&mut Here(t)` as things stand, so this half waits on P6 | F11, F15, problem 21 |
 | P6 | `Here(t)` means two things | It says "this code runs on thread `t`", and it is also the right to block that thread. The loop needs the second exclusively while its suspended local tasks still hold the first shared, which no borrow expresses. A plain thread whose own task waits for a local child hangs if that suspension blocks the thread. Whether a short OS lock needs the right to block decides problem 16 | Split them: `&Here(t)` shared freely, and a separate linear right to block that the loop holds and never lends. Start a thread's own code as the first task of its loop. Both belong to the `Here(t)` design, which is parked | F9, F14, problems 16 and 19 |
-| P7 | `join` cannot be bounded | `join` ignores cancellation, so a deadline opened around it has no effect, and two tasks that were handed each other's handles wait forever. It returns the child's result bare, so it could not report a cancellation if it saw one | Tie a handle to the task that spawned it, so that joins form a tree. Under a fired scope, `join` cancels that child and keeps waiting for its result | F3, F13 |
+| P7 | `join` cannot be bounded | `join` ignores cancellation, so a deadline opened around it has no effect, and two tasks that were handed each other's handles wait forever. It returns the child's result bare, so it could not report a cancellation if it saw one | Tie a handle to the task that spawned it, so that joins form a tree and no cycle is made of handles alone. Under a fired scope, `join` cancels that child and keeps waiting for its result. That makes a deadline reach the child. It does not bound the wait: a child that does not suspend, a wait on another resource, or a kernel operation that cannot be cancelled still holds the parent. Asking for cancellation by a time and returning by a time stay two different things | F3, F13 |
 | P8 | A `drop` that suspends | Every block end, `break` and `?` that drops such a value becomes a suspension the reader cannot see. `drop` returns nothing, so it cannot report a cancellation and must shield itself or swallow it | Either a suspending `drop` shields itself with a deadline fixed by its type, or a value whose cleanup suspends is linear and closed by an explicit call, and no `drop` suspends. RFC 0049 allows both | F3, problem 11 |
 | P9 | The accessor for shared state is trusted, and its condition is incomplete | `open()` returns a place that none of its parameters roots, and mutates through shared borrows of the tokens. `core.check.accessor-def` rejects both, so it has to be trusted. The fact it would rest on is that no other task of the thread runs between two calls that need `&mut Suspend`. That is not enough. One task can call `open()` twice on the same cell, or reach it again through a callback, and hold two mutable views of one value with no suspension anywhere | Add a guarantee that a view is exclusive while it lives. Three candidates. `open` holds the token exclusively for the life of the view, which also forbids two cells open at once and makes a call that cannot suspend look like one that can, unless the token is split in two parts. Or the cell keeps a run-time flag and refuses a second view, as Rust's `RefCell` does. Or the cell gives no views at all, only take and replace, as Rust's `Cell` does. Index the cell by its thread in each case | The shared-state section, and the channel under "How it runs" |
 | P10 | An early exit with children still running | With a `Join` in hand, `?` does not check. A failed spawn hands back the job, and a closure that owns a linear value can be neither dropped nor taken apart, which is why the first example aborts. Whether a child may capture its scope to spawn siblings is not said | Reserve a child's storage in a step that can fail before anything is moved, and make the spawn itself unable to fail. Let the scope's exit join the handles whose results may be discarded | F13, cost N12 |
@@ -1640,7 +1644,10 @@ and the Rust problems that wait on each one.
 | P12 | The name `Scope` is taken | `Scope` is the trait that every `using` target implements (`ops.using`), so the task scope would be an `impl Scope for Scope` | Rename the task scope, for example `Tasks::local(..)`, `TaskScope` or `Nursery` | F13 |
 
 P1, P2 and P3 come first, because every example in this document depends on
-them.
+them. A candidate is not ready to be taken as a decision until it has
+signatures, one case that must check and one that must not. None has them yet,
+so saying yes to a decision in the next table does not settle the open problem
+it waits on.
 
 ### Decisions
 
@@ -1724,10 +1731,14 @@ Implementation:
   a repeated wake, a cancellation that arrives after a sender has picked the
   receiver, a cancellation during `join` and both orders of io_uring's two
   completions, before any code is written.
-- No litmus cases exist for the open problems. Four would pin the first ones
-  down: a child that borrows across an early exit, two suspending adapters
-  that share one token, a scope exit that suspends, and one task that opens
-  the same shared cell twice.
+- No litmus cases exist for the open problems, and each candidate needs one
+  case that must check beside one that must not. The first ones to write: a
+  child that borrows across an early exit (P1). A `map` whose iterator and
+  closure both suspend, which must check, and an adapter that keeps a borrow
+  taken through one part while it calls the other, which must not (P3). A
+  scope exit that suspends (P4). A generic caller that is handed the blocking
+  driver inside a scheduler loop (P5). One task that opens the same shared
+  cell twice (P9).
 
 ## Sources
 
