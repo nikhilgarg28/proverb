@@ -199,6 +199,11 @@ variable (K : Logic Tm LT)
 def substTy (σ : Inst Tm LT) (T : CTy Tm LT) : CTy Tm LT :=
   T.subst σ.types (K.substTm σ) (K.subst σ)
 
+/-- A bound under an instantiation: its arguments and its logical indices,
+which may name the callee's logical parameters. -/
+def substBound (σ : Inst Tm LT) (b : Bound Tm LT) : Bound Tm LT :=
+  { b with args := b.args.map (K.substTy σ), indices := b.indices.map (K.substTm σ) }
+
 /-- `t` with the part at a path replaced, composed along the path
 (`core.check.call.part`). -/
 def withPath (t : Tm) : List (RProj Tm) → Tm → Tm
@@ -598,10 +603,11 @@ inductive IndicesOk (L : List (String × LT)) : Inst Tm LT → List Tm → List 
 def Instantiates (L : List (String × LT)) (typeParams : List (TyParam Tm LT)) (generic : List (String × LT))
     (f : Target Tm LT) (σ : Inst Tm LT) : Prop :=
   f.types.length = typeParams.length ∧
-  (∀ e ∈ typeParams.zip f.types, ∀ b ∈ e.1.bounds,
-    D.implements e.2 (b.subst ((typeParams.map TyParam.name).zip f.types))) ∧
   IndicesOk K L { types := (typeParams.map TyParam.name).zip f.types, params := typeParams }
-    f.indices generic σ
+    f.indices generic σ ∧
+  -- a bound's indices may name the logical parameters, so it is read under
+  -- the whole instantiation
+  (∀ e ∈ typeParams.zip f.types, ∀ b ∈ e.1.bounds, D.implements e.2 (K.substBound σ b))
 
 mutual
 /-- `p` names the resolved place `rp`, of type `T` with content `c`

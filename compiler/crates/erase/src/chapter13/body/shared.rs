@@ -679,6 +679,7 @@ impl Fx<'_, '_> {
                 r#trait,
                 args: targs,
                 m,
+                ..
             } => {
                 let targs: Vec<Ty> = targs.iter().map(|t| self.close(t)).collect();
                 let Some(Ty::Param { name }) = targs.first() else {
@@ -1578,6 +1579,7 @@ pub(crate) fn lower_thunk(
             r#trait: r#trait.to_string(),
             args: inst.types.clone(),
             m: m.clone(),
+            indices: vec![],
         },
         types: vec![],
         indices: vec![],
@@ -1775,6 +1777,7 @@ fn lower_generic_thunk(
             r#trait: r#trait.to_string(),
             args: inst.types.clone(),
             m: m.to_string(),
+            indices: vec![],
         },
         types: own,
         indices: vec![],

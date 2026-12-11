@@ -371,7 +371,8 @@ pub enum LArg {
 }
 
 /// What a call names: a declared function, or a trait member for a
-/// full trait application, receiver first.
+/// full trait application, receiver first, with the trait's logical
+/// indices.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Callee {
@@ -382,6 +383,8 @@ pub enum Callee {
         r#trait: String,
         args: Vec<Ty>,
         m: String,
+        #[serde(default)]
+        indices: Vec<Tm>,
     },
 }
 
@@ -607,14 +610,15 @@ pub struct NeedsParam {
     pub after: Option<LogicalTy>,
 }
 
-/// A bound `I<U..>`: a trait and its arguments after the receiver, which
-/// may name the bounded parameter and the others in scope
-/// (`core.check.trait`). One with no arguments is written as the trait's
-/// name.
+/// A bound `I<U..; t..>`: a trait, its arguments after the receiver and
+/// its logical indices, which may name the bounded parameter and the others
+/// in scope (`core.check.trait`). One with no arguments or indices is
+/// written as the trait's name; an empty list of either is left out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bound {
     pub r#trait: String,
     pub args: Vec<Ty>,
+    pub indices: Vec<Tm>,
 }
 
 impl Bound {
@@ -622,14 +626,27 @@ impl Bound {
         Bound {
             r#trait: r#trait.into(),
             args: vec![],
+            indices: vec![],
         }
     }
 
-    /// The bound with type parameters in its arguments replaced.
+    /// The bound with type parameters in its arguments replaced; its
+    /// indices are kept (`Bound.subst`).
     pub fn subst(&self, types: &[(String, Ty)]) -> Bound {
         Bound {
             r#trait: self.r#trait.clone(),
             args: self.args.iter().map(|t| t.subst(types, &[])).collect(),
+            indices: self.indices.clone(),
+        }
+    }
+
+    /// The bound with type parameters replaced and terms substituted in its
+    /// arguments and indices.
+    pub fn subst_all(&self, types: &[(String, Ty)], terms: &[(String, Tm)]) -> Bound {
+        Bound {
+            r#trait: self.r#trait.clone(),
+            args: self.args.iter().map(|t| t.subst(types, terms)).collect(),
+            indices: self.indices.iter().map(|t| t.subst(terms)).collect(),
         }
     }
 }
@@ -655,12 +672,17 @@ impl From<String> for Bound {
 impl Serialize for Bound {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        if self.args.is_empty() {
+        if self.args.is_empty() && self.indices.is_empty() {
             return s.serialize_str(&self.r#trait);
         }
-        let mut st = s.serialize_struct("Bound", 2)?;
+        let mut st = s.serialize_struct("Bound", 3)?;
         st.serialize_field("trait", &self.r#trait)?;
-        st.serialize_field("args", &self.args)?;
+        if !self.args.is_empty() {
+            st.serialize_field("args", &self.args)?;
+        }
+        if !self.indices.is_empty() {
+            st.serialize_field("indices", &self.indices)?;
+        }
         st.end()
     }
 }
@@ -671,11 +693,25 @@ impl<'de> Deserialize<'de> for Bound {
         #[serde(untagged)]
         enum Form {
             Name(String),
-            Full { r#trait: String, args: Vec<Ty> },
+            Full {
+                r#trait: String,
+                #[serde(default)]
+                args: Vec<Ty>,
+                #[serde(default)]
+                indices: Vec<Tm>,
+            },
         }
         Ok(match Form::deserialize(d)? {
             Form::Name(t) => Bound::new(t),
-            Form::Full { r#trait, args } => Bound { r#trait, args },
+            Form::Full {
+                r#trait,
+                args,
+                indices,
+            } => Bound {
+                r#trait,
+                args,
+                indices,
+            },
         })
     }
 }
@@ -914,6 +950,12 @@ pub struct TraitDecl {
     /// The trait's type parameters after the receiver.
     #[serde(default)]
     pub params: Vec<String>,
+    /// The trait's logical indices, with their types, which may mention
+    /// `Self` and `params` (`gen.trait.logical`). A member's signature and
+    /// the supertraits may mention them by name; the interface leaves them
+    /// out (`core.check.trait`).
+    #[serde(default)]
+    pub indices: Vec<(String, LogicalTy)>,
     /// Its associated types (`core.ty.assoc`).
     #[serde(default)]
     pub assocs: Vec<String>,
@@ -942,12 +984,21 @@ pub struct Impl {
     /// functions takes them first, by these names (`core.syntax.decls`).
     #[serde(default)]
     pub type_params: Vec<TyParam>,
+    /// `impl<..; i..>`: its logical indices, with their types, after its
+    /// type parameters. Each occurs as an index of the receiver, of an
+    /// argument or of the trait (`core.check.trait`); each of its functions
+    /// takes them first among its logical parameters.
+    #[serde(default)]
+    pub indices: Vec<(String, LogicalTy)>,
     pub ty: Ty,
     pub r#trait: String,
     pub witness: Tm,
     /// The trait's arguments after the receiver.
     #[serde(default)]
     pub args: Vec<Ty>,
+    /// The trait's logical indices.
+    #[serde(default)]
+    pub trait_indices: Vec<Tm>,
     /// The associated types it gives.
     #[serde(default)]
     pub assoc_tys: Vec<(String, Ty)>,
