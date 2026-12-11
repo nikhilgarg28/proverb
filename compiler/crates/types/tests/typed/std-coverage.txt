@@ -1,5 +1,6 @@
-trees: 2024
-15: a type of the standard library's permissions
+trees: 2029
+8: a type of the standard library's permissions
+2: a proposition named by its declaration
 2: a type parameter out of place
 2: a type this stage does not check yet
 1: a declaration with a logical or const parameter

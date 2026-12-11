@@ -35,16 +35,6 @@ fn-contract/perm-ambiguous.reject.prvb:6 P0300 [word: core] the compiler cannot 
 fn-contract/perm-ambiguous.reject.prvb:6 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 fn-pointer/fn-pointer-result-fact.reject.prvb:7 P0300 [word: core] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 fn-pointer/fn-pointer-result-fact.reject.prvb:7 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
-gen-impl/identity-differs.reject.prvb:11 P0300 [word: core] the compiler cannot translate a function with const or logical generic parameters to the core yet
-gen-impl/identity-differs.reject.prvb:11 P0300 [word: core] the compiler cannot translate an unsupported implementation requirement to the core yet
-gen-impl/identity-differs.reject.prvb:11 P0300 [word: elaboration] the compiler cannot translate a function with const or logical generic parameters to the core yet
-gen-impl/identity-differs.reject.prvb:11 P0300 [word: elaboration] the compiler cannot translate an unsupported implementation requirement to the core yet
-gen-impl/identity-differs.reject.prvb:13 P0300 [word: core] the compiler cannot translate a trait call with incomplete arguments to the core yet
-gen-impl/identity-differs.reject.prvb:13 P0300 [word: elaboration] the compiler cannot translate a trait call with incomplete arguments to the core yet
-gen-impl/identity-differs.reject.prvb:9 P0300 [word: core] the compiler cannot translate a function with const or logical generic parameters to the core yet
-gen-impl/identity-differs.reject.prvb:9 P0300 [word: core] the compiler cannot translate an unsupported trait declaration requirement to the core yet
-gen-impl/identity-differs.reject.prvb:9 P0300 [word: elaboration] the compiler cannot translate a function with const or logical generic parameters to the core yet
-gen-impl/identity-differs.reject.prvb:9 P0300 [word: elaboration] the compiler cannot translate an unsupported trait declaration requirement to the core yet
 gen-recursion/growing-argument.reject.prvb:1 P0301 [word: core] the core checker rejects this program: recursive instantiation can grow an ordinary type parameter
 gen-recursion/interface-argument-grows.reject.prvb:1 P0301 [word: core] the core checker rejects this program: recursive instantiation can grow an ordinary type parameter
 gen-recursion/member-argument-grows.reject.prvb:1 P0301 [word: core] the core checker rejects this program: recursive instantiation can grow an ordinary type parameter

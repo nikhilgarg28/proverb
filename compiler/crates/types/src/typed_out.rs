@@ -871,12 +871,10 @@ impl<'a> Emit<'a> {
         let written_ret = decl
             .child(K::Ret)
             .and_then(|r| r.children().find(|c| crate::items::is_type_node(c.kind())));
-        let ret = match written_ret {
-            Some(written) => self.written_ty(written, f.ret)?,
-            None => self.ty(decl, f.ret)?,
-        };
+        // the result, each named part as written and in scope in the parts
+        // after it (`-> (at: Asset<C>, deed: Deed<C>(at, s))`)
+        let (ret, result, result_parts) = self.result(decl, f.ret, written_ret)?;
         let needs = self.needs(decl, f)?;
-        let (result, result_parts) = self.result(decl, ret)?;
         let gives = self.gives(decl, f)?;
         // `#[decreases(e)]`: the measure, logical code over the parameters
         // (`logic.fn.total`)
@@ -967,33 +965,52 @@ impl<'a> Emit<'a> {
 
     /// The named result, `-> (r: T)`, or its named parts, `-> (q: u32,
     /// rem: u32)`: locals the `gives` entries may use.
-    fn result(&mut self, decl: Node<'a>, ret: t::TyId) -> R<(Option<t::LocalId>, Vec<t::LocalId>)> {
+    fn result(
+        &mut self,
+        decl: Node<'a>,
+        ret: Ty,
+        written: Option<Node<'a>>,
+    ) -> R<(t::TyId, Option<t::LocalId>, Vec<t::LocalId>)> {
         let Some(named) = decl.child(K::Ret).and_then(|r| r.child(K::NamedRet)) else {
-            return Ok((None, Vec::new()));
+            let ret = match written {
+                Some(w) => self.written_ty(w, ret)?,
+                None => self.ty(decl, ret)?,
+            };
+            return Ok((ret, None, Vec::new()));
         };
-        let names: Vec<Node<'a>> = named
+        let params: Vec<(Node<'a>, Option<Node<'a>>)> = named
             .children()
             .filter(|c| c.kind() == K::Param)
-            .filter_map(|p| p.child(K::Ident))
+            .filter_map(|p| {
+                let ty = p.children().find(|c| crate::items::is_type_node(c.kind()));
+                p.child(K::Ident).map(|name| (name, ty))
+            })
             .collect();
-        if let [name] = names[..] {
-            return Ok((
-                Some(self.declare(name, name.text(self.text), ret, false)),
-                Vec::new(),
-            ));
-        }
-        let t::Ty::Tuple(parts) = self.tys[ret.0 as usize].clone() else {
-            return unsupported(named, "a result with names for parts it does not have");
+        let part = |e: &mut Self, at: Node<'a>, w: Option<Node<'a>>, ty: Ty| match w {
+            Some(w) => e.written_ty(w, ty),
+            None => e.ty(at, ty),
         };
-        if parts.len() != names.len() {
-            return unsupported(named, "a result with names for parts it does not have");
+        if let [(name, w)] = params[..] {
+            let ty = part(self, decl, w, ret)?;
+            let local = self.declare(name, name.text(self.text), ty, false);
+            return Ok((ty, Some(local), Vec::new()));
         }
-        let locals = names
-            .iter()
-            .zip(parts)
-            .map(|(name, ty)| self.declare(*name, name.text(self.text), ty, false))
-            .collect();
-        Ok((None, locals))
+        let parts = match self.view.kind(ret) {
+            Kind::Tuple(l) if self.view.list(l).len() == params.len() => self.view.list(l).to_vec(),
+            _ => {
+                // the result's own type says first why it is not emitted
+                self.ty(decl, ret)?;
+                return unsupported(named, "a result with names for parts it does not have");
+            }
+        };
+        let mut tys = Vec::new();
+        let mut locals = Vec::new();
+        for ((name, w), ty) in params.into_iter().zip(parts) {
+            let ty = part(self, decl, w, ty)?;
+            tys.push(ty);
+            locals.push(self.declare(name, name.text(self.text), ty, false));
+        }
+        Ok((self.intern(t::Ty::Tuple(tys)), None, locals))
     }
 
     /// One entry of `needs` or `gives`: its local, mode and type.

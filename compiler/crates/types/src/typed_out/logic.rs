@@ -7,7 +7,7 @@
 //! its proposition as a term of the declaration's term table.
 
 use super::{Emit, R, fn_path, unsupported};
-use crate::ty::Kind;
+use crate::ty::{Kind, Std};
 use proverb_resolve::Def;
 use proverb_syntax::{Kind as K, Node};
 use proverb_typed as t;
@@ -100,8 +100,59 @@ impl<'a> Emit<'a> {
         if self.view.kind(ty) == Kind::Proof {
             return unsupported(syntax, "a proof type inside another type");
         }
+        // `&T` as a parameter's type: its mode is the parameter's
+        if syntax.kind() == K::RefType
+            && let Some(inner) = syntax.children().find(|c| c.kind().is_type_node())
+        {
+            return self.written_ty(inner, ty);
+        }
+        // a tuple's parts, each as written
+        if syntax.kind() == K::TupleType
+            && let Kind::Tuple(l) = self.view.kind(ty)
+        {
+            let parts = self.view.list(l).to_vec();
+            let written: Vec<Node<'a>> = syntax
+                .children()
+                .filter(|c| c.kind().is_type_node())
+                .collect();
+            if written.len() == parts.len() {
+                let parts = written
+                    .into_iter()
+                    .zip(parts)
+                    .map(|(w, p)| self.written_ty(w, p))
+                    .collect::<R<Vec<_>>>()?;
+                return Ok(self.intern(t::Ty::Tuple(parts)));
+            }
+        }
+        if let Kind::Std(Std::Deed, l) = self.view.kind(ty) {
+            return self.deed_ty(syntax, self.view.list(l)[0]);
+        }
         let id = self.ty(syntax, ty)?;
         self.with_indices(syntax, id)
+    }
+
+    /// `Deed<C>(asset, stake)` as written: its indices are the terms
+    /// written (`perm.deed`).
+    fn deed_ty(&mut self, syntax: Node<'a>, charter: crate::ty::Ty) -> R<t::TyId> {
+        let Some(args) = syntax.child(K::ValueArgs) else {
+            return unsupported(syntax, "a type of the standard library's permissions");
+        };
+        let charter = self.ty(syntax, charter)?;
+        let mut indices = Vec::new();
+        for arg in args.children().filter(|c| !c.is_token()) {
+            let was = std::mem::replace(&mut self.logic, true);
+            let term = self.term(arg);
+            self.logic = was;
+            let term = term?;
+            indices.push(t::TermId(self.terms.len() as u32));
+            self.terms.push(term);
+        }
+        let path = self.path("std::perm::Deed".to_string());
+        Ok(self.intern(t::Ty::Adt {
+            path,
+            args: vec![charter],
+            indices,
+        }))
     }
 
     /// An associated type written with index terms, `A::Bound<{P}>`: the
