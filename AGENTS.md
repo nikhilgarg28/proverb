@@ -199,7 +199,9 @@ BLESS=1 cargo test -p proverb-testkit --test litmus_marks  # re-record what happ
 cargo xtask bench                 # time the core checker; --record --note "<what changed>" adds a line to perf/log.jsonl
 cargo xtask bench-backends --record # backend pipeline including C compilation/linking
 cargo xtask bench-gate --base origin/main   # instructions the core checker executes, against a base (needs valgrind)
-cargo test --workspace
+cargo nextest run --workspace     # every test binary in parallel, as CI runs them (compiler/.config/nextest.toml); half the time of `cargo test`
+cargo test --workspace            # the same without nextest
+# install nextest (prebuilt, ~1 s): curl -sSfL https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/cargo-nextest-0.9.152-x86_64-unknown-linux-gnu.tar.gz | tar xz -C ~/.cargo/bin
 cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings
 
 cd lean && lake build litmus && ./.lake/build/bin/litmus    # Lean 4.36.0, no dependencies
