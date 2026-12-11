@@ -26,7 +26,7 @@ mod specs;
 pub mod ty;
 pub mod typed_out;
 
-pub use check::{Body, BodyCall, BodyLocal, Lending};
+pub use check::{Body, BodyCall, BodyLocal, BodyOpened, Lending};
 pub use items::{
     AdtKind, AdtSig, AssociatedSig, FnId, FnSig, Generic, GenericKind, ImplId, ImplSig, Mode, Sigs,
 };
