@@ -2,7 +2,7 @@
 
 - **Kind:** decision
 - **Status:** open
-- **Blocks:** RFC 0059; the repository check of the trait values build branch
+- **Blocks:** acceptance of RFC 0059; the repository check of the trait values build branch
 - **Rules:** `mod.prelude`, `mod.std.builtin`
 
 ## Scope
@@ -18,4 +18,17 @@ RFC 0012 made `Any` a prelude name without a module of `std`.
 
 ## Log
 
-- 2026-12-11: the owner chose A1 (a), a new module `std::any`, on a decision card.
+### 2026-12-11, decision card
+
+The owner chose A1 (a), a new module `std::any`. The issue stays open
+until RFC 0059 is accepted.
+
+### 2026-12-11, review
+
+A fresh review found 10 problems (2 high). Fixed: chapter 16 now says every
+path or import reaching `std::any::Any` is the prelude's `Any` of RFC
+0057's rules, and that no `impl` names it; `Any` has its own sentence in
+`mod.std.builtin`; the reject example tests shadowing instead of a
+missing import; the qualified example shows one type, constructor and
+pattern; RFC 0054 is named as reserved, not written; the repository
+check's two-sided error is explained.
