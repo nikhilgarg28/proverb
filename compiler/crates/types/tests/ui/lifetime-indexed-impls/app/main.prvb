@@ -1,0 +1,44 @@
+use std::lifetime::{Lifetime, Ref};
+use std::mem::Ptr;
+
+pub trait Handler {
+    type Out;
+    fn handle(&mut self) -> u32;
+}
+
+pub struct Holder<T> {
+    t: Ptr<T>,
+}
+
+pub struct Keep<k: Lifetime> {
+    r: Ref<k, u32>,
+    n: u32,
+}
+
+// an implementation indexed by a logical parameter
+impl<k: Lifetime> Handler for Keep<k> {
+    type Out = Ref<k, u32>;
+    fn handle(&mut self) -> u32 {
+        self.n
+    }
+}
+
+pub fn need<k: Lifetime, H: Handler<Out = Ref<k, u32>>>(_h: Holder<H>) -> u32 {
+    0
+}
+
+// accepted: `<Keep<k> as Handler>::Out` is `Ref<k, u32>`
+pub fn call<k: Lifetime>(h: Holder<Keep<k>>) -> u32 {
+    need(h)
+}
+
+// rejected: it is not `Ref<j, u32>`
+pub fn other<k: Lifetime, j: Lifetime>(h: Holder<Keep<k>>) -> u32 {
+    need<j, Keep<k>>(h)
+}
+
+// accepted: a method's result through the projection
+pub fn read<k: Lifetime>(h: Keep<k>) -> Ref<k, u32> {
+    let out: <Keep<k> as Handler>::Out = h.r;
+    out
+}
