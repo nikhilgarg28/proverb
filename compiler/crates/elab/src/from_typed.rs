@@ -96,6 +96,10 @@ pub struct Env {
     pub gives: BTreeMap<String, usize>,
     /// The functions that are the language item "abort", by path.
     pub abort_fns: BTreeSet<String>,
+    /// The accessors, by path: a call of one is a hold
+    /// (`elab.accessor-extent`).
+    #[serde(default)]
+    pub accessors: BTreeSet<String>,
     /// The language item "unreachable": a call of it is Core's `absurd`.
     pub unreachable_fns: BTreeSet<String>,
     /// The logic fn that is the language item "logic.pow": the power Core
@@ -274,6 +278,7 @@ impl Env {
             logic_types: BTreeMap::new(),
             gives: BTreeMap::new(),
             abort_fns: BTreeSet::new(),
+            accessors: BTreeSet::new(),
             unreachable_fns: BTreeSet::new(),
             pow_fn: None,
             interfaces: BTreeMap::new(),
@@ -299,6 +304,11 @@ impl Env {
                 && f.attrs.lang.as_deref() == Some(ABORT)
             {
                 env.abort_fns.insert(path.clone());
+            }
+            if let t::DeclKind::Fn(f) = &d.kind
+                && f.ret_mode != t::Mode::Val
+            {
+                env.accessors.insert(path.clone());
             }
             if let t::DeclKind::Fn(f) = &d.kind
                 && f.attrs.lang.as_deref() == Some(UNREACHABLE)
@@ -2208,10 +2218,6 @@ impl Types<'_> {
         if f.attrs.trusted {
             return unsupported(node, "a trusted item");
         }
-        // an accessor's calls are holds (`elab.accessor-extent`)
-        if f.ret_mode != t::Mode::Val {
-            return unsupported(node, "an accessor");
-        }
         // A function of `std` that is a primitive of the core carries its
         // language item and has no body (`core.check.intrinsic`).
         let intrinsic = match &f.attrs.lang {
@@ -2331,8 +2337,15 @@ impl Types<'_> {
             generic,
             params,
             needs,
-            ret: c::FnResult::Owned {
-                ty: self.ty(node, f.ret)?,
+            // an accessor yields its result place in the result's mode
+            // (`core.check.accessor-def`)
+            ret: match f.ret_mode {
+                t::Mode::Val => c::FnResult::Owned {
+                    ty: self.ty(node, f.ret)?,
+                },
+                m => c::FnResult::Places {
+                    components: vec![(m == t::Mode::Mut, self.ty(node, f.ret)?)],
+                },
             },
             result,
             gives,
@@ -2798,6 +2811,9 @@ impl Seg {
 #[derive(Clone)]
 enum Dest {
     Discard,
+    /// The place an accessor yields: its body's result
+    /// (`core.check.accessor-def`).
+    Yield,
     /// A place, and the node of the form that writes it (a `let`, an
     /// assignment, or the value a temporary holds).
     Place(c::Place, t::NodeId),
@@ -2866,6 +2882,8 @@ struct Body<'a> {
     result_gives: Option<ResultGives>,
     /// The temporary that holds the body's tail value, which it returns.
     result_temp: Option<String>,
+    /// An accessor's body: its tails and returns yield places.
+    accessor: bool,
     /// For a join point the result reaches the return through, its
     /// parameters: the `gives` at the value each arm jumps with.
     join_proofs: BTreeMap<String, Vec<(String, c::LogicalTy)>>,
@@ -2977,6 +2995,7 @@ impl<'a> Body<'a> {
             gives: f.gives.len(),
             result_gives,
             result_temp: None,
+            accessor: f.ret_mode != t::Mode::Val,
             join_proofs: BTreeMap::new(),
         })
     }
@@ -3010,6 +3029,12 @@ impl<'a> Body<'a> {
     fn run(mut self, b: &t::Block) -> R<(Closed, BTreeMap<String, c::FnSig>)> {
         for s in &b.stmts {
             self.stmt(s)?;
+        }
+        if self.accessor && self.seg.tail.is_none() {
+            match &b.tail {
+                Some(e) => self.expr_into(e, Dest::Yield)?,
+                None => return unsupported(b.node, "an accessor whose body yields no place"),
+            }
         }
         if self.seg.tail.is_none() {
             let o = match &b.tail {
@@ -3069,6 +3094,21 @@ impl<'a> Body<'a> {
         self.drop_all()?;
         let gives = self.give_holes();
         self.end_with(c::Stmt::Ret { o, gives }, vec![]);
+        Ok(())
+    }
+
+    /// Yield the place `p` as the accessor's result, after dropping every
+    /// owned local in scope (`core.check.accessor-def`).
+    fn yield_place(&mut self, p: c::Place) -> R<()> {
+        if self.ended() {
+            return Ok(());
+        }
+        if root(&p).is_some_and(|x| self.owned.contains_key(x)) {
+            return unsupported(self.at, "an accessor yielding a place it owns");
+        }
+        self.drop_all()?;
+        let gives = self.give_holes();
+        self.end_with(c::Stmt::RetPlaces { ps: vec![p], gives }, vec![]);
         Ok(())
     }
 
@@ -3844,6 +3884,20 @@ impl<'a> Body<'a> {
             return unsupported(e.node, "a logical expression");
         }
         use t::ExprKind as K;
+        // the place an accessor yields, where it is not chosen by a branch
+        if matches!(dest, Dest::Yield)
+            && !matches!(
+                e.kind,
+                K::Block(_) | K::If { .. } | K::IfLet { .. } | K::Match { .. } | K::Return(_)
+            )
+        {
+            // what does not return, `unreachable(_)`, ends the path
+            if self.ty(e)? == c::Ty::Never {
+                return self.expr_into(e, Dest::Discard);
+            }
+            let p = self.place(e)?;
+            return self.yield_place(p);
+        }
         match &e.kind {
             K::Block(b) => self.block(b, dest),
             K::If {
@@ -3934,6 +3988,7 @@ impl<'a> Body<'a> {
                 self.continue_(i)?;
                 Ok(())
             }
+            K::Return(Some(v)) if self.accessor => self.expr_into(v, Dest::Yield),
             K::Return(v) => {
                 let o = match v {
                     Some(v) => self.operand(v)?,
@@ -4051,6 +4106,7 @@ impl<'a> Body<'a> {
                     return Ok(());
                 }
                 match dest {
+                    Dest::Yield => return unsupported(e.node, "a value where a place is yielded"),
                     Dest::Place(p, at) => self.write_at(at, p, r),
                     Dest::Discard => {
                         let effect = !matches!(
@@ -5092,6 +5148,11 @@ impl<'a> Body<'a> {
                 fields: self.operands(fields)?,
                 logical: vec![],
             },
+            K::Call { callee, .. }
+                if self.tys.env.accessors.contains(&self.tys.path(callee.item)) =>
+            {
+                return unsupported(e.node, "a call of an accessor, which is a hold");
+            }
             K::Call {
                 callee,
                 args,
