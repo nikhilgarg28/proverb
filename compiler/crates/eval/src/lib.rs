@@ -87,6 +87,26 @@ pub enum Val {
     Struct(Vec<Val>),
     Enum(u32, Vec<Val>),
     Array(Vec<Val>),
+    /// A value the compiler made for the run ([`Host`]): code a macro
+    /// builds, by the number of what it is and its parts. The run can move
+    /// and copy it and cannot look inside.
+    Made(u32, Vec<Val>),
+}
+
+/// The functions the compiler supplies to a run: what a call of a function
+/// with no body gives, by its name and the values of its arguments. `None`
+/// if the compiler supplies no function of that name.
+pub trait Host {
+    fn call(&mut self, name: &str, args: Vec<Val>) -> Option<Result<Val, String>>;
+}
+
+/// No function is supplied: a call of a function with no body is stuck.
+pub struct NoHost;
+
+impl Host for NoHost {
+    fn call(&mut self, _: &str, _: Vec<Val>) -> Option<Result<Val, String>> {
+        None
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -141,6 +161,7 @@ static EMPTY: Val = Val::Empty;
 fn scalars(v: &Val) -> u64 {
     match v {
         Val::Struct(vs) | Val::Enum(_, vs) | Val::Array(vs) => vs.iter().map(scalars).sum(),
+        Val::Made(_, vs) => 1 + vs.iter().map(scalars).sum::<u64>(),
         _ => 1,
     }
 }
@@ -149,7 +170,7 @@ fn scalars(v: &Val) -> u64 {
 /// an array, and nothing if it is a scalar.
 fn weight(v: &Val) -> u64 {
     match v {
-        Val::Struct(_) | Val::Enum(..) | Val::Array(_) => scalars(v),
+        Val::Struct(_) | Val::Enum(..) | Val::Array(_) | Val::Made(..) => scalars(v),
         _ => 0,
     }
 }
@@ -177,6 +198,13 @@ struct Frame {
     base: usize,
 }
 
+/// What a call is given: the arguments written at a call in the program,
+/// with the frame they are read in, or values from the compiler.
+enum Given<'p> {
+    Args(&'p [Arg], Frame),
+    Values(Vec<Val>),
+}
+
 enum Flow {
     Normal,
     Return(Val),
@@ -184,8 +212,9 @@ enum Flow {
     Continue(usize),
 }
 
-pub struct Machine<'p> {
+pub struct Machine<'p, 'h> {
     p: &'p Program,
+    host: &'h mut dyn Host,
     layouts: Vec<Layout>,
     shapes: Vec<Shape>,
     /// The statics, then the locals of each call in progress.
@@ -196,9 +225,9 @@ pub struct Machine<'p> {
     low: Budget,
 }
 
-impl<'p> Machine<'p> {
+impl<'p, 'h> Machine<'p, 'h> {
     /// A machine with the program's statics stored.
-    pub fn new(p: &'p Program, budget: Budget) -> Run<Self> {
+    pub fn new(p: &'p Program, budget: Budget, host: &'h mut dyn Host) -> Run<Self> {
         let layouts = native_layout::layouts(p).map_err(Stop::Stuck)?;
         let shapes = p
             .functions
@@ -220,6 +249,7 @@ impl<'p> Machine<'p> {
             .collect();
         let mut m = Machine {
             p,
+            host,
             layouts,
             shapes,
             cells: Vec::new(),
@@ -243,9 +273,10 @@ impl<'p> Machine<'p> {
         }
     }
 
-    /// Call a function that takes no arguments.
-    pub fn call(&mut self, function: usize) -> Run<Val> {
-        self.call_fn(function, &[], None)
+    /// Call a function with the values of its arguments, each passed by
+    /// value.
+    pub fn call(&mut self, function: usize, args: Vec<Val>) -> Run<Val> {
+        self.call_fn(function, Given::Values(args))
     }
 
     fn spend(&mut self, n: u64) -> Run<()> {
@@ -584,7 +615,7 @@ impl<'p> Machine<'p> {
         }
     }
 
-    fn value(&mut self, fr: Frame, dest: TypeId, v: &Value) -> Run<Val> {
+    fn value(&mut self, fr: Frame, dest: TypeId, v: &'p Value) -> Run<Val> {
         match v {
             Value::Use(o) => Ok(self.operand(fr, o)?.0),
             Value::Prim(op, mode, a, b) => {
@@ -658,9 +689,9 @@ impl<'p> Machine<'p> {
                 }
                 _ => stuck("a conversion of an operand of another type"),
             },
-            Value::Call(g, args) => self.call_fn(*g, args, Some(fr)),
+            Value::Call(g, args) => self.call_fn(*g, Given::Args(args, fr)),
             Value::CallPtr(o, args) => match self.operand(fr, o)?.0 {
-                Val::Fn(g) => self.call_fn(g, args, Some(fr)),
+                Val::Fn(g) => self.call_fn(g, Given::Args(args, fr)),
                 _ => stuck("a call through a value that is not a function address"),
             },
             Value::Struct(_, os) => Ok(Val::Struct(self.operands(fr, os)?)),
@@ -709,18 +740,44 @@ impl<'p> Machine<'p> {
 
     // --- calls and statements ---
 
-    fn call_fn(&mut self, g: usize, args: &[Arg], caller: Option<Frame>) -> Run<Val> {
+    fn call_fn(&mut self, g: usize, given: Given<'p>) -> Run<Val> {
         self.spend(1)?;
         let p = self.p;
         let Some(f) = p.functions.get(g) else {
             return stuck("no such function");
         };
-        let Some(body) = f.body else {
-            return stuck(format!("a call of {}, which has no body", f.name));
+        let count = match &given {
+            Given::Args(args, _) => args.len(),
+            Given::Values(values) => values.len(),
         };
-        if f.params.len() != args.len() {
+        if f.params.len() != count {
             return stuck("a call with the wrong number of arguments");
         }
+        let Some(body) = f.body else {
+            // A function with no body is the compiler's, if it supplies
+            // one of that name: its arguments are values.
+            let values = match given {
+                Given::Values(values) => values,
+                Given::Args(args, caller) => {
+                    let mut values = Vec::with_capacity(args.len());
+                    for arg in args {
+                        let Arg::Value(o) = arg else {
+                            return stuck(format!(
+                                "a call of {}, which has no body, with an argument by reference",
+                                f.name
+                            ));
+                        };
+                        values.push(self.operand(caller, o)?.0);
+                    }
+                    values
+                }
+            };
+            return match self.host.call(&f.name, values) {
+                Some(Ok(v)) => Ok(v),
+                Some(Err(why)) => stuck(why),
+                None => stuck(format!("a call of {}, which has no body", f.name)),
+            };
+        };
         let bytes = self.shapes[g].bytes;
         if self.left.depth == 0 {
             return Err(Stop::Over(Bound::Depth));
@@ -741,16 +798,25 @@ impl<'p> Machine<'p> {
                 Type::Unit => Val::Unit,
                 _ => Val::Empty,
             }));
-        for (param, arg) in f.params.iter().zip(args) {
-            let Some(caller) = caller else {
-                return stuck("a call with the wrong number of arguments");
-            };
-            self.cells[fr.base + param.local.0] = match arg {
-                Arg::Value(o) => self.operand(caller, o)?.0,
-                Arg::Shared(place) | Arg::Mutable(place) => {
-                    Val::Ref(Box::new(self.place(caller, place)?.0))
+        match given {
+            Given::Args(args, caller) => {
+                for (param, arg) in f.params.iter().zip(args) {
+                    self.cells[fr.base + param.local.0] = match arg {
+                        Arg::Value(o) => self.operand(caller, o)?.0,
+                        Arg::Shared(place) | Arg::Mutable(place) => {
+                            Val::Ref(Box::new(self.place(caller, place)?.0))
+                        }
+                    };
                 }
-            };
+            }
+            Given::Values(values) => {
+                for (param, v) in f.params.iter().zip(values) {
+                    if param.mode != Mode::Value {
+                        return stuck("a call from the compiler with an argument by reference");
+                    }
+                    self.cells[fr.base + param.local.0] = v;
+                }
+            }
         }
         let flow = self.exec(fr, body)?;
         self.cells.truncate(fr.base);
@@ -860,17 +926,30 @@ const STACK_BYTES: usize = 1 << 30;
 /// Run a function that takes no arguments on a thread of its own: its
 /// result, and what the run used.
 pub fn run(p: &Program, function: usize, budget: Budget) -> (Run<Val>, Budget) {
+    run_with(p, function, Vec::new(), budget, &mut NoHost)
+}
+
+/// Run a function on a thread of its own with the values of its arguments
+/// and the functions the compiler supplies: its result, and what the run
+/// used.
+pub fn run_with(
+    p: &Program,
+    function: usize,
+    args: Vec<Val>,
+    budget: Budget,
+    host: &mut (dyn Host + Send),
+) -> (Run<Val>, Budget) {
     let nothing = Budget {
         steps: 0,
         bytes: 0,
         depth: 0,
     };
-    let on_thread = || {
-        let mut m = match Machine::new(p, budget) {
+    let on_thread = move || {
+        let mut m = match Machine::new(p, budget, host) {
             Ok(m) => m,
             Err(stop) => return (Err(stop), nothing),
         };
-        let result = m.call(function);
+        let result = m.call(function, args);
         (result, m.used(budget))
     };
     std::thread::scope(|s| {

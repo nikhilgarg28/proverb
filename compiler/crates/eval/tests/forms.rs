@@ -119,3 +119,51 @@ fn a_form_of_shared_code_is_refused() {
         "stuck: slotMark: a form of code shared between types, which this run refuses"
     );
 }
+
+/// A function with no body is the compiler's: here one that makes a value
+/// the run cannot look inside, which `main` copies twice (two steps each,
+/// one for the value and one for its part) after two calls.
+#[test]
+fn a_function_with_no_body_is_the_compilers() {
+    use proverb_erase::{Arg, Mode, Param};
+    use proverb_eval::{Host, Val, run_with};
+    let mut p = program(
+        vec![Type::Unit],
+        vec![1, 1],
+        vec![
+            Stmt::Assign(local(0), Value::Call(1, vec![Arg::Value(Operand::U32(7))])),
+            Stmt::Assign(local(1), Value::Use(Operand::Read(local(0)))),
+            Stmt::Assign(local(0), Value::Use(Operand::Read(local(1)))),
+            Stmt::Return(Operand::U32(0)),
+        ],
+    );
+    p.functions.push(Function {
+        name: "make".into(),
+        linkage: Default::default(),
+        params: vec![Param {
+            local: LocalId(0),
+            mode: Mode::Value,
+        }],
+        result: TypeId(1),
+        locals: vec![Local {
+            name: "x".into(),
+            ty: TypeId(0),
+        }],
+        body: None,
+        statements: vec![],
+    });
+    struct Make;
+    impl Host for Make {
+        fn call(&mut self, name: &str, args: Vec<Val>) -> Option<Result<Val, String>> {
+            (name == "make").then_some(Ok(Val::Made(3, args)))
+        }
+    }
+    assert_eq!(
+        run_main(&p, Budget::default()),
+        "stuck: a call of make, which has no body"
+    );
+    let b = Budget::default();
+    let (result, used) = run_with(&p, 0, vec![], b, &mut Make);
+    assert_eq!(result, Ok(Val::Int(0)));
+    assert_eq!(used.steps, 6);
+}

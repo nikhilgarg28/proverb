@@ -61,6 +61,10 @@ inductive Val where
   | struct (fields : Array Val)
   | enum (variant : Nat) (fields : Array Val)
   | array (elements : Array Val)
+  /-- A value the compiler made for the run (`Mem.host`): code a macro
+  builds, by the number of what it is and its parts. The run can move and
+  copy it and cannot look inside. -/
+  | made (what : Nat) (parts : Array Val)
   deriving Inhabited
 
 structure Ref where
@@ -91,6 +95,10 @@ structure Mem where
   statics : List (String × Nat) := []
   /-- What is left of each bound. -/
   left : Budget
+  /-- The functions the compiler supplies: what a call of a function with
+  no body gives, by its name and the values of its arguments, if the
+  compiler supplies it. -/
+  host : String → List Val → Option (Except String Val) := fun _ _ => none
   /-- The least that was ever left of the bytes and of the depth. -/
   low : Budget := left
 
@@ -115,12 +123,13 @@ def lay (P : IProgram) (t : IType) : M Layout :=
 /-- The scalars in a value. -/
 partial def scalars : Val → Nat
   | .struct vs | .enum _ vs | .array vs => vs.foldl (fun n v => n + scalars v) 0
+  | .made _ vs => vs.foldl (fun n v => n + scalars v) 1
   | _ => 1
 
 /-- What copying a value costs: its scalars if it is a struct, an enum or
 an array, and nothing if it is a scalar. -/
 def weight : Val → Nat
-  | v@(.struct _) | v@(.enum _ _) | v@(.array _) => scalars v
+  | v@(.struct _) | v@(.enum _ _) | v@(.array _) | v@(.made _ _) => scalars v
   | _ => 0
 
 /-- A value of a type before anything is written to it. Nothing is made
@@ -313,8 +322,17 @@ mutual
 partial def callFn (P : IProgram) (g : String) (args : List IArg) (caller : Frame) : M Val := do
   spend 1
   let f ← lookupFn P g
-  let some body := f.body | stuck s!"a call of {g}, which has no body"
   if f.params.length != args.length then stuck "a call with the wrong number of arguments"
+  let some body := f.body | do
+    -- A function with no body is the compiler's, if it supplies one of
+    -- that name: its arguments are values.
+    let vs ← args.mapM fun
+      | .value o => return (← operand P caller o).1
+      | _ => stuck s!"a call of {g}, which has no body, with an argument by reference"
+    match (← get).host g vs with
+    | some (.ok v) => return v
+    | some (.error why) => stuck why
+    | none => stuck s!"a call of {g}, which has no body"
   let types := f.locals.toArray.map (·.2)
   let mut bytes := 0
   for t in types do bytes := bytes + (← lay P t).size
@@ -543,11 +561,12 @@ structure Used where
 
 /-- Run `main` with no arguments: how the run ends and, if it returns,
 what it used. -/
-def runCounted (P : IProgram) (budget : Budget := {}) : Outcome × Used :=
+def runCounted (P : IProgram) (budget : Budget := {})
+    (host : String → List Val → Option (Except String Val) := fun _ _ => none) : Outcome × Used :=
   let go : M Val := do
     allocStatics P
     callFn P "main" [] { locals := #[], types := #[] }
-  match go.run { left := budget } with
+  match go.run { left := budget, host } with
   | .ok (v, h) => (.returned v, {
       steps := budget.steps - h.left.steps
       bytes := budget.bytes - h.low.bytes
@@ -611,6 +630,29 @@ private def endless : IProgram := {
 #guard render (run endless) == "over the bound on nested calls"
 #guard render (run endless { steps := 100 }) == "over the bound on steps"
 #guard render (run endless { bytes := 400 }) == "over the bound on bytes"
+
+/-- A function with no body is the compiler's: here one that makes a
+value the run cannot look inside, which `main` copies twice (two steps
+each, one for the value and one for its part) after two calls. -/
+private def supplied : IProgram := {
+  statics := [], structs := [], enums := [],
+  functions := [
+    { name := "make", cAbi := false, params := [(0, .value)], result := .unit,
+      locals := [("x", .u32)], body := none },
+    { name := "main", cAbi := false, params := [], result := .u32,
+      locals := [("a", .unit), ("b", .unit)],
+      body := some (.block [
+        .assign ⟨.local 0, []⟩ (.call "make" [.value (.u32 7)]),
+        .assign ⟨.local 1, []⟩ (.use (.read ⟨.local 0, []⟩)),
+        .assign ⟨.local 0, []⟩ (.use (.read ⟨.local 1, []⟩)),
+        .ret (.u32 0)]) }] }
+
+private def make : String → List Val → Option (Except String Val)
+  | "make", vs => some (.ok (.made 3 vs.toArray))
+  | _, _ => none
+
+#guard render (run supplied) == "stuck: a call of make, which has no body"
+#guard (runCounted supplied {} make).2.steps == 6
 
 /-- A loop that never ends meets the bound on steps. -/
 private def spin : IProgram := {
