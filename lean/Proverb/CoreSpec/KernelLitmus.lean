@@ -931,6 +931,26 @@ def primCases : List TraitCase :=
             [.term (apps (c "Eq.refl" [1]) [c "Int", claim (m "x") (m "y")])] [] [])
           (.ret (.copy (loc "s")) [])))),
       expect }
+  -- `fn main() -> T { r := not(a); s := is(copy r; Eq.refl v); return copy s }`:
+  -- `!` on a constant computes its complement (`core.check.prim`).
+  let complement (name : String) (t : Ty) (a value : Int) (expect : String) : TraitCase :=
+    let (w, sg) : Nat × Bool := match t with
+      | .int w s _ => (w, s)
+      | _ => (8, true)
+    let (mt, lit) : KTm × KTm := if sg then (c "Int", intLit value) else (c "Nat", .nat value.toNat)
+    let isSig : Sig :=
+      { params := [("a0", .val, t)], ret := .owned t,
+        needs := [{ name := "pf", ty := .ty (eq mt (intModel w sg "a0") lit) }] }
+    { name, fns := [("pair_get", pairGetSig), ("op", primSig .not [t] t), ("is", isSig)],
+      bodies := [("pair_get", pairGetBody)],
+      sig := { params := [], ret := .owned t },
+      body := .var "r" t (.assign (loc "r")
+        (.call { callee := .fn "op" } [.val (.const (.int a w sg false))] [] [] [])
+        (.var "s" t (.assign (loc "s")
+          (.call { callee := .fn "is" } [.val (.copy (loc "r"))]
+            [.term (apps (c "Eq.refl" [1]) [mt, lit])] [] [])
+          (.ret (.copy (loc "s")) [])))),
+      expect }
   [ signed "a signed wrapping addition past the maximum wraps to the minimum" .add 127 1 i8 (-128) "ok",
     signed "a signed wrapping addition past the maximum is not the exact sum" .add 127 1 i8 128 "core.check.call",
     signed "a signed wrapping addition of negative values" .add (-3) (-5) i8 (-8) "ok",
@@ -939,6 +959,16 @@ def primCases : List TraitCase :=
     signed "a signed wrapping multiplication of negative values" .mul (-7) 6 i8 (-42) "ok",
     withPow (signed "a signed wrapping shift into the sign bit is negative" .shl 1 7 u8 (-128) "ok"),
     withPow (signed "a signed wrapping shift of a negative value" .shl (-1) 3 u8 (-8) "ok"),
+    signed "a signed and of two negatives" .and (-6) (-11) i8 (-16) "ok",
+    signed "a signed or of mixed signs" .or (-6) 5 i8 (-1) "ok",
+    signed "a signed xor of mixed signs" .xor 5 (-8) i8 (-3) "ok",
+    signed "a signed xor is not the or" .xor (-6) (-11) i8 (-1) "core.check.call",
+    withPow (signed "a signed right shift of a negative value rounds down" .shr (-7) 1 u8 (-4) "ok"),
+    withPow (signed "a signed right shift does not truncate toward zero" .shr (-7) 1 u8 (-3) "core.check.call"),
+    complement "a signed complement is minus the value minus one" i8 5 (-6) "ok",
+    complement "a signed complement of the minimum is the maximum" i8 (-128) 127 "ok",
+    complement "an unsigned complement flips every bit" u8 5 250 "ok",
+    complement "an unsigned complement is not the operand" u8 5 5 "core.check.call",
     signedOver "an overflowing signed addition past the maximum" .add 100 100 (-56) true "ok",
     signedOver "an overflowing signed addition that fits" .add 100 (-100) 0 false "ok",
     signedOver "an overflowing signed addition past the maximum does not fit" .add 100 100 (-56) false

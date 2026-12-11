@@ -40,6 +40,12 @@ pub struct SourceFile {
     pub text: String,
     tree: proverb_syntax::Tree,
 }
+impl SourceFile {
+    /// Where the node `node` of the file is.
+    pub fn span_of(&self, node: u32) -> proverb_syntax::Span {
+        self.tree.node(node).span()
+    }
+}
 pub struct Location {
     pub name: String,
     pub file: usize,
@@ -548,8 +554,42 @@ pub fn load(
     }
     let checked = if let Some(cache) = cache.as_ref().filter(|_| frontend_key.is_some()) {
         let (checked, reuse) = timings.measure("typecheck", || {
-            proverb_types::check_with_cache(&resolved, options.threads, options.target, cache)
+            proverb_types::check_with_cache(
+                &resolved,
+                options.threads,
+                options.target,
+                cache,
+                options.verify_incremental,
+            )
         });
+        if std::env::var_os("PROVERB_WIDE_READS").is_some() {
+            eprintln!(
+                "bodies whose check read the whole program: {}",
+                proverb_types::whole_reads()
+            );
+        }
+        if let Some(&file) = reuse.signatures_differ.first() {
+            return Err(Failure::new(
+                906,
+                format!(
+                    "the stored signatures of {} differ from those collected afresh",
+                    resolved.world.file(file).path
+                ),
+                "This is a compiler bug: please report it. Removing target/proverb-cache works around it.",
+            ));
+        }
+        if let Some(&id) = reuse.differs.first() {
+            let f = &checked.sigs.fns[id.0 as usize];
+            return Err(Failure::new(
+                906,
+                format!(
+                    "the stored check of `{}` in {} differs from a fresh check",
+                    f.name,
+                    resolved.world.file(f.file).path
+                ),
+                "This is a compiler bug: please report it. Removing target/proverb-cache works around it.",
+            ));
+        }
         timings.reuse(
             "module-signatures",
             reuse.signatures.reused,
@@ -596,6 +636,25 @@ pub fn load(
     if options.deny_warnings && !warnings.is_empty() {
         eprintln!("{}", crate::denied_warnings(warnings.len()));
         return Err(Failure::reported());
+    }
+    // a crate with a module that has no implementation is checked, and
+    // produces no artifact (`mod.spec.complete`)
+    if options.mode != crate::build_options::Mode::Check || options.test_build {
+        let incomplete = resolved.incomplete_modules();
+        for (file, at, name) in &incomplete {
+            let d = Diagnostic::new(
+                proverb_resolve::codes::INCOMPLETE_CRATE,
+                format!("the module `{name}` has no implementation"),
+                *at,
+                "a spec with open items",
+            )
+            .note("a crate with a module that has no implementation is checked, and is not built, tested, run or used as a dependency")
+            .help(format!("write `impl mod {name}`, or check the crate with `proverb check`"));
+            report_source(&resolved, file.0 as usize, &d, options.json);
+        }
+        if !incomplete.is_empty() {
+            return Err(Failure::reported());
+        }
     }
     source_entry(&resolved, &checked, options)?;
     if options.chapter13 {
@@ -670,8 +729,26 @@ pub fn load(
     };
     let elaborated = if let Some(cache) = cache.as_ref().filter(|_| frontend_key.is_some()) {
         let (elaborated, reuse) = timings.measure("elaborate", || {
-            proverb_elab::elaborate_with_cache(&resolved, &checked, options.threads, cache)
+            proverb_elab::elaborate_with_cache(
+                &resolved,
+                &checked,
+                options.threads,
+                cache,
+                options.verify_incremental,
+            )
         });
+        if let Some(&id) = reuse.differs.first() {
+            let f = &checked.sigs.fns[id.0 as usize];
+            return Err(Failure::new(
+                906,
+                format!(
+                    "the stored lowering of `{}` in {} differs from a fresh one",
+                    f.name,
+                    resolved.world.file(f.file).path
+                ),
+                "This is a compiler bug: please report it. Removing target/proverb-cache works around it.",
+            ));
+        }
         timings.reuse("lowered-body", reuse.bodies.reused, reuse.bodies.recomputed);
         timings.reuse(
             "source-proofs",

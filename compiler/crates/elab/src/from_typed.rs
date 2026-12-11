@@ -32,9 +32,11 @@ mod logic;
 mod opening;
 mod ranges;
 mod search;
+mod unused;
 
 use ranges::Values;
 pub use search::FactSearch;
+pub use unused::{UNUSED_NEED, unused_entries};
 #[cfg(test)]
 mod tests;
 
@@ -739,6 +741,27 @@ pub struct ElabFn {
     /// The proofs its contract leaves to the search (`elab.hole`), found
     /// once the logic fns it may unfold are admitted.
     pub sig_holes: Vec<holes::Hole>,
+    /// The `needs` entries and named proofs no source names (RFC 0050 U2).
+    pub unwritten: Vec<Unwritten>,
+}
+
+/// A `needs` entry or a named proof that no source names: its name in the
+/// core program and its declaring token. It is unused unless a proof that
+/// the search finds names it, which the checked body shows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Unwritten {
+    pub core: String,
+    /// its name in the source
+    pub name: String,
+    pub node: t::NodeId,
+    pub kind: UnwrittenKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnwrittenKind {
+    Need,
+    Param,
+    Local,
 }
 
 /// A function whose contract leaves proofs to the search, of the file
@@ -765,6 +788,22 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
     match &d.kind {
         t::DeclKind::Fn(f) => {
             let names = local_names(f);
+            let unwritten = f
+                .unwritten
+                .iter()
+                .map(|l| Unwritten {
+                    core: names[l.0 as usize].clone(),
+                    name: f.locals[l.0 as usize].name.clone(),
+                    node: f.locals[l.0 as usize].node,
+                    kind: if f.needs.iter().any(|n| n.local == *l) {
+                        UnwrittenKind::Need
+                    } else if f.params.iter().any(|p| p.local == *l) {
+                        UnwrittenKind::Param
+                    } else {
+                        UnwrittenKind::Local
+                    },
+                })
+                .collect();
             let (mut sig, sig_holes) = tys.sig(f, &names)?;
             // `fn drop(self: &mut T)` of a `Drop` implementation, checked as
             // taking `self` by value (`core.check.drop-def`).
@@ -810,6 +849,7 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 origins,
                 prims,
                 sig_holes,
+                unwritten,
             })))
         }
         // A trait's logical member is a field of its interface.
@@ -1126,6 +1166,8 @@ pub struct FnOrigins {
     pub file: u32,
     pub decl: t::NodeId,
     pub origins: Origins,
+    /// What the body may leave unused (RFC 0050 U2).
+    pub unwritten: Vec<Unwritten>,
 }
 
 /// Check a program, filling each body's holes and current values by
@@ -1216,6 +1258,7 @@ fn elaborate_program_over(
                     origins: o,
                     prims: ps,
                     sig_holes,
+                    unwritten,
                 } = *f;
                 if !sig_holes.is_empty() {
                     sigs.push(PendingSig {
@@ -1230,6 +1273,7 @@ fn elaborate_program_over(
                     file: d.file,
                     decl: d.node,
                     origins: o,
+                    unwritten,
                 });
                 if let Some(b) = body {
                     p.bodies.push((name.clone(), b));

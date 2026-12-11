@@ -17,6 +17,7 @@ pub mod names;
 pub mod organization;
 pub mod package;
 mod resolve;
+mod specs;
 
 pub use package::{
     File, FileId, Item, ItemId, ItemKind, Module, ModuleId, PackageId, PackageSource, Vis, World,
@@ -61,6 +62,9 @@ pub struct FileNames {
     glob_names: Vec<(usize, String)>,
     /// the module-level import entries the file used, by leaf (U1)
     used_imports: Vec<usize>,
+    /// each name found through a module-level import: its token and the
+    /// import's leaf (`mod.spec.closed`)
+    import_uses: Vec<(u32, usize)>,
     /// the file's block-level trait imports nothing named
     trait_imports: Vec<TraitImport>,
 }
@@ -228,6 +232,7 @@ fn resolve_world(mut world: World, threads: usize) -> Resolved {
         files[glob.file.0 as usize].diags.push(d);
     }
     exposure::report(&world, &mut files);
+    specs::report(&world, &mut files);
     // U1: each module-level entry that nothing used, read or named
     let mut used = std::mem::take(&mut world.imports.read);
     for f in &files {
@@ -386,6 +391,57 @@ impl Resolved {
                 visit(Some(*block), traits);
             }
         }
+    }
+
+    /// The traits a module's own imports bring into scope for methods.
+    pub fn module_traits(&self, module: ModuleId) -> Option<&HashSet<ItemId>> {
+        self.world.imports.method_traits.get(&module)
+    }
+
+    /// Whether `at` is in a spec outside every function body, where
+    /// nothing may resolve to what an implementation declares or imports
+    /// (`mod.spec.closed`, RFC 0051).
+    pub fn in_spec_signature(&self, file: FileId, at: Span) -> bool {
+        specs::in_spec_signature(&self.world, file, at)
+    }
+
+    /// Whether a member a trait supplies is out of reach of a spec of the
+    /// module: the trait is `"declared"` inside an implementation, or
+    /// `"imported"` only by imports written inside one (`mod.spec.closed`).
+    pub fn implementation_trait(&self, module: ModuleId, trait_id: ItemId) -> Option<&'static str> {
+        specs::implementation_trait(&self.world, module, trait_id)
+    }
+
+    /// `mod.spec.private` for the `impl` blocks written inside an
+    /// implementation and declared by no spec, each given with whether its
+    /// implementing type, as type checking reads it, has as its outermost
+    /// constructor a type declared inside an implementation.
+    pub fn private_impls(&self, blocks: &[(FileId, u32, bool)]) -> Vec<(FileId, Diagnostic)> {
+        specs::private_impls(&self.world, &self.files, blocks)
+    }
+
+    /// The outermost modules whose spec has an open item and that have no
+    /// implementation (`mod.spec.complete`): where each is declared, and its
+    /// name. A crate that has one is not built, tested or run.
+    pub fn incomplete_modules(&self) -> Vec<(FileId, Span, String)> {
+        specs::incomplete_modules(&self.world)
+    }
+
+    /// Whether a file is written inside an implementation (`mod.spec`).
+    pub fn inside_implementation(&self, file: FileId) -> bool {
+        specs::inside_implementation(&self.world, file)
+    }
+
+    /// For a field of an open struct of a spec: whether the spec lists it.
+    /// `None` for any other struct (`mod.spec.fields`).
+    pub fn listed_in_spec(&self, item: ItemId, field: &str) -> Option<bool> {
+        let &(file, node) = self.world.spec_declarations.get(&item)?;
+        let f = self.world.file(file);
+        Some(
+            package::fields_of(f.parsed.tree.node(node), &f.text)
+                .iter()
+                .any(|(name, _)| *name == field),
+        )
     }
 
     pub fn trait_in_scope(&self, file: FileId, at: Span, trait_id: ItemId) -> bool {

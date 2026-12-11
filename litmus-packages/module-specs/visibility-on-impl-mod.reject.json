@@ -1,0 +1,17 @@
+{
+  "question": "Is a visibility modifier on impl mod rejected?",
+  "spec": [
+    "mod.spec.syntax"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod arith {\n    pub fn next(x: u32) -> (r: u32)\n        needs(@(x < 100))\n        gives(@(r === x + 1));\n}\npub impl mod arith {\n    fn next(x: u32) -> (r: u32)\n        needs(@(x < 100))\n        gives(@(r === x + 1))\n    { x + 1 }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "an implementation block takes no visibility",
+    "stage": "syntax"
+  }
+}

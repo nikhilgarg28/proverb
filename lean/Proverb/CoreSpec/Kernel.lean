@@ -516,6 +516,29 @@ def primValue (pow : Option String) (i : Intrinsic) (ins : List (String × CTy K
   -- when `e` is outside the type.
   | .arith op mode, [(a, .int w true _), (b, .int w' sb _)], _ =>
     if mode == .proved || w == 0 then none else
+    -- `x & y`, `x | y` and `x ^ y` are the prelude's `Int.land`, `Int.lor`
+    -- and `Int.xor` of the operands, and `x >> n` is the floor
+    -- `Int.fdivNat x (pow 2 n)`; each keeps the magnitude within the bound
+    -- the operands meet (`Int.land_fits` and the rest).
+    let (domain, range) := intParts w true
+    let snd (v : String) := apps (c "PSigma.snd" [1, 0]) [embed domain, embed range, .var v]
+    let x := intModel w true a
+    let bits (f lemma : String) : Option KTm :=
+      if w != w' || !sb || mode != .wrapping then none else
+      let y := intModel w true b
+      some (apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, apps (c f) [x, y],
+        apps (c lemma) [.nat (w - 1), x, y, snd a, snd b]])
+    match op with
+    | .and => bits "Int.land" "Int.land_fits"
+    | .or => bits "Int.lor" "Int.lor_fits"
+    | .xor => bits "Int.xor" "Int.xor_fits"
+    | .shr =>
+      if sb || mode != .wrapping then none else
+      pow.map fun p =>
+        let q := two p (intModel w' false b)
+        apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, apps (c "Int.fdivNat") [x, q],
+          apps (c "Int.fdivNat_fits") [.nat (2 ^ (w - 1) - 1), q, x, snd a]]
+    | _ =>
     let lim : KTm := .nat (2 ^ w)
     let half : KTm := .nat (2 ^ (w - 1))
     let (x, y) := (intModel w true a, intModel w' sb b)
@@ -556,6 +579,29 @@ def primValue (pow : Option String) (i : Intrinsic) (ins : List (String × CTy K
       | .gt => blt y x
       | .ge => ble y x
   | .not, [(a, .bool)] => some (.app (c "Bool.not") (.var a))
+  -- `!x` is `Int.lnot x` signed, which keeps the magnitude
+  -- (`Int.lnot_fits`), and `x ^ (2^W - 1)` unsigned, below `2^W` as both
+  -- operands are (`Nat.xor_lt`).
+  | .not, [(a, .int w s _)] =>
+    if w == 0 then none else
+    let (domain, range) := intParts w s
+    let snd := apps (c "PSigma.snd" [1, 0]) [embed domain, embed range, .var a]
+    let x := intModel w s a
+    if s then
+      some (apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, apps (c "Int.lnot") [x],
+        apps (c "Int.lnot_fits") [.nat (2 ^ (w - 1) - 1), x, snd]])
+    else
+      let lim := 2 ^ w
+      let ones : KTm := .nat (lim - 1)
+      let yes := apps (c "Eq.refl" [1]) [c "Bool", c "Bool.true"]
+      let below := apps (c "Nat.ble.sound") [.app (c "Nat.succ") x, .nat lim,
+        apps (c "Nat.ble.complete") [x, .nat (lim - 1), snd]]
+      let e := apps (c "Nat.xor") [x, ones]
+      let pf := apps (c "Nat.xor_lt") [.nat w, x, ones, below,
+        apps (c "Nat.ble.sound") [.app (c "Nat.succ") ones, .nat lim, yes]]
+      let fits := apps (c "Nat.ble.sound") [e, .nat (lim - 1),
+        apps (c "Nat.ble.complete") [.app (c "Nat.succ") e, .nat lim, pf]]
+      some (apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, e, fits])
   | _, _ => none
 
 /-- The proposition a proved primitive owes (`core.check.prim`), over its
