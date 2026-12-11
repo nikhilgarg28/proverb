@@ -1,6 +1,5 @@
 conservative-extern/explicit-guard.accept.prvb: core accepts
 conservative-extern/nested-extern.accept.prvb: core accepts
-conservative-extern/ordinary-callback.reject.prvb: 2 left out
 conservative-extern/plain-public.accept.prvb: core accepts
 conservative-extern/plain-struct.accept.prvb: core accepts
 conservative-extern/private-callback.accept.prvb: 2 left out
@@ -32,14 +31,11 @@ fn-closure/move-closure-captures-borrow.reject.prvb: 1 left out
 fn-closure/move-closure-stored.accept.prvb: 1 left out
 fn-contract/index-by-needs.accept.prvb: core accepts
 fn-contract/perm-ambiguous.reject.prvb: 2 left out
-fn-pointer/fn-pointer-compare.reject.prvb: 1 left out
-fn-pointer/fn-pointer-contract.reject.prvb: 2 left out
 fn-pointer/fn-pointer-result-fact.reject.prvb: 1 left out
 fn-pointer/fn-pointer-table.accept.prvb: 1 left out
 gen-assoc/known-at-the-instance.accept.prvb: core accepts
 gen-assoc/linear-item-declared.accept.prvb: core accepts
 gen-assoc/one-type-two-arguments.accept.prvb: core accepts
-gen-impl/identity-differs.reject.prvb: 5 left out
 gen-impl/identity-matches.accept.prvb: 5 left out
 gen-impl/two-types.accept.prvb: core accepts
 gen-instance/generic-struct.accept.prvb: core accepts
@@ -167,7 +163,6 @@ static-mut/static-mut-no-permission.reject.prvb: 2 left out
 static-mut/static-mut-not-released.reject.prvb: 2 left out
 static-read/static-table.accept.prvb: 2 left out
 static-read/static-written.reject.prvb: 2 left out
-trust-abi/extern-fn-call-untrusted.reject.prvb: 1 left out
 trust-conditional/conditional-result-perm-unmatched.reject.prvb: 1 left out
 trust-conditional/conditional-result-perm.accept.prvb: 1 left out
 trust-import/import-without-trusted.reject.prvb: 1 left out

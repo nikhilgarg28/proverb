@@ -85,6 +85,16 @@ pub enum Mode {
     Mut,
 }
 
+impl Mode {
+    pub fn val() -> Self {
+        Mode::Val
+    }
+
+    pub fn is_val(&self) -> bool {
+        *self == Mode::Val
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TyParam {
     pub name: String,
@@ -103,6 +113,10 @@ pub struct TyParam {
 pub struct TraitRef {
     pub r#trait: PathId,
     pub args: Vec<TyId>,
+    /// Its logical arguments, at the trait's opaque index parameters
+    /// (`Tagged<a>`, `types.logical.opaque`): terms, outside selection.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub indices: Vec<TermId>,
     /// `Trait<.., N = U>`: each associated type the bound fixes, by name,
     /// in the order written.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -124,6 +138,11 @@ pub struct LogicalParam {
     pub name: String,
     pub ty: TyId,
     pub default: Option<Expr>,
+    /// Typed by an opaque index type (`k: Lifetime`), a type whose
+    /// representation is private (`types.logical.opaque`): elaboration
+    /// chooses how such an index is represented.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub opaque: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -179,6 +198,10 @@ pub struct FnDecl {
     pub params: Vec<Param>,
     pub needs: Vec<Need>,
     pub ret: TyId,
+    /// An accessor's result mode, `-> &T` or `-> &mut T` (`fn.accessor`):
+    /// its body yields a place. `val` for every other function.
+    #[serde(default = "Mode::val", skip_serializing_if = "Mode::is_val")]
+    pub ret_mode: Mode,
     /// The name of the result in `gives`, `-> (r: T)`.
     pub result: Option<LocalId>,
     /// The names of the result's parts, `-> (q: u32, rem: u32)`: the
@@ -216,8 +239,9 @@ pub struct StructDecl {
     pub fields: Vec<FieldDecl>,
     /// Declared `struct Name(..)` (RFC 0025): fields `0`, `1`, ..
     pub tuple: bool,
-    /// Where a field's type names fields, `small: @(n < 100)`: one local
-    /// per field, in order, which the terms of the field types read.
+    /// One local per index, in order, then, where a field's type names
+    /// fields (`small: @(n < 100)`), one local per field, in order: the
+    /// terms of the field types read them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub locals: Vec<LocalDecl>,
     pub logical: bool,
@@ -265,6 +289,12 @@ pub struct PermDecl {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TraitDecl {
     pub type_params: Vec<TyParam>,
+    /// Its opaque index parameters (`trait Tagged<by: AllocId>`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub indices: Vec<LogicalParam>,
+    /// One local per index, in order, which the terms of its types read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locals: Vec<LocalDecl>,
     /// Its `where` predicates on types other than its parameters.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub wheres: Vec<WhereBound>,
@@ -305,6 +335,12 @@ pub struct AssocValue {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ImplDecl {
     pub type_params: Vec<TyParam>,
+    /// Its logical index parameters, `impl<k: Lifetime, T> Ref<k, T>`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub indices: Vec<LogicalParam>,
+    /// One local per index, in order, which the terms of its types read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locals: Vec<LocalDecl>,
     /// Its `where` predicates on types other than its parameters.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub wheres: Vec<WhereBound>,
@@ -415,6 +451,10 @@ pub enum ImplRef {
     Impl {
         path: PathId,
         args: Vec<TyId>,
+        /// Its arguments at its opaque index parameters
+        /// (`types.logical.opaque`), which `args` leaves out.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        indices: Vec<TermId>,
         impls: Vec<ImplRef>,
     },
     /// A bound in scope, or one it implies: the requirement as met, in the
@@ -1020,6 +1060,7 @@ mod tests {
                 params: vec![],
                 needs: vec![],
                 ret: unit,
+                ret_mode: Mode::Val,
                 result: None,
                 result_parts: Vec::new(),
                 gives: vec![],

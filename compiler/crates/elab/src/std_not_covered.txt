@@ -1,16 +1,9 @@
-type std::lifetime::Lifetime	elaboration: a logical value of this type is not supported yet
-type std::lifetime::Ref	typed trees: a declaration with a logical or const parameter
-type std::lifetime::RefMut	typed trees: a declaration with a logical or const parameter
-type std::perm::Asset	typed trees: a declaration with bounds on its parameters
-trait std::ops::Index	uses: it uses `std::ops::Index::index`, which is not covered
-trait std::ops::IndexMut	uses: it uses `std::ops::Index`, which is not covered
-impl std::lifetime::Ref	typed trees: a declaration with a logical or const parameter
-impl std::lifetime::Ref	typed trees: a declaration with a logical or const parameter
-impl std::lifetime::RefMut	typed trees: a declaration with a logical or const parameter
+impl std::lifetime::Ref	uses: it uses `std::lifetime::Ref::get`, which is not covered
+impl std::lifetime::Ref	uses: it uses `std::lifetime::Ref::deref`, which is not covered
+impl std::lifetime::RefMut	uses: it uses `std::lifetime::RefMut::deref_mut`, which is not covered
 impl std::lifetime::State	uses: it uses `std::lifetime::State::end_frame`, which is not covered
 impl std::ops::impl#ab6868c8	uses: it uses `std::ops::impl#ab6868c8::fail`, which is not covered
 impl std::ops::impl#a0950f3d	elaboration: a logical member at a type without a model is not supported yet
-impl std::option::Option	uses: it uses `std::option::Option::get`, which is not covered
 impl std::option::impl#c52c4bda	uses: it uses `std::option::impl#c52c4bda::cmp`, which is not covered
 impl std::perm::impl#732b7a33	typed trees: a declaration with a logical or const parameter
 impl std::prim::impl#c8a5a79e	uses: it uses `std::prim::impl#c8a5a79e::from_le_bytes`, which is not covered
@@ -26,36 +19,30 @@ impl std::prim::impl#cc8a0676	uses: it uses `std::prim::impl#cc8a0676::from_le_b
 impl std::prim::impl#3c1b1ee5	uses: it uses `std::prim::impl#3c1b1ee5::from_le_bytes`, which is not covered
 impl std::prim::impl#68b25713	uses: it uses `std::prim::impl#68b25713::from_le_bytes`, which is not covered
 impl std::result::impl#d61a4844	uses: it uses `std::result::impl#d61a4844::cmp`, which is not covered
-fn std::lifetime::read	typed trees: a declaration with a logical or const parameter
-fn std::lifetime::Ref::get	typed trees: a declaration with a logical or const parameter
-fn std::lifetime::Ref::deref	typed trees: a declaration with a logical or const parameter
+fn std::lifetime::read	typed trees: a call this stage did not resolve to a function
+fn std::lifetime::Ref::get	typed trees: a call this stage did not resolve to a function
+fn std::lifetime::Ref::deref	typed trees: a call this stage did not resolve to a function
 fn std::lifetime::begin_shared	typed trees: a type parameter out of place
-fn std::lifetime::end_shared	typed trees: a declaration with a logical or const parameter
-fn std::lifetime::RefMut::deref_mut	typed trees: a declaration with a logical or const parameter
-fn std::lifetime::RefMut::freeze	typed trees: a declaration with a logical or const parameter
+fn std::lifetime::end_shared	typed trees: a proposition named by its declaration
+fn std::lifetime::RefMut::deref_mut	elaboration: a logical value of this type is not supported yet
 fn std::lifetime::begin_mutable	typed trees: a type parameter out of place
-fn std::lifetime::end_mutable	typed trees: a declaration with a logical or const parameter
+fn std::lifetime::end_mutable	typed trees: a proposition named by its declaration
 fn std::lifetime::State::end_frame	typed trees: a type this stage does not check yet
 fn std::lifetime::new_live	typed trees: a type of the standard library's permissions
 fn std::lifetime::end_live	typed trees: a type of the standard library's permissions
-fn std::lifetime::certify_death	typed trees: a type of the standard library's permissions
-fn std::lifetime::end_with_proof	typed trees: a type of the standard library's permissions
-fn std::ops::Index::in_bounds	uses: it uses `std::ops::Index`, which is not covered
-fn std::ops::Index::index_value	uses: it uses `std::ops::Index`, which is not covered
-fn std::ops::Index::index	typed trees: an accessor
-fn std::ops::IndexMut::index_mut	typed trees: an accessor
+fn std::lifetime::certify_death	typed trees: a proposition named by its declaration
+fn std::lifetime::end_with_proof	typed trees: a proposition named by its declaration
 fn std::ops::impl#ab6868c8::weaken	uses: it uses `std::ops::impl#ab6868c8`, which is not covered
 fn std::ops::impl#ab6868c8::fail	the chapter 13 checker: std::ops::impl#ab6868c8::fail does not have the signature of std::ops::Assurance::fail
 fn std::ops::impl#a0950f3d::weaken	uses: it uses `std::ops::impl#a0950f3d`, which is not covered
 fn std::ops::impl#a0950f3d::fail	uses: it uses `std::ops::impl#a0950f3d`, which is not covered
-fn std::option::Option::get	typed trees: an accessor
 fn std::option::impl#c52c4bda::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::perm::impl#732b7a33::create	typed trees: a type this stage does not check yet
-fn std::perm::impl#732b7a33::validate	typed trees: a type of the standard library's permissions
-fn std::perm::impl#732b7a33::split	typed trees: a type of the standard library's permissions
-fn std::perm::impl#732b7a33::join	typed trees: a type of the standard library's permissions
-fn std::perm::impl#732b7a33::update	typed trees: a type of the standard library's permissions
-fn std::perm::impl#732b7a33::validate_two	typed trees: a type of the standard library's permissions
+fn std::perm::impl#732b7a33::validate	elaboration: an index term that is not a parameter is not supported yet
+fn std::perm::impl#732b7a33::split	elaboration: an index term that is not a parameter is not supported yet
+fn std::perm::impl#732b7a33::join	elaboration: an index term that is not a parameter is not supported yet
+fn std::perm::impl#732b7a33::update	elaboration: an index term that is not a parameter is not supported yet
+fn std::perm::impl#732b7a33::validate_two	elaboration: an index term that is not a parameter is not supported yet
 fn std::prim::impl#c8a5a79e::from_le_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#c8a5a79e::from_be_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#c8a5a79e::to_le_bytes	elaboration: the model of a value of this type is not supported yet

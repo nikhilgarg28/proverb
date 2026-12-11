@@ -22,7 +22,7 @@ use crate::ty::{Kind, Std, Ty, View};
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, Resolved};
 use proverb_syntax::{Kind as K, Node};
 use proverb_typed as t;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 mod logic;
 
@@ -157,6 +157,8 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
     let mut e = Emit::new(resolved, sigs, &empty, &scope, tr.file);
     e.equalities = &tr.equalities;
     let path = e.path(item_path(resolved, id));
+    // its opaque indices: locals, which its bounds name
+    let indices = e.opaque_indices(decl, &tr.generics)?;
     let mut supertraits = Vec::new();
     let mut own = Vec::new();
     for b in &tr.bounds {
@@ -199,8 +201,11 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
         let name = sigs.fns[m.0 as usize].name.clone();
         members.push((name, e.path(fn_path(resolved, sigs, m))));
     }
+    let locals = std::mem::take(&mut e.locals);
     let kind = t::DeclKind::Trait(t::TraitDecl {
         type_params,
+        indices,
+        locals,
         wheres,
         supertraits,
         assocs,
@@ -233,6 +238,8 @@ pub fn emit_impl(
     let mut e = Emit::new(resolved, sigs, &empty, &imp.generics, imp.file);
     e.equalities = &imp.equalities;
     let path = e.path(impl_path(resolved, sigs, id));
+    // its opaque indices: locals, which its types name
+    let indices = e.opaque_indices(decl, &imp.generics)?;
     let (type_params, wheres) = e.type_params(decl, &imp.generics, &imp.bounds, false)?;
     let r#trait = match &imp.interface {
         None => None,
@@ -240,13 +247,14 @@ pub fn emit_impl(
             let Some(arguments) = imp.interface_args.clone() else {
                 return unsupported(decl, "an implementation of a trait with logical arguments");
             };
-            Some(e.trait_ref(
+            Some(e.trait_ref_at(
                 decl,
                 &crate::items::TraitApplication {
                     interface: *interface,
                     receiver: imp.self_ty,
                     arguments,
                 },
+                &imp.interface_indices,
             )?)
         }
         Some(_) => {
@@ -322,8 +330,11 @@ pub fn emit_impl(
         };
         where_impls.push(e.impl_ref(decl, found)?);
     }
+    let locals = std::mem::take(&mut e.locals);
     let kind = t::DeclKind::Impl(t::ImplDecl {
         type_params,
+        indices,
+        locals,
         wheres,
         where_impls,
         r#trait,
@@ -369,6 +380,9 @@ struct Emit<'a> {
     /// the tail `v # (p)` of the `else` block being emitted, with the
     /// loop's `gives`, and the entries it passes once emitted
     exit_tail: Option<(u32, Option<Node<'a>>)>,
+    /// In an accessor's body, the expressions whose place it yields: each
+    /// is emitted as the place, not read (`fn.accessor`).
+    yields: HashSet<u32>,
     exit_entries: Vec<t::Entry>,
     /// the bindings `Tr<N = U>` of the declaration's bounds
     equalities: &'a [crate::items::Equality],
@@ -473,6 +487,7 @@ impl<'a> Emit<'a> {
             loop_binds: None,
             loop_gives_nodes: Vec::new(),
             exit_tail: None,
+            yields: HashSet::default(),
             exit_entries: Vec::new(),
             equalities: &[],
         }
@@ -531,6 +546,53 @@ impl<'a> Emit<'a> {
         tys.iter().map(|ty| self.ty_in(at, *ty, args)).collect()
     }
 
+    /// The type of an index typed by the opaque logical type `item`
+    /// (`types.logical.opaque`): `Lifetime`, `AllocId`.
+    fn opaque_ty(&mut self, at: Node<'_>, item: ItemId) -> R<t::TyId> {
+        if self
+            .sigs
+            .adts
+            .get(&item)
+            .is_none_or(|a| !a.generics.is_empty())
+        {
+            return unsupported(at, "an opaque index type with parameters");
+        }
+        let path = self.path(item_path(self.resolved, item));
+        Ok(self.intern(t::Ty::Adt {
+            path,
+            args: Vec::new(),
+            indices: Vec::new(),
+        }))
+    }
+
+    /// The index term the typer's argument `part` of an opaque logical
+    /// parameter stands for: a logical parameter in scope.
+    fn index_arg(&mut self, at: Node<'_>, part: Ty) -> R<t::TermId> {
+        let term = self.index_expr(at, part)?;
+        let id = t::TermId(self.terms.len() as u32);
+        self.terms.push(term);
+        Ok(id)
+    }
+
+    fn index_expr(&mut self, at: Node<'_>, part: Ty) -> R<t::Expr> {
+        let Kind::Param(i) = self.view.kind(part) else {
+            return unsupported(at, "an index that is not a parameter in scope");
+        };
+        let Some(g) = self.generics.get(i as usize) else {
+            return unsupported(at, "a type parameter out of place");
+        };
+        let Some(&local) = self.local_index.get(&g.decl) else {
+            return unsupported(at, "an index parameter out of place");
+        };
+        let ty = self.locals[local.0 as usize].ty;
+        Ok(t::Expr {
+            node: t::NodeId(g.decl),
+            ty,
+            role: t::Role::Term,
+            kind: t::ExprKind::Local(local),
+        })
+    }
+
     fn ty_in(&mut self, at: Node<'_>, ty: Ty, args: Option<&[t::TyId]>) -> R<t::TyId> {
         let out = match self.view.kind(ty) {
             Kind::Int(i) => t::Ty::Int(int_ty(i)),
@@ -549,6 +611,31 @@ impl<'a> Emit<'a> {
                 param: self.ty_in(at, a, args)?,
                 ret: self.ty_in(at, b, args)?,
             },
+            Kind::Lent(..) => {
+                return unsupported(at, "a lent parameter outside a function pointer");
+            }
+            Kind::FnPtr(_, _, true) => {
+                return unsupported(at, "an `extern fn` pointer type");
+            }
+            Kind::FnPtr(l, r, false) => {
+                let parts = self.view.list(l).to_vec();
+                let mut modes = Vec::with_capacity(parts.len());
+                let mut params = Vec::with_capacity(parts.len());
+                for p in parts {
+                    let (m, p) = match self.view.kind(p) {
+                        Kind::Lent(p, true) => (t::Mode::Mut, p),
+                        Kind::Lent(p, false) => (t::Mode::Shr, p),
+                        _ => (t::Mode::Val, p),
+                    };
+                    modes.push(m);
+                    params.push(self.ty_in(at, p, args)?);
+                }
+                t::Ty::FnPtr {
+                    modes,
+                    params,
+                    ret: self.ty_in(at, r, args)?,
+                }
+            }
             Kind::Tuple(l) => {
                 let parts = self.view.list(l).to_vec();
                 t::Ty::Tuple(self.ty_list_in(at, &parts, args)?)
@@ -561,10 +648,31 @@ impl<'a> Emit<'a> {
             Kind::Slice(elem) => t::Ty::Slice(self.ty_in(at, elem, args)?),
             Kind::Adt(item, l) => {
                 let parts = self.view.list(l).to_vec();
+                // an opaque logical parameter's argument is an index term,
+                // outside type identity (`types.logical.opaque`)
+                let opaque: Vec<bool> = match self.sigs.adts.get(&item) {
+                    Some(adt) if adt.generics.len() == parts.len() => adt
+                        .generics
+                        .iter()
+                        .map(|g| g.kind == GenericKind::Logical && g.opaque_index.is_some())
+                        .collect(),
+                    _ => vec![false; parts.len()],
+                };
+                let (mut types, mut indices) = (Vec::new(), Vec::new());
+                for (part, opaque) in parts.into_iter().zip(opaque) {
+                    if opaque {
+                        if args.is_some() {
+                            return unsupported(at, "an index argument of a signature's type");
+                        }
+                        indices.push(self.index_arg(at, part)?);
+                    } else {
+                        types.push(self.ty_in(at, part, args)?);
+                    }
+                }
                 t::Ty::Adt {
                     path: self.path(item_path(self.resolved, item)),
-                    args: self.ty_list_in(at, &parts, args)?,
-                    indices: Vec::new(),
+                    args: types,
+                    indices,
                 }
             }
             Kind::Std(Std::Ptr, l) => {
@@ -599,6 +707,16 @@ impl<'a> Emit<'a> {
                 args: Vec::new(),
                 indices: Vec::new(),
             },
+            // `Alive(k)` (`life.types`): its index, the lifetime key
+            Kind::Std(Std::Alive, l) => {
+                let key = self.view.list(l)[0];
+                let index = self.index_arg(at, key)?;
+                t::Ty::Adt {
+                    path: self.path("std::lifetime::Alive".to_string()),
+                    args: Vec::new(),
+                    indices: vec![index],
+                }
+            }
             Kind::Std(..) => {
                 return unsupported(at, "a type of the standard library's permissions");
             }
@@ -655,11 +773,13 @@ impl<'a> Emit<'a> {
     fn is_copy(&self, ty: Ty) -> bool {
         match self.view.kind(ty) {
             Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char | Kind::Never => true,
-            Kind::Std(Std::Ptr, _) => true,
+            Kind::Std(Std::Ptr, _) | Kind::FnPtr(..) => true,
             Kind::Tuple(l) => self.view.list(l).iter().all(|t| self.is_copy(*t)),
             Kind::Array(elem, _) => self.is_copy(elem),
             Kind::Adt(item, _) => self.sigs.adts.get(&item).is_some_and(|a| a.copy),
-            Kind::Param(i) => self.generics[i as usize].copy,
+            // a type a pattern opened (after the declaration's own
+            // generics) is not `Copy`: a binder's `Copy` bound is not built
+            Kind::Param(i) => self.generics.get(i as usize).is_some_and(|g| g.copy),
             _ => false,
         }
     }
@@ -687,10 +807,9 @@ impl<'a> Emit<'a> {
         if !f.record_needs.is_empty() || !f.record_gives.is_empty() {
             return unsupported(decl, "a deed record in `needs` or `gives`");
         }
-        let (type_params, wheres) = self.type_params(decl, &f.generics, &f.bounds, true)?;
         let tree = &self.resolved.world.file(self.file).parsed.tree;
-        // the logical parameters, `<p: Prop>`: locals at their types, which
-        // the signature's terms name
+        // the logical parameters, `<p: Prop>`, `<k: Lifetime>`: locals at
+        // their types, which the signature's types and terms name
         let mut generic = Vec::new();
         for (g, lt) in f.generics.iter().zip(&f.logical_tys) {
             if g.kind != GenericKind::Logical {
@@ -699,13 +818,17 @@ impl<'a> Emit<'a> {
             if g.default.is_some() {
                 return unsupported(decl, "a logical parameter with a default");
             }
-            let Some(lt) = lt else {
-                return unsupported(decl, "a declaration with a logical index parameter");
+            let ty = match (lt, g.opaque_index) {
+                (_, Some(item)) => self.opaque_ty(decl, item)?,
+                (Some(lt), None) => self.ty(decl, *lt)?,
+                (None, None) => {
+                    return unsupported(decl, "a declaration with a logical index parameter");
+                }
             };
-            let ty = self.ty(decl, *lt)?;
             let local = self.declare(tree.node(g.decl), &g.name, ty, false);
             generic.push((local, None));
         }
+        let (type_params, wheres) = self.type_params(decl, &f.generics, &f.bounds, true)?;
         let mut params = Vec::new();
         if let Some((m, token)) = f.receiver {
             let Some(self_ty) = f.written_receiver.or(f.self_ty) else {
@@ -745,19 +868,23 @@ impl<'a> Emit<'a> {
                 ty,
             });
         }
-        if f.ret_mode != Mode::Val {
-            return unsupported(decl, "an accessor");
+        // an accessor's body yields a place: its tails and returns are
+        // places, not reads
+        let ret_mode = mode(f.ret_mode);
+        if ret_mode != t::Mode::Val
+            && let Some(block) = decl.child(K::Block)
+        {
+            yielded(block, &mut self.yields);
+            returned(block, &mut self.yields);
         }
         // a written result type: a proof type takes its proposition from it
         let written_ret = decl
             .child(K::Ret)
             .and_then(|r| r.children().find(|c| crate::items::is_type_node(c.kind())));
-        let ret = match written_ret {
-            Some(written) => self.written_ty(written, f.ret)?,
-            None => self.ty(decl, f.ret)?,
-        };
+        // the result, each named part as written and in scope in the parts
+        // after it (`-> (at: Asset<C>, deed: Deed<C>(at, s))`)
+        let (ret, result, result_parts) = self.result(decl, f.ret, written_ret)?;
         let needs = self.needs(decl, f)?;
-        let (result, result_parts) = self.result(decl, ret)?;
         let gives = self.gives(decl, f)?;
         // `#[decreases(e)]`: the measure, logical code over the parameters
         // (`logic.fn.total`)
@@ -788,6 +915,7 @@ impl<'a> Emit<'a> {
             params,
             needs,
             ret,
+            ret_mode,
             result,
             result_parts,
             gives,
@@ -847,33 +975,52 @@ impl<'a> Emit<'a> {
 
     /// The named result, `-> (r: T)`, or its named parts, `-> (q: u32,
     /// rem: u32)`: locals the `gives` entries may use.
-    fn result(&mut self, decl: Node<'a>, ret: t::TyId) -> R<(Option<t::LocalId>, Vec<t::LocalId>)> {
+    fn result(
+        &mut self,
+        decl: Node<'a>,
+        ret: Ty,
+        written: Option<Node<'a>>,
+    ) -> R<(t::TyId, Option<t::LocalId>, Vec<t::LocalId>)> {
         let Some(named) = decl.child(K::Ret).and_then(|r| r.child(K::NamedRet)) else {
-            return Ok((None, Vec::new()));
+            let ret = match written {
+                Some(w) => self.written_ty(w, ret)?,
+                None => self.ty(decl, ret)?,
+            };
+            return Ok((ret, None, Vec::new()));
         };
-        let names: Vec<Node<'a>> = named
+        let params: Vec<(Node<'a>, Option<Node<'a>>)> = named
             .children()
             .filter(|c| c.kind() == K::Param)
-            .filter_map(|p| p.child(K::Ident))
+            .filter_map(|p| {
+                let ty = p.children().find(|c| crate::items::is_type_node(c.kind()));
+                p.child(K::Ident).map(|name| (name, ty))
+            })
             .collect();
-        if let [name] = names[..] {
-            return Ok((
-                Some(self.declare(name, name.text(self.text), ret, false)),
-                Vec::new(),
-            ));
-        }
-        let t::Ty::Tuple(parts) = self.tys[ret.0 as usize].clone() else {
-            return unsupported(named, "a result with names for parts it does not have");
+        let part = |e: &mut Self, at: Node<'a>, w: Option<Node<'a>>, ty: Ty| match w {
+            Some(w) => e.written_ty(w, ty),
+            None => e.ty(at, ty),
         };
-        if parts.len() != names.len() {
-            return unsupported(named, "a result with names for parts it does not have");
+        if let [(name, w)] = params[..] {
+            let ty = part(self, decl, w, ret)?;
+            let local = self.declare(name, name.text(self.text), ty, false);
+            return Ok((ty, Some(local), Vec::new()));
         }
-        let locals = names
-            .iter()
-            .zip(parts)
-            .map(|(name, ty)| self.declare(*name, name.text(self.text), ty, false))
-            .collect();
-        Ok((None, locals))
+        let parts = match self.view.kind(ret) {
+            Kind::Tuple(l) if self.view.list(l).len() == params.len() => self.view.list(l).to_vec(),
+            _ => {
+                // the result's own type says first why it is not emitted
+                self.ty(decl, ret)?;
+                return unsupported(named, "a result with names for parts it does not have");
+            }
+        };
+        let mut tys = Vec::new();
+        let mut locals = Vec::new();
+        for ((name, w), ty) in params.into_iter().zip(parts) {
+            let ty = part(self, decl, w, ty)?;
+            tys.push(ty);
+            locals.push(self.declare(name, name.text(self.text), ty, false));
+        }
+        Ok((self.intern(t::Ty::Tuple(tys)), None, locals))
     }
 
     /// One entry of `needs` or `gives`: its local, mode and type.
@@ -943,6 +1090,34 @@ impl<'a> Emit<'a> {
         Ok((mode(e.mode), ty))
     }
 
+    /// The opaque logical parameters (`k: Lifetime`) among `generics`, each
+    /// declared a local at its type.
+    fn opaque_indices(
+        &mut self,
+        decl: Node<'_>,
+        generics: &[crate::items::Generic],
+    ) -> R<Vec<t::LogicalParam>> {
+        let mut out = Vec::new();
+        for g in generics {
+            let (GenericKind::Logical, Some(item)) = (g.kind, g.opaque_index) else {
+                continue;
+            };
+            if g.default.is_some() {
+                return unsupported(decl, "a logical parameter with a default");
+            }
+            let ty = self.opaque_ty(decl, item)?;
+            let token = self.resolved.world.file(self.file).parsed.tree.node(g.decl);
+            self.declare(token, &g.name, ty, false);
+            out.push(t::LogicalParam {
+                name: g.name.clone(),
+                ty,
+                default: None,
+                opaque: true,
+            });
+        }
+        Ok(out)
+    }
+
     /// The type parameters in scope, each with the bounds whose receiver
     /// it is, in declaration order.
     fn type_params(
@@ -957,7 +1132,10 @@ impl<'a> Emit<'a> {
         // a generic's position among the type parameters
         let mut position = Vec::new();
         for g in generics {
-            if logical_ok && g.kind == GenericKind::Logical && g.opaque_index.is_none() {
+            // a logical parameter is not a type parameter: a function's
+            // are locals, an opaque index (`k: Lifetime`) is an index of
+            // any declaration (`types.logical.opaque`)
+            if g.kind == GenericKind::Logical && (logical_ok || g.opaque_index.is_some()) {
                 position.push(None);
                 continue;
             }
@@ -999,8 +1177,56 @@ impl<'a> Emit<'a> {
     }
 
     fn trait_ref(&mut self, at: Node<'_>, b: &crate::items::TraitApplication) -> R<t::TraitRef> {
+        self.trait_ref_at(at, b, &[])
+    }
+
+    /// The typed bound `b`. Its arguments at the trait's opaque index
+    /// parameters (`types.logical.opaque`) are its index terms: in place
+    /// in `b`'s arguments when they hold every position, else `indices`
+    /// (an implementation's head, whose arguments omit them).
+    fn trait_ref_at(
+        &mut self,
+        at: Node<'_>,
+        b: &crate::items::TraitApplication,
+        indices: &[Ty],
+    ) -> R<t::TraitRef> {
         let r#trait = self.path(item_path(self.resolved, b.interface));
-        let args = self.ty_list(at, &b.arguments)?;
+        let generics = self
+            .sigs
+            .traits
+            .get(&b.interface)
+            .map_or(&[][..], |tr| &tr.generics[..]);
+        let logical = generics
+            .iter()
+            .filter(|g| g.kind == GenericKind::Logical)
+            .count();
+        let (mut args, mut terms) = (Vec::new(), Vec::new());
+        if logical > 0 && b.arguments.len() == generics.len() {
+            for (g, &a) in generics.iter().zip(&b.arguments) {
+                match (g.kind, g.opaque_index) {
+                    (GenericKind::Logical, Some(_)) => terms.push(self.index_arg(at, a)?),
+                    (GenericKind::Logical, None) => {
+                        return unsupported(at, "a bound with a logical argument");
+                    }
+                    _ => args.push(self.ty(at, a)?),
+                }
+            }
+        } else {
+            args = self.ty_list(at, &b.arguments)?;
+            if indices.len() != logical {
+                return unsupported(at, "a bound with a logical argument");
+            }
+            for (g, &a) in generics
+                .iter()
+                .filter(|g| g.kind == GenericKind::Logical)
+                .zip(indices)
+            {
+                if g.opaque_index.is_none() {
+                    return unsupported(at, "a bound with a logical argument");
+                }
+                terms.push(self.index_arg(at, a)?);
+            }
+        }
         // the bindings written on this bound: equalities whose projection
         // is a member of its trait at its receiver and arguments
         let mut bindings = Vec::new();
@@ -1028,6 +1254,7 @@ impl<'a> Emit<'a> {
         Ok(t::TraitRef {
             r#trait,
             args,
+            indices: terms,
             bindings,
         })
     }
@@ -1039,14 +1266,28 @@ impl<'a> Emit<'a> {
                 let receiver = self.ty(at, b.receiver)?;
                 t::ImplRef::Bound(r, receiver)
             }
-            CallImpl::Impl { id, args, nested } => t::ImplRef::Impl {
-                path: self.path(impl_path(self.resolved, self.sigs, *id)),
-                args: self.ty_list(at, args)?,
-                impls: nested
-                    .iter()
-                    .map(|c| self.impl_ref(at, c))
-                    .collect::<R<Vec<_>>>()?,
-            },
+            CallImpl::Impl { id, args, nested } => {
+                // an opaque index parameter's argument is a term
+                let generics = &self.sigs.impls[id.0 as usize].generics;
+                let (mut types, mut indices) = (Vec::new(), Vec::new());
+                for (i, &a) in args.iter().enumerate() {
+                    match generics.get(i) {
+                        Some(g) if g.kind == GenericKind::Logical && g.opaque_index.is_some() => {
+                            indices.push(self.index_arg(at, a)?);
+                        }
+                        _ => types.push(self.ty(at, a)?),
+                    }
+                }
+                t::ImplRef::Impl {
+                    path: self.path(impl_path(self.resolved, self.sigs, *id)),
+                    args: types,
+                    indices,
+                    impls: nested
+                        .iter()
+                        .map(|c| self.impl_ref(at, c))
+                        .collect::<R<Vec<_>>>()?,
+                }
+            }
         })
     }
 
@@ -1110,6 +1351,22 @@ impl<'a> Emit<'a> {
         let mut logical = Vec::new();
         for (i, g) in sig.generics.iter().enumerate() {
             if g.kind != GenericKind::Logical {
+                continue;
+            }
+            // an opaque index: the parameter in scope the call's types fix
+            // it to, else a hole at its type
+            if let Some(opaque) = g.opaque_index {
+                let ty = self.opaque_ty(n, opaque)?;
+                let known = match call.arguments.get(i) {
+                    Some(&a) => self.index_expr(n, a).ok(),
+                    None => None,
+                };
+                logical.push(known.unwrap_or(t::Expr {
+                    node: t::NodeId(n.index()),
+                    ty,
+                    role: t::Role::Term,
+                    kind: t::ExprKind::Hole,
+                }));
                 continue;
             }
             let Some(Some(lt)) = sig.logical_tys.get(i) else {
@@ -1840,8 +2097,12 @@ impl<'a> Emit<'a> {
             return self.value(v);
         }
         let e = self.expr(n)?;
-        // a proof is not moved or copied, nor a proposition: each is a term
-        if !self.place_expr(n) || matches!(e.role, t::Role::Proof | t::Role::Prop) {
+        // a proof is not moved or copied, nor a proposition: each is a term;
+        // nor is the place an accessor yields
+        if self.yields.contains(&n.index())
+            || !self.place_expr(n)
+            || matches!(e.role, t::Role::Proof | t::Role::Prop)
+        {
             return Ok(e);
         }
         let ty = self.body.exprs.get(&n.index()).copied();
@@ -1947,6 +2208,17 @@ impl<'a> Emit<'a> {
                     Some(&id) => t::ExprKind::Local(id),
                     None => return unsupported(n, "a name bound outside this function"),
                 },
+                // a function's address (`fn.pointer.from`): the use was
+                // recorded as a call is
+                _ if self.body.calls.contains_key(&n.index())
+                    && self
+                        .body
+                        .exprs
+                        .get(&n.index())
+                        .is_some_and(|&t| matches!(self.view.kind(t), Kind::FnPtr(..))) =>
+                {
+                    t::ExprKind::FnItem(self.any_callee(n)?.1)
+                }
                 _ => match self.variant_def(n) {
                     Some(Def::Variant(id, v)) => {
                         let variant = &self.sigs.adts[&id].variants[v as usize];
@@ -3418,6 +3690,41 @@ impl<'a> Emit<'a> {
                 fields,
             });
         }
+        // through a function pointer (`fn.pointer.call`)
+        if let Some(f) = n.children().find(|c| !c.is_token())
+            && let Some(&ty) = self.body.exprs.get(&f.index())
+            && let Kind::FnPtr(params, _, ext) = self.view.kind(ty)
+        {
+            if ext {
+                return unsupported(n, "a call through an `extern fn` pointer");
+            }
+            let modes: Vec<Mode> = self
+                .view
+                .list(params)
+                .iter()
+                .map(|&p| match self.view.kind(p) {
+                    Kind::Lent(_, true) => Mode::Mut,
+                    Kind::Lent(_, false) => Mode::Shr,
+                    _ => Mode::Val,
+                })
+                .collect();
+            let written: Vec<Node<'a>> = match n.child(K::Args) {
+                Some(list) => list.children().filter(|c| !c.is_token()).collect(),
+                None => Vec::new(),
+            };
+            if written.len() != modes.len() {
+                return unsupported(n, "a call with a different number of arguments");
+            }
+            let args = written
+                .into_iter()
+                .zip(modes)
+                .map(|(a, m)| self.argument(a, m))
+                .collect::<R<Vec<_>>>()?;
+            return Ok(t::ExprKind::CallPtr {
+                f: Box::new(self.value(f)?),
+                args,
+            });
+        }
         let (sig, callee) = self.callee(n)?;
         let args_node = n.child(K::Args).ok_or_else(|| Unsupported {
             node: n.index(),
@@ -3849,25 +4156,14 @@ pub fn emit_adt(
         adt.file,
     );
     let path = e.path(item_path(resolved, item));
-    let mut type_params = Vec::new();
-    for g in &adt.generics {
-        if g.kind != GenericKind::Type {
-            return unsupported(decl, "a declaration with a logical or const parameter");
-        }
-        let default = match sigs.defaults.get(&(adt.file, g.decl)) {
-            Some(&ty) => Some(e.ty(decl, ty)?),
-            None => None,
-        };
-        type_params.push(t::TyParam {
-            name: g.name.clone(),
-            bounds: Vec::new(),
-            default,
-            maybe_linear: g.maybe_linear,
-            copy: g.copy,
-        });
-    }
-    if !adt.bounds.is_empty() {
-        return unsupported(decl, "a declaration with bounds on its parameters");
+    // its opaque indices (`types.logical.opaque`): locals first, which the
+    // field types may name
+    let indices = e.opaque_indices(decl, &adt.generics)?;
+    // each parameter with the bounds whose receiver it is (`Asset<C:
+    // Charter>`); a bound on another type has no place in a type's tree
+    let (type_params, wheres) = e.type_params(decl, &adt.generics, &adt.bounds, false)?;
+    if !wheres.is_empty() {
+        return unsupported(decl, "a type whose `where` bounds are on other types");
     }
     let kind = match adt.kind {
         crate::items::AdtKind::Struct => {
@@ -3914,7 +4210,7 @@ pub fn emit_adt(
             if dependent {
                 for (i, f) in adt.fields.iter().enumerate() {
                     if f.proof {
-                        e.locals[i].ty = out[i].ty;
+                        e.locals[indices.len() + i].ty = out[i].ty;
                     }
                 }
             }
@@ -3922,7 +4218,7 @@ pub fn emit_adt(
             let locals = std::mem::take(&mut e.locals);
             t::DeclKind::Struct(t::StructDecl {
                 type_params,
-                indices: Vec::new(),
+                indices,
                 fields,
                 tuple: adt.tuple,
                 locals,
@@ -4110,5 +4406,66 @@ fn fully_named(p: &t::Pat) -> bool {
             rest: false,
         } => fields.iter().all(|(_, q)| fully_named(q)),
         _ => false,
+    }
+}
+
+/// The expressions whose value is the value of `n`: through blocks'
+/// tails, parentheses and the branches of `if` and `match`.
+fn yielded<'a>(n: Node<'a>, out: &mut HashSet<u32>) {
+    fn inner<'a>(n: Node<'a>) -> Option<Node<'a>> {
+        n.children().find(|c| !c.is_token())
+    }
+    match n.kind() {
+        K::Block => {
+            let Some(last) = n.children().filter(|c| !c.is_token()).last() else {
+                return;
+            };
+            match last.kind() {
+                K::ExprStmt if last.child(K::Semi).is_none() => {
+                    if let Some(e) = inner(last) {
+                        yielded(e, out);
+                    }
+                }
+                k if is_expr(k) => yielded(last, out),
+                _ => {}
+            }
+        }
+        K::ParenExpr => {
+            if let Some(e) = inner(n) {
+                yielded(e, out);
+            }
+        }
+        K::IfExpr => {
+            for c in n.children() {
+                if matches!(c.kind(), K::Block | K::IfExpr) {
+                    yielded(c, out);
+                }
+            }
+        }
+        K::MatchExpr => {
+            for arm in n.children().filter(|c| c.kind() == K::MatchArm) {
+                if let Some(body) = arm.children().filter(|c| is_expr(c.kind())).last() {
+                    yielded(body, out);
+                }
+            }
+        }
+        _ => {
+            out.insert(n.index());
+        }
+    }
+}
+
+/// The value of each `return` in `n`, outside closures: what it yields.
+fn returned(n: Node<'_>, out: &mut HashSet<u32>) {
+    for c in n.children() {
+        match c.kind() {
+            K::ClosureExpr => {}
+            K::ReturnExpr => {
+                if let Some(v) = c.children().find(|c| !c.is_token()) {
+                    yielded(v, out);
+                }
+            }
+            _ => returned(c, out),
+        }
     }
 }
