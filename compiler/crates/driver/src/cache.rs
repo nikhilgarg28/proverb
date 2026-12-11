@@ -497,12 +497,12 @@ struct Stamps {
 impl Stamps {
     fn decode(bytes: Vec<u8>) -> Option<Self> {
         let generation = u64::from_le_bytes(bytes.get(..8)?.try_into().ok()?);
-        let records = bytes.get(8..)?;
-        if records.len() % 28 != 0 {
+        let (records, rest) = bytes.get(8..)?.as_chunks::<28>();
+        if !rest.is_empty() {
             return None;
         }
         let entries = records
-            .chunks_exact(28)
+            .iter()
             .map(|record| {
                 let key: [u8; 16] = record[..16].try_into().unwrap();
                 let generation = u64::from_le_bytes(record[16..24].try_into().unwrap());
