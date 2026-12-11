@@ -3,5 +3,8 @@
 // exists when a program runs.
 
 /// Code that is an expression of type `T`.
+/// Placing it in a template does not use it up: one argument may be
+/// placed more than once (`macro.use.expansion`).
 #[attr(Lang { item: "macros.expr" })]
+#[derive(Copy)]
 pub struct Expr<T> {}

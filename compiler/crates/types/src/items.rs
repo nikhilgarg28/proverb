@@ -233,6 +233,12 @@ pub struct FnSig {
     /// is its body is checked as the body of a function of that signature.
     #[serde(default)]
     pub is_macro: bool,
+    /// A macro's parameter types and result type as written, which its own
+    /// body is checked against: `params` and `ret` are those of a use, in
+    /// which `e: Expr<T>` is code of type `T`; in the body `e` is a value
+    /// of type `Expr<T>` (`macro.value.code`).
+    #[serde(default)]
+    pub written: Option<(Vec<Ty>, Ty)>,
     pub permission_step: bool,
     pub owner: Option<ImplId>,
     pub self_ty: Option<Ty>,
@@ -2809,6 +2815,12 @@ fn merge(
                     entry.ty = mv(entry.ty);
                 }
                 f.ret = mv(f.ret);
+                if let Some((params, ret)) = &mut f.written {
+                    for t in params {
+                        *t = mv(*t);
+                    }
+                    *ret = mv(*ret);
+                }
                 for filled in &mut f.filled {
                     filled.full = mv(filled.full);
                     for (_, _, t) in &mut filled.args {
@@ -3453,30 +3465,41 @@ fn function(
         .collect();
     let is_macro = n.kind() == K::MacroItem;
     let mut ret = ret;
+    // the signature as written, which the macro's own body is checked
+    // against
+    let written = is_macro.then(|| (params.iter().map(|p| p.ty).collect::<Vec<_>>(), ret));
     if is_macro {
-        // `Expr<T>` in a macro's signature is code of type `T`
+        // `Expr<T>` in a macro's signature is code of type `T` at a use; a
+        // parameter of a literal type takes a constant argument
+        // (`macro.use.params`)
         let expr = reader.resolved.world.lang_item("macros.expr");
-        let mut code = |ty: Ty, span: Span, what: &str| match sigs.interner.global_kind(ty) {
+        let mut code = |ty: Ty, span: Span, result: bool| match sigs.interner.global_kind(ty) {
             Kind::Adt(id, args) if Some(id) == expr => sigs.interner.global_list(args)[0],
             Kind::Unknown => ty,
+            Kind::Int(_) | Kind::Bool | Kind::Char if !result => ty,
             _ => {
+                let (what, forms) = if result {
+                    ("the result", "`Expr<T>`")
+                } else {
+                    ("a parameter", "`Expr<T>`, an integer, a `bool` or a `char`")
+                };
                 sigs.diags.push((
                     file,
                     Diagnostic::new(
                         codes::MACRO_NOT_BUILT,
-                        format!("{what} of a macro is written `Expr<T>` for now"),
+                        format!("{what} of a macro is {forms} for now"),
                         span,
-                        "not `Expr<T>`",
+                        "not built yet",
                     )
-                    .note("macros that take or give anything but an expression are not built yet"),
+                    .note("macros that take or give other values are not built yet"),
                 ));
                 sigs.interner.mk(Kind::Unknown)
             }
         };
         for p in &mut params {
-            p.ty = code(p.ty, p.span, "a parameter");
+            p.ty = code(p.ty, p.span, false);
         }
-        ret = code(ret, ret_span.unwrap_or(n.span()), "the result");
+        ret = code(ret, ret_span.unwrap_or(n.span()), true);
     }
     let id = FnId(sigs.fns.len() as u32);
     sigs.fns.push(FnSig {
@@ -3501,6 +3524,7 @@ fn function(
         ret_span,
         logic,
         is_macro,
+        written,
         permission_step,
         owner,
         self_ty,
@@ -3510,4 +3534,11 @@ fn function(
         filled,
     });
     id
+}
+
+impl FnSig {
+    /// The result type the function's own body is checked against.
+    pub fn own_ret(&self) -> Ty {
+        self.written.as_ref().map_or(self.ret, |w| w.1)
+    }
 }

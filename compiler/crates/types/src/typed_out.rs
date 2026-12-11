@@ -4087,10 +4087,28 @@ fn templates(
     let mut templates: std::collections::BTreeMap<String, R<t::TypedDecl>> = Default::default();
     for (i, _) in sigs.fns.iter().enumerate().filter(|(_, f)| f.is_macro) {
         let id = FnId(i as u32);
-        let tree = checked.bodies.get(i).and_then(|b| b.as_ref()).map_or_else(
-            || unsupported_at(sigs.fns[i].node, "a macro whose template was not checked"),
-            |body| emit_fn(resolved, sigs, body, id),
-        );
+        // what a use places is the macro's one template; a macro that
+        // runs code of its own is run where its uses are placed, which is
+        // not built yet
+        let f = &sigs.fns[i];
+        let tree = resolved.world.file(f.file).parsed.tree.node(f.node);
+        let body: Vec<_> = tree
+            .child(K::Block)
+            .map(|b| b.children().filter(|c| !c.is_token()).collect())
+            .unwrap_or_default();
+        let one_template = matches!(body.as_slice(), [only]
+            if only.kind() == K::ExprStmt && only.child(K::TemplateExpr).is_some());
+        let tree = if !one_template {
+            unsupported_at(
+                f.node,
+                "a macro that runs code of its own, which is not built yet",
+            )
+        } else {
+            checked.bodies.get(i).and_then(|b| b.as_ref()).map_or_else(
+                || unsupported_at(f.node, "a macro whose template was not checked"),
+                |body| emit_fn(resolved, sigs, body, id),
+            )
+        };
         templates.insert(fn_path(resolved, sigs, id), tree);
     }
     templates

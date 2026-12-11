@@ -71,6 +71,10 @@ structure BSt where
   /-- the loops around, innermost first: for `loop`, the variable of its
   value -/
   loops : List (Option Nat) := []
+  /-- set while a template of a macro is checked: the variables of the
+  macro's own code, declared before the template, and whether the code of
+  a splice, which is the macro's own, is being checked -/
+  template : Option (Std.HashSet Nat × Bool) := none
   broke : List Bool := []
   /-- the `gives` block of each loop around, innermost first (`ops.loop.gives`) -/
   loopGives : List (Option Nat) := []
@@ -110,6 +114,32 @@ def nameOf (tok : Nat) : B RDef := do
 def report (code : String) (n : Nat) : B Unit := do
   let f ← file
   modify fun s => { s with errors := s.errors.push (code, f.line n),errorNodes := s.errorNodes.push n }
+
+/-- The result type a function's own body is checked against: a macro's
+as written (`macro.value.code`). -/
+def FnSig.ownRet (s : FnSig) : Ty := (s.written.map (·.2)).getD s.ret
+
+/-- `return` or `?` in the code of a template, or a `break` or `continue`
+that no loop of the template encloses (`macro.template.leave`): a template
+is checked once, where the macro is declared, and cannot leave the function
+of a use. Says whether it reported. -/
+def templateLeaves (n : Nat) : B Bool := do
+  match (← get).template with
+  | some (_, false) =>
+    report "P0273" n
+    return true
+  | _ => return false
+
+/-- Check code that is not the code around it: a template in a macro's
+code, or the code of a splice in a template. The loops around are not its
+loops. -/
+def apart (template : Option (Std.HashSet Nat × Bool)) (k : B Ty) : B Ty := do
+  let was ← get
+  modify fun s => { s with template, loops := [], broke := [], loopGives := [] }
+  let t ← k
+  modify fun s => { s with template := was.template, loops := was.loops, broke := was.broke,
+                           loopGives := was.loopGives }
+  return t
 
 /-- Check the declaration's visibility region, including its package/module identity. -/
 def checkVisibility (vis : Nat) (declFile : Nat) (tok : Nat) : B Unit := do
@@ -1664,7 +1694,7 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     | [] =>
       -- in a macro it is the template that would leave a loop of the use
       -- (`macro.template.leave`), reported under a code of its own
-      if !(← read).sig.isMacro then report "P0212" n
+      if !(← templateLeaves n) then report "P0212" n
       if let some p := value then let _ ← expr p none
     | some v :: _ =>
       modify fun s => { s with broke := true :: s.broke.tail }
@@ -1675,10 +1705,15 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       if let some p := value then let _ ← expr p none
     return .never
   | "ContinueExpr" =>
-    if (← get).loops.isEmpty && !(← read).sig.isMacro then report "P0212" n
+    if (← get).loops.isEmpty then
+      if !(← templateLeaves n) then report "P0212" n
     return .never
   | "ReturnExpr" =>
-    let ret := (← read).sig.ret
+    if ← templateLeaves n then
+      -- the function a use sits in is not known here
+      if let some p := parts[0]? then let _ ← expr p none
+      return .never
+    let ret := (← read).sig.ownRet
     match parts[0]? with
     | some p => let _ ← exprR p (some ret) true
     | none => expect n unit (some ret)
@@ -1690,25 +1725,49 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
   | "AssignExpr" => assign n exp
   | "CallExpr" => call n exp
   | "TemplateExpr" =>
-    -- a template is the whole body of a macro for now, and is checked once,
-    -- here, as code of the type expected of it (`macro.template`)
-    let s := (← read).sig
-    if !s.isMacro then return .error
-    let body := ((f.child s.node "Block").map f.nodes).getD #[]
-    let whole := body.size == 1 && f.kind body[0]! == "ExprStmt" && (f.children body[0]!).contains n
-    if !whole then return .error
-    match parts[0]? with
-    | some code => expr code exp
-    | none => return .error
-  | "Splice" =>
-    -- `$e`: the code a parameter of the macro stands for
+    -- a template is a value of type `Expr<U>` where its code is an
+    -- expression of type `U`, and is checked once, here (`macro.template`,
+    -- `macro.value.code`)
+    if !(← read).sig.isMacro then
+      report "P0271" n
+      return .error
+    let some key := (← read).w.lang["macros.expr"]? | return .error
+    -- the type of the code: the `U` of the `Expr<U>` expected
+    let inner : Option (Option Ty) ← match exp with
+      | none => pure (some none)
+      | some e =>
+        match ← shallow e with
+        | .adt k [x] => pure (if k == key then some (some x) else none)
+        | .var _ | .unknown | .error => pure (some none)
+        | _ => pure none
+    let some inner := inner | do
+      report "P0276" n
+      return .error
     let some code := parts[0]? | return .error
-    if f.kind code != "PathExpr" then return .error
-    let some last := (pathToks f code).back? | return .error
-    match ← nameOf last with
-    | .loc d _ =>
-      if (← read).sig.params.any (·.decl == d) then expr code exp else return .error
-    | _ => return .error
+    let outer : Std.HashSet Nat := (← get).locals.fold (fun acc d _ => acc.insert d) {}
+    let t ← apart (some (outer, false)) (expr code inner)
+    return .adt key [t]
+  | "Splice" =>
+    -- `$e`: the macro's own code, whose value is placed in the template
+    -- (`macro.template.splice`). An `Expr<U>` is code of type `U`; a value
+    -- of a literal type is the literal that builds it.
+    let some code := parts[0]? | return .error
+    let some (outer, _) := (← get).template | return ← expr code none
+    let t ← apart (some (outer, true)) (expr code none)
+    let t ← shallow t
+    let key := (← read).w.lang["macros.expr"]?
+    let placed : Option Ty := match t with
+      | .adt k [x] => if some k == key then some x else none
+      | .int _ | .bool | .char | .var _ => some t
+      | _ => none
+    match placed, t with
+    | some placed, _ =>
+      expect code placed exp
+      return placed
+    | none, .unknown | none, .error => return t
+    | none, _ =>
+      report "P0275" code
+      return .error
   | "BangExpr" =>
     -- `m!(a, b)`: checked as a call with the macro's signature
     -- (`macro.use.call`)
@@ -1722,12 +1781,14 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       match (if w.kinds[key]? == some "MacroItem" then w.fnOf[key]? else none) with
       | some i => callSig n w.fns[i]! false exp
       | none =>
+        report "P0270" last
         unknownArgs n
         return .error
     | .unresolved =>
       unknownArgs n
       return .unknown
     | _ =>
+      report "P0270" last
       unknownArgs n
       return .error
   | "MethodCall" => methodCall n exp
@@ -1783,6 +1844,7 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       let _ ← expr parts[0]! none
       return .error
   | "TryExpr" =>
+    let _ ← templateLeaves n
     let _ ← expr parts[0]! none
     return .unknown
   | "RangeExpr" =>
@@ -1942,7 +2004,15 @@ partial def pathValue (n : Nat) (mexp : Option Ty := none) : B Ty := do
   match ← nameOf last with
   | .loc d k =>
     match (← get).locals[d]? with
-    | some l => return l.ty
+    | some l =>
+      -- a variable of the macro's own code is not named in a template
+      -- without `$`, nor one a template declares in a splice
+      -- (`macro.value.identity`)
+      if let some (outer, inSplice) := (← get).template then
+        if outer.contains d != inSplice then
+          report "P0274" last
+          return .error
+      return l.ty
     | none =>
       -- a type parameter is not a value; a constant one is a value this
       -- stage does not follow
@@ -2850,6 +2920,7 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
     | .item key =>
       if w.kinds[key]? == some "MacroItem" then
         -- a macro is used as `m!(..)`, not called
+        report "P0270" last
         unknownArgs n
         return .error
       if let some i := w.fnOf[key]? then return ← callSig n w.fns[i]! false exp
@@ -3968,8 +4039,11 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
   if unsupportedShortAssociated w sc s.node then
     return .error "short associated lookup uses an unrepresented receiver, application or visibility context"
   let run : B Unit := do
-    for p in s.params do
-      let l : Local := { ty := p.ty, mode := p.mode, mutable := p.mutable || p.mode == .mut, origin := .param }
+    for i in [:s.params.size] do
+      let p := s.params[i]!
+      -- a macro's own body has its parameters as written
+      let ty := ((s.written.bind (·.1[i]?))).getD p.ty
+      let l : Local := { ty, mode := p.mode, mutable := p.mutable || p.mode == .mut, origin := .param }
       modify fun st => { st with locals := st.locals.insert p.decl l }
     if let some needs := f.child s.node "Needs" then
       for item in f.nodes needs do
@@ -3990,8 +4064,8 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
     if !props.isEmpty then
       if let some named := (f.child s.node "Ret").bind (f.child · "NamedRet") then
         let names := ((f.nodes named).filter (f.kind · == "Param")).filterMap (f.child · "Ident")
-        let parts := match s.ret with
-          | .tuple ts => if names.size != 1 then ts.toArray else #[s.ret]
+        let parts := match s.ownRet with
+          | .tuple ts => if names.size != 1 then ts.toArray else #[s.ownRet]
           | t => #[t]
         let whole := parts.size == names.size
         for k in [:names.size] do
@@ -4012,10 +4086,10 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
     if let some b := runtime then
       if logicBody then
         modify fun st => { st with logic := true }
-        let _ ← exprR b (some s.ret) true
+        let _ ← exprR b (some s.ownRet) true
         modify fun st => { st with logic := false }
       else
-        let _ ← exprR b (some s.ret) true
+        let _ ← exprR b (some s.ownRet) true
     finishChecks w s sc
     if runtime.isSome then unusedLocals
   let ((), st) := (run { w, fi := s.file, sig := s, sc }).run {}
@@ -4098,7 +4172,7 @@ def checkStruct (w : World) (a : Adt) : Option (Except String BSt) := do
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "W0002", "W0003", "W0005"]
+   "P0219", "P0220", "P0221", "P0222", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0270", "P0271", "P0273", "P0274", "P0275", "P0276", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool
