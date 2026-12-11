@@ -1,0 +1,19 @@
+// A slice of a slice starts where the outer slice starts, not at the
+// array's first element.
+//~ exit 42
+fn sum2(s: &[u32]) -> u32
+    needs(@(s.len() == 2usize))
+{
+    s[0usize] + s[1usize]
+}
+
+fn middle(s: &[u32]) -> u32
+    needs(@(s.len() == 4usize))
+{
+    sum2(&s[1usize..3usize])
+}
+
+fn main() -> u32 {
+    let a = [1u32, 2u32, 40u32, 2u32, 5u32];
+    middle(&a[1usize..5usize])
+}

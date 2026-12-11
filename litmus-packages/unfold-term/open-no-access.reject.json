@@ -1,0 +1,18 @@
+{
+ "question": "Is opening a fact rejected at the `unfold!` when the context may not open that body?",
+ "spec": [
+  "logic.unfold.open",
+  "logic.unfold.lookup"
+ ],
+ "rfc": "0046",
+ "issue": "issues/unfold-term.md",
+ "entry": "app",
+ "files": {
+  "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+  "app/src/lib.prvb": "pub struct S {}\n\nimpl S {\n    pub logic fn p(n: Nat) -> Prop { n < 10 }\n}\n\nlogic fn peek(n: Nat, h: @(S::p(n))) -> @(n < 10) {\n    let k: @(unfold!(S::p(n))) = h;\n    k\n}\n"
+ },
+ "error": {
+  "path": "app/src/lib.prvb",
+  "contains": "not in an implementation context"
+ }
+}

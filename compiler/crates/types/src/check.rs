@@ -5029,7 +5029,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     let ty = self.lower(arg);
                     let world = &self.cx.reader.unrecorded().world;
                     if let Some(id) =
-                        crate::specs::hidden_inline(world, self.cx.sigs, &self.tys, ty)
+                        crate::specs::hidden_inline(world, &self.cx.sigs.adts, &mut self.tys, ty)
                     {
                         let d = crate::specs::incomplete_use(
                             world,
@@ -7755,8 +7755,28 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
             }
             // `*r`: through `Deref`, which is the library's
+            // (`ops.deref`); a built-in type implements none
             _ => {
                 let t = self.check(e, None);
+                if matches!(
+                    self.kind(t),
+                    Kind::Int(_)
+                        | Kind::Float(_)
+                        | Kind::Bool
+                        | Kind::Char
+                        | Kind::Str
+                        | Kind::Tuple(_)
+                        | Kind::Array(..)
+                        | Kind::Slice(_)
+                ) {
+                    self.no_operator(
+                        "*",
+                        span,
+                        t,
+                        "`*` reads through a type that implements `Deref`; a parameter or local taken by `&` or `&mut` is itself the place, written by its name",
+                    );
+                    return self.error_ty();
+                }
                 self.absorb(t);
                 self.unknown()
             }

@@ -4577,6 +4577,52 @@ impl<'a> Body<'a> {
                 })
             }
             K::Index { .. } => unsupported(e.node, "an overloaded index"),
+            // `a[lo..hi]` of a built-in array: the range place, its bound
+            // `lo <= hi && hi <= len` a hole (`elab.element`,
+            // `core.check.element`). A missing start is 0 and a missing end
+            // the array's length. A slice's length waits on the model of
+            // sequences, as for an element.
+            K::IndexRange { base, start, end } => {
+                let t::Ty::Array { len, .. } = self.tys.d.ty(base.ty) else {
+                    return unsupported(e.node, "a range of a slice");
+                };
+                let width = self.tys.env.pointer_width;
+                let constant = |n: u64| c::Operand::Const {
+                    c: c::Const::Int {
+                        value: c::Integer::new(false, n.into()).expect("a length fits"),
+                        width,
+                        signed: false,
+                        size: true,
+                    },
+                };
+                let length = match len {
+                    t::LenKey::Lit(n) => Some(*n),
+                    t::LenKey::Param(_) => None,
+                };
+                let p = self.place(base)?;
+                let lo = match start {
+                    Some(start) => self.operand(start)?,
+                    None => constant(0),
+                };
+                let hi = match (end, length) {
+                    (Some(end), _) => self.operand(end)?,
+                    (None, Some(n)) => constant(n),
+                    (None, None) => {
+                        return unsupported(
+                            e.node,
+                            "a range to the end of an array of a const length",
+                        );
+                    }
+                };
+                let id = self.next_id;
+                self.next_id += 1;
+                Ok(c::Place::Range {
+                    p: Box::new(p),
+                    lo: Box::new(lo),
+                    hi: Box::new(hi),
+                    proof: c::Tm::Hole { id },
+                })
+            }
             _ => {
                 let x = self.temp(self.ty(e)?);
                 let p = c::Place::Loc { x };
@@ -5062,9 +5108,13 @@ impl<'a> Body<'a> {
             K::For { .. } => return unsupported(e.node, "a `for` loop"),
             K::Using { .. } => return unsupported(e.node, "a `using` block"),
             K::Try { .. } => return unsupported(e.node, "the `?` operator"),
-            K::Index { .. } => {
+            K::Index { .. } | K::IndexRange { .. } => {
                 return unsupported(e.node, "a place read without a move or a copy");
             }
+            // the length of a built-in array or slice place
+            K::Len { base } => c::RVal::Len {
+                p: self.place(base)?,
+            },
             K::Borrow { .. } | K::PlaceTuple { .. } => {
                 return unsupported(e.node, "a borrow outside a call");
             }

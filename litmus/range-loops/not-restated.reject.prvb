@@ -1,0 +1,36 @@
+//~ question: Does a caller of an implementation that writes its contract as the trait does know only the opaque step?
+//~ spec: gen.trait.contract.restate
+//~ rfc: 0041
+
+use std::iter::Iterator;
+use std::logical::ModelOf;
+
+struct Countdown { n: u32 }
+
+impl Iterator for Countdown {
+    type Item = u32;
+    type Needs = ();
+    logic fn step(b: ModelOf<Self>, item: ModelOf<Option<u32>>, a: ModelOf<Self>) -> Prop {
+        if b.n === 0 { item === None && a === b }
+        else { item === Some(b.n) && a.n + 1 === b.n }
+    }
+    logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop { true }
+    logic fn within_start(o: ModelOf<Self>) -> @(true) { _ }
+    logic fn within_step(o: ModelOf<Self>, b: ModelOf<Self>, item: ModelOf<Option<u32>>,
+        a: ModelOf<Self>, w: @(true), s: @(Self::step(b, item, a))) -> @(true) { _ }
+    fn next(&mut self) -> (item: Option<u32>)
+        needs(&())
+        gives(@(Self::step(self, item, final!(self))))   // not restated
+    {
+        if h: self.n == 0 { None }
+        else { let k = self.n; self.n = self.n - 1; Some(k) }
+    }
+}
+
+fn top() -> u32 {
+    let mut c = Countdown { n: 3 };
+    let x = c.next();
+    prove!(x === Some(3u32));           //~ error[P0312]: cannot prove
+    3
+}
+//~ if-run: the claim holds at run time; only the opaque `step` hides it

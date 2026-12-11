@@ -721,6 +721,43 @@ Checked main.prvb
     );
 }
 
+/// A crate with a module that has no implementation is checked, and is not
+/// built, even when the build reuses the front end its check stored
+/// (`mod.spec.complete`).
+#[test]
+fn an_incomplete_crate_is_not_built_from_a_stored_check() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"incomplete\"\n");
+    w.write(
+        "src/main.prvb",
+        "pub spec mod m { pub struct S { pub n: u32, .. } }\nfn main() -> u32 { 0 }\n",
+    );
+    success(w.run(&["check"]));
+    for _ in 0..2 {
+        let out = w.run(&[
+            "build",
+            "--emit",
+            "c",
+            "-o",
+            "out.c",
+            "--timings-json",
+            "time.json",
+        ]);
+        assert!(!out.status.success(), "{}", text(&out));
+        assert!(text(&out).contains("error[P0128]"), "{}", text(&out));
+        assert!(!w.0.join("out.c").exists());
+    }
+    let t: Value = serde_json::from_slice(&fs::read(w.0.join("time.json")).unwrap()).unwrap();
+    let frontend = t["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["stage"] == "frontend")
+        .map(|s| s["reused"].as_u64().unwrap());
+    assert_eq!(frontend, Some(1), "the build reuses the stored check");
+}
+
 /// `issues/configuration-in-every-key.md`: an item checked in one
 /// configuration is reused by another that selects the same text, and an
 /// item whose selected text differs is checked again.
@@ -781,6 +818,7 @@ fn configurations_share_the_items_they_select_alike() {
 #[test]
 fn cli_diagnostic_pages_are_executable_examples() {
     let w = Workspace::new();
+    let mut std_built = false;
     for page in [
         "P0023", "P0113", "P0121", "P0122", "P0123", "P0124", "P0125", "P0126", "P0127", "P0128",
         "P0251", "P0252", "P0253", "W0001", "W0002", "W0003", "W0004", "W0005", "W0006", "P0902",
@@ -813,10 +851,10 @@ fn cli_diagnostic_pages_are_executable_examples() {
                 args.push("--json");
             }
             // the chapter 13 path links the toolchain's checked standard
-            // library, built once for these examples
+            // library, built once for these examples by this compiler
             let out = if args.contains(&"--chapter13") {
                 let sysroot = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("pages-sysroot");
-                if !sysroot.join("std-64.core").exists() {
+                if !std::mem::replace(&mut std_built, true) {
                     success(
                         w.command(&["std", "build"])
                             .env("PROVERB_SYSROOT", &sysroot)
