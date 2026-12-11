@@ -2026,6 +2026,17 @@ impl Types<'_> {
     /// logic fn's body (`elab.hole`); `callee` names the fn whose `needs`
     /// it is, if any.
     fn hole(&self, node: t::NodeId, goal: c::Tm, callee: &str, s: &mut Scope) -> R<c::Tm> {
+        // the length of an array's contents is its type's (RFC 0031)
+        if let Some(l) = &self.env.list
+            && let Some(p) =
+                super::arrays::at_lengths(l, &goal, &mut |g| self.hole_at(node, g, callee, s))
+        {
+            return p;
+        }
+        self.hole_at(node, goal, callee, s)
+    }
+
+    fn hole_at(&self, node: t::NodeId, goal: c::Tm, callee: &str, s: &mut Scope) -> R<c::Tm> {
         let Some(holes) = &mut s.holes else {
             // In a run-time body, a proof outside any binder of the logic
             // is a hole the checker's fill pass gives the search, with the
