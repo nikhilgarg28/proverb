@@ -599,6 +599,7 @@ dependencies = [
  "proverb-package",
  "proverb-resolve",
  "proverb-syntax",
+ "proverb-sysroot",
  "proverb-target",
  "proverb-testkit",
  "proverb-typed",
@@ -670,6 +671,20 @@ name = "proverb-syntax"
 version = "0.0.0"
 dependencies = [
  "proverb-diag",
+ "serde",
+]
+
+[[package]]
+name = "proverb-sysroot"
+version = "0.0.0"
+dependencies = [
+ "blake3",
+ "proverb-core",
+ "proverb-elab",
+ "proverb-resolve",
+ "proverb-target",
+ "proverb-types",
+ "rmp-serde",
  "serde",
 ]
 
