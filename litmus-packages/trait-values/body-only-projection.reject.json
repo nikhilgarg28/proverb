@@ -6,10 +6,7 @@
   "rfc": "0012",
   "entry": "app",
   "files": {
-    "app/main.prvb": "trait Source { type Item; fn next(&mut self) -> Self::Item; }\n\nfn f(d: Any<|S: Source| Box<S::Item>>) {}\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern, tuple-struct construction) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
+    "app/main.prvb": "trait Source { type Item; fn next(&mut self) -> Self::Item; }\n\nfn f(d: Any<|S: Source| -> Box<S::Item>>) {}\n"
   },
   "error": {
     "path": "app/main.prvb",

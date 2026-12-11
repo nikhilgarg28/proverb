@@ -226,9 +226,9 @@ every type, const and logical variable it mentions abstracted, in a fixed
 order (order of first occurrence in the printed type), and also every
 subterm of a bound argument or body that is not a binder position; the
 kernel type of a trait value type is that constant applied to what was
-abstracted. So `Any<|S: Show| Box<(X, S)>>` at `X = u32` and the closed
-`Any<|S: Show| Box<(u32, S)>>` have the same kernel type: the constant for
-`Any<|S: Show| Box<(_0, S)>>` applied to `u32`. It is the type of the snapshot and of the model of
+abstracted. So `Any<|S: Show| -> Box<(X, S)>>` at `X = u32` and the closed
+`Any<|S: Show| -> Box<(u32, S)>>` have the same kernel type: the constant for
+`Any<|S: Show| -> Box<(_0, S)>>` applied to `u32`. It is the type of the snapshot and of the model of
 a run-time trait value ([gen.any.model](23-trait-values.md)); the snapshot
 of a logical trait value has the unit type ([core.any.held](#statements)). It has no constructor and no eliminator that a
 program or proof can use, and nothing is known about its values except

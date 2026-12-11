@@ -1,7 +1,8 @@
 # How trait values are written
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner's acceptance of RFC 0057 on 2026-12-10, recorded on PR #176
 - **Blocks:** RFC 0057; trait values in the parser, name resolution, type checking and elaboration (the surface slice of the trait values build)
 - **Rules:** `syntax.any.type`, `syntax.any.pattern`, `syntax.type`, `gen.any.type`, `gen.any.construct`, `gen.any.destructure`, `gen.any.destructure.fresh`, `gen.any.held`
 
@@ -147,3 +148,12 @@ This reverses the G2 decision of the same evening (`Any<T>(p)`), which
 was made before aliases were considered, and keeps chapter 23's spelling
 of the pattern and all 22 decided patterns, the alias-headed one
 included. G2 and G4 are decided so. No question remains open.
+
+### 2026-12-10, accepted
+
+The owner accepted RFC 0057 ("Yep I accept it. You can proceed with
+building it out"). Recorded on PR #176: the closure type's production in
+chapter 30, the arrow in chapters 7, 23 and 25, the constructor and alias
+sentences of `gen.any.construct` and `gen.any.destructure`, and the 96
+decided examples respelled with the arrow. Expected messages that print
+a trait value type are respelled with it; no verdict changes.
