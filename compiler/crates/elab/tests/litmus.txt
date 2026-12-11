@@ -36,7 +36,6 @@ fn-pointer/fn-pointer-table.accept.prvb: 1 left out
 gen-assoc/known-at-the-instance.accept.prvb: core accepts
 gen-assoc/linear-item-declared.accept.prvb: core accepts
 gen-assoc/one-type-two-arguments.accept.prvb: core accepts
-gen-impl/identity-differs.reject.prvb: 5 left out
 gen-impl/identity-matches.accept.prvb: 5 left out
 gen-impl/two-types.accept.prvb: core accepts
 gen-instance/generic-struct.accept.prvb: core accepts

@@ -335,6 +335,11 @@ pub struct ImplSig {
     /// Ordinary trait type arguments. Logical positions are omitted; None
     /// explicitly records a head this stage cannot represent yet.
     pub interface_args: Option<Vec<Ty>>,
+    /// The trait's logical arguments, in order (`impl<a: AllocId>
+    /// Tagged<a> for Owned<a>`): selection and coherence ignore them
+    /// (`gen.impl.coherence`), the typed tree carries them.
+    #[serde(default)]
+    pub interface_indices: Vec<Ty>,
     pub generics: Vec<Generic>,
     pub bounds: Vec<TraitApplication>,
     /// what the bounds' bindings fix, `T: Tr<N = U>`
@@ -3500,6 +3505,9 @@ fn merge(
                         *arg = mv(*arg);
                     }
                 }
+                for t in &mut imp.interface_indices {
+                    *t = mv(*t);
+                }
                 for b in &mut imp.bounds {
                     b.receiver = mv(b.receiver);
                     for t in &mut b.arguments {
@@ -3731,6 +3739,7 @@ fn implementation(
         let last = last_segment(i)?;
         Some((reader.def(file, last.index())?, last.text(text).to_string()))
     });
+    let mut interface_indices = Vec::new();
     let interface_args: Option<Vec<Ty>> = match (iface, interface.as_ref()) {
         (Some(path), Some((Def::Item(id), _))) => {
             let parameters = sigs.coherence_parameters.entry(*id).or_insert_with(|| {
@@ -3741,6 +3750,16 @@ fn implementation(
             });
             let mut args = lower.args(path);
             let declared = generics_of(reader, *id);
+            if let Some(written) = last_args(path) {
+                let written = written
+                    .children()
+                    .filter(|c| !c.is_token() && c.kind() != K::TypeBinding);
+                for (argument, parameter) in written.zip(&declared) {
+                    if parameter.kind == GenericKind::Logical {
+                        interface_indices.push(lower.trait_argument(argument, Some(parameter)));
+                    }
+                }
+            }
             lower.trait_defaults(*id, &declared, &mut args, self_ty);
             if args.len() != parameters.len() || parameters.contains(&GenericKind::Const) {
                 None
@@ -3800,6 +3819,7 @@ fn implementation(
         self_ty,
         interface,
         interface_args,
+        interface_indices,
         generics: generics.clone(),
         bounds,
         equalities,
