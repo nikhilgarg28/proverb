@@ -229,6 +229,29 @@ fn by_half<T: Mix<u16>>(x: &T) -> (result: val u32) {
     return (copy r)
 }
 
+fn gfirst<T>(p: &GPair<T>) -> (result: &T) {
+    return places (p.a)
+}
+
+fn gget_or<T>(o: &GOpt<T>, d: &T) -> (result: &T) {
+    case &o as h of {
+        None => {
+            return places (d)
+        }
+        Some => {
+            return places (o@Some.0)
+        }
+    }
+}
+
+fn gval<T: Val>(p: &GPair<T>) -> (result: val u32) {
+    hold h = gfirst<T>(&p);
+    var r: u32;
+    r := Val<T>::val(&h);
+    release h;
+    return (copy r)
+}
+
 fn consume<T>(x: T) -> (result: val u32) {
     var u: ();
     u := drop<T>(move x);
