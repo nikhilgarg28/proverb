@@ -265,7 +265,7 @@ fn leaves<'s>(
 
 /// What the leaves binding one name in one namespace bind, by leaf, held
 /// inline when there is one, as there nearly always is.
-#[derive(Default)]
+#[derive(Clone, Default)]
 enum Bucket {
     #[default]
     Empty,
@@ -309,6 +309,7 @@ type Names = FastMap<String, [Bucket; 2]>;
 /// A glob import, `use a::b::*;`: always an error (`mod.use.glob`). It
 /// binds nothing; what its path names is kept so that the error can offer
 /// the named import of what the module uses from there.
+#[derive(Clone)]
 pub(crate) struct Glob {
     pub(crate) file: FileId,
     pub(crate) module: ModuleId,
@@ -322,7 +323,7 @@ pub(crate) struct Glob {
     pub(crate) in_scope: bool,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct ImportIndex {
     /// what each module's imports bind, by module
     scopes: Vec<Names>,

@@ -11,6 +11,7 @@ pub(crate) enum Owner {
     ForeignMethod(FileId, u32),
 }
 
+#[derive(Clone)]
 pub(crate) struct SignatureUse {
     pub owner: Owner,
     pub target: ItemId,
@@ -19,6 +20,7 @@ pub(crate) struct SignatureUse {
     pub foreign: bool,
 }
 
+#[derive(Clone)]
 pub(crate) struct Implementation {
     pub owner: Owner,
     pub local_inputs: Vec<ItemId>,
