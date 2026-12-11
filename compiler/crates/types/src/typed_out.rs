@@ -707,6 +707,16 @@ impl<'a> Emit<'a> {
                 args: Vec::new(),
                 indices: Vec::new(),
             },
+            // `Alive(k)` (`life.types`): its index, the lifetime key
+            Kind::Std(Std::Alive, l) => {
+                let key = self.view.list(l)[0];
+                let index = self.index_arg(at, key)?;
+                t::Ty::Adt {
+                    path: self.path("std::lifetime::Alive".to_string()),
+                    args: Vec::new(),
+                    indices: vec![index],
+                }
+            }
             Kind::Std(..) => {
                 return unsupported(at, "a type of the standard library's permissions");
             }
