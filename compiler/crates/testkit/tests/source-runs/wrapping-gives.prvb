@@ -1,0 +1,7 @@
+// A wrapping addition's `gives` is proved from what the operation computes.
+//~ exit 2
+fn main() -> u32 {
+    let a = 4294967295u32;
+    let b = a.wrapping_add(3u32);
+    b
+}

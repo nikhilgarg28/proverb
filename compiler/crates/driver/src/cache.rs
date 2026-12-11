@@ -34,7 +34,7 @@ pub struct TargetCache {
     usage: Mutex<Usage>,
 }
 
-fn compiler() -> Option<Digest> {
+pub(crate) fn compiler() -> Option<Digest> {
     static EXECUTABLE_DIGEST: OnceLock<Option<Digest>> = OnceLock::new();
     *EXECUTABLE_DIGEST.get_or_init(|| {
         let mut hash = blake3::Hasher::new();

@@ -22,9 +22,11 @@ open Lean (ToJson FromJson Json toJson)
 value beyond 64 bits survives a reader that holds JSON numbers as floats. -/
 instance : ToJson Const where
   toJson
-    | .int value width signed =>
-      Json.mkObj [("int", Json.mkObj [("signed", toJson signed), ("value", toJson (toString value)),
-        ("width", toJson width)])]
+    | .int value width signed size =>
+      let fields : List (String × Json) := [("signed", toJson signed),
+        ("value", toJson (toString value)), ("width", toJson width)]
+      let fields := if size then fields ++ [("size", toJson true)] else fields
+      Json.mkObj [("int", Json.mkObj fields)]
     | .bool value => Json.mkObj [("bool", Json.mkObj [("value", toJson value)])]
     | .char scalar => Json.mkObj [("char", Json.mkObj [("scalar", toJson scalar)])]
     | .unit => "unit"
@@ -36,7 +38,8 @@ instance : FromJson Const where
     if let .ok o := j.getObjVal? "int" then
       let text ← o.getObjValAs? String "value"
       let some value := text.toInt? | throw s!"not an integer: {text}"
-      return .int value (← o.getObjValAs? Nat "width") (← o.getObjValAs? Bool "signed")
+      let size := (o.getObjValAs? Bool "size").toOption.getD false
+      return .int value (← o.getObjValAs? Nat "width") (← o.getObjValAs? Bool "signed") size
     if let .ok o := j.getObjVal? "bool" then return .bool (← o.getObjValAs? Bool "value")
     if let .ok o := j.getObjVal? "char" then return .char (← o.getObjValAs? Nat "scalar")
     if let .ok o := j.getObjVal? "str" then return .str (← o.getObjValAs? String "value")
@@ -165,6 +168,7 @@ instance : ToJson Shape := ⟨Shape.toJson⟩
 instance : FromJson Shape := ⟨Shape.fromJson⟩
 instance : ToJson KTms := ⟨fun ts => toJson ts.toList⟩
 instance : FromJson KTms := ⟨fun j => (fromJson? j : Except String (List KTm)).map KTms.ofList⟩
+deriving instance ToJson, FromJson for LangPow, Lang
 deriving instance ToJson, FromJson for KTy, StructDecl, EnumDecl, TraitDecl, Impl, PermRecord, StaticDecl
 
 /-- A program without the kernel's environment. -/
@@ -182,17 +186,18 @@ structure Exported where
   erasedFns : List (String × FnSig KTm KTy × Option (Stmt KTm KTy)) := []
   bodies : List (String × Stmt KTm KTy) := []
   statics : List StaticDecl := []
+  lang : Lang := {}
   deriving ToJson, FromJson
 
 def Program.exported (P : Program) : Exported :=
   { inductives := P.inductives, definitions := P.definitions, structs := P.structs, enums := P.enums, traits := P.traits, impls := P.impls
     perms := P.perms, records := P.records, fns := P.fns, trusted := P.trusted
-    erasedFns := P.erasedFns, bodies := P.bodies, statics := P.statics }
+    erasedFns := P.erasedFns, bodies := P.bodies, statics := P.statics, lang := P.lang }
 
 def Exported.program (env : Lean.Environment) (E : Exported) : Program :=
   { env, inductives := E.inductives, definitions := E.definitions, structs := E.structs, enums := E.enums, traits := E.traits, impls := E.impls
     perms := E.perms, records := E.records, fns := E.fns, trusted := E.trusted
-    erasedFns := E.erasedFns, bodies := E.bodies, statics := E.statics }
+    erasedFns := E.erasedFns, bodies := E.bodies, statics := E.statics, lang := E.lang }
 
 /-- The declarations of `E` after those of `prelude`. The prelude is the
 part every program of a corpus shares (the deed rules, the `Charter`
@@ -216,7 +221,8 @@ def Exported.own (E prelude : Exported) : Except String Exported := do
     trusted := ← rest "trusted" E.trusted prelude.trusted
     erasedFns := ← rest "erasedFns" E.erasedFns prelude.erasedFns
     bodies := ← rest "bodies" E.bodies prelude.bodies
-    statics := ← rest "statics" E.statics prelude.statics }
+    statics := ← rest "statics" E.statics prelude.statics
+    lang := E.lang }
 
 /-- A program's own declarations after the prelude's. -/
 def Exported.after (E prelude : Exported) : Exported :=
@@ -232,7 +238,8 @@ def Exported.after (E prelude : Exported) : Exported :=
     trusted := prelude.trusted ++ E.trusted
     erasedFns := prelude.erasedFns ++ E.erasedFns
     bodies := prelude.bodies ++ E.bodies
-    statics := prelude.statics ++ E.statics }
+    statics := prelude.statics ++ E.statics
+    lang := E.lang }
 
 /-- The program's own declarations written as JSON text, read back, and
 put after the prelude. -/

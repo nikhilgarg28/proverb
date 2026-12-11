@@ -812,7 +812,25 @@ fn cli_diagnostic_pages_are_executable_examples() {
             if !testing {
                 args.push("--json");
             }
-            let out = w.run(&args);
+            // the chapter 13 path links the toolchain's checked standard
+            // library, built once for these examples
+            let out = if args.contains(&"--chapter13") {
+                let sysroot = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("pages-sysroot");
+                if !sysroot.join("std-64.core").exists() {
+                    success(
+                        w.command(&["std", "build"])
+                            .env("PROVERB_SYSROOT", &sysroot)
+                            .output()
+                            .unwrap(),
+                    );
+                }
+                w.command(&args)
+                    .env("PROVERB_SYSROOT", &sysroot)
+                    .output()
+                    .unwrap()
+            } else {
+                w.run(&args)
+            };
             if kind == "check" {
                 success(out);
             } else {

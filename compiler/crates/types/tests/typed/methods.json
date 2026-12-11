@@ -106,10 +106,10 @@
 {
   "path": 0,
   "paths": [
-    "methods::impl#10e63119",
+    "methods::impl#d5f54fd5",
     "methods::Size",
     "methods::Counter",
-    "methods::impl#10e63119::size"
+    "methods::impl#d5f54fd5::size"
   ],
   "file": 0,
   "node": 157,
@@ -610,7 +610,7 @@
 {
   "path": 0,
   "paths": [
-    "methods::impl#10e63119::size",
+    "methods::impl#d5f54fd5::size",
     "methods::Counter",
     "methods::Counter::get"
   ],
@@ -710,7 +710,7 @@
     "methods::Counter::new",
     "methods::Counter::get",
     "methods::Size::size",
-    "methods::impl#10e63119",
+    "methods::impl#d5f54fd5",
     "methods::Counter::into_inner"
   ],
   "file": 0,

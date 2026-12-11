@@ -637,7 +637,7 @@ fn check(root: &Path) -> bool {
     for path in stdgen::stale(root) {
         r.error(
             &path,
-            "out of date with std/prim/int.template: run `cargo xtask std`",
+            "out of date with its template: run `cargo xtask std`",
         );
     }
 

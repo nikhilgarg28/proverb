@@ -76,6 +76,19 @@ impl<'p> Checked13<'p> {
         Ok(Checked13 { program })
     }
 
+    /// [`Checked13::filling`] on a program after a library checked
+    /// already: the bodies of the functions `checked` names are not
+    /// checked again (`core.syntax.decls`).
+    pub fn filling_after(
+        program: &'p mut c::Program,
+        checked: &dyn Fn(&str) -> bool,
+        search: &dyn c::check::Search,
+    ) -> std::result::Result<Self, c::error::CoreError> {
+        let fills = c::check::check_program_after(program, checked, Some(search))?;
+        *program = std::mem::take(program).filled(&fills);
+        Ok(Checked13 { program })
+    }
+
     pub fn program(&self) -> &'p c::Program {
         self.program
     }
@@ -179,9 +192,13 @@ pub(crate) enum Kind {
 
 /// A static the lowered function refers to by the key the linker makes it
 /// from: a trait's member table, or a type record, at a concrete type.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+///
+/// A member table is of a trait at its arguments (`Join<u32>` at `u32`): the
+/// implementation its entries run is the one at the receiver and those
+/// arguments (`core.check.trait`).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Table {
-    Members(String),
+    Members(c::Bound),
     Record,
 }
 
@@ -209,19 +226,39 @@ pub(crate) fn trait_decl<'p>(cx: &Cx<'p>, r#trait: &str) -> Result<&'p c::TraitD
 /// parameter `p`: each bound and, transitively, its supertraits, first
 /// occurrence first (`Kernel.Program.boundClosure`).
 pub(crate) fn bound_tables(cx: &Cx<'_>, p: &c::TyParam) -> Vec<String> {
+    bound_refs(cx, p).into_iter().map(|b| b.r#trait).collect()
+}
+
+/// The bounds whose member tables a shared body takes for the type
+/// parameter `p`, as [`bound_tables`] lists them, each with its trait's
+/// arguments over the declaration's type parameters, once per trait
+/// (`Kernel.Program.broughtAt`).
+pub(crate) fn bound_refs(cx: &Cx<'_>, p: &c::TyParam) -> Vec<c::Bound> {
     let impls = c::kernel::Impls {
         program: cx.p,
         scope: &[],
     };
-    let mut out: Vec<String> = vec![];
+    let me = c::Ty::Param {
+        name: p.name.clone(),
+    };
+    let mut out: Vec<c::Bound> = vec![];
     for b in &p.bounds {
-        for j in impls.bound_closure(&b.r#trait) {
-            if !out.contains(&j) {
+        for j in impls.closure_at(&me, b) {
+            if !out.iter().any(|o| o.r#trait == j.r#trait) {
                 out.push(j);
             }
         }
     }
     out
+}
+
+/// The bound `b` with the type parameters of `s` replaced in its arguments,
+/// each normalized as [`Cx::close`] does.
+pub(crate) fn bound_at(cx: &Cx<'_>, b: &c::Bound, s: &ty::Subst) -> c::Bound {
+    c::Bound {
+        r#trait: b.r#trait.clone(),
+        args: b.args.iter().map(|t| cx.close(t, s)).collect(),
+    }
 }
 
 /// The runtime members of a trait, in declaration order: the first entries

@@ -190,7 +190,11 @@ impl<'t> Node<'t> {
         if !matches!(self.kind(), Kind::IfExpr | Kind::WhileExpr) {
             return None;
         }
-        let mut nodes = self.children().filter(|child| !child.is_token());
+        // a loop's `gives` stands between the condition and the body
+        // (`ops.loop.gives`)
+        let mut nodes = self
+            .children()
+            .filter(|child| !child.is_token() && child.kind() != Kind::Gives);
         Some((nodes.next()?, nodes.next()?, nodes.next()))
     }
 

@@ -7,13 +7,16 @@ use proverb_core::chapter13 as c;
 use proverb_resolve::Resolved;
 use proverb_types::typed_out;
 
-use crate::from_typed::{Env, FnOrigins, elaborate, elaborate_program_with_origins};
+use crate::from_typed::{
+    Env, FnOrigins, elaborate, elaborate_program_after, elaborate_program_with_origins,
+};
 
 /// Where a program stops before it is one chapter 13 program, and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stop {
-    /// `"typed trees"`, `"elaboration"`, or for a standard declaration
-    /// `"uses"`: it uses one that stops.
+    /// `"typed trees"` or `"elaboration"`; in the standard library's
+    /// check also `"the chapter 13 checker"`, or `"uses"`: it uses one
+    /// that stops.
     pub stage: &'static str,
     pub why: String,
     /// A proof of a logic fn's `needs` the search does not find, where the
@@ -26,10 +29,11 @@ pub struct Stop {
 /// where each function's statements come from in the source.
 ///
 /// Every declaration of the package must have a typed tree and elaborate.
-/// The standard library is checked as a package of its own: each of its
-/// declarations has a tree and elaborates, or is listed by
-/// [`std_coverage`](crate::std_coverage) and left out. A listed
-/// declaration's callers stop when they name it.
+/// The standard library is checked as a package of its own, once, by
+/// [`std_declarations`]: each of its declarations has a tree, elaborates
+/// and passes the chapter 13 checker, or is listed by
+/// [`std_coverage`](crate::std_coverage) with why. A build leaves the
+/// listed ones out; a listed declaration's users are listed too.
 pub fn chapter13_program(
     resolved: &Resolved,
     checked: &proverb_types::Checked,
@@ -48,19 +52,19 @@ pub fn chapter13_program(
             }
         }
     }
-    let std = std_declarations(resolved, checked, pointer_width);
-    for (path, outcome) in std {
-        match (outcome, crate::std_coverage::listed(&path)) {
-            (Ok(d), None) => decls.push(d),
-            (Err(_), Some(_)) => {}
-            // a listed declaration is left out even when it elaborates:
-            // the list also names what the checker rejects, which only its
-            // test (`std_declarations_checked`) finds
-            (Ok(_), Some(_)) => {}
-            (Err((stage, why)), None) => {
+    // The list is the standard library's check, made once by its test
+    // (`std_declarations`); a build takes it as given and elaborates the
+    // standard library only as part of the program.
+    for (_, path, tree) in typed_out::emit_std_named(resolved, checked) {
+        if crate::std_coverage::listed(&path).is_some() {
+            continue;
+        }
+        match tree {
+            Ok(d) => decls.push(d),
+            Err(why) => {
                 return Err(Stop {
-                    stage,
-                    why: format!("the standard library's `{path}`: {why}"),
+                    stage: "typed trees",
+                    why: format!("the standard library's `{path}`: {}", why.what),
                     unproved: None,
                 });
             }
@@ -74,19 +78,89 @@ pub fn chapter13_program(
     })
 }
 
+/// The typed trees of a program's own declarations, and of the standard
+/// library's covered ones (`std_not_covered.txt` lists those left out).
+fn trees(
+    resolved: &Resolved,
+    checked: &proverb_types::Checked,
+) -> Result<(Vec<proverb_typed::TypedDecl>, Vec<proverb_typed::TypedDecl>), Stop> {
+    let mut own = vec![];
+    for (_, tree) in typed_out::emit_all(resolved, checked) {
+        own.push(tree.map_err(|why| Stop {
+            stage: "typed trees",
+            why: why.what,
+            unproved: None,
+        })?);
+    }
+    let mut std = vec![];
+    for (_, path, tree) in typed_out::emit_std_named(resolved, checked) {
+        if crate::std_coverage::listed(&path).is_some() {
+            continue;
+        }
+        std.push(tree.map_err(|why| Stop {
+            stage: "typed trees",
+            why: format!("the standard library's `{path}`: {}", why.what),
+            unproved: None,
+        })?);
+    }
+    Ok((own, std))
+}
+
+fn elaboration_stop(e: crate::from_typed::Unsupported) -> Stop {
+    Stop {
+        stage: "elaboration",
+        why: e.to_string(),
+        unproved: e.unproved.as_ref().map(|u| (u.file, e.node, u.help())),
+    }
+}
+
+/// The standard library's covered declarations as one checked program,
+/// after the prelude, every proof the checker found written in: what the
+/// compiler is built with, so that no build checks it again
+/// (`core.syntax.decls`). An error is a rejection that no one declaration
+/// owns, as for [`std_declarations`].
+pub fn std_library(
+    resolved: &Resolved,
+    checked: &proverb_types::Checked,
+    pointer_width: u32,
+) -> Result<c::Program, String> {
+    let (_, std) = trees(resolved, checked).map_err(|s| s.why)?;
+    let env = Env::of(pointer_width, &std);
+    let (program, _) = elaborate_program_with_origins(&env, &std)
+        .map_err(|e| format!("the standard library does not elaborate: {e}"))?;
+    let program = program.after(c::prelude());
+    let fills = c::check::check_program_with(&program, Some(&crate::from_typed::FactSearch))
+        .map_err(|e| format!("the standard library does not check: {e}"))?;
+    Ok(program.filled(&fills))
+}
+
+/// [`chapter13_program`] against `library`, the standard library as
+/// [`std_library`] made it: only the program's own declarations are
+/// elaborated, and they follow the library. Check the result with
+/// [`c::check::check_program_after`], naming the library's functions.
+pub fn chapter13_program_after(
+    resolved: &Resolved,
+    checked: &proverb_types::Checked,
+    pointer_width: u32,
+    library: &c::Program,
+) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
+    let (own, std) = trees(resolved, checked)?;
+    let all: Vec<_> = own.iter().chain(&std).cloned().collect();
+    let env = Env::of(pointer_width, &all);
+    elaborate_program_after(&env, &own, library).map_err(elaboration_stop)
+}
+
 /// Each declaration of the standard library by its kind and canonical
 /// path (see [`typed_out::emit_std_named`]), with
-/// its typed tree when it has one and elaborates in the environment of the
-/// others that do, or the stage it stops at and why.
-#[allow(clippy::type_complexity)]
+/// its typed tree when it has one, elaborates in the environment of the
+/// others that do and passes the chapter 13 checker with them, or the
+/// stage it stops at and why. An error is a rejection of the covered
+/// standard library that no one declaration owns.
 pub fn std_declarations(
     resolved: &Resolved,
     checked: &proverb_types::Checked,
     pointer_width: u32,
-) -> Vec<(
-    String,
-    Result<proverb_typed::TypedDecl, (&'static str, String)>,
-)> {
+) -> Result<Vec<(String, Covered)>, String> {
     let named = typed_out::emit_std_named(resolved, checked);
     let supers = supertrait_impls(&named);
     let trees: Vec<_> = named
@@ -119,47 +193,62 @@ pub fn std_declarations(
         }
     }
     uses_only_covered(&mut out, &supers);
-    out
+    core_checks_covered(&mut out, &supers, pointer_width)?;
+    Ok(out)
 }
 
-/// [`std_declarations`], then the chapter 13 checker over the covered
-/// declarations as one program, filling holes by elaboration's search
-/// (`elab.hole`): a function the checker rejects, a proof its search does
-/// not find among them, is not covered either, nor is what uses it. This
-/// is what `std_not_covered.txt` records; a program reads that list and
-/// never checks the standard library twice to find it.
-pub fn std_declarations_checked(
-    resolved: &Resolved,
-    checked: &proverb_types::Checked,
+/// The covered declarations reach the chapter 13 checker as one program
+/// with the prelude, filled by elaboration's search as a build fills it.
+/// A declaration the checker rejects stops, with `"the chapter 13
+/// checker"` as its stage, and so does every one that uses it; the rest
+/// are checked again until the checker takes them all. A pass reports
+/// every rejected body (`check_program_each`), so this runs about twice.
+/// A rejection no declaration owns is the error.
+fn core_checks_covered(
+    decls: &mut [(String, Covered)],
+    supers: &std::collections::BTreeMap<String, Vec<String>>,
     pointer_width: u32,
-) -> Vec<(String, Covered)> {
-    let mut out = std_declarations(resolved, checked, pointer_width);
-    let named = typed_out::emit_std_named(resolved, checked);
-    let supers = supertrait_impls(&named);
-    // Each round leaves out at least one more declaration, or stops.
-    for _ in 0..out.len() {
-        let trees: Vec<_> = out
+) -> Result<(), String> {
+    loop {
+        let trees: Vec<_> = decls
             .iter()
             .filter_map(|(_, o)| o.as_ref().ok())
             .cloned()
             .collect();
         let env = Env::of(pointer_width, &trees);
-        let Ok((program, _)) = elaborate_program_with_origins(&env, &trees) else {
-            break;
-        };
-        let program = program.after(c::prelude());
-        let Err(e) = c::check::check_program_with(&program, Some(&crate::from_typed::FactSearch))
-        else {
-            break;
-        };
-        let key = format!("fn {}", e.decl);
-        let Some((_, outcome)) = out.iter_mut().find(|(k, o)| *k == key && o.is_ok()) else {
-            break;
-        };
-        *outcome = Err(("check", e.to_string()));
-        uses_only_covered(&mut out, &supers);
+        let (program, origins) = elaborate_program_with_origins(&env, &trees)
+            .map_err(|e| format!("the covered declarations do not elaborate together: {e}"))?;
+        let joined = program.after(c::prelude());
+        // Every rejected body in one pass; a rejection outside a body ends
+        // the pass at that declaration.
+        let rejected =
+            match c::check::check_program_each(&joined, Some(&crate::from_typed::FactSearch)) {
+                Ok((_, failed)) if failed.is_empty() => return Ok(()),
+                Ok((_, failed)) => failed,
+                Err(e) => vec![e],
+            };
+        for e in rejected {
+            let by_origin = origins.iter().find(|o| o.name == e.decl).and_then(|o| {
+                decls.iter().position(|(_, d)| {
+                    d.as_ref()
+                        .is_ok_and(|d| d.file == o.file && d.node == o.decl)
+                })
+            });
+            let by_path = || {
+                decls.iter().position(|(k, d)| {
+                    d.is_ok()
+                        && ["fn ", "type ", "trait "]
+                            .iter()
+                            .any(|p| k.strip_prefix(p) == Some(e.decl.as_str()))
+                })
+            };
+            let Some(i) = by_origin.or_else(by_path) else {
+                return Err(format!("the chapter 13 checker rejects them: {e}"));
+            };
+            decls[i].1 = Err(("the chapter 13 checker", e.detail.clone()));
+        }
+        uses_only_covered(decls, supers);
     }
-    out
 }
 
 /// For each implementation, by its key, the implementations of its trait's
@@ -211,7 +300,7 @@ fn supertrait_impls<E>(
 }
 
 /// A declaration's typed tree, or why it is not covered.
-type Covered = Result<proverb_typed::TypedDecl, (&'static str, String)>;
+pub type Covered = Result<proverb_typed::TypedDecl, (&'static str, String)>;
 
 /// The standard library reaches the core as one program, so a declaration
 /// is covered only when everything it uses is: an implementation whose

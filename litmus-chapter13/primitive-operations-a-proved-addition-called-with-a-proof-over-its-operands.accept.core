@@ -32,9 +32,9 @@ fn pair_get(x: &Pair) -> (result: val bool) {
 }
 
 #[intrinsic(add proved)]
-fn op(a0: u8, a1: u8; pf: Nat.le (Nat.succ (Nat.add (PSigma.fst.{1, 0} Nat (fun _: Nat => Nat.le #0 255) a0) (PSigma.fst.{1, 0} Nat (fun _: Nat => Nat.le #0 255) a1))) 256) -> (result: val u8);
+fn op(a0: u8, a1: u8; pf: Nat.le (Nat.succ (Nat.add (PSigma.fst.{1, 0} Nat u8.fits a0) (PSigma.fst.{1, 0} Nat u8.fits a1))) 256) -> (result: val u8);
 
-fn main(x: u8, y: u8; h: Nat.le (Nat.succ (Nat.add (PSigma.fst.{1, 0} Nat (fun _: Nat => Nat.le #0 255) x) (PSigma.fst.{1, 0} Nat (fun _: Nat => Nat.le #0 255) y))) 256) -> (result: val u8) {
+fn main(x: u8, y: u8; h: Nat.le (Nat.succ (Nat.add (PSigma.fst.{1, 0} Nat u8.fits x) (PSigma.fst.{1, 0} Nat u8.fits y))) 256) -> (result: val u8) {
     var r: u8;
     r := op(copy x, copy y; h);
     return (copy r)

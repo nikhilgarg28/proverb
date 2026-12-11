@@ -60,10 +60,10 @@
 {
   "path": 0,
   "paths": [
-    "call_projections::impl#89b56c09",
+    "call_projections::impl#59eae8ec",
     "call_projections::Step",
     "call_projections::Counter",
-    "call_projections::impl#89b56c09::step"
+    "call_projections::impl#59eae8ec::step"
   ],
   "file": 0,
   "node": 57,
@@ -191,7 +191,7 @@
 {
   "path": 0,
   "paths": [
-    "call_projections::impl#89b56c09::step",
+    "call_projections::impl#59eae8ec::step",
     "call_projections::Counter"
   ],
   "file": 0,
@@ -278,7 +278,7 @@
     "call_projections::twice",
     "call_projections::Counter",
     "call_projections::Step::step",
-    "call_projections::impl#89b56c09"
+    "call_projections::impl#59eae8ec"
   ],
   "file": 0,
   "node": 108,

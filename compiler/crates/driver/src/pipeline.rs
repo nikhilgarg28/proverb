@@ -60,7 +60,11 @@ pub enum Core {
     Chapter13(Chapter13),
 }
 pub struct Chapter13 {
+    /// The program after the toolchain's checked standard library (and
+    /// the prelude), whose functions `checked` names.
     pub program: proverb_core::chapter13::Program,
+    /// The functions whose bodies are checked already (`core.syntax.decls`).
+    pub checked: std::collections::HashSet<String>,
     /// Where each function's statements come from in the source.
     pub origins: Vec<proverb_elab::from_typed::FnOrigins>,
     /// The name of the root package's `main`, when it has one.
@@ -656,12 +660,13 @@ pub fn load(
     if options.chapter13 {
         let main = root_main(&resolved, &checked)
             .map(|(id, _)| proverb_types::typed_out::fn_path(&resolved, &checked.sigs, id));
+        let width = options.target.pointer_width.bits();
+        let library = timings.measure("std-load", || crate::sysroot::load(width))?;
+        let library_fns = crate::sysroot::checked_fns(&library);
         let (program, origins) = timings
             .measure("chapter13-frontend", || {
-                proverb_elab::from_source::chapter13_program(
-                    &resolved,
-                    &checked,
-                    options.target.pointer_width.bits(),
+                proverb_elab::from_source::chapter13_program_after(
+                    &resolved, &checked, width, &library,
                 )
             })
             .map_err(|stop| {
@@ -696,6 +701,7 @@ pub fn load(
         return Ok(Loaded {
             core: Core::Chapter13(Chapter13 {
                 program,
+                checked: library_fns,
                 origins,
                 main,
             }),

@@ -1,0 +1,16 @@
+//~ exit 2
+// A body's tail `if` returns from each arm, so the arm's condition is a
+// fact for the `gives`, and a `match` on the returned value is that arm.
+pub enum Ord3 { Less, Equal, Greater }
+
+fn cmp(a: u32, b: u32) -> (r: Ord3)
+    gives(@(match r { Ord3::Equal => a == b, _ => !(a == b) }))
+{
+    if a < b { Ord3::Less }
+    else if a == b { Ord3::Equal }
+    else { Ord3::Greater }
+}
+
+fn main() -> u32 {
+    match cmp(2, 2) { Ord3::Less => 1, Ord3::Equal => 2, Ord3::Greater => 3 }
+}

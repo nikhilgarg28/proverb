@@ -22,6 +22,7 @@ pub const UNDECIDED_QUALIFIER: Code = Code(114);
 pub const TRUSTED_DECLARATION: Code = Code(115);
 pub const MISPLACED_DEFAULT: Code = Code(116);
 pub const PATTERN_BINDINGS: Code = Code(119);
+pub const MISPLACED_CONDITION_NAME: Code = Code(120);
 
 /// Module specs (RFC 0051), one code per rule of chapter 51.
 pub const SPEC_ITEMS: Code = Code(121);
@@ -70,6 +71,7 @@ pub const ALL: &[Code] = &[
     SPEC_PRIVATE,
     SPEC_COMPLETE,
     INCOMPLETE_CRATE,
+    MISPLACED_CONDITION_NAME,
     UNUSED_IMPORT,
     INCOMPLETE_MODULE,
 ];

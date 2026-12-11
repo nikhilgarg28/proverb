@@ -816,9 +816,114 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    /// `matches!(e, p)` and `matches!(e, p if g)` (`logic.matches`,
+    /// `ops.matches`): a proposition in logical code, a `bool` at run time.
+    /// A run-time place is matched where it is, its bindings shared
+    /// borrows; `p` must be able to fail.
+    pub(super) fn matches_form(&mut self, n: Node<'r>) -> Ty {
+        let mut parts = n.children().filter(|c| !c.is_token());
+        let (e, p, g) = (parts.next(), parts.next(), parts.next());
+        let logic = self.logic;
+        let t = match e {
+            Some(e) => self.check(e, None),
+            None => self.unknown(),
+        };
+        if let Some(p) = p.filter(|p| is_pattern(p.kind())) {
+            if logic {
+                self.logical_pattern(p);
+            }
+            let mode = if !logic && e.is_some_and(|e| self.is_place(e)) {
+                Mode::Shr
+            } else {
+                Mode::Val
+            };
+            self.pattern(p, t, mode);
+            self.require_refutable(p, t, "the rest of `matches!`");
+        }
+        let result = if logic {
+            self.mk(Kind::Prop)
+        } else {
+            self.bool()
+        };
+        if let Some(g) = g {
+            let exp = super::Exp {
+                ty: result,
+                why: None,
+            };
+            self.check(g, Some(&exp));
+        }
+        result
+    }
+
+    /// Whether a run-time condition states a proposition a name can prove
+    /// (`ops.match.named`): a comparison, `&&`, `||` or `!` of such, a
+    /// `bool` place or literal, or `matches!`. A call states none.
+    pub(super) fn states_prop(&self, n: Node<'r>) -> bool {
+        match n.kind() {
+            K::Lit | K::PathExpr | K::FieldExpr | K::MatchesExpr | K::ChainExpr => true,
+            K::ParenExpr | K::NamedCond | K::PrefixExpr => n
+                .children()
+                .find(|c| !c.is_token())
+                .is_some_and(|c| self.states_prop(c)),
+            K::BinExpr => match self.operator(n).0.as_str() {
+                "<" | "<=" | ">" | ">=" | "==" | "!=" | "===" | "!==" => true,
+                "&&" | "||" => n
+                    .children()
+                    .filter(|c| !c.is_token())
+                    .all(|c| self.states_prop(c)),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// A pattern of logical code (`logic.matches`): logical values are not
+    /// borrowed and have no slices.
+    fn logical_pattern(&mut self, p: Node<'r>) {
+        let what = match p.kind() {
+            K::SlicePat => Some("a slice pattern"),
+            K::RefPat => Some("a reference pattern"),
+            K::WitnessPat => Some("a proof pattern"),
+            K::IdentPat if p.child(K::Mut).is_some() => Some("a binding mode"),
+            K::LitPat if p.children().any(|t| t.kind() == K::Str) => Some("a string literal"),
+            _ => None,
+        };
+        if let Some(what) = what {
+            self.report(
+                Diagnostic::new(
+                    codes::LOGICAL_PATTERN,
+                    format!("{what} is not a pattern of logical code"),
+                    p.span(),
+                    "here",
+                )
+                .note("`matches!` in logical code matches a model, which is not borrowed, has no slices and holds no proofs"),
+            );
+            return;
+        }
+        for c in p
+            .children()
+            .filter(|c| is_pattern(c.kind()) || c.kind() == K::FieldPat)
+        {
+            if c.kind() == K::FieldPat {
+                for f in c.children().filter(|f| is_pattern(f.kind())) {
+                    self.logical_pattern(f);
+                }
+            } else {
+                self.logical_pattern(c);
+            }
+        }
+    }
+
     /// `h: p =>` (`ops.match.named`): `h` proves the scrutinee, a place,
     /// equals `p`, a pattern that can fail and has no alternatives or range.
-    pub(super) fn named_arm(&mut self, h: Node<'r>, p: Option<Node<'r>>, ty: Ty, place: bool) {
+    pub(super) fn named_arm(
+        &mut self,
+        h: Node<'r>,
+        p: Option<Node<'r>>,
+        guard: Option<Node<'r>>,
+        ty: Ty,
+        place: bool,
+    ) {
         let proof = self.mk(Kind::Proof);
         self.bind(h, proof, false, Mode::Val);
         let Some(p) = p else {
@@ -836,10 +941,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 "an arm can be named only in a `match` on a place",
                 "the `match` is on a value",
             ))
-        } else if top.kind() == K::OrPat {
-            Some(("an arm with alternatives cannot be named", "alternatives"))
-        } else if top.kind() == K::RangePat {
-            Some(("an arm with a range cannot be named", "a range"))
+        } else if matches!(self.kind(ty), Kind::Array(..) | Kind::Slice(_)) {
+            Some((
+                "an arm of a `match` on an array or a slice cannot be named",
+                "a slice's model is not a value of this shape",
+            ))
         } else if self.cannot_fail(p, ty) {
             Some((
                 "this arm's pattern cannot fail, so a name proves nothing",
@@ -848,11 +954,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
         } else {
             None
         };
+        let (why, at) = match (why, guard) {
+            (None, Some(g)) if !self.states_prop(g) => (
+                Some((
+                    "this arm's guard states no proposition, so a name cannot prove it",
+                    "a guard the name would leave out",
+                )),
+                g,
+            ),
+            (why, _) => (why, p),
+        };
         if let Some((message, label)) = why {
             self.report(
                 Diagnostic::new(codes::NAMED_BRANCH, message, h.span(), "named here")
-                    .also(p.span(), label)
-                    .note("`h: p =>` names a proof that the scrutinee equals `p`, which needs a place, and one shape for `p`")
+                    .also(at.span(), label)
+                    .note("`h: p =>` names a proof that the scrutinee has the shape `p`, which needs a place")
                     .help("remove the name"),
             );
         }

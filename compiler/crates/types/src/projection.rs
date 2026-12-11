@@ -184,11 +184,17 @@ fn replaced_model(sigs: &Sigs, store: &impl Store, t: Ty) -> bool {
     let Some(mine) = model_head(store.kind(t)) else {
         return false;
     };
-    sigs.impls.iter().any(|imp| {
-        imp.application().is_some_and(|a| {
-            a.interface == model && model_head(store.kind(a.receiver)) == Some(mine)
+    // among `Model`'s implementations alone (RFC 0056)
+    sigs.impls_of_trait
+        .get(&model)
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .filter_map(|&i| sigs.impls.get(i.0 as usize))
+        .any(|imp| {
+            imp.application().is_some_and(|a| {
+                a.interface == model && model_head(store.kind(a.receiver)) == Some(mine)
+            })
         })
-    })
 }
 
 /// What a `Model` implementation is written for, as far as it decides

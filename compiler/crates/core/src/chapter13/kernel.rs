@@ -20,6 +20,7 @@ use crate::proof_kernel::{CheckedLogicEnv, Definition, Inductive, Term};
 use crate::runtime_model;
 use crate::syntax::ModelOrigin;
 use std::cell::RefCell;
+use std::rc::Rc;
 
 /// Type and term arguments for the parameters of a signature.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -154,6 +155,42 @@ pub fn embed(t: &Term) -> Tm {
     }
 }
 
+/// An open kernel term under the binders `names` (the last innermost) as
+/// a term of the logic: its free indices name those binders.
+fn embed_named(t: &Term, names: &[String], depth: u32) -> Tm {
+    let go = |t: &Term, d: u32| Box::new(embed_named(t, names, d));
+    match t {
+        Term::Bound { index } if *index >= depth => {
+            let j = (*index - depth) as usize;
+            match names.len().checked_sub(j + 1) {
+                Some(k) => Tm::Var {
+                    x: names[k].clone(),
+                },
+                None => Tm::Bound { i: *index },
+            }
+        }
+        Term::App { r#fn, arg } => app(*go(r#fn, depth), *go(arg, depth)),
+        Term::Lam { domain, body } => Tm::Lam {
+            domain: go(domain, depth),
+            body: go(body, depth + 1),
+        },
+        Term::Pi { domain, body } => Tm::Pi {
+            domain: go(domain, depth),
+            body: go(body, depth + 1),
+        },
+        Term::LetE {
+            r#type,
+            value,
+            body,
+        } => Tm::LetE {
+            ty: go(r#type, depth),
+            value: go(value, depth),
+            body: go(body, depth + 1),
+        },
+        _ => embed(t),
+    }
+}
+
 fn kc(name: &str, levels: &[u32]) -> Term {
     Term::Constant {
         name: name.to_string(),
@@ -174,9 +211,25 @@ fn knat(n: impl ToString) -> Term {
     }
 }
 
+/// The prelude's name for the range of an integer type, `u8.fits` to
+/// `i128.fits` (`Kernel.fitsName`): `v <= 2^W - 1`, or the magnitude of
+/// `v` at most `2^(W-1) - 1` when signed.
+pub fn fits_name(width: u32, signed: bool) -> String {
+    format!("{}{width}.fits", if signed { "i" } else { "u" })
+}
+
+/// The snapshot type of an integer type as its domain and range: the range
+/// is the prelude's named predicate (`Kernel.intParts`), which unfolds to
+/// [`runtime_model::integer_snapshot`]'s, so that a proof does not restate
+/// it at every projection.
+pub fn int_parts(width: u32, signed: bool) -> Result<(Term, Term), String> {
+    let (domain, _) = runtime_model::integer_snapshot(width, signed)?;
+    Ok((domain, kc(&fits_name(width, signed), &[])))
+}
+
 /// The snapshot type of an integer type, as a term.
 pub fn int_ty(width: u32, signed: bool) -> Tm {
-    match runtime_model::integer_snapshot(width, signed) {
+    match int_parts(width, signed) {
         Ok((domain, range)) => embed(&kapps(kc("PSigma", &[1, 0]), [domain, range])),
         Err(e) => Tm::Unrepresented { what: e },
     }
@@ -222,7 +275,7 @@ fn numeral_le(value: u128, max: u128) -> Term {
 /// The snapshot of an integer constant. A value out of range gives a term the
 /// kernel rejects.
 pub fn int_const(value: Integer, width: u32, signed: bool) -> Tm {
-    let (domain, range) = match runtime_model::integer_snapshot(width, signed) {
+    let (domain, range) = match int_parts(width, signed) {
         Ok(parts) => parts,
         Err(e) => return Tm::Unrepresented { what: e },
     };
@@ -263,7 +316,7 @@ pub fn int_model(width: u32, signed: bool, x: &str) -> Tm {
 
 /// The model of an integer snapshot `t`: its value.
 pub fn int_model_of(width: u32, signed: bool, t: Tm) -> Tm {
-    match runtime_model::integer_snapshot(width, signed) {
+    match int_parts(width, signed) {
         Ok((domain, range)) => apps(c("PSigma.fst", &[1, 0]), [embed(&domain), embed(&range), t]),
         Err(e) => Tm::Unrepresented { what: e },
     }
@@ -342,9 +395,9 @@ pub fn int_of_nat(n: Tm) -> Tm {
     app(c("Int.ofNat", &[]), n)
 }
 
-/// `pow2 n`, the prelude's power of two of a `Nat` term.
-pub fn pow2_of(n: Tm) -> Tm {
-    app(c("pow2", &[]), n)
+/// `pow 2 n`, with `pow` the power the program names (`Lang.pow`).
+pub fn pow2_of(pow: &str, n: Tm) -> Tm {
+    apps(c(pow, &[]), [nat(2), n])
 }
 
 /// `-2^(W-1) <= r && r < 2^(W-1)`: `r` fits the signed type of width `w`,
@@ -795,15 +848,23 @@ fn type_var_context(v: &str) -> [(String, LogicalTy); 3] {
 
 const FUEL: u32 = 64;
 
+/// Why a program's logical declarations are not admitted: the definition
+/// that is not, when it is one (empty for the inductive types), and why.
+pub type Unadmitted = (String, String);
+
 /// The kernel environment of a program's inductive types and definitions,
 /// in order; an error names the first declaration not admitted.
-fn admit(program: &Program) -> Result<CheckedLogicEnv, String> {
-    let mut env = CheckedLogicEnv::with_inductives(&program.inductives, vec![])
-        .map_err(|e| format!("the logical types are not admitted: {e}"))?;
+fn admit(program: &Program) -> Result<CheckedLogicEnv, Unadmitted> {
+    let mut env = CheckedLogicEnv::with_inductives(&program.inductives, vec![]).map_err(|e| {
+        (
+            String::new(),
+            format!("the logical types are not admitted: {e}"),
+        )
+    })?;
     for d in &program.definitions {
         env = env
             .with_definition(d.clone())
-            .map_err(|e| format!("`{}` is not admitted: {e}", d.name))?;
+            .map_err(|e| (d.name.clone(), format!("`{}` is not admitted: {e}", d.name)))?;
     }
     Ok(env)
 }
@@ -812,7 +873,9 @@ fn admit(program: &Program) -> Result<CheckedLogicEnv, String> {
 /// of the function being checked.
 pub struct Kernel<'p> {
     pub program: &'p Program,
-    env: RefCell<Result<CheckedLogicEnv, String>>,
+    /// Shared by the kernels [`Kernel::scoped`] makes: the program's
+    /// definitions are admitted once.
+    env: Rc<RefCell<Result<CheckedLogicEnv, Unadmitted>>>,
     pub scope: Vec<TyParam>,
 }
 
@@ -1256,8 +1319,18 @@ impl<'p> Kernel<'p> {
     pub fn new(program: &'p Program) -> Kernel<'p> {
         Kernel {
             program,
-            env: RefCell::new(admit(program)),
+            env: Rc::new(RefCell::new(admit(program))),
             scope: vec![],
+        }
+    }
+
+    /// This kernel under the type parameters `scope`: the same admitted
+    /// environment, not admitted again.
+    pub fn scoped(&self, scope: Vec<TyParam>) -> Kernel<'p> {
+        Kernel {
+            program: self.program,
+            env: Rc::clone(&self.env),
+            scope,
         }
     }
 
@@ -1273,13 +1346,13 @@ impl<'p> Kernel<'p> {
                 e.admit(d)
                     .map_err(|e| format!("`{name}` is not admitted: {e}"))
             }
-            Err(e) => Err(e.clone()),
+            Err((_, why)) => Err(why.clone()),
         }
     }
 
     /// Why the program's logical declarations are not admitted, and the
     /// declaration that is not (`core.syntax.decls`).
-    pub fn admission_error(&self) -> Option<String> {
+    pub fn admission_error(&self) -> Option<Unadmitted> {
         self.env.borrow().as_ref().err().cloned()
     }
 
@@ -1605,7 +1678,7 @@ impl<'p> Kernel<'p> {
         match t {
             Ty::Bool => scalar(bool_ty()),
             Ty::Tuple { elems } if elems.is_empty() => scalar(unit_ty()),
-            Ty::Int { width, signed } => scalar(int_ty(*width, *signed)),
+            Ty::Int { width, signed, .. } => scalar(int_ty(*width, *signed)),
             Ty::Logical {
                 ty: LogicalTy::Ty { r#type },
             } => scalar(r#type.clone()),
@@ -1863,7 +1936,7 @@ impl<'p> Kernel<'p> {
     ) -> Result<T, String> {
         match &mut *self.env.borrow_mut() {
             Ok(env) => f(env),
-            Err(e) => Err(e.clone()),
+            Err((_, why)) => Err(why.clone()),
         }
     }
 
@@ -1946,6 +2019,33 @@ impl<'p> Kernel<'p> {
         self.convertible(l, a, b).is_ok()
     }
 
+    /// The first of `candidates` the kernel converts to `t`, under `l`
+    /// lowered and checked once ([`Kernel::same`] for each, in one pass).
+    pub fn first_same(
+        &self,
+        l: &[(String, LogicalTy)],
+        t: &Tm,
+        candidates: &[&Tm],
+    ) -> Option<usize> {
+        if let Some(i) = candidates.iter().position(|u| *u == t) {
+            return Some(i);
+        }
+        let l = [self.scope_context(), l.to_vec()].concat();
+        let (names, types) = telescope(&self.program.inductives, &l);
+        let lowered = |t| lower(&self.program.inductives, &l, &names, &[], t);
+        let t = lowered(t).ok()?;
+        // a candidate the kernel does not represent is left out, by index
+        let (index, us): (Vec<usize>, Vec<Term>) = candidates
+            .iter()
+            .enumerate()
+            .filter_map(|(i, u)| Some((i, lowered(u).ok()?)))
+            .unzip();
+        let j = self
+            .with_env(|env| env.first_equal_in_context(&types, &t, &us))
+            .ok()??;
+        Some(index[j])
+    }
+
     /// Two logical terms the kernel converts to each other.
     pub fn same(&self, l: &[(String, LogicalTy)], t: &Tm, u: &Tm) -> bool {
         if t == u {
@@ -1959,6 +2059,26 @@ impl<'p> Kernel<'p> {
         };
         self.with_env(|env| env.equal_in_context(&types, &t, &u))
             .unwrap_or(false)
+    }
+
+    /// `t` with its head reduced by beta, let, iota and primitive steps,
+    /// unfolding no named definition; `None` when the kernel does not
+    /// represent it or it is already in that form. A proof-search
+    /// convenience: a proof of the result is checked against `t`.
+    pub fn reduce_head(&self, l: &[(String, LogicalTy)], t: &Tm) -> Option<Tm> {
+        let l = [self.scope_context(), l.to_vec()].concat();
+        let (names, types) = telescope(&self.program.inductives, &l);
+        let lowered = lower(&self.program.inductives, &l, &names, &[], t).ok()?;
+        let w = self
+            .with_env(|env| env.whnf_opaque_in_context(&types, &lowered))
+            .ok()?;
+        (w != lowered).then(|| embed_named(&w, &names, 0))
+    }
+
+    /// The standard library's `pow` (language item `logic.pow`), where
+    /// the program names one.
+    pub fn lang_pow(&self) -> Option<&str> {
+        self.program.lang.pow_name()
     }
 
     pub fn snap(&self, t: &Ty) -> LogicalTy {
@@ -2052,6 +2172,7 @@ impl<'p> Kernel<'p> {
                 value,
                 width,
                 signed,
+                ..
             } => int_const(*value, *width, *signed),
             Const::Bool { value } => c(if *value { "Bool.true" } else { "Bool.false" }, &[]),
             Const::Char { .. } => Tm::Unrepresented {
@@ -3208,7 +3329,7 @@ fn telescope(inds: &[Inductive], l: &[(String, LogicalTy)]) -> (Vec<String>, Vec
 
 /// The record shape of a tuple or a payload: its components named by
 /// position (`Kernel.positional`).
-fn positional(name: &str, shapes: Vec<Shape>) -> Shape {
+pub fn positional(name: &str, shapes: Vec<Shape>) -> Shape {
     Shape::Record {
         name: name.into(),
         fields: shapes

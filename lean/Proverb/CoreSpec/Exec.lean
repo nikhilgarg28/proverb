@@ -260,13 +260,13 @@ def writesAll (S : State Tm LT) : List (RPlace Tm × Tm) → Chk (State Tm LT)
 
 /-- `ConstOk`: the type of a constant. -/
 def constTy : Const → Chk (CTy Tm LT)
-  | .int n w false => do
+  | .int n w false z => do
     need (decide (0 ≤ n ∧ n < 2 ^ w)) (err "core.check.literal" "the integer is out of range")
-    pure (.int w false)
-  | .int n w true => do
+    pure (.int w false z)
+  | .int n w true z => do
     need (decide (0 < w ∧ -(2 ^ (w - 1)) ≤ n ∧ n < 2 ^ (w - 1)))
       (err "core.check.literal" "the integer is out of range")
-    pure (.int w true)
+    pure (.int w true z)
   | .bool _ => pure .bool
   | .char c => do
     need (decide (c < 0xD800 ∨ (0xDFFF < c ∧ c < 0x110000)))
@@ -277,13 +277,13 @@ def constTy : Const → Chk (CTy Tm LT)
 
 /-- The width and signedness of an integer type. -/
 def CTy.intOf? : CTy Tm LT → Option (Nat × Bool)
-  | .int w s => some (w, s)
+  | .int w s _ => some (w, s)
   | _ => none
 
 /-- `a` and `b` are one scalar type that has an order: an integer type,
 `bool` or `char`. -/
 def sameScalar : CTy Tm LT → CTy Tm LT → Bool
-  | .int w s, .int w' s' => w == w' && s == s'
+  | .int w s z, .int w' s' z' => w == w' && s == s' && z == z'
   | .bool, .bool | .char, .char => true
   | _, _ => false
 
@@ -296,8 +296,9 @@ overflowing operation returns its wrapped result and a `bool`. Each
 operation takes the modes it has: `+`, `-`, `*`, `<<`, negation and
 conversion all three; division and remainder only `proved`, since a zero
 divisor has no wrapped result; `&`, `|`, `^` and `>>` only `wrapping`,
-since they never leave the type and their wrapped result is exact. Its
-`gives` is trusted, as a trusted declaration's is. -/
+since they never leave the type and their wrapped result is exact. It
+has no `gives`: what it gives is its result's content (`Kernel.primValue`),
+not a statement taken on trust. -/
 def intrinsicOk (i : Intrinsic) (sig : FnSig Tm LT) : Bool :=
   let proofs (m : OpMode) := if m == .proved then 1 else 0
   let result (m : OpMode) (a r : CTy Tm LT) : Bool :=
@@ -308,7 +309,7 @@ def intrinsicOk (i : Intrinsic) (sig : FnSig Tm LT) : Bool :=
     else sameScalar r a
   let ins := sig.params.map (·.2)
   ins.all (·.1 == .val) && sig.needs.all (fun q => !q.perm && q.mode == .val) && !sig.erased &&
-  sig.generic.isEmpty &&
+  sig.generic.isEmpty && sig.gives.isEmpty &&
   match i, sig.typeParams, ins.map (·.2), sig.ret with
   | .drop, [T], [CTy.param a], .owned (.tuple []) =>
     a == T.name && T.bounds.isEmpty && sig.needs.isEmpty && sig.gives.isEmpty
@@ -335,15 +336,15 @@ def intrinsicOk (i : Intrinsic) (sig : FnSig Tm LT) : Bool :=
   | .bits op, ins, .owned r => sig.needs.isEmpty &&
     match op, ins with
     | .countOnes, [a] | .countZeros, [a] | .leadingZeros, [a] | .trailingZeros, [a] =>
-      a.intOf?.isSome && r == .int 32 false
+      a.intOf?.isSome && r == .int 32 false false
     | .rotateLeft, [a, n] | .rotateRight, [a, n] =>
-      a.intOf?.isSome && sameScalar r a && n == .int 32 false
+      a.intOf?.isSome && sameScalar r a && n == .int 32 false false
     | .swapBytes, [a] => a.intOf?.isSome && sameScalar r a
     | _, _ => false
   -- `[u8; W/8]` and the integer of width `W`.
   | .bytes op, [a], .owned r =>
     let bytes (t : CTy Tm LT) (w : Nat) : Bool := match t with
-      | .array (.int 8 false) (.lit n) => n == w / 8
+      | .array (.int 8 false false) (.lit n) => n == w / 8
       | _ => false
     sig.needs.isEmpty &&
     match op with
@@ -376,7 +377,7 @@ def Operand.isMove : Operand Tm LT → Bool
 /-- The width of an unsigned integer type, which an index has
 (`core.check.element`). -/
 def unsignedWidth : CTy Tm LT → Option Nat
-  | .int w false => some w
+  | .int w false _ => some w
   | _ => none
 
 /-- The current values the holes `hs` name, read where they stand: each
@@ -961,7 +962,7 @@ def rval (S : State Tm LT) : RVal Tm LT → M Tm (CTy Tm LT × Tm × State Tm LT
     let .whole t := c | throw (err "core.check.len" "the place is not whole")
     need T.unsized (err "core.check.len" "not a slice or text")
     need (canRead K S rp) (err "core.check.hold" "the place is held by &mut")
-    pure (.int D.usize false, K.len t, S)
+    pure (.int D.usize false true, K.len t, S)
 
 /-! ## Holds -/
 

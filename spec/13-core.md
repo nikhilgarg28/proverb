@@ -35,7 +35,7 @@ places, in which every logical value is an explicit term.
 r[core.syntax.types]
 
 ```
-T ::= int(w, sign) | bool | char | float(w)   primitive; w is a concrete supported bit width
+T ::= int(w, sign, size) | bool | char | float(w)   primitive; w is a concrete supported bit width
     | Ptr T                                   non-null pointer
     | [T; n]                                  array; n a literal or const parameter
     | [T] | str                               slice, text: unsized (core.ctx.unsized)
@@ -57,7 +57,10 @@ M ::= val | & | &mut                          modes
 `usize` and `isize` reach the core with the selected target's concrete
 width. The core and its proofs do not defer a `size` width to a backend.
 Source declaration/instance identities are retained wherever needed
-independently of shared numeric representation. `char` is a Unicode scalar
+independently of shared numeric representation: `int(w, sign, size)` marks
+whether it is `usize`/`isize`, so `isize` and `i64` on a 64-bit target are
+distinct types (each may have its own implementation of a trait) with one
+layout and the same operations. An integer constant carries the same mark. `char` is a Unicode scalar
 value whose snapshot is a `Nat`. `Lifetime`, `Asset` and `Addr` are logical types
 declared in `D` like any other.
 
@@ -195,7 +198,12 @@ traits, each with its members' declarations; implementations, each
 naming the trait, the type and the function or term for each member;
 and statics. The kernel admits the logical types and definitions in
 order before anything else is checked, so a program with one it does not
-admit is rejected at that declaration.
+admit is rejected at that declaration. Each function body is checked on its
+own against `D`, so the bodies of a library already checked with its own
+declarations (the standard library, checked when the compiler is built)
+are not checked again in a program that adds declarations to it; the
+program's own bodies, its implementations against every implementation in
+`D`, and the admission of every logical declaration still are.
 
 ```
 trait I<a..>: I' + .. { type N; fn m..; logic fn l..; }
@@ -741,8 +749,13 @@ definitions like any other: some are written as terms, and others are
 proved with Lean's tactics and exported with the library definitions they
 use, so both kernels check every term and no axiom enters. A proved `+`, `*` or `<<` on
 unsigned operands gives the snapshot of its exact result, whose fit in the
-type follows from the operation's proof parameter; the results of other
-operations are fresh variables for now.
+type follows from the operation's proof parameter. A wrapping `+`, `-`, `*`
+or `<<` on unsigned operands gives the snapshot of the result modulo `2^W`
+(`x - y` as `(x + 2^W) - y`), whose fit follows from the prelude's
+`Nat.mod_lt`; an overflowing one gives that snapshot paired with whether it
+differs from the mathematical result (`2^W <= x + y`, or `x < y` for `-`).
+A primitive operation's declaration has no `gives`: what it gives is this
+content. The results of other operations are fresh variables for now.
 
 The type of a proved operation's proof parameter is the obligation the
 core states for the operation from its operand types, the proposition of

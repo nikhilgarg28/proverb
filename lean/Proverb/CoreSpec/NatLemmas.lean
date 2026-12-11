@@ -273,6 +273,22 @@ theorem toNat_subNatNat_add (a b : Nat) (h0 : intLe (Int.ofNat 0) (subNatNat a b
   rw [sub_eq_zero_of_le' b a h]
   exact sub_add_cancel' a b h
 
+/-- `b <= a -> (a - b : Int) = a - b` with the right side on `Nat`: a
+non-negative difference of naturals is the natural difference (`logic.int`). -/
+theorem subNatNat_ofNat (a b : Nat) (h : Nat.le b a) : subNatNat a b = Int.ofNat (Nat.sub a b) := by
+  unfold subNatNat
+  rw [sub_eq_zero_of_le' b a h]
+  exact Eq.refl _
+
+/-- `0 <= x -> x % m = to_nat(x) % m` with the right side on `Nat`: the
+remainder of a non-negative `Int` by a natural is the natural remainder
+(`ops.int.div`). -/
+theorem tmod_ofNat (x : Int) (m : Nat) (h : intLe (Int.ofNat 0) x) :
+    intTmod x (Int.ofNat m) = Int.ofNat (Nat.mod (intToNat x h) m) := by
+  cases x with
+  | ofNat k => exact Eq.refl _
+  | negSucc k => exact False.elim h
+
 /-! Congruence of equality over types in `Sort 1`, for the equation of a
 logic fn lowered to fuel recursion (`logic.fn.total`): its body over two
 equal recursive results is equal. -/
@@ -494,12 +510,316 @@ theorem div_mod_eq (n m : Nat) : n = Nat.add (Nat.mul (natDiv n m) m) (natMod n 
     show n = Nat.add (Nat.mul (divGo (Nat.succ n) n (Nat.succ j)) (Nat.succ j)) (modGo (Nat.succ n) n (Nat.succ j))
     exact divmod_eq _ _ _ (succ_le_succ' 0 j (zero_le' j)) (le_add _ _)
 
+theorem le_mul_succ' (q j : Nat) : Nat.le q (Nat.mul q (Nat.succ j)) := by
+  show Nat.le q (Nat.add (Nat.mul q j) q)
+  rw [add_comm']
+  exact le_add _ _
+
+/-- A quotient is at most its dividend; with `n / 0 = 0`, for every divisor. -/
+theorem div_le (n m : Nat) : Nat.le (natDiv n m) n := by
+  cases m with
+  | zero => exact zero_le' n
+  | succ j =>
+    have e := div_mod_eq n (Nat.succ j)
+    exact le_trans _ _ _ (le_mul_succ' _ _) (le_trans _ _ _ (le_add _ (natMod n (Nat.succ j))) (le_of_eq' _ _ e.symm))
+
+/-- A remainder is at most its dividend, for every divisor. -/
+theorem mod_le (n m : Nat) : Nat.le (natMod n m) n := by
+  have e := div_mod_eq n m
+  have k : Nat.le (natMod n m) (Nat.add (Nat.mul (natDiv n m) m) (natMod n m)) := by
+    rw [add_comm']
+    exact le_add _ _
+  exact le_trans _ _ _ k (le_of_eq' _ _ e.symm)
+
+/-- The prelude's `Int.lt` (`Kernel.Integers.order`), by the same
+recursors. -/
+noncomputable def intLt (a b : Int) : Prop :=
+  Int.rec (motive := fun _ => Prop)
+    (fun m => Int.rec (motive := fun _ => Prop) (fun n => Nat.le (Nat.succ m) n) (fun _ => False) b)
+    (fun m => Int.rec (motive := fun _ => Prop) (fun _ => True) (fun n => Nat.le (Nat.succ n) m) b) a
+
+/-- An `Int` with `-h <= e < h` fits a signed snapshot whose sign bit is
+worth `h`: its magnitude (`n` for `ofNat n` and `negSucc n`) is at most
+`h - 1`. -/
+theorem fits_of_bounds (h : Nat) (e : Int) (lo : intLe (Int.negSucc (Nat.pred h)) e)
+    (hi : intLt e (Int.ofNat h)) :
+    Nat.le (Int.rec (motive := fun _ => Nat) (fun n => n) (fun n => n) e) (Nat.pred h) := by
+  cases e with
+  | ofNat n => exact pred_le_pred' _ _ hi
+  | negSucc n => exact lo
+
+/-! ## The signed wrapping value
+
+`((e + h) % m + m) % m - h` with `m = 2h` (`ops.int` wrapping rules), the
+value a signed wrapping operation gives for its exact result `e`, fits the
+signed snapshot whose sign bit is worth `h`. -/
+
+/-- The prelude's `Int.negOfNat`. -/
+noncomputable def intNegOfNat (n : Nat) : Int :=
+  Nat.rec (motive := fun _ => Int) (Int.ofNat 0) (fun k _ => Int.negSucc k) n
+
+/-- The prelude's `Int.neg`. -/
+noncomputable def intNeg (a : Int) : Int :=
+  Int.rec (motive := fun _ => Int) (fun m => intNegOfNat m) (fun m => Int.ofNat (Nat.succ m)) a
+
+/-- The prelude's `Int.add`. -/
+noncomputable def intAdd (a b : Int) : Int :=
+  Int.rec (motive := fun _ => Int)
+    (fun m => Int.rec (motive := fun _ => Int) (fun n => Int.ofNat (Nat.add m n))
+      (fun n => subNatNat m (Nat.succ n)) b)
+    (fun m => Int.rec (motive := fun _ => Int) (fun n => subNatNat n (Nat.succ m))
+      (fun n => Int.negSucc (Nat.succ (Nat.add m n))) b) a
+
+/-- The prelude's `Int.sub`. -/
+noncomputable def intSub (a b : Int) : Int := intAdd a (intNeg b)
+
+/-- The prelude's `Int.tmod`, over the prelude's `Nat.mod` (`intTmod` is
+the same over Lean's, which the exporter also names `Nat.mod`). -/
+noncomputable def intTmod' (a b : Int) : Int :=
+  Int.rec (motive := fun _ => Int)
+    (fun m => Int.rec (motive := fun _ => Int) (fun n => Int.ofNat (natMod m n))
+      (fun n => Int.ofNat (natMod m (Nat.succ n))) b)
+    (fun m => Int.rec (motive := fun _ => Int) (fun n => intNegOfNat (natMod (Nat.succ m) n))
+      (fun n => intNegOfNat (natMod (Nat.succ m) (Nat.succ n))) b) a
+
+/-- `a <= b + c -> a - b <= c`. -/
+theorem sub_le_of_le_add' (a b c : Nat) (h : Nat.le a (Nat.add b c)) : Nat.le (Nat.sub a b) c := by
+  induction b generalizing a with
+  | zero => exact le_trans _ _ _ h (le_of_eq' _ _ (zero_add' c))
+  | succ k ih =>
+    cases a with
+    | zero => exact le_trans _ _ _ (le_of_eq' _ _ (sub_eq_zero_of_le' 0 _ (zero_le' _))) (zero_le' c)
+    | succ n =>
+      rw [succ_sub_succ']
+      apply ih
+      rw [succ_add'] at h
+      exact le_of_succ_le_succ' _ _ h
+
+/-- `r < 2h -> |r - h| <= h - 1`: the last step, subtracting the sign
+bit's worth from a residue. -/
+theorem wrap_last (h m r : Nat) (hm : Nat.add h h = m) (h1 : Nat.le 1 h) (hr : Nat.le (Nat.succ r) m) :
+    Nat.le (Int.rec (motive := fun _ => Nat) (fun n => n) (fun n => n) (intSub (Int.ofNat r) (Int.ofNat h)))
+      (Nat.pred h) := by
+  cases h with
+  | zero => exact False.elim (not_succ_le_zero' 0 h1)
+  | succ k =>
+    show Nat.le (Int.rec (motive := fun _ => Nat) (fun n => n) (fun n => n) (subNatNat r (Nat.succ k))) k
+    unfold subNatNat
+    cases e : Nat.sub (Nat.succ k) r with
+    | zero =>
+      show Nat.le (Nat.sub r (Nat.succ k)) k
+      apply sub_le_of_le_add'
+      rw [← hm] at hr
+      exact le_of_succ_le_succ' r (Nat.add (Nat.succ k) k) hr
+    | succ t =>
+      show Nat.le t k
+      have k2 := sub_le (Nat.succ k) r
+      rw [e] at k2
+      exact le_of_succ_le_succ' _ _ k2
+
+/-- `0 < m`, from `m = h + h` and `1 <= h`. -/
+theorem double_pos' (h m : Nat) (hm : Nat.add h h = m) (h1 : Nat.le 1 h) : Nat.le 1 m := by
+  rw [← hm]
+  exact le_trans _ _ _ h1 (le_add h h)
+
+/-- The signed wrapping value of any `z` (`z = e + h`) fits: its residue
+modulo `m` is made non-negative, and `h` taken off. -/
+theorem wrap_fits (h m : Nat) (hm : Nat.add h h = m) (h1 : Nat.le 1 h) (z : Int) :
+    Nat.le (Int.rec (motive := fun _ => Nat) (fun n => n) (fun n => n)
+      (intSub (intTmod' (intAdd (intTmod' z (Int.ofNat m)) (Int.ofNat m)) (Int.ofNat m)) (Int.ofNat h)))
+      (Nat.pred h) := by
+  have mpos := double_pos' h m hm h1
+  cases z with
+  | ofNat k =>
+    exact wrap_last h m (natMod (Nat.add (natMod k m) m) m) hm h1 (mod_lt _ _ mpos)
+  | negSucc k =>
+    show Nat.le (Int.rec (motive := fun _ => Nat) (fun n => n) (fun n => n)
+      (intSub (intTmod' (intAdd (intNegOfNat (natMod (Nat.succ k) m)) (Int.ofNat m)) (Int.ofNat m))
+        (Int.ofNat h))) (Nat.pred h)
+    have jlt := mod_lt (Nat.succ k) m mpos
+    cases e : natMod (Nat.succ k) m with
+    | zero => exact wrap_last h m (natMod (Nat.add 0 m) m) hm h1 (mod_lt _ _ mpos)
+    | succ t =>
+      rw [e] at jlt
+      show Nat.le (Int.rec (motive := fun _ => Nat) (fun n => n) (fun n => n)
+        (intSub (intTmod' (subNatNat m (Nat.succ t)) (Int.ofNat m)) (Int.ofNat h))) (Nat.pred h)
+      rw [subNatNat_ofNat m (Nat.succ t) (lt_le _ _ jlt)]
+      exact wrap_last h m (natMod (Nat.sub m (Nat.succ t)) m) hm h1 (mod_lt _ _ mpos)
+
+/-! ## Bit operations
+
+The prelude's `Nat.bitwiseGo` and the three operations over it, and the
+bound every snapshot of a `&`, `|` or `^` result needs: below `2^W` when
+both operands are. -/
+
+/-- The prelude's `pow2`. -/
+noncomputable def pow2' (n : Nat) : Nat :=
+  Nat.rec (motive := fun _ => Nat) 1 (fun _ acc => Nat.mul 2 acc) n
+
+/-- The prelude's `Nat.bitwiseGo`. -/
+noncomputable def bitwiseGo (f : Nat → Nat → Nat) (fuel : Nat) : Nat → Nat → Nat :=
+  Nat.rec (motive := fun _ => Nat → Nat → Nat) (fun _ _ => 0)
+    (fun _ ih a b => Bool.rec (motive := fun _ => Nat)
+      (Nat.add (Nat.mul 2 (ih (natDiv a 2) (natDiv b 2))) (f (natMod a 2) (natMod b 2)))
+      0 (Nat.beq (Nat.add a b) 0)) fuel
+
+noncomputable def natLand (a b : Nat) : Nat :=
+  bitwiseGo (fun p q => Nat.mul p q) (Nat.succ (Nat.add a b)) a b
+noncomputable def natLor (a b : Nat) : Nat :=
+  bitwiseGo (fun p q => Nat.sub (Nat.add p q) (Nat.mul p q)) (Nat.succ (Nat.add a b)) a b
+noncomputable def natXor (a b : Nat) : Nat :=
+  bitwiseGo (fun p q => Nat.sub (Nat.add p q) (Nat.mul 2 (Nat.mul p q))) (Nat.succ (Nat.add a b)) a b
+
+theorem pow2_pos (w : Nat) : Nat.le 1 (pow2' w) := by
+  induction w with
+  | zero => exact Nat.le.refl
+  | succ k ih => exact double_pos _ ih
+
+theorem eq_zero_of_lt_one (a : Nat) (h : Nat.le (Nat.succ a) 1) : a = 0 :=
+  le_antisymm' a 0 (le_of_succ_le_succ' a 0 h) (zero_le' a)
+
+/-- A bit, `0` or `1`, by cases. -/
+theorem bit_cases (p : Nat) (h : Nat.le (Nat.succ p) 2) (P : Nat → Prop) (z : P 0) (o : P 1) : P p := by
+  cases p with
+  | zero => exact z
+  | succ k =>
+    have e : k = 0 := eq_zero_of_lt_one k (le_of_succ_le_succ' _ _ h)
+    rw [e]
+    exact o
+
+theorem mul_two' (q : Nat) : Nat.mul q 2 = Nat.add q q := by
+  show Nat.add (Nat.add (Nat.mul q 0) q) q = Nat.add q q
+  show Nat.add (Nat.add 0 q) q = Nat.add q q
+  rw [zero_add']
+
+/-- Halving keeps below `2^w` what was below `2^(w+1)`. -/
+theorem half_lt (a P : Nat) (h : Nat.le (Nat.succ a) (Nat.mul 2 P)) :
+    Nat.le (Nat.succ (natDiv a 2)) P := by
+  cases hb : Nat.ble (Nat.succ (natDiv a 2)) P with
+  | true => exact ble_true_le _ _ hb
+  | false =>
+    have k : Nat.le P (natDiv a 2) := le_of_succ_le_succ' _ _ (ble_false_lt _ _ hb)
+    have e := div_mod_eq a 2
+    rw [mul_two'] at e
+    have k2 : Nat.le (Nat.add P P) a :=
+      le_trans _ _ _ (add_le_add_right' _ _ P k)
+        (le_trans _ _ _ (add_le_add_left' (natDiv a 2) _ _ k)
+          (le_trans _ _ _ (le_add _ (natMod a 2)) (le_of_eq' _ _ e.symm)))
+    rw [two_mul'] at h
+    exact False.elim (not_succ_le_self' a (le_trans _ _ _ h k2))
+
+/-- `bit + 2g` stays below `2P` when the bit is below `2` and `g` below `P`. -/
+theorem bit_add_lt (bit g P : Nat) (hb : Nat.le (Nat.succ bit) 2) (hg : Nat.le (Nat.succ g) P) :
+    Nat.le (Nat.succ (Nat.add bit (Nat.mul 2 g))) (Nat.mul 2 P) := by
+  rw [two_mul', two_mul', add_comm']
+  have k : Nat.le (Nat.add (Nat.add g g) bit) (Nat.add (Nat.add g g) 1) :=
+    add_le_add_left' _ _ _ (le_of_succ_le_succ' _ _ hb)
+  have e : Nat.add (Nat.succ g) (Nat.succ g) = Nat.succ (Nat.succ (Nat.add g g)) := by
+    show Nat.succ (Nat.add (Nat.succ g) g) = Nat.succ (Nat.succ (Nat.add g g))
+    rw [succ_add']
+  exact le_trans _ _ _ (succ_le_succ' _ _ k)
+    (le_trans _ _ _ (ge_of_eq' _ _ e) (le_trans _ _ _ (add_le_add_right' _ _ _ hg) (add_le_add_left' _ _ _ hg)))
+
+/-- A bitwise operation whose bit function keeps bits bits is below `2^w`
+when both operands are, for every fuel. -/
+theorem bitwise_lt (f : Nat → Nat → Nat)
+    (hf : ∀ p q, Nat.le (Nat.succ p) 2 → Nat.le (Nat.succ q) 2 → Nat.le (Nat.succ (f p q)) 2)
+    (fuel : Nat) : ∀ (w a b : Nat), Nat.le (Nat.succ a) (pow2' w) → Nat.le (Nat.succ b) (pow2' w) →
+      Nat.le (Nat.succ (bitwiseGo f fuel a b)) (pow2' w) := by
+  induction fuel with
+  | zero => intro w a b _ _; exact pow2_pos w
+  | succ k ih =>
+    intro w a b ha hb
+    show Nat.le (Nat.succ (Bool.rec (motive := fun _ => Nat)
+      (Nat.add (Nat.mul 2 (bitwiseGo f k (natDiv a 2) (natDiv b 2))) (f (natMod a 2) (natMod b 2)))
+      0 (Nat.beq (Nat.add a b) 0))) (pow2' w)
+    cases hz : Nat.beq (Nat.add a b) 0 with
+    | true => exact pow2_pos w
+    | false =>
+      cases w with
+      | zero =>
+        have ea : a = 0 := eq_zero_of_lt_one a ha
+        have eb : b = 0 := eq_zero_of_lt_one b hb
+        rw [ea, eb] at hz
+        exact Bool.noConfusion hz
+      | succ j =>
+        have two : Nat.le 1 2 := succ_le_succ' 0 1 (zero_le' 1)
+        rw [add_comm']
+        exact bit_add_lt _ _ _ (hf _ _ (mod_lt a 2 two) (mod_lt b 2 two))
+          (ih j _ _ (half_lt a _ ha) (half_lt b _ hb))
+
+theorem land_bit (p q : Nat) (hp : Nat.le (Nat.succ p) 2) (hq : Nat.le (Nat.succ q) 2) :
+    Nat.le (Nat.succ (Nat.mul p q)) 2 :=
+  bit_cases p hp (fun p => Nat.le (Nat.succ (Nat.mul p q)) 2)
+    (bit_cases q hq (fun q => Nat.le (Nat.succ (Nat.mul 0 q)) 2) (ble_true_le _ _ rfl) (ble_true_le _ _ rfl))
+    (bit_cases q hq (fun q => Nat.le (Nat.succ (Nat.mul 1 q)) 2) (ble_true_le _ _ rfl) (ble_true_le _ _ rfl))
+
+theorem lor_bit (p q : Nat) (hp : Nat.le (Nat.succ p) 2) (hq : Nat.le (Nat.succ q) 2) :
+    Nat.le (Nat.succ (Nat.sub (Nat.add p q) (Nat.mul p q))) 2 :=
+  bit_cases p hp (fun p => Nat.le (Nat.succ (Nat.sub (Nat.add p q) (Nat.mul p q))) 2)
+    (bit_cases q hq (fun q => Nat.le (Nat.succ (Nat.sub (Nat.add 0 q) (Nat.mul 0 q))) 2) (ble_true_le _ _ rfl) (ble_true_le _ _ rfl))
+    (bit_cases q hq (fun q => Nat.le (Nat.succ (Nat.sub (Nat.add 1 q) (Nat.mul 1 q))) 2) (ble_true_le _ _ rfl) (ble_true_le _ _ rfl))
+
+theorem xor_bit (p q : Nat) (hp : Nat.le (Nat.succ p) 2) (hq : Nat.le (Nat.succ q) 2) :
+    Nat.le (Nat.succ (Nat.sub (Nat.add p q) (Nat.mul 2 (Nat.mul p q)))) 2 :=
+  bit_cases p hp (fun p => Nat.le (Nat.succ (Nat.sub (Nat.add p q) (Nat.mul 2 (Nat.mul p q)))) 2)
+    (bit_cases q hq (fun q => Nat.le (Nat.succ (Nat.sub (Nat.add 0 q) (Nat.mul 2 (Nat.mul 0 q)))) 2) (ble_true_le _ _ rfl) (ble_true_le _ _ rfl))
+    (bit_cases q hq (fun q => Nat.le (Nat.succ (Nat.sub (Nat.add 1 q) (Nat.mul 2 (Nat.mul 1 q)))) 2) (ble_true_le _ _ rfl) (ble_true_le _ _ rfl))
+
+theorem land_lt (w a b : Nat) (ha : Nat.le (Nat.succ a) (pow2' w)) (hb : Nat.le (Nat.succ b) (pow2' w)) :
+    Nat.le (Nat.succ (natLand a b)) (pow2' w) :=
+  bitwise_lt _ land_bit _ w a b ha hb
+
+theorem lor_lt (w a b : Nat) (ha : Nat.le (Nat.succ a) (pow2' w)) (hb : Nat.le (Nat.succ b) (pow2' w)) :
+    Nat.le (Nat.succ (natLor a b)) (pow2' w) :=
+  bitwise_lt _ lor_bit _ w a b ha hb
+
+theorem xor_lt (w a b : Nat) (ha : Nat.le (Nat.succ a) (pow2' w)) (hb : Nat.le (Nat.succ b) (pow2' w)) :
+    Nat.le (Nat.succ (natXor a b)) (pow2' w) :=
+  bitwise_lt _ xor_bit _ w a b ha hb
+
+/-! ## Two's complement
+
+`ofBits h r` is the signed value whose bits are `r`, at a width whose sign
+bit is worth `h` (`h = 2^(W-1)`): `r` itself below `h`, else `r - 2h`,
+written `negSucc (2h - 1 - r)`. It is the prelude's `Int.ofBits`. -/
+
+noncomputable def ofBits (h r : Nat) : Int :=
+  Bool.rec (motive := fun _ => Int) (Int.negSucc (Nat.sub (Nat.pred (Nat.add h h)) r)) (Int.ofNat r)
+    (Nat.ble (Nat.succ r) h)
+
+theorem sub_pred' (a b : Nat) : Nat.sub (Nat.pred a) b = Nat.pred (Nat.sub a b) := by
+  induction b with
+  | zero => rfl
+  | succ k ih =>
+    show Nat.pred (Nat.sub (Nat.pred a) k) = Nat.pred (Nat.pred (Nat.sub a k))
+    rw [ih]
+
+theorem sub_le_sub_left' (a b c : Nat) (h : Nat.le b c) : Nat.le (Nat.sub a c) (Nat.sub a b) := by
+  induction h with
+  | refl => exact Nat.le.refl
+  | step _ ih => exact le_trans _ _ _ (pred_le _) ih
+
+/-- Every `ofBits h r` fits a signed snapshot of that width: its magnitude
+(`n` for `ofNat n` and `negSucc n`) is at most `h - 1`. -/
+theorem ofBits_fits (h r : Nat) :
+    Nat.le (Int.rec (motive := fun _ => Nat) (fun n => n) (fun n => n) (ofBits h r)) (Nat.pred h) := by
+  unfold ofBits
+  cases hb : Nat.ble (Nat.succ r) h with
+  | true => exact pred_le_pred' _ _ (ble_true_le _ _ hb)
+  | false =>
+    have k : Nat.le h r := le_of_succ_le_succ' _ _ (ble_false_lt _ _ hb)
+    show Nat.le (Nat.sub (Nat.pred (Nat.add h h)) r) (Nat.pred h)
+    have e : Nat.sub (Nat.pred (Nat.add h h)) h = Nat.pred h := by
+      rw [sub_pred', add_sub_cancel_left']
+    exact le_trans _ _ _ (sub_le_sub_left' _ _ _ k) (le_of_eq' _ _ e)
 
 #export_definitions exported [
-  "Nat.mod_lt", mod_lt; "Nat.div_mod_eq", div_mod_eq;
+  "Nat.mod_lt", mod_lt; "Nat.div_mod_eq", div_mod_eq; "Int.ofBits_fits", ofBits_fits; "Nat.div_le", div_le; "Nat.mod_le", mod_le; "Int.fits_of_bounds", fits_of_bounds; "Int.wrap_fits", wrap_fits;
+  "Nat.land_lt", land_lt; "Nat.lor_lt", lor_lt; "Nat.xor_lt", xor_lt;
 
   "Int.subNatNat_nonneg", subNatNat_nonneg; "Int.mul_ofNat_nonneg", mul_ofNat_nonneg;
-  "Int.tmod_nonneg", tmod_nonneg;
+  "Int.tmod_nonneg", tmod_nonneg; "Int.subNatNat_ofNat", subNatNat_ofNat; "Int.tmod_ofNat", tmod_ofNat;
   "Nat.lt_le", lt_le; "Nat.le_trans", le_trans; "Nat.sub_le", sub_le; "Nat.le_add", le_add; "Nat.pred_le", pred_le;
   "Nat.zero_le'", zero_le'; "Nat.le_add_comm", le_add_comm;
   "Nat.le_chain", le_chain; "Nat.le_shift", le_shift; "Nat.le_of_eq'", le_of_eq'; "Nat.ge_of_eq'", ge_of_eq';

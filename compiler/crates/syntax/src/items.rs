@@ -717,7 +717,7 @@ impl P<'_> {
     }
 
     /// `needs(..)` or `gives(..)`, with the current token the word.
-    fn contract(&mut self) {
+    pub(crate) fn contract(&mut self) {
         let m = self.open();
         let kind = if self.at_word(0, "needs") {
             Needs
