@@ -4537,7 +4537,7 @@ fn check_program_bodies(
         }
         None => Err(e),
     };
-    let mut k = Kernel::new(p);
+    let mut k = Kernel::new_after(p, checked);
     if let Some((decl, why)) = k.admission_error() {
         return Err(CoreError::new(Rule::SyntaxDecls, why).in_decl(&decl));
     }
