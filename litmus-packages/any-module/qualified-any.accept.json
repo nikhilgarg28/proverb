@@ -8,8 +8,5 @@
   "entry": "app",
   "files": {
     "app/main.prvb": "use std::any::Any as Hidden;\n\ntrait Show { fn show(&self) -> u32; }\n\nfn first(v: std::any::Any<|S: Show| -> Box<S>>) -> u32 {\n    let Hidden::<T>(b) = v;\n    b.show()\n}\n\nfn second(v: Hidden<|S: Show| -> Box<S>>) -> u32 {\n    first(v)\n}\n\nfn third(b: Box<u32>) -> u32 {\n    second(std::any::Any(b))\n}\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0057 syntax (bounds between the bars, and names in the pattern `Any::<T>(p)`) is not implemented on this branch; this is paper source. `Box` is RFC 0012's assumed declaration."
   }
 }
