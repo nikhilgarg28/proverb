@@ -282,7 +282,8 @@ def placeOf (P : IProgram) (fr : Frame) (p : IPlace) : M (Ref × IType) := do
     | _, _ => stuck "a projection the place's type does not have"
   pure (r, t)
 
-def usize : IType := .int 64 false
+/-- The target's `usize`: `u32` on a 32-bit target. -/
+def usize (P : IProgram) : IType := Erase.wordIType P.word
 
 /-- An operand's value, and its type. A read copies: it costs the weight
 of what it copies. -/
@@ -298,8 +299,8 @@ def operand (P : IProgram) (fr : Frame) : IOperand → M (Val × IType)
   | .bool b => pure (.bool b, .bool)
   | .char c => pure (.char c, .char)
   | .unit => pure (.unit, .unit)
-  | .sizeOf t => do pure (.int (← lay P t).size, usize)
-  | .alignOf t => do pure (.int (← lay P t).align, usize)
+  | .sizeOf t => do pure (.int (← lay P t).size, usize P)
+  | .alignOf t => do pure (.int (← lay P t).align, usize P)
 
 def intType : IType → Option (Nat × Bool)
   | .u32 => some (32, false)
@@ -676,5 +677,17 @@ private def units : IProgram := {
     body := some (.block [.assign ⟨.local 0, []⟩ (.arrayRepeat .unit), .ret (.u32 0)]) }] }
 
 #guard render (run units) == "over the bound on steps"
+
+/-- A size is the target's `usize`: a pointer takes 8 bytes on a 64-bit
+target and 4 on a 32-bit one. -/
+private def pointerSize : IProgram := {
+  statics := [], structs := [], enums := [],
+  functions := [{
+    name := "main", cAbi := false, params := [], result := .u32,
+    locals := [],
+    body := some (.block [.ret (.sizeOf (.ptr .u32))]) }] }
+
+#guard render (run pointerSize) == "returns 8"
+#guard render (run { pointerSize with word := 32 }) == "returns 4"
 
 end Proverb.CoreSpec.TreeRun

@@ -100,6 +100,23 @@ fn a_long_array_of_values_holding_no_scalar_costs_a_step_per_element() {
 }
 
 #[test]
+fn a_size_is_the_target_s_usize() {
+    use proverb_target::{Endian, PointerWidth, Target};
+    // `main` returns the size of a pointer to a `u32`.
+    let mut p = program(
+        vec![Type::Pointer(TypeId(0))],
+        vec![],
+        vec![Stmt::Return(Operand::SizeOf(TypeId(1)))],
+    );
+    assert_eq!(run_main(&p, Budget::default()), "returns 8");
+    p.target = Some(Target {
+        pointer_width: PointerWidth::W32,
+        endian: Endian::Little,
+    });
+    assert_eq!(run_main(&p, Budget::default()), "returns 4");
+}
+
+#[test]
 fn a_loop_that_never_ends_meets_the_bound_on_steps() {
     let mut p = program(vec![], vec![], vec![]);
     // The body: an empty block, a loop of it, a return, and the block of

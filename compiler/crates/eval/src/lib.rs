@@ -327,8 +327,9 @@ impl<'p, 'h> Machine<'p, 'h> {
 
     /// A constant operand's value and kind.
     fn constant(&self, o: &Operand) -> (Val, Kind) {
+        // `usize` is the target's: `u32` on a 32-bit target.
         let usize = Kind::Int {
-            bits: 64,
+            bits: self.p.pointer_bits(),
             signed: false,
         };
         match o {

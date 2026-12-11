@@ -623,7 +623,7 @@ pub fn load(
                     &checked,
                     &library.env,
                     &library.program,
-                    &mut crate::macro_code::MacroRun::new(&library_fns, options.threads),
+                    &mut crate::macro_code::MacroRun::new(&library_fns, options.target, options.threads),
                 )
             })
             .map_err(|stop| {

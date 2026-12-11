@@ -6,20 +6,24 @@ use proverb_core::chapter13 as c;
 use proverb_elab::from_source::{Failed, MacroCode, Rejected, Value};
 use proverb_erase::chapter13::{Checked13, Specialization, erase_with};
 use proverb_eval::{Bound, Budget, Host, Stop, Val, run_with};
+use proverb_target::Target;
 use std::collections::HashSet;
 
 /// The macros' own code, compiled once for a build.
 pub struct MacroRun<'a> {
     /// the library's functions, whose bodies are checked already
     library: &'a HashSet<String>,
+    /// the package's target: macro code sees its sizes and `usize`
+    target: Target,
     threads: usize,
     program: Option<proverb_erase::Program>,
 }
 
 impl<'a> MacroRun<'a> {
-    pub fn new(library: &'a HashSet<String>, threads: usize) -> Self {
+    pub fn new(library: &'a HashSet<String>, target: Target, threads: usize) -> Self {
         MacroRun {
             library,
+            target,
             threads,
             program: None,
         }
@@ -60,7 +64,12 @@ impl MacroCode for MacroRun<'_> {
         // code for exact types only: the evaluator's values are trees, and
         // shared code reads bytes
         let erased =
-            erase_with(&checked, Specialization::AlwaysSpecialize, self.threads).map_err(|e| {
+            erase_with(
+                &checked,
+                self.target,
+                Specialization::AlwaysSpecialize,
+                self.threads,
+            ).map_err(|e| {
                 Rejected {
                     why: format!("the code of a macro cannot be compiled yet: {}", e.message),
                     at: None,
