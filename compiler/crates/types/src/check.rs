@@ -294,6 +294,19 @@ pub struct Body {
     /// The hidden types the body takes apart (`gen.any.destructure`), each
     /// a generic parameter after the signature's, by parameter index.
     pub opened: Vec<BodyOpened>,
+    /// The trait values the body builds (`gen.any.construct`), by node,
+    /// sorted.
+    pub constructions: Vec<BodyConstruction>,
+}
+
+/// A trait value the body builds, with the witnesses inference found.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct BodyConstruction {
+    /// the call `Any<..>(e)` that builds it; its type is the trait value
+    /// type
+    pub node: u32,
+    /// one type per binder, in order
+    pub witnesses: Vec<Ty>,
 }
 
 /// A hidden type a trait value pattern takes apart: the parameter
@@ -528,6 +541,8 @@ struct Fcx<'c, 'r> {
     /// type and the witness found for each binder, checked against the
     /// bounds once the body's types are known
     constructions: Vec<(u32, Ty, Vec<Ty>)>,
+    /// the constructions `any_witnesses` checked, with final witnesses
+    built: Vec<BodyConstruction>,
     /// each type a destructure introduced (`gen.any.destructure`): its
     /// parameter in the extended scope, the trait value type it came
     /// from, its binder, and the block or arm it is in scope in
@@ -751,6 +766,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             model_expected: None,
             any_expected: None,
             constructions: Vec::new(),
+            built: Vec::new(),
             opened: Vec::new(),
             arm_scope: None,
             by_types: Vec::new(),
@@ -1522,7 +1538,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             && tr == id
                         {
                             let file = self.cx.reader.item(tr).file;
-                            let name = self.cx.reader.node(file, member).text(self.cx.reader.text(file));
+                            let name = self
+                                .cx
+                                .reader
+                                .node(file, member)
+                                .text(self.cx.reader.text(file));
                             shown.push(format!("{name} = {}", self.show_at(value, level)));
                         }
                     }
@@ -3124,6 +3144,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             })
             .collect();
         opened.sort_by_key(|o| o.index);
+        let mut constructions = std::mem::take(&mut self.built);
+        constructions.sort_by_key(|c| c.node);
         FnResult {
             diags: self.diags,
             locals,
@@ -3155,6 +3177,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     unwritten
                 },
                 opened,
+                constructions,
             }),
             logical: None,
         }
@@ -8421,7 +8444,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .map(|_| self.fresh(VarKind::Any))
             .collect();
         let body = crate::items::instantiate(&mut self.tys, body, &witnesses, 0);
-        let exp = Exp { ty: body, why: None };
+        let exp = Exp {
+            ty: body,
+            why: None,
+        };
         self.check(args[0], Some(&exp));
         self.constructions.push((n.index(), any, witnesses));
         any
@@ -8439,15 +8465,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 continue;
             };
             // an argument already reported, or a witness nothing fixed
-            if witnesses.iter().any(|w| {
-                matches!(self.kind(*w), Kind::Var(_) | Kind::Unknown | Kind::Error)
-            }) || self.diags.iter().any(|(file, d)| {
-                *file == self.file
-                    && d.primary.span.start >= span.start
-                    && d.primary.span.start < span.end
-            }) {
+            if witnesses
+                .iter()
+                .any(|w| matches!(self.kind(*w), Kind::Var(_) | Kind::Unknown | Kind::Error))
+                || self.diags.iter().any(|(file, d)| {
+                    *file == self.file
+                        && d.primary.span.start >= span.start
+                        && d.primary.span.start < span.end
+                })
+            {
                 continue;
             }
+            self.built.push(BodyConstruction {
+                node,
+                witnesses: witnesses.clone(),
+            });
             let hidden: Vec<Ty> = self.tys.list(binders).to_vec();
             let mut generics = Vec::with_capacity(hidden.len());
             let mut required = Vec::new();
@@ -8486,16 +8518,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
                                 .into_iter()
                                 .map(|t| crate::items::instantiate(&mut self.tys, t, &witnesses, 0))
                                 .collect();
-                            required.push((i, TraitApplication {
-                                interface,
-                                receiver: witnesses[i],
-                                arguments,
-                            }));
+                            required.push((
+                                i,
+                                TraitApplication {
+                                    interface,
+                                    receiver: witnesses[i],
+                                    arguments,
+                                },
+                            ));
                         }
                         Kind::Equal(projection, value) => {
                             let projection =
                                 crate::items::instantiate(&mut self.tys, projection, &witnesses, 0);
-                            let value = crate::items::instantiate(&mut self.tys, value, &witnesses, 0);
+                            let value =
+                                crate::items::instantiate(&mut self.tys, value, &witnesses, 0);
                             equalities.push((i, projection, value));
                         }
                         _ => {}
@@ -8537,8 +8573,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     .get(&tr)
                     .and_then(|t| t.associated.iter().find(|a| a.token == member))
                     .map_or_else(String::new, |a| a.name.clone());
-                let (witness, is, wanted, shown) =
-                    (self.show(witnesses[i]), self.show(is), self.show(value), self.show(any));
+                let (witness, is, wanted, shown) = (
+                    self.show(witnesses[i]),
+                    self.show(is),
+                    self.show(value),
+                    self.show(any),
+                );
                 let name = binder_name(0, i as u32);
                 self.report(
                     Diagnostic::new(
@@ -8611,7 +8651,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .find(|(_, (k, _))| *k == key)
                 .map(|(d, _)| *d)
         {
-            return self.cx.reader.node(self.file, decl).text(self.text).to_string();
+            return self
+                .cx
+                .reader
+                .node(self.file, decl)
+                .text(self.text)
+                .to_string();
         }
         self.show(t)
     }
@@ -8655,7 +8700,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let help = if param == "Self" {
                     "build the trait value in an implementation, where `Self` is the implementing type".to_string()
                 } else {
-                    format!("bound `{param}` by `Closed`, so that each caller gives a type that names nothing of its context")
+                    format!(
+                        "bound `{param}` by `Closed`, so that each caller gives a type that names nothing of its context"
+                    )
                 };
                 self.report(
                     Diagnostic::new(
@@ -8710,18 +8757,30 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let param = self.index_name(p);
             let d = Diagnostic::new(
                 codes::GENERIC_REQUIREMENT,
-                format!("`{shown}` is not `Closed`, and `{}` requires it", callee.name),
+                format!(
+                    "`{shown}` is not `Closed`, and `{}` requires it",
+                    callee.name
+                ),
                 span,
                 format!("`{shown}` is given for `{}`", g.name),
             )
-            .note(format!("`{shown}` mentions `{param}`, which names something of this context"));
+            .note(format!(
+                "`{shown}` mentions `{param}`, which names something of this context"
+            ));
             let d = if g.decl == u32::MAX {
                 d
             } else {
                 let at = self.cx.reader.node(callee.file, g.decl).span();
-                self.point(d, callee.file, at, format!("`{}` is bounded `Closed` here", g.name))
+                self.point(
+                    d,
+                    callee.file,
+                    at,
+                    format!("`{}` is bounded `Closed` here", g.name),
+                )
             };
-            self.report(d.help("give an argument that mentions no parameter or key of this context"));
+            self.report(
+                d.help("give an argument that mentions no parameter or key of this context"),
+            );
         }
     }
 
@@ -8739,7 +8798,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let (message, i) = match failure {
             F::Bound(k) => {
                 let (i, b) = &required[k];
-                let name = self.cx.reader.resolved().world.item(b.interface).name.clone();
+                let name = self
+                    .cx
+                    .reader
+                    .resolved()
+                    .world
+                    .item(b.interface)
+                    .name
+                    .clone();
                 let args: Vec<String> = b.arguments.iter().map(|t| self.show(*t)).collect();
                 let bound = if args.is_empty() {
                     name
@@ -8751,7 +8817,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             F::Discard(i) => {
                 let ty = self.show(witnesses[i]);
-                (format!("`{ty}` is linear, and the hidden type is `Discard`"), i)
+                (
+                    format!("`{ty}` is linear, and the hidden type is `Discard`"),
+                    i,
+                )
             }
             F::Copy(i) => {
                 let ty = self.show(witnesses[i]);
@@ -8767,12 +8836,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let help = if matches!(failure, F::Discard(_)) {
             format!("hide a type that may be dropped, or write `?Discard` in the bound of `{name}`")
         } else {
-            "hide a type that satisfies the bound, or build a different trait value type".to_string()
+            "hide a type that satisfies the bound, or build a different trait value type"
+                .to_string()
         };
         self.report(
-            Diagnostic::new(codes::GENERIC_REQUIREMENT, message, span, format!("`{ty}` is hidden as `{name}`"))
-                .note(format!("a value of `{shown}` hides a type that satisfies the bound of `{name}`"))
-                .help(help),
+            Diagnostic::new(
+                codes::GENERIC_REQUIREMENT,
+                message,
+                span,
+                format!("`{ty}` is hidden as `{name}`"),
+            )
+            .note(format!(
+                "a value of `{shown}` hides a type that satisfies the bound of `{name}`"
+            ))
+            .help(help),
         );
     }
 
@@ -9505,11 +9582,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         let message = if matches!(self.kind(any), Kind::Var(_)) {
                             "the trait value type taken apart here is not known".to_string()
                         } else {
-                            format!("a trait value pattern matches a trait value, and this is `{shown}`")
+                            format!(
+                                "a trait value pattern matches a trait value, and this is `{shown}`"
+                            )
                         };
                         self.report(
-                            Diagnostic::new(codes::MISMATCH, message, p.span(), "a trait value pattern")
-                                .help("annotate the value with its trait value type"),
+                            Diagnostic::new(
+                                codes::MISMATCH,
+                                message,
+                                p.span(),
+                                "a trait value pattern",
+                            )
+                            .help("annotate the value with its trait value type"),
                         );
                     }
                     for s in subs {
@@ -9555,7 +9639,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .as_ref()
                 .and_then(|n| n.get(i).copied())
                 .filter(|t| t.kind() == K::Ident);
-            let name = token.map_or_else(|| binder_name(0, i as u32), |t| t.text(self.text).to_string());
+            let name = token.map_or_else(
+                || binder_name(0, i as u32),
+                |t| t.text(self.text).to_string(),
+            );
             let (kind, opaque_index, flags) = match self.kind(h) {
                 Kind::Hidden(_, flags) => (crate::items::GenericKind::Type, None, flags),
                 Kind::HiddenValue(t) => (
@@ -9612,7 +9699,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         });
                     }
                     Kind::Equal(projection, value) => {
-                        let projection = crate::items::instantiate(&mut self.tys, projection, &opened, 0);
+                        let projection =
+                            crate::items::instantiate(&mut self.tys, projection, &opened, 0);
                         let value = crate::items::instantiate(&mut self.tys, value, &opened, 0);
                         self.f.to_mut().equalities.push(crate::items::Equality {
                             projection,
@@ -9633,7 +9721,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             _ => {
                 self.report(Diagnostic::new(
                     codes::WRONG_COUNT,
-                    format!("a trait value holds one value, and the pattern has {}", subs.len()),
+                    format!(
+                        "a trait value holds one value, and the pattern has {}",
+                        subs.len()
+                    ),
                     p.span(),
                     format!("{} here", subs.len()),
                 ));
@@ -9777,11 +9868,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let mut names = Vec::new();
             s.open_names(t, &mut names);
             ending.iter().copied().find(|o| {
-                names.iter().any(|(n, _)| matches!(s.kind(*n), Kind::Param(i) if i == o.index))
+                names
+                    .iter()
+                    .any(|(n, _)| matches!(s.kind(*n), Kind::Param(i) if i == o.index))
             })
         };
         if let Some(o) = mentions(self, value) {
-            let (name, shown) = (self.f.generics[o.index as usize].name.clone(), self.show(value));
+            let (name, shown) = (
+                self.f.generics[o.index as usize].name.clone(),
+                self.show(value),
+            );
             self.report(
                 Diagnostic::new(
                     codes::TRAIT_VALUE_TYPE,
@@ -9829,7 +9925,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         let def = self.cx.reader.def(self.file, last.index());
         match def {
-            Some(Def::Builtin(i)) if is_any_builtin(i) => return self.any_pattern(p, ty, mode, None),
+            Some(Def::Builtin(i)) if is_any_builtin(i) => {
+                return self.any_pattern(p, ty, mode, None);
+            }
             Some(Def::Item(id)) if self.trait_value_alias(id, 0) => {
                 return self.any_pattern(p, ty, mode, Some(id));
             }

@@ -99,7 +99,7 @@ pub struct TyParam {
 }
 
 /// `Trait<T..>` as a bound or an implemented trait.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TraitRef {
     pub r#trait: PathId,
     pub args: Vec<TyId>,
@@ -550,6 +550,13 @@ pub enum ExprKind {
         fields: Vec<Expr>,
     },
     Closure(Box<Closure>),
+    /// `Any<..>(value)` (`gen.any.construct`): a trait value of the
+    /// expression's type, with one witness per binder, and `value` of the
+    /// body's type at the witnesses.
+    AnyMk {
+        witnesses: Vec<TyId>,
+        value: Box<Expr>,
+    },
 
     /// An operator on primitive operands (`ops.split`): the operation the
     /// compiler provides, named by the operator rather than by a path.
@@ -863,6 +870,14 @@ pub enum PatKind {
     Or(Vec<Pat>),
     /// Through a reference, written or by default binding modes.
     Deref(Box<Pat>),
+    /// `Any::<S..>(p)` (`gen.any.destructure`): takes a trait value apart.
+    /// Each binder of the pattern's trait value type becomes the type
+    /// parameter `params[i]` for the rest of the scope, and `sub` matches
+    /// the payload, of the body's type with the binders replaced by them.
+    Any {
+        params: Vec<String>,
+        sub: Box<Pat>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -957,6 +972,34 @@ pub enum Ty {
     /// `Snap<T>`: a snapshot of a `T` value (`logic.capture`), apart from
     /// its model `ModelOf<T>`.
     Snap(TyId),
+    /// `Any<|S: B, ..| -> Body>`, a trait value type (`gen.any.type`): one
+    /// type binder per entry of `binders`, and `body`, which writes a
+    /// binder as `Bound`.
+    Any {
+        binders: Vec<AnyBinder>,
+        body: TyId,
+    },
+    /// Binder `index` of the trait value type `depth` trait value types
+    /// out from the innermost one around it (0 is that one).
+    Bound {
+        depth: u32,
+        index: u32,
+    },
+}
+
+/// A type binder of a trait value type: its bound's traits, each with the
+/// binder as receiver and its arguments after it, in trait declaration
+/// order, and its classes.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnyBinder {
+    pub bounds: Vec<TraitRef>,
+    /// `?Discard`: the hidden type may have no drop.
+    #[serde(default)]
+    pub maybe_linear: bool,
+    /// `Copy`: the hidden type's values are copied.
+    #[serde(default)]
+    pub copy: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

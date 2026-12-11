@@ -1118,7 +1118,7 @@ impl Types<'_> {
                     args.into_iter().chain([motive]).chain(minors).chain([x]),
                 ))
             }
-            t::PatKind::Tuple(_) | t::PatKind::Slice { .. } => {
+            t::PatKind::Tuple(_) | t::PatKind::Slice { .. } | t::PatKind::Any { .. } => {
                 unsupported(p.node, "this pattern in `matches!` in logic")
             }
         }

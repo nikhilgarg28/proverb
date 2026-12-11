@@ -767,6 +767,7 @@ struct CheckedBody {
     to_nat: Vec<u32>,
     unwritten: Vec<u32>,
     opened: Vec<crate::check::BodyOpened>,
+    constructions: Vec<crate::check::BodyConstruction>,
     summaries: Vec<(Span, String, String)>,
     /// warnings about the body (RFC 0050 W1: stored with the result),
     /// with spans from the declaration's start
@@ -858,6 +859,16 @@ pub(crate) fn encode_body(
                 pattern: node(o.pattern)?,
                 any: ty(o.any),
                 ..o.clone()
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let constructions = body
+        .constructions
+        .iter()
+        .map(|c| {
+            Some(crate::check::BodyConstruction {
+                node: node(c.node)?,
+                witnesses: c.witnesses.iter().map(|&w| ty(w)).collect(),
             })
         })
         .collect::<Option<Vec<_>>>()?;
@@ -987,6 +998,7 @@ pub(crate) fn encode_body(
         to_nat,
         unwritten,
         opened,
+        constructions,
         summaries,
         warnings: checked
             .diags
@@ -1020,6 +1032,7 @@ pub(crate) fn decode_body(
         to_nat,
         unwritten,
         opened,
+        constructions,
         summaries,
         implementations,
         warnings,
@@ -1077,6 +1090,19 @@ pub(crate) fn decode_body(
                 pattern: node(o.pattern)?,
                 any: ty(o.any)?,
                 ..o
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let constructions = constructions
+        .into_iter()
+        .map(|c| {
+            Some(crate::check::BodyConstruction {
+                node: node(c.node)?,
+                witnesses: c
+                    .witnesses
+                    .into_iter()
+                    .map(&mut ty)
+                    .collect::<Option<Vec<_>>>()?,
             })
         })
         .collect::<Option<Vec<_>>>()?;
@@ -1174,6 +1200,7 @@ pub(crate) fn decode_body(
         to_nat,
         unwritten,
         opened,
+        constructions,
     });
     let (body, logical) = if logical { (None, body) } else { (body, None) };
     Some(FnResult {

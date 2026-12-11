@@ -26,7 +26,7 @@ mod specs;
 pub mod ty;
 pub mod typed_out;
 
-pub use check::{Body, BodyCall, BodyLocal, BodyOpened, Lending};
+pub use check::{Body, BodyCall, BodyConstruction, BodyLocal, BodyOpened, Lending};
 pub use items::{
     AdtKind, AdtSig, AssociatedSig, FnId, FnSig, Generic, GenericKind, ImplId, ImplSig, Mode, Sigs,
 };
@@ -741,7 +741,12 @@ fn derive(reader: &Reader<'_>, sigs: &mut Sigs) {
         .filter(|(_, file, _)| !sigs.done(*file))
         .copied()
         .collect();
-    finite.extend(finite::trait_values(reader, &sigs.interner, &inline, &written));
+    finite.extend(finite::trait_values(
+        reader,
+        &sigs.interner,
+        &inline,
+        &written,
+    ));
     finite.retain(|(file, _)| !sigs.done(*file));
     sigs.diags.extend(finite);
     sigs.held_inline = inline;
