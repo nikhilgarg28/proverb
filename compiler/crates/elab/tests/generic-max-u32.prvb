@@ -10,13 +10,13 @@ impl Order for u32 {
         a <= b
     }
     logic fn refl(a: ModelOf<Self>) -> @(Self::below(a,a)) {
-        rewrite Self::below(a,a) => (a <= a) using unfold!(Self::below(a,a));
+        rewrite Self::below(a,a) => (a <= a) using prove!(Self::below(a,a) === unfold!(Self::below(a,a)));
         _
     }
     fn compare(a: &u32, b: &u32) -> (r: bool)
         gives(@((r === true ==> Self::below(a,b)) && (r === false ==> Self::below(b,a)))) {
-        rewrite Self::below(a,b) => (a <= b) using unfold!(Self::below(a,b));
-        rewrite Self::below(b,a) => (b <= a) using unfold!(Self::below(b,a));
+        rewrite Self::below(a,b) => (a <= b) using prove!(Self::below(a,b) === unfold!(Self::below(a,b)));
+        rewrite Self::below(b,a) => (b <= a) using prove!(Self::below(b,a) === unfold!(Self::below(b,a)));
         a <= b
     }
 }

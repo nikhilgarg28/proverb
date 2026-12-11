@@ -14,7 +14,7 @@ impl Factory for Number {
     fn make(&self) -> u32 { self.value }
     logic fn valid(a: ModelOf<Number>) -> Prop { a.value === a.value }
     logic fn law(a: ModelOf<Number>) -> @(Self::valid(a)) {
-        rewrite Self::valid(a) => a.value === a.value using unfold!(Self::valid(a));
+        rewrite Self::valid(a) => a.value === a.value using prove!(Self::valid(a) === unfold!(Self::valid(a)));
         _
     }
 }
@@ -24,7 +24,7 @@ impl Factory for bool {
     fn make(&self) -> bool { self }
     logic fn valid(a: bool) -> Prop { a === a }
     logic fn law(a: bool) -> @(Self::valid(a)) {
-        rewrite Self::valid(a) => a === a using unfold!(Self::valid(a));
+        rewrite Self::valid(a) => a === a using prove!(Self::valid(a) === unfold!(Self::valid(a)));
         _
     }
 }
@@ -36,7 +36,7 @@ impl<T: Factory> Factory for Wrap<T> {
     fn make(&self) -> Self::Out { self.value.make() }
     logic fn valid(a: ModelOf<Wrap<T>>) -> Prop { T::valid(a.value) }
     logic fn law(a: ModelOf<Wrap<T>>) -> @(Self::valid(a)) {
-        rewrite Self::valid(a) => T::valid(a.value) using unfold!(Self::valid(a));
+        rewrite Self::valid(a) => T::valid(a.value) using prove!(Self::valid(a) === unfold!(Self::valid(a)));
         T::law(a.value)
     }
 }
