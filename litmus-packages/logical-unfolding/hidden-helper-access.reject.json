@@ -12,6 +12,6 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "same receiver constructor"
+    "contains": "an implementation's member may be opened only by a member of an implementation for the same type"
   }
 }
