@@ -2,7 +2,7 @@
 //! programs, and against damaged programs.
 
 use proverb_resolve::{PackageSource, parse_all, resolve, resolve_parsed, with_std};
-use proverb_types::{check, check_with_locals, codes};
+use proverb_types::{check, check_beside_checked_std, check_with_locals, codes};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -92,6 +92,16 @@ fn packages_check_as_recorded() {
     }
 }
 
+/// Type checking on the host target, leaving the standard library's bodies
+/// to `the_standard_library_checks` when other packages are beside it.
+fn beside_std(
+    resolved: &proverb_resolve::Resolved,
+    threads: usize,
+    locals: bool,
+) -> proverb_types::Checked {
+    check_beside_checked_std(resolved, threads, locals, proverb_target::Target::host())
+}
+
 /// Resolution and type checking at `threads` threads, written out in full:
 /// every error, every use, every signature, and every type found in every
 /// body. Two runs agree exactly when the texts are byte-identical.
@@ -99,7 +109,7 @@ fn everything_at(sources: &[PackageSource], threads: usize) -> Vec<u8> {
     let sources = with_std(sources.to_vec());
     let parsed = parse_all(&sources, threads);
     let resolved = resolve_parsed(sources, parsed, threads);
-    let checked = check_with_locals(&resolved, threads);
+    let checked = beside_std(&resolved, threads, true);
     let mut out = String::new();
     out += &resolved.render();
     for (i, names) in resolved.files.iter().enumerate() {
@@ -151,7 +161,8 @@ fn everything_at(sources: &[PackageSource], threads: usize) -> Vec<u8> {
 
 /// What is found does not depend on how many threads look: resolution and
 /// type checking give byte-identical output at one thread and at many, for
-/// every test package and every litmus program.
+/// every test package and every litmus program, and for the standard
+/// library alone, the one case that checks its bodies.
 #[test]
 fn threads_do_not_change_what_is_found() {
     let mut cases: Vec<(String, Vec<PackageSource>)> = sorted(&here().join("tests/ui"))
@@ -172,10 +183,13 @@ fn threads_do_not_change_what_is_found() {
             PackageSource::from_example(&text),
         ));
     }
-    for (name, sources) in cases {
-        let one = everything_at(&sources, 1);
+    cases.push(("the standard library".to_string(), Vec::new()));
+    // the cases are independent: several at a time
+    proverb_resolve::in_parallel(cases.len(), 0, |i| {
+        let (name, sources) = &cases[i];
+        let one = everything_at(sources, 1);
         for threads in [2, 8] {
-            let other = everything_at(&sources, threads);
+            let other = everything_at(sources, threads);
             if let Some(at) = one.iter().zip(&other).position(|(a, b)| a != b) {
                 let around = |bytes: &[u8]| {
                     String::from_utf8_lossy(
@@ -195,7 +209,7 @@ fn threads_do_not_change_what_is_found() {
                 "{name}: output at 1 and {threads} threads differs in length"
             );
         }
-    }
+    });
 }
 
 fn litmus() -> Vec<PathBuf> {
@@ -222,11 +236,13 @@ fn litmus() -> Vec<PathBuf> {
 /// question.
 #[test]
 fn the_litmus_programs_check_as_recorded() {
-    let mut out = String::new();
-    for path in litmus() {
-        let text = fs::read_to_string(&path).unwrap();
+    let paths = litmus();
+    // the programs are independent: several at a time, read in order
+    let lines = proverb_resolve::in_parallel(paths.len(), 0, |i| {
+        let path = &paths[i];
+        let text = fs::read_to_string(path).unwrap();
         let resolved = resolve(PackageSource::from_example(&text));
-        let checked = check(&resolved, 1);
+        let checked = beside_std(&resolved, 1, false);
         let found: Vec<String> = checked
             .files
             .iter()
@@ -234,11 +250,12 @@ fn the_litmus_programs_check_as_recorded() {
             .filter(|d| !d.code.is_warning())
             .map(|d| d.code.to_string())
             .collect();
-        if !found.is_empty() {
+        (!found.is_empty()).then(|| {
             let name = path.strip_prefix(here().join("../../../litmus")).unwrap();
-            out.push_str(&format!("{}: {}\n", name.display(), found.join(" ")));
-        }
-    }
+            format!("{}: {}\n", name.display(), found.join(" "))
+        })
+    });
+    let out: String = lines.into_iter().flatten().collect();
     let mut wrong = Vec::new();
     recorded(&here().join("tests/litmus.txt"), &out, &mut wrong);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
@@ -279,7 +296,7 @@ fn damaged_programs_are_checked() {
     // a package for each, many at a time beside one standard library
     for batch in damaged.chunks(200) {
         let resolved = resolve(packages_of(batch));
-        let checked = check(&resolved, 1);
+        let checked = beside_std(&resolved, 1, false);
         let _ = checked.render(&resolved);
         let _ = checked.dump(&resolved);
     }
@@ -393,7 +410,7 @@ fn name_binding_litmus_frontend_verdicts() {
     {
         let text = fs::read_to_string(&path).unwrap();
         let resolved = resolve(PackageSource::from_example(&text));
-        let checked = check(&resolved, 1);
+        let checked = beside_std(&resolved, 1, false);
         let errors = resolved.errors() + checked.errors();
         if path.to_string_lossy().ends_with(".accept.prvb") {
             assert_eq!(
