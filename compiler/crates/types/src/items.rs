@@ -3196,7 +3196,10 @@ fn collect_file(
             // a trait's method has one member table entry, so its own
             // parameters are not specialized: none is `Closed`
             // (`gen.any.closed`)
-            for g in sigs.fns[fid.0 as usize].generics[outer.len()..].iter().filter(|g| g.closed) {
+            for g in sigs.fns[fid.0 as usize].generics[outer.len()..]
+                .iter()
+                .filter(|g| g.closed)
+            {
                 let name = reader.node(item.file, g.decl);
                 sigs.diags.push((
                     item.file,
@@ -3533,7 +3536,11 @@ fn merge(
                 ),
             "a run's signatures are in file order"
         );
-        let written: Vec<_> = from.written.iter().map(|&(t, f, n)| (mv(t), f, n)).collect();
+        let written: Vec<_> = from
+            .written
+            .iter()
+            .map(|&(t, f, n)| (mv(t), f, n))
+            .collect();
         for (t, f, n) in written {
             Store::written(&mut out.interner, t, f, n);
         }

@@ -212,7 +212,10 @@ pub(crate) fn trait_values(
             continue;
         };
         let what = match holder {
-            Some(id) => format!("`{}` holds `{name}` inline", reader.resolved().world.item(id).name),
+            Some(id) => format!(
+                "`{}` holds `{name}` inline",
+                reader.resolved().world.item(id).name
+            ),
             None => format!("the body holds `{name}` inline"),
         };
         out.push((
@@ -227,7 +230,11 @@ pub(crate) fn trait_values(
 
 /// The first binder of a trait value type that its body holds inline, and
 /// the outermost struct or enum of the body through which it does.
-pub(crate) fn held_binder(store: &impl Store, inline: &HeldInline, any: Ty) -> Option<(u32, Option<ItemId>)> {
+pub(crate) fn held_binder(
+    store: &impl Store,
+    inline: &HeldInline,
+    any: Ty,
+) -> Option<(u32, Option<ItemId>)> {
     let Kind::Any(binders, body) = store.kind(any) else {
         return None;
     };
@@ -250,7 +257,11 @@ fn held(
     if found.is_some() || steps > 64 {
         return;
     }
-    let list = |l| (0..store.len(l)).map(|k| store.at(l, k)).collect::<Vec<_>>();
+    let list = |l| {
+        (0..store.len(l))
+            .map(|k| store.at(l, k))
+            .collect::<Vec<_>>()
+    };
     match store.kind(t) {
         Kind::BoundVar(d, i) if d == depth => *found = Some((i, holder)),
         Kind::Tuple(l) => {
@@ -267,7 +278,16 @@ fn held(
             };
             for (p, &h) in list(l).into_iter().zip(own) {
                 if h {
-                    held(store, inline, binders, p, depth, holder.or(Some(id)), steps + 1, found);
+                    held(
+                        store,
+                        inline,
+                        binders,
+                        p,
+                        depth,
+                        holder.or(Some(id)),
+                        steps + 1,
+                        found,
+                    );
                 }
             }
         }
@@ -286,14 +306,29 @@ fn held(
                 held(store, inline, binders, p, depth, holder, steps + 1, found);
             }
         }
-        Kind::Any(_, b) => held(store, inline, binders, b, depth + 1, holder, steps + 1, found),
+        Kind::Any(_, b) => held(
+            store,
+            inline,
+            binders,
+            b,
+            depth + 1,
+            holder,
+            steps + 1,
+            found,
+        ),
         _ => {}
     }
 }
 
 /// The definition binder `i`'s bound gives the associated type `member`
 /// of `tr`, if it fixes it.
-fn fixed(store: &impl Store, binders: crate::ty::List, i: u32, tr: ItemId, member: u32) -> Option<Ty> {
+fn fixed(
+    store: &impl Store,
+    binders: crate::ty::List,
+    i: u32,
+    tr: ItemId,
+    member: u32,
+) -> Option<Ty> {
     if i as usize >= store.len(binders) {
         return None;
     }
