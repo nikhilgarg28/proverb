@@ -466,6 +466,66 @@ def genericImplCases : List TraitCase :=
     case_ "a generic implementation with a parameter not in its type" pair "core.check.trait"
       (impls := [{ flagImpl with typeParams := [{ name := "U" }] }]) ]
 
+/-- `struct Owned<; a: Nat> { b: bool }`: an index outside type identity. -/
+def ownedDecl : StructDecl :=
+  { name := "Owned", indices := ["a"], fields := [("b", .bool)], plain := true }
+def ownedOf (a : KTm) : Ty := .named "Owned" [] [a]
+
+/-- `trait Tagged<; by: Nat> { fn tag(x: &Self) -> bool; }`. -/
+def taggedTrait : TraitDecl :=
+  { name := "Tagged", interface := .lam (.sort 1) boolTy, indices := [("by", .ty (c "Nat"))]
+    members := [("tag", { params := [("x", .shr, .param "Self")], ret := .owned .bool })] }
+
+/-- `impl<; a: Nat> Tagged<; a> for Owned<; a> { tag = owned_tag; }`. -/
+def taggedImpl (traitIndices : List KTm := [v "a"]) (ty : Ty := ownedOf (v "a")) : Impl :=
+  { indices := [("a", .ty (c "Nat"))], ty, trait := "Tagged", witness := star, traitIndices,
+    members := [("tag", "owned_tag")] }
+
+/-- `fn owned_tag<; a: Nat>(x: &Owned<; a>) -> bool { x.b }`. -/
+def ownedTagSig (generic : List (String × KTy) := [("a", .ty (c "Nat"))]) : Sig :=
+  { generic, params := [("x", .shr, ownedOf (v "a"))], ret := .owned .bool }
+
+/-- `Tagged<T; i>::tag(&x)`. -/
+def tagOf (T : Ty) (i : KTm) (x : String) : S :=
+  .var "r" .bool
+    (.assign (loc "r") (.call { callee := .member "Tagged" [T] "tag" [i] } [.shr (loc x)] [] [] [])
+      (.ret (.copy (loc "r")) []))
+
+/-- Logical indices of traits and implementations (`core.check.trait`,
+`gen.impl.coherence`): an implementation is selected by types, its indices
+take the terms its head stands at, and every other index position must
+agree; its functions take its indices first. -/
+def indexCases : List TraitCase :=
+  let case_ (name : String) (sig : Sig) (body : S) (expect : String) (impls := [taggedImpl])
+      (tagSig := ownedTagSig) : TraitCase :=
+    { name, impls, traits := [taggedTrait], structs := [ownedDecl],
+      fns := [("pair_get", pairGetSig), ("owned_tag", tagSig)],
+      bodies := [("pair_get", pairGetBody), ("owned_tag", .ret (.copy (.field (loc "x") "b")) [])],
+      sig, body, expect }
+  let concrete : Sig := { params := [("p", .val, ownedOf (.nat 3))], ret := .owned .bool }
+  let generic (bound : List KTm) : Sig :=
+    { typeParams := [{ name := "T", bounds := [{ trait := "Tagged", indices := bound }] }]
+      generic := [("b", .ty (c "Nat"))], params := [("x", .shr, .param "T")], ret := .owned .bool }
+  [ case_ "a member called at the indices its implementation's head fixes" concrete
+      (tagOf (ownedOf (.nat 3)) (.nat 3) "p") "ok",
+    case_ "a member called at a trait index its implementation's head does not agree with" concrete
+      (tagOf (ownedOf (.nat 3)) (.nat 4) "p") "core.check.trait",
+    case_ "a member called through a bound at its indices" (generic [v "b"])
+      (tagOf (.param "T") (v "b") "x") "ok",
+    case_ "a member called through a bound at other indices" (generic [v "b"])
+      (tagOf (.param "T") (.nat 0) "x") "core.check.trait",
+    case_ "two implementations whose heads differ only in indices" concrete
+      (tagOf (ownedOf (.nat 3)) (.nat 3) "p") "core.check.trait"
+      (impls := [taggedImpl, { taggedImpl [.nat 1] (ownedOf (.nat 1)) with indices := [] }]),
+    case_ "an implementation's function that does not take its indices first" concrete
+      (tagOf (ownedOf (.nat 3)) (.nat 3) "p") "core.check.trait" (tagSig := ownedTagSig []),
+    case_ "an implementation index that its head does not fix" concrete
+      (tagOf (ownedOf (.nat 3)) (.nat 3) "p") "core.check.trait"
+      (impls := [taggedImpl [.nat 0] (ownedOf (.nat 0))]),
+    case_ "an implementation whose witness uses one of its indices" concrete
+      (tagOf (ownedOf (.nat 3)) (.nat 3) "p") "core.check.trait"
+      (impls := [{ taggedImpl with witness := apps (c "Nat.succ" []) [v "a"] }]) ]
+
 /-- `trait Strict: Flag {}`: no members of its own. -/
 def strictTrait (supers : List Bound := ["Flag"]) : TraitDecl :=
   { name := "Strict", interface := .lam (.sort 1) boolTy, supers }
@@ -614,7 +674,7 @@ def traitCases : List TraitCase := [
     sig := callerSig, body := retBool true, expect := "core.check.join" },
   { name := "an erased function implementing a runtime member",
     fns := [("pair_get", { pairGetSig with erased := true })], sig := concreteSig, body := getOf pair "p",
-    expect := "fn.erase" }] ++ genericImplCases ++ superCases ++ defaultCases
+    expect := "fn.erase" }] ++ genericImplCases ++ superCases ++ defaultCases ++ indexCases
 
 /-- A trait case as a program: `withDecls`, the trait `Flag`, the case's
 implementations and functions, and its `main`. -/
