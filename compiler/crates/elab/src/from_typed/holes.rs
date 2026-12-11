@@ -173,6 +173,7 @@ pub(super) fn fill_in(
         k,
         l: l.to_vec(),
         fresh: 0,
+        open: vec![t.clone()],
     }
     .term(t)
 }
@@ -181,6 +182,11 @@ struct Walk<'a, 'p> {
     k: &'a c::kernel::Kernel<'p>,
     l: Vec<(String, c::LogicalTy)>,
     fresh: u32,
+    /// The term the walk began at and each binder's body it has opened
+    /// on the way to where it stands, its variables named locals: the
+    /// `Nat` quotients written there give their facts to a hole
+    /// ([`Walk::solve`]).
+    open: Vec<c::Tm>,
 }
 
 impl Walk<'_, '_> {
@@ -195,8 +201,7 @@ impl Walk<'_, '_> {
                     unreachable!()
                 };
                 let goal = self.term(ty)?;
-                let a = c::LogicalTy::Ty { r#type: goal };
-                return search::solve(self.k, &self.l, &a).ok_or(Unfilled::Unproved(id));
+                return self.solve(goal).ok_or(Unfilled::Unproved(id));
             }
             c::Tm::Lam { domain, body } => {
                 let domain = self.term(domain)?;
@@ -264,6 +269,50 @@ impl Walk<'_, '_> {
         })
     }
 
+    /// A proof of `goal` where the walk stands. Each `Nat` quotient `a % m`
+    /// or `a / m` written in the term around the hole, of no variable bound
+    /// below where the walk stands, gives its facts (`r < m` for a positive
+    /// `m`, and `a = q * m + r`) as it does in a body
+    /// ([`super::logic::quotients`]): they join the context the search
+    /// reads, each bound by a `let` around the proof found.
+    fn solve(&mut self, goal: c::Tm) -> Option<c::Tm> {
+        let mut pairs = vec![];
+        for t in &self.open {
+            for q in super::logic::quotients(t) {
+                if !pairs.contains(&q) {
+                    pairs.push(q);
+                }
+            }
+        }
+        let mut facts = vec![];
+        for (a, m) in &pairs {
+            for (prop, proof) in super::logic::quotient_gives(a, m) {
+                let x = format!("$q{}", self.fresh);
+                self.fresh += 1;
+                facts.push((x, prop, proof));
+            }
+        }
+        let mut l = self.l.clone();
+        l.extend(facts.iter().map(|(x, prop, _)| {
+            (
+                x.clone(),
+                c::LogicalTy::Ty {
+                    r#type: prop.clone(),
+                },
+            )
+        }));
+        let goal = c::LogicalTy::Ty { r#type: goal };
+        let mut proof = search::solve(self.k, &l, &goal)?;
+        for (x, prop, value) in facts.into_iter().rev() {
+            proof = c::Tm::LetE {
+                ty: Box::new(prop),
+                value: Box::new(value),
+                body: Box::new(search::abstract_var(&proof, &x, 0)?),
+            };
+        }
+        Some(proof)
+    }
+
     fn all(&mut self, ts: &[c::Tm]) -> Result<Vec<c::Tm>, Unfilled> {
         ts.iter().map(|t| self.term(t)).collect()
     }
@@ -283,7 +332,9 @@ impl Walk<'_, '_> {
                 r#type: domain.clone(),
             },
         ));
+        self.open.push(open.clone());
         let filled = self.term(&open);
+        self.open.pop();
         self.l.pop();
         search::abstract_var(&filled?, &x, 0).ok_or(Unfilled::Form)
     }
