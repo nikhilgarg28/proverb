@@ -873,7 +873,7 @@ fn copy(sigs: &Sigs, generics: &[items::Generic], t: Ty) -> Option<bool> {
     let i = &sigs.interner;
     match i.global_kind(t) {
         Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char => Some(true),
-        Kind::Std(Std::Ptr, _) => Some(true),
+        Kind::Std(Std::Ptr, _) | Kind::FnPtr(..) => Some(true),
         Kind::Std(Std::Deed, _) => Some(false),
         Kind::Tuple(l) => i
             .global_list(l)
@@ -909,6 +909,8 @@ fn linear(sigs: &Sigs, t: Ty) -> Option<bool> {
         Kind::Array(e, _) | Kind::Slice(e) => linear(sigs, e),
         // logical values are copied and dropped freely
         Kind::Nat | Kind::LogicInt | Kind::Prop | Kind::Proof | Kind::Arrow(..) => Some(false),
+        // a function's address is `Copy` (`fn.pointer`)
+        Kind::FnPtr(..) => Some(false),
         // linear when declared so, or when a `?Discard` parameter is given a
         // linear type (`types.class.discard.param`)
         Kind::Adt(id, l) => {
@@ -1311,6 +1313,18 @@ pub(crate) fn show_in(
             show_in(reader, i, generics, a),
             show_in(reader, i, generics, b)
         ),
+        Kind::FnPtr(l, r, ext) => {
+            let ret = match i.kind(r) {
+                Kind::Tuple(u) if i.len(u) == 0 => String::new(),
+                _ => format!(" -> {}", show_in(reader, i, generics, r)),
+            };
+            let ext = if ext { "extern " } else { "" };
+            format!("{ext}fn({}){ret}", list(l).join(", "))
+        }
+        Kind::Lent(t, m) => {
+            let amp = if m { "&mut " } else { "&" };
+            format!("{amp}{}", show_in(reader, i, generics, t))
+        }
         Kind::Param(p) => generics
             .get(p as usize)
             .map_or_else(|| "_".to_string(), |g| g.name.clone()),

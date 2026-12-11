@@ -18,6 +18,8 @@ partial def headPattern (w : World) : Ty → Option Pattern
   | .array t (some n) => do return .node s!"array:{n}" [← headPattern w t]
   | .slice t => do return .node "slice" [← headPattern w t]
   | .ptr t => do return .node "Ptr" [← headPattern w t]
+  | .fnPtr ps r ext => do return .node s!"fn:{ext}" ((← ps.mapM (headPattern w)) ++ [← headPattern w r])
+  | .lent t m => do return .node s!"lent:{m}" [← headPattern w t]
   | .snap t => do return .node "Snap" [← headPattern w t]
   | .adt k args => do
     let adt ← w.adts[k]?

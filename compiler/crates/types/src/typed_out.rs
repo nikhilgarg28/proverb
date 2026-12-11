@@ -567,6 +567,31 @@ impl<'a> Emit<'a> {
                 param: self.ty_in(at, a, args)?,
                 ret: self.ty_in(at, b, args)?,
             },
+            Kind::Lent(..) => {
+                return unsupported(at, "a lent parameter outside a function pointer");
+            }
+            Kind::FnPtr(_, _, true) => {
+                return unsupported(at, "an `extern fn` pointer type");
+            }
+            Kind::FnPtr(l, r, false) => {
+                let parts = self.view.list(l).to_vec();
+                let mut modes = Vec::with_capacity(parts.len());
+                let mut params = Vec::with_capacity(parts.len());
+                for p in parts {
+                    let (m, p) = match self.view.kind(p) {
+                        Kind::Lent(p, true) => (t::Mode::Mut, p),
+                        Kind::Lent(p, false) => (t::Mode::Shr, p),
+                        _ => (t::Mode::Val, p),
+                    };
+                    modes.push(m);
+                    params.push(self.ty_in(at, p, args)?);
+                }
+                t::Ty::FnPtr {
+                    modes,
+                    params,
+                    ret: self.ty_in(at, r, args)?,
+                }
+            }
             Kind::Tuple(l) => {
                 let parts = self.view.list(l).to_vec();
                 t::Ty::Tuple(self.ty_list_in(at, &parts, args)?)
@@ -737,7 +762,7 @@ impl<'a> Emit<'a> {
     fn is_copy(&self, ty: Ty) -> bool {
         match self.view.kind(ty) {
             Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char | Kind::Never => true,
-            Kind::Std(Std::Ptr, _) => true,
+            Kind::Std(Std::Ptr, _) | Kind::FnPtr(..) => true,
             Kind::Tuple(l) => self.view.list(l).iter().all(|t| self.is_copy(*t)),
             Kind::Array(elem, _) => self.is_copy(elem),
             Kind::Adt(item, _) => self.sigs.adts.get(&item).is_some_and(|a| a.copy),
@@ -2047,6 +2072,17 @@ impl<'a> Emit<'a> {
                     Some(&id) => t::ExprKind::Local(id),
                     None => return unsupported(n, "a name bound outside this function"),
                 },
+                // a function's address (`fn.pointer.from`): the use was
+                // recorded as a call is
+                _ if self.body.calls.contains_key(&n.index())
+                    && self
+                        .body
+                        .exprs
+                        .get(&n.index())
+                        .is_some_and(|&t| matches!(self.view.kind(t), Kind::FnPtr(..))) =>
+                {
+                    t::ExprKind::FnItem(self.any_callee(n)?.1)
+                }
                 _ => match self.variant_def(n) {
                     Some(Def::Variant(id, v)) => {
                         let variant = &self.sigs.adts[&id].variants[v as usize];
@@ -3542,6 +3578,41 @@ impl<'a> Emit<'a> {
             return Ok(t::ExprKind::Variant {
                 variant: variant.name.clone(),
                 fields,
+            });
+        }
+        // through a function pointer (`fn.pointer.call`)
+        if let Some(f) = n.children().find(|c| !c.is_token())
+            && let Some(&ty) = self.body.exprs.get(&f.index())
+            && let Kind::FnPtr(params, _, ext) = self.view.kind(ty)
+        {
+            if ext {
+                return unsupported(n, "a call through an `extern fn` pointer");
+            }
+            let modes: Vec<Mode> = self
+                .view
+                .list(params)
+                .iter()
+                .map(|&p| match self.view.kind(p) {
+                    Kind::Lent(_, true) => Mode::Mut,
+                    Kind::Lent(_, false) => Mode::Shr,
+                    _ => Mode::Val,
+                })
+                .collect();
+            let written: Vec<Node<'a>> = match n.child(K::Args) {
+                Some(list) => list.children().filter(|c| !c.is_token()).collect(),
+                None => Vec::new(),
+            };
+            if written.len() != modes.len() {
+                return unsupported(n, "a call with a different number of arguments");
+            }
+            let args = written
+                .into_iter()
+                .zip(modes)
+                .map(|(a, m)| self.argument(a, m))
+                .collect::<R<Vec<_>>>()?;
+            return Ok(t::ExprKind::CallPtr {
+                f: Box::new(self.value(f)?),
+                args,
             });
         }
         let (sig, callee) = self.callee(n)?;

@@ -9,9 +9,12 @@ conservative-extern/linear-value.reject.prvb: P0222
 conservative-extern/needs-proof.reject.prvb: P0221
 conservative-extern/nested-logical.reject.prvb: P0222
 conservative-extern/nested-opt-in.reject.prvb: P0222
+conservative-extern/ordinary-callback.reject.prvb: P0200
 conservative-extern/ordinary-type.reject.prvb: P0221
 core-semantics/incomplete-whole.reject.prvb: P0205
 core-semantics/integer-out-of-range.reject.prvb: P0207
+fn-pointer/fn-pointer-compare.reject.prvb: P0206
+fn-pointer/fn-pointer-contract.reject.prvb: P0226
 gen-assoc/abstract-in-generic.reject.prvb: P0200
 gen-assoc/definition-names-itself.reject.prvb: P0236
 gen-assoc/definitions-name-each-other.reject.prvb: P0236 P0236
@@ -30,6 +33,7 @@ name-binding/struct-field-hidden.reject.prvb: P0204
 ops-int/shift-by-usize.reject.prvb: P0200
 ops-int/shift-on-bool.reject.prvb: P0206
 ops-using/deed-borrowed-by-helper.accept.prvb: P0203
+trust-abi/extern-fn-call-untrusted.reject.prvb: P0231
 type-numeric/accessor-dependent-parent.reject.prvb: P0217 P0217
 type-numeric/accessor-forward.accept.prvb: P0217 P0217 P0217 P0217 P0220
 type-numeric/accessor-forward.reject.prvb: P0217 P0217 P0217 P0217
