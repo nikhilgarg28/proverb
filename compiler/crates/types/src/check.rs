@@ -970,12 +970,25 @@ pub(crate) type Names<'n> = &'n dyn Fn(u32) -> Option<Def>;
 /// (`A::Bound<{P}>`).
 fn propositions_in<'t>(n: Node<'t>, names: Names<'_>, out: &mut Vec<Node<'t>>) {
     for c in n.children().filter(|c| !c.is_token()) {
-        if c.kind() == K::ProofType || index_terms(c, names).is_some() {
+        if c.kind() == K::ProofType || index_terms(c, names).is_some() || value_indexed(c, names) {
             out.push(c);
         } else {
             propositions_in(c, names, out);
         }
     }
+}
+
+/// `P<..>(e, ..)`: a type of an item written with value indices. Those of
+/// `Deed` are logical code (`perm.deed`); a type that checking finds is
+/// not `Deed` keeps its indices unchecked here.
+fn value_indexed(n: Node<'_>, names: Names<'_>) -> bool {
+    n.kind() == K::PathType
+        && n.child(K::ValueArgs).is_some()
+        && n.children()
+            .filter(|c| c.kind() == K::PathSeg)
+            .last()
+            .and_then(|s| s.child(K::Ident))
+            .is_some_and(|name| matches!(names(name.index()), Some(Def::Item(_))))
 }
 
 /// `T::Name<{e}, p, ..>`: the terms that index an associated type with
@@ -2051,6 +2064,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.index_terms(n, &terms);
             return;
         }
+        if value_indexed(n, &|tok| reader.def(file, tok)) {
+            self.deed_indices(n);
+            return;
+        }
         // `@true` and `@false` are `@(true)` and `@(false)`
         // (`syntax.type.proof`)
         let prop = self.mk(Kind::Prop);
@@ -2085,6 +2102,48 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.logical(|s| {
             s.check(p, Some(&exp));
         });
+    }
+
+    /// `Deed<C>(asset, stake)`: `asset` is logical code of type
+    /// `Asset<C>` and `stake` of type `C` (`perm.deed`).
+    fn deed_indices(&mut self, path: Node<'r>) {
+        // the type's own errors are reported where it is lowered
+        let mut scratch = Vec::new();
+        let ty = {
+            let mut lower = self.type_lowerer();
+            lower.diags = &mut scratch;
+            lower.ty(path)
+        };
+        let Kind::Std(Std::Deed, l) = self.kind(ty) else {
+            return;
+        };
+        let charter = self.tys.list(l)[0];
+        let world = &self.cx.reader.unrecorded().world;
+        let asset = world
+            .std_module("perm")
+            .and_then(|m| world.module(m).names.get("Asset"))
+            .and_then(|ids| ids.first().copied());
+        let asset = match asset {
+            Some(id) => {
+                let args = self.tys.mk_list(&[charter]);
+                self.mk(Kind::Adt(id, args))
+            }
+            None => self.unknown(),
+        };
+        let Some(args) = path.child(K::ValueArgs) else {
+            return;
+        };
+        let terms: Vec<Node<'r>> = args.children().filter(|c| !c.is_token()).collect();
+        for (term, ty) in terms.into_iter().zip([asset, charter]) {
+            let exp = Exp {
+                ty,
+                why: self.why(
+                    path.span(),
+                    Reason::Said("the indices of a `Deed` are its asset and its stake"),
+                ),
+            };
+            self.logical(|s| s.check(term, Some(&exp)));
+        }
     }
 
     fn index_terms(&mut self, path: Node<'r>, terms: &[Node<'r>]) {
