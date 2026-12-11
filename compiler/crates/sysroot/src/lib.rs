@@ -57,6 +57,33 @@ impl Library {
     }
 }
 
+/// The standard library resolved and its signatures collected, for a
+/// target: the fixed prefix every program's resolution and type checking
+/// start from (`proverb_resolve::resolve_beside`,
+/// `proverb_types::check_beside_prefix`). Built once per process and
+/// target; building it costs about as little as loading it would, so it is
+/// not stored.
+pub struct Prefix {
+    pub resolved: proverb_resolve::StdPrefix,
+    pub types: proverb_types::TypesPrefix,
+}
+
+/// The [`Prefix`] for `target`, built on first use in this process.
+pub fn prefix(target: proverb_target::Target) -> Arc<Prefix> {
+    static BUILT: OnceLock<Mutex<std::collections::HashMap<proverb_target::Target, Arc<Prefix>>>> =
+        OnceLock::new();
+    let built = BUILT.get_or_init(Default::default);
+    let mut built = built.lock().unwrap_or_else(|p| p.into_inner());
+    built
+        .entry(target)
+        .or_insert_with(|| {
+            let resolved = proverb_resolve::StdPrefix::new(target, 0);
+            let types = proverb_types::TypesPrefix::new(&resolved, 0);
+            Arc::new(Prefix { resolved, types })
+        })
+        .clone()
+}
+
 /// Where the libraries are kept.
 pub fn dir() -> Option<PathBuf> {
     if let Some(d) = std::env::var_os("PROVERB_SYSROOT") {
