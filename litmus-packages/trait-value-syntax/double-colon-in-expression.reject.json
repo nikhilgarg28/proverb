@@ -1,0 +1,16 @@
+{
+  "question": "Is `::<` still an error in an expression?",
+  "spec": [
+    "syntax.any.pattern"
+  ],
+  "rfc": "0057",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn id<T>(x: T) -> T { x }\n\nfn run(a: u32) -> u32 {\n    id::<u32>(a)\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "type arguments follow the name directly, with no `::`",
+    "stage": "syntax"
+  }
+}
