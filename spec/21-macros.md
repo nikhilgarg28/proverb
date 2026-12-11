@@ -455,15 +455,20 @@ nothing else.
 r[macro.use.const]
 A constant argument of a use, an option's value and the value of
 `#[attr(v)]` are constant expressions ([const.expr](03-values-and-places.md))
-with two limits: they contain no `size_of` and no `align_of`, and they
-name no constant whose own initializer does, and no declaration a macro
-generates. So they are evaluated before any use of a declaring macro,
-from the written program alone, and a macro learns nothing about a type
-through its arguments.
+with two limits, stated over the code its evaluation reaches: the
+expression itself, the initializers of the constants it names and the
+bodies of the functions it calls, and so on through what those reach.
+That code contains no `size_of` and no `align_of`, and names no
+declaration a macro generates. So they are evaluated before any use of a
+declaring macro, from the written program alone, and a macro learns
+nothing about a type through its arguments.
 
 ```
+fn header_slots() -> usize { size_of<Header>() }
+
 #[derive(getters(prefix = "get_"))]                 // accept
 #[derive(table(slots = size_of<Header>()))]         // reject: macro.use.const
+#[derive(table(slots = header_slots()))]            // reject: macro.use.const, through the call
 ```
 
 r[macro.use.expansion]

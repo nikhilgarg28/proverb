@@ -1093,3 +1093,8 @@ others.
   or randomness): a macro's result depends only on the macro and its
   constant arguments. Without the `needs`, `abort`, `assert` and the like
   are errors in the macro, reported once where it is declared.
+- 2026-12-11: `macro.use.const` restated over the code an argument's
+  evaluation reaches (constants' initializers and called functions'
+  bodies), not over the argument's syntax, which `slots = f()` got
+  around (found by RFC 0058's review). Same intent as R3; no new choice.
+  Case option-size-through-call.reject.
