@@ -192,7 +192,10 @@ struct Kernel {
     /// The text of each symbol and the value of each numeral, by symbol.
     names: Vec<Option<Arc<str>>>,
     numerals: Vec<Option<Arc<BigUint>>>,
-    contextual: Vec<bool>,
+    /// Whether each term is contextual, by id; `None` for an id the kernel
+    /// has not taken in yet (made in the store by Core, or held by a store
+    /// below this one), which [`Kernel::take`] checks and fills.
+    contextual: Vec<Option<bool>>,
     // The number of outer binders needed by each term. An index of u32::MAX
     // still needs one more binder than can be represented by an index.
     required_binders: Vec<u64>,
@@ -311,7 +314,14 @@ impl Kernel {
         self.required_binders[id.0 as usize]
     }
     fn is_contextual(&self, id: Id) -> bool {
-        self.contextual[id.0 as usize]
+        self.contextual[id.0 as usize].expect("a term the kernel has taken in")
+    }
+    /// Whether the kernel has taken `id` in: checked it and filled its
+    /// tables.
+    fn taken(&self, id: Id) -> bool {
+        self.contextual
+            .get(id.0 as usize)
+            .is_some_and(Option::is_some)
     }
     fn intern(&mut self, n: Node) -> Id {
         let view = match &n {
@@ -341,9 +351,14 @@ impl Kernel {
             Node::Nat(n) => View::Nat { value: n.sym },
         };
         let i = self.store.mk(view);
-        if (i.0 as usize) < self.contextual.len() {
-            return i;
+        if !self.taken(i) {
+            self.fill(i, &n);
         }
+        i
+    }
+    /// Fill the tables of `i`, whose head is `n` and whose parts the kernel
+    /// has taken in.
+    fn fill(&mut self, i: Id, n: &Node) {
         let binders = |id: Id| self.binders(id);
         let required = match &n {
             Node::Bound(index) => u64::from(*index) + 1,
@@ -372,34 +387,100 @@ impl Kernel {
             }
             _ => false,
         };
-        self.contextual.push(contextual);
-        self.required_binders.push(required);
-        i
+        let at = i.0 as usize;
+        if self.contextual.len() <= at {
+            self.contextual.resize(at + 1, None);
+            self.required_binders.resize(at + 1, 0);
+        }
+        self.contextual[at] = Some(contextual);
+        self.required_binders[at] = required;
+    }
+    /// Whether `name` is a constant the environment knows, at `levels`
+    /// universe levels.
+    fn check_constant(&self, name: &str, levels: usize) -> Result<()> {
+        if let Some(arity) = prelude::arity(name) {
+            if arity != levels {
+                return Err(format!("wrong universe arity for {name}"));
+            }
+        } else if self.definitions.contains_key(name) {
+            if levels != 0 {
+                return Err(format!(
+                    "ordinary definition {name} has no universe parameters"
+                ));
+            }
+        } else if self.inductive_of(name).is_some() {
+            let arity = usize::from(name.ends_with(".rec") && !self.inductives.contains_key(name));
+            if levels != arity {
+                return Err(format!("wrong universe arity for {name}"));
+            }
+        } else {
+            return Err(format!("unknown logical constant {name}"));
+        }
+        Ok(())
+    }
+    /// Take in a term made in the store outside the kernel (by Core, or
+    /// held by a store below the kernel's): check it as [`Self::input`]
+    /// checks a tree, and fill its tables. A term taken in once is not
+    /// checked again.
+    #[allow(dead_code)] // the Core checker takes its terms in by id next
+    fn take(&mut self, id: Id) -> Result<Id> {
+        if self.taken(id) {
+            return Ok(id);
+        }
+        let Some(view) = self.store.kernel_view(id) else {
+            return Err("a term of the logic that is not of the kernel".into());
+        };
+        let node = match view {
+            View::Sort { level } => Node::Sort(level),
+            View::Bound { index } => Node::Bound(index),
+            View::Constant { name, levels } => {
+                let text = self.store.name(name).to_owned();
+                self.check_constant(&text, self.store.items(levels).len())?;
+                Node::Constant(self.name(&text), levels)
+            }
+            View::App { r#fn, arg } => Node::App(self.take(r#fn)?, self.take(arg)?),
+            View::Lam { domain, body } => Node::Lam(self.take(domain)?, self.take(body)?),
+            View::Pi { domain, body } => Node::Pi(self.take(domain)?, self.take(body)?),
+            View::LetE {
+                r#type,
+                value,
+                body,
+            } => Node::Let(self.take(r#type)?, self.take(value)?, self.take(body)?),
+            View::Nat { value } => {
+                let digits = self.store.name(value);
+                let v: BigUint = digits.parse().map_err(|_| "invalid natural literal")?;
+                // a numeral written with leading zeros is the one without
+                return Ok(self.mk_nat(v));
+            }
+        };
+        // a part taken in as another term (a numeral written otherwise)
+        // makes this one another term too
+        let same = match (&node, view) {
+            (Node::App(a, b), View::App { r#fn, arg }) => (*a, *b) == (r#fn, arg),
+            (Node::Lam(a, b), View::Lam { domain, body })
+            | (Node::Pi(a, b), View::Pi { domain, body }) => (*a, *b) == (domain, body),
+            (
+                Node::Let(a, b, c),
+                View::LetE {
+                    r#type,
+                    value,
+                    body,
+                },
+            ) => (*a, *b, *c) == (r#type, value, body),
+            _ => true,
+        };
+        if !same {
+            return Ok(self.intern(node));
+        }
+        self.fill(id, &node);
+        Ok(id)
     }
     fn input(&mut self, t: &Term) -> Result<Id> {
         let node = match t {
             Term::Sort { level } => Node::Sort(*level),
             Term::Bound { index } => Node::Bound(*index),
             Term::Constant { name, levels } => {
-                if let Some(arity) = prelude::arity(name) {
-                    if arity != levels.len() {
-                        return Err(format!("wrong universe arity for {name}"));
-                    }
-                } else if self.definitions.contains_key(name) {
-                    if !levels.is_empty() {
-                        return Err(format!(
-                            "ordinary definition {name} has no universe parameters"
-                        ));
-                    }
-                } else if self.inductive_of(name).is_some() {
-                    let arity =
-                        usize::from(name.ends_with(".rec") && !self.inductives.contains_key(name));
-                    if levels.len() != arity {
-                        return Err(format!("wrong universe arity for {name}"));
-                    }
-                } else {
-                    return Err(format!("unknown logical constant {name}"));
-                }
+                self.check_constant(name, levels.len())?;
                 let levels = self.store.list(levels);
                 Node::Constant(self.name(name), levels)
             }
@@ -2246,5 +2327,39 @@ mod let_tests {
             .unwrap()
             .join()
             .unwrap();
+    }
+}
+
+#[cfg(test)]
+mod take_tests {
+    use super::*;
+
+    /// A term made in the store outside the kernel is taken in: checked as
+    /// a tree would be, and the same id as the kernel's own making of it.
+    #[test]
+    fn terms_made_in_the_store_are_taken_in() {
+        let mut k = Kernel::default();
+        let succ = k.store.constant("Nat.succ", &[]);
+        let two = k.store.nat("2");
+        let outside = k.store.app(succ, two);
+        let taken = k.take(outside).unwrap();
+        assert_eq!(taken, outside);
+        let tree = Term::App {
+            r#fn: Box::new(Term::Constant {
+                name: "Nat.succ".into(),
+                levels: vec![],
+            }),
+            arg: Box::new(Term::Nat { value: "2".into() }),
+        };
+        assert_eq!(k.input(&tree).unwrap(), outside);
+        let v = k.whnf(&mut Context::default(), taken).unwrap();
+        assert!(matches!(k.node(v), Node::Nat(n) if *n.value == BigUint::from(3u32)));
+        // a numeral with leading zeros is taken in as the one without
+        let zeros = k.store.nat("002");
+        let app = k.store.app(succ, zeros);
+        assert_eq!(k.take(app).unwrap(), outside);
+        // an unknown constant is refused, as in a tree
+        let bad = k.store.constant("Nope", &[]);
+        assert!(k.take(bad).is_err());
     }
 }
