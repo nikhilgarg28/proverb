@@ -1994,13 +1994,33 @@ impl<'w> R<'w> {
             self.missing.len(),
             self.type_namespace,
         );
+        let quiet = std::mem::replace(&mut self.quiet, true);
         self.type_namespace = ty;
         let def = self.path(names, absolute);
         self.uses.truncate(save.0);
         self.diags.truncate(save.1);
         self.missing.truncate(save.2);
         self.type_namespace = save.3;
+        self.quiet = quiet;
         def
+    }
+
+    /// Takes back what resolving `names` since `save` recorded and
+    /// reported, to resolve them again in the other namespace: a name
+    /// not found was added to the names reported missing.
+    fn take_back(&mut self, save: (usize, usize, usize), names: &[Node<'w>]) {
+        self.uses.truncate(save.0);
+        self.diags.truncate(save.1);
+        if self.missing.len() > save.2 {
+            self.missing.truncate(save.2);
+        } else if let Some(&first) = names.first() {
+            let text = self.text(first);
+            if let Some(m) = self.missing.iter_mut().find(|m| m.name == text)
+                && m.spans.last() == Some(&first.span())
+            {
+                m.spans.pop();
+            }
+        }
     }
 
     /// The type arguments in a pattern's path, each after its segment
@@ -2242,9 +2262,7 @@ impl<'w> R<'w> {
                 if def == Def::Unresolved && p.kind() == Kind::TupleStructPat {
                     let ty = self.probe(&names, absolute_path(p), true);
                     if self.is_any(ty) || (hidden.is_some() && ty != Def::Unresolved) {
-                        self.uses.truncate(save.0);
-                        self.diags.truncate(save.1);
-                        self.missing.truncate(save.2);
+                        self.take_back(save, &names);
                         self.type_namespace = true;
                         def = self.path(&names, absolute_path(p));
                     }
@@ -3541,6 +3559,26 @@ impl<'w> R<'w> {
         }
     }
 
+    /// A called path: a value, or an alias of a trait value type, which
+    /// is that type's constructor (`gen.any.construct`) though no value
+    /// has its name; found as a type when no value has the name.
+    fn callee(&mut self, c: Node<'w>) {
+        let old = self.type_namespace;
+        self.type_namespace = false;
+        let save = (self.uses.len(), self.diags.len(), self.missing.len());
+        let def = self.path_type(c);
+        if def == Def::Unresolved {
+            let names = self.segments(c);
+            let ty = self.probe(&names, absolute_path(c), true);
+            if self.is_any(ty) {
+                self.take_back(save, &names);
+                self.type_namespace = true;
+                self.path_type(c);
+            }
+        }
+        self.type_namespace = old;
+    }
+
     fn segments(&self, path: Node<'w>) -> Vec<Node<'w>> {
         path.children()
             .filter(|c| c.kind() == Kind::PathSeg)
@@ -3686,6 +3724,15 @@ impl<'w> R<'w> {
                 self.type_namespace = n.kind() != Kind::PathExpr;
                 self.path_type(n);
                 self.type_namespace = old;
+            }
+            Kind::CallExpr => {
+                for c in n.children() {
+                    if c.kind() == Kind::PathExpr {
+                        self.callee(c);
+                    } else {
+                        self.walk(c);
+                    }
+                }
             }
             Kind::TakeExpr => {
                 for child in n.children().filter(|n| !n.is_token()) {

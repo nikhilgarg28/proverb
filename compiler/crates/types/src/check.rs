@@ -483,6 +483,12 @@ struct Fcx<'c, 'r> {
     /// (RFC 0044 T6): its arguments are found there, and its parts read
     /// at their models.
     model_expected: Option<Ty>,
+    /// the trait value type a call is expected to give, for bare `Any(e)`
+    any_expected: Option<Ty>,
+    /// each trait value built here (`gen.any.construct`): the call, its
+    /// type and the witness found for each binder, checked against the
+    /// bounds once the body's types are known
+    constructions: Vec<(u32, Ty, Vec<Ty>)>,
     by_types: Vec<(u32, Ty)>,
     /// each `unfold!` of the body, by its call's node, for the access
     /// rules once the call's types are known (`logic.unfold.lookup`)
@@ -697,6 +703,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             logic_literals: Vec::new(),
             by_operands: false,
             model_expected: None,
+            any_expected: None,
+            constructions: Vec::new(),
             by_types: Vec::new(),
             unfolds: Vec::new(),
             common: Common {
@@ -1065,6 +1073,29 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let l = each(self, l);
                 self.mk(Kind::Associated(id, m, l))
             }
+            // a trait value type met with a witness still to be inferred
+            Kind::Any(l, b) => {
+                let l = each(self, l);
+                let b = self.zonk(b);
+                self.mk(Kind::Any(l, b))
+            }
+            Kind::Hidden(l, flags) => {
+                let l = each(self, l);
+                self.mk(Kind::Hidden(l, flags))
+            }
+            Kind::Trait(id, l) => {
+                let l = each(self, l);
+                self.mk(Kind::Trait(id, l))
+            }
+            Kind::HiddenValue(v) => {
+                let v = self.zonk(v);
+                self.mk(Kind::HiddenValue(v))
+            }
+            Kind::Equal(a, b) => {
+                let a = self.zonk(a);
+                let b = self.zonk(b);
+                self.mk(Kind::Equal(a, b))
+            }
             _ => t,
         }
     }
@@ -1073,11 +1104,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let t = self.shallow(t);
         match self.tys.kind(t) {
             Kind::Var(w) => w == v,
-            Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) | Kind::Associated(_, _, l) => {
-                self.tys.list(l).iter().any(|t| self.occurs(v, *t))
+            Kind::Tuple(l)
+            | Kind::Adt(_, l)
+            | Kind::Std(_, l)
+            | Kind::Associated(_, _, l)
+            | Kind::Hidden(l, _)
+            | Kind::Trait(_, l) => self.tys.list(l).iter().any(|t| self.occurs(v, *t)),
+            Kind::Array(e, _) | Kind::Slice(e) | Kind::HiddenValue(e) => self.occurs(v, e),
+            Kind::Arrow(a, b) | Kind::Equal(a, b) => self.occurs(v, a) || self.occurs(v, b),
+            Kind::Any(l, b) => {
+                self.tys.list(l).iter().any(|t| self.occurs(v, *t)) || self.occurs(v, b)
             }
-            Kind::Array(e, _) | Kind::Slice(e) => self.occurs(v, e),
-            Kind::Arrow(a, b) => self.occurs(v, a) || self.occurs(v, b),
             _ => false,
         }
     }
@@ -1287,6 +1324,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             (Kind::Arrow(x, y), Kind::Arrow(z, w)) => self.unify(x, z) && self.unify(y, w),
             (Kind::Adt(i, x), Kind::Adt(j, y)) if i == j => self.unify_lists(x, y),
             (Kind::Std(s, x), Kind::Std(t, y)) if s == t => self.unify_lists(x, y),
+            // trait value types: binders by position, bounds in their order
+            (Kind::Any(x, a), Kind::Any(y, b)) => self.unify_lists(x, y) && self.unify(a, b),
+            (Kind::Hidden(x, f), Kind::Hidden(y, g)) if f == g => self.unify_lists(x, y),
+            (Kind::Trait(i, x), Kind::Trait(j, y)) if i == j => self.unify_lists(x, y),
+            (Kind::HiddenValue(x), Kind::HiddenValue(y)) => self.unify(x, y),
+            (Kind::Equal(x, y), Kind::Equal(z, w)) => self.unify(x, z) && self.unify(y, w),
             (Kind::Associated(i, m, _), Kind::Associated(j, n, _)) if i == j && m == n => {
                 // Outputs are not injective: never infer a receiver or trait
                 // argument by unifying two associated results backwards.
@@ -2805,6 +2848,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         for (node, span) in std::mem::take(&mut self.unfolds) {
             self.unfold_access(node, span);
         }
+        self.any_witnesses();
         let mut calls = std::mem::take(&mut self.calls);
         let mut call_impls: Vec<Option<Vec<CallImpl>>> = Vec::with_capacity(calls.len());
         let mut call_contracts: Vec<Vec<(u32, Ty)>> = Vec::with_capacity(calls.len());
@@ -4252,6 +4296,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     fn check_inner(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
         let result = std::mem::take(&mut self.result);
+        if n.kind() == K::CallExpr {
+            self.any_expected = exp
+                .map(|e| self.shallow(e.ty))
+                .filter(|t| matches!(self.kind(*t), Kind::Any(..)));
+        }
         if matches!(n.kind(), K::CallExpr | K::StructExpr | K::PathExpr) {
             self.model_expected = match exp {
                 Some(e) if self.logic && self.model_view(e.ty).is_some() => Some(e.ty),
@@ -5334,6 +5383,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     fn call(&mut self, n: Node<'r>) -> Ty {
         let expected = self.model_expected.take();
+        let any_expected = self.any_expected.take();
         let Some(callee) = n.children().find(|c| is_expr(c.kind())) else {
             return self.unknown();
         };
@@ -5349,6 +5399,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return self.unchecked_args(&args);
         };
         let def = self.cx.reader.def(self.file, last.index());
+        if let Some(any) = self.constructed(callee, def, any_expected) {
+            return self.construct_any(n, callee, any, &args);
+        }
         let name = last.text(self.text).to_string();
         match def {
             Some(Def::Local(l)) if self.cx.sigs.local_fns.contains_key(&(self.file, l.decl)) => {
@@ -8202,6 +8255,281 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// `Name(e, ..)`: a tuple struct built by position
     /// (`types.struct.tuple.literal`).
+    /// Whether the callee path names a trait value type's constructor
+    /// (`gen.any.construct`): `Any<..>`, an alias of a trait value type,
+    /// or bare `Any`, which takes the expected trait value type. `None`
+    /// inside for bare `Any` with none expected.
+    fn constructed(
+        &mut self,
+        callee: Node<'r>,
+        def: Option<Def>,
+        expected: Option<Ty>,
+    ) -> Option<Option<Ty>> {
+        match def {
+            Some(Def::Builtin(i)) if is_any_builtin(i) => {
+                if crate::items::last_args(callee).is_some() {
+                    Some(Some(self.type_lowerer().path(callee)))
+                } else {
+                    Some(expected)
+                }
+            }
+            Some(Def::Item(id)) if self.trait_value_alias(id, 0) => {
+                Some(Some(self.type_lowerer().path(callee)))
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether the alias `id` stands for a trait value type, through
+    /// other aliases.
+    fn trait_value_alias(&self, id: ItemId, depth: u32) -> bool {
+        let Some(&(file, node)) = self.cx.sigs.aliases.get(&id) else {
+            return false;
+        };
+        let decl = self.cx.reader.node(file, node);
+        let Some(target) = decl.children().find(|c| {
+            !c.is_token() && !matches!(c.kind(), K::Generics | K::Vis | K::Attr | K::Bounds)
+        }) else {
+            return false;
+        };
+        if target.kind() != K::PathType || depth > 32 {
+            return false;
+        }
+        match crate::items::last_segment(target).and_then(|t| self.cx.reader.def(file, t.index())) {
+            Some(Def::Builtin(i)) => is_any_builtin(i),
+            Some(Def::Item(next)) => self.trait_value_alias(next, depth + 1),
+            _ => false,
+        }
+    }
+
+    /// A trait value built from one argument (`gen.any.construct`): the
+    /// argument is checked against the body with a witness still to be
+    /// found for each binder; the witnesses are checked against the
+    /// bounds when the body's types are known (`any_witnesses`).
+    fn construct_any(
+        &mut self,
+        n: Node<'r>,
+        callee: Node<'r>,
+        any: Option<Ty>,
+        args: &[Node<'r>],
+    ) -> Ty {
+        let Some(any) = any else {
+            self.report(
+                Diagnostic::new(
+                    codes::TRAIT_VALUE_TYPE,
+                    "`Any(..)` needs an expected trait value type",
+                    callee.span(),
+                    "which trait value type is not known here",
+                )
+                .note("bare `Any` builds the trait value type expected where it is written: by a type annotation, a declaration, a parameter or a function's result")
+                .help("write the type: `Any<|S: B| -> Body>(..)`, or annotate the binding"),
+            );
+            self.unchecked_args(args);
+            return self.error_ty();
+        };
+        let any = self.resolved_type(any);
+        let Kind::Any(binders, body) = self.kind(any) else {
+            // a malformed type was reported where it is written
+            self.unchecked_args(args);
+            return self.error_ty();
+        };
+        if args.len() != 1 {
+            let given = args.len();
+            self.report(Diagnostic::new(
+                codes::WRONG_COUNT,
+                format!(
+                    "a trait value is built from one value, and {given} {} given",
+                    if given == 1 { "is" } else { "are" }
+                ),
+                n.child(K::Args).map_or(n.span(), |a| a.span()),
+                format!("{given} given"),
+            ));
+            self.unchecked_args(args);
+            return any;
+        }
+        let witnesses: Vec<Ty> = (0..self.tys.list(binders).len())
+            .map(|_| self.fresh(VarKind::Any))
+            .collect();
+        let body = crate::items::instantiate(&mut self.tys, body, &witnesses, 0);
+        let exp = Exp { ty: body, why: None };
+        self.check(args[0], Some(&exp));
+        self.constructions.push((n.index(), any, witnesses));
+        any
+    }
+
+    /// Each trait value built in the body, its witnesses against the
+    /// binders' bounds where it is built (`gen.any.construct`): the
+    /// traits with their arguments, the associated types the bound fixes,
+    /// `Copy`, and `Discard` unless the bound has `?Discard`.
+    fn any_witnesses(&mut self) {
+        for (node, any, witnesses) in std::mem::take(&mut self.constructions) {
+            let span = self.cx.reader.node(self.file, node).span();
+            let witnesses: Vec<Ty> = witnesses.iter().map(|w| self.final_type(*w)).collect();
+            let Kind::Any(binders, _) = self.kind(any) else {
+                continue;
+            };
+            // an argument already reported, or a witness nothing fixed
+            if witnesses.iter().any(|w| {
+                matches!(self.kind(*w), Kind::Var(_) | Kind::Unknown | Kind::Error)
+            }) || self.diags.iter().any(|(file, d)| {
+                *file == self.file
+                    && d.primary.span.start >= span.start
+                    && d.primary.span.start < span.end
+            }) {
+                continue;
+            }
+            let hidden: Vec<Ty> = self.tys.list(binders).to_vec();
+            let mut generics = Vec::with_capacity(hidden.len());
+            let mut required = Vec::new();
+            let mut equalities = Vec::new();
+            for (i, &h) in hidden.iter().enumerate() {
+                let name = binder_name(0, i as u32);
+                let (entries, flags, logical) = match self.kind(h) {
+                    Kind::Hidden(entries, flags) => (Some(entries), flags, false),
+                    _ => (None, 0, true),
+                };
+                generics.push(crate::items::Generic {
+                    decl: u32::MAX,
+                    name,
+                    kind: if logical {
+                        crate::items::GenericKind::Logical
+                    } else {
+                        crate::items::GenericKind::Type
+                    },
+                    opaque_index: None,
+                    maybe_linear: flags & HIDDEN_LINEAR != 0,
+                    copy: flags & HIDDEN_COPY != 0,
+                    logical: flags & HIDDEN_LOGICAL != 0,
+                    bound_nodes: Vec::new(),
+                    default: None,
+                    in_contract: false,
+                });
+                let Some(entries) = entries else { continue };
+                for e in self.tys.list(entries).to_vec() {
+                    match self.kind(e) {
+                        Kind::Trait(interface, args) => {
+                            let arguments = self
+                                .tys
+                                .list(args)
+                                .to_vec()
+                                .into_iter()
+                                .map(|t| crate::items::instantiate(&mut self.tys, t, &witnesses, 0))
+                                .collect();
+                            required.push((i, TraitApplication {
+                                interface,
+                                receiver: witnesses[i],
+                                arguments,
+                            }));
+                        }
+                        Kind::Equal(projection, value) => {
+                            let projection =
+                                crate::items::instantiate(&mut self.tys, projection, &witnesses, 0);
+                            let value = crate::items::instantiate(&mut self.tys, value, &witnesses, 0);
+                            equalities.push((i, projection, value));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            let applications: Vec<TraitApplication> =
+                required.iter().map(|(_, a)| a.clone()).collect();
+            if let Ok(crate::queries::CallEvidence::Missing(missing)) =
+                crate::queries::parameter_requirements(
+                    &self.cx.reader,
+                    self.cx.sigs,
+                    &self.tys,
+                    self.f,
+                    (self.file, &generics),
+                    &witnesses,
+                    &applications,
+                )
+            {
+                self.missing_witness(span, any, &witnesses, &required, missing);
+                continue;
+            }
+            for (i, projection, value) in equalities {
+                let is = self.resolved_type(projection);
+                if self.unify(is, value) {
+                    continue;
+                }
+                let Kind::Associated(tr, member, _) = self.kind(projection) else {
+                    continue;
+                };
+                let member = self
+                    .cx
+                    .sigs
+                    .traits
+                    .get(&tr)
+                    .and_then(|t| t.associated.iter().find(|a| a.token == member))
+                    .map_or_else(String::new, |a| a.name.clone());
+                let (witness, is, wanted, shown) =
+                    (self.show(witnesses[i]), self.show(is), self.show(value), self.show(any));
+                let name = binder_name(0, i as u32);
+                self.report(
+                    Diagnostic::new(
+                        codes::GENERIC_REQUIREMENT,
+                        format!("`{member}` of `{witness}` is `{is}`, and the trait value type requires `{wanted}`"),
+                        span,
+                        format!("`{witness}` is hidden as `{name}`"),
+                    )
+                    .note(format!("`{shown}` hides a type whose `{member}` is `{wanted}`"))
+                    .help("hide a type whose associated type is the one required"),
+                );
+            }
+        }
+    }
+
+    /// A witness that does not satisfy its binder's bound.
+    fn missing_witness(
+        &mut self,
+        span: Span,
+        any: Ty,
+        witnesses: &[Ty],
+        required: &[(usize, TraitApplication)],
+        failure: crate::queries::RequirementFailure,
+    ) {
+        use crate::queries::RequirementFailure as F;
+        let shown = self.show(any);
+        let (message, i) = match failure {
+            F::Bound(k) => {
+                let (i, b) = &required[k];
+                let name = self.cx.reader.resolved().world.item(b.interface).name.clone();
+                let args: Vec<String> = b.arguments.iter().map(|t| self.show(*t)).collect();
+                let bound = if args.is_empty() {
+                    name
+                } else {
+                    format!("{name}<{}>", args.join(", "))
+                };
+                let ty = self.show(witnesses[*i]);
+                (format!("`{ty}` does not implement `{bound}`"), *i)
+            }
+            F::Discard(i) => {
+                let ty = self.show(witnesses[i]);
+                (format!("`{ty}` is linear, and the hidden type is `Discard`"), i)
+            }
+            F::Copy(i) => {
+                let ty = self.show(witnesses[i]);
+                (format!("`{ty}` is not `Copy`, and the hidden type is"), i)
+            }
+            F::TypeArgument(i) => {
+                let ty = self.show(witnesses[i]);
+                (format!("`{ty}` does not meet its own requirements"), i)
+            }
+        };
+        let name = binder_name(0, i as u32);
+        let ty = self.show(witnesses[i]);
+        let help = if matches!(failure, F::Discard(_)) {
+            format!("hide a type that may be dropped, or write `?Discard` in the bound of `{name}`")
+        } else {
+            "hide a type that satisfies the bound, or build a different trait value type".to_string()
+        };
+        self.report(
+            Diagnostic::new(codes::GENERIC_REQUIREMENT, message, span, format!("`{ty}` is hidden as `{name}`"))
+                .note(format!("a value of `{shown}` hides a type that satisfies the bound of `{name}`"))
+                .help(help),
+        );
+    }
+
     fn tuple_struct_literal(
         &mut self,
         n: Node<'r>,
@@ -9211,6 +9539,12 @@ fn int_value_float_suffix(text: &str) -> Option<u8> {
 
 /// How a binder of a trait value type is shown: `S`, `T`, .. in the
 /// outermost one, then with the level, `S1`, `T1`, .. inside it.
+/// Whether builtin `i` is `Any`.
+fn is_any_builtin(i: u16) -> bool {
+    let b = proverb_resolve::names::BUILTIN[i as usize];
+    (b.0, b.1) == proverb_resolve::names::ANY
+}
+
 fn binder_name(level: u32, i: u32) -> String {
     const NAMES: [&str; 6] = ["S", "T", "U", "V", "W", "X"];
     let base = NAMES

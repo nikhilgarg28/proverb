@@ -857,6 +857,21 @@ partial def segPath (n : Nat) (ty : Bool := false) : M Unit := do
         genericArguments x spaces
     else visit x
 
+/-- A called path: a value, or an alias of a trait value type, which is
+that type's constructor though no value has its name (`gen.any.construct`):
+found as a type when no value has the name. -/
+partial def calleePath (n : Nat) : M Unit := do
+  let c ← read
+  let f := c.f
+  let segs := ((f.nodes n).filter (fun s => f.kind s == "PathSeg")).filterMap fun s =>
+    (f.children s).find? (fun t => ["Ident", "SelfUpper", "SelfLower"].contains (f.kind t))
+  let alias ← if segs.isEmpty || f.kind segs[0]! == "SelfLower" then pure false else do
+    let value ← probe segs false
+    if value != .unresolved then pure false else do
+      let ty ← probe segs true
+      pure (c.w.isAny ty)
+  segPath n alias
+
 partial def genericArguments (n : Nat) (spaces : Array Bool) : M Unit := do
   let f := (← read).f
   for (arg, index) in (f.nodes n).zipIdx do
@@ -1479,6 +1494,9 @@ partial def visit (n : Nat) : M Unit := do
   | "ComputeProof" => pure ()
   | "PathExpr" => segPath n
   | "PathType" => segPath n true
+  | "CallExpr" =>
+    for c in f.nodes n do
+      if f.kind c == "PathExpr" then calleePath c else visit c
   | "QualifiedExpr" | "QualifiedType" =>
     let mut interface := Def.unresolved
     let mut member := none

@@ -1862,7 +1862,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         self.mk(Kind::Std(Std::Alive, list))
     }
 
-    fn path(&mut self, n: Node<'r>) -> Ty {
+    pub(crate) fn path(&mut self, n: Node<'r>) -> Ty {
         let Some(last) = last_segment(n) else {
             return self.unknown();
         };
@@ -4157,6 +4157,53 @@ pub(crate) fn shift(store: &mut impl Store, ty: Ty, by: u32, cutoff: u32) -> Ty 
         Kind::Any(l, b) => Kind::Any(
             list(store, l, by, cutoff + 1),
             shift(store, b, by, cutoff + 1),
+        ),
+        _ => return ty,
+    };
+    store.mk(kind)
+}
+
+/// `ty`, a part of a trait value type, with that type's binders replaced
+/// by `witnesses`: `depth` counts the trait value types entered inside
+/// it, and each binder of a type further out moves in by one.
+pub(crate) fn instantiate(store: &mut impl Store, ty: Ty, witnesses: &[Ty], depth: u32) -> Ty {
+    fn list(store: &mut impl Store, l: List, witnesses: &[Ty], depth: u32) -> List {
+        let parts: Vec<Ty> = (0..store.len(l))
+            .map(|k| {
+                let t = store.at(l, k);
+                instantiate(store, t, witnesses, depth)
+            })
+            .collect();
+        store.mk_list(&parts)
+    }
+    let kind = match store.kind(ty) {
+        Kind::BoundVar(d, i) if d == depth => {
+            return match witnesses.get(i as usize) {
+                Some(&w) => shift(store, w, depth, 0),
+                None => store.mk(Kind::Error),
+            };
+        }
+        Kind::BoundVar(d, i) if d > depth => Kind::BoundVar(d - 1, i),
+        Kind::Tuple(l) => Kind::Tuple(list(store, l, witnesses, depth)),
+        Kind::Adt(id, l) => Kind::Adt(id, list(store, l, witnesses, depth)),
+        Kind::Std(s, l) => Kind::Std(s, list(store, l, witnesses, depth)),
+        Kind::Associated(id, m, l) => Kind::Associated(id, m, list(store, l, witnesses, depth)),
+        Kind::Trait(id, l) => Kind::Trait(id, list(store, l, witnesses, depth)),
+        Kind::Hidden(l, flags) => Kind::Hidden(list(store, l, witnesses, depth), flags),
+        Kind::Array(t, n) => Kind::Array(instantiate(store, t, witnesses, depth), n),
+        Kind::Slice(t) => Kind::Slice(instantiate(store, t, witnesses, depth)),
+        Kind::HiddenValue(t) => Kind::HiddenValue(instantiate(store, t, witnesses, depth)),
+        Kind::Arrow(a, b) => Kind::Arrow(
+            instantiate(store, a, witnesses, depth),
+            instantiate(store, b, witnesses, depth),
+        ),
+        Kind::Equal(a, b) => Kind::Equal(
+            instantiate(store, a, witnesses, depth),
+            instantiate(store, b, witnesses, depth),
+        ),
+        Kind::Any(l, b) => Kind::Any(
+            list(store, l, witnesses, depth + 1),
+            instantiate(store, b, witnesses, depth + 1),
         ),
         _ => return ty,
     };
