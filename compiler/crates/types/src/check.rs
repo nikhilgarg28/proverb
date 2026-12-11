@@ -3473,9 +3473,103 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 self.check(e, None)
             }
-            // a declaration inside a block, a rewrite: not this stage's
+            K::RewriteStmt => self.rewrite_stmt(s),
+            // a declaration inside a block: not this stage's
             _ => self.unit(),
         }
+    }
+
+    /// `rewrite t => u using p;` (`logic.rewrite`): `t` and `u` are terms
+    /// of one type, or two propositions, and `p` is a proof.
+    fn rewrite_stmt(&mut self, s: Node<'r>) -> Ty {
+        let parts = exprs(s);
+        self.logical(|s| {
+            if let Some(&from) = parts.first() {
+                let t = s.check(from, None);
+                if let Some(&to) = parts.get(1) {
+                    let exp = Exp {
+                        ty: t,
+                        why: s.why(
+                            from.span(),
+                            Reason::Said("the two sides of a rewrite have one type"),
+                        ),
+                    };
+                    s.check(to, Some(&exp));
+                }
+            }
+            if let Some(&proof) = parts.get(2) {
+                let ty = s.mk(Kind::Proof);
+                let exp = Exp {
+                    ty,
+                    why: s.why(proof.span(), Reason::Said("`using` gives a proof")),
+                };
+                s.check(proof, Some(&exp));
+            }
+        });
+        self.unit()
+    }
+
+    /// `|x: A, ..| e` in logic: a function of the logic, typed
+    /// `A -> .. -> B`. What is expected gives the types not written.
+    fn logic_closure(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
+        let mut expected = exp.map(|e| e.ty);
+        let mut params = Vec::new();
+        for p in n
+            .child(K::Params)
+            .into_iter()
+            .flat_map(|ps| ps.children())
+            .filter(|c| c.kind() == K::ClosureParam)
+        {
+            let given = match expected.map(|e| self.kind(e)) {
+                Some(Kind::Arrow(a, b)) => {
+                    expected = Some(b);
+                    Some(a)
+                }
+                _ => {
+                    expected = None;
+                    None
+                }
+            };
+            let ty = match p.children().find(|c| crate::items::is_type_node(c.kind())) {
+                Some(t) => {
+                    let written = self.lower(t);
+                    if let Some(a) = given {
+                        let exp = Exp {
+                            ty: a,
+                            why: self
+                                .why(t.span(), Reason::Said("the parameter type expected here")),
+                        };
+                        self.expect(t, written, Some(&exp));
+                    }
+                    written
+                }
+                None => given.unwrap_or_else(|| self.fresh(VarKind::Any)),
+            };
+            if let Some(pat) = p.children().find(|c| is_pattern(c.kind())) {
+                self.pattern(pat, ty, Mode::Val);
+            }
+            params.push(ty);
+        }
+        let ret = match first_expr(n) {
+            Some(body) => match expected {
+                Some(r) => {
+                    let exp = Exp {
+                        ty: r,
+                        why: self.why(body.span(), Reason::Said("the function's result type")),
+                    };
+                    self.check(body, Some(&exp));
+                    r
+                }
+                None => self.check(body, None),
+            },
+            None => self.unknown(),
+        };
+        let ty = params
+            .into_iter()
+            .rev()
+            .fold(ret, |b, a| self.mk(Kind::Arrow(a, b)));
+        self.expect(n, ty, exp);
+        ty
     }
 
     fn lending(&mut self, statement: Node<'r>) -> Option<()> {
@@ -4112,6 +4206,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let t = self.lit(n);
                 self.expect(n, t, exp);
                 t
+            }
+            // a closure where a proof is expected proves a `forall`: not yet
+            K::ClosureExpr
+                if self.logic && !exp.is_some_and(|e| self.kind(e.ty) == Kind::Proof) =>
+            {
+                self.logical(|s| s.logic_closure(n, exp))
             }
             K::QuantExpr => {
                 let prop = self.mk(Kind::Prop);
@@ -5752,6 +5852,37 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             self.logic = was;
             return t;
+        }
+        // a function of the logic applied to terms: each argument at its
+        // parameter's type
+        if let Kind::Arrow(..) = self.kind(t) {
+            let mut f = t;
+            for (i, a) in args.iter().enumerate() {
+                let Kind::Arrow(p, r) = self.kind(f) else {
+                    let shown = self.show(t);
+                    let given = args.len();
+                    self.report(Diagnostic::new(
+                        codes::WRONG_COUNT,
+                        format!(
+                            "`{}` has type `{shown}` and takes {i} argument{}, and {given} {} given",
+                            at.text(self.text),
+                            if i == 1 { "" } else { "s" },
+                            if given == 1 { "is" } else { "are" }
+                        ),
+                        a.span(),
+                        "one argument too many",
+                    ));
+                    self.unchecked_args(&args[i..]);
+                    return self.error_ty();
+                };
+                let exp = Exp {
+                    ty: p,
+                    why: self.why(a.span(), Reason::Said("the function's parameter type")),
+                };
+                self.logical(|s| s.check(*a, Some(&exp)));
+                f = r;
+            }
+            return f;
         }
         if matches!(
             self.tys.kind(t),

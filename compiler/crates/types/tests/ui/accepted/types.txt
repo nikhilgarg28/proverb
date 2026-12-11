@@ -65,10 +65,14 @@ std/lifetime/lifetime.prvb:
   100:13 arm: @(..)
   108:25 b: State
   111:26 a: State
+  112:26 candidate: State
   119:28 b: State
   122:29 a: State
+  123:26 candidate: State
   144:24 b: State
+  145:26 candidate: State
   170:25 b: State
+  171:26 candidate: State
   198:28 a: State
   198:38 b: State
   198:48 c: State
@@ -80,13 +84,19 @@ std/lifetime/lifetime.prvb:
   200:9 left: @(..)
   200:49 right: @(..)
   208:30 c: State
+  210:26 candidate: State
   243:31 c: State
+  245:26 candidate: State
   278:25 b: State
   278:35 c: State
+  280:26 candidate: State
   303:31 c: State
+  305:26 candidate: State
   338:32 c: State
+  340:26 candidate: State
   373:26 b: State
   373:36 c: State
+  375:26 candidate: State
   400:29 f: State
   400:39 live: @(..)
   403:13 arm: @(..)
@@ -102,9 +112,11 @@ std/lifetime/lifetime.prvb:
   464:20 a: State
   470:19 a: State
   470:28 b: State
+  471:26 candidate: State
   490:20 a: State
   490:29 b: State
   490:38 c: State
+  492:26 candidate: State
   513:19 a: State
   518:25 a: State
   518:34 b: State
@@ -125,79 +137,79 @@ std/lifetime/lifetime.prvb:
   578:40 live: Deed<State>
   581:9 ended: Deed<State>
 std/logical/mod.prvb:
-  22:18 b: Nat
-  22:26 e: Nat
-  25:19 n: Nat
-  28:22 b: Int
-  28:30 e: Nat
-  37:22 a: Nat
-  37:30 b: Nat
-  38:21 a: Nat
-  38:29 b: Nat
-  39:22 a: Nat
-  39:30 b: Nat
-  42:22 a: Nat
-  42:30 w: Nat
-  45:18 a: Nat
-  45:26 n: Nat
-  47:18 a: Nat
-  47:26 n: Nat
-  55:27 a: Int
-  55:35 w: Nat
-  151:36 a: A
-  153:42 a: Nat
-  154:42 a: Int
-  155:42 a: Nat
-  159:52 a: Nat
-  159:60 b: Nat
-  160:66 a: Nat
-  160:74 b: Nat
-  161:60 a: Nat
-  161:68 b: Nat
-  162:62 a: Nat
-  162:70 b: Nat
-  163:64 a: Nat
-  163:72 b: Nat
-  164:70 a: Nat
-  164:78 b: Nat
-  165:56 a: Nat
-  165:64 b: Nat
-  166:85 a: Nat
-  166:93 b: Nat
-  168:65 a: Nat
-  168:73 n: Nat
-  170:67 a: Nat
-  170:75 n: Nat
-  173:52 a: Int
-  173:60 b: Int
-  174:66 a: Int
-  174:74 b: Int
-  175:60 a: Int
-  175:68 b: Int
-  176:62 a: Int
-  176:70 b: Int
-  177:64 a: Int
-  177:72 b: Int
-  178:62 a: Int
-  179:70 a: Int
-  179:78 b: Int
-  180:56 a: Int
-  180:64 b: Int
-  181:85 a: Int
-  181:93 b: Int
-  182:70 a: Int
-  182:78 n: Nat
-  183:72 a: Int
-  183:80 n: Nat
-  185:66 a: Int
-  199:21 l: List<T>
-  202:23 rest: List<T>
-  208:21 l: List<T>
-  208:33 i: Nat
-  214:17 z: @(..)
-  217:20 x: T
-  217:23 rest: List<T>
-  219:17 e: @(..)
+  23:18 b: Nat
+  23:26 e: Nat
+  26:19 n: Nat
+  29:22 b: Int
+  29:30 e: Nat
+  38:22 a: Nat
+  38:30 b: Nat
+  39:21 a: Nat
+  39:29 b: Nat
+  40:22 a: Nat
+  40:30 b: Nat
+  43:22 a: Nat
+  43:30 w: Nat
+  46:18 a: Nat
+  46:26 n: Nat
+  48:18 a: Nat
+  48:26 n: Nat
+  56:27 a: Int
+  56:35 w: Nat
+  152:36 a: A
+  154:42 a: Nat
+  155:42 a: Int
+  156:42 a: Nat
+  160:52 a: Nat
+  160:60 b: Nat
+  161:66 a: Nat
+  161:74 b: Nat
+  162:60 a: Nat
+  162:68 b: Nat
+  163:62 a: Nat
+  163:70 b: Nat
+  164:64 a: Nat
+  164:72 b: Nat
+  165:70 a: Nat
+  165:78 b: Nat
+  166:56 a: Nat
+  166:64 b: Nat
+  167:85 a: Nat
+  167:93 b: Nat
+  169:65 a: Nat
+  169:73 n: Nat
+  171:67 a: Nat
+  171:75 n: Nat
+  174:52 a: Int
+  174:60 b: Int
+  175:66 a: Int
+  175:74 b: Int
+  176:60 a: Int
+  176:68 b: Int
+  177:62 a: Int
+  177:70 b: Int
+  178:64 a: Int
+  178:72 b: Int
+  179:62 a: Int
+  180:70 a: Int
+  180:78 b: Int
+  181:56 a: Int
+  181:64 b: Int
+  182:85 a: Int
+  182:93 b: Int
+  183:70 a: Int
+  183:78 n: Nat
+  184:72 a: Int
+  184:80 n: Nat
+  186:66 a: Int
+  200:21 l: List<T>
+  203:23 rest: List<T>
+  209:21 l: List<T>
+  209:33 i: Nat
+  215:17 z: @(..)
+  218:20 x: T
+  218:23 rest: List<T>
+  220:17 e: @(..)
 std/mem/mem.prvb:
   19:29 dest: T, held by `&mut`
   19:43 value: T

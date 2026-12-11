@@ -1207,7 +1207,7 @@ fn unfolded(
 }
 
 /// `(fun x => b) a ..` with its head redexes reduced.
-fn beta_head(t: c::Tm) -> c::Tm {
+pub(super) fn beta_head(t: c::Tm) -> c::Tm {
     let mut t = t;
     loop {
         let c::Tm::App { f, a } = &t else {
@@ -1235,7 +1235,14 @@ pub(super) fn occurs(t: &c::Tm, u: &c::Tm) -> bool {
 /// proof of `t = v` at `ty`: `Eq.rec` along `v = t`, which is `h` turned
 /// around by `Eq.rec`. `body` is the motive's body, under the binders of
 /// the value (index 1) and of its equation.
-fn transport(ty: &c::Tm, t: &c::Tm, v: &c::Tm, h: &c::Tm, body: c::Tm, p: c::Tm) -> c::Tm {
+pub(super) fn transport(
+    ty: &c::Tm,
+    t: &c::Tm,
+    v: &c::Tm,
+    h: &c::Tm,
+    body: c::Tm,
+    p: c::Tm,
+) -> c::Tm {
     let eq = |a: c::Tm, b: c::Tm| c::kernel::eq(ty.clone(), a, b);
     let rec =
         |motive_eq: c::Tm, motive_body: c::Tm, minor: c::Tm, from: c::Tm, to: c::Tm, h: c::Tm| {
@@ -1401,7 +1408,7 @@ fn constructor_headed(v: &c::Tm) -> bool {
 
 /// A proof of `body` at `v` from `p`, a proof of it at `t`, and `h`, a
 /// proof of `t = v` at `ty`: `Eq.rec` along `h`.
-fn forward(ty: &c::Tm, t: &c::Tm, v: &c::Tm, h: &c::Tm, body: c::Tm, p: c::Tm) -> c::Tm {
+pub(super) fn forward(ty: &c::Tm, t: &c::Tm, v: &c::Tm, h: &c::Tm, body: c::Tm, p: c::Tm) -> c::Tm {
     let motive = c::Tm::Lam {
         domain: Box::new(ty.clone()),
         body: Box::new(c::Tm::Lam {

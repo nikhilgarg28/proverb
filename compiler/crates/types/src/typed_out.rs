@@ -544,7 +544,10 @@ impl<'a> Emit<'a> {
             Kind::Proof => {
                 return unsupported(at, "a proof type, whose proposition is not typed yet");
             }
-            Kind::Arrow(..) => return unsupported(at, "a logical function type"),
+            Kind::Arrow(a, b) => t::Ty::Arrow {
+                param: self.ty_in(at, a, args)?,
+                ret: self.ty_in(at, b, args)?,
+            },
             Kind::Tuple(l) => {
                 let parts = self.view.list(l).to_vec();
                 t::Ty::Tuple(self.ty_list_in(at, &parts, args)?)
@@ -631,8 +634,12 @@ impl<'a> Emit<'a> {
     }
 
     /// The type checking found for an expression.
-    fn expr_ty(&mut self, n: Node<'_>) -> R<t::TyId> {
+    fn expr_ty(&mut self, n: Node<'a>) -> R<t::TyId> {
         match self.body.exprs.get(&n.index()) {
+            // a proof whose proposition checking does not track, as a
+            // `match` that proves one thing in every arm: the proposition
+            // is the one expected where it stands, which elaboration knows
+            Some(&ty) if self.view.kind(ty) == Kind::Proof => Ok(self.proof_from_callee(n)),
             Some(&ty) => self.ty(n, ty),
             None => unsupported(n, "an expression this stage did not type"),
         }
@@ -1247,6 +1254,7 @@ impl<'a> Emit<'a> {
                 }
                 k if is_expr(k) && last => tail = Some(Box::new(self.value(*s)?)),
                 k if is_expr(k) => stmts.push(t::Stmt::Expr(self.expr(*s)?)),
+                K::RewriteStmt => stmts.push(self.rewrite_stmt(*s)?),
                 _ => return unsupported(*s, "this statement"),
             }
         }
@@ -1272,6 +1280,27 @@ impl<'a> Emit<'a> {
             stmts,
             tail,
         })
+    }
+
+    /// `rewrite t => u using p;` (`logic.rewrite`): its parts are logical.
+    fn rewrite_stmt(&mut self, s: Node<'a>) -> R<t::Stmt> {
+        let parts: Vec<Node<'a>> = s.children().filter(|c| is_expr(c.kind())).collect();
+        let [from, to, ref proof @ ..] = parts[..] else {
+            return unsupported(s, "a rewrite with a side missing");
+        };
+        let was = std::mem::replace(&mut self.logic, true);
+        let out = (|| {
+            Ok(t::Stmt::Rewrite {
+                from: Box::new(self.term(from)?),
+                to: Box::new(self.term(to)?),
+                proof: match proof.first() {
+                    Some(&p) => Some(Box::new(self.term(p)?)),
+                    None => None,
+                },
+            })
+        })();
+        self.logic = was;
+        out
     }
 
     fn let_stmt(&mut self, s: Node<'a>) -> R<t::Stmt> {

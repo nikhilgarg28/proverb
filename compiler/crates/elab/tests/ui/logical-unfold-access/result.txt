@@ -1,0 +1,9 @@
+error[P0250]: this declaration may not open the body of `value`
+ --> app/main.prvb:4:135
+  |
+4 | logic fn not_an_impl(n: Nat) -> @(Secret::value(n) === n) { rewrite Secret::value(n) => (n) using prove!(Secret::value(n) === unfold!(Secret::value(n))); _ }
+  |                                                                                                                                       ^^^^^^^^^^^^^^^^ opened here
+  |
+  = an implementation's member may be opened only by a member of an implementation for the same type
+help: state the fact you need as a lemma in the implementation, and use the lemma here
+
