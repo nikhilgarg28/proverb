@@ -44,6 +44,22 @@ pub(crate) enum RTy {
     /// its alignment, its drop `fn(*u8 record, *u8 value)` and the records
     /// of `n` type arguments (issues/witness-table-dictionaries.md, R1).
     Record(usize),
+    /// Type binder `i` of the trait value type `d` levels out, inside a
+    /// trait value type's bounds and body (`c::any_binder(d, i)`). The body
+    /// holds no binder inline (`gen.any.layout`), so its layout does not
+    /// depend on what the binder stands for: it is laid out as a byte.
+    Hidden(usize, usize),
+    /// A trait value type (`core.any.dyn`, `gen.any.compile`): its type
+    /// binders' bounds, the runtime types of its cell, and its body. The
+    /// cell holds, for each type binder in order, the witness's type record
+    /// and then a member-table pointer for each trait its bound brings
+    /// ([`super::cell_bounds`]), as the shared ABI passes a type
+    /// parameter's; the body follows it.
+    Any {
+        binders: Vec<Vec<(String, Vec<RTy>)>>,
+        cell: Vec<RTy>,
+        body: Box<RTy>,
+    },
 }
 
 impl RTy {
@@ -112,6 +128,27 @@ impl fmt::Display for RTy {
             RTy::Erased => f.write_str("_"),
             RTy::Table(t) => write!(f, "table {t}"),
             RTy::Record(n) => write!(f, "record {n}"),
+            RTy::Hidden(d, i) => write!(f, "%{d}.{i}"),
+            RTy::Any { binders, body, .. } => {
+                f.write_str("Any<|")?;
+                for (k, b) in binders.iter().enumerate() {
+                    if k > 0 {
+                        f.write_str("; ")?;
+                    }
+                    for (j, (i, args)) in b.iter().enumerate() {
+                        if j > 0 {
+                            f.write_str(" + ")?;
+                        }
+                        f.write_str(i)?;
+                        if !args.is_empty() {
+                            f.write_str("<")?;
+                            list(f, args)?;
+                            f.write_str(">")?;
+                        }
+                    }
+                }
+                write!(f, "| {body}>")
+            }
         }
     }
 }
@@ -267,10 +304,30 @@ impl Cx<'_> {
                 return Err(unsupported("an associated type with no implementation"));
             }
             Ty::Never => RTy::Never,
-            Ty::Param { .. } => return Err(unsupported("an unsubstituted type parameter")),
-            // Erasure with member tables (`core.any.dyn`, `gen.any.compile`)
-            // is a later slice.
-            Ty::Any { .. } => return Err(unsupported("a trait value")),
+            Ty::Param { name } => match c::any_binder_parts(name) {
+                Some((d, i)) => RTy::Hidden(d, i),
+                None => return Err(unsupported("an unsubstituted type parameter")),
+            },
+            Ty::Any { binders, body, .. } => {
+                let mut bounds = vec![];
+                let mut cell = vec![];
+                for (i, (bs, _)) in binders.iter().enumerate() {
+                    let mut b = vec![];
+                    for (r#trait, args) in bs {
+                        b.push((r#trait.clone(), all(args)?));
+                    }
+                    bounds.push(b);
+                    cell.push(super::body::byte_ptr());
+                    for r in super::cell_bounds(self, bs, i) {
+                        cell.push(RTy::Ptr(Box::new(RTy::Table(r.r#trait))));
+                    }
+                }
+                RTy::Any {
+                    binders: bounds,
+                    cell,
+                    body: Box::new(self.rty(body)?),
+                }
+            }
             Ty::Logical { .. } => RTy::Erased,
         })
     }

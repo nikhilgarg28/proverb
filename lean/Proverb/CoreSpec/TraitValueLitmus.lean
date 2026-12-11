@@ -143,7 +143,83 @@ def peekBody : S :=
 /-- `Any<|S: Named| *S>`, whose payload's type mentions the hidden type. -/
 def pointed : Ty := any1 ["Named"] (.ptr (B 0))
 
+/-- `Any<|S: Named| fn() -> S>`: a payload whose type mentions the hidden
+type, held by no pointer the program must make. -/
+def maker : Ty := any1 ["Named"] (.fnPtr [] [] (B 0))
+def mkFn : String × Sg × S := ("mk8", { params := [], ret := .owned u8 }, .ret (int 3 8 false) [])
+
+/-- `Any<|S: Named| Holder<fn() -> S>>`: a body with cleanup whose type
+mentions the hidden type, so its drop runs at the witness in the cell. -/
+def holderOf (t : Ty) : Ty := .named "Holder" [t] []
+def heldMaker : Ty := any1 ["Named"] (holderOf (.fnPtr [] [] (B 0)))
+
+/-- `fn idOf<T: Named>() -> u32 { Named<T>::id() }`, called at an opened
+type: through its shared body, whatever the policy. -/
+def idOf : String × Sg × S :=
+  ("idOf", { typeParams := [{ name := "T", bounds := ["Named"] }], ret := .owned u32 },
+    member "a" "Named" "id" (.param "T") <| ret "a")
+
 def cases : List Case := [
+  { name := "a trait value opened in a loop, its payload copied out and hidden again"
+    fns := [mkFn]
+    body :=
+      .var "v" maker <| .assign (loc "v") (.anyMk maker [u8] [] (.fnAddr "mk8" [] [])) <|
+      .var "n" u32 <| .assign (loc "n") (.use (int 0 32 false)) <|
+      .var "go" .bool <| .assign (loc "go") (.use (.const (.bool true))) <|
+      .loop "l" [("n", "vn"), ("go", "vg"), ("v", "vv")] [] [] [("n", "wn")] [] (
+        .openAny (loc "v") maker ["S"] [] <|
+          .var "f" (.fnPtr [] [] (.param "S")) <|
+          .assign (loc "f") (.use (.copy (.anyPayload (loc "v")))) <|
+          .pack (loc "v") [] <|
+          .var "w" maker <| .assign (loc "w") (.anyMk maker [.param "S"] [] (.copy (loc "f"))) <|
+          .openAny (loc "w") maker ["R"] [] <|
+            member "a" "Named" "id" (.param "R") <|
+            .pack (loc "w") [] <|
+            add "m" "n" "a" <| .clear (loc "n") <| .assign (loc "n") (.use (.copy (loc "m"))) <|
+            .endE "m" <| .endE "a" <| .endE "w" <| .endE "f" <|
+            .case (.copy (loc "go")) "h"
+              [("true", none, .clear (loc "go") <| .assign (loc "go") (.use (.const (.bool false))) <| .continue "l" []),
+               ("false", none, .break "l" [])])
+        (ret "n")
+    expect := "ok", result := some 20 },
+  { name := "a return from inside an open in a loop"
+    fns := [mkFn]
+    body :=
+      .var "v" maker <| .assign (loc "v") (.anyMk maker [u8] [] (.fnAddr "mk8" [] [])) <|
+      .var "n" u32 <| .assign (loc "n") (.use (int 0 32 false)) <|
+      .var "go" .bool <| .assign (loc "go") (.use (.const (.bool true))) <|
+      .loop "l" [("n", "vn"), ("go", "vg"), ("v", "vv")] [] [] [("n", "wn")] [] (
+        .openAny (loc "v") maker ["S"] [] <|
+          .var "f" (.fnPtr [] [] (.param "S")) <|
+          .assign (loc "f") (.use (.copy (.anyPayload (loc "v")))) <|
+          .var "w" maker <| .assign (loc "w") (.anyMk maker [.param "S"] [] (.copy (loc "f"))) <|
+          .openAny (loc "w") maker ["R"] [] <|
+            member "a" "Named" "id" (.param "R") <|
+            .pack (loc "w") [] <|
+            add "m" "n" "a" <| .clear (loc "n") <| .assign (loc "n") (.use (.copy (loc "m"))) <|
+            .endE "a" <| .endE "w" <| .endE "f" <|
+            .case (.copy (loc "go")) "h"
+              [("true", none, .endE "m" <| .pack (loc "v") [] <| .clear (loc "go") <|
+                  .assign (loc "go") (.use (.const (.bool false))) <| .continue "l" []),
+               ("false", none, .pack (loc "v") [] <| ret "m")])
+        (ret "n")
+    expect := "ok", result := some 20 },
+  { name := "a generic function called at an opened type"
+    fns := [idOf]
+    body :=
+      build "v" named u64 1 <|
+      .openAny (loc "v") named ["S"] [] <|
+        .var "a" u32 <| .assign (loc "a") (call "idOf" [.param "S"] []) <|
+        .pack (loc "v") [] <| ret "a"
+    expect := "ok", result := some 20 },
+  { name := "a trait value whose body has cleanup at the hidden type, dropped"
+    fns := [mkFn]
+    body :=
+      .var "h" (holderOf (.fnPtr [] [] u8)) <|
+      .assign (loc "h") (.struct (holderOf (.fnPtr [] [] u8)) [("v", .fnAddr "mk8" [] [])] []) <|
+      .var "v" heldMaker <| .assign (loc "v") (.anyMk heldMaker [u8] [] (.move (loc "h"))) <|
+      dropV "v" heldMaker <| .ret (int 4 32 false) []
+    expect := "ok", result := some 4 },
   { name := "an accessor returns a borrow into the payload"
     fns := [("peek", peekSig false, peekBody)]
     body :=

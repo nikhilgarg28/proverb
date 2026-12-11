@@ -167,6 +167,20 @@ impl Stmt {
                     }
                     rest
                 }
+                Stmt::OpenAny { p: q, body, .. } => {
+                    if q.mentions(p) {
+                        return true;
+                    }
+                    body
+                }
+                Stmt::AnyHold {
+                    logical, k, rest, ..
+                } => {
+                    if p(k) || terms(logical, p) {
+                        return true;
+                    }
+                    rest
+                }
                 Stmt::Join {
                     params: ps,
                     body,
@@ -207,15 +221,6 @@ impl Stmt {
                 Stmt::Ret { o, gives } => return o.mentions(p) || largs(gives, p),
                 Stmt::RetPlaces { ps, gives } => {
                     return ps.iter().any(|q| q.mentions(p)) || largs(gives, p);
-                }
-                Stmt::OpenAny { p: q, body, .. } => return q.mentions(p) || body.mentions(p),
-                Stmt::AnyHold {
-                    logical, k, rest, ..
-                } => {
-                    if terms(logical, p) || p(k) {
-                        return true;
-                    }
-                    rest
                 }
                 Stmt::Absurd { t } => return t.any_var(p),
                 Stmt::Abort { k } => return p(k),

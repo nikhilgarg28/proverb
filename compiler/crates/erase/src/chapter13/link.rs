@@ -297,6 +297,17 @@ fn to_ty(t: &RTy) -> Ty {
         RTy::Table(_) | RTy::Record(_) => {
             unreachable!("a member table or a record is no type argument")
         }
+        RTy::Hidden(d, i) => Ty::Param {
+            name: c::any_binder(*d, *i),
+        },
+        RTy::Any { binders, body, .. } => Ty::Any {
+            binders: binders
+                .iter()
+                .map(|b| (b.iter().map(|(i, a)| (i.clone(), all(a))).collect(), false))
+                .collect(),
+            logicals: vec![],
+            body: Box::new(to_ty(body)),
+        },
     }
 }
 
@@ -357,6 +368,12 @@ impl<'a, 'p> Types<'a, 'p> {
             RTy::Float(w) => Type::Float(*w),
             RTy::Never => Type::Unit,
             RTy::Tuple(ts) if ts.is_empty() => Type::Unit,
+            // Held only behind a pointer (`gen.any.layout`): laid out as a
+            // byte.
+            RTy::Hidden(..) => Type::Integer {
+                bits: 8,
+                signed: false,
+            },
             RTy::Ptr(e) => Type::Pointer(self.runtime(e)?),
             RTy::Array(e, n) => Type::Array(self.runtime(e)?, *n),
             RTy::Slice(e) => Type::Slice(self.runtime(e)?),
@@ -415,6 +432,31 @@ impl<'a, 'p> Types<'a, 'p> {
                 }
                 let d = &mut self.program.structs[s];
                 d.has_erased_fields = fields.len() != ts.len();
+                d.fields = fields;
+                return Ok(Some(id));
+            }
+            RTy::Any { cell, body, .. } => {
+                let s = self.program.structs.len();
+                let id = self.reserve(t, Type::Struct(s));
+                self.program.structs.push(Struct {
+                    name: t.to_string(),
+                    linkage: crate::Linkage::Internal,
+                    copy: false,
+                    discard: false,
+                    has_erased_fields: false,
+                    fields: vec![],
+                });
+                let mut fields = vec![];
+                for (i, e) in cell.iter().chain([&**body]).enumerate() {
+                    if let Some(ty) = self.id(e)? {
+                        fields.push(Field {
+                            name: i.to_string(),
+                            ty,
+                        });
+                    }
+                }
+                let d = &mut self.program.structs[s];
+                d.has_erased_fields = fields.len() != cell.len() + 1;
                 d.fields = fields;
                 return Ok(Some(id));
             }
