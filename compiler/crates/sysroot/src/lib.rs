@@ -68,16 +68,32 @@ pub struct Prefix {
     pub types: proverb_types::TypesPrefix,
 }
 
-/// The [`Prefix`] for `target`, built on first use in this process.
+/// The [`Prefix`] for `target`, built on first use in this process, of
+/// the library as packages without manifests load it
+/// (`proverb_resolve::resolve_beside`).
 pub fn prefix(target: proverb_target::Target) -> Arc<Prefix> {
-    static BUILT: OnceLock<Mutex<std::collections::HashMap<proverb_target::Target, Arc<Prefix>>>> =
-        OnceLock::new();
+    built(target, false)
+}
+
+/// The [`Prefix`] for `target` of the library as packages with manifests
+/// load it (`proverb_resolve::resolve_organized_beside`).
+pub fn organized_prefix(target: proverb_target::Target) -> Arc<Prefix> {
+    built(target, true)
+}
+
+fn built(target: proverb_target::Target, organized: bool) -> Arc<Prefix> {
+    type Built = std::collections::HashMap<(proverb_target::Target, bool), Arc<Prefix>>;
+    static BUILT: OnceLock<Mutex<Built>> = OnceLock::new();
     let built = BUILT.get_or_init(Default::default);
     let mut built = built.lock().unwrap_or_else(|p| p.into_inner());
     built
-        .entry(target)
+        .entry((target, organized))
         .or_insert_with(|| {
-            let resolved = proverb_resolve::StdPrefix::new(target, 0);
+            let resolved = if organized {
+                proverb_resolve::StdPrefix::organized(target, 0)
+            } else {
+                proverb_resolve::StdPrefix::new(target, 0)
+            };
             let types = proverb_types::TypesPrefix::new(&resolved, 0);
             Arc::new(Prefix { resolved, types })
         })
