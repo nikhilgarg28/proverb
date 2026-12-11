@@ -1,0 +1,23 @@
+use std::perm::{Asset, Deed};
+
+logic fn same_asset<R: ?Discard + Charter>(asset: Asset<R>) -> @(asset === asset) { _ }
+
+fn forward<R: ?Discard + Charter>(
+    asset: Asset<R>, other: Asset<R>, same_asset: @(asset === other),
+    value: R, other_value: R, same_value: @(value === other_value),
+    deed: Deed<R>(asset, value), data: u32
+) -> (moved: Deed<R>(other, other_value), result: u32) {
+    let renamed: Deed<R>(other, other_value) = deed;
+    let forwarded = renamed;
+    (forwarded, data)
+}
+
+fn main() -> u32 {
+    let (at, original) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let (moved, result) = forward<Piece>(
+        at, at, same_asset<Piece>(at), Piece::empty(), Piece::empty(),
+        unique(Piece::empty(), Piece::empty()), original, 42
+    );
+    let valid = Deed<Piece>::validate(&moved);
+    result
+}

@@ -47,6 +47,10 @@ error[P0100]: nothing named `len` is in scope
    |
 31 | fn fields() -> usize { len }
    |                        ^^^ not found
+help: the module `std::logical` declares a function `len`: import it
+   |
+ 2 | use std::logical::{len};
+   | fn arms(o: Option<u32>) -> u32 {
 
 error[P0100]: nothing named `given` is in scope
   --> app/main.prvb:36:5

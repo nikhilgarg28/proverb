@@ -161,6 +161,15 @@ error[P0206]: `==` is not defined for `Pair<T, U>`
    = equality is defined on primitive types, and on types that implement `PartialEq`
 help: implement `PartialEq` for `Pair`
 
+error[P0225]: this implementation of `PartialOrd` needs `Wrapper<u32>: PartialEq`, which no bound or implementation gives
+  --> app/main.prvb:51:1
+   |
+51 | impl PartialOrd for Wrapper<u32> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the requirement is not met here
+   |
+   = `PartialOrd` requires `Self: PartialEq` of every type that implements it
+help: implement that trait for the type, or bound the implementation's type parameters so that it holds
+
 error[P0206]: `>=` is not defined for `Wrapper<bool>`
   --> app/main.prvb:55:61
    |
@@ -259,4 +268,28 @@ error[P0206]: `==` is not defined for `Conditional<Missing>`
     |
     = equality is defined on primitive types, and on types that implement `PartialEq`
 help: implement `PartialEq` for `Conditional`
+
+error[P0206]: `*` is not defined for `u32`
+   --> app/main.prvb:118:48
+    |
+118 | fn read_through(n: &mut u32, r: &u32) -> u32 { *n = *r + 1u32; *n }
+    |                                                ^ `*` on `u32`
+    |
+    = `*` reads through a type that implements `Deref`; a parameter or local taken by `&` or `&mut` is itself the place, written by its name
+
+error[P0206]: `*` is not defined for `u32`
+   --> app/main.prvb:118:53
+    |
+118 | fn read_through(n: &mut u32, r: &u32) -> u32 { *n = *r + 1u32; *n }
+    |                                                     ^ `*` on `u32`
+    |
+    = `*` reads through a type that implements `Deref`; a parameter or local taken by `&` or `&mut` is itself the place, written by its name
+
+error[P0206]: `*` is not defined for `u32`
+   --> app/main.prvb:118:64
+    |
+118 | fn read_through(n: &mut u32, r: &u32) -> u32 { *n = *r + 1u32; *n }
+    |                                                                ^ `*` on `u32`
+    |
+    = `*` reads through a type that implements `Deref`; a parameter or local taken by `&` or `&mut` is itself the place, written by its name
 

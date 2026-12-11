@@ -85,7 +85,7 @@ error[P0102]: the function `assert` is visible only in its file
  --> geo/b.prvb:2:5
   |
 2 |     assert(true);
-  |     ^^^^^^ used here, outside it
+  |     ^^^^^^ `assert` is not visible here
  ::: geo/a.prvb:1:4
   |
 1 | fn assert(b: bool) {}

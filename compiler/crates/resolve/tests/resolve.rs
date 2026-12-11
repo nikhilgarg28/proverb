@@ -65,7 +65,23 @@ fn packages_resolve_as_recorded() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-    for code in codes::ALL {
+    // A glob, an unused import and the module spec rules are reported only
+    // in packages organized in modules: their pages' examples show them
+    // (`cli_diagnostic_pages_are_executable_examples`).
+    let organized = [
+        codes::GLOB_IMPORT,
+        codes::UNUSED_IMPORT,
+        codes::SPEC_PAIRING,
+        codes::SPEC_ITEMS,
+        codes::SPEC_CLOSED,
+        codes::SPEC_FINAL,
+        codes::SPEC_RESTATE,
+        codes::SPEC_PRIVATE,
+        codes::SPEC_COMPLETE,
+        codes::INCOMPLETE_CRATE,
+        codes::INCOMPLETE_MODULE,
+    ];
+    for code in codes::ALL.iter().filter(|c| !organized.contains(c)) {
         assert!(seen.contains(code), "no case in tests/ui produces {code}");
     }
 }

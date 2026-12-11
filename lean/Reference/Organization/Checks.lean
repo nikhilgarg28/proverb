@@ -27,8 +27,18 @@ def testing : Configuration := { normal with enabled := .flag "test" :: normal.e
 #guard evaluate normal (.any []) matches .ok false
 #guard evaluate normal (.any [.literal true, .atom (.flag "typo")]) matches .error (.unknown _)
 #guard evaluate normal (.atom (.value "feature" "typo")) matches .error (.unknown _)
-#guard selectAttributes normal .field [.cfgAttr (.literal true) [.cfg (.literal false)]]
+#guard selectAttributes normal .literalField [.cfgAttr (.literal true) [.cfg (.literal false)]]
   matches .ok ⟨_, false⟩
+-- RFC 0050 C1′: a gate inside a signature, written or supplied, in every configuration
+#guard selectAttributes normal .field [.cfgAttr (.literal true) [.cfg (.literal false)]]
+  matches .error .signatureGate
+#guard selectAttributes normal .parameter [.cfgAttr (.literal false) [.cfg (.literal true)]]
+  matches .error .signatureGate
+#guard selectAttributes testing .typeElement [.cfg (.atom (.flag "test"))]
+  matches .error .signatureGate
+#guard selectAttributes normal .traitMember [.cfg (.atom (.flag "typo"))]
+  matches .error (.unknown _)
+#guard selectAttributes normal .item [.cfg (.literal false)] matches .ok ⟨_, false⟩
 #guard selectAttributes normal .contract [.cfg (.literal true)] matches .error .badPlacement
 #guard selectAttributes normal .module [.cfgAttr (.literal false) [.cfg (.atom (.flag "typo"))]]
   matches .error (.unknown _)
@@ -39,17 +49,21 @@ def testing : Configuration := { normal with enabled := .flag "test" :: normal.e
   selectForm normal true (.form .expression "if" [] {} [.cfgValue (.literal false),
     .form .expression "body" [] {} []]) matches .ok (some (.form _ _ _ _
       [.boolValue false, .form _ "body" _ _ []]))
-#guard selectForm normal true (.form .function "hidden" [.test] {} []) matches .ok none
-#guard selectForm testing true (.form .function "registered" [.test] {terminates := true} [])
+#guard selectForm normal true (.form .function "hidden" [.test .no] {} []) matches .ok none
+#guard selectForm testing true (.form .function "registered" [.test .no] {terminates := true} [])
   matches .ok (some (.form _ _ _ true []))
-#guard selectForm testing true (.form .localFunction "lost" [.test] {terminates := true} [])
+-- an ignored test is still a test: it is discovered and checked
+#guard selectForm testing true
+  (.form .function "slow" [.test (.yes (some "slow"))] {terminates := true} [])
+  matches .ok (some (.form _ _ _ true []))
+#guard selectForm testing true (.form .localFunction "lost" [.test .no] {terminates := true} [])
   matches .error .invalidTest
-#guard selectForm testing true (.form .function "takesArgs" [.test]
+#guard selectForm testing true (.form .function "takesArgs" [.test .no]
     {ordinaryParameters := 1, terminates := true} []) matches .error .invalidTest
-#guard selectForm testing true (.form .function "wrongReturn" [.test] {} [])
+#guard selectForm testing true (.form .function "wrongReturn" [.test .no] {} [])
   matches .error .invalidTest
 
-#guard selectForm testing true (.form .function "unsatisfied" [.test]
+#guard selectForm testing true (.form .function "unsatisfied" [.test .no]
     { needsHarnessInput := true, terminates := true } []) matches .error .invalidTest
 #guard childOutcome .success (.report .passed) == .passed
 #guard childOutcome .success (.report (.failed "custom")) == .failed "custom"
@@ -238,14 +252,22 @@ def inherentMethod : MethodCandidate := ⟨"inherent", none, true⟩
 #guard flattenImports [] (.group ["crate", "a"]
   [.leaf .selfName (some "alias"), .group ["b"] [.leaf (.name ["Y"]) (some "Z")],
     .leaf (.name ["T"]) (some "_"), .leaf (.glob ["b"])]) ==
-  [⟨["crate", "a"], some "alias", true, false⟩,
-   ⟨["crate", "a", "b", "Y"], some "Z", false, false⟩,
-   ⟨["crate", "a", "T"], some "_", false, false⟩,
-   ⟨["crate", "a", "b"], none, false, true⟩]
+  [⟨["crate", "a"], some "alias", true⟩,
+   ⟨["crate", "a", "b", "Y"], some "Z", false⟩,
+   ⟨["crate", "a", "T"], some "_", false⟩]
+#guard hasGlob (.group ["crate"] [.leaf (.name ["a"]), .group ["b"] [.leaf (.glob [])]])
+#guard !hasGlob (.group ["crate"] [.leaf (.name ["a"]), .leaf .selfName])
+
+-- RFC 0050 U1
+#guard unusedImports
+  [⟨"root", "f", ["f"], false⟩, ⟨"root", "_", ["U"], false⟩, ⟨"root", "g", ["g"], true⟩,
+   ⟨"probe", "h", ["f"], false⟩]
+  [⟨"root", some "f", "f"⟩, ⟨"root", none, "U"⟩] == ["h"]
+#guard unusedImports [⟨"root", "f", ["f"], false⟩] [⟨"probe", some "f", "f"⟩] == ["f"]
+#guard unusedImports [⟨"root", "T", ["T"], false⟩] [⟨"root", none, "T"⟩] == []
 
 def x : Binding := ⟨a, "x", .value, "real-x", .everywhere⟩
 def hidden : Binding := ⟨a, "hidden", .value, "hidden", .within a⟩
-def globs : List Glob := [⟨a, b, .everywhere⟩, ⟨b, a, .everywhere⟩, ⟨b, app, .everywhere⟩]
 
 #guard lookupAt a child "hidden" .value [hidden] == ["hidden"]
 #guard lookupAt a b "hidden" .value [hidden] == []
@@ -253,21 +275,13 @@ def globs : List Glob := [⟨a, b, .everywhere⟩, ⟨b, a, .everywhere⟩, ⟨b
 
 #guard (namedReexport child "exposed" .everywhere hidden).isNone
 #guard (namedReexport b "renamed" .everywhere x).map (·.identity) == some "real-x"
-#guard lookup app "x" .value (globClosure [x, hidden] globs) == ["real-x"]
-#guard lookup app "hidden" .value (globClosure [x, hidden] globs) == []
-#guard lookup b "x" .value (globClosure [] globs) == []
-#guard lookup app "x" .value (globClosure [x, { x with scope := app, identity := "override" }] globs)
-  == ["override"]
-#guard lookup b "x" .value (globClosure [x, { x with scope := app, identity := "other" }]
-  (⟨app, b, .everywhere⟩ :: globs)) == ["other", "real-x"] ||
-  lookup b "x" .value (globClosure [x, { x with scope := app, identity := "other" }]
-  (⟨app, b, .everywhere⟩ :: globs)) == ["real-x", "other"]
 def anonymousLocal : Binding := ⟨app, "_", .type, "local-trait", .everywhere⟩
 def anonymousForwarded : Binding := ⟨b, "_", .type, "foreign-trait", .everywhere⟩
 def anonymousValue : Binding := ⟨b, "_", .value, "hidden-value", .everywhere⟩
-#guard exportedBindings app ["local-trait", "foreign-trait"]
-  (globClosure [anonymousLocal, anonymousForwarded, anonymousValue] [⟨b, app, .everywhere⟩])
-  == ["local-trait", "foreign-trait"]
+#guard exportedBindings app ["local-trait"]
+  [anonymousLocal, anonymousForwarded, anonymousValue] == ["local-trait"]
+#guard exportedBindings b ["foreign-trait"]
+  [anonymousLocal, anonymousForwarded, anonymousValue] == ["foreign-trait"]
 #guard chooseFile false [] [] "x" none [] [] [] matches .ok none
 #guard chooseFile true [] [] "x" none [["x.prvb"], ["x", "mod.prvb"]] [] []
   matches .error .ambiguous

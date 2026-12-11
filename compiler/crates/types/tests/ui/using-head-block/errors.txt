@@ -1,9 +1,36 @@
-error[P0200]: expected `u32`, found `bool`
- --> app/main.prvb:2:54
+warning[W0003]: `result` is never used
+ --> app/main.prvb:2:9
   |
-2 |     let result = using value = { let bad_head: u32 = true; scope } {
-  |                                                --- annotated as `u32`
-  |                                                      ^^^^ this is `bool`
+2 |     let result = using { let bad_head: u32 = true; scope } as value {
+  |         ^^^^^^ unused name
+help: begin the name with `_`, or remove it
+  |
+2 |     let _result = using { let bad_head: u32 = true; scope } as value {
+
+warning[W0003]: `bad_head` is never used
+ --> app/main.prvb:2:30
+  |
+2 |     let result = using { let bad_head: u32 = true; scope } as value {
+  |                              ^^^^^^^^ unused name
+help: begin the name with `_`, or remove it
+  |
+2 |     let result = using { let _bad_head: u32 = true; scope } as value {
+
+error[P0200]: expected `u32`, found `bool`
+ --> app/main.prvb:2:46
+  |
+2 |     let result = using { let bad_head: u32 = true; scope } as value {
+  |                                        --- annotated as `u32`
+  |                                              ^^^^ this is `bool`
+
+warning[W0003]: `bad_body` is never used
+ --> app/main.prvb:3:13
+  |
+3 |         let bad_body: bool = 42u32;
+  |             ^^^^^^^^ unused name
+help: begin the name with `_`, or remove it
+  |
+3 |         let _bad_body: bool = 42u32;
 
 error[P0200]: expected `bool`, found `u32`
  --> app/main.prvb:3:30
@@ -12,17 +39,62 @@ error[P0200]: expected `bool`, found `u32`
   |                       ---- annotated as `bool`
   |                              ^^^^^ this is `u32`
 
+warning[W0003]: `value` is never used
+ --> app/main.prvb:9:24
+  |
+9 |     using { scope } as value { false }
+  |                        ^^^^^ unused name
+help: begin the name with `_`, or remove it
+  |
+9 |     using { scope } as _value { false }
+
 error[P0200]: expected `u32`, found `bool`
- --> app/main.prvb:9:31
+ --> app/main.prvb:9:32
   |
 8 | fn wrong_result<S>(scope: S) -> u32 {
   |                                 --- the function returns `u32`
-9 |     using value = { scope } { false }
-  |                               ^^^^^ this is `bool`
+9 |     using { scope } as value { false }
+  |                                ^^^^^ this is `bool`
+
+warning[W0003]: `value` is never used
+  --> app/main.prvb:12:24
+   |
+12 |     using { scope } as value { 42 }
+   |                        ^^^^^ unused name
+help: begin the name with `_`, or remove it
+   |
+12 |     using { scope } as _value { 42 }
+
+warning[W0003]: `value` is never used
+  --> app/main.prvb:15:24
+   |
+15 |     using { scope } as value { return true; }
+   |                        ^^^^^ unused name
+help: begin the name with `_`, or remove it
+   |
+15 |     using { scope } as _value { return true; }
 
 error[P0200]: expected `()`, found `bool`
   --> app/main.prvb:18:5
    |
-18 |     using value = { scope } { true }
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this is `bool`
+18 |     using { scope } as value { true }
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this is `bool`
+
+warning[W0003]: `value` is never used
+  --> app/main.prvb:18:24
+   |
+18 |     using { scope } as value { true }
+   |                        ^^^^^ unused name
+help: begin the name with `_`, or remove it
+   |
+18 |     using { scope } as _value { true }
+
+warning[W0003]: `done` is never used
+  --> app/main.prvb:19:9
+   |
+19 |     let done = false;
+   |         ^^^^ unused name
+help: begin the name with `_`, or remove it
+   |
+19 |     let _done = false;
 

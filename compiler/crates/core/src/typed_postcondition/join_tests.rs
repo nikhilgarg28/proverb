@@ -83,8 +83,8 @@ fn later_branches_compose_every_predecessor_without_losing_old_captures() {
     let function = FnDecl {
         trusted: None,
         intrinsic: None,
-        resource_step: false,
-        token_contract: None,
+        permission_step: false,
+        deed_contract: None,
         name: "branchAgain".into(),
         linkage: Default::default(),
         params: ["choice", "other"]

@@ -1,0 +1,19 @@
+// A value never holds a value of its own type inline (`types.decl.finite`).
+use std::mem::Ptr;
+
+struct Direct { again: Direct }
+
+enum Chain { End, Link(u32, Chain) }
+
+struct Pair<A, B> { a: A, b: B }
+struct ThroughArgument { pair: Pair<u8, ThroughArgument> }
+
+trait Shape { type Out; }
+struct Holder<T: Shape> { out: T::Out }
+impl Shape for u8 { type Out = Holder<u8>; }
+
+// behind a pointer, a value may hold its own type
+enum List { Nil, Cons(u32, Ptr<List>) }
+struct Tree { left: Option<Ptr<Tree>>, right: Option<Ptr<Tree>> }
+
+fn main() -> u32 { 0 }

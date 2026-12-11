@@ -12,6 +12,7 @@ fn read<k: Lifetime, T: Copy>(r: Ref<k, Envelope<T>>, fallback: &T) -> T
 }
 fn main() -> u32 {
     let e = Envelope { packet: Packet { slot: Slot::Full(42u32) } };
-    using r = e.lend();
-    let miss = 7u32; read(r, &miss)
+    using e.lend() as r {
+        let miss = 7u32; read(r, &miss)
+    }
 }

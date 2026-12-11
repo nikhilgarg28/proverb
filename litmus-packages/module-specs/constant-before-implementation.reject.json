@@ -1,0 +1,17 @@
+{
+  "question": "Is a constant whose type holds an open struct of an incomplete module rejected?",
+  "spec": [
+    "mod.spec.complete",
+    "mod.spec.fields"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod ring {\n    pub struct Ring { pub len: u32, .. }\n}\npub const PAIR: (ring::Ring, u32) = loop {};\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`ring` has no implementation"
+  }
+}

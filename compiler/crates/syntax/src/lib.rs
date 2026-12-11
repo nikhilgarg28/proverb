@@ -4,10 +4,13 @@
 //! source, and the diagnostics for whatever in it is not Proverb. The
 //! grammar accepted is written out in `GRAMMAR.md`.
 
+mod builtin;
 pub mod codes;
 pub mod configuration;
 pub mod diag;
 mod exprs;
+pub mod hash;
+pub mod identity;
 mod items;
 pub mod kind;
 pub mod lex;
@@ -27,6 +30,10 @@ pub struct Parsed {
     pub diags: Vec<Diagnostic>,
     /// where each comment is
     pub comments: Vec<Span>,
+    /// The identity ordinals of the declarations, counted before `cfg`
+    /// selection (`identity::ordinals`), once a selection has been made.
+    /// Without one, the tree is as parsed and is counted itself.
+    pub ordinals: Option<Vec<(u32, u32)>>,
 }
 
 impl Parsed {
@@ -107,6 +114,7 @@ impl Parsed {
             tree: Tree { elems },
             diags: vec![],
             comments,
+            ordinals: None,
         })
     }
 }
@@ -132,5 +140,35 @@ fn parse_file(text: &str, explicit_modules: bool) -> Parsed {
         tree,
         diags,
         comments: lexed.comments,
+        ordinals: None,
     }
+}
+
+/// The manifest embedded at the start of a source file between its fences
+/// (`pkg.script.frontmatter`), without them: the TOML text a single-file
+/// package's manifest is read from. `None` when the file has none.
+pub fn embedded_manifest(text: &str) -> Option<&str> {
+    let lexed = lex::lex(text);
+    let token = lexed
+        .toks
+        .iter()
+        .take(2)
+        .find(|t| t.kind == Kind::Frontmatter)?;
+    let whole = &text[token.start as usize..token.end as usize];
+    let body_start = whole.find('\n').map_or(whole.len(), |n| n + 1);
+    let body_end = whole
+        .rfind('\n')
+        .filter(|&n| n + 1 > body_start)
+        .unwrap_or(body_start);
+    Some(&whole[body_start..body_end.max(body_start)])
+}
+
+/// The measure of `#[decreases(e)]` (`logic.fn.total`): the one attribute
+/// whose argument parses as an expression, so the only `Attr` with a node
+/// among its children; the others hold tokens alone.
+pub fn decreases_measure(attr: Node<'_>) -> Option<Node<'_>> {
+    if attr.kind() != Kind::Attr {
+        return None;
+    }
+    attr.children().find(|c| !c.is_token())
 }

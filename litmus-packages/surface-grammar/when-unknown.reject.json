@@ -1,0 +1,16 @@
+{
+  "question": "Is `#[when(p, a)]` rejected as an unknown attribute now that `cfg_attr` keeps its spelling?",
+  "spec": [
+    "cfg.helpers"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[when(test, derive(Copy))]\nstruct S {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "unknown attribute `when`"
+  }
+}

@@ -1,0 +1,13 @@
+// A trait's `where` bounds on its parameters' models: each
+// implementation says what meets them at its own type (`where_impls`)
+use std::logical::ModelOf;
+
+pub trait Total<Rhs> { type Output; }
+impl Total<Nat> for Nat { type Output = Nat; }
+
+pub trait Join<Rhs> where ModelOf<Self>: Total<ModelOf<Rhs>> {
+    fn join(self, rhs: Rhs) -> Self;
+}
+impl Join<u32> for u32 {
+    fn join(self, rhs: u32) -> u32 { self }
+}

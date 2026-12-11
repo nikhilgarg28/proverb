@@ -1,6 +1,6 @@
 //! Explicit configuration inputs and selection over parsed source.
 
-use crate::codes::BAD_CONFIGURATION;
+use crate::codes::{BAD_CONFIGURATION, OLD_SPELLING, SIGNATURE_GATE, UNKNOWN_ATTRIBUTE};
 use crate::lex::{Tok, lex};
 use crate::tree::Elem;
 use crate::{Diagnostic, Kind, Node, Parsed, Span, Tree};
@@ -215,6 +215,38 @@ struct Selector<'a> {
     configuration: &'a Configuration,
     elems: Vec<Elem>,
     diags: Vec<Diagnostic>,
+    /// the attribute being read has a `cfg`, written or supplied
+    saw_cfg: bool,
+    /// in a body, and not in a declaration nested in it
+    in_body: bool,
+}
+
+/// What a `cfg` at this position would gate inside a signature
+/// (`cfg.placement`, RFC 0050 C1′): a declaration that is selected is the
+/// one written.
+fn signature_part(
+    kind: Kind,
+    attributed: bool,
+    parent: Option<Kind>,
+    grandparent: Option<Kind>,
+    in_body: bool,
+) -> Option<&'static str> {
+    if attributed {
+        return match parent {
+            Some(Kind::TupleType | Kind::FnType) if !in_body => Some("an element of a type"),
+            _ => None,
+        };
+    }
+    match kind {
+        Kind::Param | Kind::SelfParam => Some("a parameter"),
+        Kind::GenericParam | Kind::ConstParam => Some("a generic parameter"),
+        Kind::Field | Kind::TupleField => Some("a field"),
+        Kind::Variant => Some("a variant"),
+        _ if parent == Some(Kind::ItemList) && grandparent == Some(Kind::TraitItem) => {
+            Some("a member of a trait")
+        }
+        _ => None,
+    }
 }
 
 impl Selector<'_> {
@@ -252,12 +284,17 @@ impl Selector<'_> {
         let name = tokens
             .take(Kind::Ident)
             .ok_or("expected an attribute name")?;
+        let name_span = {
+            let t = &tokens.tokens[begin];
+            Span::new(span.start + t.start, span.start + t.end)
+        };
         match name {
             "cfg" | "cfg_attr" => {
                 tokens.require(Kind::LParen)?;
                 let p = tokens.predicate(0)?;
                 let selected = self.evaluate(&p, span);
                 if name == "cfg" {
+                    self.saw_cfg = true;
                     tokens.take(Kind::Comma);
                     tokens.require(Kind::RParen)?;
                     Ok(!active || selected)
@@ -322,53 +359,64 @@ impl Selector<'_> {
                 }
                 Ok(true)
             }
-            _ => {
-                if depth > 0 && !matches!(name, "path" | "test" | "ignore") {
+            "ignore" | "model" => {
+                let (help, note) = if name == "ignore" {
+                    (
+                        "write `#[test(ignore)]` in place of `#[test]` and `#[ignore]`, \
+                         or `#[test(ignore = \"reason\")]` to give a reason",
+                        "an ignored test is a `test` with `ignore` among its arguments",
+                    )
+                } else {
+                    (
+                        "write `#[derive(Model(derive(..)))]`, with the derives of the \
+                         model inside `Model`",
+                        "the derives of a structural model are arguments of `Model`",
+                    )
+                };
+                self.diags.push(
+                    Diagnostic::new(
+                        OLD_SPELLING,
+                        format!("`#[{name}]` is no longer an attribute"),
+                        name_span,
+                        "not written so",
+                    )
+                    .note(note)
+                    .help(help),
+                );
+                Self::skip_payload(tokens)?;
+                Ok(true)
+            }
+            "test" | "path" | "decreases" | "attr" => {
+                if depth > 0 && !matches!(name, "path" | "test") {
                     return Err(format!("unsupported conditional attribute `{name}`"));
                 }
                 // Consume the payload of an ordinary attribute. Preserve its token
-                // spans when cfg_attr copies it into the selected tree.
-                let mut delimiters = Vec::new();
-                loop {
-                    let kind = tokens.kind();
-                    match kind {
-                        Kind::Comma | Kind::RParen | Kind::RBracket if delimiters.is_empty() => {
-                            break;
-                        }
-                        Kind::LParen => delimiters.push(Kind::RParen),
-                        Kind::LBracket => delimiters.push(Kind::RBracket),
-                        Kind::LBrace => delimiters.push(Kind::RBrace),
-                        Kind::RParen | Kind::RBracket | Kind::RBrace => {
-                            if delimiters.pop() != Some(kind) {
-                                return Err("unbalanced attribute payload".into());
-                            }
-                        }
-                        Kind::Eof => return Err("unclosed configuration attribute".into()),
-                        _ => {}
-                    }
-                    tokens.at += 1;
-                }
+                // spans when `cfg_attr` copies it into the selected tree.
+                Self::skip_payload(tokens)?;
                 let payload = &tokens.tokens[begin + 1..tokens.at];
-                let string_value = matches!(
-                    payload,
-                    [
-                        Tok { kind: Kind::Eq, .. },
-                        Tok {
-                            kind: Kind::Str,
-                            ..
-                        }
-                    ]
-                );
+                let string_value = |payload: &[Tok]| {
+                    matches!(
+                        payload,
+                        [
+                            Tok { kind: Kind::Eq, .. },
+                            Tok {
+                                kind: Kind::Str,
+                                ..
+                            }
+                        ]
+                    )
+                };
                 match name {
-                    "test" if !payload.is_empty() => return Err("test takes no arguments".into()),
-                    "path" if !string_value => {
+                    "test" if !test_arguments(tokens.text, payload) => {
+                        return Err(
+                            "test takes no arguments but `ignore` or `ignore = \"reason\"`".into(),
+                        );
+                    }
+                    "path" if !string_value(payload) => {
                         return Err("path expects one string value".into());
                     }
-                    "path" if active && position != Kind::ModItem => {
+                    "path" if active && !position.is_module_declaration() => {
                         return Err("path applies to a module".into());
-                    }
-                    "ignore" if !payload.is_empty() && !string_value => {
-                        return Err("ignore takes an optional string reason".into());
                     }
                     _ => {}
                 }
@@ -381,6 +429,47 @@ impl Selector<'_> {
                     Ok(true)
                 }
             }
+            _ => {
+                // `syntax.attr`: the attributes are a closed set.
+                self.diags.push(
+                    Diagnostic::new(
+                        UNKNOWN_ATTRIBUTE,
+                        format!("unknown attribute `{name}`"),
+                        name_span,
+                        "not an attribute of Proverb",
+                    )
+                    .note(
+                        "the attributes are `derive`, `cfg`, `cfg_attr`, `test`, `path`, \
+                         `decreases` and `attr`",
+                    ),
+                );
+                Self::skip_payload(tokens)?;
+                Ok(true)
+            }
+        }
+    }
+
+    /// Move past an attribute's payload, up to the `,` or bracket that ends it.
+    fn skip_payload(tokens: &mut Tokens<'_>) -> Result<(), String> {
+        let mut delimiters = Vec::new();
+        loop {
+            let kind = tokens.kind();
+            match kind {
+                Kind::Comma | Kind::RParen | Kind::RBracket if delimiters.is_empty() => {
+                    return Ok(());
+                }
+                Kind::LParen => delimiters.push(Kind::RParen),
+                Kind::LBracket => delimiters.push(Kind::RBracket),
+                Kind::LBrace => delimiters.push(Kind::RBrace),
+                Kind::RParen | Kind::RBracket | Kind::RBrace => {
+                    if delimiters.pop() != Some(kind) {
+                        return Err("unbalanced attribute payload".into());
+                    }
+                }
+                Kind::Eof => return Err("unclosed configuration attribute".into()),
+                _ => {}
+            }
+            tokens.at += 1;
         }
     }
 
@@ -427,9 +516,31 @@ impl Selector<'_> {
                 next: 0,
             });
         }
+        let outer_body = self.in_body;
+        if node.kind() == Kind::Block {
+            self.in_body = true;
+        } else if matches!(
+            node.kind(),
+            Kind::ModItem
+                | Kind::FnItem
+                | Kind::StructItem
+                | Kind::EnumItem
+                | Kind::UnionItem
+                | Kind::TraitItem
+                | Kind::ImplItem
+                | Kind::TypeItem
+                | Kind::ConstItem
+                | Kind::StaticItem
+                | Kind::PropItem
+                | Kind::ForeignBlock
+        ) {
+            self.in_body = false;
+        }
         let mut selected = parent_selected;
         let mut test_marker = None;
-        let mut saw_derive = false;
+        // a derive list seen so far, and whether a `cfg_attr` supplied it; the
+        // parser reports a second list written directly
+        let mut saw_derive: Option<bool> = None;
         if node.kind() == Kind::CfgExpr {
             let text = node.text(self.text);
             let result = text
@@ -471,6 +582,7 @@ impl Selector<'_> {
                         at: 0,
                     };
                     let start = self.elems.len();
+                    self.saw_cfg = false;
                     let result = (|| {
                         tokens.require(Kind::Hash)?;
                         tokens.require(Kind::LBracket)?;
@@ -482,7 +594,7 @@ impl Selector<'_> {
                     })();
                     let mut index = start;
                     while let Some(elem) = self.elems.get(index) {
-                        if elem.kind == Kind::Bounds && std::mem::replace(&mut saw_derive, true) {
+                        if elem.kind == Kind::Bounds && saw_derive.replace(true).is_some() {
                             self.error(attr_span, "a declaration has one derive list".into());
                         }
                         index = self.elems[index].next as usize;
@@ -502,6 +614,39 @@ impl Selector<'_> {
                         Ok(include) => selected &= include,
                         Err(error) => self.error(attr_span, error),
                     }
+                    if self.saw_cfg
+                        && let Some(part) = signature_part(
+                            node.kind(),
+                            attributed,
+                            parent,
+                            grandparent,
+                            self.in_body,
+                        )
+                    {
+                        self.diags.push(
+                            Diagnostic::new(
+                                SIGNATURE_GATE,
+                                "configuration cannot change a signature",
+                                attr_span,
+                                format!("gates {part}"),
+                            )
+                            .note(
+                                "configuration selects whole declarations: one that is \
+                                 selected is the one written",
+                            )
+                            .help(
+                                "gate the whole declaration instead, and write it once for \
+                                 each configuration",
+                            ),
+                        );
+                    }
+                    // `#[decreases(e)]` keeps its measure as the parser
+                    // read it, an expression over the parameters
+                    // (`logic.fn.total`)
+                    if self.elems.len() > start && crate::decreases_measure(child).is_some() {
+                        self.elems.truncate(start);
+                        self.node(child, selected, Some(node.kind()), parent);
+                    }
                 } else if child.kind() == Kind::Comma && removed_child {
                     removed_child = false;
                 } else {
@@ -510,7 +655,7 @@ impl Selector<'_> {
                             node.kind(),
                             Kind::StructItem | Kind::EnumItem | Kind::UnionItem
                         )
-                        && std::mem::replace(&mut saw_derive, true)
+                        && saw_derive.replace(saw_derive.unwrap_or(false)) == Some(true)
                     {
                         self.error(child.span(), "a declaration has one derive list".into());
                     }
@@ -536,7 +681,8 @@ impl Selector<'_> {
             && let Some(marker) = test_marker
             && (node.kind() != Kind::FnItem
                 || !(parent == Some(Kind::File)
-                    || parent == Some(Kind::ItemList) && grandparent == Some(Kind::ModItem)))
+                    || parent == Some(Kind::ItemList)
+                        && grandparent.is_some_and(Kind::is_module_declaration)))
         {
             self.error(
                 marker,
@@ -569,6 +715,7 @@ impl Selector<'_> {
         } else if !attributed {
             self.elems[i].next = self.elems.len() as u32;
         }
+        self.in_body = outer_body;
         selected
     }
 }
@@ -576,11 +723,16 @@ impl Selector<'_> {
 /// Produce a selected CST with source spans referring to the original text.
 /// Parser diagnostics remain visible even for forms that selection removes.
 pub fn select(parsed: Parsed, text: &str, configuration: &Configuration) -> Parsed {
+    let ordinals = parsed
+        .ordinals
+        .unwrap_or_else(|| crate::identity::ordinals(&parsed.tree, text));
     let mut selector = Selector {
         text,
         configuration,
         elems: Vec::with_capacity(parsed.tree.len()),
         diags: parsed.diags,
+        saw_cfg: false,
+        in_body: false,
     };
     selector.node(parsed.tree.root(), true, None, None);
     selector.diags.sort_by_key(|d| d.primary.span.start);
@@ -590,5 +742,39 @@ pub fn select(parsed: Parsed, text: &str, configuration: &Configuration) -> Pars
         },
         diags: selector.diags,
         comments: parsed.comments,
+        ordinals: Some(ordinals),
+    }
+}
+
+/// Whether the payload of `#[test..]` is empty, `(ignore)` or
+/// `(ignore = "reason")` (`test.selection`).
+fn test_arguments(text: &str, payload: &[Tok]) -> bool {
+    let word =
+        |t: &Tok| t.kind == Kind::Ident && &text[t.start as usize..t.end as usize] == "ignore";
+    match payload {
+        [] => true,
+        [
+            Tok {
+                kind: Kind::LParen, ..
+            },
+            w,
+            Tok {
+                kind: Kind::RParen, ..
+            },
+        ] => word(w),
+        [
+            Tok {
+                kind: Kind::LParen, ..
+            },
+            w,
+            Tok { kind: Kind::Eq, .. },
+            Tok {
+                kind: Kind::Str, ..
+            },
+            Tok {
+                kind: Kind::RParen, ..
+            },
+        ] => word(w),
+        _ => false,
     }
 }

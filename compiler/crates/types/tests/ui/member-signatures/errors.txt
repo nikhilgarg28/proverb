@@ -1,0 +1,78 @@
+error[P0200]: `area` takes `scale` as `bool` here, and as `u32` in `Shape`
+  --> app/main.prvb:18:27
+   |
+ 6 |     fn area(&self, scale: u32) -> u32;
+   |        ---- declared here
+...
+18 |     fn area(&self, scale: bool) -> u32 { self.side }
+   |                           ^^^^ differs from the trait's declaration
+   |
+   = a member of an implementation has the signature its trait declares, with `Self` and the trait's parameters in place
+
+error[P0202]: `grow` takes `self` by `&` here, and by `&mut` in `Shape`
+  --> app/main.prvb:20:8
+   |
+ 7 |     fn grow(&mut self, by: u32);
+   |        ---- declared here
+...
+20 |     fn grow(&self, by: u32) {}
+   |        ^^^^ differs from the trait's declaration
+   |
+   = a member of an implementation has the signature its trait declares, with `Self` and the trait's parameters in place
+
+error[P0200]: `unit` returns `u32` here, and `bool` in `Shape`
+  --> app/main.prvb:22:23
+   |
+ 8 |     fn unit(&self) -> Unit;
+   |        ---- declared here
+...
+22 |     fn unit(&self) -> u32 { 0 }
+   |                       ^^^ differs from the trait's declaration
+   |
+   = a member of an implementation has the signature its trait declares, with `Self` and the trait's parameters in place
+
+error[P0201]: `pick` has 0 generic parameters here, and its declaration in `Shape` has 1
+  --> app/main.prvb:24:8
+   |
+ 9 |     fn pick<T>(&self, value: T) -> T;
+   |        ---- declared here
+...
+24 |     fn pick(&self, value: u32) -> u32 { value }
+   |        ^^^^ differs from the trait's declaration
+   |
+   = a member of an implementation has the signature its trait declares, with `Self` and the trait's parameters in place
+
+error[P0200]: `size` is a logic function in `Shape`, and an ordinary one here
+  --> app/main.prvb:26:8
+   |
+10 |     logic fn size(n: Nat) -> Nat;
+   |              ---- declared here
+...
+26 |     fn size(n: u32) -> u32 { n }
+   |        ^^^^ differs from the trait's declaration
+   |
+   = a member of an implementation has the signature its trait declares, with `Self` and the trait's parameters in place
+help: an implementation must preserve whether this method is logical
+
+error[P0201]: `area` takes 2 arguments here, and its declaration in `Shape` takes 1
+  --> app/main.prvb:34:8
+   |
+ 6 |     fn area(&self, scale: u32) -> u32;
+   |        ---- declared here
+...
+34 |     fn area(&self, scale: u32, extra: u32) -> u32 { self.radius }
+   |        ^^^^ differs from the trait's declaration
+   |
+   = a member of an implementation has the signature its trait declares, with `Self` and the trait's parameters in place
+
+error[P0202]: `grow` takes `by` by `&` here, and by value in `Shape`
+  --> app/main.prvb:36:28
+   |
+ 7 |     fn grow(&mut self, by: u32);
+   |        ---- declared here
+...
+36 |     fn grow(&mut self, by: &u32) {}
+   |                            ^^^^ differs from the trait's declaration
+   |
+   = a member of an implementation has the signature its trait declares, with `Self` and the trait's parameters in place
+

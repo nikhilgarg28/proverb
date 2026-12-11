@@ -1,0 +1,17 @@
+{
+  "question": "Is `pub` with no declaration after it rejected?",
+  "spec": [
+    "syntax.item"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "expected a declaration, found the end of the file",
+    "stage": "syntax"
+  }
+}

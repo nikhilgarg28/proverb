@@ -1,0 +1,17 @@
+{
+  "question": "Is an expression that is not a literal rejected as a pattern?",
+  "spec": [
+    "syntax.pattern"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(x: u32) -> u32 {\n    match x { 1 + 2 => 0, _ => 1 }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "expected `=>` and the arm's value, found `+`",
+    "stage": "syntax"
+  }
+}

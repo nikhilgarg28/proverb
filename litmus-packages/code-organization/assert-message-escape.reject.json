@@ -13,8 +13,5 @@
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "assertion message cannot return to an enclosing function"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "Reserved bang built-in grammar awaits implementation; paper semantic case."
   }
 }

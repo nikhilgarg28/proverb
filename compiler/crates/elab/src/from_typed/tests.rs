@@ -1,0 +1,3667 @@
+//! Typed trees written by hand, elaborated, and checked by the chapter 13
+//! checker: each program the checker accepts shows the elaborated Core is
+//! well formed; the statement shapes are asserted where they are the point.
+
+use super::*;
+use proverb_core::chapter13::check::check_program;
+use proverb_core::chapter13::error::Rule;
+use t::{Expr, ExprKind as K, LocalId, NodeId, PathId, Role, TyId};
+
+/// Builds the tables of one typed declaration.
+#[derive(Default)]
+struct B {
+    paths: Vec<String>,
+    tys: Vec<t::Ty>,
+    locals: Vec<t::LocalDecl>,
+    terms: Vec<Expr>,
+    node: u32,
+}
+
+impl B {
+    fn path(&mut self, p: &str) -> PathId {
+        match self.paths.iter().position(|q| q == p) {
+            Some(i) => PathId(i as u32),
+            None => {
+                self.paths.push(p.into());
+                PathId(self.paths.len() as u32 - 1)
+            }
+        }
+    }
+
+    fn ty(&mut self, ty: t::Ty) -> TyId {
+        match self.tys.iter().position(|u| *u == ty) {
+            Some(i) => TyId(i as u32),
+            None => {
+                self.tys.push(ty);
+                TyId(self.tys.len() as u32 - 1)
+            }
+        }
+    }
+
+    fn i32(&mut self) -> TyId {
+        self.ty(t::Ty::Int(t::IntTy::I32))
+    }
+
+    fn bool(&mut self) -> TyId {
+        self.ty(t::Ty::Bool)
+    }
+
+    fn unit(&mut self) -> TyId {
+        self.ty(t::Ty::Tuple(vec![]))
+    }
+
+    fn adt(&mut self, p: &str) -> TyId {
+        let path = self.path(p);
+        self.ty(t::Ty::Adt {
+            path,
+            args: vec![],
+            indices: vec![],
+        })
+    }
+
+    fn node(&mut self) -> NodeId {
+        self.node += 1;
+        NodeId(self.node)
+    }
+
+    fn local(&mut self, name: &str, ty: TyId) -> LocalId {
+        let node = self.node();
+        self.locals.push(t::LocalDecl {
+            name: name.into(),
+            ty,
+            mutable: false,
+            node,
+        });
+        LocalId(self.locals.len() as u32 - 1)
+    }
+
+    fn e(&mut self, ty: TyId, kind: K) -> Expr {
+        Expr {
+            node: self.node(),
+            ty,
+            role: Role::Runtime,
+            kind,
+        }
+    }
+
+    fn int(&mut self, n: i64) -> Expr {
+        let ty = self.i32();
+        self.e(ty, K::Lit(t::Lit::Int(n.to_string())))
+    }
+
+    fn place(&mut self, x: LocalId) -> Expr {
+        let ty = self.locals[x.0 as usize].ty;
+        self.e(ty, K::Local(x))
+    }
+
+    fn copy(&mut self, x: LocalId) -> Expr {
+        let ty = self.locals[x.0 as usize].ty;
+        let place = Box::new(self.place(x));
+        self.e(
+            ty,
+            K::Use {
+                mode: t::UseMode::Copy,
+                place,
+            },
+        )
+    }
+
+    /// `copy x.f`, of type `ty`.
+    fn field_copy(&mut self, x: LocalId, f: &str, ty: TyId) -> Expr {
+        let base = Box::new(self.place(x));
+        let place = Box::new(self.e(
+            ty,
+            K::Field {
+                base,
+                field: f.into(),
+            },
+        ));
+        self.e(
+            ty,
+            K::Use {
+                mode: t::UseMode::Copy,
+                place,
+            },
+        )
+    }
+
+    /// `move x.f.g..`, where `tys` are the types of `x.f`, `x.f.g`, ...
+    fn field_move(&mut self, x: LocalId, fs: &[&str], tys: &[TyId]) -> Expr {
+        let mut place = self.place(x);
+        for (f, ty) in fs.iter().zip(tys) {
+            place = self.e(
+                *ty,
+                K::Field {
+                    base: Box::new(place),
+                    field: (*f).into(),
+                },
+            );
+        }
+        let ty = *tys.last().expect("a field");
+        self.e(
+            ty,
+            K::Use {
+                mode: t::UseMode::Move,
+                place: Box::new(place),
+            },
+        )
+    }
+
+    fn mov(&mut self, x: LocalId) -> Expr {
+        let ty = self.locals[x.0 as usize].ty;
+        let place = Box::new(self.place(x));
+        self.e(
+            ty,
+            K::Use {
+                mode: t::UseMode::Move,
+                place,
+            },
+        )
+    }
+
+    fn call(&mut self, f: &str, ret: TyId, args: Vec<Expr>) -> Expr {
+        let item = self.path(f);
+        self.e(
+            ret,
+            K::Call {
+                callee: t::Callee {
+                    item,
+                    types: vec![],
+                    logical: vec![],
+                    impls: vec![],
+                },
+                args,
+                needs: vec![],
+            },
+        )
+    }
+
+    fn block(&mut self, ty: TyId, stmts: Vec<t::Stmt>, tail: Option<Expr>) -> t::Block {
+        t::Block {
+            node: self.node(),
+            ty,
+            stmts,
+            tail: tail.map(Box::new),
+        }
+    }
+
+    fn block_e(&mut self, ty: TyId, stmts: Vec<t::Stmt>, tail: Option<Expr>) -> Expr {
+        let b = self.block(ty, stmts, tail);
+        self.e(ty, K::Block(b))
+    }
+
+    fn let_(&mut self, x: LocalId, init: Option<Expr>) -> t::Stmt {
+        let ty = self.locals[x.0 as usize].ty;
+        t::Stmt::Let {
+            pat: t::Pat {
+                node: self.node(),
+                ty,
+                kind: t::PatKind::Bind {
+                    local: x,
+                    mode: t::BindMode::ByValue,
+                    sub: None,
+                },
+            },
+            init,
+            els: None,
+            name: None,
+        }
+    }
+
+    fn if_(&mut self, ty: TyId, cond: Expr, then: t::Block, els: Option<Expr>) -> Expr {
+        self.e(
+            ty,
+            K::If {
+                cond: Box::new(cond),
+                then,
+                els: els.map(Box::new),
+                name: None,
+            },
+        )
+    }
+
+    /// A function `path(params) -> ret { body }`.
+    fn func(
+        self,
+        path: &str,
+        params: Vec<(LocalId, t::Mode)>,
+        ret: TyId,
+        body: t::Block,
+    ) -> t::TypedDecl {
+        let mut b = self;
+        let me = b.path(path);
+        let params = params
+            .into_iter()
+            .map(|(local, mode)| t::Param {
+                local,
+                mode,
+                ty: b.locals[local.0 as usize].ty,
+            })
+            .collect();
+        t::TypedDecl {
+            path: me,
+            paths: b.paths,
+            file: 0,
+            node: NodeId(0),
+            tys: b.tys,
+            terms: b.terms,
+            kind: t::DeclKind::Fn(t::FnDecl {
+                type_params: vec![],
+                wheres: vec![],
+                generic: vec![],
+                params,
+                needs: vec![],
+                ret,
+                result: None,
+                result_parts: Vec::new(),
+                gives: vec![],
+                decreases: None,
+                attrs: t::FnAttrs::default(),
+                locals: b.locals,
+                unwritten: vec![],
+                body: Some(body),
+            }),
+        }
+    }
+}
+
+fn env(decls: &[t::TypedDecl]) -> Env {
+    Env::of(64, decls)
+}
+
+fn elaborated(decls: &[t::TypedDecl]) -> c::Program {
+    elaborate_program(&env(decls), decls).expect("the declarations elaborate")
+}
+
+/// The program elaborated from `decls`, after the prelude,
+/// filled and checked.
+fn checks(decls: &[t::TypedDecl]) -> c::Program {
+    let mut p = elaborated(decls).after(c::prelude());
+    if let Err(e) = fill_holes(&mut p) {
+        panic!("{e}\n{p}");
+    }
+    if let Err(e) = check_program(&p) {
+        panic!("{e}\n{p}");
+    }
+    p
+}
+
+fn body_of<'p>(p: &'p c::Program, name: &str) -> &'p c::Stmt {
+    &p.bodies.iter().find(|b| b.0 == name).expect("a body").1
+}
+
+/// `fn id(x: i32) -> i32 { x }`
+fn id_fn() -> t::TypedDecl {
+    let mut b = B::default();
+    let i32 = b.i32();
+    let x = b.local("x", i32);
+    let tail = b.copy(x);
+    let body = b.block(i32, vec![], Some(tail));
+    b.func("app::id", vec![(x, t::Mode::Val)], i32, body)
+}
+
+#[test]
+fn a_parameter_is_returned() {
+    let p = checks(&[id_fn()]);
+    assert_eq!(
+        body_of(&p, "app::id"),
+        &c::Stmt::Ret {
+            o: c::Operand::Copy {
+                p: c::Place::Loc { x: "x".into() }
+            },
+            gives: vec![]
+        }
+    );
+    assert_eq!(
+        p.fns.iter().find(|f| f.0 == "app::id").unwrap().1.params,
+        vec![(
+            "x".to_string(),
+            (
+                c::Mode::Val,
+                c::Ty::Int {
+                    width: 32,
+                    signed: true,
+                    size: false
+                }
+            )
+        )]
+    );
+}
+
+/// `fn two() -> i32 { id(2) }`
+#[test]
+fn a_call_takes_a_temporary() {
+    let mut b = B::default();
+    let i32 = b.i32();
+    let two = b.int(2);
+    let call = b.call("app::id", i32, vec![two]);
+    let body = b.block(i32, vec![], Some(call));
+    let two = b.func("app::two", vec![], i32, body);
+    let p = checks(&[id_fn(), two]);
+    let c::Stmt::Var { x, rest, .. } = body_of(&p, "app::two") else {
+        panic!("a temporary for the call")
+    };
+    assert!(x.starts_with('$'));
+    assert!(matches!(
+        &**rest,
+        c::Stmt::Assign {
+            r: c::RVal::Call { .. },
+            ..
+        }
+    ));
+}
+
+/// `fn pick(c: bool, a: i32, b: i32) -> i32 { let m = if c { a } else { b }; m }`
+#[test]
+fn an_if_value_is_listed_at_its_join_point() {
+    let mut b = B::default();
+    let (i32, bool) = (b.i32(), b.bool());
+    let cond = b.local("c", bool);
+    let x = b.local("a", i32);
+    let y = b.local("b", i32);
+    let m = b.local("m", i32);
+    let c0 = b.copy(cond);
+    let a0 = b.copy(x);
+    let then = b.block(i32, vec![], Some(a0));
+    let b0 = b.copy(y);
+    let els = b.block_e(i32, vec![], Some(b0));
+    let iff = b.if_(i32, c0, then, Some(els));
+    let let_m = b.let_(m, Some(iff));
+    let tail = b.copy(m);
+    let body = b.block(i32, vec![let_m], Some(tail));
+    let f = b.func(
+        "app::pick",
+        vec![(cond, t::Mode::Val), (x, t::Mode::Val), (y, t::Mode::Val)],
+        i32,
+        body,
+    );
+    let p = checks(&[f]);
+    let c::Stmt::Var { rest, .. } = body_of(&p, "app::pick") else {
+        panic!("m is declared")
+    };
+    let c::Stmt::Join { listed, .. } = &**rest else {
+        panic!("a join point")
+    };
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].0, "m");
+}
+
+/// `fn r(c: bool) -> i32 { if c { return 1; } 2 }`
+#[test]
+fn an_arm_may_return_early() {
+    let mut b = B::default();
+    let (i32, bool, unit) = (b.i32(), b.bool(), b.unit());
+    let never = b.ty(t::Ty::Never);
+    let cond = b.local("c", bool);
+    let c0 = b.copy(cond);
+    let one = b.int(1);
+    let ret = b.e(never, K::Return(Some(Box::new(one))));
+    let then = b.block(unit, vec![t::Stmt::Expr(ret)], None);
+    let iff = b.if_(unit, c0, then, None);
+    let two = b.int(2);
+    let body = b.block(i32, vec![t::Stmt::Expr(iff)], Some(two));
+    let f = b.func("app::r", vec![(cond, t::Mode::Val)], i32, body);
+    checks(&[f]);
+}
+
+/// `fn both(c: bool) -> i32 { if c { return 1 } else { return 2 } }`:
+/// no join point when no arm reaches the end.
+#[test]
+fn arms_that_all_return_need_no_join_point() {
+    let mut b = B::default();
+    let (i32, bool) = (b.i32(), b.bool());
+    let never = b.ty(t::Ty::Never);
+    let cond = b.local("c", bool);
+    let c0 = b.copy(cond);
+    let one = b.int(1);
+    let r1 = b.e(never, K::Return(Some(Box::new(one))));
+    let then = b.block(never, vec![], Some(r1));
+    let two = b.int(2);
+    let r2 = b.e(never, K::Return(Some(Box::new(two))));
+    let els = b.block_e(never, vec![], Some(r2));
+    let iff = b.if_(never, c0, then, Some(els));
+    let body = b.block(i32, vec![], Some(iff));
+    let f = b.func("app::both", vec![(cond, t::Mode::Val)], i32, body);
+    let p = checks(&[f]);
+    let mut s = body_of(&p, "app::both");
+    while let c::Stmt::Var { rest, .. } = s {
+        s = rest;
+    }
+    assert!(matches!(s, c::Stmt::Case { .. }), "{s:?}");
+}
+
+/// `fn first() -> i32 { let x: i32; loop { x = 1; break; } x }`: a local
+/// first written in a loop is listed at its exit.
+#[test]
+fn a_local_written_in_a_loop_is_listed_at_its_exit() {
+    let mut b = B::default();
+    let (i32, unit) = (b.i32(), b.unit());
+    let never = b.ty(t::Ty::Never);
+    let x = b.local("x", i32);
+    let let_x = b.let_(x, None);
+    let px = b.place(x);
+    let one = b.int(1);
+    let assign = b.e(
+        unit,
+        K::Assign {
+            place: Box::new(px),
+            value: Box::new(one),
+        },
+    );
+    let brk = b.e(
+        never,
+        K::Break {
+            label: None,
+            value: None,
+            entries: vec![],
+        },
+    );
+    let lbody = b.block(unit, vec![t::Stmt::Expr(assign), t::Stmt::Expr(brk)], None);
+    let lp = b.e(
+        unit,
+        K::Loop {
+            label: None,
+            body: lbody,
+            gives: vec![],
+        },
+    );
+    let tail = b.copy(x);
+    let body = b.block(i32, vec![let_x, t::Stmt::Expr(lp)], Some(tail));
+    let f = b.func("app::first", vec![], i32, body);
+    let p = checks(&[f]);
+    let c::Stmt::Var { rest, .. } = body_of(&p, "app::first") else {
+        panic!("x is declared")
+    };
+    let c::Stmt::Loop {
+        listed,
+        exit_listed,
+        ..
+    } = &**rest
+    else {
+        panic!("a loop")
+    };
+    assert!(listed.is_empty());
+    assert_eq!(exit_listed.len(), 1);
+}
+
+/// `fn spin(c: bool) { while c {} }`
+#[test]
+fn a_while_loop_breaks_when_its_condition_fails() {
+    let mut b = B::default();
+    let (bool, unit) = (b.bool(), b.unit());
+    let cond = b.local("c", bool);
+    let c0 = b.copy(cond);
+    let lbody = b.block(unit, vec![], None);
+    let w = b.e(
+        unit,
+        K::While {
+            label: None,
+            cond: Box::new(c0),
+            body: lbody,
+            name: None,
+            gives: vec![],
+            els: None,
+            else_entries: vec![],
+        },
+    );
+    let body = b.block(unit, vec![t::Stmt::Expr(w)], None);
+    let f = b.func("app::spin", vec![(cond, t::Mode::Val)], unit, body);
+    checks(&[f]);
+}
+
+/// `fn ever() -> i32 { loop {} }`: what follows a loop with no `break`
+/// is never reached.
+#[test]
+fn a_loop_without_break_does_not_exit() {
+    let mut b = B::default();
+    let (i32, unit) = (b.i32(), b.unit());
+    let never = b.ty(t::Ty::Never);
+    let lbody = b.block(unit, vec![], None);
+    let lp = b.e(
+        never,
+        K::Loop {
+            label: None,
+            body: lbody,
+            gives: vec![],
+        },
+    );
+    let body = b.block(i32, vec![], Some(lp));
+    let f = b.func("app::ever", vec![], i32, body);
+    let p = checks(&[f]);
+    let c::Stmt::Loop { rest, .. } = body_of(&p, "app::ever") else {
+        panic!("a loop")
+    };
+    assert!(matches!(**rest, c::Stmt::Absurd { .. }), "{rest:?}");
+}
+
+/// `let x = 1; let x = x; x`: the shadowing local gets a name of its own.
+#[test]
+fn a_shadowing_local_is_named_apart() {
+    let mut b = B::default();
+    let i32 = b.i32();
+    let x0 = b.local("x", i32);
+    let x1 = b.local("x", i32);
+    let one = b.int(1);
+    let l0 = b.let_(x0, Some(one));
+    let r0 = b.copy(x0);
+    let l1 = b.let_(x1, Some(r0));
+    let tail = b.copy(x1);
+    let body = b.block(i32, vec![l0, l1], Some(tail));
+    let f = b.func("app::shadow", vec![], i32, body);
+    let p = checks(&[f]);
+    let c::Stmt::Var { x, rest, .. } = body_of(&p, "app::shadow") else {
+        panic!()
+    };
+    assert_eq!(x, "x");
+    let c::Stmt::Assign { rest, .. } = &**rest else {
+        panic!()
+    };
+    let c::Stmt::Var { x, .. } = &**rest else {
+        panic!()
+    };
+    assert_eq!(x, "x'1");
+}
+
+/// The struct and enum declarations of the next tests.
+fn point_and_shape() -> Vec<t::TypedDecl> {
+    let mut b = B::default();
+    let i32 = b.i32();
+    let point = b.path("app::Point");
+    let field = |name: &str| t::FieldDecl {
+        name: name.into(),
+        ty: i32,
+        public: true,
+    };
+    let p = t::TypedDecl {
+        path: point,
+        paths: b.paths.clone(),
+        file: 0,
+        node: NodeId(0),
+        tys: b.tys.clone(),
+        terms: vec![],
+        kind: t::DeclKind::Struct(t::StructDecl {
+            type_params: vec![],
+            indices: vec![],
+            fields: vec![field("x"), field("y")],
+            tuple: false,
+            locals: vec![],
+            logical: false,
+            copy: false,
+            linear: false,
+            drops: false,
+            drop: None,
+        }),
+    };
+    let mut b = B::default();
+    let i32 = b.i32();
+    let shape = b.path("app::Shape");
+    let e = t::TypedDecl {
+        path: shape,
+        paths: b.paths,
+        file: 0,
+        node: NodeId(0),
+        tys: b.tys,
+        terms: vec![],
+        kind: t::DeclKind::Enum(t::EnumDecl {
+            type_params: vec![],
+            variants: vec![
+                (
+                    "Dot".into(),
+                    vec![t::FieldDecl {
+                        name: "0".into(),
+                        ty: i32,
+                        public: true,
+                    }],
+                ),
+                ("Empty".into(), vec![]),
+            ],
+            logical: false,
+            copy: false,
+            linear: false,
+            drops: false,
+            drop: None,
+        }),
+    };
+    vec![p, e]
+}
+
+/// `fn mk(a: i32) -> Point { Point { y: a, x: 0 } }`: fields are given in
+/// declaration order whatever the source order.
+#[test]
+fn a_struct_value_lists_its_fields_in_declaration_order() {
+    let mut decls = point_and_shape();
+    let mut b = B::default();
+    let i32 = b.i32();
+    let point = b.adt("app::Point");
+    let a = b.local("a", i32);
+    let ya = b.copy(a);
+    let zero = b.int(0);
+    let lit = b.e(
+        point,
+        K::Struct {
+            fields: vec![("y".into(), ya), ("x".into(), zero)],
+            base: None,
+        },
+    );
+    let body = b.block(point, vec![], Some(lit));
+    decls.push(b.func("app::mk", vec![(a, t::Mode::Val)], point, body));
+    let p = checks(&decls);
+    assert!(p.structs[0].plain);
+}
+
+/// `fn dot() -> Shape { Shape::Dot(1) }`
+#[test]
+fn an_enum_value_names_its_variant() {
+    let mut decls = point_and_shape();
+    let mut b = B::default();
+    let shape = b.adt("app::Shape");
+    let one = b.int(1);
+    let v = b.e(
+        shape,
+        K::Variant {
+            variant: "Dot".into(),
+            fields: vec![one],
+        },
+    );
+    let body = b.block(shape, vec![], Some(v));
+    decls.push(b.func("app::dot", vec![], shape, body));
+    checks(&decls);
+}
+
+/// `fn keep(x: &mut i32) {}` and `fn user() -> i32 { let v = 1; keep(&mut v); v }`
+#[test]
+fn a_local_lent_by_mut_is_read_after_the_call() {
+    let mut b = B::default();
+    let (i32, unit) = (b.i32(), b.unit());
+    let x = b.local("x", i32);
+    let body = b.block(unit, vec![], None);
+    let keep = b.func("app::keep", vec![(x, t::Mode::Mut)], unit, body);
+    let mut b = B::default();
+    let (i32, unit) = (b.i32(), b.unit());
+    let v = b.local("v", i32);
+    let one = b.int(1);
+    let let_v = b.let_(v, Some(one));
+    let pv = b.place(v);
+    let lend = b.e(
+        i32,
+        K::Borrow {
+            mode: t::Mode::Mut,
+            place: Box::new(pv),
+        },
+    );
+    let call = b.call("app::keep", unit, vec![lend]);
+    let tail = b.copy(v);
+    let body = b.block(i32, vec![let_v, t::Stmt::Expr(call)], Some(tail));
+    let user = b.func("app::user", vec![], i32, body);
+    checks(&[keep, user]);
+}
+
+/// `fn give(p: Point) -> Point { let q = p; q }`: a move leaves its source
+/// moved-out.
+#[test]
+fn a_move_passes_a_value_on() {
+    let mut decls = point_and_shape();
+    let mut b = B::default();
+    let point = b.adt("app::Point");
+    let p0 = b.local("p", point);
+    let q = b.local("q", point);
+    let mp = b.mov(p0);
+    let let_q = b.let_(q, Some(mp));
+    let tail = b.mov(q);
+    let body = b.block(point, vec![let_q], Some(tail));
+    decls.push(b.func("app::give", vec![(p0, t::Mode::Val)], point, body));
+    checks(&decls);
+}
+
+fn overwrite_fn(value: impl FnOnce(&mut B, LocalId) -> Expr) -> t::TypedDecl {
+    let mut b = B::default();
+    let (i32, unit) = (b.i32(), b.unit());
+    let x = b.local("x", i32);
+    let one = b.int(1);
+    let let_x = b.let_(x, Some(one));
+    let px = b.place(x);
+    let v = value(&mut b, x);
+    let assign = b.e(
+        unit,
+        K::Assign {
+            place: Box::new(px),
+            value: Box::new(v),
+        },
+    );
+    let tail = b.copy(x);
+    let body = b.block(i32, vec![let_x, t::Stmt::Expr(assign)], Some(tail));
+    b.func("app::again", vec![], i32, body)
+}
+
+/// `let x = 1; x = 2;` is `clear x; x := 2` (`elab.overwrite`, RFC 0032).
+#[test]
+fn overwriting_a_plain_local_clears_it_first() {
+    let p = checks(&[overwrite_fn(|b, _| b.int(2))]);
+    let text = serde_json::to_string(body_of(&p, "app::again")).unwrap();
+    assert!(text.contains("\"clear\""), "{text}");
+}
+
+/// `x = x;` reads the old value before it ends: the read goes to a
+/// temporary first.
+#[test]
+fn an_overwrite_reading_its_own_place_reads_first() {
+    checks(&[overwrite_fn(|b, x| b.copy(x))]);
+}
+
+/// The same declarations elaborate to the same Core, one by one or all
+/// together.
+#[test]
+fn elaboration_depends_only_on_the_declaration_and_the_env() {
+    let mut decls = point_and_shape();
+    decls.push(id_fn());
+    let env = env(&decls);
+    let alone: Vec<_> = decls.iter().map(|d| elaborate(&env, d).unwrap()).collect();
+    let again: Vec<_> = decls
+        .iter()
+        .rev()
+        .map(|d| elaborate(&env, d).unwrap())
+        .collect();
+    assert!(alone.iter().eq(again.iter().rev()));
+}
+
+/// A core error's path leads back to the source form it comes from.
+#[test]
+fn a_core_error_maps_back_to_its_source_node() {
+    let mut b = B::default();
+    let (i32, unit, bool) = (b.i32(), b.unit(), b.bool());
+    let cond = b.local("c", bool);
+    let x = b.local("x", i32);
+    let one = b.int(1);
+    let let_x = b.let_(x, Some(one));
+    // A call of a function the program does not declare.
+    let call = b.call("app::missing", unit, vec![]);
+    let at = call.node;
+    let then = b.block(unit, vec![t::Stmt::Expr(call)], None);
+    let c0 = b.copy(cond);
+    let iff = b.if_(unit, c0, then, None);
+    let tail = b.copy(x);
+    let body = b.block(i32, vec![let_x, t::Stmt::Expr(iff)], Some(tail));
+    let f = b.func("app::again", vec![(cond, t::Mode::Val)], i32, body);
+    let decls = [f];
+    let p = elaborated(&decls);
+    let e = check_program(&p).expect_err("rejected");
+    assert_eq!(e.rule, Rule::CheckCall);
+    assert!(e.path.len() > 1, "inside an arm: {:?}", e.path);
+    let Elaborated::Fn(f) = elaborate(&env(&decls), &decls[0]).unwrap() else {
+        panic!("a function")
+    };
+    assert_eq!(f.origins.node_at(&e.path), Some(at));
+    let (_, all) = elaborate_program_with_origins(&env(&decls), &decls).unwrap();
+    let o = all
+        .iter()
+        .find(|o| o.name == e.decl)
+        .expect("the function's origins");
+    assert_eq!(o.origins.node_at(&e.path), Some(at));
+}
+
+impl B {
+    fn pat(&mut self, ty: TyId, kind: t::PatKind) -> t::Pat {
+        t::Pat {
+            node: self.node(),
+            ty,
+            kind,
+        }
+    }
+
+    fn bind(&mut self, x: LocalId) -> t::Pat {
+        let ty = self.locals[x.0 as usize].ty;
+        self.pat(
+            ty,
+            t::PatKind::Bind {
+                local: x,
+                mode: t::BindMode::ByValue,
+                sub: None,
+            },
+        )
+    }
+
+    fn arm(&mut self, pat: t::Pat, guard: Option<Expr>, body: Expr) -> t::Arm {
+        t::Arm {
+            pat,
+            guard,
+            body,
+            name: None,
+        }
+    }
+
+    fn match_(&mut self, ty: TyId, scrutinee: Expr, arms: Vec<t::Arm>) -> Expr {
+        self.e(
+            ty,
+            K::Match {
+                scrutinee: Box::new(scrutinee),
+                arms,
+            },
+        )
+    }
+}
+
+/// `fn get(s: Shape) -> i32 { match s { Shape::Dot(n) => n, Shape::Empty => 0 } }`,
+/// the scrutinee moved: a `case` by value binds the payload.
+#[test]
+fn a_match_by_value_moves_the_scrutinee_where_it_binds() {
+    let mut decls = point_and_shape();
+    let mut b = B::default();
+    let (i32, shape) = (b.i32(), b.adt("app::Shape"));
+    let s = b.local("s", shape);
+    let n = b.local("n", i32);
+    let scrut = b.mov(s);
+    let pn = b.bind(n);
+    let dot = b.pat(
+        shape,
+        t::PatKind::Variant {
+            variant: "Dot".into(),
+            fields: vec![pn],
+        },
+    );
+    let rn = b.copy(n);
+    let a1 = b.arm(dot, None, rn);
+    let empty = b.pat(
+        shape,
+        t::PatKind::Variant {
+            variant: "Empty".into(),
+            fields: vec![],
+        },
+    );
+    let zero = b.int(0);
+    let a2 = b.arm(empty, None, zero);
+    let m = b.match_(i32, scrut, vec![a1, a2]);
+    let body = b.block(i32, vec![], Some(m));
+    decls.push(b.func("app::get", vec![(s, t::Mode::Val)], i32, body));
+    let p = elaborated(&decls);
+    let mut st = body_of(&p, "app::get");
+    while let c::Stmt::Var { rest, .. } = st {
+        st = rest;
+    }
+    let c::Stmt::Join { rest, .. } = st else {
+        panic!("the end of the match: {st:?}")
+    };
+    let c::Stmt::Case { arms, .. } = &**rest else {
+        panic!("a case by value: {rest:?}")
+    };
+    assert_eq!(
+        arms[0].1.0.as_ref().map(Vec::len),
+        Some(1),
+        "Dot binds its payload"
+    );
+    assert!(arms[1].1.0.is_none(), "Empty binds nothing");
+    // `s` is moved in the `Dot` arm only; its enum is plain, so the join
+    // after the match takes it as unavailable (`values.open.join`).
+    check_program(&p).expect("a plain scrutinee merges at the join");
+}
+
+/// The same match on a place: `case` on the place, the payload copied.
+#[test]
+fn a_match_in_place_copies_from_the_payload() {
+    let mut decls = point_and_shape();
+    let mut b = B::default();
+    let (i32, shape) = (b.i32(), b.adt("app::Shape"));
+    let s = b.local("s", shape);
+    let n = b.local("n", i32);
+    let scrut = b.place(s);
+    let pn = b.bind(n);
+    let dot = b.pat(
+        shape,
+        t::PatKind::Variant {
+            variant: "Dot".into(),
+            fields: vec![pn],
+        },
+    );
+    let rn = b.copy(n);
+    let a1 = b.arm(dot, None, rn);
+    let wild = b.pat(shape, t::PatKind::Wild);
+    let zero = b.int(0);
+    let a2 = b.arm(wild, None, zero);
+    let m = b.match_(i32, scrut, vec![a1, a2]);
+    let body = b.block(i32, vec![], Some(m));
+    decls.push(b.func("app::peek", vec![(s, t::Mode::Shr)], i32, body));
+    let p = checks(&decls);
+    let text = serde_json::to_string(body_of(&p, "app::peek")).unwrap();
+    assert!(text.contains("casePlace"), "{text}");
+}
+
+/// `match c { true if g => 1, _ => 2 }`: the wildcard arm is reached when
+/// `c` is false and when the guard fails, so it is a join point.
+#[test]
+fn an_arm_reached_twice_is_a_join_point() {
+    let mut b = B::default();
+    let (i32, bool) = (b.i32(), b.bool());
+    let c0 = b.local("c", bool);
+    let g = b.local("g", bool);
+    let scrut = b.place(c0);
+    let t_ = b.pat(bool, t::PatKind::Lit(t::Lit::Bool(true)));
+    let guard = b.copy(g);
+    let one = b.int(1);
+    let a1 = b.arm(t_, Some(guard), one);
+    let wild = b.pat(bool, t::PatKind::Wild);
+    let two = b.int(2);
+    let a2 = b.arm(wild, None, two);
+    let m = b.match_(i32, scrut, vec![a1, a2]);
+    let body = b.block(i32, vec![], Some(m));
+    let f = b.func(
+        "app::pick",
+        vec![(c0, t::Mode::Val), (g, t::Mode::Val)],
+        i32,
+        body,
+    );
+    let p = checks(&[f]);
+    let text = serde_json::to_string(body_of(&p, "app::pick")).unwrap();
+    assert_eq!(text.matches("\"join\"").count(), 2, "{text}");
+}
+
+/// `match s { Shape::Dot(_) | Shape::Empty => 1 }`
+#[test]
+fn an_or_pattern_covers_its_alternatives() {
+    let mut decls = point_and_shape();
+    let mut b = B::default();
+    let (i32, shape) = (b.i32(), b.adt("app::Shape"));
+    let s = b.local("s", shape);
+    let scrut = b.place(s);
+    let w = b.pat(i32, t::PatKind::Wild);
+    let dot = b.pat(
+        shape,
+        t::PatKind::Variant {
+            variant: "Dot".into(),
+            fields: vec![w],
+        },
+    );
+    let empty = b.pat(
+        shape,
+        t::PatKind::Variant {
+            variant: "Empty".into(),
+            fields: vec![],
+        },
+    );
+    let or = b.pat(shape, t::PatKind::Or(vec![dot, empty]));
+    let one = b.int(1);
+    let a1 = b.arm(or, None, one);
+    let m = b.match_(i32, scrut, vec![a1]);
+    let body = b.block(i32, vec![], Some(m));
+    decls.push(b.func("app::any", vec![(s, t::Mode::Shr)], i32, body));
+    checks(&decls);
+}
+
+/// `match p { Point { x, y: _ } => x }` on a place: fields are places.
+#[test]
+fn a_struct_pattern_reads_fields_in_place() {
+    let mut decls = point_and_shape();
+    let mut b = B::default();
+    let (i32, point) = (b.i32(), b.adt("app::Point"));
+    let p0 = b.local("p", point);
+    let x = b.local("x", i32);
+    let scrut = b.place(p0);
+    let px = b.bind(x);
+    let wy = b.pat(i32, t::PatKind::Wild);
+    let sp = b.pat(
+        point,
+        t::PatKind::Struct {
+            fields: vec![("x".into(), px), ("y".into(), wy)],
+            rest: false,
+        },
+    );
+    let rx = b.copy(x);
+    let a1 = b.arm(sp, None, rx);
+    let m = b.match_(i32, scrut, vec![a1]);
+    let body = b.block(i32, vec![], Some(m));
+    decls.push(b.func("app::px", vec![(p0, t::Mode::Shr)], i32, body));
+    checks(&decls);
+}
+
+/// `fn ignore<T>(x: T, y: (T, i32)) {}`: each value of a type parameter is
+/// ended by the drop its class provides; the tuple is opened and its part
+/// dropped (`elab.table`, `core.ctx.drop`).
+#[test]
+fn values_of_a_type_parameter_are_dropped_at_the_return() {
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let i32 = b.i32();
+    let pair = b.ty(t::Ty::Tuple(vec![tp, i32]));
+    let unit = b.unit();
+    let x = b.local("x", tp);
+    let y = b.local("y", pair);
+    let body = b.block(unit, vec![], None);
+    let mut d = b.func(
+        "app::ignore",
+        vec![(x, t::Mode::Val), (y, t::Mode::Val)],
+        unit,
+        body,
+    );
+    let t::DeclKind::Fn(f) = &mut d.kind else {
+        unreachable!()
+    };
+    f.type_params = vec![t::TyParam {
+        name: "T".into(),
+        bounds: vec![],
+        default: None,
+        maybe_linear: false,
+        copy: false,
+    }];
+    let p = checks(&[d]);
+    let text = serde_json::to_string(body_of(&p, "app::ignore")).unwrap();
+    assert_eq!(text.matches(DROP).count(), 2, "{text}");
+    assert!(text.contains("unpack"), "{text}");
+}
+
+/// `enum Opt<T> { None, Some(T) }`.
+fn generic_opt() -> t::TypedDecl {
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let opt = b.path("app::Opt");
+    t::TypedDecl {
+        path: opt,
+        paths: b.paths.clone(),
+        file: 0,
+        node: NodeId(0),
+        tys: b.tys.clone(),
+        terms: vec![],
+        kind: t::DeclKind::Enum(t::EnumDecl {
+            type_params: vec![t::TyParam {
+                name: "T".into(),
+                bounds: vec![],
+                default: None,
+                maybe_linear: false,
+                copy: false,
+            }],
+            variants: vec![
+                ("None".into(), vec![]),
+                (
+                    "Some".into(),
+                    vec![t::FieldDecl {
+                        name: "0".into(),
+                        ty: tp,
+                        public: true,
+                    }],
+                ),
+            ],
+            logical: false,
+            copy: false,
+            linear: false,
+            drops: false,
+            drop: None,
+        }),
+    }
+}
+
+/// `enum Opt<T> { None, Some(T) }` and `fn ignore<T>(o: Opt<T>) {}`: the
+/// enum is not plain, so `o` is dropped at the return by a `case` whose
+/// `Some` arm drops the payload.
+#[test]
+fn a_value_of_a_generic_enum_is_dropped_by_cases() {
+    let e = generic_opt();
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let path = b.path("app::Opt");
+    let opt_t = b.ty(t::Ty::Adt {
+        path,
+        args: vec![tp],
+        indices: vec![],
+    });
+    let unit = b.unit();
+    let o = b.local("o", opt_t);
+    let body = b.block(unit, vec![], None);
+    let mut d = b.func("app::ignore", vec![(o, t::Mode::Val)], unit, body);
+    let t::DeclKind::Fn(f) = &mut d.kind else {
+        unreachable!()
+    };
+    f.type_params = vec![t::TyParam {
+        name: "T".into(),
+        bounds: vec![],
+        default: None,
+        maybe_linear: false,
+        copy: false,
+    }];
+    let p = checks(&[e, d]);
+    let text = body_of(&p, "app::ignore").to_string();
+    assert!(text.contains("case move o as"), "{text}");
+    assert!(text.contains("None() =>"), "{text}");
+    assert_eq!(text.matches(DROP).count(), 1, "{text}");
+}
+
+/// `struct Slot<T> { id: u32, item: Opt<T> }` and
+/// `fn id<T>(s: Slot<T>) -> u32 { s.id }`: `s` is opened, its `id` read,
+/// and its `item` moved to a local, which a `case` drops.
+#[test]
+fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
+    let e = generic_opt();
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let u32_ = b.ty(t::Ty::Int(t::IntTy::U32));
+    let path = b.path("app::Opt");
+    let opt_t = b.ty(t::Ty::Adt {
+        path,
+        args: vec![tp],
+        indices: vec![],
+    });
+    let slot = b.path("app::Slot");
+    let param = t::TyParam {
+        name: "T".into(),
+        bounds: vec![],
+        default: None,
+        maybe_linear: false,
+        copy: false,
+    };
+    let st = t::TypedDecl {
+        path: slot,
+        paths: b.paths.clone(),
+        file: 0,
+        node: NodeId(0),
+        tys: b.tys.clone(),
+        terms: vec![],
+        kind: t::DeclKind::Struct(t::StructDecl {
+            type_params: vec![param.clone()],
+            indices: vec![],
+            fields: vec![
+                t::FieldDecl {
+                    name: "id".into(),
+                    ty: u32_,
+                    public: true,
+                },
+                t::FieldDecl {
+                    name: "item".into(),
+                    ty: opt_t,
+                    public: true,
+                },
+            ],
+            tuple: false,
+            locals: vec![],
+            logical: false,
+            copy: false,
+            linear: false,
+            drops: false,
+            drop: None,
+        }),
+    };
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let u32_ = b.ty(t::Ty::Int(t::IntTy::U32));
+    let path = b.path("app::Slot");
+    let slot_t = b.ty(t::Ty::Adt {
+        path,
+        args: vec![tp],
+        indices: vec![],
+    });
+    let s_ = b.local("s", slot_t);
+    let read = b.field_copy(s_, "id", u32_);
+    let body = b.block(u32_, vec![], Some(read));
+    let mut d = b.func("app::id", vec![(s_, t::Mode::Val)], u32_, body);
+    let t::DeclKind::Fn(f) = &mut d.kind else {
+        unreachable!()
+    };
+    f.type_params = vec![param];
+    let p = checks(&[e, st, d]);
+    let text = body_of(&p, "app::id").to_string();
+    assert!(text.contains(":= move s.item;"), "{text}");
+    assert!(text.contains("None() =>"), "{text}");
+    assert_eq!(text.matches(DROP).count(), 1, "{text}");
+}
+
+/// The same parameter returned is moved, not dropped.
+#[test]
+fn a_value_of_a_type_parameter_returned_is_not_dropped() {
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let x = b.local("x", tp);
+    let tail = b.mov(x);
+    let body = b.block(tp, vec![], Some(tail));
+    let mut d = b.func("app::id", vec![(x, t::Mode::Val)], tp, body);
+    let t::DeclKind::Fn(f) = &mut d.kind else {
+        unreachable!()
+    };
+    f.type_params = vec![t::TyParam {
+        name: "T".into(),
+        bounds: vec![],
+        default: None,
+        maybe_linear: false,
+        copy: false,
+    }];
+    let p = checks(&[d]);
+    let text = serde_json::to_string(body_of(&p, "app::id")).unwrap();
+    assert!(!text.contains(DROP), "{text}");
+}
+
+fn generic(mut d: t::TypedDecl) -> t::TypedDecl {
+    let t::DeclKind::Fn(f) = &mut d.kind else {
+        unreachable!()
+    };
+    f.type_params = vec![t::TyParam {
+        name: "T".into(),
+        bounds: vec![],
+        default: None,
+        maybe_linear: false,
+        copy: false,
+    }];
+    d
+}
+
+/// `fn second<T>(t: (T, T)) -> T { t.1 }`: `t` is opened, its second
+/// field moved out, and its first dropped at the return
+/// (`values.open.move`, `values.open.owned`).
+#[test]
+fn moving_a_field_out_drops_the_others_at_the_return() {
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let pair = b.ty(t::Ty::Tuple(vec![tp, tp]));
+    let x = b.local("t", pair);
+    let tail = b.field_move(x, &["1"], &[tp]);
+    let body = b.block(tp, vec![], Some(tail));
+    let d = generic(b.func("app::second", vec![(x, t::Mode::Val)], tp, body));
+    let p = checks(&[d]);
+    let text = body_of(&p, "app::second").to_string();
+    assert_eq!(text.matches("unpack t;").count(), 1, "{text}");
+    assert!(text.contains("move t.0"), "{text}");
+    assert!(text.contains("move t.1"), "{text}");
+    assert_eq!(text.matches(DROP).count(), 1, "{text}");
+}
+
+/// `fn inner<T>(t: ((T, T), T)) -> T { t.0.1 }`: both levels are opened,
+/// and the two fields left are dropped.
+#[test]
+fn moving_a_nested_field_out_opens_each_level() {
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let pair = b.ty(t::Ty::Tuple(vec![tp, tp]));
+    let outer = b.ty(t::Ty::Tuple(vec![pair, tp]));
+    let x = b.local("t", outer);
+    let tail = b.field_move(x, &["0", "1"], &[pair, tp]);
+    let body = b.block(tp, vec![], Some(tail));
+    let d = generic(b.func("app::inner", vec![(x, t::Mode::Val)], tp, body));
+    let p = checks(&[d]);
+    let text = body_of(&p, "app::inner").to_string();
+    assert!(text.contains("unpack t;"), "{text}");
+    assert!(text.contains("unpack t.0;"), "{text}");
+    assert_eq!(text.matches(DROP).count(), 2, "{text}");
+}
+
+/// `fn both<T>(t: (T, T)) -> (T, T) { let a = t.0; let b = t.1; (b, a) }`:
+/// once every field is moved out, nothing is left to drop.
+#[test]
+fn a_place_with_every_field_moved_out_drops_nothing() {
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let pair = b.ty(t::Ty::Tuple(vec![tp, tp]));
+    let x = b.local("t", pair);
+    let l = b.local("a", tp);
+    let r = b.local("b", tp);
+    let m0 = b.field_move(x, &["0"], &[tp]);
+    let m1 = b.field_move(x, &["1"], &[tp]);
+    let let_a = b.let_(l, Some(m0));
+    let let_b = b.let_(r, Some(m1));
+    let ma = b.mov(l);
+    let mb = b.mov(r);
+    let tail = b.e(pair, K::Tuple(vec![mb, ma]));
+    let body = b.block(pair, vec![let_a, let_b], Some(tail));
+    let d = generic(b.func("app::both", vec![(x, t::Mode::Val)], pair, body));
+    let p = checks(&[d]);
+    let text = body_of(&p, "app::both").to_string();
+    assert_eq!(text.matches("unpack t;").count(), 1, "{text}");
+    assert!(!text.contains(DROP), "{text}");
+}
+
+/// `fn pick<T>(c: bool, t: (T, T)) -> T { if c { t.0 } else { t.1 } }`:
+/// the arms leave `t` open in different ways, so the join is rejected
+/// (`values.open.join`, P0305): there are no run-time drop flags.
+#[test]
+fn fields_moved_out_differently_on_two_paths_do_not_join() {
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let bool_ = b.bool();
+    let pair = b.ty(t::Ty::Tuple(vec![tp, tp]));
+    let c_ = b.local("c", bool_);
+    let x = b.local("t", pair);
+    let m0 = b.field_move(x, &["0"], &[tp]);
+    let m1 = b.field_move(x, &["1"], &[tp]);
+    let then = b.block(tp, vec![], Some(m0));
+    let els = b.block_e(tp, vec![], Some(m1));
+    let cond = b.copy(c_);
+    let iff = b.if_(tp, cond, then, Some(els));
+    let body = b.block(tp, vec![], Some(iff));
+    let d = generic(b.func(
+        "app::pick",
+        vec![(c_, t::Mode::Val), (x, t::Mode::Val)],
+        tp,
+        body,
+    ));
+    let p = elaborated(&[d]);
+    let e = check_program(&p).expect_err("rejected");
+    assert_eq!(e.rule, Rule::CheckJoin, "{e}\n{p}");
+}
+
+/// `struct Two<T> { first: T, second: T }` and
+/// `fn second<T>(t: Two<T>) -> T { t.second }`.
+#[test]
+fn moving_a_struct_field_out_drops_the_others() {
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let two = b.path("app::Two");
+    let param = t::TyParam {
+        name: "T".into(),
+        bounds: vec![],
+        default: None,
+        maybe_linear: false,
+        copy: false,
+    };
+    let st = t::TypedDecl {
+        path: two,
+        paths: b.paths.clone(),
+        file: 0,
+        node: NodeId(0),
+        tys: b.tys.clone(),
+        terms: vec![],
+        kind: t::DeclKind::Struct(t::StructDecl {
+            type_params: vec![param],
+            indices: vec![],
+            fields: ["first", "second"]
+                .map(|f| t::FieldDecl {
+                    name: f.into(),
+                    ty: tp,
+                    public: true,
+                })
+                .to_vec(),
+            tuple: false,
+            locals: vec![],
+            logical: false,
+            copy: false,
+            linear: false,
+            drops: false,
+            drop: None,
+        }),
+    };
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let path = b.path("app::Two");
+    let two_t = b.ty(t::Ty::Adt {
+        path,
+        args: vec![tp],
+        indices: vec![],
+    });
+    let x = b.local("t", two_t);
+    let tail = b.field_move(x, &["second"], &[tp]);
+    let body = b.block(tp, vec![], Some(tail));
+    let d = generic(b.func("app::second", vec![(x, t::Mode::Val)], tp, body));
+    let p = checks(&[st, d]);
+    let text = body_of(&p, "app::second").to_string();
+    assert!(text.contains("move t.first"), "{text}");
+    assert_eq!(text.matches(DROP).count(), 1, "{text}");
+}
+
+/// `enum Choice<T> { Take(T), Skip(T), Neither }`.
+fn generic_choice() -> t::TypedDecl {
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let path = b.path("app::Choice");
+    let one = |b: &mut B| {
+        let _ = b;
+        vec![t::FieldDecl {
+            name: "0".into(),
+            ty: tp,
+            public: true,
+        }]
+    };
+    let variants = vec![
+        ("Take".into(), one(&mut b)),
+        ("Skip".into(), one(&mut b)),
+        ("Neither".into(), vec![]),
+    ];
+    t::TypedDecl {
+        path,
+        paths: b.paths.clone(),
+        file: 0,
+        node: NodeId(0),
+        tys: b.tys.clone(),
+        terms: vec![],
+        kind: t::DeclKind::Enum(t::EnumDecl {
+            type_params: vec![t::TyParam {
+                name: "T".into(),
+                bounds: vec![],
+                default: None,
+                maybe_linear: false,
+                copy: false,
+            }],
+            variants,
+            logical: false,
+            copy: false,
+            linear: false,
+            drops: false,
+            drop: None,
+        }),
+    }
+}
+
+/// `fn tag<T>(m: Choice<T>) -> i32 { match m { Choice::Take(x) => 1,
+/// Choice::Skip(_) => 2, Choice::Neither => 3 } }`: one arm moves `m`, so
+/// every arm does (`values.match.move`); `Take` drops `x` and `Skip` the
+/// payload it does not bind, each as the arm ends.
+#[test]
+fn a_match_that_moves_in_one_arm_moves_in_every_arm() {
+    let e = generic_choice();
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let u32_ = b.i32();
+    let path = b.path("app::Choice");
+    let choice = b.ty(t::Ty::Adt {
+        path,
+        args: vec![tp],
+        indices: vec![],
+    });
+    let m = b.local("m", choice);
+    let x = b.local("x", tp);
+    let scrut = b.mov(m);
+    let px = b.bind(x);
+    let take = b.pat(
+        choice,
+        t::PatKind::Variant {
+            variant: "Take".into(),
+            fields: vec![px],
+        },
+    );
+    let one = b.int(1);
+    let a1 = b.arm(take, None, one);
+    let wild = b.pat(tp, t::PatKind::Wild);
+    let skip = b.pat(
+        choice,
+        t::PatKind::Variant {
+            variant: "Skip".into(),
+            fields: vec![wild],
+        },
+    );
+    let two = b.int(2);
+    let a2 = b.arm(skip, None, two);
+    let neither = b.pat(
+        choice,
+        t::PatKind::Variant {
+            variant: "Neither".into(),
+            fields: vec![],
+        },
+    );
+    let three = b.int(3);
+    let a3 = b.arm(neither, None, three);
+    let mt = b.match_(u32_, scrut, vec![a1, a2, a3]);
+    let body = b.block(u32_, vec![], Some(mt));
+    let f = generic(b.func("app::tag", vec![(m, t::Mode::Val)], u32_, body));
+    let p = checks(&[e, f]);
+    let text = body_of(&p, "app::tag").to_string();
+    assert!(text.contains("Neither() =>"), "{text}");
+    assert!(!text.contains("Skip =>"), "{text}");
+    assert_eq!(text.matches(DROP).count(), 2, "{text}");
+}
+
+/// `fn or_else<T>(m: Opt<T>, d: T) -> T { match m { Opt::None => d,
+/// Opt::Some(x) => x } }`: `m` is moved in every arm, and `d`, moved in
+/// `None` only, is dropped as `Some` ends (owner decision 2026-12-09).
+#[test]
+fn a_local_moved_in_one_arm_is_dropped_at_the_end_of_the_others() {
+    let e = generic_opt();
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let path = b.path("app::Opt");
+    let opt_t = b.ty(t::Ty::Adt {
+        path,
+        args: vec![tp],
+        indices: vec![],
+    });
+    let m = b.local("m", opt_t);
+    let d = b.local("d", tp);
+    let x = b.local("x", tp);
+    let scrut = b.mov(m);
+    let none = b.pat(
+        opt_t,
+        t::PatKind::Variant {
+            variant: "None".into(),
+            fields: vec![],
+        },
+    );
+    let rd = b.mov(d);
+    let a1 = b.arm(none, None, rd);
+    let px = b.bind(x);
+    let some = b.pat(
+        opt_t,
+        t::PatKind::Variant {
+            variant: "Some".into(),
+            fields: vec![px],
+        },
+    );
+    let rx = b.mov(x);
+    let a2 = b.arm(some, None, rx);
+    let mt = b.match_(tp, scrut, vec![a1, a2]);
+    let body = b.block(tp, vec![], Some(mt));
+    let f = generic(b.func(
+        "app::or_else",
+        vec![(m, t::Mode::Val), (d, t::Mode::Val)],
+        tp,
+        body,
+    ));
+    let p = checks(&[e, f]);
+    let text = body_of(&p, "app::or_else").to_string();
+    assert!(text.contains("None() =>"), "{text}");
+    assert!(text.contains(":= move d;"), "{text}");
+    assert_eq!(text.matches(DROP).count(), 1, "{text}");
+}
+
+/// `fn keep<T>(c: bool, d: T, f: T) -> T { if c { d } else { f } }`: each
+/// branch drops the parameter the other returns.
+#[test]
+fn a_local_moved_in_one_branch_of_an_if_is_dropped_in_the_other() {
+    let mut b = B::default();
+    let tp = b.ty(t::Ty::Param("T".into()));
+    let bool_ = b.bool();
+    let c_ = b.local("c", bool_);
+    let d = b.local("d", tp);
+    let f_ = b.local("f", tp);
+    let md = b.mov(d);
+    let mf = b.mov(f_);
+    let then = b.block(tp, vec![], Some(md));
+    let els = b.block_e(tp, vec![], Some(mf));
+    let cond = b.copy(c_);
+    let iff = b.if_(tp, cond, then, Some(els));
+    let body = b.block(tp, vec![], Some(iff));
+    let f = generic(b.func(
+        "app::keep",
+        vec![(c_, t::Mode::Val), (d, t::Mode::Val), (f_, t::Mode::Val)],
+        tp,
+        body,
+    ));
+    let p = checks(&[f]);
+    let text = body_of(&p, "app::keep").to_string();
+    assert_eq!(text.matches(DROP).count(), 2, "{text}");
+}
+
+/// `fn mask(w: u32, h: u32) -> bool { w & h < w | h }`: each operator on
+/// primitives that cannot fail is a call of a primitive operation,
+/// declared once.
+#[test]
+fn an_operator_on_primitives_is_a_primitive_operation() {
+    let mut b = B::default();
+    let u32_ = b.ty(t::Ty::Int(t::IntTy::U32));
+    let bool_ = b.bool();
+    let w = b.local("w", u32_);
+    let h = b.local("h", u32_);
+    let prim = |b: &mut B, ty, op, args| {
+        b.e(
+            ty,
+            K::Prim {
+                op,
+                args,
+                proof: None,
+            },
+        )
+    };
+    let (w1, h1, w2, h2) = (b.copy(w), b.copy(h), b.copy(w), b.copy(h));
+    let mul = prim(&mut b, u32_, t::PrimOp::BitAnd, vec![w1, h1]);
+    let add = prim(&mut b, u32_, t::PrimOp::BitOr, vec![w2, h2]);
+    let lt = prim(&mut b, bool_, t::PrimOp::Lt, vec![mul, add]);
+    let body = b.block(bool_, vec![], Some(lt));
+    let f = b.func(
+        "app::area",
+        vec![(w, t::Mode::Val), (h, t::Mode::Val)],
+        bool_,
+        body,
+    );
+    let p = checks(&[f]);
+    let names: Vec<&str> = p.fns.iter().map(|f| f.0.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "$drop",
+            "$and.u32.u32",
+            "$lt.u32.u32",
+            "$or.u32.u32",
+            "app::area"
+        ]
+    );
+    let text = body_of(&p, "app::area").to_string();
+    assert!(text.contains("$and.u32.u32(copy w, copy h)"), "{text}");
+}
+
+/// `fn half(w: u32, d: u32) -> u32 needs h: @(d != 0) { w / d }`: `/` is
+/// proved (RFC 0003), its proof a hole the checker fills with `h`, over the
+/// operands at the operation.
+#[test]
+fn a_proved_operator_takes_its_proof_from_scope() {
+    let mut b = B::default();
+    let u32_ = b.u32();
+    let nat = b.nat();
+    let prop = b.prop();
+    let w = b.local("w", u32_);
+    let d = b.local("d", u32_);
+    let md = b.model(d, nat);
+    let zero = b.nat_lit(0);
+    let ne = b.op(prop, t::LogicOp::Ne, vec![md, zero]);
+    let h_ty = b.proof_of(ne);
+    let h = b.local("h", h_ty);
+    let (w1, d1) = (b.copy(w), b.copy(d));
+    let div = b.e(
+        u32_,
+        K::Prim {
+            op: t::PrimOp::Div,
+            args: vec![w1, d1],
+            proof: None,
+        },
+    );
+    let body = b.block(u32_, vec![], Some(div));
+    let mut f = b.func(
+        "app::half",
+        vec![(w, t::Mode::Val), (d, t::Mode::Val)],
+        u32_,
+        body,
+    );
+    fn_decl(&mut f).needs = vec![t::Need {
+        local: h,
+        mode: t::Mode::Val,
+        ty: h_ty,
+        after: None,
+    }];
+    let p = checks(&[f]);
+    let text = body_of(&p, "app::half").to_string();
+    assert!(
+        text.contains("$div.proved.u32.u32(copy w, copy d; h)"),
+        "{text}"
+    );
+}
+
+/// `trait Size { fn size(&self) -> i32; }`, `impl Size for Point { fn
+/// size(&self) -> i32 { 0 } }` and `fn use_it(p: Point) -> i32 { p.size() }`:
+/// the trait and the implementation reach Core, and the call is a member
+/// call that Core resolves to the implementation.
+#[test]
+fn a_trait_and_its_implementation_reach_core() {
+    let mut decls = vec![point_and_shape().remove(0)];
+    // The trait.
+    let mut b = B::default();
+    let me = b.path("app::Size");
+    let member = b.path("app::Size::size");
+    decls.push(t::TypedDecl {
+        path: me,
+        paths: b.paths,
+        file: 0,
+        node: NodeId(0),
+        tys: b.tys,
+        terms: vec![],
+        kind: t::DeclKind::Trait(t::TraitDecl {
+            type_params: vec![],
+            wheres: vec![],
+            supertraits: vec![],
+            assocs: vec![],
+            members: vec![("size".into(), member)],
+            assoc_decls: vec![],
+        }),
+    });
+    // Its member's declaration, with no body.
+    let mut b = B::default();
+    let size_trait = b.path("app::Size");
+    let me = b.path("app::Size::size");
+    let self_ty = b.ty(t::Ty::Param("Self".into()));
+    let i32 = b.i32();
+    let s = b.local("self", self_ty);
+    decls.push(t::TypedDecl {
+        path: me,
+        paths: b.paths,
+        file: 0,
+        node: NodeId(0),
+        tys: b.tys,
+        terms: vec![],
+        kind: t::DeclKind::Fn(t::FnDecl {
+            wheres: vec![],
+            type_params: vec![t::TyParam {
+                name: "Self".into(),
+                bounds: vec![t::TraitRef {
+                    r#trait: size_trait,
+                    args: vec![],
+                    bindings: vec![],
+                }],
+                default: None,
+                maybe_linear: false,
+                copy: false,
+            }],
+            generic: vec![],
+            params: vec![t::Param {
+                local: s,
+                mode: t::Mode::Shr,
+                ty: self_ty,
+            }],
+            needs: vec![],
+            ret: i32,
+            result: None,
+            result_parts: Vec::new(),
+            gives: vec![],
+            decreases: None,
+            attrs: t::FnAttrs::default(),
+            locals: b.locals,
+            unwritten: vec![],
+            body: None,
+        }),
+    });
+    // The implementation and its member's function.
+    let mut b = B::default();
+    let me = b.path("app::impl#1");
+    let size_trait = b.path("app::Size");
+    let point = b.adt("app::Point");
+    let f = b.path("app::impl#1::size");
+    decls.push(t::TypedDecl {
+        path: me,
+        paths: b.paths,
+        file: 0,
+        node: NodeId(0),
+        tys: b.tys,
+        terms: vec![],
+        kind: t::DeclKind::Impl(t::ImplDecl {
+            type_params: vec![],
+            wheres: vec![],
+            where_impls: vec![],
+            r#trait: Some(t::TraitRef {
+                r#trait: size_trait,
+                args: vec![],
+                bindings: vec![],
+            }),
+            self_ty: point,
+            assoc_tys: vec![],
+            members: vec![("size".into(), f)],
+            assoc_values: vec![],
+        }),
+    });
+    let mut b = B::default();
+    let i32 = b.i32();
+    let point = b.adt("app::Point");
+    let s = b.local("self", point);
+    let zero = b.int(0);
+    let body = b.block(i32, vec![], Some(zero));
+    decls.push(b.func("app::impl#1::size", vec![(s, t::Mode::Shr)], i32, body));
+    // The caller.
+    let mut b = B::default();
+    let i32 = b.i32();
+    let point = b.adt("app::Point");
+    let p = b.local("p", point);
+    let place = b.place(p);
+    let arg = b.e(
+        point,
+        K::Borrow {
+            mode: t::Mode::Shr,
+            place: Box::new(place),
+        },
+    );
+    let mut call = b.call("app::Size::size", i32, vec![arg]);
+    if let K::Call { callee, .. } = &mut call.kind {
+        callee.types = vec![point];
+    }
+    let body = b.block(i32, vec![], Some(call));
+    decls.push(b.func("app::use_it", vec![(p, t::Mode::Val)], i32, body));
+    let prog = checks(&decls);
+    let size = prog.traits.iter().filter(|t| t.name.starts_with("app::"));
+    let size: Vec<_> = size.collect();
+    assert_eq!(size.len(), 1);
+    assert_eq!(size[0].members[0].0, "size");
+    assert!(size[0].members[0].1.type_params.is_empty());
+    assert_eq!(
+        prog.impls[0].members,
+        vec![("size".to_string(), "app::impl#1::size".to_string())]
+    );
+    assert!(!prog.fns.iter().any(|f| f.0 == "app::Size::size"));
+}
+
+// ---------------------------------------------------------------------------
+// Logic in signatures
+
+impl B {
+    fn u32(&mut self) -> TyId {
+        self.ty(t::Ty::Int(t::IntTy::U32))
+    }
+
+    fn nat(&mut self) -> TyId {
+        self.ty(t::Ty::Nat)
+    }
+
+    fn prop(&mut self) -> TyId {
+        self.ty(t::Ty::Prop)
+    }
+
+    fn logic(&mut self, ty: TyId, role: Role, kind: K) -> Expr {
+        Expr {
+            node: self.node(),
+            ty,
+            role,
+            kind,
+        }
+    }
+
+    /// `x` of a logical local.
+    fn lvar(&mut self, x: LocalId) -> Expr {
+        let ty = self.locals[x.0 as usize].ty;
+        self.logic(ty, Role::Term, K::Local(x))
+    }
+
+    fn nat_lit(&mut self, n: u64) -> Expr {
+        let ty = self.nat();
+        self.logic(ty, Role::Term, K::Lit(t::Lit::Int(n.to_string())))
+    }
+
+    /// The model of a run-time local, at `ty` (`Nat` for an unsigned
+    /// integer, `Int` for a signed one, `bool` for a `bool`).
+    fn model(&mut self, x: LocalId, ty: TyId) -> Expr {
+        let inner = Box::new(self.copy(x));
+        self.logic(ty, Role::Term, K::Model(inner))
+    }
+
+    fn op(&mut self, ty: TyId, op: t::LogicOp, args: Vec<Expr>) -> Expr {
+        let role = if self.tys[ty.0 as usize] == t::Ty::Prop {
+            Role::Prop
+        } else {
+            Role::Term
+        };
+        self.logic(ty, role, K::LogicOp { op, args })
+    }
+
+    /// `@p`, the type of a proof of `p`.
+    fn proof_of(&mut self, p: Expr) -> TyId {
+        self.terms.push(p);
+        let id = t::TermId(self.terms.len() as u32 - 1);
+        self.ty(t::Ty::Proof(id))
+    }
+}
+
+fn fn_decl(d: &mut t::TypedDecl) -> &mut t::FnDecl {
+    match &mut d.kind {
+        t::DeclKind::Fn(f) => f,
+        _ => panic!("a function"),
+    }
+}
+
+/// `fn below<n: Nat>(x: u32) -> u32 needs h: @(n <= x && x < 100) { x }`
+fn below() -> t::TypedDecl {
+    let mut b = B::default();
+    let u32 = b.u32();
+    let nat = b.nat();
+    let prop = b.prop();
+    let x = b.local("x", u32);
+    let n = b.local("n", nat);
+    let nv = b.lvar(n);
+    let mx = b.model(x, nat);
+    let le = b.op(prop, t::LogicOp::Le, vec![nv, mx]);
+    let mx = b.model(x, nat);
+    let hundred = b.nat_lit(100);
+    let lt = b.op(prop, t::LogicOp::Lt, vec![mx, hundred]);
+    let both = b.op(prop, t::LogicOp::And, vec![le, lt]);
+    let h_ty = b.proof_of(both);
+    let h = b.local("h", h_ty);
+    let tail = b.copy(x);
+    let body = b.block(u32, vec![], Some(tail));
+    let mut d = b.func("app::below", vec![(x, t::Mode::Val)], u32, body);
+    let f = fn_decl(&mut d);
+    f.generic = vec![(n, None)];
+    f.needs = vec![t::Need {
+        local: h,
+        mode: t::Mode::Val,
+        ty: h_ty,
+        after: None,
+    }];
+    d
+}
+
+#[test]
+fn a_needs_proposition_is_a_core_term_over_the_parameters() {
+    use c::kernel as k;
+    let p = checks(&[below()]);
+    let sig = &p.fns.iter().find(|f| f.0 == "app::below").unwrap().1;
+    assert_eq!(
+        sig.generic,
+        vec![(
+            "n".to_string(),
+            c::LogicalTy::Ty {
+                r#type: k::c("Nat", &[])
+            }
+        )]
+    );
+    let x = k::int_model(32, false, "x");
+    let expected = k::and_prop(
+        k::nat_le(c::Tm::Var { x: "n".into() }, x.clone()),
+        k::nat_lt(x, k::nat(100)),
+    );
+    assert_eq!(sig.needs.len(), 1);
+    assert_eq!(sig.needs[0].name, "h");
+    assert!(!sig.needs[0].perm);
+    assert_eq!(sig.needs[0].ty, c::LogicalTy::Ty { r#type: expected });
+}
+
+/// `fn f(x: u32) -> u32 needs h: @(forall k: Nat. k < x ==> k < 100) { x }`
+#[test]
+fn a_quantifier_binds_by_position_across_an_implication() {
+    use c::kernel as k;
+    let mut b = B::default();
+    let u32 = b.u32();
+    let nat = b.nat();
+    let prop = b.prop();
+    let x = b.local("x", u32);
+    let kk = b.local("k", nat);
+    let kv = b.lvar(kk);
+    let mx = b.model(x, nat);
+    let lhs = b.op(prop, t::LogicOp::Lt, vec![kv, mx]);
+    let kv = b.lvar(kk);
+    let hundred = b.nat_lit(100);
+    let rhs = b.op(prop, t::LogicOp::Lt, vec![kv, hundred]);
+    let imp = b.op(prop, t::LogicOp::Implies, vec![lhs, rhs]);
+    let all = b.logic(
+        prop,
+        Role::Prop,
+        K::Quant {
+            quantifier: t::Quantifier::Forall,
+            binders: vec![kk],
+            body: Box::new(imp),
+        },
+    );
+    let h_ty = b.proof_of(all);
+    let h = b.local("h", h_ty);
+    let tail = b.copy(x);
+    let body = b.block(u32, vec![], Some(tail));
+    let mut d = b.func("app::f", vec![(x, t::Mode::Val)], u32, body);
+    fn_decl(&mut d).needs = vec![t::Need {
+        local: h,
+        mode: t::Mode::Val,
+        ty: h_ty,
+        after: None,
+    }];
+    let p = checks(&[d]);
+    let sig = &p.fns.iter().find(|f| f.0 == "app::f").unwrap().1;
+    let pi = |d: c::Tm, b: c::Tm| c::Tm::Pi {
+        domain: Box::new(d),
+        body: Box::new(b),
+    };
+    // Under the implication's own binder, `k` is one further out.
+    let expected = pi(
+        k::c("Nat", &[]),
+        pi(
+            k::nat_lt(c::Tm::Bound { i: 0 }, k::int_model(32, false, "x")),
+            k::nat_lt(c::Tm::Bound { i: 1 }, k::nat(100)),
+        ),
+    );
+    assert_eq!(sig.needs[0].ty, c::LogicalTy::Ty { r#type: expected });
+}
+
+/// `fn g(a: u32, b: i32, c: bool) -> u32 needs h: @((a - a <= b) <==> c) { a }`:
+/// `Nat - Nat` is an `Int`, a `Nat` meets an `Int` through `Int.ofNat`, and
+/// a `bool` in a proposition is `c === true`.
+#[test]
+fn mixed_operands_meet_at_int_and_a_bool_is_compared_to_true() {
+    use c::kernel as k;
+    let mut b = B::default();
+    let u32 = b.u32();
+    let i32 = b.i32();
+    let boolean = b.bool();
+    let nat = b.nat();
+    let int = b.ty(t::Ty::IntLogic);
+    let prop = b.prop();
+    let a = b.local("a", u32);
+    let bb = b.local("b", i32);
+    let cc = b.local("c", boolean);
+    let ma = b.model(a, nat);
+    let ma2 = b.model(a, nat);
+    let diff = b.op(int, t::LogicOp::Sub, vec![ma, ma2]);
+    let mb = b.model(bb, int);
+    let le = b.op(prop, t::LogicOp::Le, vec![diff, mb]);
+    let mc = b.model(cc, boolean);
+    let yes = b.logic(boolean, Role::Term, K::Lit(t::Lit::Bool(true)));
+    let is = b.op(prop, t::LogicOp::StrictEq, vec![mc, yes]);
+    let iff = b.op(prop, t::LogicOp::Iff, vec![le, is]);
+    let h_ty = b.proof_of(iff);
+    let h = b.local("h", h_ty);
+    let tail = b.copy(a);
+    let body = b.block(u32, vec![], Some(tail));
+    let mut d = b.func(
+        "app::g",
+        vec![(a, t::Mode::Val), (bb, t::Mode::Val), (cc, t::Mode::Val)],
+        u32,
+        body,
+    );
+    fn_decl(&mut d).needs = vec![t::Need {
+        local: h,
+        mode: t::Mode::Val,
+        ty: h_ty,
+        after: None,
+    }];
+    let p = checks(&[d]);
+    let ma = k::int_model(32, false, "a");
+    let le = k::nat_op(
+        "Int.le",
+        k::nat_op("Int.subNatNat", ma.clone(), ma),
+        k::int_model(32, true, "b"),
+    );
+    let is = k::eq(
+        k::c("Bool", &[]),
+        c::Tm::Var { x: "c".into() },
+        k::c("Bool.true", &[]),
+    );
+    let pi = |d: c::Tm, b: c::Tm| c::Tm::Pi {
+        domain: Box::new(d),
+        body: Box::new(b),
+    };
+    let expected = k::and_prop(pi(le.clone(), is.clone()), pi(is, le));
+    let sig = &p.fns.iter().find(|f| f.0 == "app::g").unwrap().1;
+    assert_eq!(sig.needs[0].ty, c::LogicalTy::Ty { r#type: expected });
+}
+
+/// `fn g(a: u32, b: i32) -> u32 needs h: @(a / a === a % a && b / b === b % b) { a }`:
+/// `Nat` division is the kernel's `Nat.div` and `Nat.mod`, `Int` division
+/// the prelude's truncating `Int.tdiv` and `Int.tmod` (`ops.int.div`).
+#[test]
+fn logic_division_is_the_kernels_on_nat_and_truncating_on_int() {
+    use c::kernel as k;
+    let mut b = B::default();
+    let u32 = b.u32();
+    let i32 = b.i32();
+    let nat = b.nat();
+    let int = b.ty(t::Ty::IntLogic);
+    let prop = b.prop();
+    let a = b.local("a", u32);
+    let bb = b.local("b", i32);
+    let side = |b: &mut B, x, sort, div, rem| {
+        let (m1, m2, m3, m4) = (
+            b.model(x, sort),
+            b.model(x, sort),
+            b.model(x, sort),
+            b.model(x, sort),
+        );
+        let q = b.op(sort, div, vec![m1, m2]);
+        let r = b.op(sort, rem, vec![m3, m4]);
+        b.op(prop, t::LogicOp::StrictEq, vec![q, r])
+    };
+    let left = side(&mut b, a, nat, t::LogicOp::Div, t::LogicOp::Rem);
+    let right = side(&mut b, bb, int, t::LogicOp::Div, t::LogicOp::Rem);
+    let both = b.op(prop, t::LogicOp::And, vec![left, right]);
+    let h_ty = b.proof_of(both);
+    let h = b.local("h", h_ty);
+    let tail = b.copy(a);
+    let body = b.block(u32, vec![], Some(tail));
+    let mut d = b.func(
+        "app::g",
+        vec![(a, t::Mode::Val), (bb, t::Mode::Val)],
+        u32,
+        body,
+    );
+    fn_decl(&mut d).needs = vec![t::Need {
+        local: h,
+        mode: t::Mode::Val,
+        ty: h_ty,
+        after: None,
+    }];
+    let p = checks(&[d]);
+    let ma = k::int_model(32, false, "a");
+    let mb = k::int_model(32, true, "b");
+    let eq_of = |ty: &str, x: &c::Tm, div: &str, rem: &str| {
+        k::eq(
+            k::c(ty, &[]),
+            k::nat_op(div, x.clone(), x.clone()),
+            k::nat_op(rem, x.clone(), x.clone()),
+        )
+    };
+    let expected = k::and_prop(
+        eq_of("Nat", &ma, "Nat.div", "Nat.mod"),
+        eq_of("Int", &mb, "Int.tdiv", "Int.tmod"),
+    );
+    let sig = &p.fns.iter().find(|f| f.0 == "app::g").unwrap().1;
+    assert_eq!(sig.needs[0].ty, c::LogicalTy::Ty { r#type: expected });
+}
+
+/// `fn pass<n: Nat>(x: u32) -> u32 { x }` called as `pass::<3>(y)`.
+#[test]
+fn a_generic_logical_argument_is_the_calls_index() {
+    let mut b = B::default();
+    let u32 = b.u32();
+    let nat = b.nat();
+    let x = b.local("x", u32);
+    let n = b.local("n", nat);
+    let tail = b.copy(x);
+    let body = b.block(u32, vec![], Some(tail));
+    let mut pass = b.func("app::pass", vec![(x, t::Mode::Val)], u32, body);
+    fn_decl(&mut pass).generic = vec![(n, None)];
+    let mut b = B::default();
+    let u32 = b.u32();
+    let y = b.local("y", u32);
+    let arg = b.copy(y);
+    let three = b.nat_lit(3);
+    let mut call = b.call("app::pass", u32, vec![arg]);
+    if let K::Call { callee, .. } = &mut call.kind {
+        callee.logical = vec![three];
+    }
+    let body = b.block(u32, vec![], Some(call));
+    let use_it = b.func("app::use_it", vec![(y, t::Mode::Val)], u32, body);
+    let p = checks(&[pass, use_it]);
+    let c::Stmt::Var { rest, .. } = body_of(&p, "app::use_it") else {
+        panic!("a temporary for the call")
+    };
+    let c::Stmt::Assign {
+        r: c::RVal::Call { f, .. },
+        ..
+    } = &**rest
+    else {
+        panic!("the call")
+    };
+    assert_eq!(f.indices, vec![c::kernel::nat(3)]);
+}
+
+/// `fn stop(x: u32) -> u32 needs ab: &Abort { x }`: a root permission
+/// of the standard library is Core's root.
+#[test]
+fn a_root_permission_in_needs_is_cores_root() {
+    let mut b = B::default();
+    let u32 = b.u32();
+    let x = b.local("x", u32);
+    let abort = b.adt("std::perm::Abort");
+    let ab = b.local("ab", abort);
+    let tail = b.copy(x);
+    let body = b.block(u32, vec![], Some(tail));
+    let mut d = b.func("app::stop", vec![(x, t::Mode::Val)], u32, body);
+    fn_decl(&mut d).needs = vec![t::Need {
+        local: ab,
+        mode: t::Mode::Shr,
+        ty: abort,
+        after: None,
+    }];
+    let p = checks(&[d]);
+    let sig = &p.fns.iter().find(|f| f.0 == "app::stop").unwrap().1;
+    assert_eq!(
+        sig.needs,
+        vec![c::NeedsParam {
+            name: "ab".into(),
+            mode: c::Mode::Shr,
+            ty: c::LogicalTy::Root {
+                r: c::RootPerm::Abort
+            },
+            perm: true,
+            after: None,
+        }]
+    );
+}
+
+/// `fn outer(x: u32, ab: &Abort) -> u32 needs h: @(3 <= x && x < 100)
+/// { below::<3>(x) # h }` with `stop`'s root passed on: Core accepts the
+/// caller's proof for the callee's proposition at the call's arguments.
+#[test]
+fn a_written_proof_and_a_root_pass_to_the_callee() {
+    let mut b = B::default();
+    let u32 = b.u32();
+    let nat = b.nat();
+    let prop = b.prop();
+    let x = b.local("x", u32);
+    let three = b.nat_lit(3);
+    let mx = b.model(x, nat);
+    let le = b.op(prop, t::LogicOp::Le, vec![three, mx]);
+    let mx = b.model(x, nat);
+    let hundred = b.nat_lit(100);
+    let lt = b.op(prop, t::LogicOp::Lt, vec![mx, hundred]);
+    let both = b.op(prop, t::LogicOp::And, vec![le, lt]);
+    let h_ty = b.proof_of(both);
+    let h = b.local("h", h_ty);
+    let abort = b.adt("std::perm::Abort");
+    let ab = b.local("ab", abort);
+    let arg = b.copy(x);
+    let three = b.nat_lit(3);
+    let proof = b.logic(h_ty, Role::Proof, K::Local(h));
+    let mut call = b.call("app::below", u32, vec![arg]);
+    if let K::Call { callee, needs, .. } = &mut call.kind {
+        callee.logical = vec![three];
+        *needs = vec![t::Entry::Given(Box::new(proof))];
+    }
+    let tail = b.copy(x);
+    let mut stop = b.call("app::stop", u32, vec![tail]);
+    if let K::Call { needs, .. } = &mut stop.kind {
+        *needs = vec![t::Entry::Perm {
+            ty: abort,
+            mode: t::Mode::Shr,
+        }];
+    }
+    let y = b.local("y", u32);
+    let first = b.let_(y, Some(call));
+    let body = b.block(u32, vec![first], Some(stop));
+    let mut d = b.func("app::outer", vec![(x, t::Mode::Val)], u32, body);
+    fn_decl(&mut d).needs = vec![
+        t::Need {
+            local: h,
+            mode: t::Mode::Val,
+            ty: h_ty,
+            after: None,
+        },
+        t::Need {
+            local: ab,
+            mode: t::Mode::Shr,
+            ty: abort,
+            after: None,
+        },
+    ];
+    // `stop` as in `a_root_permission_in_needs_is_cores_root`.
+    let mut b = B::default();
+    let u32 = b.u32();
+    let x2 = b.local("x", u32);
+    let abort = b.adt("std::perm::Abort");
+    let ab2 = b.local("ab", abort);
+    let tail = b.copy(x2);
+    let body = b.block(u32, vec![], Some(tail));
+    let mut stop = b.func("app::stop", vec![(x2, t::Mode::Val)], u32, body);
+    fn_decl(&mut stop).needs = vec![t::Need {
+        local: ab2,
+        mode: t::Mode::Shr,
+        ty: abort,
+        after: None,
+    }];
+    let p = checks(&[below(), stop, d]);
+    let largs = |s: &c::Stmt| -> Vec<Vec<c::LArg>> {
+        let mut out = vec![];
+        let mut s = s;
+        loop {
+            match s {
+                c::Stmt::Assign { r, rest, .. } => {
+                    if let c::RVal::Call { largs, .. } = r {
+                        out.push(largs.clone());
+                    }
+                    s = rest;
+                }
+                c::Stmt::Var { rest, .. } => s = rest,
+                _ => return out,
+            }
+        }
+    };
+    assert_eq!(
+        largs(body_of(&p, "app::outer")),
+        vec![
+            vec![c::LArg::Term {
+                t: c::Tm::Var { x: "h".into() }
+            }],
+            vec![c::LArg::Perm {
+                k: "ab".into(),
+                mode: c::Mode::Shr
+            }],
+        ]
+    );
+}
+
+/// `trait Eqish: Model {}` and `impl Eqish for Point {}`: every
+/// type has a model, so neither the supertrait nor the bound asks for an
+/// implementation of `Model`.
+#[test]
+fn a_model_supertrait_or_bound_asks_nothing() {
+    let mut decls = vec![point_and_shape().remove(0)];
+    let mut b = B::default();
+    let me = b.path("app::Eqish");
+    let model = b.path(MODEL);
+    decls.push(t::TypedDecl {
+        path: me,
+        paths: b.paths,
+        file: 0,
+        node: NodeId(0),
+        tys: b.tys,
+        terms: vec![],
+        kind: t::DeclKind::Trait(t::TraitDecl {
+            type_params: vec![],
+            wheres: vec![],
+            supertraits: vec![t::TraitRef {
+                r#trait: model,
+                args: vec![],
+                bindings: vec![],
+            }],
+            assocs: vec![],
+            members: vec![],
+            assoc_decls: vec![],
+        }),
+    });
+    let mut b = B::default();
+    let me = b.path("app::impl#2");
+    let eqish = b.path("app::Eqish");
+    let point = b.adt("app::Point");
+    decls.push(t::TypedDecl {
+        path: me,
+        paths: b.paths,
+        file: 0,
+        node: NodeId(0),
+        tys: b.tys,
+        terms: vec![],
+        kind: t::DeclKind::Impl(t::ImplDecl {
+            type_params: vec![],
+            wheres: vec![],
+            where_impls: vec![],
+            r#trait: Some(t::TraitRef {
+                r#trait: eqish,
+                args: vec![],
+                bindings: vec![],
+            }),
+            self_ty: point,
+            assoc_tys: vec![],
+            members: vec![],
+            assoc_values: vec![],
+        }),
+    });
+    let p = checks(&decls);
+    assert!(p.traits.iter().all(|t| t.supers.is_empty()));
+    assert_eq!(p.impls.len(), 1);
+}
+
+/// `fn g(x: u32) -> u32 needs h: @(x < 100) { prove!(x < 100); <tail> }`
+fn proving(b: &mut B, tail: impl FnOnce(&mut B, LocalId) -> Expr) -> t::TypedDecl {
+    let mut b = std::mem::take(b);
+    let u32 = b.u32();
+    let nat = b.nat();
+    let prop = b.prop();
+    let x = b.local("x", u32);
+    let mx = b.model(x, nat);
+    let hundred = b.nat_lit(100);
+    let lt = b.op(prop, t::LogicOp::Lt, vec![mx, hundred]);
+    let h_ty = b.proof_of(lt.clone());
+    let h = b.local("h", h_ty);
+    let mx = b.model(x, nat);
+    let hundred = b.nat_lit(100);
+    let goal = b.op(prop, t::LogicOp::Lt, vec![mx, hundred]);
+    let prove = b.logic(h_ty, Role::Proof, K::Prove(Box::new(goal)));
+    let tail = tail(&mut b, x);
+    let body = b.block(u32, vec![t::Stmt::Expr(prove)], Some(tail));
+    let mut d = b.func("app::g", vec![(x, t::Mode::Val)], u32, body);
+    fn_decl(&mut d).needs = vec![t::Need {
+        local: h,
+        mode: t::Mode::Val,
+        ty: h_ty,
+        after: None,
+    }];
+    d
+}
+
+/// The proposition of `prove!` names `x` where it stands, and the hole is
+/// the fact the function needs.
+#[test]
+fn a_prove_in_a_body_is_a_fact_found_in_scope() {
+    let d = proving(&mut B::default(), |b, x| b.copy(x));
+    let p = checks(&[d]);
+    let c::Stmt::LetE { ty, value, .. } = body_of(&p, "app::g") else {
+        panic!("a fact")
+    };
+    assert_eq!(value, &c::Tm::Var { x: "h".into() });
+    assert_eq!(
+        ty,
+        &c::LogicalTy::Ty {
+            r#type: c::kernel::nat_lt(c::kernel::int_model(32, false, "x"), c::kernel::nat(100))
+        }
+    );
+}
+
+/// `below::<3>(x)` with its proof left to find, in a function that needs
+/// the same proposition.
+#[test]
+fn a_hole_at_a_call_is_the_callers_fact() {
+    let mut b = B::default();
+    let u32 = b.u32();
+    let nat = b.nat();
+    let prop = b.prop();
+    let x = b.local("x", u32);
+    let three = b.nat_lit(3);
+    let mx = b.model(x, nat);
+    let le = b.op(prop, t::LogicOp::Le, vec![three, mx]);
+    let mx = b.model(x, nat);
+    let hundred = b.nat_lit(100);
+    let lt = b.op(prop, t::LogicOp::Lt, vec![mx, hundred]);
+    let both = b.op(prop, t::LogicOp::And, vec![le, lt]);
+    let h_ty = b.proof_of(both);
+    let h = b.local("h", h_ty);
+    let arg = b.copy(x);
+    let three = b.nat_lit(3);
+    let mut call = b.call("app::below", u32, vec![arg]);
+    if let K::Call { callee, needs, .. } = &mut call.kind {
+        callee.logical = vec![three];
+        *needs = vec![t::Entry::Hole];
+    }
+    let body = b.block(u32, vec![], Some(call));
+    let mut d = b.func("app::outer", vec![(x, t::Mode::Val)], u32, body);
+    fn_decl(&mut d).needs = vec![t::Need {
+        local: h,
+        mode: t::Mode::Val,
+        ty: h_ty,
+        after: None,
+    }];
+    let p = checks(&[below(), d]);
+    let c::Stmt::Var { rest, .. } = body_of(&p, "app::outer") else {
+        panic!("a temporary for the call")
+    };
+    let c::Stmt::Assign {
+        r: c::RVal::Call { largs, .. },
+        ..
+    } = &**rest
+    else {
+        panic!("the call")
+    };
+    assert_eq!(
+        largs,
+        &vec![c::LArg::Term {
+            t: c::Tm::Var { x: "h".into() }
+        }]
+    );
+}
+
+/// With no fact for it, the hole is reported.
+#[test]
+fn a_hole_with_no_fact_is_reported() {
+    let mut d = proving(&mut B::default(), |b, x| b.copy(x));
+    fn_decl(&mut d).needs.clear();
+    let decls = [d];
+    let mut p = elaborated(&decls);
+    let e = fill_holes(&mut p).expect_err("no fact");
+    assert_eq!(e.rule, c::error::Rule::ElabHole);
+}
+
+/// `fn keep(x: u32) -> (result: u32) needs h: @(x < 100)
+/// gives r: @(result < 100) { x }`: the return's proof is a hole the
+/// checker fills with `h`, at the value returned.
+#[test]
+fn a_gives_proof_at_return_is_found_in_scope() {
+    let mut b = B::default();
+    let u32 = b.u32();
+    let nat = b.nat();
+    let prop = b.prop();
+    let x = b.local("x", u32);
+    let result = b.local("result", u32);
+    let mx = b.model(x, nat);
+    let hundred = b.nat_lit(100);
+    let lt = b.op(prop, t::LogicOp::Lt, vec![mx, hundred]);
+    let h_ty = b.proof_of(lt);
+    let h = b.local("h", h_ty);
+    let mr = b.model(result, nat);
+    let hundred = b.nat_lit(100);
+    let lt = b.op(prop, t::LogicOp::Lt, vec![mr, hundred]);
+    let r_ty = b.proof_of(lt);
+    let r = b.local("r", r_ty);
+    let tail = b.copy(x);
+    let body = b.block(u32, vec![], Some(tail));
+    let mut d = b.func("app::keep", vec![(x, t::Mode::Val)], u32, body);
+    let f = fn_decl(&mut d);
+    f.result = Some(result);
+    f.needs = vec![t::Need {
+        local: h,
+        mode: t::Mode::Val,
+        ty: h_ty,
+        after: None,
+    }];
+    f.gives = vec![t::Give { local: r, ty: r_ty }];
+    let p = checks(&[d]);
+    let c::Stmt::Ret { gives, .. } = body_of(&p, "app::keep") else {
+        panic!("a return")
+    };
+    assert_eq!(
+        gives,
+        &vec![c::LArg::Term {
+            t: c::Tm::Var { x: "h".into() }
+        }]
+    );
+}
+
+/// `fn split(x: u32) -> (q: u32, o: bool) needs h: @(x < 100)
+/// gives r: @(q < 100) { (x, true) }`: a named part of the result is that
+/// component of the result's snapshot.
+#[test]
+fn a_named_part_of_the_result_is_its_component() {
+    let mut b = B::default();
+    let u32 = b.u32();
+    let bool = b.bool();
+    let pair = b.ty(t::Ty::Tuple(vec![u32, bool]));
+    let nat = b.nat();
+    let prop = b.prop();
+    let x = b.local("x", u32);
+    let q = b.local("q", u32);
+    let o = b.local("o", bool);
+    let mx = b.model(x, nat);
+    let hundred = b.nat_lit(100);
+    let lt = b.op(prop, t::LogicOp::Lt, vec![mx, hundred]);
+    let h_ty = b.proof_of(lt);
+    let h = b.local("h", h_ty);
+    let mq = b.model(q, nat);
+    let hundred = b.nat_lit(100);
+    let lt = b.op(prop, t::LogicOp::Lt, vec![mq, hundred]);
+    let r_ty = b.proof_of(lt);
+    let r = b.local("r", r_ty);
+    let first = b.copy(x);
+    let yes = b.e(bool, K::Lit(t::Lit::Bool(true)));
+    let tail = b.e(pair, K::Tuple(vec![first, yes]));
+    let body = b.block(pair, vec![], Some(tail));
+    let mut d = b.func("app::split", vec![(x, t::Mode::Val)], pair, body);
+    let f = fn_decl(&mut d);
+    f.result_parts = vec![q, o];
+    f.needs = vec![t::Need {
+        local: h,
+        mode: t::Mode::Val,
+        ty: h_ty,
+        after: None,
+    }];
+    f.gives = vec![t::Give { local: r, ty: r_ty }];
+    let p = checks(&[d]);
+    let sig = &p.fns.iter().find(|f| f.0 == "app::split").unwrap().1;
+    let text = format!("{:?}", sig.gives);
+    assert!(text.contains("Field") && text.contains("\"0\""), "{text}");
+}
+
+/// `logic fn double(n: Nat) -> Nat { n + n }`, or with `lang` and no body,
+/// the logic fn of a language item.
+fn logic_fn(path: &str, lang: Option<&str>) -> t::TypedDecl {
+    let mut b = B::default();
+    let nat = b.nat();
+    let n = b.local("n", nat);
+    let (l, r) = (b.lvar(n), b.lvar(n));
+    let sum = b.op(nat, t::LogicOp::Add, vec![l, r]);
+    let body = b.block(nat, vec![], Some(sum));
+    let mut d = b.func(path, vec![(n, t::Mode::Val)], nat, body);
+    let t::DeclKind::Fn(mut f) = d.kind else {
+        unreachable!()
+    };
+    if let Some(item) = lang {
+        f.body = None;
+        f.attrs.lang = Some(item.into());
+    }
+    d.kind = t::DeclKind::LogicFn(f);
+    d
+}
+
+/// `logic fn double(n: Nat) -> Nat { if n === 0 { 8 } else { n + n } }`:
+/// the condition is a proposition, so it is lowered to its decider,
+/// `Nat.beq n 0`, which `Bool.rec` takes (`logic.if`).
+#[test]
+fn a_logic_if_on_a_proposition_tests_its_decider() {
+    use c::kernel as k;
+    let mut b = B::default();
+    let nat = b.nat();
+    let prop = b.prop();
+    let n = b.local("n", nat);
+    let (l, zero) = (b.lvar(n), b.nat_lit(0));
+    let cond = b.op(prop, t::LogicOp::StrictEq, vec![l, zero]);
+    let eight = b.nat_lit(8);
+    let then = b.block(nat, vec![], Some(eight));
+    let (l, r) = (b.lvar(n), b.lvar(n));
+    let sum = b.op(nat, t::LogicOp::Add, vec![l, r]);
+    let iff = b.logic(
+        nat,
+        Role::Term,
+        K::If {
+            cond: Box::new(cond),
+            then,
+            els: Some(Box::new(sum)),
+            name: None,
+        },
+    );
+    let body = b.block(nat, vec![], Some(iff));
+    let mut d = b.func("app::double", vec![(n, t::Mode::Val)], nat, body);
+    let t::DeclKind::Fn(f) = d.kind else {
+        unreachable!()
+    };
+    d.kind = t::DeclKind::LogicFn(f);
+    let p = checks(&[calls_in_contract("app::double"), d]);
+    let d = &p
+        .definitions
+        .iter()
+        .find(|d| d.name == "app::double")
+        .expect("defined");
+    // Each branch under the fact of what the decider returned.
+    let x = |i| c::Tm::Bound { i };
+    let decided = |i| k::nat_op("Nat.beq", x(i), k::nat(0));
+    let bool_ty = || k::c("Bool", &[]);
+    let motive = c::Tm::Lam {
+        domain: Box::new(bool_ty()),
+        body: Box::new(c::Tm::Pi {
+            domain: Box::new(k::eq(bool_ty(), decided(1), x(0))),
+            body: Box::new(k::c("Nat", &[])),
+        }),
+    };
+    let arm = |value, body| c::Tm::Lam {
+        domain: Box::new(c::Tm::IsBool {
+            t: Box::new(decided(0)),
+            value,
+        }),
+        body: Box::new(body),
+    };
+    let value = c::Tm::Lam {
+        domain: Box::new(k::c("Nat", &[])),
+        body: Box::new(k::apps(
+            k::c("Bool.rec", &[1]),
+            [
+                motive,
+                arm(false, k::nat_op("Nat.add", x(1), x(1))),
+                arm(true, k::nat(8)),
+                decided(0),
+                k::apps(k::c("Eq.refl", &[1]), [bool_ty(), decided(0)]),
+            ],
+        )),
+    };
+    assert_eq!(d.value, k::lower_closed(&value).unwrap());
+}
+
+/// `fn g(a: u32) -> u32 needs h: @(f(4) === 8) { a }`, calling the logic
+/// fn `f` in its contract.
+fn calls_in_contract(f: &str) -> t::TypedDecl {
+    let mut b = B::default();
+    let u32 = b.u32();
+    let nat = b.nat();
+    let prop = b.prop();
+    let a = b.local("a", u32);
+    let four = b.nat_lit(4);
+    let item = b.path(f);
+    let call = b.logic(
+        nat,
+        Role::Term,
+        K::Call {
+            callee: t::Callee {
+                item,
+                types: vec![],
+                logical: vec![],
+                impls: vec![],
+            },
+            args: vec![four],
+            needs: vec![],
+        },
+    );
+    let eight = b.nat_lit(8);
+    let is = b.op(prop, t::LogicOp::StrictEq, vec![call, eight]);
+    let h_ty = b.proof_of(is);
+    let h = b.local("h", h_ty);
+    let tail = b.copy(a);
+    let body = b.block(u32, vec![], Some(tail));
+    let mut d = b.func("app::g", vec![(a, t::Mode::Val)], u32, body);
+    fn_decl(&mut d).needs = vec![t::Need {
+        local: h,
+        mode: t::Mode::Val,
+        ty: h_ty,
+        after: None,
+    }];
+    d
+}
+
+/// A logic fn is a definition of the kernel, and a call of it in a
+/// contract is its application (`logic.fn`).
+#[test]
+fn a_logic_fn_is_a_definition_and_a_call_its_application() {
+    use c::kernel as k;
+    let decls = [
+        calls_in_contract("app::double"),
+        logic_fn("app::double", None),
+    ];
+    let p = checks(&decls);
+    let d = &p
+        .definitions
+        .iter()
+        .find(|d| d.name == "app::double")
+        .expect("defined");
+    assert_eq!(
+        d.value,
+        k::lower_closed(&c::Tm::Lam {
+            domain: Box::new(k::c("Nat", &[])),
+            body: Box::new(k::nat_op(
+                "Nat.add",
+                c::Tm::Bound { i: 0 },
+                c::Tm::Bound { i: 0 }
+            )),
+        })
+        .unwrap()
+    );
+    let sig = &p.fns.iter().find(|f| f.0 == "app::g").unwrap().1;
+    let want = k::eq(
+        k::c("Nat", &[]),
+        k::app(k::c("app::double", &[]), k::nat(4)),
+        k::nat(8),
+    );
+    assert_eq!(sig.needs[0].ty, c::LogicalTy::Ty { r#type: want });
+}
+
+/// A logic fn with its body elided is the prelude's definition of the
+/// language item it declares.
+#[test]
+fn an_elided_logic_fn_is_its_language_items_definition() {
+    let decls = [
+        calls_in_contract("std::logical::pow2"),
+        logic_fn("std::logical::pow2", Some("pow2")),
+    ];
+    let p = checks(&decls);
+    let d = &p
+        .definitions
+        .iter()
+        .find(|d| d.name == "std::logical::pow2")
+        .expect("defined");
+    assert_eq!(
+        d.value,
+        c::kernel::lower_closed(&c::kernel::c("pow2", &[])).unwrap()
+    );
+    let unknown = [logic_fn("app::mystery", Some("mystery"))];
+    let e = elaborate_program(&env(&unknown), &unknown).unwrap_err();
+    assert!(e.to_string().contains("language item"), "{e}");
+}
+
+/// `fn get(a: [u32; 4], i: usize) -> u32 needs h: @(i < bound) { a[i] }`.
+fn get_elem(bound: u64) -> t::TypedDecl {
+    let mut b = B::default();
+    let u32 = b.u32();
+    let usize = b.ty(t::Ty::Int(t::IntTy::Usize));
+    let arr = b.ty(t::Ty::Array {
+        elem: u32,
+        len: t::LenKey::Lit(4),
+    });
+    let nat = b.nat();
+    let prop = b.prop();
+    let a = b.local("a", arr);
+    let i = b.local("i", usize);
+    let mi = b.model(i, nat);
+    let n = b.nat_lit(bound);
+    let lt = b.op(prop, t::LogicOp::Lt, vec![mi, n]);
+    let h_ty = b.proof_of(lt);
+    let h = b.local("h", h_ty);
+    let base = Box::new(b.place(a));
+    let index = Box::new(b.copy(i));
+    let elem = b.e(
+        u32,
+        K::Index {
+            base,
+            index,
+            via: None,
+        },
+    );
+    let tail = b.e(
+        u32,
+        K::Use {
+            mode: t::UseMode::Copy,
+            place: Box::new(elem),
+        },
+    );
+    let body = b.block(u32, vec![], Some(tail));
+    let mut d = b.func(
+        "app::get",
+        vec![(a, t::Mode::Val), (i, t::Mode::Val)],
+        u32,
+        body,
+    );
+    fn_decl(&mut d).needs = vec![t::Need {
+        local: h,
+        mode: t::Mode::Val,
+        ty: h_ty,
+        after: None,
+    }];
+    d
+}
+
+/// An element of an array is an element place, its bound filled from the
+/// fact in scope (`core.check.element`).
+#[test]
+fn an_array_element_is_bounded_by_the_fact_in_scope() {
+    checks(&[get_elem(4)]);
+    let decls = [get_elem(5)];
+    let mut p = elaborated(&decls);
+    let e = fill_holes(&mut p).unwrap_err();
+    assert_eq!(e.rule, c::error::Rule::ElabHole, "{e}");
+}
+
+/// `fn cast(x: from) -> to needs h: @(x < bound) { x as to }`, with no
+/// `needs` when `bound` is `None`.
+fn cast_fn(from: t::IntTy, to: t::IntTy, bound: Option<u64>) -> t::TypedDecl {
+    let mut b = B::default();
+    let from = b.ty(t::Ty::Int(from));
+    let to = b.ty(t::Ty::Int(to));
+    let nat = b.nat();
+    let prop = b.prop();
+    let x = b.local("x", from);
+    let need = bound.map(|n| {
+        let mx = b.model(x, nat);
+        let n = b.nat_lit(n);
+        let lt = b.op(prop, t::LogicOp::Lt, vec![mx, n]);
+        let h_ty = b.proof_of(lt);
+        (b.local("h", h_ty), h_ty)
+    });
+    let value = Box::new(b.copy(x));
+    let tail = b.e(to, K::Cast { value });
+    let body = b.block(to, vec![], Some(tail));
+    let mut d = b.func("app::cast", vec![(x, t::Mode::Val)], to, body);
+    if let Some((h, h_ty)) = need {
+        fn_decl(&mut d).needs = vec![t::Need {
+            local: h,
+            mode: t::Mode::Val,
+            ty: h_ty,
+            after: None,
+        }];
+    }
+    d
+}
+
+/// A widening `as` is exact; a narrowing one is proved, its proof found
+/// in scope (`ops.int.convert`, RFC 0003).
+#[test]
+fn a_narrowing_cast_is_proved_and_a_widening_one_exact() {
+    let p = checks(&[cast_fn(t::IntTy::U8, t::IntTy::U32, None)]);
+    assert!(p.fns.iter().any(|f| f.0 == "$convert.u8.to.u32"), "{p}");
+    let p = checks(&[cast_fn(t::IntTy::U32, t::IntTy::U8, Some(256))]);
+    assert!(
+        p.fns.iter().any(|f| f.0 == "$convert.proved.u32.to.u8"),
+        "{p}"
+    );
+    let decls = [cast_fn(t::IntTy::U32, t::IntTy::U8, None)];
+    let mut p = elaborated(&decls).after(c::prelude());
+    let e = fill_holes(&mut p).unwrap_err();
+    assert_eq!(e.rule, c::error::Rule::ElabHole, "{e}");
+}
+
+/// A form this stage does not cover is reported at its node: here an index
+/// into a slice, whose length waits on the model of sequences.
+#[test]
+fn an_unsupported_form_is_reported_at_its_node() {
+    let mut b = B::default();
+    let u32 = b.u32();
+    let usize = b.ty(t::Ty::Int(t::IntTy::Usize));
+    let slice = b.ty(t::Ty::Slice(u32));
+    let s = b.local("s", slice);
+    let i = b.local("i", usize);
+    let base = Box::new(b.place(s));
+    let index = Box::new(b.copy(i));
+    let elem = b.e(
+        u32,
+        K::Index {
+            base,
+            index,
+            via: None,
+        },
+    );
+    let node = elem.node;
+    let tail = b.e(
+        u32,
+        K::Use {
+            mode: t::UseMode::Copy,
+            place: Box::new(elem),
+        },
+    );
+    let body = b.block(u32, vec![], Some(tail));
+    let f = b.func(
+        "app::at",
+        vec![(s, t::Mode::Shr), (i, t::Mode::Val)],
+        u32,
+        body,
+    );
+    let decls = [f];
+    let err = elaborate_program(&env(&decls), &decls).expect_err("unsupported");
+    assert_eq!(err.node, node);
+    assert_eq!(
+        err.to_string(),
+        "an index into a slice is not supported yet"
+    );
+}
+
+/// `fn stop() -> u32 needs ab: &Abort { abort() }`, or without the root.
+fn stop_fn(with_root: bool) -> t::TypedDecl {
+    let mut b = B::default();
+    let u32 = b.u32();
+    let never = b.ty(t::Ty::Never);
+    let abort = b.adt("std::perm::Abort");
+    let ab = b.local("ab", abort);
+    let tail = b.e(never, K::Abort);
+    let body = b.block(u32, vec![], Some(tail));
+    let mut d = b.func("app::stop", vec![], u32, body);
+    if with_root {
+        fn_decl(&mut d).needs = vec![t::Need {
+            local: ab,
+            mode: t::Mode::Shr,
+            ty: abort,
+            after: None,
+        }];
+    }
+    d
+}
+
+/// `abort()` borrows the `Abort` root the function holds
+/// (`core.check.abort`).
+#[test]
+fn abort_borrows_the_root_held() {
+    let p = checks(&[stop_fn(true)]);
+    assert_eq!(body_of(&p, "app::stop"), &c::Stmt::Abort { k: "ab".into() });
+    let decls = [stop_fn(false)];
+    assert!(elaborate_program(&env(&decls), &decls).is_err());
+}
+
+/// `#[derive(Logical)] struct Credits { n: Nat }`, or as `enum Opt<A> {
+/// None, Some(A) }` when `generic`.
+fn logical_adt(generic: bool) -> t::TypedDecl {
+    let mut b = B::default();
+    let (path, kind) = if generic {
+        let a = b.ty(t::Ty::Param("A".into()));
+        let path = b.path("app::Opt");
+        (
+            path,
+            t::DeclKind::Enum(t::EnumDecl {
+                type_params: vec![t::TyParam {
+                    name: "A".into(),
+                    bounds: vec![],
+                    default: None,
+                    maybe_linear: false,
+                    copy: false,
+                }],
+                variants: vec![
+                    ("None".into(), vec![]),
+                    (
+                        "Some".into(),
+                        vec![t::FieldDecl {
+                            name: "0".into(),
+                            ty: a,
+                            public: true,
+                        }],
+                    ),
+                ],
+                logical: true,
+                copy: true,
+                linear: false,
+                drops: false,
+                drop: None,
+            }),
+        )
+    } else {
+        let nat = b.nat();
+        let path = b.path("app::Credits");
+        (
+            path,
+            t::DeclKind::Struct(t::StructDecl {
+                locals: vec![],
+                type_params: vec![],
+                indices: vec![],
+                fields: vec![t::FieldDecl {
+                    name: "n".into(),
+                    ty: nat,
+                    public: true,
+                }],
+                tuple: false,
+                logical: true,
+                copy: true,
+                linear: false,
+                drops: false,
+                drop: None,
+            }),
+        )
+    };
+    t::TypedDecl {
+        path,
+        paths: b.paths,
+        file: 0,
+        node: NodeId(0),
+        tys: b.tys,
+        terms: vec![],
+        kind,
+    }
+}
+
+/// A logical struct and enum are inductive types of the kernel
+/// (`core.decl.inductive`): parameters in `Type`, then the fields.
+#[test]
+fn logical_types_are_inductive_types() {
+    use proverb_core::proof_kernel::{Ctor, Inductive, Term};
+    let p = checks(&[logical_adt(false), logical_adt(true)]);
+    let ty = |n: &str| Term::Constant {
+        name: n.into(),
+        levels: vec![],
+    };
+    let pi = |d: Term, b: Term| Term::Pi {
+        domain: Box::new(d),
+        body: Box::new(b),
+    };
+    let s1 = || Term::Sort { level: 1 };
+    let opt_at = |i: u32| Term::App {
+        r#fn: Box::new(ty("app::Opt")),
+        arg: Box::new(Term::Bound { index: i }),
+    };
+    assert_eq!(
+        p.inductives,
+        vec![
+            Inductive {
+                name: "app::Credits".into(),
+                params: 0,
+                r#type: s1(),
+                ctors: vec![Ctor {
+                    name: "app::Credits.mk".into(),
+                    r#type: pi(ty("Nat"), ty("app::Credits")),
+                }],
+            },
+            Inductive {
+                name: "app::Opt".into(),
+                params: 1,
+                r#type: pi(s1(), s1()),
+                ctors: vec![
+                    Ctor {
+                        name: "app::Opt.None".into(),
+                        r#type: pi(s1(), opt_at(0)),
+                    },
+                    Ctor {
+                        name: "app::Opt.Some".into(),
+                        r#type: pi(s1(), pi(Term::Bound { index: 0 }, opt_at(1))),
+                    },
+                ],
+            },
+        ]
+    );
+}
+
+/// `logic fn get(c: Credits) -> Nat { c.n }` and its use in
+/// `fn g(a: u32) -> u32 needs h: @(get(Credits { n: 4 }) === 8) { a }`:
+/// a field is the recursor's projection, a struct expression the
+/// constructor applied to its fields.
+#[test]
+fn a_logical_field_is_its_recursors_projection() {
+    use c::kernel as k;
+    let mut b = B::default();
+    let nat = b.nat();
+    let credits = b.adt("app::Credits");
+    let x = b.local("c", credits);
+    let base = b.lvar(x);
+    let field = b.logic(
+        nat,
+        Role::Term,
+        K::Field {
+            base: Box::new(base),
+            field: "n".into(),
+        },
+    );
+    let body = b.block(nat, vec![], Some(field));
+    let mut get = b.func("app::get", vec![(x, t::Mode::Val)], nat, body);
+    let t::DeclKind::Fn(f) = get.kind else {
+        unreachable!()
+    };
+    get.kind = t::DeclKind::LogicFn(f);
+    // The caller: `get(Credits { n: 4 }) === 8`.
+    let mut b = B::default();
+    let u32 = b.u32();
+    let nat = b.nat();
+    let prop = b.prop();
+    let credits = b.adt("app::Credits");
+    let a = b.local("a", u32);
+    let four = b.nat_lit(4);
+    let made = b.logic(
+        credits,
+        Role::Term,
+        K::Struct {
+            fields: vec![("n".into(), four)],
+            base: None,
+        },
+    );
+    let item = b.path("app::get");
+    let call = b.logic(
+        nat,
+        Role::Term,
+        K::Call {
+            callee: t::Callee {
+                item,
+                types: vec![],
+                logical: vec![],
+                impls: vec![],
+            },
+            args: vec![made],
+            needs: vec![],
+        },
+    );
+    let eight = b.nat_lit(8);
+    let is = b.op(prop, t::LogicOp::StrictEq, vec![call, eight]);
+    let h_ty = b.proof_of(is);
+    let h = b.local("h", h_ty);
+    let tail = b.copy(a);
+    let body = b.block(u32, vec![], Some(tail));
+    let mut g = b.func("app::g", vec![(a, t::Mode::Val)], u32, body);
+    fn_decl(&mut g).needs = vec![t::Need {
+        local: h,
+        mode: t::Mode::Val,
+        ty: h_ty,
+        after: None,
+    }];
+    let p = checks(&[logical_adt(false), get, g]);
+    let d = &p
+        .definitions
+        .iter()
+        .find(|d| d.name == "app::get")
+        .expect("defined");
+    let credits = || k::c("app::Credits", &[]);
+    let value = c::Tm::Lam {
+        domain: Box::new(credits()),
+        body: Box::new(k::apps(
+            k::c("app::Credits.rec", &[1]),
+            [
+                c::Tm::Lam {
+                    domain: Box::new(credits()),
+                    body: Box::new(k::c("Nat", &[])),
+                },
+                c::Tm::Lam {
+                    domain: Box::new(k::c("Nat", &[])),
+                    body: Box::new(c::Tm::Bound { i: 0 }),
+                },
+                c::Tm::Bound { i: 0 },
+            ],
+        )),
+    };
+    assert_eq!(d.value, k::lower_closed(&value).unwrap());
+    let sig = &p.fns.iter().find(|f| f.0 == "app::g").unwrap().1;
+    let made = k::app(k::c("app::Credits.mk", &[]), k::nat(4));
+    let want = k::eq(
+        k::c("Nat", &[]),
+        k::app(k::c("app::get", &[]), made),
+        k::nat(8),
+    );
+    assert_eq!(sig.needs[0].ty, c::LogicalTy::Ty { r#type: want });
+}
+
+/// `logic fn get(o: Opt<Nat>) -> Nat { match o { Opt::Some(x) => x,
+/// other => 0 } }`: a `match` in logic is the recursor, one minor premise
+/// per constructor in declaration order, each from the first arm that
+/// covers it; a binding of the whole value is the constructor at the
+/// fields.
+#[test]
+fn a_logic_match_is_the_recursor() {
+    use c::kernel as k;
+    let mut b = B::default();
+    let nat = b.nat();
+    let opt_path = b.path("app::Opt");
+    let opt = b.ty(t::Ty::Adt {
+        path: opt_path,
+        args: vec![nat],
+        indices: vec![],
+    });
+    let o = b.local("o", opt);
+    let x = b.local("x", nat);
+    let other = b.local("other", opt);
+    let xp = b.bind(x);
+    let some = b.pat(
+        opt,
+        t::PatKind::Variant {
+            variant: "Some".into(),
+            fields: vec![xp],
+        },
+    );
+    let xv = b.lvar(x);
+    let arm1 = b.arm(some, None, xv);
+    let op = b.bind(other);
+    let zero = b.nat_lit(0);
+    let arm2 = b.arm(op, None, zero);
+    let scrutinee = b.lvar(o);
+    let m = b.match_(nat, scrutinee, vec![arm1, arm2]);
+    let body = b.block(nat, vec![], Some(m));
+    let mut get = b.func("app::get", vec![(o, t::Mode::Val)], nat, body);
+    let t::DeclKind::Fn(f) = get.kind else {
+        unreachable!()
+    };
+    get.kind = t::DeclKind::LogicFn(f);
+    let p = checks(&[logical_adt(true), get]);
+    let d = &p
+        .definitions
+        .iter()
+        .find(|d| d.name == "app::get")
+        .expect("defined");
+    let nat = || k::c("Nat", &[]);
+    let opt = || k::app(k::c("app::Opt", &[]), nat());
+    // None: `other` is `Opt.None Nat`, and the body is 0.
+    let none = c::Tm::LetE {
+        ty: Box::new(opt()),
+        value: Box::new(k::app(k::c("app::Opt.None", &[]), nat())),
+        body: Box::new(k::nat(0)),
+    };
+    let some = c::Tm::Lam {
+        domain: Box::new(nat()),
+        body: Box::new(c::Tm::Bound { i: 0 }),
+    };
+    let value = c::Tm::Lam {
+        domain: Box::new(opt()),
+        body: Box::new(k::apps(
+            k::c("app::Opt.rec", &[1]),
+            [
+                nat(),
+                c::Tm::Lam {
+                    domain: Box::new(opt()),
+                    body: Box::new(nat()),
+                },
+                none,
+                some,
+                c::Tm::Bound { i: 0 },
+            ],
+        )),
+    };
+    assert_eq!(d.value, k::lower_closed(&value).unwrap());
+}
+
+/// `#[derive(Logical)] enum Nats { Nil, Cons(Nat, Nats) }` and
+/// `logic fn head(l: Nats) -> Nat { match l { Nats::Cons(h, _) => h,
+/// _ => 0 } }`: the minor premise of a recursive constructor takes an
+/// induction hypothesis after its fields.
+#[test]
+fn a_logic_match_on_a_recursive_type_skips_the_hypothesis() {
+    use c::kernel as k;
+    let mut b = B::default();
+    let nat = b.nat();
+    let nats = b.adt("app::Nats");
+    let path = b.path("app::Nats");
+    let field = |name: &str, ty| t::FieldDecl {
+        name: name.into(),
+        ty,
+        public: true,
+    };
+    let decl = t::TypedDecl {
+        path,
+        paths: b.paths.clone(),
+        file: 0,
+        node: NodeId(0),
+        tys: b.tys.clone(),
+        terms: vec![],
+        kind: t::DeclKind::Enum(t::EnumDecl {
+            type_params: vec![],
+            variants: vec![
+                ("Nil".into(), vec![]),
+                ("Cons".into(), vec![field("0", nat), field("1", nats)]),
+            ],
+            logical: true,
+            copy: true,
+            linear: false,
+            drops: false,
+            drop: None,
+        }),
+    };
+    let l = b.local("l", nats);
+    let h = b.local("h", nat);
+    let hp = b.bind(h);
+    let wild = b.pat(nats, t::PatKind::Wild);
+    let cons = b.pat(
+        nats,
+        t::PatKind::Variant {
+            variant: "Cons".into(),
+            fields: vec![hp, wild],
+        },
+    );
+    let hv = b.lvar(h);
+    let arm1 = b.arm(cons, None, hv);
+    let rest = b.pat(nats, t::PatKind::Wild);
+    let zero = b.nat_lit(0);
+    let arm2 = b.arm(rest, None, zero);
+    let scrutinee = b.lvar(l);
+    let m = b.match_(nat, scrutinee, vec![arm1, arm2]);
+    let body = b.block(nat, vec![], Some(m));
+    let mut head = b.func("app::head", vec![(l, t::Mode::Val)], nat, body);
+    let t::DeclKind::Fn(f) = head.kind else {
+        unreachable!()
+    };
+    head.kind = t::DeclKind::LogicFn(f);
+    let p = checks(&[decl, head]);
+    let d = &p
+        .definitions
+        .iter()
+        .find(|d| d.name == "app::head")
+        .expect("defined");
+    let (nat, nats) = (|| k::c("Nat", &[]), || k::c("app::Nats", &[]));
+    let lam = |d: c::Tm, b: c::Tm| c::Tm::Lam {
+        domain: Box::new(d),
+        body: Box::new(b),
+    };
+    // Cons: fun (h: Nat) (t: Nats) (ih: Nat) => h
+    let cons = lam(nat(), lam(nats(), lam(nat(), c::Tm::Bound { i: 2 })));
+    let value = lam(
+        nats(),
+        k::apps(
+            k::c("app::Nats.rec", &[1]),
+            [lam(nats(), nat()), k::nat(0), cons, c::Tm::Bound { i: 0 }],
+        ),
+    );
+    assert_eq!(d.value, k::lower_closed(&value).unwrap());
+}
+
+/// `struct Account { bal: u32, credits: Credits }` with `Credits` logical,
+/// and `fn open(a: u32) -> Account { Account { bal: a, credits: Credits {
+/// n: 3 } } }`: the logical field is a term of the struct value.
+#[test]
+fn a_logical_field_of_a_runtime_struct_is_a_term() {
+    use c::kernel as k;
+    let mut b = B::default();
+    let u32 = b.u32();
+    let credits = b.adt("app::Credits");
+    let path = b.path("app::Account");
+    let account_decl = t::TypedDecl {
+        path,
+        paths: b.paths.clone(),
+        file: 0,
+        node: NodeId(0),
+        tys: b.tys.clone(),
+        terms: vec![],
+        kind: t::DeclKind::Struct(t::StructDecl {
+            locals: vec![],
+            type_params: vec![],
+            indices: vec![],
+            fields: vec![
+                t::FieldDecl {
+                    name: "bal".into(),
+                    ty: u32,
+                    public: true,
+                },
+                t::FieldDecl {
+                    name: "credits".into(),
+                    ty: credits,
+                    public: true,
+                },
+            ],
+            tuple: false,
+            logical: false,
+            copy: false,
+            linear: false,
+            drops: false,
+            drop: None,
+        }),
+    };
+    let mut b = B::default();
+    let u32 = b.u32();
+    let credits = b.adt("app::Credits");
+    let account = b.adt("app::Account");
+    let a = b.local("a", u32);
+    let three = b.nat_lit(3);
+    let made = b.logic(
+        credits,
+        Role::Term,
+        K::Struct {
+            fields: vec![("n".into(), three)],
+            base: None,
+        },
+    );
+    let bal = b.copy(a);
+    let value = b.e(
+        account,
+        K::Struct {
+            fields: vec![("bal".into(), bal), ("credits".into(), made)],
+            base: None,
+        },
+    );
+    let body = b.block(account, vec![], Some(value));
+    let open = b.func("app::open", vec![(a, t::Mode::Val)], account, body);
+    let p = checks(&[logical_adt(false), account_decl, open]);
+    let s = p.structs.iter().find(|s| s.name == "app::Account").unwrap();
+    assert_eq!(
+        s.fields[1].1,
+        c::Ty::Logical {
+            ty: c::LogicalTy::Ty {
+                r#type: k::c("app::Credits", &[])
+            }
+        }
+    );
+    let text = format!("{:?}", body_of(&p, "app::open"));
+    assert!(text.contains("app::Credits.mk"), "{text}");
+}
+
+/// `#[derive(Logical)] enum Nats { Nil, Cons(Nat, Nats) }`.
+fn nats_decl() -> t::TypedDecl {
+    let mut b = B::default();
+    let nat = b.nat();
+    let nats = b.adt("app::Nats");
+    let path = b.path("app::Nats");
+    let field = |name: &str, ty| t::FieldDecl {
+        name: name.into(),
+        ty,
+        public: true,
+    };
+    t::TypedDecl {
+        path,
+        paths: b.paths,
+        file: 0,
+        node: NodeId(0),
+        tys: b.tys,
+        terms: vec![],
+        kind: t::DeclKind::Enum(t::EnumDecl {
+            type_params: vec![],
+            variants: vec![
+                ("Nil".into(), vec![]),
+                ("Cons".into(), vec![field("0", nat), field("1", nats)]),
+            ],
+            logical: true,
+            copy: true,
+            linear: false,
+            drops: false,
+            drop: None,
+        }),
+    }
+}
+
+/// `logic fn len(l: Nats) -> Nat { match l { Nats::Cons(_, t) => len(t) + 1,
+/// _ => 0 } }`: a structural recursive call is the recursor's induction
+/// hypothesis for the field (`logic.fn.total.nested`).
+#[test]
+fn a_structural_recursive_call_is_the_induction_hypothesis() {
+    use c::kernel as k;
+    let mut b = B::default();
+    let nat = b.nat();
+    let nats = b.adt("app::Nats");
+    let l = b.local("l", nats);
+    let tl = b.local("t", nats);
+    let wild = b.pat(nat, t::PatKind::Wild);
+    let tp = b.bind(tl);
+    let cons = b.pat(
+        nats,
+        t::PatKind::Variant {
+            variant: "Cons".into(),
+            fields: vec![wild, tp],
+        },
+    );
+    let item = b.path("app::len");
+    let arg = b.lvar(tl);
+    let call = b.logic(
+        nat,
+        Role::Term,
+        K::Call {
+            callee: t::Callee {
+                item,
+                types: vec![],
+                logical: vec![],
+                impls: vec![],
+            },
+            args: vec![arg],
+            needs: vec![],
+        },
+    );
+    let one = b.nat_lit(1);
+    let plus = b.op(nat, t::LogicOp::Add, vec![call, one]);
+    let arm1 = b.arm(cons, None, plus);
+    let rest = b.pat(nats, t::PatKind::Wild);
+    let zero = b.nat_lit(0);
+    let arm2 = b.arm(rest, None, zero);
+    let scrutinee = b.lvar(l);
+    let m = b.match_(nat, scrutinee, vec![arm1, arm2]);
+    let body = b.block(nat, vec![], Some(m));
+    let mut len = b.func("app::len", vec![(l, t::Mode::Val)], nat, body);
+    let t::DeclKind::Fn(f) = len.kind else {
+        unreachable!()
+    };
+    len.kind = t::DeclKind::LogicFn(f);
+    let p = checks(&[nats_decl(), len]);
+    let d = &p
+        .definitions
+        .iter()
+        .find(|d| d.name == "app::len")
+        .expect("defined");
+    let (nat, nats) = (|| k::c("Nat", &[]), || k::c("app::Nats", &[]));
+    let lam = |d: c::Tm, b: c::Tm| c::Tm::Lam {
+        domain: Box::new(d),
+        body: Box::new(b),
+    };
+    // Cons: fun (h: Nat) (t: Nats) (ih: Nat) => ih + 1
+    let cons = lam(
+        nat(),
+        lam(
+            nats(),
+            lam(
+                nat(),
+                k::nat_op("Nat.add", c::Tm::Bound { i: 0 }, k::nat(1)),
+            ),
+        ),
+    );
+    let value = lam(
+        nats(),
+        k::apps(
+            k::c("app::Nats.rec", &[1]),
+            [lam(nats(), nat()), k::nat(0), cons, c::Tm::Bound { i: 0 }],
+        ),
+    );
+    assert_eq!(d.value, k::lower_closed(&value).unwrap());
+}
+
+/// `fn k() -> i32 { prove!(<goal>); 0 }`, the goal built over literals.
+fn proving_closed(goal: impl FnOnce(&mut B) -> Expr) -> t::TypedDecl {
+    let mut b = B::default();
+    let i32 = b.i32();
+    let goal = goal(&mut b);
+    let p_ty = b.proof_of(goal.clone());
+    let prove = b.logic(p_ty, Role::Proof, K::Prove(Box::new(goal)));
+    let zero = b.int(0);
+    let body = b.block(i32, vec![t::Stmt::Expr(prove)], Some(zero));
+    b.func("app::k", vec![], i32, body)
+}
+
+/// A closed condition with no fact for it is computed: its decider's
+/// reflection lemma at `Eq.refl true` (`elab.hole`).
+#[test]
+fn a_closed_condition_is_proved_by_computation() {
+    let d = proving_closed(|b| {
+        let prop = b.prop();
+        let (two, three) = (b.nat_lit(2), b.nat_lit(3));
+        let lt = b.op(prop, t::LogicOp::Lt, vec![two, three]);
+        let (four, four2) = (b.nat_lit(4), b.nat_lit(4));
+        let eq = b.op(prop, t::LogicOp::Eq, vec![four, four2]);
+        b.op(prop, t::LogicOp::And, vec![lt, eq])
+    });
+    let p = checks(&[d]);
+    let c::Stmt::LetE { value, .. } = body_of(&p, "app::k") else {
+        panic!("a fact")
+    };
+    let c::Tm::App { a, .. } = value else {
+        panic!("And.intro of two lemmas")
+    };
+    let mut f = &**a;
+    while let c::Tm::App { f: g, .. } = f {
+        f = g;
+    }
+    assert_eq!(f, &c::kernel::c("Nat.beq.sound", &[]));
+}
+
+/// A closed condition that is false is computed too, and the checker
+/// rejects it.
+#[test]
+fn a_false_closed_condition_is_reported() {
+    let d = proving_closed(|b| {
+        let prop = b.prop();
+        let (three, two) = (b.nat_lit(3), b.nat_lit(2));
+        b.op(prop, t::LogicOp::Lt, vec![three, two])
+    });
+    let mut p = elaborated(&[d]).after(c::prelude());
+    let e = fill_holes(&mut p).expect_err("false");
+    assert_eq!(e.rule, c::error::Rule::ElabHole);
+}
+
+/// `prove!(3 != 4)`: a negated comparison is refuted by its decider.
+#[test]
+fn a_closed_inequality_is_proved_by_computation() {
+    let d = proving_closed(|b| {
+        let prop = b.prop();
+        let (three, four) = (b.nat_lit(3), b.nat_lit(4));
+        b.op(prop, t::LogicOp::Ne, vec![three, four])
+    });
+    let p = checks(&[d]);
+    let c::Stmt::LetE { value, .. } = body_of(&p, "app::k") else {
+        panic!("a fact")
+    };
+    let mut f = value;
+    while let c::Tm::App { f: g, .. } = f {
+        f = g;
+    }
+    assert_eq!(f, &c::kernel::c("Nat.beq.refute", &[]));
+}
+
+/// `prove!(12 & 10 == 8 && (5 ^ 3) | 1 == 7)`: bit operations on `Nat` are
+/// the kernel's, and compute. (Shifts are stated with the standard library's
+/// `pow`; source-runs/shift-results.prvb runs them.)
+#[test]
+fn nat_bit_operations_compute() {
+    use t::LogicOp as O;
+    let d = proving_closed(|b| {
+        let (prop, nat) = (b.prop(), b.nat());
+        let eq = |b: &mut B, l: Expr, r: u64| {
+            let r = b.nat_lit(r);
+            b.op(prop, O::Eq, vec![l, r])
+        };
+        let (x, y) = (b.nat_lit(12), b.nat_lit(10));
+        let and = b.op(nat, O::BitAnd, vec![x, y]);
+        let first = eq(b, and, 8);
+        let (x, y, z) = (b.nat_lit(5), b.nat_lit(3), b.nat_lit(1));
+        let xor = b.op(nat, O::BitXor, vec![x, y]);
+        let or = b.op(nat, O::BitOr, vec![xor, z]);
+        let second = eq(b, or, 7);
+        b.op(prop, O::And, vec![first, second])
+    });
+    checks(&[d]);
+}
+
+/// `fn g(b: i32) -> i32 needs h: @(!b === (b & b) | (b ^ b)) { b }`: on
+/// `Int` the bit operations are the prelude's two's complement ones.
+#[test]
+fn int_bit_operations_are_the_preludes() {
+    use c::kernel as k;
+    use t::LogicOp as O;
+    let mut b = B::default();
+    let (i32, prop) = (b.i32(), b.prop());
+    let int = b.ty(t::Ty::IntLogic);
+    let x = b.local("b", i32);
+    let m: Vec<Expr> = (0..5).map(|_| b.model(x, int)).collect();
+    let [m0, m1, m2, m3, m4] = <[Expr; 5]>::try_from(m).unwrap();
+    let not = b.op(int, O::Complement, vec![m0]);
+    let and = b.op(int, O::BitAnd, vec![m1, m2]);
+    let xor = b.op(int, O::BitXor, vec![m3, m4]);
+    let or = b.op(int, O::BitOr, vec![and, xor]);
+    let goal = b.op(prop, O::StrictEq, vec![not, or]);
+    let h_ty = b.proof_of(goal);
+    let h = b.local("h", h_ty);
+    let tail = b.copy(x);
+    let body = b.block(i32, vec![], Some(tail));
+    let mut d = b.func("app::g", vec![(x, t::Mode::Val)], i32, body);
+    fn_decl(&mut d).needs = vec![t::Need {
+        local: h,
+        mode: t::Mode::Val,
+        ty: h_ty,
+        after: None,
+    }];
+    let p = checks(&[d]);
+    let mb = k::int_model(32, true, "b");
+    let rhs = k::nat_op(
+        "Int.lor",
+        k::nat_op("Int.land", mb.clone(), mb.clone()),
+        k::nat_op("Int.xor", mb.clone(), mb.clone()),
+    );
+    let expected = k::eq(k::c("Int", &[]), k::app(k::c("Int.lnot", &[]), mb), rhs);
+    let sig = &p.fns.iter().find(|f| f.0 == "app::g").unwrap().1;
+    assert_eq!(sig.needs[0].ty, c::LogicalTy::Ty { r#type: expected });
+}
+
+/// `#[attr(Lang { item: "intrinsic.add.wrapping.u32" })] fn wrapping_add(a: u32, b: u32) -> u32;`
+/// is the core's wrapping addition, with no body (`core.check.intrinsic`);
+/// an item at another type, or a `gives`, is refused.
+#[test]
+fn a_language_item_binds_a_primitive() {
+    let make = |item: &str| {
+        let mut b = B::default();
+        let u32 = b.u32();
+        let (x, y) = (b.local("a", u32), b.local("b", u32));
+        let tail = b.copy(x);
+        let body = b.block(u32, vec![], Some(tail));
+        let mut d = b.func(
+            "std::wrapping_add",
+            vec![(x, t::Mode::Val), (y, t::Mode::Val)],
+            u32,
+            body,
+        );
+        let t::DeclKind::Fn(f) = &mut d.kind else {
+            unreachable!()
+        };
+        f.body = None;
+        f.attrs.lang = Some(item.into());
+        d
+    };
+    let p = checks(&[make("intrinsic.add.wrapping.u32")]);
+    let sig = &p.fns.iter().find(|f| f.0 == "std::wrapping_add").unwrap().1;
+    assert_eq!(
+        sig.intrinsic,
+        Some(c::Intrinsic::Arith {
+            op: c::ArithOp::Add,
+            mode: c::OpMode::Wrapping
+        })
+    );
+    for item in [
+        "intrinsic.add.wrapping.i32",
+        "intrinsic.add.sideways.u32",
+        "pow2",
+    ] {
+        let d = make(item);
+        let ds = std::slice::from_ref(&d);
+        assert!(elaborate_program(&env(ds), ds).is_err(), "{item}");
+    }
+}

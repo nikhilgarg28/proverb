@@ -1,0 +1,12 @@
+{
+  "question": "Are `needs`, `take`, `by`, `perm` and `derive` ordinary names outside their one position?",
+  "spec": [
+    "syntax.lex.contextual"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn needs(perm: u32) -> u32 {\n    let take = perm;\n    let by = take;\n    let derive = by;\n    derive\n}\n"
+  }
+}

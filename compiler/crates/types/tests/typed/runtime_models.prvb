@@ -1,0 +1,36 @@
+// A run-time struct's or enum's model stays the projection
+// `<S<A..> as Model>::M` over its run-time arguments (RFC 0044 T6); its
+// fields, variant payloads and patterns are read at their models.
+use std::logical::ModelOf;
+
+enum Opt<T> { No, Yes(T) }
+
+struct R<T> { start: T, end: T }
+
+logic fn step(b: ModelOf<R<u8>>, item: ModelOf<Opt<u8>>) -> Prop {
+    item === Opt::Yes(b.start) && b.start < b.end
+}
+
+logic fn get(item: ModelOf<Opt<u32>>) -> Nat {
+    match item {
+        Opt::Yes(x) => x,
+        Opt::No => 0,
+    }
+}
+
+logic fn make(n: Nat) -> ModelOf<R<u8>> {
+    R { start: n, end: n + 1 }
+}
+
+fn run(r: R<u32>, o: Opt<u32>) -> u32 needs(@(r.start < r.end), @(get(o) === 1)) { 0 }
+
+struct Pair<T>(T, T);
+
+logic fn pair(n: Nat) -> ModelOf<Pair<u8>> {
+    Pair(n, n)
+}
+
+logic fn first(p: ModelOf<Pair<u8>>) -> Nat {
+    let Pair(a, _) = p;
+    a
+}

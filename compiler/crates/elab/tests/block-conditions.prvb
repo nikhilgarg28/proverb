@@ -5,7 +5,7 @@ fn choose(value: u32) -> u32 {
         reached = true;
     }
     let selected = match value {
-        h: 42 if { if { reached } { prove(value === 42) by h; false } else { true } } => 0u32,
+        42 if { if { reached } { false } else { true } } => 0u32,
         h: 42 => { prove(value === 42) by h; value },
         _ => 0u32,
     };

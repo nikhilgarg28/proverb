@@ -1,0 +1,353 @@
+/-!
+# Chapter 13 core, as specified: syntax
+
+This is the core of `spec/13-core.md` as the chapter writes it, not the
+representation the compiler uses today. It is the reference that the
+compiler's core and the executable Lean checker are brought back to
+(`issues/core-conformance.md`, step 1).
+
+The core does not define logical terms or their types
+(`core.syntax.terms`): it is parametric in them. `Tm` is the type of terms
+and `LT` the type of logical types; `CoreSpec.Logic` gives what the rules
+take from the kernel.
+
+Two forms of the chapter's grammar are not here, because the chapter gives
+no rule that fixes what they mean (`lean/LOG.md`, "The chapter 13
+relations"):
+
+- the closure value `|x: M T, ..; y: A, ..| s`: `core.check.closure` does
+  not give a closure a type or say how the places it mentions are checked
+  at the call it is passed to (`issues/undesigned-areas.md`);
+- the tuple of places `(p, ..)`: a component of a tuple that an accessor
+  yields is written as the field `x.0` of the hold's name.
+-/
+namespace Proverb.CoreSpec
+
+/-- `M ::= val | & | &mut` (`core.syntax.types`). -/
+inductive Mode where
+  | val
+  | shr
+  | mut
+  deriving Repr, DecidableEq, Inhabited
+
+/-- The length of an array type: a literal or a const parameter
+(`core.syntax.types`). -/
+inductive Len where
+  | lit (n : Nat)
+  | param (name : String)
+  deriving Repr, DecidableEq, Inhabited
+
+/-- Runtime types (`core.syntax.types`). A struct, enum or union is applied
+to types and to logical indices, which are terms. `logical` is a logical
+type in a field or parameter position. -/
+inductive CTy (Tm LT : Type) where
+  /-- `size` marks `usize`/`isize`: the target's width, a type of its own
+  (source identities are retained, `core.syntax.types`). -/
+  | int (width : Nat) (signed : Bool) (size : Bool)
+  | bool
+  | char
+  | float (width : Nat)
+  | ptr (target : CTy Tm LT)
+  | array (elem : CTy Tm LT) (len : Len)
+  | slice (elem : CTy Tm LT)
+  | str
+  | tuple (elems : List (CTy Tm LT))
+  | named (name : String) (args : List (CTy Tm LT)) (indices : List Tm)
+  /-- `fn(M T, ..) -> T`; the modes and the types are lists of one length. -/
+  | fnPtr (modes : List Mode) (params : List (CTy Tm LT)) (ret : CTy Tm LT)
+  | externFn (params : List (CTy Tm LT)) (ret : CTy Tm LT)
+  /-- `I::N<T, U..; u..; t..>`, with the receiver first (`core.ty.assoc`). -/
+  | assoc (trait name : String) (args : List (CTy Tm LT)) (indices : List Tm)
+  | never
+  | param (name : String)
+  | logical (ty : LT)
+  deriving Inhabited
+
+/-- A constant operand (`core.syntax.places`, `core.check.literal`). An
+integer constant carries its mathematical value and its resolved type. -/
+inductive Const where
+  | int (value : Int) (width : Nat) (signed : Bool) (size : Bool)
+  | bool (value : Bool)
+  | char (scalar : Nat)
+  /-- `()`, the value of the empty tuple: what a function with no runtime
+  result returns. -/
+  | unit
+  /-- A string literal, as UTF-8 text: of the unsized type `str`, so only
+  the initializer of a static, never an operand (`core.check.static`). -/
+  | str (value : String)
+  deriving Repr, DecidableEq, Inhabited
+
+mutual
+/-- `p` of `core.syntax.places`. A tuple component is the field named by its
+position. -/
+inductive Place (Tm LT : Type) where
+  /-- A local, or a name bound by `hold`. -/
+  | loc (x : String)
+  | stat (x : String)
+  | field (p : Place Tm LT) (f : String)
+  /-- `p[o; t]`; `t` proves `o` is in bounds. -/
+  | elem (p : Place Tm LT) (index : Operand Tm LT) (proof : Tm)
+  /-- `p[o..o; t]`; `t` proves the range is in bounds. -/
+  | range (p : Place Tm LT) (lo hi : Operand Tm LT) (proof : Tm)
+  /-- `p@V`, the payload of variant `V`. -/
+  | payload (p : Place Tm LT) (variant : String)
+/-- `o ::= copy p | move p | c | fn g<T..; t..>`. -/
+inductive Operand (Tm LT : Type) where
+  | copy (p : Place Tm LT)
+  | move (p : Place Tm LT)
+  | const (c : Const)
+  | fnAddr (g : String) (types : List (CTy Tm LT)) (indices : List Tm)
+end
+
+/-- `arg ::= o | &p | &mut p`. -/
+inductive Arg (Tm LT : Type) where
+  | val (o : Operand Tm LT)
+  | shr (p : Place Tm LT)
+  | mut (p : Place Tm LT)
+  /-- `&(p, ..)`: a tuple of places lent by `&` (`core.check.place-tuple`,
+  RFC 0024). -/
+  | shrs (ps : List (Place Tm LT))
+  /-- `&mut (p, ..)` -/
+  | muts (ps : List (Place Tm LT))
+
+/-- `a ::= t | k | &k | &mut k | &p | &mut p` (`core.syntax.places`): a
+logical argument is a term, a permission variable by value or borrowed, or
+a permission held in a place, borrowed. -/
+inductive LArg (Tm LT : Type) where
+  | term (t : Tm)
+  | perm (k : String) (mode : Mode)
+  | place (p : Place Tm LT) (exclusive : Bool)
+
+/-- What a call names before its own generic arguments: a declared
+function, a primitive operation (which has a signature in `D` like a
+function, `core.check.prim`), or a member of a trait for a full trait
+application, receiver first (`core.check.trait`). -/
+inductive Callee (Tm LT : Type) where
+  | fn (g : String)
+  | member (trait : String) (args : List (CTy Tm LT)) (m : String)
+
+/-- `f ::= g<T..; t..> | I::m<T..; t..>`. -/
+structure Target (Tm LT : Type) where
+  callee : Callee Tm LT
+  types : List (CTy Tm LT) := []
+  indices : List Tm := []
+
+/-- `r` of `core.syntax.statements`, without the closure. -/
+inductive RVal (Tm LT : Type) where
+  | use (o : Operand Tm LT)
+  /-- `f(arg..; a..) -> (x..) apart (t..)`; a primitive operation
+  `op(o..; t..)` is a call of its signature. -/
+  | call (f : Target Tm LT) (args : List (Arg Tm LT)) (largs : List (LArg Tm LT))
+      (binds : List String) (apart : List Tm)
+  /-- `call o(arg..)` -/
+  | callPtr (o : Operand Tm LT) (args : List (Arg Tm LT))
+  /-- `S { f = o, .. ; f = t, .. }` -/
+  | struct (ty : CTy Tm LT) (fields : List (String × Operand Tm LT)) (logical : List (String × Tm))
+  /-- `S::V(o..; t..)` -/
+  | variant (ty : CTy Tm LT) (v : String) (fields : List (Operand Tm LT)) (logical : List Tm)
+  | tuple (elems : List (Operand Tm LT))
+  /-- `[o, ..]`, with the element type, which an empty array does not show. -/
+  | array (elem : CTy Tm LT) (elems : List (Operand Tm LT))
+  /-- `[o; n]` -/
+  | repeated (o : Operand Tm LT) (n : Nat)
+  /-- `len(&p)` (`core.check.len`). -/
+  | len (p : Place Tm LT)
+
+/-- `s` of `core.syntax.statements`. -/
+inductive Stmt (Tm LT : Type) where
+  /-- `var x: T; s` -/
+  | var (x : String) (ty : CTy Tm LT) (rest : Stmt Tm LT)
+  /-- `p := r; s` -/
+  | assign (p : Place Tm LT) (r : RVal Tm LT) (rest : Stmt Tm LT)
+  /-- `let x := t; s`, with the type the kernel checks `t` against. -/
+  | letE (x : String) (ty : LT) (value : Tm) (rest : Stmt Tm LT)
+  /-- `take k := p; s` -/
+  | take (k : String) (p : Place Tm LT) (rest : Stmt Tm LT)
+  /-- `put p := k; s` -/
+  | put (p : Place Tm LT) (k : String) (rest : Stmt Tm LT)
+  /-- `unpack p; s` -/
+  | unpack (p : Place Tm LT) (rest : Stmt Tm LT)
+  /-- `destruct p; s` -/
+  | destruct (p : Place Tm LT) (rest : Stmt Tm LT)
+  /-- `pack p using (t..); s` -/
+  | pack (p : Place Tm LT) (proofs : List Tm) (rest : Stmt Tm LT)
+  /-- `case o of { V(x..) => s | V => s | .. }`, by value on an enum tag or
+  a bool. The fact that the scrutinee is `V` is bound to `h` in each arm. An
+  arm with a binder list (`some xs`, even `V()`) moves `o`; `V =>` (`none`)
+  leaves it (RFC 0034). -/
+  | case (o : Operand Tm LT) (h : String) (arms : List (String × Option (List String) × Stmt Tm LT))
+  /-- `case M p of { V => s | .. }`, on the tag of a place, `M` being `&` or
+  `&mut`; the payload is `p@V` in each arm. -/
+  | casePlace (exclusive : Bool) (p : Place Tm LT) (h : String) (arms : List (String × Stmt Tm LT))
+  /-- `select p as V using t; s` -/
+  | select (p : Place Tm LT) (v : String) (proof : Tm) (rest : Stmt Tm LT)
+  /-- `join J[x -> v, ..](y: A, ..) = body in rest` -/
+  | join (j : String) (listed : List (String × String)) (params : List (String × LT))
+      (body : Stmt Tm LT) (rest : Stmt Tm LT)
+  /-- `jump J(t..)`; a permission parameter is passed as a variable. -/
+  | jump (j : String) (args : List (LArg Tm LT))
+  /-- `loop L[x -> v, ..](y: A := t, ..) exit [x -> w, ..](z: A, ..) { body }; rest` -/
+  | loop (l : String) (listed : List (String × String)) (params : List (String × LT))
+      (inits : List (LArg Tm LT)) (exitListed : List (String × String))
+      (exitParams : List (String × LT)) (body : Stmt Tm LT) (rest : Stmt Tm LT)
+  | continue (l : String) (args : List (LArg Tm LT))
+  | break (l : String) (args : List (LArg Tm LT))
+  /-- `return (o; t..)` -/
+  | ret (o : Operand Tm LT) (gives : List (LArg Tm LT))
+  /-- `return places (p..; t..)` -/
+  | retPlaces (ps : List (Place Tm LT)) (gives : List (LArg Tm LT))
+  /-- `abort &k`: the permission `k`, of the root type `Abort`, borrowed
+  (`ops.abort.authority`, `core.check.abort`). -/
+  | abort (k : String)
+  /-- `absurd t`: `t` proves `False`, so no run reaches this point
+  (`core.check.absurd`, `logic.unreachable`). -/
+  | absurd (t : Tm)
+  /-- `end x; s` -/
+  | endE (x : String) (rest : Stmt Tm LT)
+  /-- `clear p; s` (RFC 0032): the plain value in `p` ends; `p` is moved-out. -/
+  | clear (p : Place Tm LT) (rest : Stmt Tm LT)
+  /-- `hold x = M p apart (t..); s` -/
+  | hold (x : String) (exclusive : Bool) (p : Place Tm LT) (apart : List Tm) (rest : Stmt Tm LT)
+  /-- `hold x = f(arg..; a..) -> (y..) apart (t..); s` -/
+  | holdCall (x : String) (f : Target Tm LT) (args : List (Arg Tm LT)) (largs : List (LArg Tm LT))
+      (binds : List String) (apart : List Tm) (rest : Stmt Tm LT)
+  /-- `release x -> (z..); s` -/
+  | release (x : String) (binds : List String) (rest : Stmt Tm LT)
+  /-- `enter v := f(&x) -> (key, pin); s` -/
+  | enter (v : String) (f : Target Tm LT) (x : String) (key pin : String) (rest : Stmt Tm LT)
+
+/-- A parameter of a `needs` block: a pure logical parameter, or a
+permission with its mode (`core.syntax.functions`). A function that takes a
+permission by `&mut` may give it back at another type
+(`core.check.call`, RFC 0023 E6); `after` is that type. -/
+structure NeedsParam (LT : Type) where
+  name : String
+  mode : Mode := .val
+  ty : LT
+  perm : Bool := false
+  after : Option LT := none
+
+/-- A bound `I<U..>`: a trait and its arguments after the receiver, which
+may name the bounded parameter and the others in scope (`core.check.trait`). -/
+structure Bound (Tm LT : Type) where
+  trait : String
+  args : List (CTy Tm LT) := []
+  deriving Inhabited
+
+instance {Tm LT : Type} : Coe String (Bound Tm LT) := ⟨fun trait => { trait }⟩
+
+/-- A type parameter with the traits that bound it. -/
+structure TyParam (Tm LT : Type) where
+  name : String
+  bounds : List (Bound Tm LT) := []
+  /-- Marked `?Discard` (`types.param.discard`): no `drop` exists for it. -/
+  maybeLinear : Bool := false
+  /-- Bounded `Copy` (`types.param.copy`): its values may be copied
+  (`core.check.generic`). -/
+  copy : Bool := false
+
+/-- `R ::= val T | & T | &mut T | (B T, ..)` (`core.syntax.functions`): an
+owned result, or the places an accessor yields, each with its mode. `& T` is
+one place. -/
+inductive Result (Tm LT : Type) where
+  | owned (ty : CTy Tm LT)
+  | places (components : List (Bool × CTy Tm LT))
+
+/-- The root permission types (`perm.root`, RFC 0003): declared by the
+specification, not by a program. -/
+inductive RootPerm where
+  | abort | heap | globals
+  deriving Repr, DecidableEq, Inhabited
+
+/-- A binary arithmetic or bitwise operation. -/
+inductive ArithOp where
+  | add | sub | mul | div | rem | shl | shr | and | or | xor
+  deriving Repr, DecidableEq, Inhabited
+
+inductive CmpOp where
+  | eq | ne | lt | le | gt | ge
+  deriving Repr, DecidableEq, Inhabited
+
+/-- How a primitive operation meets a result it cannot represent
+(`core.check.prim`): a proved one takes a proof that it does not happen, a
+wrapping one gives the result modulo `2^width`, and an overflowing one gives
+that result and whether it differs from the exact one. No primitive tests
+at run time and none aborts (`ops.no-test`, RFC 0003). -/
+inductive OpMode where
+  | proved | wrapping | overflowing
+  deriving Repr, DecidableEq, Inhabited
+
+/-- The operations on an integer's `W`-bit representation
+(`ops.int.bit-methods`, `ops.int.rotate`): counts return `u32`; a rotation
+takes a `u32` count; all are total. -/
+inductive BitsOp where
+  | countOnes | countZeros | leadingZeros | trailingZeros | rotateLeft | rotateRight | swapBytes
+  deriving Repr, DecidableEq, Inhabited, BEq
+
+/-- An integer of width `W` to or from `[u8; W/8]`, least or most
+significant byte first (`ops.int.bytes`). -/
+inductive BytesOp where
+  | toLe | toBe | fromLe | fromBe
+  deriving Repr, DecidableEq, Inhabited, BEq
+
+/-- The primitive operation a bodyless function is (`core.check.prim`).
+Elaboration sets it from the standard library item's language attribute,
+and erasure maps it to the machine operation; nothing reads a function's
+name to find it. -/
+inductive Intrinsic where
+  | arith (op : ArithOp) (mode : OpMode)
+  | cmp (op : CmpOp)
+  | not
+  | neg (mode : OpMode)
+  | convert (mode : OpMode)
+  /-- `drop<T>(move p)` (`core.ctx.drop`): ends a whole value of a type that
+  is `Discard` and not plain. -/
+  | drop
+  /-- A total operation on an integer's bits (`ops.int.bit-methods`,
+  `ops.int.rotate`). -/
+  | bits (op : BitsOp)
+  /-- An integer to or from its bytes (`ops.int.bytes`). -/
+  | bytes (op : BytesOp)
+  deriving Repr, DecidableEq, Inhabited
+
+/-- The operation takes a proof that its result is exact. -/
+def Intrinsic.proved : Intrinsic → Bool
+  | .arith _ .proved | .neg .proved | .convert .proved => true
+  | _ => false
+
+/-- `fn f<a: I + .., y: A..>(x: M T, ..; z: A, ..) -> (R; w: A, ..)`
+(`core.syntax.functions`). A function that implements `Scope::enter` or
+`Scope::exit` says so (`core.check.enter`), and so does a function with the
+C ABI (`core.check.fn-address`, `core.check.foreign`). -/
+structure FnSig (Tm LT : Type) where
+  typeParams : List (TyParam Tm LT) := []
+  generic : List (String × LT) := []
+  params : List (String × Mode × CTy Tm LT) := []
+  needs : List (NeedsParam LT) := []
+  ret : Result Tm LT := .owned (.tuple [])
+  /-- The name of the result in `gives`. -/
+  result : String := "result"
+  gives : List (String × LT) := []
+  scopeEnter : Bool := false
+  scopeExit : Bool := false
+  cAbi : Bool := false
+  /-- The `drop` of a `Drop` implementation (`core.check.drop-def`). -/
+  dropDef : Bool := false
+  /-- Marked `#[attr(Erase)]` (`fn.erase`, RFC 0023): checked by
+  `core.check.erase`, and its calls are removed at run time. -/
+  erased : Bool := false
+  /-- The primitive operation the function is, which has no body
+  (`core.check.prim`). -/
+  intrinsic : Option Intrinsic := none
+
+/-- The name `final x` has in a `gives` block (`core.syntax.functions`). -/
+def finalName (x : String) : String := "final " ++ x
+
+/-- A call of an erased function, whose runtime result is `()`: the call
+assigns a local of type `()`, which then ends (RFC 0023; the core's one
+call form, `core.check.call`). -/
+def Stmt.erasedCall {Tm LT : Type} (binds : List String) (g : Target Tm LT) (largs : List (LArg Tm LT))
+    (rest : Stmt Tm LT) : Stmt Tm LT :=
+  .var "unit" (.tuple []) (.assign (.loc "unit") (.call g [] largs binds []) (.endE "unit" rest))
+
+end Proverb.CoreSpec

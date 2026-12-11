@@ -1,0 +1,41 @@
+use std::perm::{Fungible as Agreement, Asset, Deed};
+
+#[derive(!Discard)]
+perm CapturedRight<R: ?Discard + Charter>(key: Asset<R>) {
+    count: Nat,
+    owned: Deed<R>(key, R::empty()),
+    evidence: @(count === 42),
+}
+
+impl<R: ?Discard + Charter, key: Asset<R>> Agreement for CapturedRight<R>(key) {
+    logic fn same(value: &Self, other: &Self) -> @(snap!(value) === snap!(other)) {
+        rewrite value.count => 42 using value.evidence;
+        rewrite other.count => 42 using other.evidence;
+        _
+    }
+}
+
+impl Piece {
+    logic fn valid_split() -> @(Piece::valid(Piece::join(Piece::empty(), Piece::empty()))) {
+        rewrite Piece::valid(Piece::join(Piece::empty(), Piece::empty())) => (0 === 0)
+            using unfold!(Piece::valid(Piece::join(Piece::empty(), Piece::empty())));
+        _
+    }
+}
+
+logic fn count_is_42() -> @(42 === 42) { _ }
+
+fn main() -> u32 {
+    let (key, owned) = Deed<Piece>::create(
+        Piece::join(Piece::empty(), Piece::empty()), Piece::valid_split()
+    );
+    let (owned, second) = Deed<Piece>::split(Piece::empty(), Piece::empty(), owned);
+    let value: CapturedRight<Piece>(key) = CapturedRight { count: 42, owned, evidence: count_is_42() };
+    let other: CapturedRight<Piece>(key) = CapturedRight { count: 42, owned: second, evidence: count_is_42() };
+    let captured = <CapturedRight<Piece>(key) as Agreement>::same(&value, &other);
+    let repeated = CapturedRight::same(&value, &value);
+    let CapturedRight { count, owned: returned, evidence } = other;
+    let CapturedRight { count, owned, evidence } = value;
+    let valid = Deed<Piece>::validate(&owned);
+    42
+}

@@ -349,7 +349,7 @@ def checkFn (program : Program) (function : FnDecl) (code : Code)
   let core : Sym := {
     G := function.params.map fun p => (p.name,p.ty,.flat (.whole (.var ("#" ++ p.name)))),
     L := function.needs.map fun p => (p.name,p.ty.substIdx params),
-    P := function.needs.map fun p => ("token:" ++ p.name,Term.var ("#" ++ p.name)),
+    P := function.needs.map fun p => ("deed:" ++ p.name,Term.var ("#" ++ p.name)),
     facts := function.needsP.map (·.substMany params)}
   let state : State := {core,facts := core.facts.map fun term => {term,origin := .ambient}}
   let env : Env := {

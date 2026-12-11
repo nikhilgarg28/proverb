@@ -23,10 +23,10 @@ change before `pack`, and `pack` checks the equality again. The model
 checks a field only at `pack`, and a local of permission type at `put`.
 The rule should say which is meant.
 
-**3. The invariant on tokens needs a base case.** `perm.invariant` says the
-join of all tokens at a location is valid. With no tokens the join is
-`empty`, and `valid(empty)` is not one of the laws of `Resource`. The model
-states the invariant over locations that have at least one token. The
+**3. The invariant on deeds needs a base case.** `perm.invariant` says the
+join of all deeds at an asset is valid. With no deeds the join is
+`empty`, and `valid(empty)` is not one of the laws of `Charter`. The model
+states the invariant over assets that have at least one deed. The
 alternative is a fifth law. (It follows from the other four whenever any
 valid value exists.)
 
@@ -34,7 +34,7 @@ valid value exists.)
 `core.sound.statement` speaks of stuck states and of the ledger. A
 `!Discard` struct with no permission in it (a ticket, a protocol state)
 appears in neither: duplicating or dropping one reaches no stuck state and
-changes no token. The checker does reject both. Of the randomly generated
+changes no deed. The checker does reject both. Of the randomly generated
 programs that the checker rejected, only about a quarter reach a stuck state when run
 anyway; most of the rest are leaks and reuses of such values. Either the theorem
 gains a clause for them (each linear value is consumed exactly once along
@@ -84,9 +84,9 @@ needed no notion of permission state in the checker.
 
 **11. The core chapter has no rules for `using`.** Chapter 6 defines it,
 and chapter 13 was not extended. The model adds two statements: `lend`,
-which makes a fresh lifetime, binds a reference to a local, puts the token
+which makes a fresh lifetime, binds a reference to a local, puts the deed
 `Alive(k)` in `L`, and marks the local as lent; and `unlend`, which
-consumes the token and releases the local. A lent local can be read if lent
+consumes the deed and releases the local. A lent local can be read if lent
 shared and cannot be moved, assigned, borrowed by `&mut`, opened or ended.
 The surface `using` is `lend` at the start of its block and `unlend` before
 each exit. Chapter 13 needs these as rules, and a content form for "lent
@@ -95,7 +95,7 @@ for a lifetime" beside the existing `lent(M)` of parameters.
 **12. A lifetime's key must be new at every entry.** `ops.using.key` says
 the key is local to the block. It must also differ from every key made
 before, including by an earlier pass through the same statement in a loop.
-Otherwise a reference from an ended lifetime could be read with the token
+Otherwise a reference from an ended lifetime could be read with the deed
 of a later one that happens to have the same key. The model takes the key
 from its counter of fresh names. The rule should say "fresh".
 
@@ -128,10 +128,10 @@ sibling field's type mentions the field.
 two: "a release before the scope's exit" and "a scope's enter called as a
 function" each also called `exit` on a place whose scope had not been
 entered properly, so they stayed rejected with the rule removed. Both now
-consume the token with a trusted function instead.
+consume the deed with a trusted function instead.
 
-**16. Accepted core-semantics reconciliation.** The fifth resource law is
-`valid_empty`; the ledger invariant now includes empty locations. An
+**16. Accepted core-semantics reconciliation.** The fifth charter law is
+`valid_empty`; the ledger invariant now includes empty assets. An
 explicit enclosing !Discard obligation survives opening and field writes;
 `destruct` consumes it and leaves each field's obligation. Owned, unheld
 plain locals may lose availability at joins. Typed integer constants carry
@@ -145,13 +145,13 @@ fragment's representation of erased proof-field propositions; packing
 requires their proofs. `Box` retains the same relation between `val` and
 `own.value` without making the stored value an index of PointsTo.
 Accessor holds also retain borrowed permissions, so exit cannot consume a
-token while a dereference accessor still borrows it.
+deed while a dereference accessor still borrows it.
 
 `Identity.lean` separates logical cells from addresses and proves that
 zero-stride slots can share an address while having distinct identities.
 `WorldStep` strengthens the existing ledger projection with an issued-origin
 history; its theorems preserve validity and exclude reusing an origin after
-its tokens are gone. These are ghost definitions, not runtime counters.
+its deeds are gone. These are ghost definitions, not runtime counters.
 They do not constitute a refinement proof for the complete core checker or
 for every retyping, lending and allocator primitive.
 
@@ -219,10 +219,10 @@ Everything below is accepted by Lean's kernel with no `sorry` and no
 | File | Content |
 |---|---|
 | `Syntax.lean` | Types, terms, places, operands, statements, declarations |
-| `Check.lean` | The checker as a total function: `move`, `copy`, assignment, `take`, `put`, `unpack`, `pack`, calls with `&` and `&mut` and permission arguments, `&mut` of a part of a whole place, steps, `case` on enums and on `bool`, loops, `return`, `end`, holds of paths and of accessor calls, `release`, `enter` and the pinned token, element and range places, `len`, function pointers, statics |
+| `Check.lean` | The checker as a total function: `move`, `copy`, assignment, `take`, `put`, `unpack`, `pack`, calls with `&` and `&mut` and permission arguments, `&mut` of a part of a whole place, steps, `case` on enums and on `bool`, loops, `return`, `end`, holds of paths and of accessor calls, `release`, `enter` and the pinned deed, element and range places, `len`, function pointers, statics |
 | `Dyn.lean` | The interpreter as a total function with a step budget; stuck states reported with a reason |
-| `Ledger.lean` | For every `Resource`: Create, Split, Join and Update preserve the token invariant; Validate and Validate-two follow from it; so does any sequence of rules |
-| `AuthSet.lean` | The arena's authoritative-set resource satisfies every law of `Resource`, including associativity; the updates for inserting and removing a key are frame-preserving; a fragment beside the full set proves its key is live |
+| `Ledger.lean` | For every `Charter`: Create, Split, Join and Update preserve the deed invariant; Validate and Validate-two follow from it; so does any sequence of rules |
+| `AuthSet.lean` | The arena's authoritative-set charter satisfies every law of `Charter`, including associativity; the updates for inserting and removing a key are frame-preserving; a fragment beside the full set proves its key is live |
 | `MemSound.lean` | Soundness for a small language of its own: a straight-line program of memory operations that a permission checker accepts is never stuck when run by the interpreter's primitives, and with no permission left at the end nothing is leaked |
 | `Memory.lean` | Each memory primitive of the interpreter, called with the permission its contract needs, is not stuck, and leaves the heap in agreement with the permissions its contract gives |
 | `Litmus.lean` | 158 programs in the core with required verdicts; each accepted one is run |
@@ -243,12 +243,12 @@ tests notice an unsound checker.
 | A precondition is checked at the call | 1 | 0 |
 | A postcondition is checked at `return` | 1 | 0 |
 | A lent local may not go out of scope | 0 at first, 1 after the program was corrected | 2 |
-| Reading through a reference needs its lifetime's token | 2 | 0 |
+| Reading through a reference needs its lifetime's deed | 2 | 0 |
 | A loop is checked knowing nothing of the locals it changes | 0 at first, 1 after a program was added | 0: no random program states a fact about a loop's variable |
 | Nothing overlapping a held place is used against the hold | 6 | 1 |
 | An element place needs its bound | 3 | 19 |
-| The pinned token is passed by value only to its scope's `exit` | 2 | 0 |
-| `release` needs the token to have been passed to `exit` | 0 at first, 1 after the program was corrected | 0 |
+| The pinned deed is passed by value only to its scope's `exit` | 2 | 0 |
+| `release` needs the deed to have been passed to `exit` | 0 at first, 1 after the program was corrected | 0 |
 | Two `&mut` arguments are apart | 3 | 0 |
 | A field a sibling's type mentions is not passed by `&mut` while whole | 1 | 0 |
 | A function implementing `Scope::enter` is called only by `enter` | 0 at first, 1 after the program was corrected | 0 |
@@ -407,7 +407,7 @@ lifetime library, function pointers, fixed-width constants and zero-sized
 payloads. This does not extend source elaboration to every core construct.
 
 Still outside this fragment: proof terms and the independent Rust kernel,
-generic source permissions/resources, nested dependent places, accessor
+generic source permissions/charters, nested dependent places, accessor
 bodies and passing a hold out of an accessor, fractional/region retyping,
 and a whole-core ownership/refinement theorem. Existing small memory
 soundness theorems and the new ghost identity lemmas must not be described
@@ -589,7 +589,7 @@ stale captures, wrong model types, missing bodies, invalid certificates, mixed
 legacy premises and function addresses. The suite passes 289/289 fixtures.
 Omitting certificate checking makes six rejection tests fail; the mutation was
 restored. The existing random generator does not yet produce this metadata.
-Generic/member witnesses, resources and full model construction remain open.
+Generic/member witnesses, charters and full model construction remain open.
 
 
 ## Abstract runtime model certificates
@@ -716,7 +716,7 @@ model/evidence binders, and fresh-read availability. Moves preserve old captures
 while consuming readability. Erasing the plan recovers the original obligation.
 The JSON adapter rejects unsupported metadata rather than dropping it, and its
 comparison checks exact contexts rather than only verdicts. Branch joins,
-nested source scopes, aggregate/resource models and loops remain outside this
+nested source scopes, aggregate/charter models and loops remain outside this
 plan. Seven additional litmus cases and plan/kernel/adapter rejection tests
 cover these boundaries; this is not a source-to-core preservation theorem.
 
@@ -819,7 +819,7 @@ nominal identity or omitting argument Sort checks makes rejection tests fail.
 Ordinary and generic JSON exports preserve model origins through one shared
 serializer, with an adapter round-trip test. The plan adapter now accepts the
 represented struct declarations and constructor rvalues. Enums, associated and
-indexed models, recursive/custom models and partial resource availability remain
+indexed models, recursive/custom models and partial charter availability remain
 unsupported. Fixed helper tests and source-certificate rechecking supplement
 the comparisons; no source-preservation theorem is claimed.
 
@@ -1147,3 +1147,278 @@ new address. The same lifetime key indexes the result, so End excludes a
 live read of the projected view. The model assumes the original Read
 premise. It does not establish arbitrary user model representations, caller
 possession of a permission, or preservation by source elaboration.
+
+## Chapter 13 as relations (`Proverb/CoreSpec`)
+
+Step 1 of `issues/core-conformance.md`. `CoreSpec.Syntax` is the core of
+chapter 13 as the spec writes it (one contract per function, one `step`
+form, no lifetimes or holes), not the syntax `Check.lean` runs on.
+`CoreSpec.Context` gives what the rules stand on: the logic the core is
+parametric in (`Logic`), the declarations (`Decls`), the contexts
+(`State`), how a place is read and written, and when two places are apart.
+`CoreSpec.Rules` states `D; J; G; L |- s : R` as the inductive relation
+`Checks`, one constructor per rule. `CoreSpec.Lemmas` inverts the place
+rules. `CoreSpec.Examples` instantiates a toy logic and proves, for each
+group of rules below, one accepted program and the planted mistake beside
+it:
+
+| Rules | Accepted | Rejected |
+|---|---|---|
+| `core.check.call`, `core.check.return` | a permission passed by value once | passed twice; only borrowed, so left in `L` at `return` |
+| `core.check.unpack`, `.take`, `.put`, `.pack` | a permission taken from a field and put back before `pack` | `pack` with the field moved-out |
+| `core.check.move`, `.destruct`, `.end` | a struct taken apart, each field moved | a field moved out of a whole struct |
+| `core.check.element`, `.apart`, `.call.part` | two elements by `&mut` with a proof the indices differ | the same call without the proof |
+
+The relation covers every statement form of `core.syntax.statements`
+except the closure value, and every rule of "Checking statements" except
+`core.check.closure`.
+
+### The executable checker
+
+`CoreSpec.Exec.checkFn` decides `FnChecks` for a logic and declarations
+whose judgements are decided by an `Oracle`. Each function is named after
+the relation it decides. What the relation chooses and the syntax does not
+write, the checker computes: fresh variables are `%n`; the locals that merge
+as unavailable at a join point are those that differ at some jump to it,
+and at a loop head the least set stable under checking the body.
+`CoreSpec.ExecExamples` runs it on the programs of `CoreSpec.Examples`: the
+verdict, and the rejecting rule, match what is proved there. That the
+checker implies the relation is not proved; it is wanted before the checker
+replaces `Check.lean`.
+
+### What the litmus corpus uses that chapter 13 does not
+
+`lake env lean --run CoreCensus.lean` counts the departures of
+`issues/core-conformance.md` over the 1450 litmus programs. On 2026-12-08,
+132 programs use only forms of chapter 13. Of the rest, 1123 use a form or
+a contract that step 2 removes (deed step forms 356, `deedContract` 254,
+`typedPostcondition` 396, primitive operations as their own form 393), 715
+rest on search or matching that step 3 replaces with terms (`let` 227,
+logical arguments of a call 579, loops with no head signature 85, arms that
+merge with no join point 104), and 26 use a lifetime intrinsic (step 4).
+So the model's checker cannot be compared with `CoreSpec.Exec` by
+translating programs: for nine programs in ten the translation would have
+to do the work of steps 2 to 4. The count is the measure of those steps,
+and it reaches 1450 when they are done.
+
+### The checker over the proof kernel
+
+`CoreSpec.Kernel` instantiates the logic with `Proverb.ProofKernel`:
+`L |- t : A` closes `t` and `A` over `L` as a telescope and asks Lean's
+kernel. A term is a kernel term with named variables of `L` and the struct
+forms `t.f`, a struct value and `t{f := v}`, lowered to the projections and
+constructor of the product `RuntimeModel` gives a struct. An integer
+constant is its bounded snapshot, with the range proof by the recursor at
+one size for every gap. Represented so far: `bool`, integers, structs
+without type parameters or indices. A permission's snapshot is the unit.
+Everything else has a logical type nothing inhabits, so a proof about it is
+rejected.
+
+`CoreSpec.Deeds` states the six deed rules (`perm.rules`,
+`perm.rules.validate-two.borrowed`) as step signatures. A charter is its
+carrier with a witness of `LogicalWitness.charterInterface`; the deed type
+is indexed by carrier, witness, asset and stake; `Asset` is an opaque
+family. `core.check.step` checks them with no deed form in the core.
+
+A permission record `perm Name(indices) { values; fields }` gives two
+steps (`core.syntax.steps`): `Name::new` consumes its permission fields and
+gives the record with a proof that its snapshot holds the values;
+`Name::open` consumes the record and gives the fields at the values of its
+snapshot. The snapshot of a record is its logical values. A value's type
+may mention the indices only, for now. Lending one field of a borrowed
+record is question 5 of `issues/core-conformance-stages.md`.
+
+`CoreSpecKernelTests.lean` checks thirty-one programs whose proofs are
+kernel terms at `return`, at a call and at a step, each accepted program
+beside a planted mistake: a field's value, an integer constant, a struct
+value, a `needs` proof; for deeds, over the litmus programs' charter of
+`bool`, split and join, create, validate, update and validate-two, with
+half a deed returned as the whole, a deed used twice, deeds of two assets
+joined, one deed passed twice to validate-two, and equal stakes; a deed
+dropped, which is accepted because `Deed` is not `!Discard`, beside a
+linear permission dropped; and a permission record built, taken apart,
+taken apart twice, and returned in place of its field. Seen to fail: with
+`hasType` always true, the rejections of a wrong proof are accepted.
+
+Two permission types are equal when the kernel converts their indices
+pairwise (`core.check.step`: "equal the declared type given the proofs in
+scope"); an equality that needs a proof is a `cast`. Over the one-point
+charter this makes every stake equal to every other, so the deed examples
+use the charter of `bool`.
+
+`CoreSpec.DeedLitmus` writes fourteen of the model's litmus generators for
+deeds, `deedStepProgram`, `deedPairProgram`, `deedCallProgram`,
+`runtimeDeedProgram`, `deedResultProgram`, `deedTransferProgram`,
+`deedRecordProgram`, `exclusiveRecordFieldCases`,
+`runtimeDeedResultProgram`, `recordCallProgram`,
+`runtimeDeedInstanceProgram`, `recordCarrierProgram`,
+`sharedRecordProgram` and `genericDeedCallProgram`, in
+chapter 13 form, case for case and statement for statement. In the third a
+permission step has a body and a `deedContract`; here that contract is the
+step's one signature, and the body is checked as a function with no
+runtime parameters and the result `()` (reading 11 of
+`issues/core-relations-readings.md`), against the steps declared before
+it. `CoreSpecKernelTests.lean` runs the model's checker on the model's
+programs and `CoreSpec.Kernel` on these: all 122 get the same verdict, and
+each rejection has the same cause (a consumed deed, a borrowed deed passed
+by value, another asset or stake, a name already bound, a proof or an index
+the kernel rejects, a step that calls itself, a step with no body, the
+address of a step or of a function with a contract). In the fourth a
+runtime function takes and gives a deed: the model's `runtimeCall` deed
+step is a call. Two of its nine cases have no chapter 13 form: one plants
+the model's erased return in a runtime function, and one gives the entry
+a deed contract, which no rule of the chapter concerns. In the fifth a step
+gives a logical value with its deed or its proof; one case, again the
+erased return, has no chapter 13 form. In the sixth the model's `transfer`
+with index equalities is `cast` on a deed. In the seventh the model's
+local record of deeds is a local of a struct type whose field is a
+permission, and its `declare`, `put`, `take`, `pack`, `unpack` and `move`
+deed steps are the chapter's own statements; one case is rewritten,
+because `unpack` of a moved-out local is a destination in chapter 13 and
+not a mistake. In the eighth the model's `borrow`, `borrowMut` and
+`release` deed steps on the deed fields of a packed local record are
+`hold x = & p`, `hold x = &mut p` and `release x`. In the ninth a runtime
+function returns data, a logical value, its proof and a deed, and the
+model's `runtimeReturn` deed step is `return`. In the tenth a call moves
+a linear record together with the deed its caller keeps in a local record
+of deeds, also where the record is `Wrapped<T>`. In the eleventh and
+twelfth a function and a record take a type parameter `R: Charter`. A
+type parameter in scope is the logical variable `R : Type` and its bound
+is the variable `R::Charter`, of the type of the trait's logical members
+and laws at `R`; a type argument replaces the two by its snapshot type and
+by what its implementation gives (readings 13 and 14 of
+`issues/core-relations-readings.md`). In the thirteenth a generic
+function reads a record by `&` with a loan of the deed field of its
+owner's record of deeds, under `case`, `loop`, `break`, `continue`, an
+early `return` and `abort`; a loan is a `hold` of the field and its use
+is the logical argument `& x`. One of its fifteen cases is left out: both
+arms of a `case` release a hold made before it, which the model accepts
+and the relation rejects (reading 15). In the fourteenth a permission
+step with a body takes a type parameter `R: Charter` and a second one
+calls it at its own parameter. The deed generators not converted rest on
+what later stages replace or on an open question: `packedPermissionProgram`
+and the permission port cases lend one field of a `perm` record held as a
+variable (question 5 of `issues/core-conformance-stages.md`), and the
+proof cases (`deedRequiredProofCases`, `deedLoopProofCases` and the like)
+use `typedPostcondition` and required proofs (stages D to F). This is the agreement step 1 of
+`issues/core-conformance.md` asks for, on the first programs converted;
+the rest of the corpus follows as each stage converts its generators.
+
+`CoreSpec.Export` gives a `Kernel.Program` one JSON form, the externally
+tagged form serde derives, for comparing the compiler's core with this
+checker (question 7 of `issues/core-conformance-stages.md`). The instances
+are derived, except the term family's, where the deriving handler fails on
+the mutual family. `CoreSpecKernelTests.lean` writes each of the 122
+programs as text, reads it back, and asks for the same JSON and the same
+result with the same message; with the reader made to drop the
+implementations, 32 programs fail. `export chapter13 <dir>` writes the
+corpus to `litmus-chapter13/`: `prelude.json` holds what every program
+shares (the deed rules, the `Charter` vocabulary, the two witnesses) and
+each program's file holds its own declarations after the prelude's, with
+this checker's verdict and message. `Charter`, its `join` and `valid`, and
+the witnesses for `bool` and the unit are kernel definitions named once,
+so a term mentions them by name; inlined, the corpus was 64 MB, and named
+it is under 1 MB. `compiler/crates/core/src/chapter13.rs` reads the form
+into Rust types, and its test reads every file and writes it back to the
+same JSON. CI regenerates the directory and fails if it changed.
+
+The 31 programs that `CoreSpecKernelTests.lean` checked against an
+expected rule are now `CoreSpec.KernelLitmus`, a library module, so the
+export writes them too: `litmus-chapter13/` has 153 programs.
+`compiler/crates/core/src/chapter13/` ports this checker to Rust over the
+Rust proof kernel (`kernel.rs` for `CoreSpec.Kernel`, `context.rs` for
+`CoreSpec.Context`, `check.rs` for `CoreSpec.Exec`, function for
+function), and its test asks for this checker's verdict and message on
+every program. All 153 agree.
+
+This is stage A of `issues/core-conformance-stages.md`. Still to come:
+enums, sequences, pointers, a permission field whose type depends on a
+value of its record, and the runtime members of traits.
+
+### How the contexts are represented
+
+- `G` maps a name to a type, an `Access` and a content. `Access` is how the
+  name is held: owned, `lent(M)` for a parameter or hold name, or the modes
+  of the components of a tuple an accessor yields.
+- An open content records each field's type and whether the enclosing
+  obligation is outstanding. `unpack` of a whole place leaves it
+  outstanding, `destruct` consumes it, and `unpack` of a moved-out place
+  opens a destination that has none (`core.check.unpack`,
+  `core.check.construct`).
+- `L` is two lists: pure variables, and permission variables with a type, a
+  snapshot term and, for a permission the `needs` block lends, its mode. A
+  permission passed by `&mut` keeps its name and gets a fresh snapshot,
+  which is what `final k` names.
+- A place is resolved before it is used: each index operand is evaluated to
+  a term. Holds and the overlap rule work on resolved places, so a path is
+  fixed at the hold (`core.check.hold`).
+- A `&mut` argument's final content is a fresh variable chosen when the
+  argument is checked. The write of that variable to the place is done when
+  the call returns, or at `release` for the hold of an accessor call. So a
+  call and the hold of an accessor call share one rule for arguments
+  (`Passes`).
+- Writing inside a whole value replaces a whole part and composes
+  `Logic.withPart` along the path (`core.check.call.part`). Moving out of,
+  opening, or taking from a part of a whole value has no derivation, which
+  is how "requires `unpack` first" and the limits on element places are
+  stated.
+- The places whose variant a `case` arm or a `select` fixed are a list of
+  resolved places in the state. A write to a place forgets what was known
+  of it and of its parts.
+
+### Readings taken where the chapter leaves a choice
+
+Each is a question in `issues/core-relations-readings.md`. The relation
+takes the least committal reading:
+
+1. No closure value, and no tuple-of-places form.
+2. `case M p` is given for `&` and `&mut` only.
+3. In a `case` by value, an arm that binds nothing leaves the operand
+   unmoved, also when the operand is `move p`.
+4. A local that merges as unavailable is chosen at the join point and is
+   moved-out in its body; a jump may arrive with it in any state.
+5. A permission the `needs` block lends must have the same snapshot at
+   every jump to one join point.
+6. A permission by `&mut` to a step may come back at another type; to a
+   call it keeps its type.
+7. `[o; n]` needs a `Copy` operand unless `n` is 1.
+8. In an accessor, the proofs of `return places` are checked after the
+   holds that pass to the caller are released, with a fresh variable for
+   each `&mut` component.
+9. "Storage reached through a permission held by `&` or `&mut`" is storage
+   an accessor yields while borrowing a permission the `needs` block lends.
+10. `return` accepts a local that `end` would accept.
+
+### What stating the rules forced
+
+- A pinned deed leaves through `exit` alone, so `exit`'s call is its own
+  case of `RValOk` rather than an ordinary call with a side condition.
+- The chapter's `G[p@Vi -> ti.payload]` cannot be a new entry of `G`: `G`
+  maps locals. The payload is read through the whole place at
+  `t.payload`, and the arm records that the variant is known.
+- `core.check.put` and `core.check.pack` need type equality "given
+  proofs". The relation takes it from the logic as `conv` and `convTy`; the
+  chapter does not say which judgement of the kernel this is.
+
+Still open in step 1: the agreement check of `Check.lean` against these
+relations on the litmus corpus, and the proof that an executable checker
+implies `Checks`.
+
+## 2026-12-09: erased functions in place of permission steps (stage C, RFC 0023)
+
+`CoreSpec` no longer has `step` or `StepSig`. `FnSig.erased` marks an
+erased function; a call of one is the core's one call form, assigning a
+local of type `()` that then ends (`Stmt.erasedCall`), and `LArgsOk` keeps
+the pinned permission out of it in every mode. `FnChecks` adds
+`ErasedSig` and `ErasedBody` for an erased function, and `ErasedAcyclic`
+states that a program's erased functions call each other with no cycle,
+in place of "only steps declared before". The deed rules and the
+functions a permission record declares are trusted erased functions.
+`Decls` gains `erasable` (logical, `()`, or a struct of erasable fields)
+and `root`. The Rust port (`compiler/crates/core/src/chapter13/erase.rs`)
+follows message for message on all 161 programs.
+
+What stating it forced: an erased call needs a place for its `()` result,
+since chapter 13 has no call statement without one; and the body rule
+allows locals of type `()` for that reason. Both are noted for RFC 0023's
+core section.

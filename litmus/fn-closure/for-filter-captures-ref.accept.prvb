@@ -2,10 +2,11 @@
 //~ spec: fn.closure.move.needs
 
 fn pick(xs: &Vec<User>, allowed: &Set<Id>) -> u32 {
-    using (xs, allowed) = (xs.lend(), allowed.lend());
-    let mut total = 0;
-    for u in xs.iter().filter(move |u| allowed.contains(&u.id)) {
-        total += u.score;
+    using (xs.lend(), allowed.lend()) as (xs, allowed) {
+        let mut total = 0;
+        for u in xs.iter().filter(move |u| allowed.contains(&u.id)) {
+            total += u.score;
+        }
+        total
     }
-    total
 }

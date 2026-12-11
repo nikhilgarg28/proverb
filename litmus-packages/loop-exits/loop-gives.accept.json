@@ -1,0 +1,13 @@
+{
+  "question": "Does `loop` take a `gives`, proved at each `break`?",
+  "spec": [
+    "ops.loop.gives"
+  ],
+  "rfc": "0040",
+  "issue": "issues/loop-exits.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn pos(i: u32) needs(@(i > 0)) {}\nfn f() {\n    let mut i = 0;\n    let _ # (e) = loop gives(@(i > 0)) {\n        i = i + 1;\n        if i > 0 { break; }\n    };\n    pos(i)#(e);\n}\n"
+  }
+}
