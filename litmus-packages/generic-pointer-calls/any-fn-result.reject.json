@@ -10,6 +10,6 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "a function pointer type in the body mentions `S`"
+    "contains": "holds `S` where a call passes it by value"
   }
 }
