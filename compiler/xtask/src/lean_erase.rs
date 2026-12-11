@@ -338,7 +338,7 @@ pub fn canonical(
     use proverb_erase::chapter13::{Checked13, erase_with};
     let located = |e: proverb_erase::Error| format!("{e} at {:?}", e.path);
     let checked = Checked13::new(program).map_err(located)?;
-    let ir = erase_with(&checked, policy, 1).map_err(located)?;
+    let ir = erase_with(&checked, proverb_target::Target::LITTLE_64, policy, 1).map_err(located)?;
     Canon { p: &ir }.program()
 }
 
