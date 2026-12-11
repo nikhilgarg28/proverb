@@ -57,10 +57,7 @@ impl Emit<'_> {
             // A zero-sized type has no C declaration; by the layout rule it
             // has size 0 and alignment 1. `layout_assertions` checks the
             // others against the rule where the C compiler lays them out.
-            Operand::SizeOf(t) if self.p.zero_sized(t) => "UINT64_C(0)".into(),
-            Operand::AlignOf(t) if self.p.zero_sized(t) => "UINT64_C(1)".into(),
-            Operand::SizeOf(t) => format!("((uint64_t)sizeof({}))", c_type(t)),
-            Operand::AlignOf(t) => format!("((uint64_t)_Alignof({}))", c_type(t)),
+            Operand::SizeOf(t) | Operand::AlignOf(t) => layout_word(self.p, o, t),
             Operand::Function(id) => c_function(id),
             Operand::Integer { .. } => constant(o),
             Operand::U32(n) => format!("UINT32_C({n})"),
@@ -333,10 +330,7 @@ impl Emit<'_> {
                     Operand::Bool(_) => Type::Bool,
                     Operand::Char(_) => Type::Char,
                     Operand::Unit => Type::Unit,
-                    Operand::SizeOf(_) | Operand::AlignOf(_) => Type::Integer {
-                        bits: 64,
-                        signed: false,
-                    },
+                    Operand::SizeOf(_) | Operand::AlignOf(_) => self.p.usize_type(),
                     _ => unreachable!(),
                 };
                 TypeId(self.p.types.iter().position(|t| *t == ty).unwrap())
@@ -565,5 +559,21 @@ pub(super) fn constant(o: &Operand) -> String {
         } else {
             format!("{}INT{bits}_C({value})", if signed { "" } else { "U" })
         }
+    }
+}
+
+/// `SizeOf(t)` or `AlignOf(t)` as a `usize` of the program's target. A
+/// zero-sized type has no C declaration; by the layout rule it has size 0
+/// and alignment 1. `layout_assertions` checks the others against the rule
+/// where the C compiler lays them out.
+pub(crate) fn layout_word(p: &proverb_erase::Program, o: &Operand, t: TypeId) -> String {
+    let bits = p.pointer_bits();
+    let size = matches!(o, Operand::SizeOf(_));
+    if p.zero_sized(t) {
+        format!("UINT{bits}_C({})", u8::from(!size))
+    } else if size {
+        format!("((uint{bits}_t)sizeof({}))", c_type(t))
+    } else {
+        format!("((uint{bits}_t)_Alignof({}))", c_type(t))
     }
 }

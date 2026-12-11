@@ -389,13 +389,15 @@ fn build_chapter13(
             })
             .map_err(|e| Failure::new(902, e, "Use a defined, ordinary main returning unit or u32, with no arguments or caller obligations."))?;
         executable = timings
-            .measure("chapter13-erase", || entry.erase(policy, options.threads))
+            .measure("chapter13-erase", || {
+                entry.erase(options.target, policy, options.threads)
+            })
             .map_err(unsupported)?;
         (executable.program(), Some(executable.entry()))
     } else {
         ordinary = timings
             .measure("chapter13-erase", || {
-                erase_with(&checked, policy, options.threads)
+                erase_with(&checked, options.target, policy, options.threads)
             })
             .map_err(unsupported)?;
         (&ordinary, None)

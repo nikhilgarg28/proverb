@@ -217,7 +217,7 @@ pub fn compare_core(root: &Path, corpus: Option<&Path>, evaluator_only: bool) ->
         use proverb_erase::chapter13 as ch13;
         let erase = |policy| {
             ch13::Checked13::new(program)
-                .and_then(|c| ch13::erase_with(&c, policy, 1))
+                .and_then(|c| ch13::erase_with(&c, proverb_target::Target::LITTLE_64, policy, 1))
                 .map_err(|e| e.to_string())
         };
         // Each policy whose program differs from those before it.

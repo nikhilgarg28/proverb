@@ -562,6 +562,7 @@ version = "0.0.0"
 dependencies = [
  "proverb-core",
  "proverb-erase",
+ "proverb-target",
 ]
 
 [[package]]
