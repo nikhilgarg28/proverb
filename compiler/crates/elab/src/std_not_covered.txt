@@ -1,7 +1,5 @@
-type std::lifetime::Lifetime	elaboration: a logical value of this type is not supported yet
 type std::lifetime::Ref	typed trees: a declaration with a logical or const parameter
 type std::lifetime::RefMut	typed trees: a declaration with a logical or const parameter
-type std::perm::Asset	typed trees: a declaration with bounds on its parameters
 trait std::ops::Index	uses: it uses `std::ops::Index::index`, which is not covered
 trait std::ops::IndexMut	uses: it uses `std::ops::Index`, which is not covered
 impl std::lifetime::Ref	typed trees: a declaration with a logical or const parameter
