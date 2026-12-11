@@ -1,0 +1,16 @@
+//~ exit 42
+// `S: Source<Item = u32>` fixes `S::Item`: the shared body of `duplicate`
+// copies `x` twice, and a supertrait's binding fixes it the same way.
+trait Source { type Item; fn get(&self) -> Item; }
+trait Wide: Source<Item = u32> {}
+struct Words {}
+impl Source for Words { type Item = u32; fn get(&self) -> u32 { 7 } }
+impl Wide for Words {}
+fn duplicate<S: Source<Item = u32>>(s: &S) -> (u32, u32) { let x = s.get(); (x, x) }
+fn widen<W: Wide>(w: &W) -> u32 { let x: u32 = w.get(); x }
+fn main() -> u32 {
+    let w = Words {};
+    let (a, b) = duplicate(&w);
+    let c = widen(&w);
+    if a == 7 && b == 7 && c == 7 { 42 } else { 1 }
+}

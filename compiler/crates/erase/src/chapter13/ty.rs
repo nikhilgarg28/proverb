@@ -134,66 +134,18 @@ impl Cx<'_> {
     /// `t` with the type parameters of `s` replaced and every associated type
     /// of a concrete receiver normalized; still a core type.
     pub(crate) fn close(&self, t: &Ty, s: &Subst) -> Ty {
-        self.norm(&t.subst(s, &[]))
+        self.close_in(t, s, &[])
     }
 
-    /// The implementation-given type for each associated type of a concrete
-    /// receiver (`Kernel::norm_ty`, without the logic the kernel carries).
-    fn norm(&self, t: &Ty) -> Ty {
-        let all = |ts: &[Ty]| ts.iter().map(|t| self.norm(t)).collect::<Vec<_>>();
-        match t {
-            Ty::Ptr { target } => Ty::Ptr {
-                target: Box::new(self.norm(target)),
-            },
-            Ty::Array { elem, len } => Ty::Array {
-                elem: Box::new(self.norm(elem)),
-                len: len.clone(),
-            },
-            Ty::Slice { elem } => Ty::Slice {
-                elem: Box::new(self.norm(elem)),
-            },
-            Ty::Tuple { elems } => Ty::Tuple { elems: all(elems) },
-            Ty::Named {
-                name,
-                args,
-                indices,
-            } => Ty::Named {
-                name: name.clone(),
-                args: all(args),
-                indices: indices.clone(),
-            },
-            Ty::FnPtr { modes, params, ret } => Ty::FnPtr {
-                modes: modes.clone(),
-                params: all(params),
-                ret: Box::new(self.norm(ret)),
-            },
-            Ty::ExternFn { params, ret } => Ty::ExternFn {
-                params: all(params),
-                ret: Box::new(self.norm(ret)),
-            },
-            Ty::Assoc {
-                r#trait,
-                name,
-                args,
-                indices,
-            } => {
-                let ts = all(args);
-                let given = ts.split_first().and_then(|(recv, rest)| {
-                    let (i, s) = self.impl_at(recv, r#trait, rest)?;
-                    c::kernel::lookup(&i.assoc_tys, name.as_str()).map(|u| u.subst(&s, &[]))
-                });
-                match given {
-                    Some(u) => self.norm(&u),
-                    None => Ty::Assoc {
-                        r#trait: r#trait.clone(),
-                        name: name.clone(),
-                        args: ts,
-                        indices: indices.clone(),
-                    },
-                }
-            }
-            _ => t.clone(),
+    /// [`Cx::close`] under the type parameters `scope`, whose bounds may
+    /// fix their associated types (`Kernel::norm_ty`, without the logic the
+    /// kernel carries).
+    pub(crate) fn close_in(&self, t: &Ty, s: &Subst, scope: &[c::TyParam]) -> Ty {
+        c::kernel::Impls {
+            program: self.p,
+            scope,
         }
+        .norm_ty(&t.subst(s, &[]))
     }
 
     /// The one implementation of `i` at the concrete receiver and

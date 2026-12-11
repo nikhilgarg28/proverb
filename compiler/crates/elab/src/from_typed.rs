@@ -117,13 +117,18 @@ pub struct Env {
     /// parameters' propositions over them, from which a call finds the
     /// arguments it leaves out.
     pub fn_proofs: BTreeMap<String, (Vec<String>, Vec<c::Tm>)>,
-    /// Each logic fn's type parameters with their bounds' traits, in
-    /// order, by its path: what a call passes before its arguments.
-    pub logic_generics: BTreeMap<String, Vec<(String, Vec<String>)>>,
+    /// Each logic fn's type parameters with their bounds' traits and the
+    /// associated types each bound fixes (`T: Tr<N = U>`), in order, by its
+    /// path: what a call passes before its arguments.
+    pub logic_generics: BTreeMap<String, Vec<LogicGeneric>>,
     /// Each trait's associated types, by its path: what a `where` bound
     /// naming it hides (`gen.trait.where`).
     pub trait_assocs: BTreeMap<String, Vec<String>>,
 }
+
+/// A logic fn's type parameter: its name and each bound's trait with the
+/// associated types that bound fixes.
+pub type LogicGeneric = (String, Vec<(String, Vec<String>)>);
 
 /// A trait's logical members as Core's interface (`TraitDecl.dictTy`): a
 /// logical structure `name` over the receiver `Self`, the trait's
@@ -316,7 +321,10 @@ impl Env {
                         .type_params
                         .iter()
                         .map(|q| {
-                            let bounds = q.bounds.iter().map(|b| d.path_of(b.r#trait).to_string());
+                            let bounds = q.bounds.iter().map(|b| {
+                                let fixed = b.bindings.iter().map(|(n, _)| n.clone());
+                                (d.path_of(b.r#trait).to_string(), fixed.collect())
+                            });
                             (q.name.clone(), bounds.collect())
                         })
                         .collect();
@@ -955,18 +963,7 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 .supertraits
                 .iter()
                 .filter(|b| tys.path(b.r#trait) != MODEL)
-                .map(|b| {
-                    Ok(c::Bound {
-                        r#trait: tys.path(b.r#trait),
-                        args: b
-                            .args
-                            .iter()
-                            .map(|a| tys.ty(d.node, *a))
-                            .collect::<R<_>>()?,
-                        // index parameters: not yet in the typed tree
-                        indices: vec![],
-                    })
-                })
+                .map(|b| tys.bound(d.node, b))
                 .collect::<R<Vec<_>>>()?;
             let iface = env.interfaces.get(&name);
             let inductive = match iface {
@@ -2173,6 +2170,21 @@ impl Types<'_> {
         }
     }
 
+    /// A bound with the associated types it fixes (`core.ty.assoc`).
+    fn bound(&self, node: t::NodeId, b: &t::TraitRef) -> R<c::Bound> {
+        Ok(c::Bound {
+            r#trait: self.path(b.r#trait),
+            args: b.args.iter().map(|a| self.ty(node, *a)).collect::<R<_>>()?,
+            // index parameters: not yet in the typed tree
+            indices: vec![],
+            bindings: b
+                .bindings
+                .iter()
+                .map(|(n, u)| Ok((n.clone(), self.ty(node, *u)?)))
+                .collect::<R<_>>()?,
+        })
+    }
+
     fn ty_params(&self, node: t::NodeId, ps: &[t::TyParam]) -> R<Vec<c::TyParam>> {
         ps.iter()
             .map(|p| {
@@ -2180,13 +2192,7 @@ impl Types<'_> {
                     .bounds
                     .iter()
                     .filter(|b| self.path(b.r#trait) != MODEL)
-                    .map(|b| {
-                        Ok(c::Bound {
-                            r#trait: self.path(b.r#trait),
-                            args: b.args.iter().map(|a| self.ty(node, *a)).collect::<R<_>>()?,
-                            indices: vec![],
-                        })
-                    })
+                    .map(|b| self.bound(node, b))
                     .collect::<R<Vec<_>>>()?;
                 Ok(c::TyParam {
                     name: p.name.clone(),

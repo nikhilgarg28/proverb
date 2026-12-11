@@ -612,13 +612,16 @@ pub struct NeedsParam {
 
 /// A bound `I<U..; t..>`: a trait, its arguments after the receiver and
 /// its logical indices, which may name the bounded parameter and the others
-/// in scope (`core.check.trait`). One with no arguments or indices is
-/// written as the trait's name; an empty list of either is left out.
+/// in scope (`core.check.trait`), and the associated types it fixes,
+/// `I<U.., N = V>` (`core.ty.assoc`). One with no arguments, indices or
+/// bindings is written as the trait's name; an empty list of any of them is
+/// left out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bound {
     pub r#trait: String,
     pub args: Vec<Ty>,
     pub indices: Vec<Tm>,
+    pub bindings: Vec<(String, Ty)>,
 }
 
 impl Bound {
@@ -627,6 +630,7 @@ impl Bound {
             r#trait: r#trait.into(),
             args: vec![],
             indices: vec![],
+            bindings: vec![],
         }
     }
 
@@ -637,16 +641,26 @@ impl Bound {
             r#trait: self.r#trait.clone(),
             args: self.args.iter().map(|t| t.subst(types, &[])).collect(),
             indices: self.indices.clone(),
+            bindings: self
+                .bindings
+                .iter()
+                .map(|(n, t)| (n.clone(), t.subst(types, &[])))
+                .collect(),
         }
     }
 
     /// The bound with type parameters replaced and terms substituted in its
-    /// arguments and indices.
+    /// arguments, indices and bindings.
     pub fn subst_all(&self, types: &[(String, Ty)], terms: &[(String, Tm)]) -> Bound {
         Bound {
             r#trait: self.r#trait.clone(),
             args: self.args.iter().map(|t| t.subst(types, terms)).collect(),
             indices: self.indices.iter().map(|t| t.subst(terms)).collect(),
+            bindings: self
+                .bindings
+                .iter()
+                .map(|(n, t)| (n.clone(), t.subst(types, terms)))
+                .collect(),
         }
     }
 }
@@ -672,16 +686,19 @@ impl From<String> for Bound {
 impl Serialize for Bound {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        if self.args.is_empty() && self.indices.is_empty() {
+        if self.args.is_empty() && self.indices.is_empty() && self.bindings.is_empty() {
             return s.serialize_str(&self.r#trait);
         }
-        let mut st = s.serialize_struct("Bound", 3)?;
+        let mut st = s.serialize_struct("Bound", 4)?;
         st.serialize_field("trait", &self.r#trait)?;
         if !self.args.is_empty() {
             st.serialize_field("args", &self.args)?;
         }
         if !self.indices.is_empty() {
             st.serialize_field("indices", &self.indices)?;
+        }
+        if !self.bindings.is_empty() {
+            st.serialize_field("bindings", &self.bindings)?;
         }
         st.end()
     }
@@ -699,6 +716,8 @@ impl<'de> Deserialize<'de> for Bound {
                 args: Vec<Ty>,
                 #[serde(default)]
                 indices: Vec<Tm>,
+                #[serde(default)]
+                bindings: Vec<(String, Ty)>,
             },
         }
         Ok(match Form::deserialize(d)? {
@@ -707,10 +726,12 @@ impl<'de> Deserialize<'de> for Bound {
                 r#trait,
                 args,
                 indices,
+                bindings,
             } => Bound {
                 r#trait,
                 args,
                 indices,
+                bindings,
             },
         })
     }

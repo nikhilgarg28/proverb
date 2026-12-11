@@ -581,6 +581,48 @@ def superCases : List TraitCase :=
     { base with name := "a trait that is its own supertrait"
                 traits := [strictTrait ["Flag", "Strict"]], expect := "core.check.trait" } ]
 
+/-- `fn fixed<T: Flag<Out = bool>>(x: T::Out) -> bool { x }`: a bound that
+fixes an associated type. -/
+def fixedSig (bound : Bound := { trait := "Flag", bindings := [("Out", .bool)] }) : Sig :=
+  { typeParams := [{ name := "T", bounds := [bound] }], params := [("x", .val, outOf (.param "T"))]
+    ret := .owned .bool }
+
+/-- `let r = fixed::<T>(true); r`. -/
+def fixedCall (T : Ty) : S :=
+  .var "r" .bool
+    (.assign (loc "r") (.call { callee := .fn "fixed", types := [T] } [.val (.const (.bool true))] [] [] [])
+      (.ret (.copy (loc "r")) []))
+
+/-- Equality bounds `T: Flag<Out = bool>` (`core.ty.assoc`,
+`core.check.trait`): under the bound, `T::Out` is `bool`; at a call, and
+for an implementation whose trait's supertrait fixes it, the selected
+implementation must give that type. -/
+def bindingCases : List TraitCase :=
+  let strictFixed := strictTrait [{ trait := "Flag", bindings := [("Out", .bool)] }]
+  let base : TraitCase :=
+    { name := "", fns := [("pair_get", pairGetSig), ("fixed", fixedSig)]
+      bodies := [("pair_get", pairGetBody), ("fixed", .ret (.copy (loc "x")) [])]
+      sig := callerSig, body := fixedCall pair, expect := "ok" }
+  [ { base with name := "an associated type a bound fixes is that type", body := retBool true },
+    { base with name := "an associated type of a bound that fixes none stays opaque"
+                fns := [("pair_get", pairGetSig), ("fixed", fixedSig "Flag")], body := retBool true
+                expect := "core.check.copy" },
+    { base with name := "a bound that fixes an associated type to itself"
+                fns := [("pair_get", pairGetSig),
+                  ("fixed", fixedSig { trait := "Flag", bindings := [("Out", outOf (.param "T"))] })]
+                body := retBool true, expect := "core.check.copy" },
+    { base with name := "a call where the implementation gives the type the bound fixes"
+                body := fixedCall pair },
+    { base with name := "a call where the implementation gives another type than the bound fixes"
+                impls := [flagImpl (.int 8 false false)], expect := "core.check.trait" },
+    { base with name := "an associated type a supertrait's bound fixes"
+                traits := [strictFixed], impls := [flagImpl, strictImpl]
+                fns := [("pair_get", pairGetSig), ("fixed", fixedSig "Strict")] },
+    { base with name := "an implementation whose supertrait's bound fixes another type"
+                traits := [strictFixed], impls := [flagImpl (.int 8 false false), strictImpl]
+                fns := [("pair_get", pairGetSig), ("fixed", fixedSig "Strict")]
+                body := retBool true, expect := "core.check.trait" } ]
+
 /-- `trait Dflt { fn get(x: &Self) -> bool { true } }`: a member with a
 default body, the function `dflt_get<Self: ?Discard + Dflt>`: any type may
 implement the trait, so the body's `Self` may be linear. -/
@@ -703,7 +745,7 @@ def traitCases : List TraitCase := [
     sig := callerSig, body := retBool true, expect := "core.check.join" },
   { name := "an erased function implementing a runtime member",
     fns := [("pair_get", { pairGetSig with erased := true })], sig := concreteSig, body := getOf pair "p",
-    expect := "fn.erase" }] ++ genericImplCases ++ superCases ++ defaultCases ++ indexCases
+    expect := "fn.erase" }] ++ genericImplCases ++ superCases ++ bindingCases ++ defaultCases ++ indexCases
 
 /-- A trait case as a program: `withDecls`, the trait `Flag`, the case's
 implementations and functions, and its `main`. -/

@@ -753,13 +753,15 @@ fn arm(out: &mut String, d: usize, head: &str, body: &Stmt) {
 
 /// `I`, or `I<T, ..>` with its arguments.
 pub fn bound(b: &Bound) -> String {
-    if b.args.is_empty() {
+    if b.args.is_empty() && b.bindings.is_empty() {
         b.r#trait.clone()
     } else {
+        let args = b.args.iter().map(ty);
+        let bindings = b.bindings.iter().map(|(n, t)| format!("{n} = {}", ty(t)));
         format!(
             "{}<{}>",
             b.r#trait,
-            commas(b.args.iter().map(ty).collect::<Vec<_>>())
+            commas(args.chain(bindings).collect::<Vec<_>>())
         )
     }
 }
