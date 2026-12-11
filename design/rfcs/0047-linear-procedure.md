@@ -63,7 +63,7 @@ See `logic.hole.linear` and its sub-rules in `spec/05-logic.md`. In short:
 | `logic.hole.linear.method` | `litmus/logic-hole/linear-combination.accept.prvb`, `litmus/logic-hole/linear-tightening.accept.prvb`, `litmus/logic-hole/linear-omega-shadow.reject.prvb` |
 | `logic.hole.linear.certificate` | `litmus/logic-hole/linear-combination.accept.prvb` |
 | `logic.hole.linear.never` | `litmus/logic-hole/linear-no-unfold.reject.prvb`, `litmus/logic-hole/linear-implies-fact.reject.prvb` |
-| `logic.hole.fact` | `litmus/logic-hole/or-fact-cases.accept.prvb` |
+| `logic.hole.fact` | `litmus/logic-hole/or-fact-cases.accept.prvb`, `litmus/logic-hole/constructor-facts.accept.prvb` |
 | `logic.hole.linear.fail` | `litmus/logic-hole/linear-nonlinear.reject.prvb` |
 
 ## Interactions

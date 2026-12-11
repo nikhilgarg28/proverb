@@ -1,0 +1,18 @@
+//~ question: Does a hole read an equation between enum values by their constructors?
+//~ spec: logic.hole.fact
+//~ rfc: 0047
+
+enum Opt<T> { No, Yes(T) }
+
+impl<T: ?Discard + PartialEq> PartialEq for Opt<T> {
+    fn eq(&self, other: &Self) -> (r: bool)
+        gives(@(r <==> self == other))
+    {
+        match &self {
+            Opt::No => match &other { Opt::No => true, Opt::Yes(_) => false },
+            Opt::Yes(a) => match &other { Opt::No => false, Opt::Yes(b) => a == b },
+        }
+    }
+}
+
+fn main() {}

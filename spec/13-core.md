@@ -229,8 +229,17 @@ Checking uses four contexts.
 |---|---|---|
 | `D` | Names to global declarations | Types, functions with signatures, logic declarations, traits, implementations, statics |
 | `G` | Locals and held names to a type and a *content*; the holds in force | The symbolic store |
-| `L` | Logical variables to logical types | With usage: a permission variable is used at most once, a linear one exactly once |
+| `L` | Logical variables to logical types, some also to a value | With usage: a permission variable is used at most once, a linear one exactly once |
 | `J` | Join points and loops to their signatures | |
+
+A logical variable that `L` maps to a value as well, written `v : A := t`,
+is *defined*: the kernel checks every judgement under `L` with `v` standing
+for `t` (a `let`, which it unfolds by zeta reduction), so a term that
+mentions `v` is convertible to the same term with `t` in its place. The
+checker adds one for each primitive operation's result
+([core.check.prim](#checking-statements)), so that later terms and proofs
+name the result instead of restating its value, and the size of a term
+stays linear in the number of operations it depends on.
 
 r[core.ctx.content]
 The content of a place is one of:
@@ -732,13 +741,13 @@ r[core.check.prim]
 Each primitive operation has a signature in `D` like a function. No
 primitive tests at run time or aborts (`ops.no-test`). A proved operation
 has a proof parameter (`div(o1, o2; t)` with `t : @(o2 !== 0)`), and its
-result's content is the mathematical result. A wrapping operation has none
+result's value is the mathematical result. A wrapping operation has none
 and gives the result modulo `2^W`; an overflowing one has none and gives
 that result with a `bool` that says whether it differs from the
 mathematical one. `+`, `-`, `*`, `<<`, negation and a conversion take each
 mode; division and remainder are only proved, since a zero divisor has no
 wrapped result; `&`, `|`, `^` and `>>` are only wrapping, which for them is
-exact. A comparison's result's content is its decider applied to the
+exact. A comparison's result's value is its decider applied to the
 operands' models, a `Bool` that is `true` exactly when the comparison
 holds (`Nat.ble (a + 1) b` for `a < b` on unsigned operands, `Int.blt a b`
 on signed ones, `Bool.not` of the equality decider for `!=`), and `!` on a
@@ -755,7 +764,10 @@ or `<<` on unsigned operands gives the snapshot of the result modulo `2^W`
 `Nat.mod_lt`; an overflowing one gives that snapshot paired with whether it
 differs from the mathematical result (`2^W <= x + y`, or `x < y` for `-`).
 A primitive operation's declaration has no `gives`: what it gives is this
-content. The results of other operations are fresh variables for now.
+value. Its result's content is a fresh variable `r`, defined in `L` as that
+value (`r : Snap T := t`, [core.ctx](#contexts)): the value mentions the
+operands' contents, and the next operation mentions `r`, never the value
+again. The results of other operations are fresh variables for now.
 
 The type of a proved operation's proof parameter is the obligation the
 core states for the operation from its operand types, the proposition of

@@ -188,6 +188,9 @@ pub fn logical_ty(a: &LogicalTy) -> String {
         }
         .into(),
         LogicalTy::None => "none".into(),
+        LogicalTy::Defined { r#type, value } => {
+            format!("{} := {}", logical_ty(r#type), term(value))
+        }
     }
 }
 
