@@ -246,6 +246,8 @@ enum Expr {
 struct Atoms {
     terms: Vec<c::Tm>,
     nonlinear: Vec<c::Tm>,
+    /// The numerals written as terms other than literals.
+    numerals: Vec<c::Tm>,
 }
 
 impl Atoms {
@@ -262,6 +264,9 @@ impl Atoms {
 
     fn read(&mut self, t: &c::Tm) -> Result<Expr, GaveUp> {
         if let Some(v) = numeral(t) {
+            if !matches!(t, c::Tm::Nat { .. } | c::Tm::Const { .. }) && !self.numerals.contains(t) {
+                self.numerals.push(t.clone());
+            }
             return Ok(Expr::Lit(t.clone(), v));
         }
         match spine(t) {
@@ -993,8 +998,10 @@ fn reach(
     Ok(taken)
 }
 
-/// A `Nat` atom's own facts: an integer snapshot's bound and
-/// `to_nat(a - b) + b = a` where `b <= a`.
+/// A `Nat` atom's own facts: an integer snapshot's bound,
+/// `to_nat(a - b) + b = a` where `b <= a`, and the model of a defined
+/// variable (`core.ctx`) equal to that of its value, one definition at a
+/// time (`Eq.refl`: the kernel unfolds the definition).
 fn nat_facts(
     k: &c::kernel::Kernel<'_>,
     l: &[(String, c::LogicalTy)],
@@ -1002,10 +1009,18 @@ fn nat_facts(
     taken: &mut Vec<Fact>,
 ) {
     if let Some(("PSigma.fst", args)) = spine(a)
+        && let [_, _, c::Tm::Var { x }] = args.as_slice()
+        && matches!(
+            c::kernel::lookup(l, x.as_str()),
+            Some(c::LogicalTy::Defined { .. })
+        )
+        && let Some(value) = k.reduce_head(l, a)
+    {
+        eq_facts(a.clone(), value, refl_nat(a.clone()), taken);
+    }
+    if let Some(("PSigma.fst", args)) = spine(a)
         && let [ty, fam, r] = args.as_slice()
-        && let c::Tm::Lam { body, .. } = fam
-        && let Some(("Nat.le", le_args)) = spine(body)
-        && let [c::Tm::Bound { i: 0 }, bound @ c::Tm::Nat { .. }] = le_args.as_slice()
+        && let Some(bound) = unsigned_range_bound(fam)
         && let c::Tm::App { f, .. } = a
         && let Some(levels) = head_levels(f)
     {
@@ -1013,7 +1028,7 @@ fn nat_facts(
             c::kernel::c("PSigma.snd", &levels),
             [(*ty).clone(), (*fam).clone(), (*r).clone()],
         );
-        taken.push(Fact::Le(a.clone(), (*bound).clone(), snd));
+        taken.push(Fact::Le(a.clone(), bound, snd));
     }
     if let Some(("Int.toNat", args)) = spine(a)
         && let [d, h0] = args.as_slice()
@@ -1098,13 +1113,7 @@ fn int_facts(x: &c::Tm, out: &mut Vec<Fact>) {
         Some(("PSigma.fst", args))
             if args.len() == 3
                 && is_int(args[0])
-                && let c::Tm::Lam { body, .. } = args[1]
-                && let Some(("Nat.le", le_args)) = spine(body)
-                && let [mag, bound @ c::Tm::Nat { .. }] = le_args.as_slice()
-                && let Some(("Int.rec", rec_args)) = spine(mag)
-                && let [_, on, neg, c::Tm::Bound { i: 0 }] = rec_args.as_slice()
-                && is_identity(on)
-                && is_identity(neg)
+                && let Some(bound) = signed_range_bound(args[1])
                 && let c::Tm::App { f, .. } = x
                 && let Some(levels) = head_levels(f) =>
         {
@@ -1112,7 +1121,6 @@ fn int_facts(x: &c::Tm, out: &mut Vec<Fact>) {
                 c::kernel::c("PSigma.snd", &levels),
                 [args[0].clone(), args[1].clone(), args[2].clone()],
             );
-            let bound = (*bound).clone();
             out.push(Fact::Le(
                 px,
                 bound.clone(),
@@ -1134,6 +1142,56 @@ fn int_facts(x: &c::Tm, out: &mut Vec<Fact>) {
 /// `fun n => n`.
 fn is_identity(t: &c::Tm) -> bool {
     matches!(t, c::Tm::Lam { body, .. } if **body == c::Tm::Bound { i: 0 })
+}
+
+/// The bound `max` of an unsigned snapshot's range: the prelude's
+/// `uW.fits` (`c::kernel::fits_name`), `max = 2^W - 1`, or the range
+/// written out, `fun v => v <= max`.
+fn unsigned_range_bound(fam: &c::Tm) -> Option<c::Tm> {
+    match fam {
+        c::Tm::Const { name, .. } => [8u32, 16, 32, 64, 128]
+            .into_iter()
+            .find(|w| *name == c::kernel::fits_name(*w, false))
+            .map(|w| c::Tm::Nat {
+                n: (u128::MAX >> (128 - w)).to_string(),
+            }),
+        c::Tm::Lam { body, .. } => match spine(body) {
+            Some(("Nat.le", le_args)) => match le_args.as_slice() {
+                [c::Tm::Bound { i: 0 }, bound @ c::Tm::Nat { .. }] => Some((*bound).clone()),
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The bound `max` of a signed snapshot's range, on the magnitude: the
+/// prelude's `iW.fits`, `max = 2^(W-1) - 1`, or the range written out,
+/// `fun v => Int.rec (fun n => n) (fun n => n) v <= max`.
+fn signed_range_bound(fam: &c::Tm) -> Option<c::Tm> {
+    match fam {
+        c::Tm::Const { name, .. } => [8u32, 16, 32, 64, 128]
+            .into_iter()
+            .find(|w| *name == c::kernel::fits_name(*w, true))
+            .map(|w| c::Tm::Nat {
+                n: (u128::MAX >> (129 - w)).to_string(),
+            }),
+        c::Tm::Lam { body, .. } => {
+            let (_, le_args) = spine(body).filter(|(h, _)| *h == "Nat.le")?;
+            let [mag, bound @ c::Tm::Nat { .. }] = le_args.as_slice() else {
+                return None;
+            };
+            let (_, rec_args) = spine(mag).filter(|(h, _)| *h == "Int.rec")?;
+            match rec_args.as_slice() {
+                [_, on, neg, c::Tm::Bound { i: 0 }] if is_identity(on) && is_identity(neg) => {
+                    Some((*bound).clone())
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
 }
 
 fn head_levels(t: &c::Tm) -> Option<Vec<u32>> {
@@ -1335,14 +1393,112 @@ fn one_case(facts: Vec<Fact>, fresh: &mut usize) -> Result<c::Tm, GaveUp> {
     })?;
     let body = p.close(body).ok_or(GaveUp::NotImplied)?;
     let env = table(&entries, num(0));
-    Ok(c::Tm::LetE {
+    let body = c::Tm::LetE {
         ty: Box::new(c::Tm::Pi {
             domain: Box::new(nat_ty()),
             body: Box::new(nat_ty()),
         }),
         value: Box::new(env),
         body: Box::new(super::search::abstract_var(&body, &env_name, 0).ok_or(GaveUp::NotImplied)?),
-    })
+    };
+    Ok(share(body, &atoms))
+}
+
+/// `body` with each atom, each numeral written as a term, and each `Int`
+/// they split, written once: a `let` of it over `body`, which names it
+/// everywhere else. Every row and lemma restates its terms, so without
+/// this a certificate repeats each of them once per mention.
+fn share(mut body: c::Tm, atoms: &Atoms) -> c::Tm {
+    let mut shared: Vec<(c::Tm, c::Tm)> = vec![];
+    for t in atoms.terms.iter().chain(&atoms.numerals) {
+        if let Some(("Lin.ipos" | "Lin.ineg", args)) = spine(t)
+            && let [x] = args[..]
+            && !trivial(x)
+            && !shared.iter().any(|(s, _)| s == x)
+        {
+            shared.push((x.clone(), konst("Int")));
+        }
+        if !trivial(t) && !shared.iter().any(|(s, _)| s == t) {
+            shared.push((t.clone(), nat_ty()));
+        }
+    }
+    // Innermost first: a term none of the others still to bind contains,
+    // so that each `let` names the terms within its own value too.
+    while !shared.is_empty() {
+        let i = (0..shared.len())
+            .find(|&i| {
+                !(0..shared.len())
+                    .any(|j| j != i && super::search::occurs(&shared[i].0, &shared[j].0))
+            })
+            .unwrap_or(0);
+        let (t, ty) = shared.swap_remove(i);
+        let Some(named) = super::search::abstract_term(&body, &t, 0) else {
+            continue;
+        };
+        if named == body {
+            continue;
+        }
+        body = c::Tm::LetE {
+            ty: Box::new(ty),
+            value: Box::new(t),
+            body: Box::new(named),
+        };
+    }
+    body
+}
+
+/// A term no larger than its name would be.
+fn trivial(t: &c::Tm) -> bool {
+    matches!(
+        t,
+        c::Tm::Var { .. } | c::Tm::Bound { .. } | c::Tm::Nat { .. } | c::Tm::Const { .. }
+    )
+}
+
+/// The value of each power of the standard library's `pow` (language item
+/// `logic.pow`) at numerals that the facts mention, as two facts:
+/// `pow(2, 8) = 256` is `pow(2, 8) <= 256` and `256 <= pow(2, 8)`, each by
+/// `Nat.le.refl 256`, which the kernel converts by computing the power
+/// (`logic.hole.linear.facts`). The power stays an atom; no other call is
+/// computed.
+fn powers(k: &c::kernel::Kernel<'_>, facts: &[Fact]) -> Vec<Fact> {
+    let Some(pow) = k.lang_pow() else {
+        return vec![];
+    };
+    let mut found: Vec<(c::Tm, Z)> = vec![];
+    let mut visit = |t: &c::Tm| {
+        let mut stack = vec![t];
+        while let Some(t) = stack.pop() {
+            if let Some((name, args)) = spine(t)
+                && name == pow
+                && let [c::Tm::Nat { n: b }, c::Tm::Nat { n: e }] = args[..]
+                && !found.iter().any(|(u, _)| u == t)
+                && let (Ok(b), Ok(e)) = (b.parse::<Z>(), e.parse::<u32>())
+                && (b.bits() * u64::from(e)) <= BITS
+            {
+                found.push((t.clone(), num_traits::Pow::pow(b, e)));
+            }
+            if let c::Tm::App { f, a } = t {
+                stack.push(f);
+                stack.push(a);
+            }
+        }
+    };
+    for f in facts {
+        let (Fact::Le(s, t, _) | Fact::Ne(s, t, _)) = f;
+        visit(s);
+        visit(t);
+    }
+    found
+        .into_iter()
+        .flat_map(|(t, v)| {
+            let refl = apps(konst("Nat.le.refl"), [num(&v)]);
+            [
+                Fact::Le(t.clone(), num(&v), refl.clone()),
+                Fact::Le(num(&v), t, refl),
+            ]
+        })
+        .collect()
 }
 
 /// A proof of `goal` by `linear`, or why not. Goals: `a <= b` (so also
@@ -1359,7 +1515,9 @@ pub(super) fn prove(
         .collect();
     let mut fresh = 0;
     let refute_with = |start: Vec<Fact>, fresh: &mut usize| -> Result<c::Tm, GaveUp> {
-        let facts = reach(k, l, start, candidates.clone())?;
+        let mut facts = reach(k, l, start, candidates.clone())?;
+        let powers = powers(k, &facts);
+        facts.extend(powers);
         cases(facts, 0, fresh)
     };
     let le_goal = |x: &c::Tm, y: &c::Tm, fresh: &mut usize| -> Result<c::Tm, GaveUp> {

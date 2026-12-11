@@ -121,10 +121,11 @@ inductive LArg (Tm LT : Type) where
 /-- What a call names before its own generic arguments: a declared
 function, a primitive operation (which has a signature in `D` like a
 function, `core.check.prim`), or a member of a trait for a full trait
-application, receiver first (`core.check.trait`). -/
+application, receiver first, with the trait's logical indices
+(`core.check.trait`). -/
 inductive Callee (Tm LT : Type) where
   | fn (g : String)
-  | member (trait : String) (args : List (CTy Tm LT)) (m : String)
+  | member (trait : String) (args : List (CTy Tm LT)) (m : String) (indices : List Tm := [])
 
 /-- `f ::= g<T..; t..> | I::m<T..; t..>`. -/
 structure Target (Tm LT : Type) where
@@ -227,12 +228,14 @@ structure NeedsParam (LT : Type) where
   perm : Bool := false
   after : Option LT := none
 
-/-- A bound `I<U..>`: a trait and its arguments after the receiver, which
-may name the bounded parameter and the others in scope (`core.check.trait`),
-and the associated types it fixes, `I<U.., N = V>` (`core.ty.assoc`). -/
+/-- A bound `I<U..; t..>`: a trait, its arguments after the receiver and
+its logical indices, which may name the bounded parameter and the others in
+scope (`core.check.trait`), and the associated types it fixes,
+`I<U.., N = V>` (`core.ty.assoc`). -/
 structure Bound (Tm LT : Type) where
   trait : String
   args : List (CTy Tm LT) := []
+  indices : List Tm := []
   bindings : List (String × CTy Tm LT) := []
   deriving Inhabited
 

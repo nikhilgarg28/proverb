@@ -93,9 +93,9 @@
 {
   "path": 0,
   "paths": [
-    "defaults::impl#0",
+    "defaults::impl#bd8d5ef2",
     "defaults::Mix",
-    "defaults::impl#0::mix"
+    "defaults::impl#bd8d5ef2::mix"
   ],
   "file": 0,
   "node": 72,
@@ -287,7 +287,7 @@ no tree: node 106: a type this stage does not check yet
     "defaults::second",
     "defaults::Pair",
     "defaults::Mix::mix",
-    "defaults::impl#0"
+    "defaults::impl#bd8d5ef2"
   ],
   "file": 0,
   "node": 156,

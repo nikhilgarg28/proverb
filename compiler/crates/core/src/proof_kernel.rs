@@ -103,6 +103,12 @@ impl Context {
             self.lets -= 1;
         }
     }
+    /// The first `n` entries: what a failed check left bound is let go.
+    fn truncate(&mut self, n: usize) {
+        while self.entries.len() > n {
+            self.pop();
+        }
+    }
     /// The type and value of the binder of index `i`, as written there.
     fn entry(&self, i: u32) -> Option<(Id, Option<Id>)> {
         self.entries
@@ -1143,6 +1149,31 @@ impl Kernel {
         }
         Ok(())
     }
+    /// Admit a definition of a library checked when it was built
+    /// (`proverb std build`): its type and value are taken as checked
+    /// then, so only read in. A proof's value is not stored: the library
+    /// keeps the statement, opaque, so nothing unfolds it.
+    fn admit_checked(&mut self, d: &Definition) -> Result<()> {
+        if self.definitions.contains_key(&d.name)
+            || prelude::arity(&d.name).is_some()
+            || self.inductive_of(&d.name).is_some()
+        {
+            return Err(format!("duplicate logical definition {}", d.name));
+        }
+        let ty = self.input(&d.r#type)?;
+        let value = self.input(&d.value)?;
+        self.definitions.insert(
+            d.name.clone(),
+            Admitted {
+                ty,
+                value,
+                opaque: d.opaque_body,
+                native: false,
+            },
+        );
+        Ok(())
+    }
+
     fn admit(&mut self, d: &Definition) -> Result<()> {
         if self.definitions.contains_key(&d.name)
             || prelude::arity(&d.name).is_some()
@@ -1187,6 +1218,10 @@ pub struct CheckedLogicEnv {
     inductives: Arc<Vec<Inductive>>,
     definitions: Arc<Vec<Definition>>,
     kernel: Kernel,
+    /// A checked telescope kept between calls ([`Self::set_telescope`]):
+    /// a caller that checks many judgements under contexts sharing a
+    /// prefix checks each entry of the prefix once.
+    telescope: Context,
 }
 
 /// A certificate tied to the exact admitted environment and owned immutable
@@ -1245,6 +1280,7 @@ impl CheckedLogicEnv {
             inductives: Arc::new(inductives.to_vec()),
             definitions: Arc::new(definitions),
             kernel,
+            telescope: Context::default(),
         })
     }
     /// Consume this environment and admit one more definition without
@@ -1260,6 +1296,21 @@ impl CheckedLogicEnv {
         self.kernel.admit(&definition)?;
         Arc::make_mut(&mut self.definitions).push(definition);
         Ok(())
+    }
+    /// Admit a definition of a library checked when it was built, without
+    /// checking it again: trusted, as the library's build checked it.
+    pub fn admit_checked(&mut self, definition: Definition) -> Result<()> {
+        self.kernel.admit_checked(&definition)?;
+        Arc::make_mut(&mut self.definitions).push(definition);
+        Ok(())
+    }
+    /// Whether `ty`, a closed type, is a proposition: a proof of it is
+    /// never unfolded.
+    pub fn is_proposition(&mut self, ty: &Term) -> Result<bool> {
+        let input = self.kernel.input(ty)?;
+        let sort = self.kernel.infer(&mut Context::default(), input)?;
+        let sort = self.kernel.whnf(&mut Context::default(), sort)?;
+        Ok(self.kernel.output(sort) == Term::Sort { level: 0 })
     }
     /// Infer a closed term's type while checking every subterm. Elaborators
     /// may use this to construct candidates; later core admission remains
@@ -1367,12 +1418,7 @@ impl CheckedLogicEnv {
         term: &Term,
     ) -> Result<Term> {
         let mut context = self.checked_context(domains)?;
-        let term = self.kernel.input(term)?;
-        self.kernel.infer(&mut context, term)?;
-        let old = std::mem::replace(&mut self.kernel.preserve_definitions, true);
-        let result = self.kernel.whnf(&mut context, term);
-        self.kernel.preserve_definitions = old;
-        result.map(|term| self.kernel.output(term))
+        whnf_opaque(&mut self.kernel, &mut context, term)
     }
 
     /// The universe level of an open type under a checked telescope.
@@ -1427,16 +1473,7 @@ impl CheckedLogicEnv {
         judgements: impl IntoIterator<Item = (&'t Term, &'t Term)>,
     ) -> Result<()> {
         let mut context = self.checked_context(domains)?;
-        for (term, ty) in judgements {
-            let expected = self.kernel.input(ty)?;
-            self.kernel.sort_of(&mut context, expected)?;
-            let value = self.kernel.input(term)?;
-            let inferred = self.kernel.infer(&mut context, value)?;
-            if !self.kernel.equal(&mut context, inferred, expected)? {
-                return Err("inferred and claimed types differ".into());
-            }
-        }
-        Ok(())
+        check_judgements(&mut self.kernel, &mut context, judgements)
     }
 
     pub(crate) fn check_telescope(&mut self, domains: &[Term]) -> Result<()> {
@@ -1450,12 +1487,7 @@ impl CheckedLogicEnv {
         right: &Term,
     ) -> Result<bool> {
         let mut scope = self.checked_context(domains)?;
-        let left = self.kernel.input(left)?;
-        let right = self.kernel.input(right)?;
-        let left_type = self.kernel.infer(&mut scope, left)?;
-        let right_type = self.kernel.infer(&mut scope, right)?;
-        Ok(self.kernel.equal(&mut scope, left_type, right_type)?
-            && self.kernel.equal(&mut scope, left, right)?)
+        equal_terms(&mut self.kernel, &mut scope, left, right)
     }
 
     /// The first of `candidates` definitionally equal to `target`, all
@@ -1469,37 +1501,146 @@ impl CheckedLogicEnv {
         candidates: &[Term],
     ) -> Result<Option<usize>> {
         let mut context = self.checked_context(domains)?;
-        let target = self.kernel.input(target)?;
-        self.kernel.infer(&mut context, target)?;
-        for (i, c) in candidates.iter().enumerate() {
-            let Ok(c) = self.kernel.input(c) else {
-                continue;
-            };
-            if self.kernel.infer(&mut context, c).is_err() {
-                continue;
-            }
-            if self.kernel.equal(&mut context, c, target).unwrap_or(false) {
-                return Ok(Some(i));
-            }
-        }
-        Ok(None)
+        first_equal(&mut self.kernel, &mut context, target, candidates)
     }
 
     fn checked_context<'a>(
         &mut self,
         domains: impl IntoIterator<Item = &'a Term>,
     ) -> Result<Context> {
-        let domains = domains.into_iter();
+        self.checked_entries(domains.into_iter().map(|d| (d, None)))
+    }
+
+    /// A telescope of variables, each with its type and, for one bound
+    /// by a `let`, its value: each type is checked to be a type, and each
+    /// value to have its type, under the entries before it.
+    fn checked_entries<'a>(
+        &mut self,
+        entries: impl IntoIterator<Item = (&'a Term, Option<&'a Term>)>,
+    ) -> Result<Context> {
+        let entries = entries.into_iter();
         let mut context = Context {
-            entries: Vec::with_capacity(domains.size_hint().0),
+            entries: Vec::with_capacity(entries.size_hint().0),
             lets: 0,
         };
-        for domain in domains {
-            let domain = self.kernel.input(domain)?;
-            self.kernel.sort_of(&mut context, domain)?;
-            self.kernel.bind(&mut context, domain);
+        for (domain, value) in entries {
+            check_entry(&mut self.kernel, &mut context, domain, value)?;
         }
         Ok(context)
+    }
+
+    /// The number of entries of the kept telescope.
+    pub fn telescope_len(&self) -> usize {
+        self.telescope.entries.len()
+    }
+
+    /// Keep the first `keep` entries of the kept telescope and extend it
+    /// by `more`, each checked as [`Self::check_under`] checks its
+    /// entries. When one does not check, the telescope keeps those before
+    /// it and the error is returned.
+    pub fn set_telescope(&mut self, keep: usize, more: &[(Term, Option<Term>)]) -> Result<()> {
+        if keep > self.telescope.entries.len() {
+            return Err("a telescope kept longer than it is".into());
+        }
+        self.telescope.truncate(keep);
+        let mut context = std::mem::take(&mut self.telescope);
+        let result = more
+            .iter()
+            .try_for_each(|(d, v)| check_entry(&mut self.kernel, &mut context, d, v.as_ref()));
+        self.telescope = context;
+        result
+    }
+
+    /// Run `f` under the kept telescope extended by `extra` entries. The
+    /// telescope is as it was afterwards, whatever `f` bound.
+    fn in_telescope<T>(
+        &mut self,
+        extra: &[(Term, Option<Term>)],
+        f: impl FnOnce(&mut Kernel, &mut Context) -> Result<T>,
+    ) -> Result<T> {
+        let mut context = std::mem::take(&mut self.telescope);
+        let keep = context.entries.len();
+        let kernel = &mut self.kernel;
+        let result = extra
+            .iter()
+            .try_for_each(|(d, v)| check_entry(kernel, &mut context, d, v.as_ref()))
+            .and_then(|()| f(kernel, &mut context));
+        context.truncate(keep);
+        self.telescope = context;
+        result
+    }
+
+    /// [`Self::check_under`] under the kept telescope and `extra`.
+    pub fn check_here(
+        &mut self,
+        extra: &[(Term, Option<Term>)],
+        term: &Term,
+        ty: &Term,
+    ) -> Result<()> {
+        self.in_telescope(extra, |k, c| check_judgements(k, c, [(term, ty)]))
+    }
+
+    /// [`Self::equal_under`] under the kept telescope.
+    pub fn equal_here(&mut self, left: &Term, right: &Term) -> Result<bool> {
+        self.in_telescope(&[], |k, c| equal_terms(k, c, left, right))
+    }
+
+    /// [`Self::first_equal_under`] under the kept telescope.
+    pub fn first_equal_here(
+        &mut self,
+        target: &Term,
+        candidates: &[Term],
+    ) -> Result<Option<usize>> {
+        self.in_telescope(&[], |k, c| first_equal(k, c, target, candidates))
+    }
+
+    /// [`Self::whnf_opaque_under`] under the kept telescope.
+    pub fn whnf_opaque_here(&mut self, term: &Term) -> Result<Term> {
+        self.in_telescope(&[], |k, c| whnf_opaque(k, c, term))
+    }
+
+    /// [`Self::check_in_context`] under a telescope with `let` entries:
+    /// each entry a type and, for a defined variable, its value.
+    pub fn check_under(
+        &mut self,
+        entries: &[(Term, Option<Term>)],
+        term: &Term,
+        ty: &Term,
+    ) -> Result<()> {
+        let mut context = self.checked_entries(entries.iter().map(|(d, v)| (d, v.as_ref())))?;
+        check_judgements(&mut self.kernel, &mut context, [(term, ty)])
+    }
+
+    /// [`Self::equal_in_context`] under a telescope with `let` entries.
+    pub fn equal_under(
+        &mut self,
+        entries: &[(Term, Option<Term>)],
+        left: &Term,
+        right: &Term,
+    ) -> Result<bool> {
+        let mut context = self.checked_entries(entries.iter().map(|(d, v)| (d, v.as_ref())))?;
+        equal_terms(&mut self.kernel, &mut context, left, right)
+    }
+
+    /// [`Self::first_equal_in_context`] under a telescope with `let` entries.
+    pub fn first_equal_under(
+        &mut self,
+        entries: &[(Term, Option<Term>)],
+        target: &Term,
+        candidates: &[Term],
+    ) -> Result<Option<usize>> {
+        let mut context = self.checked_entries(entries.iter().map(|(d, v)| (d, v.as_ref())))?;
+        first_equal(&mut self.kernel, &mut context, target, candidates)
+    }
+
+    /// [`Self::whnf_opaque_in_context`] under a telescope with `let` entries.
+    pub fn whnf_opaque_under(
+        &mut self,
+        entries: &[(Term, Option<Term>)],
+        term: &Term,
+    ) -> Result<Term> {
+        let mut context = self.checked_entries(entries.iter().map(|(d, v)| (d, v.as_ref())))?;
+        whnf_opaque(&mut self.kernel, &mut context, term)
     }
 
     pub fn check_proof(&mut self, term: Term, proposition: Term) -> Result<CheckedProof> {
@@ -1520,6 +1661,91 @@ impl CheckedLogicEnv {
             ty,
         })
     }
+}
+
+/// `context` extended by a variable of type `domain`, checked to be a
+/// type, defined as `value`, checked to have it, where one is given.
+fn check_entry(
+    k: &mut Kernel,
+    context: &mut Context,
+    domain: &Term,
+    value: Option<&Term>,
+) -> Result<()> {
+    let domain = k.input(domain)?;
+    k.sort_of(context, domain)?;
+    match value {
+        Some(value) => {
+            let value = k.input(value)?;
+            let inferred = k.infer(context, value)?;
+            if !k.equal(context, inferred, domain)? {
+                return Err("a defined variable's value has another type".into());
+            }
+            k.bind_let(context, domain, value);
+        }
+        None => k.bind(context, domain),
+    }
+    Ok(())
+}
+
+/// Open judgements `term : ty` under `context`.
+fn check_judgements<'t>(
+    k: &mut Kernel,
+    context: &mut Context,
+    judgements: impl IntoIterator<Item = (&'t Term, &'t Term)>,
+) -> Result<()> {
+    for (term, ty) in judgements {
+        let expected = k.input(ty)?;
+        k.sort_of(context, expected)?;
+        let value = k.input(term)?;
+        let inferred = k.infer(context, value)?;
+        if !k.equal(context, inferred, expected)? {
+            return Err("inferred and claimed types differ".into());
+        }
+    }
+    Ok(())
+}
+
+/// Two open terms of equal types, equal under `context`.
+fn equal_terms(k: &mut Kernel, context: &mut Context, left: &Term, right: &Term) -> Result<bool> {
+    let left = k.input(left)?;
+    let right = k.input(right)?;
+    let left_type = k.infer(context, left)?;
+    let right_type = k.infer(context, right)?;
+    Ok(k.equal(context, left_type, right_type)? && k.equal(context, left, right)?)
+}
+
+/// The first of `candidates` definitionally equal to `target`; one that
+/// does not type check is passed over.
+fn first_equal(
+    k: &mut Kernel,
+    context: &mut Context,
+    target: &Term,
+    candidates: &[Term],
+) -> Result<Option<usize>> {
+    let target = k.input(target)?;
+    k.infer(context, target)?;
+    for (i, c) in candidates.iter().enumerate() {
+        let Ok(c) = k.input(c) else {
+            continue;
+        };
+        if k.infer(context, c).is_err() {
+            continue;
+        }
+        if k.equal(context, c, target).unwrap_or(false) {
+            return Ok(Some(i));
+        }
+    }
+    Ok(None)
+}
+
+/// The head normal form of an open term, unfolding no named definition.
+fn whnf_opaque(k: &mut Kernel, context: &mut Context, term: &Term) -> Result<Term> {
+    let term = k.input(term)?;
+    k.infer(context, term)?;
+    let old = std::mem::replace(&mut k.preserve_definitions, true);
+    let result = k.whnf(context, term);
+    k.preserve_definitions = old;
+    result.map(|term| k.output(term))
 }
 
 /// Check the entire environment and final judgement. Used for comparison;

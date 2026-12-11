@@ -40,6 +40,12 @@ pub struct SourceFile {
     pub text: String,
     tree: proverb_syntax::Tree,
 }
+impl SourceFile {
+    /// Where the node `node` of the file is.
+    pub fn span_of(&self, node: u32) -> proverb_syntax::Span {
+        self.tree.node(node).span()
+    }
+}
 pub struct Location {
     pub name: String,
     pub file: usize,
@@ -54,7 +60,11 @@ pub enum Core {
     Chapter13(Chapter13),
 }
 pub struct Chapter13 {
+    /// The program after the toolchain's checked standard library (and
+    /// the prelude), whose functions `checked` names.
     pub program: proverb_core::chapter13::Program,
+    /// The functions whose bodies are checked already (`core.syntax.decls`).
+    pub checked: std::collections::HashSet<String>,
     /// Where each function's statements come from in the source.
     pub origins: Vec<proverb_elab::from_typed::FnOrigins>,
     /// The name of the root package's `main`, when it has one.
@@ -544,8 +554,42 @@ pub fn load(
     }
     let checked = if let Some(cache) = cache.as_ref().filter(|_| frontend_key.is_some()) {
         let (checked, reuse) = timings.measure("typecheck", || {
-            proverb_types::check_with_cache(&resolved, options.threads, options.target, cache)
+            proverb_types::check_with_cache(
+                &resolved,
+                options.threads,
+                options.target,
+                cache,
+                options.verify_incremental,
+            )
         });
+        if std::env::var_os("PROVERB_WIDE_READS").is_some() {
+            eprintln!(
+                "bodies whose check read the whole program: {}",
+                proverb_types::whole_reads()
+            );
+        }
+        if let Some(&file) = reuse.signatures_differ.first() {
+            return Err(Failure::new(
+                906,
+                format!(
+                    "the stored signatures of {} differ from those collected afresh",
+                    resolved.world.file(file).path
+                ),
+                "This is a compiler bug: please report it. Removing target/proverb-cache works around it.",
+            ));
+        }
+        if let Some(&id) = reuse.differs.first() {
+            let f = &checked.sigs.fns[id.0 as usize];
+            return Err(Failure::new(
+                906,
+                format!(
+                    "the stored check of `{}` in {} differs from a fresh check",
+                    f.name,
+                    resolved.world.file(f.file).path
+                ),
+                "This is a compiler bug: please report it. Removing target/proverb-cache works around it.",
+            ));
+        }
         timings.reuse(
             "module-signatures",
             reuse.signatures.reused,
@@ -593,16 +637,39 @@ pub fn load(
         eprintln!("{}", crate::denied_warnings(warnings.len()));
         return Err(Failure::reported());
     }
+    // a crate with a module that has no implementation is checked, and
+    // produces no artifact (`mod.spec.complete`)
+    if options.mode != crate::build_options::Mode::Check || options.test_build {
+        let incomplete = resolved.incomplete_modules();
+        for (file, at, name) in &incomplete {
+            let d = Diagnostic::new(
+                proverb_resolve::codes::INCOMPLETE_CRATE,
+                format!("the module `{name}` has no implementation"),
+                *at,
+                "a spec with open items",
+            )
+            .note("a crate with a module that has no implementation is checked, and is not built, tested, run or used as a dependency")
+            .help(format!("write `impl mod {name}`, or check the crate with `proverb check`"));
+            report_source(&resolved, file.0 as usize, &d, options.json);
+        }
+        if !incomplete.is_empty() {
+            return Err(Failure::reported());
+        }
+    }
     source_entry(&resolved, &checked, options)?;
     if options.chapter13 {
         let main = root_main(&resolved, &checked)
             .map(|(id, _)| proverb_types::typed_out::fn_path(&resolved, &checked.sigs, id));
+        let width = options.target.pointer_width.bits();
+        let library = timings.measure("std-load", || crate::sysroot::load(width))?;
+        let library_fns = library.checked_fns();
         let (program, origins) = timings
             .measure("chapter13-frontend", || {
-                proverb_elab::from_source::chapter13_program(
+                proverb_elab::from_source::chapter13_program_after(
                     &resolved,
                     &checked,
-                    options.target.pointer_width.bits(),
+                    &library.env,
+                    &library.program,
                 )
             })
             .map_err(|stop| {
@@ -637,6 +704,7 @@ pub fn load(
         return Ok(Loaded {
             core: Core::Chapter13(Chapter13 {
                 program,
+                checked: library_fns,
                 origins,
                 main,
             }),
@@ -661,8 +729,26 @@ pub fn load(
     };
     let elaborated = if let Some(cache) = cache.as_ref().filter(|_| frontend_key.is_some()) {
         let (elaborated, reuse) = timings.measure("elaborate", || {
-            proverb_elab::elaborate_with_cache(&resolved, &checked, options.threads, cache)
+            proverb_elab::elaborate_with_cache(
+                &resolved,
+                &checked,
+                options.threads,
+                cache,
+                options.verify_incremental,
+            )
         });
+        if let Some(&id) = reuse.differs.first() {
+            let f = &checked.sigs.fns[id.0 as usize];
+            return Err(Failure::new(
+                906,
+                format!(
+                    "the stored lowering of `{}` in {} differs from a fresh one",
+                    f.name,
+                    resolved.world.file(f.file).path
+                ),
+                "This is a compiler bug: please report it. Removing target/proverb-cache works around it.",
+            ));
+        }
         timings.reuse("lowered-body", reuse.bodies.reused, reuse.bodies.recomputed);
         timings.reuse(
             "source-proofs",

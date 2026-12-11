@@ -67,6 +67,7 @@ def toy : Logic String LTy where
   falseProp := .prop "false"
   indexModel _ i := i
   primValue _ _ _ := none
+  defined A _ := A
   inBounds i n := .prop (i ++ " < " ++ n)
   rangeIn lo hi n := .prop (lo ++ " <= " ++ hi ++ " <= " ++ n)
   ne i j := .prop (i ++ " != " ++ j)
@@ -179,7 +180,7 @@ example : FnChecks toy decls mainSig useOnce := by
   · apply RValOk.call
     · apply Passes.intro
       · rfl
-      · exact ⟨rfl, by simp [consumeSig], IndicesOk.nil⟩
+      · exact ⟨rfl, IndicesOk.nil, by simp [consumeSig]⟩
       · intro h; simp_all
       · exact ArgsOk.nil
       · apply LArgsOk.permVal <;> first | exact LArgsOk.nil | side
@@ -404,7 +405,7 @@ example : FnChecks toy decls pairSig takeApart := by
   · apply RValOk.call
     · apply Passes.intro
       · rfl
-      · exact ⟨rfl, by simp [sinkSig], IndicesOk.nil⟩
+      · exact ⟨rfl, IndicesOk.nil, by simp [sinkSig]⟩
       · intro h; simp_all
       · apply ArgsOk.val
         · apply OperandOk.move
@@ -509,7 +510,7 @@ example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
   · apply RValOk.call
     · apply Passes.intro
       · rfl
-      · exact ⟨rfl, by simp [bothSig], IndicesOk.nil⟩
+      · exact ⟨rfl, IndicesOk.nil, by simp [bothSig]⟩
       · intro h; simp_all
       · apply ArgsOk.mut (v := "x'")
         · apply PlaceOk.elem (PlaceOk.loc rfl) rfl

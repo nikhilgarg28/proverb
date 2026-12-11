@@ -1,0 +1,16 @@
+{
+  "question": "Is a spec contract rejected when it projects a field only the implementation declares?",
+  "spec": [
+    "mod.spec.closed"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod ring {\n    pub struct Ring { .. }\n    fn len(r: &Ring) -> (n: u32) gives(@(n === r.n));\n}\nimpl mod ring {\n    struct Ring { n: u32 }\n    fn len(r: &Ring) -> (n: u32) gives(@(n === r.n)) { r.n }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "field `n` is declared in the implementation"
+  }
+}

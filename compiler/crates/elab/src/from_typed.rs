@@ -32,14 +32,16 @@ mod logic;
 mod opening;
 mod ranges;
 mod search;
+mod unused;
 
 use ranges::Values;
 pub use search::FactSearch;
+pub use unused::{UNUSED_NEED, unused_entries};
 #[cfg(test)]
 mod tests;
 
 /// A runtime member of a trait, by the path of its declaration.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Member {
     pub r#trait: String,
     pub name: String,
@@ -50,14 +52,14 @@ pub struct Member {
 }
 
 /// A struct's fields in declaration order, with whether each is logical.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct StructFields {
     pub fields: Vec<(String, bool)>,
 }
 
 /// What elaborating one declaration may know of the others: built once
 /// from their headers before any body is elaborated, and frozen.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Env {
     /// The width of `usize` and `isize` on the target.
     pub pointer_width: u32,
@@ -96,6 +98,9 @@ pub struct Env {
     pub abort_fns: BTreeSet<String>,
     /// The language item "unreachable": a call of it is Core's `absurd`.
     pub unreachable_fns: BTreeSet<String>,
+    /// The logic fn that is the language item "logic.pow": the power Core
+    /// states shifts with (`Lang.pow`).
+    pub pow_fn: Option<String>,
     /// The interface of each trait with logical members, by the trait's
     /// path (`core.check.trait`).
     pub interfaces: BTreeMap<String, Interface>,
@@ -116,6 +121,9 @@ pub struct Env {
     /// associated types each bound fixes (`T: Tr<N = U>`), in order, by its
     /// path: what a call passes before its arguments.
     pub logic_generics: BTreeMap<String, Vec<LogicGeneric>>,
+    /// Each trait's associated types, by its path: what a `where` bound
+    /// naming it hides (`gen.trait.where`).
+    pub trait_assocs: BTreeMap<String, Vec<String>>,
 }
 
 /// A logic fn's type parameter: its name and each bound's trait with the
@@ -127,7 +135,7 @@ pub type LogicGeneric = (String, Vec<(String, Vec<String>)>);
 /// parameters and its associated types (named as Core names a bound's,
 /// `Self::I::N`), with one field per member, its type a function type
 /// over those.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Interface {
     pub name: String,
     pub params: Vec<String>,
@@ -148,7 +156,7 @@ pub struct Interface {
 /// parameters, in its interface: an implementation meets it at its own
 /// receiver and arguments, and its witness carries the witness that meets
 /// it, so a bound `T: I` carries it too (logged design, agent 3).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Where {
     /// The model of `X` and of `J`'s arguments, over the interface's
     /// parameters.
@@ -193,7 +201,7 @@ impl Interface {
 /// A logical struct or enum (`core.decl.inductive`): its type parameters
 /// and, per constructor (`mk` for a struct, else each variant), its fields
 /// in order with their types, which name the parameters as variables.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LogicalAdt {
     /// The inductive type's name: the declaration's path for a logical
     /// struct or enum, `T.model` for the model of a runtime one
@@ -250,7 +258,12 @@ pub fn drop_sig() -> c::FnSig {
 impl Env {
     /// The view of a set of declarations.
     pub fn of(pointer_width: u32, decls: &[t::TypedDecl]) -> Env {
-        let mut env = Env {
+        Env::empty(pointer_width).with(decls)
+    }
+
+    /// The view of no declarations.
+    pub fn empty(pointer_width: u32) -> Env {
+        Env {
             pointer_width,
             members: BTreeMap::new(),
             structs: BTreeMap::new(),
@@ -266,13 +279,24 @@ impl Env {
             gives: BTreeMap::new(),
             abort_fns: BTreeSet::new(),
             unreachable_fns: BTreeSet::new(),
+            pow_fn: None,
             interfaces: BTreeMap::new(),
             logic_decls: BTreeSet::new(),
             impl_members: BTreeMap::new(),
             witnesses: BTreeMap::new(),
             fn_proofs: BTreeMap::new(),
             logic_generics: BTreeMap::new(),
-        };
+            trait_assocs: BTreeMap::new(),
+        }
+    }
+
+    /// This view with `decls` added: the view of this one's declarations
+    /// and `decls` together, where none of this one's names one of
+    /// `decls` (a library's view, extended with a program's own
+    /// declarations). Only `decls` are visited, so a program does not
+    /// rebuild its library's view.
+    pub fn with(self, decls: &[t::TypedDecl]) -> Env {
+        let mut env = self;
         for d in decls {
             let path = d.path_of(d.path).to_string();
             if let t::DeclKind::Fn(f) = &d.kind
@@ -290,6 +314,9 @@ impl Env {
                     env.gives.insert(path, f.gives.len());
                 }
                 t::DeclKind::LogicFn(f) => {
+                    if f.attrs.lang.as_deref() == Some(POW) {
+                        env.pow_fn = Some(path.clone());
+                    }
                     let generics = f
                         .type_params
                         .iter()
@@ -314,6 +341,9 @@ impl Env {
                 }
                 t::DeclKind::Perm(_) => {
                     env.perms.insert(path);
+                }
+                t::DeclKind::Trait(tr) => {
+                    env.trait_assocs.insert(path, tr.assocs.clone());
                 }
                 t::DeclKind::Struct(s) if s.logical => {
                     env.logical_adts
@@ -458,7 +488,7 @@ impl Env {
                 fn_proofs.insert(d.path_of(d.path).to_string(), (generics, props));
             }
         }
-        env.fn_proofs = fn_proofs;
+        env.fn_proofs.extend(fn_proofs);
         for d in decls {
             let path = d.path_of(d.path).to_string();
             match &d.kind {
@@ -498,7 +528,8 @@ impl Env {
                 _ => {}
             }
         }
-        env.adts = adts;
+        env.adts.0.extend(adts.0);
+        env.adts.1.extend(adts.1);
         // A logic fn that does not lower keeps none, and its own
         // elaboration reports why. A logic fn is lowered after the logic
         // fns its declaration names, so a call meets the callee's
@@ -607,7 +638,7 @@ fn logic_fns_in_dependency_order(decls: &[t::TypedDecl]) -> Vec<(&t::TypedDecl, 
 
 /// A logic fn's definition in Core terms: its type, its value, and the
 /// holes its value leaves to the search (`elab.hole`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LogicDef {
     pub ty: c::Tm,
     pub value: c::Tm,
@@ -718,6 +749,27 @@ pub struct ElabFn {
     /// The proofs its contract leaves to the search (`elab.hole`), found
     /// once the logic fns it may unfold are admitted.
     pub sig_holes: Vec<holes::Hole>,
+    /// The `needs` entries and named proofs no source names (RFC 0050 U2).
+    pub unwritten: Vec<Unwritten>,
+}
+
+/// A `needs` entry or a named proof that no source names: its name in the
+/// core program and its declaring token. It is unused unless a proof that
+/// the search finds names it, which the checked body shows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Unwritten {
+    pub core: String,
+    /// its name in the source
+    pub name: String,
+    pub node: t::NodeId,
+    pub kind: UnwrittenKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnwrittenKind {
+    Need,
+    Param,
+    Local,
 }
 
 /// A function whose contract leaves proofs to the search, of the file
@@ -744,6 +796,22 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
     match &d.kind {
         t::DeclKind::Fn(f) => {
             let names = local_names(f);
+            let unwritten = f
+                .unwritten
+                .iter()
+                .map(|l| Unwritten {
+                    core: names[l.0 as usize].clone(),
+                    name: f.locals[l.0 as usize].name.clone(),
+                    node: f.locals[l.0 as usize].node,
+                    kind: if f.needs.iter().any(|n| n.local == *l) {
+                        UnwrittenKind::Need
+                    } else if f.params.iter().any(|p| p.local == *l) {
+                        UnwrittenKind::Param
+                    } else {
+                        UnwrittenKind::Local
+                    },
+                })
+                .collect();
             let (mut sig, sig_holes) = tys.sig(f, &names)?;
             // `fn drop(self: &mut T)` of a `Drop` implementation, checked as
             // taking `self` by value (`core.check.drop-def`).
@@ -777,7 +845,7 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 // what the operation computes (`core.check.prim`), so it
                 // is not taken on trust.
                 None if sig.intrinsic.is_some() && !sig.gives.is_empty() => {
-                    let (body, prims) = intrinsic_body(d.node, f, &mut sig)?;
+                    let (body, prims) = intrinsic_body(env.pow_fn.as_deref(), d.node, f, &mut sig)?;
                     (Some(body), Origins::default(), prims)
                 }
                 None => (None, Origins::default(), BTreeMap::new()),
@@ -789,6 +857,7 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 origins,
                 prims,
                 sig_holes,
+                unwritten,
             })))
         }
         // A trait's logical member is a field of its interface.
@@ -913,6 +982,7 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 name,
                 interface,
                 params: tr.type_params.iter().map(|p| p.name.clone()).collect(),
+                indices: vec![],
                 assocs: iface.map_or_else(|| tr.assocs.clone(), |i| i.assocs.clone()),
                 members: vec![],
                 defaults: vec![],
@@ -956,6 +1026,8 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             // in its witness.
             Ok(Elaborated::Impl(c::Impl {
                 type_params: tys.ty_params(d.node, &i.type_params)?,
+                indices: vec![],
+                trait_indices: vec![],
                 ty: tys.ty(d.node, i.self_ty)?,
                 r#trait,
                 witness,
@@ -997,8 +1069,8 @@ fn build_interface(
         let j = d.path_of(w.bound.r#trait);
         let (field, js) = match env.interfaces.get(j) {
             Some(ji) => (true, ji.assocs.clone()),
-            None => match by_path.get(j).map(|jd| &jd.kind) {
-                Some(t::DeclKind::Trait(jt)) if j != MODEL => (false, jt.assocs.clone()),
+            None => match env.trait_assocs.get(j) {
+                Some(js) if j != MODEL => (false, js.clone()),
                 _ => return None,
             },
         };
@@ -1096,6 +1168,8 @@ pub struct FnOrigins {
     pub file: u32,
     pub decl: t::NodeId,
     pub origins: Origins,
+    /// What the body may leave unused (RFC 0050 U2).
+    pub unwritten: Vec<Unwritten>,
 }
 
 /// Check a program, filling each body's holes and current values by
@@ -1117,6 +1191,28 @@ pub fn elaborate_program(env: &Env, decls: &[t::TypedDecl]) -> R<c::Program> {
 pub fn elaborate_program_with_origins(
     env: &Env,
     decls: &[t::TypedDecl],
+) -> R<(c::Program, Vec<FnOrigins>)> {
+    elaborate_program_over(env, decls, c::prelude())
+}
+
+/// The program of `decls` linked after `library`, a program already
+/// checked with its own declarations (the standard library's, with the
+/// prelude): `decls` are elaborated against it, and only the program's
+/// own declarations follow it. The bodies of `library` are not to be
+/// checked again (`core.syntax.decls`, [`c::check::check_program_after`]).
+pub fn elaborate_program_after(
+    env: &Env,
+    decls: &[t::TypedDecl],
+    library: &c::Program,
+) -> R<(c::Program, Vec<FnOrigins>)> {
+    let (p, origins) = elaborate_program_over(env, decls, library)?;
+    Ok((p.linked_after(library), origins))
+}
+
+fn elaborate_program_over(
+    env: &Env,
+    decls: &[t::TypedDecl],
+    base: &c::Program,
 ) -> R<(c::Program, Vec<FnOrigins>)> {
     let mut p = c::Program::default();
     let mut origins = Vec::new();
@@ -1164,6 +1260,7 @@ pub fn elaborate_program_with_origins(
                     origins: o,
                     prims: ps,
                     sig_holes,
+                    unwritten,
                 } = *f;
                 if !sig_holes.is_empty() {
                     sigs.push(PendingSig {
@@ -1178,6 +1275,7 @@ pub fn elaborate_program_with_origins(
                     file: d.file,
                     decl: d.node,
                     origins: o,
+                    unwritten,
                 });
                 if let Some(b) = body {
                     p.bodies.push((name.clone(), b));
@@ -1200,7 +1298,7 @@ pub fn elaborate_program_with_origins(
     p.inductives.extend(env.model_inductives.iter().cloned());
     p.inductives = inductives_in_order(mem::take(&mut p.inductives));
     if !pending.is_empty() || !sigs.is_empty() {
-        fill_definitions(&mut p, pending, sigs, true)?;
+        fill_definitions(&mut p, pending, sigs, true, base, env.pow_fn.as_deref())?;
     }
     p.definitions = in_dependency_order(mem::take(&mut p.definitions));
     // In the order the trait declares them.
@@ -1299,16 +1397,22 @@ pub(crate) fn fill_definitions(
     pending: Vec<Pending>,
     sigs: Vec<PendingSig>,
     strict: bool,
+    base: &c::Program,
+    pow: Option<&str>,
 ) -> R<Vec<(String, Unsupported)>> {
     let mut failed: Vec<(String, Unsupported)> = vec![];
     let mut search = c::Program {
         definitions: vec![],
         ..p.clone()
     }
-    .after(c::prelude());
+    .linked_after(base);
     search.fns.clear();
     search.bodies.clear();
-    let mut k = c::kernel::Kernel::new(&search);
+    // the base's definitions are checked (the prelude, or a library
+    // checked when it was built, whose proofs it does not keep), and the
+    // checker admits the program again on its own
+    let base_names: BTreeSet<&str> = base.definitions.iter().map(|d| d.name.as_str()).collect();
+    let mut k = c::kernel::Kernel::new_after(&search, &|n| base_names.contains(n));
     let names: BTreeSet<String> = p
         .definitions
         .iter()
@@ -1428,7 +1532,9 @@ pub(crate) fn fill_definitions(
                 let functional = c::kernel::embed(&functional);
                 // A body congruence does not pass leaves the fn without its
                 // equation: `unfold!` of it then finds no proof.
+                let mut equation = false;
                 if let Ok(theorems) = fuel::equation(&k, &p.inductives, &name, shape, &functional) {
+                    equation = true;
                     for t in theorems {
                         let d = proverb_core::proof_kernel::Definition {
                             name: t.name,
@@ -1437,9 +1543,47 @@ pub(crate) fn fill_definitions(
                             opaque_body: false,
                         };
                         if k.admit_definition(d.clone()).is_err() {
+                            equation = false;
                             break;
                         }
                         p.definitions.push(d);
+                    }
+                }
+                // The power Core states shifts with: its recursion
+                // equations, from its equation, and the program names it
+                // (`Lang.pow`).
+                if pow == Some(name.as_str()) {
+                    let named = equation.then(|| pow_equations(&name)).and_then(|ds| {
+                        ds.into_iter()
+                            .map(|(n, ty, v)| {
+                                let d = proverb_core::proof_kernel::Definition {
+                                    name: n,
+                                    r#type: c::kernel::lower_closed(&ty).ok()?,
+                                    value: c::kernel::lower_closed(&v).ok()?,
+                                    opaque_body: false,
+                                };
+                                k.admit_definition(d.clone()).ok()?;
+                                Some(d)
+                            })
+                            .collect::<Option<Vec<_>>>()
+                    });
+                    match named {
+                        Some(ds) => {
+                            p.lang.pow = Some(c::LangPow {
+                                name: name.clone(),
+                                zero: ds[0].name.clone(),
+                                succ: ds[1].name.clone(),
+                            });
+                            p.definitions.extend(ds);
+                        }
+                        None => failed.push((
+                            name.clone(),
+                            Unsupported {
+                                node,
+                                construct: "a power whose recursion equations are not shown",
+                                unproved: None,
+                            },
+                        )),
                     }
                 }
             }
@@ -1513,6 +1657,93 @@ pub(crate) fn fill_definitions(
 }
 
 /// Why a logic fn is left out when the kernel does not admit it.
+/// The recursion equations of the power `f` (`Lang.pow`), by its equation
+/// `f.unfold`: `f.zero : forall b, f b 0 = 1`, by computation, and
+/// `f.succ : forall b e, f b (e + 1) = b * f b e`, where the body's
+/// recursive call is at `(e + 1) - 1` as a `Nat` (`Int.toNat` of
+/// `Int.subNatNat`), which is `e` by the prelude's `Int.toNat_subNatNat_add`.
+/// Each with its type and proof.
+fn pow_equations(f: &str) -> Vec<(String, c::Tm, c::Tm)> {
+    use c::kernel::{app, apps, c as k, eq, nat};
+    let n = || k("Nat", &[]);
+    let b = |i: u32| c::Tm::Bound { i };
+    let pi = |body: c::Tm| c::Tm::Pi {
+        domain: Box::new(n()),
+        body: Box::new(body),
+    };
+    let lam = |body: c::Tm| c::Tm::Lam {
+        domain: Box::new(n()),
+        body: Box::new(body),
+    };
+    let pow = |x: c::Tm, e: c::Tm| apps(k(f, &[]), [x, e]);
+    let unfold = |x: c::Tm, e: c::Tm| apps(k(&fuel::unfold_name(f), &[]), [x, e]);
+    let times = |x: c::Tm, e: c::Tm| apps(k("Nat.mul", &[]), [x.clone(), pow(x, e)]);
+    // Under `b` (#1) and `e` (#0).
+    let se = app(k("Nat.succ", &[]), b(0));
+    let one_le = apps(
+        k("Nat.succ_le_succ", &[]),
+        [nat(0), b(0), app(k("Nat.zero_le", &[]), b(0))],
+    );
+    let nonneg = apps(
+        k("Int.subNatNat_nonneg", &[]),
+        [se.clone(), nat(1), one_le.clone()],
+    );
+    let pred = apps(
+        k("Int.toNat", &[]),
+        [
+            apps(k("Int.subNatNat", &[]), [se.clone(), nat(1)]),
+            nonneg.clone(),
+        ],
+    );
+    // `(e + 1) - 1 = e`: `pred` of `toNat (subNatNat (e + 1) 1) + 1 = e + 1`.
+    let back = apps(
+        k("Eq.congrArg'", &[]),
+        [
+            n(),
+            n(),
+            k("Nat.pred", &[]),
+            apps(k("Nat.add", &[]), [pred.clone(), nat(1)]),
+            se.clone(),
+            apps(
+                k("Int.toNat_subNatNat_add", &[]),
+                [se.clone(), nat(1), nonneg, one_le],
+            ),
+        ],
+    );
+    // `b * f b x` at `x`, under one more binder.
+    let at = c::Tm::Lam {
+        domain: Box::new(n()),
+        body: Box::new(times(b(2), b(0))),
+    };
+    let step = apps(
+        k("Eq.congrArg'", &[]),
+        [n(), n(), at, pred.clone(), b(0), back],
+    );
+    let succ = apps(
+        k("lean.Eq.trans@1", &[]),
+        [
+            n(),
+            pow(b(1), se.clone()),
+            times(b(1), pred),
+            times(b(1), b(0)),
+            unfold(b(1), se.clone()),
+            step,
+        ],
+    );
+    vec![
+        (
+            format!("{f}.zero"),
+            pi(eq(n(), pow(b(0), nat(0)), nat(1))),
+            lam(unfold(b(0), nat(0))),
+        ),
+        (
+            format!("{f}.succ"),
+            pi(pi(eq(n(), pow(b(1), se), times(b(1), b(0))))),
+            lam(lam(succ)),
+        ),
+    ]
+}
+
 fn not_admitted() -> Unsupported {
     Unsupported {
         node: t::NodeId(0),
@@ -1588,7 +1819,14 @@ pub fn unfilled(env: &Env, items: Vec<Elaborated>) -> Vec<(String, String)> {
     }
     p.inductives.extend(env.model_inductives.iter().cloned());
     p.inductives = inductives_in_order(mem::take(&mut p.inductives));
-    match fill_definitions(&mut p, pending, sigs, false) {
+    match fill_definitions(
+        &mut p,
+        pending,
+        sigs,
+        false,
+        c::prelude(),
+        env.pow_fn.as_deref(),
+    ) {
         Ok(failed) => failed
             .into_iter()
             .map(|(n, e)| (n, e.to_string()))
@@ -1628,9 +1866,14 @@ fn in_dependency_order(
 /// `+ - * <<`, negation, `/` and `%` are proved (RFC 0003: `a + b` means
 /// `a.add<Proved>(b)`, lowered to a proved primitive with no run-time
 /// test), and their proof is a hole elaboration cannot fill yet.
-fn prim_sig(op: t::PrimOp, ins: &[c::Ty], ret: &c::Ty) -> Option<(String, c::FnSig)> {
+fn prim_sig(
+    pow: Option<&str>,
+    op: t::PrimOp,
+    ins: &[c::Ty],
+    ret: &c::Ty,
+) -> Option<(String, c::FnSig)> {
     let (key, i) = prim_op(op);
-    intrinsic_sig(key, i, ins, ret)
+    intrinsic_sig(pow, key, i, ins, ret)
 }
 
 /// `x as T` between integers (`ops.int.convert`): exact when every value
@@ -1639,8 +1882,8 @@ fn prim_sig(op: t::PrimOp, ins: &[c::Ty], ret: &c::Ty) -> Option<(String, c::FnS
 fn convert_sig(from: &c::Ty, to: &c::Ty) -> Option<(String, c::FnSig)> {
     let mode = |mode| c::Intrinsic::Convert { mode };
     let from = std::slice::from_ref(from);
-    let (name, sig) = intrinsic_sig("convert.proved", mode(c::OpMode::Proved), from, to)
-        .or_else(|| intrinsic_sig("convert", mode(c::OpMode::Wrapping), from, to))?;
+    let (name, sig) = intrinsic_sig(None, "convert.proved", mode(c::OpMode::Proved), from, to)
+        .or_else(|| intrinsic_sig(None, "convert", mode(c::OpMode::Wrapping), from, to))?;
     // Named by the destination too: `$convert.u32.to.u8`.
     Some((format!("{name}.to.{}", c::print::ty(to)), sig))
 }
@@ -1691,6 +1934,7 @@ fn prim_op(op: t::PrimOp) -> (&'static str, c::Intrinsic) {
 /// The primitive operation `i` on operands of types `ins`, named by `key`
 /// and the operand types, when Core admits it (`core.check.prim`).
 fn intrinsic_sig(
+    pow: Option<&str>,
     key: &str,
     i: c::Intrinsic,
     ins: &[c::Ty],
@@ -1713,7 +1957,7 @@ fn intrinsic_sig(
             name: "h".to_string(),
             mode: c::Mode::Val,
             ty: c::LogicalTy::Ty {
-                r#type: c::check::prim_bound(i, &named, ret)?,
+                r#type: c::check::prim_bound(pow, i, &named, ret)?,
             },
             perm: false,
             after: None,
@@ -1931,6 +2175,8 @@ impl Types<'_> {
         Ok(c::Bound {
             r#trait: self.path(b.r#trait),
             args: b.args.iter().map(|a| self.ty(node, *a)).collect::<R<_>>()?,
+            // index parameters: not yet in the typed tree
+            indices: vec![],
             bindings: b
                 .bindings
                 .iter()
@@ -2103,6 +2349,7 @@ impl Types<'_> {
 /// a hole. The function becomes an ordinary one; the primitive is named as
 /// a bare operator's is (`$add.wrapping.u32.u32`).
 fn intrinsic_body(
+    pow: Option<&str>,
     node: t::NodeId,
     f: &t::FnDecl,
     sig: &mut c::FnSig,
@@ -2120,7 +2367,7 @@ fn intrinsic_body(
     let c::FnResult::Owned { ty: ret } = &sig.ret else {
         return unsupported(node, "a primitive operation that returns a place");
     };
-    let Some((g, prim)) = intrinsic_sig(key, i, &ins, ret) else {
+    let Some((g, prim)) = intrinsic_sig(pow, key, i, &ins, ret) else {
         return unsupported(node, "a primitive operation of this signature");
     };
     if prim.needs.len() != sig.needs.len() {
@@ -2373,6 +2620,10 @@ enum Frame {
         body: Closed,
     },
 }
+
+/// The language item that is the power on `Nat`, which Core states shifts
+/// with (`Lang.pow`).
+const POW: &str = "logic.pow";
 
 /// The language item that ends the process abnormally (RFC 0018).
 const ABORT: &str = "abort";
@@ -4457,6 +4708,7 @@ impl<'a> Body<'a> {
                         r#trait: m.r#trait.clone(),
                         args: args.to_vec(),
                         m: m.name.clone(),
+                        indices: vec![],
                     },
                     types: own.to_vec(),
                     indices,
@@ -4819,7 +5071,8 @@ impl<'a> Body<'a> {
             }
             K::Prim { op, args, proof } => {
                 let ins = args.iter().map(|a| self.ty(a)).collect::<R<Vec<_>>>()?;
-                let Some(prim) = prim_sig(*op, &ins, &self.ty(e)?) else {
+                let Some(prim) = prim_sig(self.tys.env.pow_fn.as_deref(), *op, &ins, &self.ty(e)?)
+                else {
                     return unsupported(e.node, "this operator on these operands");
                 };
                 self.prim_call(prim, args, proof.as_deref())?
@@ -5835,7 +6088,8 @@ impl<'a> Body<'a> {
                         let Some(k) = ranges::decode(&ty, value) else {
                             return unsupported(col.pat.node, "a literal pattern of this type");
                         };
-                        let Some((g, sig)) = prim_sig(op, &[ty.clone(), ty.clone()], &c::Ty::Bool)
+                        let Some((g, sig)) =
+                            prim_sig(None, op, &[ty.clone(), ty.clone()], &c::Ty::Bool)
                         else {
                             return unsupported(col.pat.node, "a literal pattern of this type");
                         };

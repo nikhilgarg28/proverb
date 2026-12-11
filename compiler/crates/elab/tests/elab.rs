@@ -111,15 +111,17 @@ fn litmus() -> Vec<PathBuf> {
 /// kind as elaboration grows.
 #[test]
 fn the_litmus_programs_elaborate_as_recorded() {
-    let mut out = String::new();
-    for path in litmus() {
-        let text = fs::read_to_string(&path).unwrap();
+    let paths = litmus();
+    // The programs are independent: several at a time, recorded in order.
+    let lines = proverb_resolve::in_parallel(paths.len(), 0, |i| {
+        let path = &paths[i];
+        let text = fs::read_to_string(path).unwrap();
         let resolved = resolve(PackageSource::from_example(&text));
         let checked = check_with_locals(&resolved, 1);
         if resolved.errors() + checked.errors() > 0 {
-            continue;
+            return None;
         }
-        let elaborated = elaborate(&resolved, &checked, 0);
+        let elaborated = elaborate(&resolved, &checked, 1);
         let name = path.strip_prefix(here().join("../../../litmus")).unwrap();
         let errors: Vec<String> = elaborated
             .diags
@@ -136,8 +138,9 @@ fn the_litmus_programs_elaborate_as_recorded() {
         } else {
             "core accepts".to_string()
         };
-        out.push_str(&format!("{}: {verdict}\n", name.display()));
-    }
+        Some(format!("{}: {verdict}\n", name.display()))
+    });
+    let out: String = lines.into_iter().flatten().collect();
     let mut wrong = Vec::new();
     recorded(&here().join("tests/litmus.txt"), &out, &mut wrong);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));

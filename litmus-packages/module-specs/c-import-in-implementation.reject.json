@@ -1,0 +1,16 @@
+{
+  "question": "Is a C import block rejected when it is written in an implementation?",
+  "spec": [
+    "mod.spec.private"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    pub fn zero() -> (r: u32) gives(@(r === 0));\n}\nimpl mod m {\n    use \"zero.h\" { trusted \"returns 0\" fn c_zero() -> (r: u32) gives(@(r === 0)); }\n    fn zero() -> (r: u32) gives(@(r === 0)) { c_zero() }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a C import block is written in the spec"
+  }
+}

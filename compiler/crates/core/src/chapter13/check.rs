@@ -694,20 +694,23 @@ impl<'k, 'p> Checker<'k, 'p> {
             .map(|q| q.name.clone())
             .zip(f.types.iter().cloned())
             .collect();
-        need!(
-            type_params
-                .iter()
-                .zip(&f.types)
-                .all(|(q, t)| q.bounds.iter().all(|b| self.k.meets(t, &b.subst(&sigma)))),
-            Rule::CheckTrait,
-            "a type argument does not meet its bound"
-        );
         let inst = Inst {
             types: sigma,
             terms: vec![],
             params: type_params.to_vec(),
         };
-        self.indices(l, inst, &f.indices, generic)
+        let inst = self.indices(l, inst, &f.indices, generic)?;
+        // a bound's indices may name the logical parameters, so it is read
+        // under the whole instantiation (`Logic.substBound`)
+        need!(
+            type_params.iter().zip(&f.types).all(|(q, t)| q
+                .bounds
+                .iter()
+                .all(|b| self.k.meets(t, &self.k.subst_bound(&inst, b)))),
+            Rule::CheckTrait,
+            "a type argument does not meet its bound"
+        );
+        Ok(inst)
     }
 
     /// The element type and the length of an array or a slice whose content
@@ -720,15 +723,21 @@ impl<'k, 'p> Checker<'k, 'p> {
         }
     }
 
-    /// The content of the result `r` of a call of `fs`, its parameters
-    /// bound by `inst` (`Logic.callResult`): the value a primitive operation
-    /// computes, where the logic states one, and otherwise `r`.
-    fn call_result(&self, fs: &FnSig, inst: &Inst, r: &str) -> Tm {
+    /// The logical type of the fresh variable that is the content of the
+    /// result, of type `r`, of a call of `fs`, its parameters bound by
+    /// `inst` (`Logic.resultTy`): defined as the value a primitive
+    /// operation computes, where the logic states one (`core.ctx`).
+    fn result_ty(&self, fs: &FnSig, inst: &Inst, r: &Ty) -> LogicalTy {
         let ins: Vec<(&str, &Ty)> = fs.params.iter().map(|p| (p.0.as_str(), &p.1.1)).collect();
         let proofs: Vec<&str> = fs.needs.iter().map(|q| q.name.as_str()).collect();
-        match fs.intrinsic.and_then(|i| prim_value(i, &ins, &proofs)) {
-            Some(v) => self.k.subst_tm(inst, &v),
-            None => var(r),
+        let pow = self.k.program.lang.pow_name();
+        let snap = self.k.snap(r);
+        match fs.intrinsic.and_then(|i| prim_value(pow, i, &ins, &proofs)) {
+            Some(v) => LogicalTy::Defined {
+                r#type: std::sync::Arc::new(snap),
+                value: std::sync::Arc::new(self.k.subst_tm(inst, &v)),
+            },
+            None => snap,
         }
     }
 
@@ -1846,8 +1855,8 @@ impl<'k, 'p> Checker<'k, 'p> {
                     let s3 = self.writes_all(s2, &ws)?;
                     let res = self.fresh(&s3)?;
                     let r = k.subst_ty(&inst, r);
-                    let s3 = s3.add_logic([(res.clone(), k.snap(&r))]);
-                    let v = self.call_result(&fs, &inst, &res);
+                    let s3 = s3.add_logic([(res.clone(), self.result_ty(&fs, &inst, &r))]);
+                    let v = var(&res);
                     let (s4, _) =
                         self.gives(s3, inst.bind(&fs.result, v.clone()), binds, &fs.gives)?;
                     Ok((r, v, s4))
@@ -3349,12 +3358,20 @@ pub fn no_sig(f: &super::Callee) -> CoreError {
 /// Each implementation is the unique one for its type and trait arguments,
 /// gives every associated type, and names for each runtime member a function
 /// whose signature is the member's (`Kernel.Program.implsOk`).
-fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
+/// The trait and implementation rules (`core.check.trait`), except for
+/// what a library checked when it was built: a default body or an
+/// implementation whose functions are all the library's (`checked`). An
+/// implementation of the program's own is still checked against every
+/// other, the library's included, for overlap.
+fn impls_ok(k: &Kernel<'_>, checked: &dyn Fn(&str) -> bool) -> Chk<()> {
     let p = k.program;
     // A default body is a function over `Self: I` and the trait's
     // parameters, then the member's own, with the member's signature.
     for t in &p.traits {
         for (m, f) in &t.defaults {
+            if checked(f) {
+                continue;
+            }
             (|| -> Chk<()> {
                 let Some(msig) = lookup(&t.members, m.as_str()) else {
                     fail!(
@@ -3377,8 +3394,12 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
                     FnResult::Owned { ty } => Some(k.norm_ty(ty)),
                     _ => None,
                 };
+                // and the trait's indices first among its logical parameters
+                let n = t.indices.len();
                 let ok = fs.type_params.len() == lead.len() + msig.type_params.len()
                     && fs.type_params[..lead.len()] == lead[..]
+                    && fs.generic.len() == n + msig.generic.len()
+                    && fs.generic[..n] == t.indices[..]
                     && params(&fs) == params(msig)
                     && ret(&fs).is_some()
                     && ret(&fs) == ret(msig)
@@ -3410,6 +3431,9 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
         .map_err(|e| e.or_decl(&t.name))?;
     }
     for i in &p.impls {
+        if !i.members.is_empty() && i.members.iter().all(|(_, f)| checked(f)) {
+            continue;
+        }
         let owner = i
             .members
             .first()
@@ -3430,10 +3454,42 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
                 i.r#trait
             )
         }
+        if i.trait_indices.len() != t.indices.len() {
+            fail!(
+                Rule::CheckTrait,
+                "the implementation of {} gives the wrong number of indices",
+                i.r#trait
+            )
+        }
+        // each index is fixed where the head stands (`kernel::impl_indices`)
+        let mut positions: Vec<Tm> = i.trait_indices.clone();
+        for h in std::iter::once(&i.ty).chain(&i.args) {
+            let mut pairs = vec![];
+            super::kernel::index_pairs(h, h, &mut pairs);
+            positions.extend(pairs.into_iter().map(|(p, _)| p));
+        }
+        if !i.indices.iter().all(|(x, _)| {
+            positions
+                .iter()
+                .any(|p| matches!(p, Tm::Var { x: y } if y == x))
+        }) {
+            fail!(
+                Rule::CheckTrait,
+                "an index of an implementation of {} is not an index of its type, arguments or trait",
+                i.r#trait
+            )
+        }
         if !vars.is_empty() && i.witness.any_var(&|_| true) {
             fail!(
                 Rule::CheckTrait,
                 "a generic implementation of {} gives a witness that mentions a variable",
+                i.r#trait
+            )
+        }
+        if i.witness.any_var(&|v| i.indices.iter().any(|(x, _)| x == v)) {
+            fail!(
+                Rule::CheckTrait,
+                "the witness of the implementation of {} mentions one of its indices; a logical member takes the trait's indices as its own first arguments",
                 i.r#trait
             )
         }
@@ -3455,8 +3511,11 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
             let under = k.scoped(i.type_params.clone());
             let mut sigma = vec![("Self".to_string(), i.ty.clone())];
             sigma.extend(t.params.iter().cloned().zip(i.args.iter().cloned()));
+            let iota = super::kernel::index_names(&t.indices, &i.trait_indices);
             for s in &t.supers {
-                if !under.meets(&i.ty, &s.subst(&sigma)) {
+                let mut s = s.subst(&sigma);
+                s.indices = s.indices.iter().map(|x| x.subst(&iota)).collect();
+                if !under.meets(&i.ty, &s) {
                     fail!(
                         Rule::CheckTrait,
                         "the implementation of {} has no implementation of its supertrait {}",
@@ -3520,9 +3579,12 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
                 fail!(Rule::CheckTrait, "no function {f}")
             };
             // The function takes the implementation's parameters first, as
-            // it declares them.
+            // it declares them, and its indices first among its logical
+            // parameters.
             if fs.type_params.len() < vars.len()
                 || fs.type_params[..vars.len()] != i.type_params[..]
+                || fs.generic.len() < i.indices.len()
+                || fs.generic[..i.indices.len()] != i.indices[..]
             {
                 fail!(
                     Rule::CheckTrait,
@@ -3530,9 +3592,15 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
                 )
             }
             fs.type_params.drain(..vars.len());
+            fs.generic.drain(..i.indices.len());
             let mut types = vec![("Self".to_string(), i.ty.clone())];
             types.extend(t.params.iter().cloned().zip(i.args.iter().cloned()));
-            let exp = k.subst_sig(&types, &super::kernel::lead(t), msig);
+            let exp = k.subst_sig(
+                &types,
+                &super::kernel::lead(t),
+                msig,
+                &super::kernel::index_names(&t.indices, &i.trait_indices),
+            );
             let tys = |s: &FnSig| -> Vec<(Mode, Ty)> {
                 s.params
                     .iter()
@@ -3551,7 +3619,7 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
             if !(tys(&fs) == tys(&exp)
                 && ret(&fs) == ret(&exp)
                 && fs.type_params.len() == exp.type_params.len()
-                && entries_convert(&under, &fs, &exp))
+                && entries_convert(&under, &i.indices, &fs, &exp))
             {
                 fail!(
                     Rule::CheckTrait,
@@ -3582,7 +3650,7 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
 /// the `gives` entries pairwise, each convertible to the other's under what
 /// comes before it in `sig`, so an implementation may write its contract
 /// with logic fns unfolded (`gen.trait.contract.restate`).
-fn entries_convert(k: &Kernel, sig: &FnSig, other: &FnSig) -> bool {
+fn entries_convert(k: &Kernel, lead: &[(String, LogicalTy)], sig: &FnSig, other: &FnSig) -> bool {
     let entry = |x: &str, a: &LogicalTy| {
         let a = if k.is_perm(a) {
             k.perm_snap(a)
@@ -3597,7 +3665,8 @@ fn entries_convert(k: &Kernel, sig: &FnSig, other: &FnSig) -> bool {
     {
         return false;
     }
-    let mut l: Vec<(String, LogicalTy)> = vec![];
+    // the implementation's indices are in scope
+    let mut l: Vec<(String, LogicalTy)> = lead.to_vec();
     for (g, h) in sig.generic.iter().zip(&other.generic) {
         if !k.conv(&l, &g.1, &h.1) {
             return false;
@@ -3794,34 +3863,56 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
 /// `+`, `*` or `<<` on unsigned operands gives the snapshot of its exact
 /// result `e`, whose fit `e <= 2^W - 1` comes from the proof parameter
 /// through `Nat.ble.complete` and `Nat.ble.sound`.
-pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> Option<Tm> {
+///
+/// A shift is stated with the power the program names (`Lang.pow`), as
+/// `x * pow 2 n` and `x / pow 2 n`; with none named, its result stays a
+/// fresh variable.
+/// `2^(W-1) - 1`, the largest magnitude a signed `W`-bit snapshot holds.
+fn signed_max(w: u32) -> u128 {
+    u128::MAX >> (129 - w.clamp(1, 128))
+}
+
+pub fn prim_value(
+    pow: Option<&str>,
+    i: super::Intrinsic,
+    ins: &[(&str, &Ty)],
+    proofs: &[&str],
+) -> Option<Tm> {
     use super::kernel::{app, apps, c, embed, int_min, int_model, int_of_nat, nat, pow2};
+    let two = |n: Tm| -> Option<Tm> { Some(super::kernel::pow2_of(pow?, n)) };
     use super::{
         ArithOp as A, CmpOp as C, Intrinsic as I, OpMode::Overflowing, OpMode::Proved,
         OpMode::Wrapping,
     };
-    // The value `e` of a `W`-bit unsigned result, from `pf : e + 1 <= 2^W`.
+    // The value `e` of a `W`-bit unsigned result, from `pf : e + 1 <= 2^W`,
+    // `e` bound once by a `let` (its fit mentions it twice more): `pf` has
+    // no loose bound variables.
     let fitting = |w: u32, e: Tm, pf: Tm| -> Option<Tm> {
-        let (domain, range) = crate::runtime_model::integer_snapshot(w, false).ok()?;
+        let (domain, range) = super::kernel::int_parts(w, false).ok()?;
         let lim = pow2(w);
-        // `2^W - 1`, the largest value of the type.
         let below = nat(u128::MAX >> (128 - w.min(128)));
+        let e0 = Tm::Bound { i: 0 };
         let fits = apps(
             c("Nat.ble.sound", &[]),
             [
-                e.clone(),
+                e0.clone(),
                 below,
                 apps(
                     c("Nat.ble.complete", &[]),
-                    [app(c("Nat.succ", &[]), e.clone()), lim, pf],
+                    [app(c("Nat.succ", &[]), e0.clone()), lim, pf],
                 ),
             ],
         );
-        Some(apps(
-            c("PSigma.mk", &[1, 0]),
-            [embed(&domain), embed(&range), e, fits],
-        ))
+        Some(Tm::LetE {
+            ty: Box::new(c("Nat", &[])),
+            value: Box::new(e),
+            body: Box::new(apps(
+                c("PSigma.mk", &[1, 0]),
+                [embed(&domain), embed(&range), e0, fits],
+            )),
+        })
     };
+
     let exactly = |w: u32, e: Tm, pf: &str| fitting(w, e, var(pf));
     // `s mod 2^W`, which fits by `Nat.mod_lt` at `1 <= 2^W`, decided.
     let wrapped = |w: u32, s: Tm| -> Option<Tm> {
@@ -3849,7 +3940,7 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
     };
     // `f x y`, at most `x` by `lemma x y`, so below `2^W` as `x` is.
     let under = |w: u32, a: &str, f: &str, lemma: &str, y: Tm| -> Option<Tm> {
-        let (domain, range) = crate::runtime_model::integer_snapshot(w, false).ok()?;
+        let (domain, range) = super::kernel::int_parts(w, false).ok()?;
         let x = int_model(w, false, a);
         let e = apps(c(f, &[]), [x.clone(), y.clone()]);
         let fits = apps(
@@ -3873,7 +3964,7 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
     // The snapshot of a signed `e` from `pf : -2^(W-1) <= e && e < 2^(W-1)`
     // (`Int.fits_of_bounds`).
     let signed_exact = |w: u32, e: Tm, pf: &str| -> Option<Tm> {
-        let (domain, range) = crate::runtime_model::integer_snapshot(w, true).ok()?;
+        let (domain, range) = super::kernel::int_parts(w, true).ok()?;
         let half = pow2(w - 1);
         let lo = apps(c("Int.le", &[]), [int_min(w), e.clone()]);
         let hi = apps(c("Int.lt", &[]), [e.clone(), int_of_nat(half.clone())]);
@@ -3911,11 +4002,9 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
                 A::Add if same => signed_exact(w, apps(c("Int.add", &[]), [x, y]), pf),
                 A::Sub if same => signed_exact(w, apps(c("Int.sub", &[]), [x, y]), pf),
                 A::Mul if same => signed_exact(w, apps(c("Int.mul", &[]), [x, y]), pf),
-                A::Shl if !sb => signed_exact(
-                    w,
-                    apps(c("Int.mul", &[]), [x, int_of_nat(app(c("pow2", &[]), y))]),
-                    pf,
-                ),
+                A::Shl if !sb => {
+                    signed_exact(w, apps(c("Int.mul", &[]), [x, int_of_nat(two(y)?)]), pf)
+                }
                 _ => None,
             };
         }
@@ -3925,7 +4014,7 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
         return match op {
             A::Add if w == wb => exactly(w, apps(c("Nat.add", &[]), [x, y]), pf),
             A::Mul if w == wb => exactly(w, apps(c("Nat.mul", &[]), [x, y]), pf),
-            A::Shl => exactly(w, apps(c("Nat.mul", &[]), [x, app(c("pow2", &[]), y)]), pf),
+            A::Shl => exactly(w, apps(c("Nat.mul", &[]), [x, two(y)?]), pf),
             // `x - y`, `x / y` and `x % y` are at most `x`, so they fit as
             // `x` does.
             A::Sub if w == wb => under(w, a, "Nat.sub", "Nat.sub_le", y),
@@ -3934,10 +4023,79 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
             _ => None,
         };
     }
-    // Signed, the bits are those of the unsigned operation on the operands'
-    // bits (`Int.toBits`), read back as a signed value (`Int.ofBits`, which
-    // fits by `Int.ofBits_fits`); it overflows when the mathematical result
-    // is outside the type.
+    // Signed, `x & y`, `x | y` and `x ^ y` are the prelude's `Int.land`,
+    // `Int.lor` and `Int.xor` of the operands, and `x >> n` is the floor
+    // `Int.fdivNat x (pow 2 n)`; each keeps the magnitude within the bound
+    // the operands meet (`Int.land_fits` and the rest).
+    if let (
+        I::Arith {
+            op: op @ (A::And | A::Or | A::Xor | A::Shr),
+            mode: Wrapping,
+        },
+        [
+            (
+                a,
+                Ty::Int {
+                    width: w,
+                    signed: true,
+                    ..
+                },
+            ),
+            (b, tb),
+        ],
+    ) = (i, ins)
+    {
+        let w = *w;
+        if w == 0 {
+            return None;
+        }
+        let (wb, sb) = int_of(tb)?;
+        let (domain, range) = super::kernel::int_parts(w, true).ok()?;
+        let snd = |v: &str| {
+            apps(
+                c("PSigma.snd", &[1, 0]),
+                [embed(&domain), embed(&range), var(v)],
+            )
+        };
+        let x = int_model(w, true, a);
+        let bits = |f: &str, lemma: &str| -> Option<(Tm, Tm)> {
+            if wb != w || !sb {
+                return None;
+            }
+            let y = int_model(w, true, b);
+            Some((
+                apps(c(f, &[]), [x.clone(), y.clone()]),
+                apps(
+                    c(lemma, &[]),
+                    [nat(u128::from(w - 1)), x.clone(), y, snd(a), snd(b)],
+                ),
+            ))
+        };
+        let (e, fits) = match op {
+            A::And => bits("Int.land", "Int.land_fits")?,
+            A::Or => bits("Int.lor", "Int.lor_fits")?,
+            A::Xor => bits("Int.xor", "Int.xor_fits")?,
+            _ if !sb => {
+                let q = two(int_model(wb, false, b))?;
+                (
+                    apps(c("Int.fdivNat", &[]), [x.clone(), q.clone()]),
+                    apps(
+                        c("Int.fdivNat_fits", &[]),
+                        [nat(signed_max(w)), q, x, snd(a)],
+                    ),
+                )
+            }
+            _ => return None,
+        };
+        return Some(apps(
+            c("PSigma.mk", &[1, 0]),
+            [embed(&domain), embed(&range), e, fits],
+        ));
+    }
+    // Signed, the result is the mathematical one `e` wrapped into the type,
+    // `((e + h) % 2h + 2h) % 2h - h` with `h = 2^(W-1)`, as the `ops.int`
+    // wrapping rules state it, which fits by `Int.wrap_fits`; it overflows
+    // when `e` is outside the type.
     if let (
         I::Arith {
             op,
@@ -3963,46 +4121,52 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
         let (wb, sb) = int_of(tb)?;
         let lim = pow2(w);
         let half = pow2(w - 1);
-        let bits = |x: Tm| apps(c("Int.toBits", &[]), [lim.clone(), x]);
         let (x, y) = (int_model(w, true, a), int_model(wb, sb, b));
         let same = wb == w && sb;
-        let (s, exact) = match op {
-            A::Add if same => (
-                apps(c("Nat.add", &[]), [bits(x.clone()), bits(y.clone())]),
-                apps(c("Int.add", &[]), [x, y]),
-            ),
-            A::Sub if same => (
-                apps(
-                    c("Nat.sub", &[]),
-                    [
-                        apps(c("Nat.add", &[]), [bits(x.clone()), lim.clone()]),
-                        bits(y.clone()),
-                    ],
-                ),
-                apps(c("Int.sub", &[]), [x, y]),
-            ),
-            A::Mul if same => (
-                apps(c("Nat.mul", &[]), [bits(x.clone()), bits(y.clone())]),
-                apps(c("Int.mul", &[]), [x, y]),
-            ),
-            A::Shl if !sb => (
-                apps(
-                    c("Nat.mul", &[]),
-                    [bits(x.clone()), app(c("pow2", &[]), y.clone())],
-                ),
-                apps(c("Int.mul", &[]), [x, int_of_nat(app(c("pow2", &[]), y))]),
-            ),
+        let exact = match op {
+            A::Add if same => apps(c("Int.add", &[]), [x, y]),
+            A::Sub if same => apps(c("Int.sub", &[]), [x, y]),
+            A::Mul if same => apps(c("Int.mul", &[]), [x, y]),
+            A::Shl if !sb => apps(c("Int.mul", &[]), [x, int_of_nat(two(y)?)]),
             _ => return None,
         };
-        let (domain, range) = crate::runtime_model::integer_snapshot(w, true).ok()?;
-        let r = apps(c("Nat.mod", &[]), [s, lim.clone()]);
+        let (domain, range) = super::kernel::int_parts(w, true).ok()?;
+        let z = apps(c("Int.add", &[]), [exact.clone(), int_of_nat(half.clone())]);
+        let mod_m = |t: Tm| apps(c("Int.tmod", &[]), [t, int_of_nat(lim.clone())]);
+        let wrapped = apps(
+            c("Int.sub", &[]),
+            [
+                mod_m(apps(
+                    c("Int.add", &[]),
+                    [mod_m(z.clone()), int_of_nat(lim.clone())],
+                )),
+                int_of_nat(half.clone()),
+            ],
+        );
+        let one = apps(
+            c("Nat.ble.sound", &[]),
+            [
+                nat(1),
+                half.clone(),
+                apps(c("Eq.refl", &[1]), [c("Bool", &[]), c("Bool.true", &[])]),
+            ],
+        );
         let value = apps(
             c("PSigma.mk", &[1, 0]),
             [
                 embed(&domain),
                 embed(&range),
-                apps(c("Int.ofBits", &[]), [half.clone(), r.clone()]),
-                apps(c("Int.ofBits_fits", &[]), [half.clone(), r]),
+                wrapped,
+                apps(
+                    c("Int.wrap_fits", &[]),
+                    [
+                        half.clone(),
+                        lim.clone(),
+                        apps(c("Eq.refl", &[1]), [c("Nat", &[]), lim]),
+                        one,
+                        z,
+                    ],
+                ),
             ],
         );
         if mode == Wrapping {
@@ -4051,7 +4215,7 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
             A::Or => ("Nat.lor", "Nat.lor_lt"),
             _ => ("Nat.xor", "Nat.xor_lt"),
         };
-        let (domain, range) = crate::runtime_model::integer_snapshot(w, false).ok()?;
+        let (domain, range) = super::kernel::int_parts(w, false).ok()?;
         let below = |v: &str| {
             let m = int_model(w, false, v);
             apps(
@@ -4089,9 +4253,9 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
     {
         let w = unsigned(ta)?;
         let wn = unsigned(tn)?;
-        let (domain, range) = crate::runtime_model::integer_snapshot(w, false).ok()?;
+        let (domain, range) = super::kernel::int_parts(w, false).ok()?;
         let x = int_model(w, false, a);
-        let p = app(c("pow2", &[]), int_model(wn, false, n));
+        let p = two(int_model(wn, false, n))?;
         let e = apps(c("Nat.div", &[]), [x.clone(), p.clone()]);
         let fits = apps(
             c("Nat.le_trans", &[]),
@@ -4151,7 +4315,7 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
                 (s, over)
             }
             A::Shl => {
-                let s = apps(c("Nat.mul", &[]), [x, app(c("pow2", &[]), y)]);
+                let s = apps(c("Nat.mul", &[]), [x, two(y)?]);
                 let over = past(&s);
                 (s, over)
             }
@@ -4203,16 +4367,73 @@ pub fn prim_value(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> 
             })
         }
         (I::Not, [(a, Ty::Bool)]) => Some(app(c("Bool.not", &[]), var(a))),
+        // `!x` is `Int.lnot x` signed, which keeps the magnitude
+        // (`Int.lnot_fits`), and `x ^ (2^W - 1)` unsigned, below `2^W` as
+        // both operands are (`Nat.xor_lt`).
+        (I::Not, [(a, ta)]) => {
+            let (w, s) = int_of(ta)?;
+            if w == 0 {
+                return None;
+            }
+            let (domain, range) = super::kernel::int_parts(w, s).ok()?;
+            let snd = apps(
+                c("PSigma.snd", &[1, 0]),
+                [embed(&domain), embed(&range), var(a)],
+            );
+            let x = int_model(w, s, a);
+            if s {
+                return Some(apps(
+                    c("PSigma.mk", &[1, 0]),
+                    [
+                        embed(&domain),
+                        embed(&range),
+                        app(c("Int.lnot", &[]), x.clone()),
+                        apps(c("Int.lnot_fits", &[]), [nat(signed_max(w)), x, snd]),
+                    ],
+                ));
+            }
+            let lim = pow2(w);
+            let ones = nat(u128::MAX >> (128 - w.min(128)));
+            let yes = apps(c("Eq.refl", &[1]), [c("Bool", &[]), c("Bool.true", &[])]);
+            let below = apps(
+                c("Nat.ble.sound", &[]),
+                [
+                    app(c("Nat.succ", &[]), x.clone()),
+                    lim.clone(),
+                    apps(c("Nat.ble.complete", &[]), [x.clone(), ones.clone(), snd]),
+                ],
+            );
+            let e = apps(c("Nat.xor", &[]), [x.clone(), ones.clone()]);
+            let pf = apps(
+                c("Nat.xor_lt", &[]),
+                [
+                    nat(u128::from(w)),
+                    x,
+                    ones.clone(),
+                    below,
+                    apps(
+                        c("Nat.ble.sound", &[]),
+                        [app(c("Nat.succ", &[]), ones), lim, yes],
+                    ),
+                ],
+            );
+            fitting(w, e, pf)
+        }
         _ => None,
     }
 }
 
 /// The proposition a proved primitive owes, over its operands' models
 /// (`Kernel.primBound`, `ops.by.prop`, RFC 0036), or `None` when the core
-/// cannot state it: an obligation that needs `Int` order or arithmetic, or
-/// `pow2` of an operand, waits for those in the kernel's prelude, and a
-/// conversion that cannot fail owes nothing and so is not proved.
-pub fn prim_bound(i: super::Intrinsic, ins: &[(&str, &Ty)], ret: &Ty) -> Option<Tm> {
+/// cannot state it: a shift is stated with the power the program names
+/// (`Lang.pow`) and owes nothing statable without one, and a conversion that
+/// cannot fail owes nothing and so is not proved.
+pub fn prim_bound(
+    pow: Option<&str>,
+    i: super::Intrinsic,
+    ins: &[(&str, &Ty)],
+    ret: &Ty,
+) -> Option<Tm> {
     use super::kernel::{
         and_prop, c, eq, int_lit, int_min, int_model, int_of_nat, nat, nat_le, nat_lt, nat_op,
         not_prop, pow2, pow2_of, signed_fits,
@@ -4231,7 +4452,7 @@ pub fn prim_bound(i: super::Intrinsic, ins: &[(&str, &Ty)], ret: &Ty) -> Option<
             let (wn, false) = int_of(tn)? else {
                 return None;
             };
-            let p = pow2_of(int_model(wn, false, n));
+            let p = pow2_of(pow?, int_model(wn, false, n));
             let x = int_model(w, signed, a);
             Some(if signed {
                 signed_fits(w, nat_op("Int.mul", x, int_of_nat(p)))
@@ -4298,13 +4519,24 @@ pub fn prim_bound(i: super::Intrinsic, ins: &[(&str, &Ty)], ret: &Ty) -> Option<
 fn prim_bound_ok(k: &Kernel, i: super::Intrinsic, sig: &FnSig) -> Chk<()> {
     let ins: Vec<(&str, &Ty)> = sig.params.iter().map(|q| (q.0.as_str(), &q.1.1)).collect();
     let bound = match &sig.ret {
-        FnResult::Owned { ty } => prim_bound(i, &ins, ty),
+        FnResult::Owned { ty } => prim_bound(k.program.lang.pow_name(), i, &ins, ty),
         _ => None,
     };
     let Some(bound) = bound else {
+        let shift = matches!(
+            i,
+            super::Intrinsic::Arith {
+                op: super::ArithOp::Shl,
+                mode: super::OpMode::Proved
+            }
+        );
         return Err(CoreError::new(
             Rule::CheckPrim,
-            "the operation owes nothing to prove, so it is not written proved",
+            if shift && k.program.lang.pow.is_none() {
+                "a shift's obligation is stated with the standard library's power, which the program does not name"
+            } else {
+                "the operation owes nothing to prove, so it is not written proved"
+            },
         ));
     };
     let l: Vec<(String, LogicalTy)> = sig
@@ -4326,6 +4558,45 @@ fn prim_bound_ok(k: &Kernel, i: super::Intrinsic, sig: &FnSig) -> Chk<()> {
 
 /// A Copy type has no cleanup: no `Drop`, not `!Discard`
 /// (`types.class.copy`); a type parameter bounded `Copy` is not `?Discard`.
+/// The power the program names has type `Nat -> Nat -> Nat`, and its two
+/// theorems are its recursion equations (`Program.langOk`,
+/// `core.check.prim`).
+fn lang_ok(k: &Kernel) -> Chk<()> {
+    use super::kernel::{app, apps, c, eq, nat};
+    let Some(pw) = &k.program.lang.pow else {
+        return Ok(());
+    };
+    let n = || c("Nat", &[]);
+    let b = |i: u32| Tm::Bound { i };
+    let pi = |domain: Tm, body: Tm| Tm::Pi {
+        domain: Box::new(domain),
+        body: Box::new(body),
+    };
+    let pow = |x: Tm, e: Tm| apps(c(&pw.name, &[]), [x, e]);
+    let succ = eq(
+        n(),
+        pow(b(1), app(c("Nat.succ", &[]), b(0))),
+        apps(c("Nat.mul", &[]), [b(1), pow(b(1), b(0))]),
+    );
+    let claims = [
+        (&pw.name, pi(n(), pi(n(), n()))),
+        (&pw.zero, pi(n(), eq(n(), pow(b(0), nat(0)), nat(1)))),
+        (&pw.succ, pi(n(), pi(n(), succ))),
+    ];
+    for (name, r#type) in claims {
+        if k.check(&[], &c(name, &[]), &LogicalTy::Ty { r#type })
+            .is_err()
+        {
+            return Err(CoreError::new(
+                Rule::CheckPrim,
+                "it is not the power the program names for shifts, or not one of its recursion equations",
+            )
+            .in_decl(name));
+        }
+    }
+    Ok(())
+}
+
 fn copy_decls_ok(p: &Program) -> Chk<()> {
     let cleanup = |name: &str| {
         Err(CoreError::new(Rule::CheckCopy, "a type declared Copy has cleanup").in_decl(name))
@@ -4426,7 +4697,21 @@ pub fn check_program(p: &Program) -> Chk<()> {
 /// resolved to, by function and id, for elaboration to write in. The
 /// program with them written in is the one this pass checked.
 pub fn check_program_with(p: &Program, search: Option<&dyn Search>) -> Chk<super::Fills> {
-    check_program_bodies(p, search, None)
+    check_program_bodies(p, search, None, &|_| false)
+}
+
+/// `check_program_with` on a program that adds declarations to a library
+/// already checked with its own (`core.syntax.decls`): the bodies of the
+/// functions `checked` names, the default bodies they are, and the
+/// implementations whose functions they all are, are not checked again.
+/// Admission, the program's own implementations (against every other,
+/// for overlap) and every other body are.
+pub fn check_program_after(
+    p: &Program,
+    checked: &dyn Fn(&str) -> bool,
+    search: Option<&dyn Search>,
+) -> Chk<super::Fills> {
+    check_program_bodies(p, search, None, checked)
 }
 
 /// `check_program_with`, going on past a function body the checker
@@ -4437,7 +4722,7 @@ pub fn check_program_each(
     search: Option<&dyn Search>,
 ) -> Chk<(super::Fills, Vec<CoreError>)> {
     let mut failed = vec![];
-    let fills = check_program_bodies(p, search, Some(&mut failed))?;
+    let fills = check_program_bodies(p, search, Some(&mut failed), &|_| false)?;
     Ok((fills, failed))
 }
 
@@ -4445,6 +4730,7 @@ fn check_program_bodies(
     p: &Program,
     search: Option<&dyn Search>,
     mut failed: Option<&mut Vec<CoreError>>,
+    checked: &dyn Fn(&str) -> bool,
 ) -> Chk<super::Fills> {
     let mut out = vec![];
     // A rejected body ends the check, or is recorded and the check goes on.
@@ -4455,13 +4741,14 @@ fn check_program_bodies(
         }
         None => Err(e),
     };
-    let mut k = Kernel::new(p);
+    let mut k = Kernel::new_after(p, checked);
     if let Some((decl, why)) = k.admission_error() {
         return Err(CoreError::new(Rule::SyntaxDecls, why).in_decl(&decl));
     }
     // termination by form (RFC 0044) and finite types (RFC 0045)
     super::founded::founded_ok(p)?;
     super::founded::finite_ok(p)?;
+    lang_ok(&k)?;
     copy_decls_ok(p)?;
     for (name, sig) in &p.fns {
         if let Some(i) = sig.intrinsic {
@@ -4504,9 +4791,11 @@ fn check_program_bodies(
         erased_bodies.push((name.as_str(), body));
     }
     erase::erased_acyclic(&p.traits, &p.impls, &erased_bodies)?;
-    impls_ok(&k)?;
+    impls_ok(&k, checked)?;
     for (name, (sig, body)) in &p.erased_fns {
-        if let Some(body) = body {
+        if let Some(body) = body
+            && !checked(name)
+        {
             k.scope = sig.type_params.clone();
             match check_fn_with(&k, sig, body, search) {
                 Ok(fs) if !fs.is_empty() => out.push((name.clone(), fs)),
@@ -4521,6 +4810,9 @@ fn check_program_bodies(
                 CoreError::new(Rule::SyntaxFunctions, "a body with no signature").in_decl(name),
             );
         };
+        if checked(name) {
+            continue;
+        }
         k.scope = sig.type_params.clone();
         match check_fn_with(&k, sig, body, search) {
             Ok(fs) if !fs.is_empty() => out.push((name.clone(), fs)),

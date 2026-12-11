@@ -74,7 +74,7 @@ impl Tree {
         }];
         for item in node
             .children()
-            .filter(|n| !n.is_token() && n.kind() != Kind::ModItem)
+            .filter(|n| !n.is_token() && !n.kind().is_module_declaration())
         {
             let input = item.index() as usize;
             let output = elems.len() as u32;

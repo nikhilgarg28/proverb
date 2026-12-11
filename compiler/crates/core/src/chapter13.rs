@@ -167,6 +167,13 @@ pub enum LogicalTy {
         r: RootPerm,
     },
     None,
+    /// A defined variable's type and value, `v : A := t` (`core.ctx`).
+    /// Shared: the checker's state holds one for each primitive result
+    /// and is copied at each step.
+    Defined {
+        r#type: std::sync::Arc<LogicalTy>,
+        value: std::sync::Arc<Tm>,
+    },
 }
 
 /// The root permission types (`perm.root`, RFC 0003).
@@ -364,7 +371,8 @@ pub enum LArg {
 }
 
 /// What a call names: a declared function, or a trait member for a
-/// full trait application, receiver first.
+/// full trait application, receiver first, with the trait's logical
+/// indices.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Callee {
@@ -375,6 +383,8 @@ pub enum Callee {
         r#trait: String,
         args: Vec<Ty>,
         m: String,
+        #[serde(default)]
+        indices: Vec<Tm>,
     },
 }
 
@@ -600,15 +610,17 @@ pub struct NeedsParam {
     pub after: Option<LogicalTy>,
 }
 
-/// A bound `I<U..>`: a trait and its arguments after the receiver, which
-/// may name the bounded parameter and the others in scope
-/// (`core.check.trait`), and the associated types it fixes, `I<U.., N = V>`
-/// (`core.ty.assoc`). One with neither is written as the trait's
-/// name.
+/// A bound `I<U..; t..>`: a trait, its arguments after the receiver and
+/// its logical indices, which may name the bounded parameter and the others
+/// in scope (`core.check.trait`), and the associated types it fixes,
+/// `I<U.., N = V>` (`core.ty.assoc`). One with no arguments, indices or
+/// bindings is written as the trait's name; an empty list of any of them is
+/// left out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bound {
     pub r#trait: String,
     pub args: Vec<Ty>,
+    pub indices: Vec<Tm>,
     pub bindings: Vec<(String, Ty)>,
 }
 
@@ -617,19 +629,37 @@ impl Bound {
         Bound {
             r#trait: r#trait.into(),
             args: vec![],
+            indices: vec![],
             bindings: vec![],
         }
     }
 
-    /// The bound with type parameters in its arguments replaced.
+    /// The bound with type parameters in its arguments replaced; its
+    /// indices are kept (`Bound.subst`).
     pub fn subst(&self, types: &[(String, Ty)]) -> Bound {
         Bound {
             r#trait: self.r#trait.clone(),
             args: self.args.iter().map(|t| t.subst(types, &[])).collect(),
+            indices: self.indices.clone(),
             bindings: self
                 .bindings
                 .iter()
                 .map(|(n, t)| (n.clone(), t.subst(types, &[])))
+                .collect(),
+        }
+    }
+
+    /// The bound with type parameters replaced and terms substituted in its
+    /// arguments, indices and bindings.
+    pub fn subst_all(&self, types: &[(String, Ty)], terms: &[(String, Tm)]) -> Bound {
+        Bound {
+            r#trait: self.r#trait.clone(),
+            args: self.args.iter().map(|t| t.subst(types, terms)).collect(),
+            indices: self.indices.iter().map(|t| t.subst(terms)).collect(),
+            bindings: self
+                .bindings
+                .iter()
+                .map(|(n, t)| (n.clone(), t.subst(types, terms)))
                 .collect(),
         }
     }
@@ -656,15 +686,18 @@ impl From<String> for Bound {
 impl Serialize for Bound {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        if self.args.is_empty() && self.bindings.is_empty() {
+        if self.args.is_empty() && self.indices.is_empty() && self.bindings.is_empty() {
             return s.serialize_str(&self.r#trait);
         }
-        let mut st = s.serialize_struct("Bound", 3)?;
+        let mut st = s.serialize_struct("Bound", 4)?;
         st.serialize_field("trait", &self.r#trait)?;
-        st.serialize_field("args", &self.args)?;
-        if self.bindings.is_empty() {
-            st.skip_field("bindings")?;
-        } else {
+        if !self.args.is_empty() {
+            st.serialize_field("args", &self.args)?;
+        }
+        if !self.indices.is_empty() {
+            st.serialize_field("indices", &self.indices)?;
+        }
+        if !self.bindings.is_empty() {
             st.serialize_field("bindings", &self.bindings)?;
         }
         st.end()
@@ -679,7 +712,10 @@ impl<'de> Deserialize<'de> for Bound {
             Name(String),
             Full {
                 r#trait: String,
+                #[serde(default)]
                 args: Vec<Ty>,
+                #[serde(default)]
+                indices: Vec<Tm>,
                 #[serde(default)]
                 bindings: Vec<(String, Ty)>,
             },
@@ -689,10 +725,12 @@ impl<'de> Deserialize<'de> for Bound {
             Form::Full {
                 r#trait,
                 args,
+                indices,
                 bindings,
             } => Bound {
                 r#trait,
                 args,
+                indices,
                 bindings,
             },
         })
@@ -933,6 +971,12 @@ pub struct TraitDecl {
     /// The trait's type parameters after the receiver.
     #[serde(default)]
     pub params: Vec<String>,
+    /// The trait's logical indices, with their types, which may mention
+    /// `Self` and `params` (`gen.trait.logical`). A member's signature and
+    /// the supertraits may mention them by name; the interface leaves them
+    /// out (`core.check.trait`).
+    #[serde(default)]
+    pub indices: Vec<(String, LogicalTy)>,
     /// Its associated types (`core.ty.assoc`).
     #[serde(default)]
     pub assocs: Vec<String>,
@@ -961,12 +1005,21 @@ pub struct Impl {
     /// functions takes them first, by these names (`core.syntax.decls`).
     #[serde(default)]
     pub type_params: Vec<TyParam>,
+    /// `impl<..; i..>`: its logical indices, with their types, after its
+    /// type parameters. Each occurs as an index of the receiver, of an
+    /// argument or of the trait (`core.check.trait`); each of its functions
+    /// takes them first among its logical parameters.
+    #[serde(default)]
+    pub indices: Vec<(String, LogicalTy)>,
     pub ty: Ty,
     pub r#trait: String,
     pub witness: Tm,
     /// The trait's arguments after the receiver.
     #[serde(default)]
     pub args: Vec<Ty>,
+    /// The trait's logical indices.
+    #[serde(default)]
+    pub trait_indices: Vec<Tm>,
     /// The associated types it gives.
     #[serde(default)]
     pub assoc_tys: Vec<(String, Ty)>,
@@ -1022,6 +1075,36 @@ pub struct Program {
     pub bodies: Vec<(String, Stmt)>,
     #[serde(default)]
     pub statics: Vec<StaticDecl>,
+    /// The standard library definitions the core states facts with.
+    #[serde(default)]
+    pub lang: Lang,
+}
+
+/// The definitions the core states facts with, which the program names
+/// (`Kernel.Lang`, `core.check.prim`): elaboration sets them from the
+/// standard library's language items.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Lang {
+    #[serde(default)]
+    pub pow: Option<LangPow>,
+}
+
+/// The standard library's `pow`, which states shifts (`Kernel.LangPow`): the
+/// definition and two theorems, its recursion equations `pow b 0 = 1` and
+/// `pow b (e + 1) = b * pow b e`. The equations determine it, so the shift
+/// facts stated with it hold whatever its body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LangPow {
+    pub name: String,
+    pub zero: String,
+    pub succ: String,
+}
+
+impl Lang {
+    /// The power's name, where the program names one.
+    pub fn pow_name(&self) -> Option<&str> {
+        self.pow.as_ref().map(|p| p.name.as_str())
+    }
 }
 
 /// `static X: T = c` or `static mut X: T = c` (`core.syntax.programs`): its
@@ -1049,7 +1132,65 @@ impl Program {
         self
     }
 
+    /// The program with its bodies' terms and logical types taken out,
+    /// as a checked library is stored (`proverb std build`): its bodies
+    /// are checked once, then only erasure reads them, which ignores
+    /// every term. Each term becomes the constant `$erased`, which no
+    /// check accepts, so a body read as unchecked is refused.
+    pub fn without_body_terms(mut self) -> Program {
+        let m = fill::Map {
+            tm: &|_| Tm::Const {
+                name: "$erased".into(),
+                levels: vec![],
+            },
+            lty: &|_| LogicalTy::None,
+        };
+        for (_, b) in &mut self.bodies {
+            b.map(&m);
+        }
+        for (_, (_, b)) in &mut self.erased_fns {
+            if let Some(b) = b {
+                b.map(&m);
+            }
+        }
+        self
+    }
+
+    /// The program as a checked library is stored: its bodies without
+    /// their terms ([`Program::without_body_terms`]) and each proof among
+    /// its definitions as its statement alone, opaque with no value. A
+    /// build checks its own program after it with those definitions taken
+    /// as checked (`check::check_program_after`).
+    pub fn stored_library(self) -> Result<Program, String> {
+        let mut env = match kernel::admitted(&self) {
+            Ok(env) => env,
+            Err((_, why)) => return Err(why),
+        };
+        let mut out = self.without_body_terms();
+        for d in &mut out.definitions {
+            if env.is_proposition(&d.r#type)? {
+                d.value = crate::proof_kernel::Term::Sort { level: 0 };
+                d.opaque_body = true;
+            }
+        }
+        Ok(out)
+    }
+
     /// The program's own declarations after those of a prelude.
+    /// This program after `library`, leaving out what the library already
+    /// declares under the same name: the primitive operations and model
+    /// types that elaboration declares in every program it makes.
+    pub fn linked_after(mut self, library: &Program) -> Program {
+        let fns: std::collections::HashSet<&str> =
+            library.fns.iter().map(|(n, _)| n.as_str()).collect();
+        let inductives: std::collections::HashSet<&str> =
+            library.inductives.iter().map(|i| i.name.as_str()).collect();
+        self.fns.retain(|(n, _)| !fns.contains(n.as_str()));
+        self.inductives
+            .retain(|i| !inductives.contains(i.name.as_str()));
+        self.after(library)
+    }
+
     pub fn after(self, prelude: &Program) -> Program {
         fn join<T: Clone>(first: &[T], rest: Vec<T>) -> Vec<T> {
             first.iter().cloned().chain(rest).collect()
@@ -1068,6 +1209,10 @@ impl Program {
             erased_fns: join(&prelude.erased_fns, self.erased_fns),
             bodies: join(&prelude.bodies, self.bodies),
             statics: join(&prelude.statics, self.statics),
+            // A program's own language items, else those of what it follows.
+            lang: Lang {
+                pow: self.lang.pow.or_else(|| prelude.lang.pow.clone()),
+            },
         }
     }
 }
@@ -1240,6 +1385,7 @@ pub mod error;
 pub mod fill;
 pub mod founded;
 pub mod kernel;
+pub mod mentions;
 pub mod print;
 
 #[cfg(test)]

@@ -1,0 +1,16 @@
+{
+  "question": "Is a complete struct in a spec rejected when a private field has a type only the implementation declares?",
+  "spec": [
+    "mod.spec.closed"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    pub struct S { inner: Hidden }\n}\nimpl mod m {\n    struct Hidden { n: u32 }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`Hidden` is declared in the implementation"
+  }
+}

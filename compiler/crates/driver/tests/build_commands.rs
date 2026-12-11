@@ -782,7 +782,9 @@ fn configurations_share_the_items_they_select_alike() {
 fn cli_diagnostic_pages_are_executable_examples() {
     let w = Workspace::new();
     for page in [
-        "P0023", "P0113", "W0001", "W0002", "W0003", "W0005", "P0902", "P0903", "P0904", "P0905",
+        "P0023", "P0113", "P0121", "P0122", "P0123", "P0124", "P0125", "P0126", "P0127", "P0128",
+        "P0251", "P0252", "P0253", "W0001", "W0002", "W0003", "W0004", "W0005", "W0006", "P0902",
+        "P0903", "P0904", "P0905",
     ] {
         success(w.run(&["explain", page]));
         let text = fs::read_to_string(root().join(format!("diagnostics/{page}.md"))).unwrap();
@@ -810,7 +812,25 @@ fn cli_diagnostic_pages_are_executable_examples() {
             if !testing {
                 args.push("--json");
             }
-            let out = w.run(&args);
+            // the chapter 13 path links the toolchain's checked standard
+            // library, built once for these examples
+            let out = if args.contains(&"--chapter13") {
+                let sysroot = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("pages-sysroot");
+                if !sysroot.join("std-64.core").exists() {
+                    success(
+                        w.command(&["std", "build"])
+                            .env("PROVERB_SYSROOT", &sysroot)
+                            .output()
+                            .unwrap(),
+                    );
+                }
+                w.command(&args)
+                    .env("PROVERB_SYSROOT", &sysroot)
+                    .output()
+                    .unwrap()
+            } else {
+                w.run(&args)
+            };
             if kind == "check" {
                 success(out);
             } else {
@@ -821,8 +841,18 @@ fn cli_diagnostic_pages_are_executable_examples() {
                         String::from_utf8_lossy(&out.stderr).contains(&format!("error[{page}]"))
                     );
                 } else {
-                    let d: Value = serde_json::from_slice(&out.stdout).unwrap();
-                    assert_eq!(d["code"], page, "{d}");
+                    // the page's diagnostic, after any other warnings the
+                    // example has
+                    let stdout = String::from_utf8_lossy(&out.stdout);
+                    let errors: Vec<Value> = stdout
+                        .lines()
+                        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+                        .filter(|d| d["severity"] != "warning" || d["code"] == page)
+                        .collect();
+                    assert!(
+                        errors.first().is_some_and(|d| d["code"] == page),
+                        "{stdout}"
+                    );
                 }
             }
             examples += 1;
@@ -2161,6 +2191,157 @@ fn reuse_counts(output: &Output, stage: &str) -> (usize, usize) {
         .unwrap_or_else(|| panic!("missing {stage} in {log}"))
 }
 
+/// A check and a build select the same sources, so the build reuses every
+/// body the check stored: whether a build needs an entry is not part of the
+/// shared store's key (RFC 0056).
+#[test]
+fn a_build_after_a_check_reuses_its_bodies() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"shared\"\n");
+    w.write(
+        "src/main.prvb",
+        "fn value() -> u32 { 17u32 }\nfn main() -> u32 { if value() == 17u32 { 0u32 } else { 1u32 } }",
+    );
+    let check = success(w.run(&["check", "--timings"]));
+    let (_, typed) = reuse_counts(&check, "typed-body");
+    let build = success(w.run(&["build", "--backend", "c", "--timings", "-o", "app"]));
+    assert_reuse(&build, "typed-body", typed, 0);
+}
+
+/// `--verify-incremental` checks every reused body again and finds it
+/// the same (RFC 0056).
+#[test]
+fn verified_reuse_agrees_with_a_fresh_check() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"verified\"\n");
+    w.write(
+        "src/other.prvb",
+        "pub struct P { pub x: u32 }\npub fn value(p: P) -> u32 { p.x }",
+    );
+    let main = |value: &str| {
+        w.write(
+            "src/main.prvb",
+            format!(
+                "mod other;\nfn main() -> u32 {{ if other::value(other::P {{ x: {value} }}) == 17u32 {{ 0u32 }} else {{ 1u32 }} }}"
+            ),
+        )
+    };
+    let check = || w.run(&["check", "--verify-incremental", "--timings"]);
+    main("17u32");
+    let cold = success(check());
+    let (_, typed) = reuse_counts(&cold, "typed-body");
+    main("(17u32)");
+    assert_reuse(&success(check()), "typed-body", typed - 1, 1);
+}
+
+/// A body is checked again only when something it read changed: a header
+/// edited elsewhere, even in a module it calls, leaves every body that did
+/// not read that header reused (RFC 0056).
+#[test]
+fn an_edited_header_rechecks_only_its_readers() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"readers\"\n");
+    let other = |text: &str| w.write("src/other.prvb", text);
+    w.write(
+        "src/main.prvb",
+        "mod other;\nfn a() -> u32 { other::value(1u32) }\nfn b() -> u32 { 2u32 }\n\
+         fn main() -> u32 { if a() == 17u32 && b() == 2u32 { 0u32 } else { 1u32 } }",
+    );
+    let check = || w.run(&["check", "--verify-incremental", "--timings"]);
+    let value = "pub fn value(x: u32) -> u32 { x + 16u32 }\n";
+    other(&format!("{value}pub fn unrelated() -> u32 {{ 1u32 }}"));
+    let cold = success(check());
+    let (_, typed) = reuse_counts(&cold, "typed-body");
+    // its own header changed: only `unrelated` is checked again
+    other(&format!("{value}pub fn unrelated(x: u32) -> u32 {{ x }}"));
+    assert_reuse(&success(check()), "typed-body", typed - 1, 1);
+    // new declarations are checked; nothing else is
+    other(&format!(
+        "{value}pub fn unrelated(x: u32) -> u32 {{ x }}\npub fn added() -> u32 {{ 3u32 }}"
+    ));
+    assert_reuse(&success(check()), "typed-body", typed, 1);
+    // `value`'s header changed: it and its reader `a` are checked again
+    other(
+        "pub fn value(y: u32) -> u32 { y + 16u32 }\n\
+         pub fn unrelated(x: u32) -> u32 { x }\npub fn added() -> u32 { 3u32 }",
+    );
+    assert_reuse(&success(check()), "typed-body", typed - 1, 2);
+}
+
+/// A test build adds its test module's items. Bodies outside the module
+/// read none of them and are reused, and a later dev build reuses its own
+/// entries: one identity keeps both (RFC 0056).
+#[test]
+fn a_test_build_reuses_every_body_outside_its_tests() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"tested\"\n");
+    let lib = |twice: &str| {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "pub fn parse(x: u32) -> u32 {{ x + 1u32 }}\n\
+                 pub fn twice(x: u32) -> u32 {{ {twice} }}\n\
+                 #[cfg(test)] mod tests {{ use crate::parse;\n\
+                 #[test] fn one() {{ assert(parse(1u32) == 2u32); }} }}\n"
+            ),
+        )
+    };
+    lib("parse(parse(x))");
+    let dev = success(w.run(&["check", "--timings"]));
+    let (_, typed) = reuse_counts(&dev, "typed-body");
+    // the test and the function that runs it are checked, nothing else
+    let test = success(w.run(&["test", "--no-run", "--timings"]));
+    assert_reuse(&test, "typed-body", typed, 2);
+    // the dev build's entries are still there
+    lib("parse((parse(x)))");
+    assert_reuse(
+        &success(w.run(&["check", "--timings"])),
+        "typed-body",
+        typed - 1,
+        1,
+    );
+}
+
+/// The item store keeps every text's entry within its size budget, and
+/// over it removes the least recently used: an entry this build used is
+/// never removed (RFC 0056, R4).
+#[test]
+fn the_item_store_drops_its_least_recently_used_entries_over_budget() {
+    for (budget, removed) in [(None, 0), (Some("1"), 1)] {
+        let w = Workspace::new();
+        fs::create_dir(w.0.join("src")).unwrap();
+        w.write("Proverb.toml", "[package]\nname = \"budget\"\n");
+        let lib = |twice: &str| {
+            w.write(
+                "src/lib.prvb",
+                format!(
+                    "pub fn parse(x: u32) -> u32 {{ x + 1u32 }}\n\
+                     pub fn twice(x: u32) -> u32 {{ {twice} }}\n"
+                ),
+            )
+        };
+        let check = || {
+            let mut command = w.command(&["check", "--timings"]);
+            if let Some(budget) = budget {
+                command.env("PROVERB_CACHE_BUDGET", budget);
+            }
+            command.output().unwrap()
+        };
+        lib("parse(parse(x))");
+        let (_, typed) = reuse_counts(&success(check()), "typed-body");
+        lib("parse((parse(x)))");
+        assert_reuse(&success(check()), "typed-body", typed - 1, 1);
+        // the first text of `twice` is still stored, unless the budget
+        // removed it as the oldest entry
+        lib("parse(parse(x))");
+        assert_reuse(&success(check()), "typed-body", typed - removed, removed);
+    }
+}
+
 #[test]
 fn warm_source_replay_keeps_shifted_functions_and_other_module_signatures() {
     let w = Workspace::new();
@@ -2208,11 +2389,13 @@ fn warm_source_replay_keeps_shifted_functions_and_other_module_signatures() {
         "src/other.prvb",
         "pub fn value() -> u32 { let value = 170u32; value }",
     );
+    // a module's signatures are filed by its text (RFC 0056): an edited
+    // body collects its own module again, and only that one
     assert_reuse(
         &success(check()),
         "module-signatures",
-        modules_already_cached + modules_recomputed,
-        0,
+        modules_already_cached + modules_recomputed - 1,
+        1,
     );
 }
 

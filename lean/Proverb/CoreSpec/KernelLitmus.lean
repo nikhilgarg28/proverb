@@ -428,6 +428,9 @@ structure TraitCase where
   sig : Sig
   body : S
   expect : String
+  /-- Logical definitions after the base program's. -/
+  definitions : List ProofKernel.Definition := []
+  lang : Lang := {}
 
 /-- `struct Wrap<T> { v: T }`. -/
 def wrapDecl : StructDecl :=
@@ -462,6 +465,95 @@ def genericImplCases : List TraitCase :=
       "core.check.trait" (getSig := { wrapGetSig with typeParams := [{ name := "T" }] }),
     case_ "a generic implementation with a parameter not in its type" pair "core.check.trait"
       (impls := [{ flagImpl with typeParams := [{ name := "U" }] }]) ]
+
+/-- `struct Owned<; a: Nat> { b: bool }`: an index outside type identity. -/
+def ownedDecl : StructDecl :=
+  { name := "Owned", indices := ["a"], fields := [("b", .bool)], plain := true }
+def ownedOf (a : KTm) : Ty := .named "Owned" [] [a]
+
+/-- `trait Tagged<; by: Nat> { fn tag(x: &Self) -> bool; }`. -/
+def taggedTrait : TraitDecl :=
+  { name := "Tagged", interface := .lam (.sort 1) boolTy, indices := [("by", .ty (c "Nat"))]
+    members := [("tag", { params := [("x", .shr, .param "Self")], ret := .owned .bool })] }
+
+/-- `impl<; a: Nat> Tagged<; a> for Owned<; a> { tag = owned_tag; }`. -/
+def taggedImpl (traitIndices : List KTm := [v "a"]) (ty : Ty := ownedOf (v "a")) : Impl :=
+  { indices := [("a", .ty (c "Nat"))], ty, trait := "Tagged", witness := star, traitIndices,
+    members := [("tag", "owned_tag")] }
+
+/-- `fn owned_tag<; a: Nat>(x: &Owned<; a>) -> bool { x.b }`. -/
+def ownedTagSig (generic : List (String × KTy) := [("a", .ty (c "Nat"))]) : Sig :=
+  { generic, params := [("x", .shr, ownedOf (v "a"))], ret := .owned .bool }
+
+/-- `fn tagged_at<T: Tagged<; n>; n: Nat>(x: &T) -> bool { Tagged<T; n>::tag(x) }`:
+a bound that names the function's own index. -/
+def taggedAtSig : Sig :=
+  { typeParams := [{ name := "T", bounds := [{ trait := "Tagged", indices := [v "n"] }] }]
+    generic := [("n", .ty (c "Nat"))], params := [("x", .shr, .param "T")], ret := .owned .bool }
+
+/-- `fn tagged_any<T: Tagged>(x: &T) -> bool { true }`: a bound on an
+indexed trait that gives none of its indices. -/
+def taggedAnySig : Sig :=
+  { typeParams := [{ name := "T", bounds := ["Tagged"] }], params := [("x", .shr, .param "T")],
+    ret := .owned .bool }
+
+/-- `Tagged<T; i>::tag(&x)`. -/
+def tagOf (T : Ty) (i : KTm) (x : String) : S :=
+  .var "r" .bool
+    (.assign (loc "r") (.call { callee := .member "Tagged" [T] "tag" [i] } [.shr (loc x)] [] [] [])
+      (.ret (.copy (loc "r")) []))
+
+/-- Logical indices of traits and implementations (`core.check.trait`,
+`gen.impl.coherence`): an implementation is selected by types, its indices
+take the terms its head stands at, and every other index position must
+agree; its functions take its indices first. -/
+def indexCases : List TraitCase :=
+  let case_ (name : String) (sig : Sig) (body : S) (expect : String) (impls := [taggedImpl])
+      (tagSig := ownedTagSig) : TraitCase :=
+    { name, impls, traits := [taggedTrait], structs := [ownedDecl],
+      fns := [("pair_get", pairGetSig), ("owned_tag", tagSig), ("tagged_at", taggedAtSig),
+        ("tagged_any", taggedAnySig)],
+      bodies := [("pair_get", pairGetBody), ("owned_tag", .ret (.copy (.field (loc "x") "b")) []),
+        ("tagged_at", tagOf (.param "T") (v "n") "x"), ("tagged_any", retBool true)],
+      sig, body, expect }
+  -- `tagged_at::<Owned<; 3>; i>(&p)`
+  let taggedAt (i : KTm) : S :=
+    .var "r" .bool
+      (.assign (loc "r") (.call { callee := .fn "tagged_at", types := [ownedOf (.nat 3)], indices := [i] }
+          [.shr (loc "p")] [] [] [])
+        (.ret (.copy (loc "r")) []))
+  let concrete : Sig := { params := [("p", .val, ownedOf (.nat 3))], ret := .owned .bool }
+  let generic (bound : List KTm) : Sig :=
+    { typeParams := [{ name := "T", bounds := [{ trait := "Tagged", indices := bound }] }]
+      generic := [("b", .ty (c "Nat"))], params := [("x", .shr, .param "T")], ret := .owned .bool }
+  [ case_ "a member called at the indices its implementation's head fixes" concrete
+      (tagOf (ownedOf (.nat 3)) (.nat 3) "p") "ok",
+    case_ "a member called at a trait index its implementation's head does not agree with" concrete
+      (tagOf (ownedOf (.nat 3)) (.nat 4) "p") "core.check.trait",
+    case_ "a member called through a bound at its indices" (generic [v "b"])
+      (tagOf (.param "T") (v "b") "x") "ok",
+    case_ "a member called through a bound at other indices" (generic [v "b"])
+      (tagOf (.param "T") (.nat 0) "x") "core.check.trait",
+    case_ "a generic function whose bound names its index, called at the implementation's index"
+      concrete (taggedAt (.nat 3)) "ok",
+    case_ "a generic function whose bound names its index, called at another index"
+      concrete (taggedAt (.nat 4)) "core.check.trait",
+    case_ "a bound that gives none of its trait's indices" concrete
+      (.var "r" .bool
+        (.assign (loc "r") (.call { callee := .fn "tagged_any", types := [ownedOf (.nat 3)] }
+            [.shr (loc "p")] [] [] [])
+          (.ret (.copy (loc "r")) []))) "core.check.trait",
+    case_ "two implementations whose heads differ only in indices" concrete
+      (tagOf (ownedOf (.nat 3)) (.nat 3) "p") "core.check.trait"
+      (impls := [taggedImpl, { taggedImpl [.nat 1] (ownedOf (.nat 1)) with indices := [] }]),
+    case_ "an implementation's function that does not take its indices first" concrete
+      (tagOf (ownedOf (.nat 3)) (.nat 3) "p") "core.check.trait" (tagSig := ownedTagSig []),
+    case_ "an implementation index that its head does not fix" concrete
+      (tagOf (ownedOf (.nat 3)) (.nat 3) "p") "core.check.trait"
+      (impls := [taggedImpl [.nat 0] (ownedOf (.nat 0))]),
+    case_ "an implementation whose witness uses one of its indices" concrete
+      (tagOf (ownedOf (.nat 3)) (.nat 3) "p") "core.check.trait"
+      (impls := [{ taggedImpl with witness := apps (c "Nat.succ" []) [v "a"] }]) ]
 
 /-- `trait Strict: Flag {}`: no members of its own. -/
 def strictTrait (supers : List Bound := ["Flag"]) : TraitDecl :=
@@ -653,7 +745,7 @@ def traitCases : List TraitCase := [
     sig := callerSig, body := retBool true, expect := "core.check.join" },
   { name := "an erased function implementing a runtime member",
     fns := [("pair_get", { pairGetSig with erased := true })], sig := concreteSig, body := getOf pair "p",
-    expect := "fn.erase" }] ++ genericImplCases ++ superCases ++ bindingCases ++ defaultCases
+    expect := "fn.erase" }] ++ genericImplCases ++ superCases ++ bindingCases ++ defaultCases ++ indexCases
 
 /-- A trait case as a program: `withDecls`, the trait `Flag`, the case's
 implementations and functions, and its `main`. -/
@@ -662,6 +754,7 @@ def traitProgram (P : Program) (t : TraitCase) : Program :=
     traits := P.traits ++ [flagTrait] ++ t.traits, impls := P.impls ++ t.impls
     fns := P.fns ++ t.fns ++ [("main", t.sig)], bodies := t.bodies ++ [("main", t.body)]
     statics := P.statics ++ t.statics
+    definitions := P.definitions ++ t.definitions, lang := t.lang
     enums := P.enums.filter (fun e => !t.enums.any (·.name == e.name)) ++ t.enums
     structs := P.structs.filter (fun d => !t.structs.any (·.name == d.name)) ++ t.structs }
 
@@ -761,6 +854,33 @@ def nonZero : List (String × KTy) :=
 def sumFits : KTm := natLt (apps (c "Nat.add") [intModel 8 false "a0", intModel 8 false "a1"]) (.nat 256)
 
 def i8Min : KTm := intLit (-128)
+
+open Integers in
+/-- A power, as the standard library's `pow` stands in a program for the
+shift cases: `pow b e` by recursion on `e`, with its recursion equations by
+computation (`Lang.pow`). -/
+def powDefs : List ProofKernel.Definition :=
+  let pw (b e : N) := ap (.c "pow") [b, e]
+  let eqN (a b : N) := ap (.c "Eq" [1]) [Integers.nat, a, b]
+  let refl (a : N) := ap (.c "Eq.refl" [1]) [Integers.nat, a]
+  let times (b e : N) := ap (.c "Nat.mul") [b, pw b e]
+  [defn "pow" (.pi "_" Integers.nat (.pi "_" Integers.nat Integers.nat))
+     (.lam "b" Integers.nat (.lam "e" Integers.nat
+       (casesNat Integers.nat (.v "e") (.nat 1) "k" (ap (.c "Nat.mul") [.v "b", .v "acc"]) "acc"))),
+   defn "pow.zero" (.pi "b" Integers.nat (eqN (pw (.v "b") (.nat 0)) (.nat 1)))
+     (.lam "b" Integers.nat (refl (.nat 1))),
+   defn "pow.succ"
+     (.pi "b" Integers.nat (.pi "e" Integers.nat (eqN (pw (.v "b") (Integers.succ (.v "e"))) (times (.v "b") (.v "e")))))
+     (.lam "b" Integers.nat (.lam "e" Integers.nat (refl (times (.v "b") (.v "e")))))]
+
+def powLang : Lang := { pow := some { name := "pow", zero := "pow.zero", succ := "pow.succ" } }
+
+/-- `pow b n` for a shift's statement. -/
+def powOf (n : KTm) : KTm := apps (c "pow") [.nat 2, n]
+
+/-- The case with the power its shifts are stated with. -/
+def withPow (t : TraitCase) : TraitCase :=
+  { t with definitions := t.definitions ++ powDefs, lang := powLang }
 
 /-- Primitive operations (`core.check.prim`): a bodyless function marked
 with the operation, whose signature has the operation's shape. -/
@@ -942,14 +1062,44 @@ def primCases : List TraitCase :=
             [.term (apps (c "Eq.refl" [1]) [c "Int", claim (m "x") (m "y")])] [] [])
           (.ret (.copy (loc "s")) [])))),
       expect }
+  -- `fn main() -> T { r := not(a); s := is(copy r; Eq.refl v); return copy s }`:
+  -- `!` on a constant computes its complement (`core.check.prim`).
+  let complement (name : String) (t : Ty) (a value : Int) (expect : String) : TraitCase :=
+    let (w, sg) : Nat × Bool := match t with
+      | .int w s _ => (w, s)
+      | _ => (8, true)
+    let (mt, lit) : KTm × KTm := if sg then (c "Int", intLit value) else (c "Nat", .nat value.toNat)
+    let isSig : Sig :=
+      { params := [("a0", .val, t)], ret := .owned t,
+        needs := [{ name := "pf", ty := .ty (eq mt (intModel w sg "a0") lit) }] }
+    { name, fns := [("pair_get", pairGetSig), ("op", primSig .not [t] t), ("is", isSig)],
+      bodies := [("pair_get", pairGetBody)],
+      sig := { params := [], ret := .owned t },
+      body := .var "r" t (.assign (loc "r")
+        (.call { callee := .fn "op" } [.val (.const (.int a w sg false))] [] [] [])
+        (.var "s" t (.assign (loc "s")
+          (.call { callee := .fn "is" } [.val (.copy (loc "r"))]
+            [.term (apps (c "Eq.refl" [1]) [mt, lit])] [] [])
+          (.ret (.copy (loc "s")) [])))),
+      expect }
   [ signed "a signed wrapping addition past the maximum wraps to the minimum" .add 127 1 i8 (-128) "ok",
     signed "a signed wrapping addition past the maximum is not the exact sum" .add 127 1 i8 128 "core.check.call",
     signed "a signed wrapping addition of negative values" .add (-3) (-5) i8 (-8) "ok",
     signed "a signed wrapping subtraction below the minimum wraps to the maximum" .sub (-128) 1 i8 127 "ok",
     signed "a signed wrapping multiplication of the minimum by -1 is the minimum" .mul (-128) (-1) i8 (-128) "ok",
     signed "a signed wrapping multiplication of negative values" .mul (-7) 6 i8 (-42) "ok",
-    signed "a signed wrapping shift into the sign bit is negative" .shl 1 7 u8 (-128) "ok",
-    signed "a signed wrapping shift of a negative value" .shl (-1) 3 u8 (-8) "ok",
+    withPow (signed "a signed wrapping shift into the sign bit is negative" .shl 1 7 u8 (-128) "ok"),
+    withPow (signed "a signed wrapping shift of a negative value" .shl (-1) 3 u8 (-8) "ok"),
+    signed "a signed and of two negatives" .and (-6) (-11) i8 (-16) "ok",
+    signed "a signed or of mixed signs" .or (-6) 5 i8 (-1) "ok",
+    signed "a signed xor of mixed signs" .xor 5 (-8) i8 (-3) "ok",
+    signed "a signed xor is not the or" .xor (-6) (-11) i8 (-1) "core.check.call",
+    withPow (signed "a signed right shift of a negative value rounds down" .shr (-7) 1 u8 (-4) "ok"),
+    withPow (signed "a signed right shift does not truncate toward zero" .shr (-7) 1 u8 (-3) "core.check.call"),
+    complement "a signed complement is minus the value minus one" i8 5 (-6) "ok",
+    complement "a signed complement of the minimum is the maximum" i8 (-128) 127 "ok",
+    complement "an unsigned complement flips every bit" u8 5 250 "ok",
+    complement "an unsigned complement is not the operand" u8 5 5 "core.check.call",
     signedOver "an overflowing signed addition past the maximum" .add 100 100 (-56) true "ok",
     signedOver "an overflowing signed addition that fits" .add 100 (-100) 0 false "ok",
     signedOver "an overflowing signed addition past the maximum does not fit" .add 100 100 (-56) false
@@ -977,9 +1127,9 @@ def primCases : List TraitCase :=
     exact "a wrapping multiplication's result is the product modulo 2^8"
       (primSig (.arith .mul .wrapping) [u8, u8] u8) "ok"
       (fun a b => apps (c "Nat.mod") [apps (c "Nat.mul") [a, b], .nat 256]),
-    exact "a wrapping shift's result is the product by a power of 2 modulo 2^8"
+    withPow (exact "a wrapping shift's result is the product by a power of 2 modulo 2^8"
       (primSig (.arith .shl .wrapping) [u8, u8] u8) "ok"
-      (fun a b => apps (c "Nat.mod") [apps (c "Nat.mul") [a, .app (c "pow2") b], .nat 256]),
+      (fun a b => apps (c "Nat.mod") [apps (c "Nat.mul") [a, powOf b], .nat 256])),
     exact "a proved subtraction's result is the exact difference"
       (primSig (.arith .sub .proved) [u8, u8] u8 (proofOf (apps (c "Nat.le") [intModel 8 false "a1", intModel 8 false "a0"])))
       "ok" (fun a b => apps (c "Nat.sub") [a, b]) (apps (c "Nat.le") [(intModel 8 false "y"), (intModel 8 false "x")]),
@@ -1011,12 +1161,12 @@ def primCases : List TraitCase :=
     exact "a bitwise or's result is not the operands' Nat.xor"
       (primSig (.arith .or .wrapping) [u8, u8] u8) "core.check.call"
       (fun a b => apps (c "Nat.xor") [a, b]),
-    exact "a right shift's result is the quotient by a power of 2"
+    withPow (exact "a right shift's result is the quotient by a power of 2"
       (primSig (.arith .shr .wrapping) [u8, u8] u8) "ok"
-      (fun a b => apps (c "Nat.div") [a, .app (c "pow2") b]),
-    exact "a right shift's result is not the operand"
+      (fun a b => apps (c "Nat.div") [a, powOf b])),
+    withPow (exact "a right shift's result is not the operand"
       (primSig (.arith .shr .wrapping) [u8, u8] u8) "core.check.call"
-      (fun a _ => a),
+      (fun a _ => a)),
     exact "a wrapping subtraction's result is not known to be the truncated difference"
       (primSig (.arith .sub .wrapping) [u8, u8] u8) "core.check.call"
       (fun a b => apps (c "Nat.sub") [a, b]),
@@ -1096,18 +1246,25 @@ def primCases : List TraitCase :=
     prim "a proved signed multiplication owing the range of i16"
       (primSig (.arith .mul .proved) [.int 8 true false, .int 8 true false] (.int 8 true false) (proofOf (signedFits 16 (apps (c "Int.mul") [(intModel 8 true "a0"), (intModel 8 true "a1")]))))
       (expect := "core.check.prim"),
-    prim "a proved shift owing a * 2^n < 2^8"
-      (primSig (.arith .shl .proved) [u8, .int 32 false false] (u8) (proofOf (natLt (apps (c "Nat.mul") [(intModel 8 false "a0"), .app (c "pow2") (intModel 32 false "a1")]) (.nat 256))))
-      (expect := "ok"),
-    prim "a proved shift owing only a < 2^8"
+    withPow (prim "a proved shift owing a * 2^n < 2^8"
+      (primSig (.arith .shl .proved) [u8, .int 32 false false] (u8) (proofOf (natLt (apps (c "Nat.mul") [(intModel 8 false "a0"), powOf (intModel 32 false "a1")]) (.nat 256))))
+      (expect := "ok")),
+    withPow (prim "a proved shift owing only a < 2^8"
       (primSig (.arith .shl .proved) [u8, .int 32 false false] (u8) (proofOf (natLt (intModel 8 false "a0") (.nat 256))))
-      (expect := "core.check.prim"),
-    prim "a proved signed shift owing MIN <= a * 2^n < 2^7"
-      (primSig (.arith .shl .proved) [.int 8 true false, .int 32 false false] (.int 8 true false) (proofOf (signedFits 8 (apps (c "Int.mul") [(intModel 8 true "a0"), .app (c "Int.ofNat") (.app (c "pow2") (intModel 32 false "a1"))]))))
-      (expect := "ok"),
-    prim "a proved signed shift owing the range of i16"
-      (primSig (.arith .shl .proved) [.int 8 true false, .int 32 false false] (.int 8 true false) (proofOf (signedFits 16 (apps (c "Int.mul") [(intModel 8 true "a0"), .app (c "Int.ofNat") (.app (c "pow2") (intModel 32 false "a1"))]))))
-      (expect := "core.check.prim"),
+      (expect := "core.check.prim")),
+    withPow (prim "a proved signed shift owing MIN <= a * 2^n < 2^7"
+      (primSig (.arith .shl .proved) [.int 8 true false, .int 32 false false] (.int 8 true false) (proofOf (signedFits 8 (apps (c "Int.mul") [(intModel 8 true "a0"), .app (c "Int.ofNat") (powOf (intModel 32 false "a1"))]))))
+      (expect := "ok")),
+    withPow (prim "a proved signed shift owing the range of i16"
+      (primSig (.arith .shl .proved) [.int 8 true false, .int 32 false false] (.int 8 true false) (proofOf (signedFits 16 (apps (c "Int.mul") [(intModel 8 true "a0"), .app (c "Int.ofNat") (powOf (intModel 32 false "a1"))]))))
+      (expect := "core.check.prim")),
+    { withPow (prim "a proved shift with no power named for shifts"
+      (primSig (.arith .shl .proved) [u8, .int 32 false false] (u8) (proofOf (natLt (apps (c "Nat.mul") [(intModel 8 false "a0"), powOf (intModel 32 false "a1")]) (.nat 256))))
+      (expect := "core.check.prim")) with lang := {} },
+    { withPow (prim "a power named for shifts whose successor equation is not one"
+      (primSig (.arith .shl .proved) [u8, .int 32 false false] (u8) (proofOf (natLt (apps (c "Nat.mul") [(intModel 8 false "a0"), powOf (intModel 32 false "a1")]) (.nat 256))))
+      (expect := "core.check.prim"))
+      with lang := { pow := some { name := "pow", zero := "pow.zero", succ := "pow.zero" } } },
     prim "a proved conversion from i8 to u8 owing 0 <= x"
       (primSig (.convert .proved) [.int 8 true false] (u8) (proofOf (apps (c "Int.le") [intLit 0, (intModel 8 true "a0")])))
       (expect := "ok"),

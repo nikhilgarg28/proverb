@@ -18,6 +18,7 @@ pub trait Model {
 // `b` to the power `e`. Ordinary logical code with a checked body, like
 // every library fn; the kernel unfolds it at closed arguments, and proofs
 // about a variable exponent open it with `unfold!`.
+#[attr(Lang { item: "logic.pow" })]
 #[decreases(e)]
 pub logic fn pow(b: Nat, e: Nat) -> Nat {
     if e === 0 { 1 } else { b * pow(b, e - 1) }
@@ -46,7 +47,7 @@ pub logic fn shl(a: Nat, n: Nat) -> Nat { a * pow2(n) }
 // floor division: `/` on `Nat` rounds down
 pub logic fn shr(a: Nat, n: Nat) -> Nat { a / pow2(n) }
 // bit `i` of `n`
-pub logic fn bit(n: Nat, i: Nat) -> bool { .. }
+pub logic fn bit(n: Nat, i: Nat) -> bool { if (n / pow2(i)) % 2 === 1 { true } else { false } }
 
 // Finite-bit population count used by public method contracts. The odd
 // branch removes its low bit before division, so negative inputs sign-extend.

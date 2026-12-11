@@ -6,6 +6,7 @@ mod feature_report;
 mod manifest;
 mod package_graph;
 mod pipeline;
+mod sysroot;
 mod testing;
 mod timings;
 mod toolchain;
@@ -35,6 +36,7 @@ usage: proverb <command>
   features                          explain enabled package features; use --help
   add / remove                      edit package dependencies; use --help\n\
   update                            refresh Git selections in Proverb.lock
+  std build                         check and store the standard library for this compiler ahead of use
   build / check / run               compile, check through core, or build and execute; use --help
                                      aliases: b / c / r
   explain <code>                     what an error code means and how to fix it
@@ -58,6 +60,7 @@ fn main() -> ExitCode {
         Some("update") => update_lock(&args[1..]),
         Some("features") => feature_report::command(&args[1..]),
         Some("test") => testing::command(&args[1..]),
+        Some("std") => sysroot::command(&args[1..]),
         Some("parse") => parse_files(&args[1..]),
         Some("resolve") => source_command(SourceStage::Resolve, &args[1..]),
         Some("check" | "c") => build::command(build_options::Mode::Check, &args[1..]),
