@@ -1,9 +1,13 @@
 //! The toolchain's checked standard library (`core.syntax.decls`).
 //!
-//! The standard library is elaborated and checked once, with every proof
-//! the checker finds written in, and stored. A chapter 13 build loads it
-//! and checks only its own declarations against it, so no build checks
-//! the standard library again.
+//! The standard library is elaborated and checked once and stored without
+//! its proofs: its bodies keep only what erasure reads, and each proof
+//! among its definitions only its statement (`Program::stored_library`).
+//! A chapter 13 build loads it, admits its definitions without checking
+//! them again and checks only its own declarations against it, so no build
+//! checks the standard library again. Beside it the library keeps
+//! elaboration's view of its declarations, which a build extends with its
+//! own instead of building it again from the library's source.
 //!
 //! A stored library is filed under [`STAMP`], a digest of everything that
 //! can change it: the library's source and the compiler crates that make
@@ -40,19 +44,22 @@ const MAGIC: &[u8; 8] = b"prvbstd1";
 /// The checked standard library for one pointer width.
 #[derive(Serialize, Deserialize)]
 pub struct Library {
-    /// The library's Core program, checked, its proofs filled in.
+    /// The library's Core program, checked, stored without its proofs.
     pub program: c::Program,
+    /// Elaboration's view of the library's declarations.
+    pub env: proverb_elab::from_typed::Env,
 }
 
 impl Library {
     /// The names of the library's functions, whose bodies are checked
-    /// already.
+    /// already, and of its logical definitions, admitted without checking.
     pub fn checked_fns(&self) -> std::collections::HashSet<String> {
         self.program
             .fns
             .iter()
             .map(|(n, _)| n.clone())
             .chain(self.program.erased_fns.iter().map(|(n, _)| n.clone()))
+            .chain(self.program.definitions.iter().map(|d| d.name.clone()))
             .collect()
     }
 }
@@ -175,8 +182,12 @@ pub fn make(width: u32) -> Result<Library, String> {
     if resolved.errors() > 0 || checked.errors() > 0 {
         return Err("the standard library does not resolve and type check".into());
     }
-    let program = proverb_elab::from_source::std_library(&resolved, &checked, width)?;
-    Ok(Library { program })
+    // checked here, so stored without its proofs (only erasure reads a
+    // library body again)
+    let program =
+        proverb_elab::from_source::std_library(&resolved, &checked, width)?.stored_library()?;
+    let env = proverb_elab::from_source::std_env(&resolved, &checked, width)?;
+    Ok(Library { program, env })
 }
 
 /// Make the library and store it under this compiler's stamp, replacing
@@ -195,7 +206,7 @@ fn store(path: &Path, library: &Library) -> std::io::Result<u64> {
     let mut bytes = Vec::with_capacity(1 << 24);
     bytes.extend_from_slice(MAGIC);
     bytes.extend_from_slice(&STAMP);
-    // field names kept: the program skips empty fields when written
+    // field names kept: the library skips empty fields when written
     rmp_serde::encode::write_named(&mut bytes, library).map_err(std::io::Error::other)?;
     let part = path.with_extension(format!("part{}", std::process::id()));
     let mut f = File::create(&part)?;

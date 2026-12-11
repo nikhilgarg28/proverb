@@ -742,7 +742,7 @@ pub fn load(
                 proverb_elab::from_source::chapter13_program_after(
                     &resolved,
                     &checked,
-                    width,
+                    &library.env,
                     &library.program,
                 )
             })
