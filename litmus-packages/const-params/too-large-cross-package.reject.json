@@ -1,0 +1,19 @@
+{
+  "question": "Does a type formed in the body of a function of another package make a use of that function an error?",
+  "spec": [
+    "types.layout.fits",
+    "mod.check"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n",
+    "app/src/lib.prvb": "const BIG: usize = usize::MAX / 8 + 2;\nfn too_big() -> u64 { dep::fill<BIG>() }\n",
+    "dep/Proverb.toml": "manifest-version = 1\n[package]\nname = \"dep\"\nversion = \"0.1.0\"\n",
+    "dep/src/lib.prvb": "pub fn fill<const N: usize>() -> u64 {\n    let a = [0u64; N];\n    0\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "is too large for the target"
+  }
+}

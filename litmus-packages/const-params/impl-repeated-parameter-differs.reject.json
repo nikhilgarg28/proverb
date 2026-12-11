@@ -1,0 +1,16 @@
+{
+  "question": "Does a head that writes one const parameter twice fail to match a type that gives the two positions different values?",
+  "spec": [
+    "gen.impl.const"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct Pair<const A: u8, const B: u8> {}\ntrait Name { fn name(&self) -> u32; }\nimpl<const N: u8> Name for Pair<N, N> { fn name(&self) -> u32 { 0 } }\nfn differ(p: &Pair<1, 2>) -> u32 { p.name() }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`Pair<1, 2>` does not implement `Name`"
+  }
+}

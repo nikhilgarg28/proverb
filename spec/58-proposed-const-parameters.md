@@ -1,13 +1,16 @@
 # 58. Proposed: const parameters and constant evaluation (RFC 0058)
 
 **Every rule in this chapter is proposed by
-[RFC 0058](../design/rfcs/0058-const-parameters.md), a draft. None is
+[RFC 0058](../design/rfcs/0058-const-parameters.md), which is proposed. None is
 accepted and none is implemented.** If the RFC is accepted, the `const.`
 rules replace and follow `const.expr`, `const.eval` and `const.use` in
 chapter 3, the `types.` rules replace and follow `types.param.const` and
 `types.array` in chapter 2, the `gen.` rules join chapters 7 and 17, the
 `mod.` rules replace their namesakes in chapter 16, and the `core.` rules
-join chapter 13.
+join chapter 13. It also changes one clause of RFC 0044's chapter
+(`gen.impl.const`), adds one position to RFC 0052's `types.static.form`
+(`types.arg.const`) and adds a rule for the specs of RFC 0051
+(`const.eval.spec`).
 
 The chapter uses `Literal`, `Structural` and `Static<T>` from RFC 0052,
 the root permission `Abort` from RFC 0003, and the grammar of RFC 0028.
@@ -28,16 +31,35 @@ nor any code it reaches (`const.eval.code`) names a local variable or a
 parameter of such a declaration, or a generic parameter of one, whether
 by the parameter's name or through `Self`.
 
+The type its position requires is `Literal`, with one exception. The
+initializer of a `static mut` whose type is not `Literal` is a literal
+form, and is checked as written and not evaluated. A literal form is an
+array, tuple, struct or enum literal, or the name of an enum variant,
+each part of which is a literal form, a proof, or a constant expression
+of a `Literal` type.
+
 So a constant expression may contain blocks, branches, loops, local
 variables and calls, and each proof obligation in it is met where it is
 written, as in any body. The `Abort` it holds is the compiler's to give:
 a constant expression is not a root of the program, and an abort in one
-is an error and not an event of the program (`const.eval`). The type its
-position requires is unchanged: `const.item` for a constant,
-`static.class` and RFC 0052's `types.static.form` for a static, `usize`
-for a length or a count, and the parameter's type for a const argument.
-A constant expression names a `static` only to form a `Static<T>`, as
-RFC 0052 says, and never names a `static mut`.
+is an error and not an event of the program (`const.eval`). The types
+are the ones the positions have today: `const.item` for a constant,
+`static.class` as RFC 0052 revises it for a static and a `static mut`,
+`usize` for a length or a count, and the parameter's type for a const
+argument. Only a `static mut` may have a type that is not `Literal`, and
+a value of such a type can hold a proof, which the bits of an evaluated
+value could not show; so it is written out. A constant expression names
+a `static` only to form a `Static<T>`, as RFC 0052 says, and never names
+a `static mut`.
+
+RFC 0052's `types.static.form` forms a handle from "a constant
+expression of type `T`" wherever a `Static<T>` is expected, in runtime
+code too. Those words keep the meaning they had when that rule was
+written: an expression built from literals, the names of constants, the
+operators on integers and `bool`, `size_of`, `align_of`, and array,
+tuple, struct and enum literals of such expressions. An expression with
+a call or with control flow forms no handle where it stands; its value
+gets one through a named constant or static.
 
 ```
 fn double(n: u32) -> (r: u32) needs(@(n < 1000)) gives(@(r === n * 2)) { n * 2 }
@@ -54,16 +76,23 @@ impl<T> Wrap<T> {
     fn four() -> usize { const F: usize = 2 + 2; F }             // accept: F is the same for every T
     fn size() -> usize { const S: usize = size_of<Self>(); S }   // reject: const.expr (`Self` mentions T)
 }
+fn none() -> Option<Ptr<u8>> { None }
+static mut HEAD: Option<Ptr<u8>> = None;                         // accept: a literal form
+static mut TAIL: Option<Ptr<u8>> = none();                       // reject: const.expr (not `Literal`, so not evaluated)
+const TEXT: [u32; 4] = squares();
+fn handle() -> Static<[u32; 4]> { TEXT }                         // accept: RFC 0052, from a named constant
+fn direct() -> Static<[u32; 4]> { squares() }                    // reject: no handle is formed from a call
 ```
 
 `const.eval`, revised: A constant expression is evaluated once, when the
 program is compiled, for the target it is compiled for, and with the
 meaning its code has at run time. An evaluation that aborts is a compile
 error at the constant expression; the error says what aborted and through
-which calls. So is an evaluation that cannot go on, which happens only
-when a fact that a `trusted` declaration assumes is false for the values
-evaluated; the error says that an assumed fact is false, and where the
-evaluation stopped.
+which calls. So is an evaluation that cannot go on. In code that
+`const.eval.code` admits, that happens only when a fact the code assumes
+is false for the values evaluated, whether a `trusted` declaration
+assumes it or an `assume!` does; the error says that an assumed fact is
+false, and where the evaluation stopped.
 
 ```
 fn small(n: u32) -> u32 needs(&Abort) { if n > 10 { abort!() } n }
@@ -76,16 +105,18 @@ const V: u8 = at(9);            // reject: const.eval (an assumed fact is false:
 ```
 
 r[const.eval.code]
-The code a constant expression reaches is the expression itself and the
-body of every function called or named in code already reached, in
-whatever package it is declared, at the types and const arguments it is
-used with there. Logical code is erased before evaluation and is not
-reached. Every function reached has a body the compiler checked, unless
-the compiler supplies the function (`const.eval.supplied`): a constant
-expression reaches no function imported from C, no `trusted` function,
-and no function whose body is still to be written. This is checked
-before anything is evaluated, so it does not depend on which calls an
-evaluation would make.
+The code a constant expression reaches is found after elaboration. It is
+the expression itself and the body of every function that code already
+reached calls or uses as a value, in whatever package the function is
+declared, at the types and const arguments it is used with there. The
+calls include those that an operator, a `for`, a dereference or the end
+of a value's life stands for. Logical code is erased before evaluation
+and is not reached. Every function reached has a body the compiler
+checked, unless the compiler supplies the function
+(`const.eval.supplied`): a constant expression reaches no function
+imported from C and no other function declared without a body. This is
+checked before anything is evaluated, so it does not depend on which
+calls an evaluation would make.
 
 Holding no permission but `Abort`, a constant expression is already kept
 from allocating, from a `static mut` and from every function that needs
@@ -123,7 +154,8 @@ at the constant expression, which names the bound. A step is counted for
 each call entered, for each iteration of a loop, and for each scalar that
 an operation on a whole struct, enum or array touches: a copy of the
 value, a comparison that the compiler makes itself, or an array of one
-repeated value. The bytes of values are the sizes of the local variables
+repeated value. Each element of an array that such an operation touches
+counts at least one step, though the element holds no scalar. The bytes of values are the sizes of the local variables
 of the calls in progress. A call is nested while it has not returned, and
 the constant expression itself is not counted as a call.
 
@@ -137,7 +169,9 @@ as in any body, and is not known of the constant.
 
 The compiler gives the value to the core as a constant term, and the core
 checks that term against the type of the expression's position, as it
-checks a literal. Nothing the evaluator reports is believed beyond that.
+checks a literal. That type is `Literal` (`const.expr`), so the value is
+data with no proof and no permission in it, and the term is the whole of
+it. Nothing the evaluator reports is believed beyond that.
 
 ```
 const D: u32 = double(21);
@@ -153,15 +187,24 @@ fn c() -> (r: u32) gives(@(good(r))) { let h = seven_is_good(); C }   // accept
 
 r[const.eval.order]
 What a constant expression needs is defined by what is written. It needs
-the header of every declaration that its code names, and the header of
-every implementation that a call in its code is resolved to: the
-declaration's types, bounds and contract, without its body. It needs the
-body of every function it reaches (`const.eval.code`), the layout of
-every type its code holds a value of or asks the size of, and the value
-of every constant expression written in any of these. A header needs the
-value of every constant expression written in it, and so does a layout.
-No constant expression needs its own value. Such a cycle is an error at a
-constant expression on it, and the error shows the path.
+
+- the value of every constant its code names, and of every static its
+  code forms a handle to;
+- the header of every declaration its code names: the declaration's
+  types, bounds and contract, without its body or initializer;
+- for each call in its code that is resolved through a trait, the head
+  of every implementation of that trait that matches the call's types
+  with const arguments left aside;
+- the body of every function it reaches (`const.eval.code`);
+- the layout of every type its code holds a value of or asks the size
+  of;
+- the value of every constant expression written in any header, head or
+  layout above, and whatever a body above needs.
+
+No constant expression needs its own value. Such a cycle is an error at
+a constant expression on it, and the error shows the path. The order is
+per declaration: nothing here waits for a module or a package as a
+whole.
 
 ```
 const A: usize = len_a();
@@ -170,9 +213,30 @@ fn len_a() -> usize { let b = [0u8; A]; 4 }     // reject: const.eval.order (A n
 const B: usize = len_b();
 fn len_b() -> (r: usize) gives(@(r <= B)) { 4 } // reject: const.eval.order (B needs the header of len_b, which needs B)
 
+const C: usize = D;
+const D: usize = C;                             // reject: const.eval.order (C needs the value of D, which needs C)
+
+static T: [u32; 4] = [first(), 2, 3, 4];
+fn first() -> u32 { let h: Static<[u32; 4]> = T; h.get()[0] }   // reject: const.eval.order (T needs the body of first, which forms a handle to T)
+
 const W: usize = width();
 fn width() -> usize { 8 }
 fn h(x: [u8; W]) {}                             // accept: h needs W, W needs width, width needs nothing
+```
+
+r[const.eval.spec]
+A constant expression written in a spec (RFC 0051) reaches no body
+written inside an implementation. So the value of a constant that a spec
+declares follows from specs, as RFC 0051 says a module's signature does.
+
+```
+spec mod ring {
+    pub fn width() -> usize { 8 }
+    pub fn depth() -> usize;
+    pub const W: usize = width();               // accept: the body is in the spec
+    pub const D: usize = depth();               // reject: const.eval.spec (the body of depth is in the implementation)
+}
+impl mod ring { fn depth() -> usize { 4 } }
 ```
 
 `const.use`, revised: A constant is used in three ways. In runtime code
@@ -220,7 +284,10 @@ that name. Among generic arguments a constant expression is written as a
 literal, a negated number, the path of a constant, or a block; as an
 array length or count it is any expression. An expression that computes
 with a const parameter is neither: it is a constant expression that names
-a generic parameter, which `const.expr` rejects.
+a generic parameter, which `const.expr` rejects. A const argument is a
+position where a value of the parameter's type is expected, which adds
+one position to those of RFC 0052's `types.static.form`: for a parameter
+of type `Static<T>` the argument is what that rule forms a handle from.
 
 ```
 const LIMIT: usize = 8;
@@ -297,6 +364,16 @@ names the type and the declaration it is written in. The check is made
 under both strategies of `gen.compile`, so no shared body computes a
 layout that does not fit.
 
+The types of a declaration, for this rule, are the types its header
+writes and the type of every value its body holds, written or inferred,
+the environment of a closure among them. What a use reaches is what
+`gen.recursion` follows: the declarations that the declaration's own
+uses name, the implementations those resolve to, and the associated
+types they give, each with the arguments it gets. A declaration records
+its types and its uses when it is checked, and a use reads the records;
+no body is checked again. The verdict on a use can therefore change when
+the body of a declaration it reaches changes, in another package too.
+
 ```
 fn fill<const N: usize>() -> u64 { let a = [0u64; N]; 0 }
 fn outer<const M: usize>() -> u64 { fill<M>() }
@@ -305,6 +382,12 @@ const BIG: usize = usize::MAX / 8 + 2;
 fn ok() -> u64 { fill<16>() }                   // accept
 fn too_big() -> u64 { fill<BIG>() }             // reject: types.layout.fits (`[u64; N]` in fill)
 fn through() -> u64 { outer<BIG>() }            // reject: types.layout.fits (the same type, reached through outer)
+
+const HALF: usize = usize::MAX / 2;
+struct Two<const N: usize> { a: [u8; N], b: [u8; N] }
+fn two(x: &Two<HALF>) {}                        // reject: types.layout.fits (each field fits, the struct does not)
+fn four<T>() -> usize { size_of<[T; 4]>() }
+fn wide() -> usize { four<[u8; HALF]>() }       // reject: types.layout.fits (`[T; 4]` in four)
 ```
 
 ## Generic declarations
@@ -315,8 +398,8 @@ standing for any value of its type. A use checks what the declaration
 states of its parameters, which is its bounds and its `needs`, with the
 argument in the parameter's place, and that its types fit
 (`types.layout.fits`). It checks no body again. A fact about a const
-parameter that a body relies on is therefore stated in the function's
-`needs`. A branch on a const parameter is an ordinary branch: both sides
+parameter that a body relies on therefore comes from the declaration:
+from its `needs`, or from a proof that one of its arguments holds. A branch on a const parameter is an ordinary branch: both sides
 are checked for every value.
 
 ```
@@ -331,16 +414,17 @@ r[gen.impl.const]
 Const arguments take part in finding an implementation. In the head of
 an implementation, a const argument that is a value applies to that
 value, and one that is a const parameter of the implementation applies to
-every value. A goal matches a head when its const arguments are the same
-as the head's (`types.arg.const.same`) or the head's is a parameter.
-Every const parameter of an implementation occurs in its head. Values do
-not add up to every value: implementations for `Flag<true>` and
-`Flag<false>` do not make `Flag<B>` implement the trait.
+every value. A goal matches a head when one value for each const
+parameter of the implementation makes the head's const arguments the
+same as the goal's (`types.arg.const.same`). Every const parameter of an
+implementation occurs in its head. Values do not add up to every value:
+implementations for `Flag<true>` and `Flag<false>` do not make `Flag<B>`
+implement the trait.
 
-This revises one sentence of RFC 0044's chapter, which says that constant
-arguments take no part in the search. The measure of that chapter is
-unchanged: a const argument, value or parameter, counts as one in the
-size of a type, so every step of the search still goes to a smaller goal.
+This revises one clause of RFC 0044's chapter, which says that constant
+arguments take no part in the search. They take part in matching. In the
+size of a type they still count nothing, as that chapter says, so its
+measure and `core.check.impl.founded` are unchanged.
 
 ```
 struct Tag<const N: u8> {}
@@ -353,13 +437,20 @@ impl Name for Flag<false> { .. }
 fn f(t: &Tag<1>) -> u32 { t.name() }            // accept: the implementation for Tag<1>
 fn g<const B: bool>(x: &Flag<B>) -> u32 { x.name() }    // reject: gen.impl.const (no implementation for every B)
 impl<const N: u8> Name for u32 { .. }           // reject: gen.impl.const (N is not in the head)
+
+struct Pair<const A: u8, const B: u8> {}
+impl<const N: u8> Name for Pair<N, N> { .. }
+fn same(p: &Pair<2, 2>) -> u32 { p.name() }     // accept: N is 2
+fn differ(p: &Pair<1, 2>) -> u32 { p.name() }   // reject: gen.impl.const (no one value for N)
 ```
 
-`gen.impl.coherence`, revised in two sentences: Implementations of one
-trait may not have overlapping receiver and ordinary trait-argument
+`gen.impl.coherence`, revised in three sentences: Implementations of
+one trait may not have overlapping receiver and ordinary trait-argument
 patterns, ignoring logical indices and comparing const arguments by
 `types.arg.const.same`. Two heads overlap when some type, with values for
-every const parameter, matches both.
+every const parameter, matches both. The frontend diagnoses overlap
+across the selected build graph before bodies are checked, except the
+bodies that constant expressions written in the heads reach.
 
 ```
 impl Name for Tag<1> { .. }
@@ -383,29 +474,43 @@ fn last<const N: usize>(a: &[u8; N]) -> u8 needs(@(N > 0)) { a[N - 1] }
 fn main() -> u8 { last(&[5u8, 6u8, 7u8]) }      // 7, under either strategy
 ```
 
+`gen.compile`, revised in one sentence: Code is checked against the
+signatures of what it uses (`mod.check`), except for explicit proof-body
+dependencies under chapter 22, for the bodies a constant expression
+reaches, and for the records of types that `types.layout.fits` reads.
+
 ## Modules
 
 A constant's value is part of what its dependents are checked against,
-and computing it runs bodies. Three rules of chapter 16 say that a
-signature needs no body, so they are revised.
+and computing it runs bodies. Whether a type fits can depend on a type
+that a body forms. Three rules of chapter 16 say that a signature needs
+no body, so they are revised.
 
 `mod.declaration.complete`, revised in one sentence: An item's exported
 guarantees come from its declaration: types, contract, class, visibility
 and, for a type, fields, layout and model; for a constant or a static,
 and for each constant expression written in a declaration, the value it
-evaluates to.
+evaluates to; and for a generic declaration, the record of its types and
+uses that `types.layout.fits` reads.
 
-`mod.check`, revised in one sentence: Each item is checked against
+`mod.check`, revised in two sentences: Each item is checked against
 declarations, without checking other runtime bodies, except that a
 constant expression is evaluated by running the bodies it reaches
-(`const.eval.code`). An edit to a runtime body rechecks that body, and
+(`const.eval.code`), and that a use which gives arguments without
+parameters reads the records of the declarations it reaches
+(`types.layout.fits`). An edit to a runtime body rechecks that body, and
 evaluates again each constant expression that reaches it; what depends on
-such a constant expression is checked again only if its value changed.
+such a constant expression is checked again only if its value changed,
+and a use that reaches the body is checked again only if the body's
+record changed.
 
-`mod.signature`, revised in one sentence: Signatures are produced from
-declarations and the values of the constant expressions written in them,
-before runtime bodies are checked, except the bodies those constant
-expressions reach, which are checked first.
+`mod.signature`, revised in two sentences: Signatures are produced from
+declarations, the values of the constant expressions written in them and
+the records `types.layout.fits` reads, before runtime bodies are checked,
+except the bodies those constant expressions reach, which are checked
+first. A signature is produced declaration by declaration, in the order
+`const.eval.order` allows, so that two modules may each hold a constant
+that runs a function of the other.
 
 ```
 // package dep

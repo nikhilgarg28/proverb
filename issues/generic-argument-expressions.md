@@ -71,7 +71,7 @@ and question 6.
 
 ### 2026-12-11, RFC 0058
 
-[RFC 0058](../design/rfcs/0058-const-parameters.md), a draft, proposes
+[RFC 0058](../design/rfcs/0058-const-parameters.md) proposes
 answers to questions 1 to 5 for const parameters (`types.arg.const`). The
 braced form is the form. In it stands a constant expression, which may be
 a block with statements and names no generic parameter. A const parameter

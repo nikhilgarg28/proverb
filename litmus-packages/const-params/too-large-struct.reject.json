@@ -1,0 +1,16 @@
+{
+  "question": "Is a struct rejected at the use that gives a value for which each field fits and the struct does not?",
+  "spec": [
+    "types.layout.fits"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "const HALF: usize = usize::MAX / 2;\nstruct Two<const N: usize> { a: [u8; N], b: [u8; N] }\nfn two(x: &Two<HALF>) {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "is too large for the target"
+  }
+}

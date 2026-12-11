@@ -1,0 +1,16 @@
+{
+  "question": "Is a constant rejected when it is written in the head of an implementation that a call in its code might resolve to?",
+  "spec": [
+    "const.eval.order"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct Tag<const N: u8> {}\ntrait Name { fn name(&self) -> u8; }\nimpl Name for Tag<1> { fn name(&self) -> u8 { 2 } }\nimpl Name for Tag<K> { fn name(&self) -> u8 { 3 } }\nfn one() -> u8 {\n    let t: Tag<1> = Tag {};\n    t.name()\n}\nconst K: u8 = one();\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "needs its own value"
+  }
+}

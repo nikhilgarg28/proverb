@@ -1,0 +1,12 @@
+{
+  "question": "May a handle be formed from a named constant whose value a function computed?",
+  "spec": [
+    "const.expr"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn squares() -> [u32; 4] { [0, 1, 4, 9] }\nconst TEXT: [u32; 4] = squares();\nfn handle() -> Static<[u32; 4]> { TEXT }\n"
+  }
+}
