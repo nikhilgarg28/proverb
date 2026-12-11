@@ -18,4 +18,11 @@ logic fn through(a: S, b: S, h: @(a === b)) -> @(b === a) {
     _
 }
 
+// a fact rewritten twice: the second rewrite sees it as the first left it
+logic fn chained(a: Nat, b: Nat, c: Nat, h1: @(a === b), h2: @(b === c), p: @(a === 0)) -> @(c === 0) {
+    rewrite a => b using h1;
+    rewrite b => c using h2;
+    p
+}
+
 fn main() -> u32 { 42 }
