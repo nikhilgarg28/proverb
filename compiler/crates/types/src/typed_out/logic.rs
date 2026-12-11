@@ -320,6 +320,8 @@ impl<'a> Emit<'a> {
             K::FieldExpr => return self.read(n),
             K::CallExpr if self.variant_callee(n).is_some() => self.logic_variant(n)?,
             K::CallExpr if self.applies_proof(n) => return self.apply_proof(n),
+            K::CallExpr if self.applies_function(n) => self.apply_function(n)?,
+            K::ClosureExpr => self.lambda(n)?,
             K::MethodCall if self.builtin_len(n).is_some() => {
                 let recv = self.builtin_len(n).expect("checked above");
                 t::ExprKind::Len {
@@ -367,14 +369,74 @@ impl<'a> Emit<'a> {
         })
     }
 
-    /// A proof type whose proposition is a hole at `Prop`, to be read
-    /// from the callee's signature.
     /// Whether a call's callee is a proof, `h(a)`.
     pub(super) fn applies_proof(&self, n: Node<'a>) -> bool {
         n.children()
             .find(|c| super::is_expr(c.kind()))
             .and_then(|callee| self.body.exprs.get(&callee.index()))
             .is_some_and(|&ty| self.view.kind(ty) == Kind::Proof)
+    }
+
+    /// Whether `n` applies a term of a logical function type.
+    fn applies_function(&self, n: Node<'a>) -> bool {
+        n.children()
+            .find(|c| super::is_expr(c.kind()))
+            .and_then(|callee| self.body.exprs.get(&callee.index()))
+            .is_some_and(|&ty| matches!(self.view.kind(ty), Kind::Arrow(..)))
+    }
+
+    /// `p(a, ..)` where `p` is a function of the logic.
+    fn apply_function(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        let Some(callee) = n.children().find(|c| super::is_expr(c.kind())) else {
+            return unsupported(n, "a call with no callee");
+        };
+        let fun = self.term(callee)?;
+        let mut args = Vec::new();
+        for a in n
+            .child(K::Args)
+            .into_iter()
+            .flat_map(|a| a.children())
+            .filter(|c| !c.is_token())
+        {
+            args.push(self.term(a)?);
+        }
+        Ok(t::ExprKind::Apply {
+            fun: Box::new(fun),
+            args,
+        })
+    }
+
+    /// `|x: A, ..| e` in logic (`logic.fn.closure`): its parameters are
+    /// locals, with their types.
+    fn lambda(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        let mut params = Vec::new();
+        for p in n
+            .child(K::Params)
+            .into_iter()
+            .flat_map(|ps| ps.children())
+            .filter(|c| c.kind() == K::ClosureParam)
+        {
+            let Some(name) = p.child(K::IdentPat).and_then(|i| i.child(K::Ident)) else {
+                return unsupported(p, "a parameter of a logical closure that is not a name");
+            };
+            let Some(local) = self.body.locals.get(&name.index()).copied() else {
+                return unsupported(name, "a binding this stage did not type");
+            };
+            let ty = self.ty(name, local.ty)?;
+            params.push((self.declare(name, name.text(self.text), ty, false), ty));
+        }
+        let Some(body) = n
+            .children()
+            .filter(|c| !c.is_token() && c.kind() != K::Params)
+            .last()
+        else {
+            return unsupported(n, "a closure with no body");
+        };
+        let body = self.term(body)?;
+        Ok(t::ExprKind::Lambda {
+            params,
+            body: Box::new(body),
+        })
     }
 
     /// `h(a, ..)`: a proof of a `forall` applied to terms
@@ -411,7 +473,9 @@ impl<'a> Emit<'a> {
         })
     }
 
-    fn proof_from_callee(&mut self, n: Node<'a>) -> t::TyId {
+    /// A proof type whose proposition is a hole at `Prop`, to be read
+    /// from the callee's signature or from where it stands.
+    pub(super) fn proof_from_callee(&mut self, n: Node<'a>) -> t::TyId {
         let prop = self.intern(t::Ty::Prop);
         let id = t::TermId(self.terms.len() as u32);
         self.terms.push(t::Expr {

@@ -1,0 +1,14 @@
+//~ question: Does an `unfold!` in a signature open only one layer, leaving calls in the body closed to the caller?
+//~ spec: logic.unfold.signature
+//~ rfc: 0046
+
+logic fn inner(n: Nat) -> Prop { n < 10 }
+logic fn outer(n: Nat) -> Prop { inner(n) }
+
+logic fn take(n: Nat, h: @(outer(n))) -> @(unfold!(outer(n))) { h }   // gives inner(n), not n < 10
+
+fn get(v: &[u32; 10], i: usize, h: @(outer(i))) -> u32 {
+    let k = take(i, h);
+    v[i]                                 //~ error[P0312]: cannot prove this index is in bounds
+}
+//~ if-run: a nested body would open without an `unfold!` naming it

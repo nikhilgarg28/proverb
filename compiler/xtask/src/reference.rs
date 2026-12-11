@@ -295,12 +295,20 @@ fn input(cases_in: &[Case], resolved: &[Resolved], stage: Stage) -> Value {
     if stage == Stage::Types {
         // What the compiler's resolver made of the shipped library: the same
         // in every case that has it, so given once. The case of the library
-        // alone has it.
-        let alone = cases_in
-            .iter()
-            .position(|c| c.name.starts_with("std@"))
-            .map(|i| names_json(answer_of(&resolved[i], true)));
-        out["std_names"] = alone.unwrap_or_else(|| Value::Array(Vec::new()));
+        // alone has it; when a filter left that case out, it is resolved here.
+        let names = match cases_in.iter().position(|c| c.name.starts_with("std@")) {
+            Some(i) => answer_of(&resolved[i], true),
+            None => {
+                let bits = cases_in.first().map_or(64, |c| c.pointer_bits);
+                let target = proverb_target::Target {
+                    pointer_width: proverb_target::PointerWidth::from_bits(bits).unwrap(),
+                    ..proverb_target::Target::host()
+                };
+                let alone = proverb_resolve::with_std_for_target(Vec::new(), target);
+                answer_of(&proverb_resolve::resolve(alone), true)
+            }
+        };
+        out["std_names"] = names_json(names);
     }
     out
 }

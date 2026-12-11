@@ -721,6 +721,43 @@ Checked main.prvb
     );
 }
 
+/// A crate with a module that has no implementation is checked, and is not
+/// built, even when the build reuses the front end its check stored
+/// (`mod.spec.complete`).
+#[test]
+fn an_incomplete_crate_is_not_built_from_a_stored_check() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"incomplete\"\n");
+    w.write(
+        "src/main.prvb",
+        "pub spec mod m { pub struct S { pub n: u32, .. } }\nfn main() -> u32 { 0 }\n",
+    );
+    success(w.run(&["check"]));
+    for _ in 0..2 {
+        let out = w.run(&[
+            "build",
+            "--emit",
+            "c",
+            "-o",
+            "out.c",
+            "--timings-json",
+            "time.json",
+        ]);
+        assert!(!out.status.success(), "{}", text(&out));
+        assert!(text(&out).contains("error[P0128]"), "{}", text(&out));
+        assert!(!w.0.join("out.c").exists());
+    }
+    let t: Value = serde_json::from_slice(&fs::read(w.0.join("time.json")).unwrap()).unwrap();
+    let frontend = t["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["stage"] == "frontend")
+        .map(|s| s["reused"].as_u64().unwrap());
+    assert_eq!(frontend, Some(1), "the build reuses the stored check");
+}
+
 /// `issues/configuration-in-every-key.md`: an item checked in one
 /// configuration is reused by another that selects the same text, and an
 /// item whose selected text differs is checked again.
@@ -2464,7 +2501,7 @@ fn warm_source_proofs_replay_after_runtime_edits_and_observe_opened_bodies() {
                 "logic fn same(n: Nat) -> Nat {{ {definition} }}\n\
                  logic fn law(n: Nat) -> @(same(n) === n) {{ prove!(same(n) === unfold!(same(n))) }}\n\
                  fn proven(n: u32) -> (r: u32) gives(@(r === same(n))) {{\n\
-                     rewrite same(n) => (n) using unfold!(same(n)); n\n\
+                     rewrite same(n) => (n) using prove!(same(n) === unfold!(same(n))); n\n\
                  }}"
             ),
         );

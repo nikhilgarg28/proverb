@@ -314,9 +314,10 @@ struct R<'w> {
 /// The errors that concern more than one file: a name declared twice in a
 /// module, and packages that use each other. Each with the file it is
 /// reported in.
-pub(crate) fn across_files(w: &World) -> Vec<(FileId, Diagnostic)> {
+/// `from`: the first module not already checked, as a prefix's are.
+pub(crate) fn across_files(w: &World, from: usize) -> Vec<(FileId, Diagnostic)> {
     let mut out = Vec::new();
-    for module in &w.modules {
+    for module in &w.modules[from..] {
         let mut names: Vec<_> = module.names.iter().collect();
         names.sort_by_key(|(n, _)| n.as_str());
         for (name, ids) in names {
@@ -970,12 +971,22 @@ impl<'w> R<'w> {
             return;
         };
         let Some(package) = self.w.package_named_from(self.f.module, self.text(first)) else {
-            let known: Vec<String> = self
+            // the program's own packages, then the standard library, which
+            // is loaded first
+            let mut known: Vec<(bool, String)> = self
                 .w
                 .packages
                 .iter()
-                .map(|p| format!("`{}`", p.name))
+                .enumerate()
+                .map(|(i, p)| {
+                    (
+                        self.w.std == Some(crate::PackageId(i as u32)),
+                        format!("`{}`", p.name),
+                    )
+                })
                 .collect();
+            known.sort_by_key(|(standard, _)| *standard);
+            let known: Vec<String> = known.into_iter().map(|(_, name)| name).collect();
             self.error(
                 Diagnostic::new(
                     codes::BAD_IMPORT,

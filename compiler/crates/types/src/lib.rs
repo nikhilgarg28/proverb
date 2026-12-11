@@ -130,6 +130,7 @@ pub fn check(resolved: &Resolved, threads: usize) -> Checked {
         proverb_target::Target::host(),
         None,
         true,
+        None,
     )
     .0
 }
@@ -144,6 +145,7 @@ pub fn check_with_locals(resolved: &Resolved, threads: usize) -> Checked {
         proverb_target::Target::host(),
         None,
         true,
+        None,
     )
     .0
 }
@@ -155,7 +157,7 @@ pub fn check_for_target(
     locals: bool,
     target: proverb_target::Target,
 ) -> Checked {
-    run(resolved, threads, locals, target, None, true).0
+    run(resolved, threads, locals, target, None, true, None).0
 }
 
 /// `check_for_target`, leaving the bodies of the standard library's
@@ -169,7 +171,38 @@ pub fn check_beside_checked_std(
     locals: bool,
     target: proverb_target::Target,
 ) -> Checked {
-    run(resolved, threads, locals, target, None, false).0
+    run(resolved, threads, locals, target, None, false, None).0
+}
+
+/// What type checking finds of the standard library alone, to start each
+/// program from: its declarations' identities and merged signatures. The
+/// library is loaded first, so they are a prefix of every program's.
+pub struct TypesPrefix {
+    identities: identity::Identities,
+    merged: items::Merged,
+}
+
+impl TypesPrefix {
+    pub fn new(std: &proverb_resolve::StdPrefix, threads: usize) -> TypesPrefix {
+        let resolved = std.resolved();
+        TypesPrefix {
+            identities: identity::Identities::new(&resolved.world),
+            merged: items::Merged::of(resolved, threads),
+        }
+    }
+}
+
+/// `check_beside_checked_std` for a program resolved after `std`'s prefix
+/// (`proverb_resolve::resolve_beside`): the library's identities and
+/// signatures are not found again.
+pub fn check_beside_prefix(
+    prefix: &TypesPrefix,
+    resolved: &Resolved,
+    threads: usize,
+    locals: bool,
+    target: proverb_target::Target,
+) -> Checked {
+    run(resolved, threads, locals, target, None, false, Some(prefix)).0
 }
 
 /// Reuse clean declaration shards and body checks. Diagnostics are always
@@ -181,7 +214,15 @@ pub fn check_with_cache(
     cache: &dyn replay::SourceCache,
     verify: bool,
 ) -> (Checked, SourceReuse) {
-    run(resolved, threads, true, target, Some((cache, verify)), true)
+    run(
+        resolved,
+        threads,
+        true,
+        target,
+        Some((cache, verify)),
+        true,
+        None,
+    )
 }
 
 #[derive(Default)]
@@ -203,6 +244,7 @@ fn run(
     target: proverb_target::Target,
     cache: Option<(&dyn replay::SourceCache, bool)>,
     std_bodies: bool,
+    prefix: Option<&TypesPrefix>,
 ) -> (Checked, SourceReuse) {
     // whether a body is left unchecked: one of the standard library's,
     // when the caller reads none of them
@@ -212,11 +254,24 @@ fn run(
     // every declaration's identity: what stored results are filed under
     // and what keeps the names of nested functions and implementations
     // apart (RFC 0056)
-    let identities = std::sync::Arc::new(identity::Identities::new(&resolved.world));
+    let identities = std::sync::Arc::new(match prefix {
+        Some(p) => {
+            let mut identities = p.identities.clone();
+            identities.extend(&resolved.world);
+            identities
+        }
+        None => identity::Identities::new(&resolved.world),
+    });
     let table = cache.map(|_| replay::Revisions::new(resolved, target, identities.clone()));
     let incremental = cache.zip(table.as_ref());
     let (mut sigs, signatures, signatures_differ) = if incremental.is_some() {
         items::collect_with_cache(resolved, threads, incremental, verify)
+    } else if let Some(p) = prefix {
+        (
+            items::collect_after(resolved, threads, &p.merged),
+            replay::Reuse::default(),
+            Vec::new(),
+        )
     } else {
         (
             items::collect(resolved, threads),
