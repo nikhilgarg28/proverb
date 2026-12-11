@@ -103,6 +103,12 @@ impl Context {
             self.lets -= 1;
         }
     }
+    /// The first `n` entries: what a failed check left bound is let go.
+    fn truncate(&mut self, n: usize) {
+        while self.entries.len() > n {
+            self.pop();
+        }
+    }
     /// The type and value of the binder of index `i`, as written there.
     fn entry(&self, i: u32) -> Option<(Id, Option<Id>)> {
         self.entries
@@ -1212,6 +1218,10 @@ pub struct CheckedLogicEnv {
     inductives: Arc<Vec<Inductive>>,
     definitions: Arc<Vec<Definition>>,
     kernel: Kernel,
+    /// A checked telescope kept between calls ([`Self::set_telescope`]):
+    /// a caller that checks many judgements under contexts sharing a
+    /// prefix checks each entry of the prefix once.
+    telescope: Context,
 }
 
 /// A certificate tied to the exact admitted environment and owned immutable
@@ -1270,6 +1280,7 @@ impl CheckedLogicEnv {
             inductives: Arc::new(inductives.to_vec()),
             definitions: Arc::new(definitions),
             kernel,
+            telescope: Context::default(),
         })
     }
     /// Consume this environment and admit one more definition without
@@ -1513,21 +1524,79 @@ impl CheckedLogicEnv {
             lets: 0,
         };
         for (domain, value) in entries {
-            let domain = self.kernel.input(domain)?;
-            self.kernel.sort_of(&mut context, domain)?;
-            match value {
-                Some(value) => {
-                    let value = self.kernel.input(value)?;
-                    let inferred = self.kernel.infer(&mut context, value)?;
-                    if !self.kernel.equal(&mut context, inferred, domain)? {
-                        return Err("a defined variable's value has another type".into());
-                    }
-                    self.kernel.bind_let(&mut context, domain, value);
-                }
-                None => self.kernel.bind(&mut context, domain),
-            }
+            check_entry(&mut self.kernel, &mut context, domain, value)?;
         }
         Ok(context)
+    }
+
+    /// The number of entries of the kept telescope.
+    pub fn telescope_len(&self) -> usize {
+        self.telescope.entries.len()
+    }
+
+    /// Keep the first `keep` entries of the kept telescope and extend it
+    /// by `more`, each checked as [`Self::check_under`] checks its
+    /// entries. When one does not check, the telescope keeps those before
+    /// it and the error is returned.
+    pub fn set_telescope(&mut self, keep: usize, more: &[(Term, Option<Term>)]) -> Result<()> {
+        if keep > self.telescope.entries.len() {
+            return Err("a telescope kept longer than it is".into());
+        }
+        self.telescope.truncate(keep);
+        let mut context = std::mem::take(&mut self.telescope);
+        let result = more
+            .iter()
+            .try_for_each(|(d, v)| check_entry(&mut self.kernel, &mut context, d, v.as_ref()));
+        self.telescope = context;
+        result
+    }
+
+    /// Run `f` under the kept telescope extended by `extra` entries. The
+    /// telescope is as it was afterwards, whatever `f` bound.
+    fn in_telescope<T>(
+        &mut self,
+        extra: &[(Term, Option<Term>)],
+        f: impl FnOnce(&mut Kernel, &mut Context) -> Result<T>,
+    ) -> Result<T> {
+        let mut context = std::mem::take(&mut self.telescope);
+        let keep = context.entries.len();
+        let kernel = &mut self.kernel;
+        let result = extra
+            .iter()
+            .try_for_each(|(d, v)| check_entry(kernel, &mut context, d, v.as_ref()))
+            .and_then(|()| f(kernel, &mut context));
+        context.truncate(keep);
+        self.telescope = context;
+        result
+    }
+
+    /// [`Self::check_under`] under the kept telescope and `extra`.
+    pub fn check_here(
+        &mut self,
+        extra: &[(Term, Option<Term>)],
+        term: &Term,
+        ty: &Term,
+    ) -> Result<()> {
+        self.in_telescope(extra, |k, c| check_judgements(k, c, [(term, ty)]))
+    }
+
+    /// [`Self::equal_under`] under the kept telescope.
+    pub fn equal_here(&mut self, left: &Term, right: &Term) -> Result<bool> {
+        self.in_telescope(&[], |k, c| equal_terms(k, c, left, right))
+    }
+
+    /// [`Self::first_equal_under`] under the kept telescope.
+    pub fn first_equal_here(
+        &mut self,
+        target: &Term,
+        candidates: &[Term],
+    ) -> Result<Option<usize>> {
+        self.in_telescope(&[], |k, c| first_equal(k, c, target, candidates))
+    }
+
+    /// [`Self::whnf_opaque_under`] under the kept telescope.
+    pub fn whnf_opaque_here(&mut self, term: &Term) -> Result<Term> {
+        self.in_telescope(&[], |k, c| whnf_opaque(k, c, term))
     }
 
     /// [`Self::check_in_context`] under a telescope with `let` entries:
@@ -1592,6 +1661,30 @@ impl CheckedLogicEnv {
             ty,
         })
     }
+}
+
+/// `context` extended by a variable of type `domain`, checked to be a
+/// type, defined as `value`, checked to have it, where one is given.
+fn check_entry(
+    k: &mut Kernel,
+    context: &mut Context,
+    domain: &Term,
+    value: Option<&Term>,
+) -> Result<()> {
+    let domain = k.input(domain)?;
+    k.sort_of(context, domain)?;
+    match value {
+        Some(value) => {
+            let value = k.input(value)?;
+            let inferred = k.infer(context, value)?;
+            if !k.equal(context, inferred, domain)? {
+                return Err("a defined variable's value has another type".into());
+            }
+            k.bind_let(context, domain, value);
+        }
+        None => k.bind(context, domain),
+    }
+    Ok(())
 }
 
 /// Open judgements `term : ty` under `context`.
