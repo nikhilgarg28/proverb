@@ -485,6 +485,18 @@ def taggedImpl (traitIndices : List KTm := [v "a"]) (ty : Ty := ownedOf (v "a"))
 def ownedTagSig (generic : List (String × KTy) := [("a", .ty (c "Nat"))]) : Sig :=
   { generic, params := [("x", .shr, ownedOf (v "a"))], ret := .owned .bool }
 
+/-- `fn tagged_at<T: Tagged<; n>; n: Nat>(x: &T) -> bool { Tagged<T; n>::tag(x) }`:
+a bound that names the function's own index. -/
+def taggedAtSig : Sig :=
+  { typeParams := [{ name := "T", bounds := [{ trait := "Tagged", indices := [v "n"] }] }]
+    generic := [("n", .ty (c "Nat"))], params := [("x", .shr, .param "T")], ret := .owned .bool }
+
+/-- `fn tagged_any<T: Tagged>(x: &T) -> bool { true }`: a bound on an
+indexed trait that gives none of its indices. -/
+def taggedAnySig : Sig :=
+  { typeParams := [{ name := "T", bounds := ["Tagged"] }], params := [("x", .shr, .param "T")],
+    ret := .owned .bool }
+
 /-- `Tagged<T; i>::tag(&x)`. -/
 def tagOf (T : Ty) (i : KTm) (x : String) : S :=
   .var "r" .bool
@@ -499,9 +511,17 @@ def indexCases : List TraitCase :=
   let case_ (name : String) (sig : Sig) (body : S) (expect : String) (impls := [taggedImpl])
       (tagSig := ownedTagSig) : TraitCase :=
     { name, impls, traits := [taggedTrait], structs := [ownedDecl],
-      fns := [("pair_get", pairGetSig), ("owned_tag", tagSig)],
-      bodies := [("pair_get", pairGetBody), ("owned_tag", .ret (.copy (.field (loc "x") "b")) [])],
+      fns := [("pair_get", pairGetSig), ("owned_tag", tagSig), ("tagged_at", taggedAtSig),
+        ("tagged_any", taggedAnySig)],
+      bodies := [("pair_get", pairGetBody), ("owned_tag", .ret (.copy (.field (loc "x") "b")) []),
+        ("tagged_at", tagOf (.param "T") (v "n") "x"), ("tagged_any", retBool true)],
       sig, body, expect }
+  -- `tagged_at::<Owned<; 3>; i>(&p)`
+  let taggedAt (i : KTm) : S :=
+    .var "r" .bool
+      (.assign (loc "r") (.call { callee := .fn "tagged_at", types := [ownedOf (.nat 3)], indices := [i] }
+          [.shr (loc "p")] [] [] [])
+        (.ret (.copy (loc "r")) []))
   let concrete : Sig := { params := [("p", .val, ownedOf (.nat 3))], ret := .owned .bool }
   let generic (bound : List KTm) : Sig :=
     { typeParams := [{ name := "T", bounds := [{ trait := "Tagged", indices := bound }] }]
@@ -514,6 +534,15 @@ def indexCases : List TraitCase :=
       (tagOf (.param "T") (v "b") "x") "ok",
     case_ "a member called through a bound at other indices" (generic [v "b"])
       (tagOf (.param "T") (.nat 0) "x") "core.check.trait",
+    case_ "a generic function whose bound names its index, called at the implementation's index"
+      concrete (taggedAt (.nat 3)) "ok",
+    case_ "a generic function whose bound names its index, called at another index"
+      concrete (taggedAt (.nat 4)) "core.check.trait",
+    case_ "a bound that gives none of its trait's indices" concrete
+      (.var "r" .bool
+        (.assign (loc "r") (.call { callee := .fn "tagged_any", types := [ownedOf (.nat 3)] }
+            [.shr (loc "p")] [] [] [])
+          (.ret (.copy (loc "r")) []))) "core.check.trait",
     case_ "two implementations whose heads differ only in indices" concrete
       (tagOf (ownedOf (.nat 3)) (.nat 3) "p") "core.check.trait"
       (impls := [taggedImpl, { taggedImpl [.nat 1] (ownedOf (.nat 1)) with indices := [] }]),

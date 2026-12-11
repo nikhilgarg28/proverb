@@ -180,7 +180,7 @@ example : FnChecks toy decls mainSig useOnce := by
   · apply RValOk.call
     · apply Passes.intro
       · rfl
-      · exact ⟨rfl, by simp [consumeSig], IndicesOk.nil⟩
+      · exact ⟨rfl, IndicesOk.nil, by simp [consumeSig]⟩
       · intro h; simp_all
       · exact ArgsOk.nil
       · apply LArgsOk.permVal <;> first | exact LArgsOk.nil | side
@@ -405,7 +405,7 @@ example : FnChecks toy decls pairSig takeApart := by
   · apply RValOk.call
     · apply Passes.intro
       · rfl
-      · exact ⟨rfl, by simp [sinkSig], IndicesOk.nil⟩
+      · exact ⟨rfl, IndicesOk.nil, by simp [sinkSig]⟩
       · intro h; simp_all
       · apply ArgsOk.val
         · apply OperandOk.move
@@ -510,7 +510,7 @@ example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
   · apply RValOk.call
     · apply Passes.intro
       · rfl
-      · exact ⟨rfl, by simp [bothSig], IndicesOk.nil⟩
+      · exact ⟨rfl, IndicesOk.nil, by simp [bothSig]⟩
       · intro h; simp_all
       · apply ArgsOk.mut (v := "x'")
         · apply PlaceOk.elem (PlaceOk.loc rfl) rfl

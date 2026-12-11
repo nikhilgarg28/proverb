@@ -701,7 +701,8 @@ structure TraitDecl where
 `Self` may be linear: any type may implement a trait, so a default body
 never drops a `Self` value. -/
 def TraitDecl.lead (t : TraitDecl) : List TyParam :=
-  { name := "Self", bounds := [{ trait := t.name, args := t.params.map .param }],
+  { name := "Self",
+    bounds := [{ trait := t.name, args := t.params.map .param, indices := t.indices.map (.var ·.1) }],
     maybeLinear := true } ::
     t.params.map ({ name := · })
 
@@ -890,7 +891,12 @@ types `ts` and, when known, the trait's indices `idx` (`core.check.trait`):
 an index standing alone at a position takes the term there; every index must
 take one, and every other position must then be the same term
 (`gen.impl.coherence`: indices take no part in selecting it). Without `idx`
-only the positions in `ts` are read and none is required to agree. -/
+only the positions in `ts` are read and none is required to agree.
+
+Agreement is syntactic equality, as for the indices of a named type
+everywhere else in Core (type equality, `matchTy` before indices were
+disregarded there); if type-index equality ever becomes conversion, this
+changes with it. -/
 def implIndices (i : Impl) (ts : List Ty) (idx : Option (List KTm)) :
     Option (List (String × KTm)) := do
   let vars := i.indices.map (·.1)
@@ -913,6 +919,8 @@ an implementation whose head matches and whose bounds and index constraints
 hold. Without `idx` the indices are not asked about. -/
 partial def implementsTy (P : Program) (T : Ty) (I : String) (args : List Ty := [])
     (idx : Option (List KTm) := none) : Bool :=
+  -- a use gives every index of the trait
+  idx.all (fun js => (P.traits.find? (·.name == I)).all (·.indices.length == js.length)) &&
   match T with
   | .param a => P.scope.any fun q => q.name == a && q.bounds.any fun b =>
       (P.closureAt T b).any fun c => c.trait == I && c.args == args &&
@@ -1717,7 +1725,7 @@ def oracle (P : Program) : Oracle KTm KTy where
   hasType L t A := accepted (check P L t A)
   conv L _ A B := accepted (convertible P L A B)
   convTy _ _ T U := normTy P T == normTy P U
-  implements T b := implementsTy P T b.trait b.args
+  implements T b := implementsTy P T b.trait b.args (some b.indices)
   copy := isCopy P
   plain := isPlain P
   droppable := isDroppable P
@@ -1822,14 +1830,16 @@ the earlier entries; a `gives` entry also sees the result's snapshot, the
 final contents of the `&mut` parameters and the earlier `gives` entries.
 So an implementation may write its contract with logic fns unfolded
 (`gen.trait.contract.restate`). -/
-def entriesConvert (P : Program) (sig other : FnSig KTm KTy) : Bool := Id.run do
+def entriesConvert (P : Program) (sig other : FnSig KTm KTy)
+    (lead : List (String × KTy) := []) : Bool := Id.run do
   let K := logic P
   let entry (x : String) (A : KTy) := (x, if K.isPerm A then K.permSnap A else A)
   let conv (L : List (String × KTy)) (A B : KTy) := accepted (convertible P L A B)
   unless sig.generic.length == other.generic.length && sig.needs.length == other.needs.length
       && sig.gives.length == other.gives.length do
     return false
-  let mut L : List (String × KTy) := []
+  -- `lead`: an implementation's indices, in scope
+  let mut L : List (String × KTy) := lead
   for (g, h) in sig.generic.zip other.generic do
     unless conv L g.2 h.2 do return false
     L := L ++ [g]
@@ -2039,7 +2049,7 @@ def Program.implsOk (P : Program) : Chk Unit := do
       if !vars.isEmpty && i.witness.anyVar (fun _ => true) then
         throw (err "core.check.trait" s!"a generic implementation of {i.trait} gives a witness that mentions a variable")
       if i.witness.anyVar (fun v => i.indices.any (·.1 == v)) then
-        throw (err "core.check.trait" s!"a logical member of the implementation of {i.trait} uses an index of the implementation that the trait's indices do not fix")
+        throw (err "core.check.trait" s!"the witness of the implementation of {i.trait} mentions one of its indices; a logical member takes the trait's indices as its own first arguments")
       if (P.impls.filter fun j => j.overlaps i).length != 1 then
         throw (err "core.check.trait" s!"two implementations of {i.trait} for one type")
       -- Every supertrait is implemented for the type, under the
@@ -2084,7 +2094,7 @@ def Program.implsOk (P : Program) : Chk Unit := do
             | .places cs => (true, .never) :: cs.map fun c => (c.1, normTy P c.2)
           unless tys fs == tys exp && ret fs == ret exp &&
               fs.typeParams.length == exp.typeParams.length &&
-              entriesConvert { P with scope := i.typeParams ++ fs.typeParams } fs exp do
+              entriesConvert { P with scope := i.typeParams ++ fs.typeParams } fs exp i.indices do
             throw (err "core.check.trait" s!"{f} does not have the signature of {i.trait}::{m}")
           if fs.erased != msig.erased then
             throw (err "fn.erase" s!"{f} is erased exactly when {i.trait}::{m} is")
