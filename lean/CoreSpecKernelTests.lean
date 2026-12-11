@@ -225,13 +225,19 @@ def main : IO UInt32 := do
   -- program and gets the same result, message included.
   let shared := Integers.withIntegers (Pointers.withPointers (DeedLitmus.withWitnesses (Deeds.withDeeds { env })))
   let all := DeedLitmus.programs shared ++ KernelLitmus.programs shared
+  let base := shared.exported
+  -- each program independently, in parallel; the results read in order
+  let survives (P : Program) : Bool :=
+    match P.reread base with
+    | .ok Q =>
+      let e := P.exported
+      (Lean.toJson Q.exported).compress == (Lean.toJson e).compress &&
+        verdict Q.check == verdict P.check
+    | .error _ => false
+  let tasks := all.map fun (name, P) => (name, Task.spawn fun _ => survives P)
   let mut lost := 0
-  for (name, P) in all do
-    let same := match P.reread shared.exported with
-      | .ok Q =>
-        (Lean.toJson Q.exported).compress == (Lean.toJson P.exported).compress &&
-          verdict Q.check == verdict P.check
-      | .error _ => false
+  for (name, t) in tasks do
+    let same := t.get
     unless same do
       lost := lost + 1
       IO.println s!"FAIL {name}: the program read back from JSON differs"
