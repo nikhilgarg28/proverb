@@ -1,0 +1,131 @@
+// Taking trait values apart (`gen.any.destructure`, `gen.any.scope`):
+// each hidden type is a new type with its bound, in scope in its block.
+use std::mem::Ptr;
+
+pub trait Show {
+    fn show(&self) -> u32;
+}
+
+pub trait Source {
+    type Item;
+    fn next(&mut self) -> Self::Item;
+}
+
+pub struct Holder<T> {
+    t: Ptr<T>,
+}
+
+impl<T: Show> Holder<T> {
+    pub fn show_inner(&self) -> u32 {
+        0
+    }
+}
+
+pub fn shown<T: Show>(h: &Holder<T>) -> u32 {
+    h.show_inner()
+}
+
+pub type AnyShow = Any<|S: Show| -> Holder<S>>;
+
+pub fn named(v: AnyShow) -> u32 {
+    let Any::<S>(h) = v;
+    shown(&h)
+}
+
+pub fn unnamed(v: AnyShow) -> u32 {
+    let AnyShow(h) = v;
+    shown(&h)
+}
+
+pub fn in_match(v: AnyShow) -> u32 {
+    match v {
+        Any::<T>(h) => shown(&h),
+    }
+}
+
+pub fn annotated(v: AnyShow) -> u32 {
+    let Any::<S>(h) = v;
+    let again: Holder<S> = h;
+    shown(&again)
+}
+
+pub fn fixed(v: Any<|S: Source<Item = u32>| -> Holder<S>>) -> u32 {
+    let Any::<S>(h) = v;
+    let n: S::Item = 7;
+    n
+}
+
+pub fn two_are_different(v: AnyShow, w: AnyShow) -> u32 {
+    let Any::<S>(h) = v;
+    let Any::<T>(g) = w;
+    let same: Holder<S> = g;
+    0
+}
+
+pub fn escapes(v: AnyShow) -> u32 {
+    let mut keep = None;
+    {
+        let Any::<S>(h) = v;
+        keep = Some(h);
+    }
+    0
+}
+
+pub fn value_escapes(v: AnyShow) -> u32 {
+    let h = {
+        let Any::<S>(h) = v;
+        h
+    };
+    0
+}
+
+pub fn not_a_trait_value(n: u32) -> u32 {
+    let Any::<S>(h) = n;
+    0
+}
+
+pub fn wrong_count(v: AnyShow) -> u32 {
+    let Any::<S, T>(h) = v;
+    0
+}
+
+pub fn rewrap(v: AnyShow) -> AnyShow {
+    let Any::<S>(h) = v;
+    Any(h)
+}
+
+pub fn rewrap_compound(v: AnyShow) -> Any<|S: Show| -> Holder<S>> {
+    let Any::<S>(h) = v;
+    let p: Holder<Holder<S>> = Holder { t: todo() };
+    Any(p)
+}
+
+pub fn todo<T>() -> T {
+    todo()
+}
+
+pub trait Named: Show {
+    fn name(&self) -> u32;
+}
+
+pub trait Describe {
+    fn describe(&self) -> u32;
+}
+
+pub fn upcast(v: Any<|S: Named| -> Holder<S>>) -> AnyShow {
+    let Any::<S>(h) = v;
+    Any(h)
+}
+
+pub fn blanket(v: AnyShow) -> Any<|S: Describe| -> Holder<S>> {
+    let Any::<S>(h) = v;
+    Any(h)
+}
+
+pub fn after_scope(v: AnyShow) -> u32 {
+    let n = {
+        let Any::<S>(h) = v;
+        shown(&h)
+    };
+    n
+}
