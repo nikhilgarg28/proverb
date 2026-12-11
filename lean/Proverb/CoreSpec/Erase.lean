@@ -736,7 +736,7 @@ default, which takes the receiver and the trait's arguments first. -/
 def memberFn (I : String) (args : List Kernel.Ty) (m : String) (types : List Kernel.Ty) :
     Except String (String × List Kernel.Ty) := do
   let recv :: rest := args | throw (unsupported "a member call with no receiver")
-  let some (i, σ) := implAt P recv I rest | throw (unsupported "a member call with no implementation")
+  let some (i, σ, _) := implAt P recv I rest | throw (unsupported "a member call with no implementation")
   match i.members.lookup m with
   | some g =>
     let some ps := i.typeParams.mapM (fun q => σ.lookup q.name)
@@ -1408,7 +1408,7 @@ def target (f : Target KTm KTy) :
   let types ← f.types.mapM fun t => liftM (closeTy P t)
   let (g, types) ← match f.callee with
     | .fn g => pure (g, types)
-    | .member I args m => do
+    | .member I args m _ => do
       let args ← args.mapM fun t => liftM (closeTy P t)
       liftE (memberFn P I args m types)
   let some sig := runtimeSig P g | pure none
@@ -1794,7 +1794,7 @@ def callShared (f : Target KTm KTy) (as : List (Arg KTm KTy)) (dest : Option IOp
   if (← getThe Fx).shared.isNone then return none
   let types ← f.types.mapM fun t => liftM (closeTy P t)
   match f.callee with
-  | .member I targs m => do
+  | .member I targs m _ => do
     let targs ← targs.mapM fun t => liftM (closeTy P t)
     let some (.param name) := targs.head? | return none
     let some table := (← liftM (sh)).tables.lookup (name, I)

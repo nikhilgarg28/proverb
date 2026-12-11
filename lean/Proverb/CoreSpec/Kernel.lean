@@ -723,6 +723,10 @@ structure TraitDecl where
   interface : KTm
   /-- The trait's type parameters after the receiver. -/
   params : List String := []
+  /-- The trait's logical indices, with their types, which may mention
+  `Self` and `params` (`gen.trait.logical`). A member's signature, the
+  interface and the supertraits may mention them by name. -/
+  indices : List (String × KTy) := []
   /-- Its associated types (`core.ty.assoc`). -/
   assocs : List String := []
   /-- `trait I: I' + ..`: its supertraits, which every implementer also
@@ -743,7 +747,8 @@ structure TraitDecl where
 `Self` may be linear: any type may implement a trait, so a default body
 never drops a `Self` value. -/
 def TraitDecl.lead (t : TraitDecl) : List TyParam :=
-  { name := "Self", bounds := [{ trait := t.name, args := t.params.map .param }],
+  { name := "Self",
+    bounds := [{ trait := t.name, args := t.params.map .param, indices := t.indices.map (.var ·.1) }],
     maybeLinear := true } ::
     t.params.map ({ name := · })
 
@@ -754,11 +759,19 @@ structure Impl where
   in (`core.syntax.decls`). Each occurs in the receiver or an argument, and
   each of its functions takes them first, by these names. -/
   typeParams : List TyParam := []
+  /-- `impl<..; i..>`: its logical indices, with their types, after its
+  type parameters. Each occurs as an index of the receiver, of an argument
+  or of the trait (`core.check.impl`); each of its functions takes them
+  first among its logical parameters, and its witness is a function of
+  them. -/
+  indices : List (String × KTy) := []
   ty : Ty
   trait : String
   witness : KTm
   /-- The trait's arguments after the receiver. -/
   args : List Ty := []
+  /-- The trait's logical indices. -/
+  traitIndices : List KTm := []
   /-- The associated types it gives. -/
   assocTys : List (String × Ty) := []
   /-- The function it names for each runtime member. -/
@@ -767,7 +780,14 @@ structure Impl where
 /-- The type of a witness of the trait `t` (`core.check.trait`): its
 interface applied to the receiver's model type `self`, then the model
 types of the trait's arguments `args` and of its associated types
-`assocs`, in declaration order. -/
+`assocs`, in declaration order. The trait's indices are not among them: a
+logical member whose type mentions them takes them as its first arguments,
+so a witness is closed over the indices of every use.
+
+Known limit: an implementation's index fixed only by an index of its
+receiver or arguments, not by a trait index, is not available to its
+logical members, since a model type carries no indices; the checker
+rejects a witness that mentions one (`core.check.trait`). -/
 def TraitDecl.dictTy (t : TraitDecl) (self : KTm) (args assocs : List KTm) : KTm :=
   apps t.interface (self :: args ++ assocs)
 
@@ -859,7 +879,9 @@ partial def matchTy (vars : List String) (σ : List (String × Ty)) : Ty → Ty 
   | .ptr p, .ptr T | .slice p, .slice T => matchTy vars σ p T
   | .array p n, .array T m => if n == m then matchTy vars σ p T else none
   | .tuple ps, .tuple Ts => matchTys vars σ ps Ts
-  | .named n ps is, .named m Ts js => if n == m && is == js then matchTys vars σ ps Ts else none
+  -- indices are disregarded: an implementation is selected by types alone
+  -- (`gen.impl.coherence`), its index constraints checked after
+  | .named n ps _, .named m Ts _ => if n == m then matchTys vars σ ps Ts else none
   | .fnPtr ms ps r, .fnPtr ns Ts R =>
     if ms == ns then matchTys vars σ (r :: ps) (R :: Ts) else none
   | .externFn ps r, .externFn Ts R => matchTys vars σ (r :: ps) (R :: Ts)
@@ -884,7 +906,12 @@ def Program.closureAt (P : Program) (T : Ty) (b : Bound) : List Bound :=
       if seen.contains b then go fuel rest seen
       else
         let supers := match P.traits.find? (·.name == b.trait) with
-          | some t => t.supers.map (·.subst (("Self", T) :: t.params.zip b.args))
+          | some t =>
+            -- the trait's indices are the bound's
+            let ι := (t.indices.map (·.1)).zip b.indices
+            t.supers.map fun S =>
+              let S := S.subst (("Self", T) :: t.params.zip b.args)
+              { S with indices := S.indices.map (KTm.subst ι) }
           | none => []
         go fuel (rest ++ supers) (seen ++ [b])
   go (P.traits.length + 1) [b] []
@@ -893,35 +920,84 @@ def Program.closureAt (P : Program) (T : Ty) (b : Bound) : List Bound :=
 def Program.boundClosure (P : Program) (I : String) : List String :=
   (P.closureAt (.param "Self") { trait := I }).map (·.trait)
 
+/-- The index positions of a pattern type against a type of the same
+structure, pairwise: each index of a struct, enum or union in `p` with the
+one at the same place in `T`. -/
+partial def indexPairs : Ty → Ty → List (KTm × KTm)
+  | .ptr p, .ptr T | .slice p, .slice T | .array p _, .array T _ => indexPairs p T
+  | .tuple ps, .tuple Ts => (ps.zip Ts).flatMap fun (p, T) => indexPairs p T
+  | .named _ ps is, .named _ Ts js =>
+    is.zip js ++ (ps.zip Ts).flatMap fun (p, T) => indexPairs p T
+  | .fnPtr _ ps r, .fnPtr _ Ts R | .externFn ps r, .externFn Ts R =>
+    ((r :: ps).zip (R :: Ts)).flatMap fun (p, T) => indexPairs p T
+  | _, _ => []
+
+/-- The terms an implementation's indices take where its head stands at the
+types `ts` and, when known, the trait's indices `idx` (`core.check.trait`):
+an index standing alone at a position takes the term there; every index must
+take one, and every other position must then be the same term
+(`gen.impl.coherence`: indices take no part in selecting it). Without `idx`
+only the positions in `ts` are read and none is required to agree.
+
+Agreement is syntactic equality, as for the indices of a named type
+everywhere else in Core (type equality, `matchTy` before indices were
+disregarded there); if type-index equality ever becomes conversion, this
+changes with it. -/
+def implIndices (i : Impl) (ts : List Ty) (idx : Option (List KTm)) :
+    Option (List (String × KTm)) := do
+  let vars := i.indices.map (·.1)
+  let pairs := ((i.ty :: i.args).zip ts).flatMap (fun (p, T) => indexPairs p T) ++
+    (match idx with | some js => i.traitIndices.zip js | none => [])
+  let σ := pairs.foldl (fun σ (p, t) => match p with
+    | .var v => if vars.contains v && (σ.lookup v).isNone then σ ++ [(v, t)] else σ
+    | _ => σ) []
+  match idx with
+  | none => pure σ
+  | some _ =>
+    guard (vars.all fun v => (σ.lookup v).isSome)
+    guard (pairs.all fun (p, t) => p.subst σ == t)
+    pure σ
+
 mutual
-/-- `T` implements `I<args..>` (`core.check.trait`): a type parameter by a
-declared bound or one it brings, any other type by an implementation whose
-head matches and whose bounds hold. -/
-partial def implementsTy (P : Program) (T : Ty) (I : String) (args : List Ty := []) : Bool :=
+/-- `T` implements `I<args..; idx..>` (`core.check.trait`): a type parameter
+by a declared bound or one it brings, at the same indices, any other type by
+an implementation whose head matches and whose bounds and index constraints
+hold. Without `idx` the indices are not asked about. -/
+partial def implementsTy (P : Program) (T : Ty) (I : String) (args : List Ty := [])
+    (idx : Option (List KTm) := none) : Bool :=
+  -- a use gives every index of the trait
+  idx.all (fun js => (P.traits.find? (·.name == I)).all (·.indices.length == js.length)) &&
   match T with
   | .param a => P.scope.any fun q => q.name == a && q.bounds.any fun b =>
-      (P.closureAt T b).any fun c => c.trait == I && c.args == args
-  | _ => P.impls.any fun i => i.trait == I && (implMatch P i (T :: args)).isSome
+      (P.closureAt T b).any fun c => c.trait == I && c.args == args &&
+        idx.all (c.indices == ·)
+  | _ => P.impls.any fun i => i.trait == I && (implMatch P i (T :: args) idx).isSome
 
 /-- The types an implementation's parameters take for the receiver and
-arguments `ts`, when its head matches them and its bounds hold there. -/
-partial def implMatch (P : Program) (i : Impl) (ts : List Ty) :
-    Option (List (String × Ty)) := do
+arguments `ts`, and the terms its indices take, when its head matches them
+and its bounds and index constraints hold there (`implIndices`). -/
+partial def implMatch (P : Program) (i : Impl) (ts : List Ty) (idx : Option (List KTm) := none) :
+    Option (List (String × Ty) × List (String × KTm)) := do
   let vars := i.typeParams.map (·.name)
   let σ ← matchTys vars [] (i.ty :: i.args) ts
+  let ι ← implIndices i ts idx
   guard (i.typeParams.all fun q => q.bounds.all fun J =>
     match σ.lookup q.name with
-    | some U => implementsTy P U J.trait (J.args.map (·.subst σ id id))
+    | some U => implementsTy P U J.trait (J.args.map (·.subst σ (KTm.subst ι) (KTy.subst ι)))
+        (idx.map fun _ => J.indices.map (KTm.subst ι))
     | none => false)
-  pure σ
+  pure (σ, ι)
 end
 
-/-- The implementation of `I<args>` for a concrete receiver: the unique one
-(`core.check.trait`), with the types its parameters take. -/
-def implAt (P : Program) (recv : Ty) (I : String) (args : List Ty) : Option (Impl × List (String × Ty)) :=
+/-- The implementation of `I<args; idx>` for a concrete receiver: the
+unique one whose head matches by types (`core.check.trait`), with the types
+its parameters take and the terms its indices take; with `idx`, its index
+constraints hold. -/
+def implAt (P : Program) (recv : Ty) (I : String) (args : List Ty)
+    (idx : Option (List KTm) := none) : Option (Impl × List (String × Ty) × List (String × KTm)) :=
   match P.impls.filterMap fun i =>
       if i.trait == I then (implMatch P i (recv :: args)).map (i, ·) else none with
-  | [m] => some m
+  | [(i, _)] => (implMatch P i (recv :: args) idx).map fun (σ, ι) => (i, σ, ι)
   | _ => none
 
 def implOf (P : Program) (recv : Ty) (I : String) (args : List Ty) : Option Impl :=
@@ -945,8 +1021,8 @@ partial def normTy (P : Program) : Ty → Ty
       match recv with
       | .param _ => .assoc I N ts is
       | _ =>
-        match (implAt P recv I args).bind (fun (i, σ) =>
-            (i.assocTys.lookup N).map (·.subst σ id id)) with
+        match (implAt P recv I args).bind (fun (i, σ, ι) =>
+            (i.assocTys.lookup N).map (·.subst σ (KTm.subst ι) (KTy.subst ι))) with
         | some T => normTy P T
         | none => .assoc I N ts is
     | [] => .assoc I N ts is
@@ -956,7 +1032,7 @@ partial def normTy (P : Program) : Ty → Ty
 def witnessOf (P : Program) (T : Ty) (I : String) (args : List Ty) : Option KTm :=
   match T with
   | .param a => if implementsTy P T I args then some (.var (dictName a I)) else none
-  | _ => (P.impls.find? fun i => i.trait == I && (implMatch P i (T :: args)).isSome).map (·.witness)
+  | _ => (implAt P T I args).map (·.1.witness)
 
 /-- The bounds a type parameter brings at the type arguments `types`: its
 declared bounds and their supertraits, with the arguments instantiated,
@@ -1631,8 +1707,8 @@ def isRoot (_ : Program) : KTy → Bool
 variables of those parameters (their snapshot types and dictionaries) by
 terms, as in `StructDecl.fieldsAt`. -/
 def substSig (P : Program) (types : List (String × Ty)) (params : List TyParam)
-    (sig : FnSig KTm KTy) : FnSig KTm KTy :=
-  let σ := typeModelTerms P (image P) types params
+    (sig : FnSig KTm KTy) (indices : List (String × KTm) := []) : FnSig KTm KTy :=
+  let σ := typeModelTerms P (image P) types params ++ indices
   let ty (T : Ty) : Ty := normTy P (T.subst types (KTm.subst σ) (KTy.subst σ))
   let lt (A : KTy) : KTy := A.subst σ
   { sig with
@@ -1644,28 +1720,31 @@ def substSig (P : Program) (types : List (String × Ty)) (params : List TyParam)
       | .places cs => .places (cs.map fun c => (c.1, ty c.2))
     gives := sig.gives.map fun e => (e.1, lt e.2) }
 
-/-- The signature of `I::m` for a full trait application, receiver first:
-the member's declaration with `Self` and the trait's parameters replaced.
-The receiver implements `I`: a type parameter by its bound, a concrete type
-by its unique implementation, which names a function for `m`
-(`core.check.trait`). -/
-def memberSig (P : Program) (I : String) (ts : List Ty) (m : String) : Option (FnSig KTm KTy) := do
+/-- The signature of `I::m` for a full trait application, receiver first,
+at the trait's indices `idx`: the member's declaration with `Self`, the
+trait's parameters and its indices replaced. The receiver implements `I` at
+those indices: a type parameter by its bound, a concrete type by its unique
+implementation, whose index constraints hold and which names a function for
+`m` (`core.check.trait`). -/
+def memberSig (P : Program) (I : String) (ts : List Ty) (m : String) (idx : List KTm := []) :
+    Option (FnSig KTm KTy) := do
   let t ← P.traits.find? (·.name == I)
   let recv :: args := ts.map (normTy P) | none
-  guard (args.length == t.params.length)
+  guard (args.length == t.params.length && idx.length == t.indices.length)
   let sig ← t.members.lookup m
   match recv with
-  | .param _ => guard (implementsTy P recv I args)
+  | .param _ => guard (implementsTy P recv I args (some idx))
   | _ =>
-    let i ← implOf P recv I args
+    let (i, _) ← implAt P recv I args (some idx)
     guard ((i.members.lookup m).isSome || (t.defaults.lookup m).isSome)
-  some (substSig P (("Self", recv) :: t.params.zip args) (t.lead) sig)
+  some (substSig P (("Self", recv) :: t.params.zip args) (t.lead) sig
+    ((t.indices.map (·.1)).zip idx))
 
 def decls (P : Program) : Decls KTm KTy where
   sig
     | .fn f => P.sigs.lookup f
-    | .member I ts m => memberSig P I ts m
-  implements T b := implementsTy P T b.trait b.args = true
+    | .member I ts m idx => memberSig P I ts m idx
+  implements T b := implementsTy P T b.trait b.args (some b.indices) = true
   copy T := isCopy P T = true
   plain T := isPlain P T = true
   droppable T := isDroppable P T = true
@@ -1692,7 +1771,7 @@ def oracle (P : Program) : Oracle KTm KTy where
   hasType L t A := accepted (check P L t A)
   conv L _ A B := accepted (convertible P L A B)
   convTy _ _ T U := normTy P T == normTy P U
-  implements T b := implementsTy P T b.trait b.args
+  implements T b := implementsTy P T b.trait b.args (some b.indices)
   copy := isCopy P
   plain := isPlain P
   droppable := isDroppable P
@@ -1725,7 +1804,7 @@ def erasedAcyclic (P : Program) (fns : List (String × Stmt KTm KTy)) : Chk Unit
     (e.1, e.2.callees.flatMap fun
       | .fn g => if fns.any (·.1 == g) then [g] else []
       /- a member call stands for every implementation's function -/
-      | .member I _ m =>
+      | .member I _ m _ =>
         let dflt := ((P.traits.find? (·.name == I)).bind (·.defaults.lookup m)).toList
         (P.impls.filterMap fun i => if i.trait == I then i.members.lookup m else none) ++ dflt
           |>.filter (fun g => fns.any (·.1 == g)))
@@ -1769,7 +1848,7 @@ partial def unifyTy (vars : List String) (σ : List (String × Ty)) (a b : Ty) :
   | .ptr p, .ptr T | .slice p, .slice T => unifyTy vars σ p T
   | .array p n, .array T m => if n == m then unifyTy vars σ p T else none
   | .tuple ps, .tuple Ts => unifyTys vars σ ps Ts
-  | .named n ps is, .named m Ts js => if n == m && is == js then unifyTys vars σ ps Ts else none
+  | .named n ps _, .named m Ts _ => if n == m then unifyTys vars σ ps Ts else none
   | .fnPtr ms ps r, .fnPtr ns Ts R => if ms == ns then unifyTys vars σ (r :: ps) (R :: Ts) else none
   | .externFn ps r, .externFn Ts R => unifyTys vars σ (r :: ps) (R :: Ts)
   | p, T => if p == T then some σ else none
@@ -1797,14 +1876,16 @@ the earlier entries; a `gives` entry also sees the result's snapshot, the
 final contents of the `&mut` parameters and the earlier `gives` entries.
 So an implementation may write its contract with logic fns unfolded
 (`gen.trait.contract.restate`). -/
-def entriesConvert (P : Program) (sig other : FnSig KTm KTy) : Bool := Id.run do
+def entriesConvert (P : Program) (sig other : FnSig KTm KTy)
+    (lead : List (String × KTy) := []) : Bool := Id.run do
   let K := logic P
   let entry (x : String) (A : KTy) := (x, if K.isPerm A then K.permSnap A else A)
   let conv (L : List (String × KTy)) (A B : KTy) := accepted (convertible P L A B)
   unless sig.generic.length == other.generic.length && sig.needs.length == other.needs.length
       && sig.gives.length == other.gives.length do
     return false
-  let mut L : List (String × KTy) := []
+  -- `lead`: an implementation's indices, in scope
+  let mut L : List (String × KTy) := lead
   for (g, h) in sig.generic.zip other.generic do
     unless conv L g.2 h.2 do return false
     L := L ++ [g]
@@ -1978,6 +2059,8 @@ def Program.implsOk (P : Program) : Chk Unit := do
         let key (q : TyParam) := (q.name, q.bounds, q.maybeLinear, q.copy)
         unless (fs.typeParams.take lead.length).map key == lead.map key
             && fs.typeParams.length == lead.length + msig.typeParams.length
+            && fs.generic.take t.indices.length == t.indices
+            && fs.generic.length == t.indices.length + msig.generic.length
             && fs.params.map (fun q => (q.2.1, normTy P q.2.2)) == msig.params.map (fun q => (q.2.1, normTy P q.2.2))
             && (match fs.ret, msig.ret with
                 | .owned a, .owned b => normTy P a == normTy P b
@@ -2002,15 +2085,26 @@ def Program.implsOk (P : Program) : Chk Unit := do
       let head := (i.ty :: i.args).flatMap tyParamsOf
       unless vars.all head.contains do
         throw (err "core.check.trait" s!"a parameter of an implementation of {i.trait} is not in its type or arguments")
+      if i.traitIndices.length != t.indices.length then
+        throw (err "core.check.trait" s!"the implementation of {i.trait} gives the wrong number of indices")
+      -- each index is fixed where the head stands (`implIndices`)
+      let positions : List KTm := i.traitIndices ++
+        (i.ty :: i.args).flatMap fun (p : Ty) => (indexPairs p p).map Prod.fst
+      unless i.indices.all fun (e : String × KTy) => positions.contains (.var e.1) do
+        throw (err "core.check.trait" s!"an index of an implementation of {i.trait} is not an index of its type, arguments or trait")
       if !vars.isEmpty && i.witness.anyVar (fun _ => true) then
         throw (err "core.check.trait" s!"a generic implementation of {i.trait} gives a witness that mentions a variable")
+      if i.witness.anyVar (fun v => i.indices.any (·.1 == v)) then
+        throw (err "core.check.trait" s!"the witness of the implementation of {i.trait} mentions one of its indices; a logical member takes the trait's indices as its own first arguments")
       if (P.impls.filter fun j => j.overlaps i).length != 1 then
         throw (err "core.check.trait" s!"two implementations of {i.trait} for one type")
       -- Every supertrait is implemented for the type, under the
       -- implementation's own parameters and bounds.
       for S in t.supers do
         let S := S.subst (("Self", i.ty) :: t.params.zip i.args)
-        unless implementsTy { P with scope := i.typeParams } i.ty S.trait S.args do
+        let ι : List (String × KTm) := (t.indices.map Prod.fst).zip i.traitIndices
+        let S : Bound := { S with indices := S.indices.map (KTm.subst ι) }
+        unless implementsTy { P with scope := i.typeParams } i.ty S.trait S.args (some S.indices) do
           throw (err "core.check.trait" s!"the implementation of {i.trait} has no implementation of its supertrait {S.trait}")
       if i.args.length != t.params.length then
         throw (err "core.check.trait" s!"the implementation of {i.trait} gives the wrong number of arguments")
@@ -2033,17 +2127,20 @@ def Program.implsOk (P : Program) : Chk Unit := do
           -- The function takes the implementation's parameters first, as it
           -- declares them.
           let key (q : TyParam) := (q.name, q.bounds, q.maybeLinear, q.copy)
-          unless (fs.typeParams.take vars.length).map key == i.typeParams.map key do
+          unless (fs.typeParams.take vars.length).map key == i.typeParams.map key
+              && fs.generic.take i.indices.length == i.indices do
             throw (err "core.check.trait" s!"{f} does not take the parameters of its implementation first")
-          let fs := { fs with typeParams := fs.typeParams.drop vars.length }
+          let fs := { fs with typeParams := fs.typeParams.drop vars.length
+                              generic := fs.generic.drop i.indices.length }
           let exp := substSig P (("Self", i.ty) :: t.params.zip i.args) t.lead msig
+            ((t.indices.map (·.1)).zip i.traitIndices)
           let tys (sig : FnSig KTm KTy) := sig.params.map fun q => (q.2.1, normTy P q.2.2)
           let ret (sig : FnSig KTm KTy) : List (Bool × Ty) := match sig.ret with
             | .owned T => [(false, normTy P T)]
             | .places cs => (true, .never) :: cs.map fun c => (c.1, normTy P c.2)
           unless tys fs == tys exp && ret fs == ret exp &&
               fs.typeParams.length == exp.typeParams.length &&
-              entriesConvert { P with scope := i.typeParams ++ fs.typeParams } fs exp do
+              entriesConvert { P with scope := i.typeParams ++ fs.typeParams } fs exp i.indices do
             throw (err "core.check.trait" s!"{f} does not have the signature of {i.trait}::{m}")
           if fs.erased != msig.erased then
             throw (err "fn.erase" s!"{f} is erased exactly when {i.trait}::{m} is")

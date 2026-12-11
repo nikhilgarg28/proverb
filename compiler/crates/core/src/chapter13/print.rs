@@ -411,11 +411,19 @@ fn larg(a: &LArg) -> String {
 fn target(f: &Target) -> String {
     let head = match &f.callee {
         Callee::Fn { g } => g.clone(),
-        Callee::Member { r#trait, args, m } => {
+        Callee::Member {
+            r#trait,
+            args,
+            m,
+            indices,
+        } => {
             format!(
                 "{}{}::{m}",
                 r#trait,
-                generics(args.iter().map(ty).collect(), vec![])
+                generics(
+                    args.iter().map(ty).collect(),
+                    indices.iter().map(term).collect()
+                )
             )
         }
     };
