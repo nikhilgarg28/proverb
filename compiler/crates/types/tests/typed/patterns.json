@@ -892,17 +892,7 @@
                 "ty": 1,
                 "role": "runtime",
                 "kind": {
-                  "use": {
-                    "mode": "move",
-                    "place": {
-                      "node": 337,
-                      "ty": 1,
-                      "role": "runtime",
-                      "kind": {
-                        "local": 0
-                      }
-                    }
-                  }
+                  "local": 0
                 }
               },
               "arms": [
@@ -943,7 +933,7 @@
                             "kind": {
                               "bind": {
                                 "local": 1,
-                                "mode": "byValue",
+                                "mode": "byRef",
                                 "sub": null
                               }
                             }
@@ -987,7 +977,7 @@
                             "kind": {
                               "bind": {
                                 "local": 2,
-                                "mode": "byValue",
+                                "mode": "byRef",
                                 "sub": null
                               }
                             }
@@ -999,7 +989,7 @@
                           "kind": {
                             "bind": {
                               "local": 3,
-                              "mode": "byValue",
+                              "mode": "byRef",
                               "sub": null
                             }
                           }
@@ -1069,7 +1059,7 @@
                                       "kind": {
                                         "bind": {
                                           "local": 4,
-                                          "mode": "byValue",
+                                          "mode": "byRef",
                                           "sub": null
                                         }
                                       }

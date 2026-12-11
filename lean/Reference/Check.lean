@@ -3545,7 +3545,8 @@ partial def structLit (n : Nat) (exp : Option Ty) : B Ty := do
   return t
 
 /-- What a `match` or a `let` link takes apart: `&e` and `&mut e` hold `e`
-in that mode, anything else is held by value. -/
+in that mode, a place through a local held by `&` or `&mut` is held in that
+mode, anything else is held by value. -/
 partial def scrutineeOf (scrut : Option Nat) : B (Ty × Mode) := do
   let f ← file
   let some s := scrut | return (.unknown, .val)
@@ -3555,7 +3556,10 @@ partial def scrutineeOf (scrut : Option Nat) : B (Ty × Mode) := do
     let t ← expr i none
     if mode == .mut then changeable i s
     return (t, mode)
-  return (← expr s none, .val)
+  -- a place reached through a local held by `&` or `&mut` is matched in
+  -- that mode (`ops.pat.modes`)
+  let t ← expr s none
+  return (t, ← heldMode (some s) .val)
 
 /-- How a scrutinee's value is held: through a local held by `&` or `&mut`,
 in that mode (`ops.pat.modes`, `ops.pat.linear`). -/
