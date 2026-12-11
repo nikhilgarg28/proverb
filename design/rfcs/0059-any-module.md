@@ -1,4 +1,4 @@
-# RFC 0059: The module that declares `Any`
+# RFC 0059: The modules that declare `Any` and `Closed`
 
 - **Status:** proposed
 - **Issue:** issues/any-module.md
@@ -12,7 +12,10 @@ lists each prelude name with its module, and `mod.std.builtin` lists the
 names `std` declares by rule rather than in source. `Any` is in neither.
 
 This RFC puts `Any` in a new module, `std::any`, declared by rule there,
-and adds it to the prelude table. It also says that every path or import
+and adds it to the prelude table. RFC 0053 likewise made `Closed` a class
+written in bounds (`gen.any.closed`) without a module; this RFC declares
+it by rule in `std::marker`, beside `Copy`, `Discard` and `Logical`, and
+in the prelude (decision A2, recommended, not yet chosen by the owner). It also says that every path or import
 reaching `std::any::Any` is "the prelude's `Any`" that RFC 0057's rules
 speak of, so `std::any::Any<|S: Show| -> Box<S>>` and a renamed import
 read the bars as hidden types. Accepting it authorizes those two
@@ -60,6 +63,17 @@ arguments are then read as a closure's type.
 No `impl` block names `Any` (`gen.any.no-impl`), so `std::any` is the
 module of no inherent methods, unlike `std::prim`.
 
+`Closed` is a class like `Copy` and `Discard`: it is written in the bound
+of a type, const or logical parameter (`fn wrap<C: Show + Closed>`,
+`a: AllocId + Closed`) and no `impl` names it. So it is declared by rule
+in `std::marker` with them and is in the prelude, and a bound writes it
+with no import:
+
+```proverb
+pub trait Show { fn show(&self) -> u32; }
+fn wrap<C: Show + Closed>(c: Box<C>) -> Any<|S: Show| -> Box<S>> { Any(c) }
+```
+
 `Any` names a type, and the same name is its constructor and its pattern
 (`gen.any.construct`, `gen.any.destructure`), as a tuple struct's name is.
 So it is found both where a type is expected and where a value or a
@@ -69,8 +83,8 @@ pattern's constructor is.
 
 | Rule | Examples |
 |---|---|
-| `mod.prelude` | `litmus-packages/any-module/prelude-any.accept.json`, `litmus-packages/any-module/qualified-any.accept.json` |
-| `mod.std.builtin` | `litmus-packages/any-module/qualified-any.accept.json`, `litmus-packages/any-module/shadowed-any.reject.json` |
+| `mod.prelude` | `litmus-packages/any-module/prelude-any.accept.json`, `litmus-packages/any-module/qualified-any.accept.json`, `litmus-packages/any-module/prelude-closed.accept.json` |
+| `mod.std.builtin` | `litmus-packages/any-module/qualified-any.accept.json`, `litmus-packages/any-module/shadowed-any.reject.json`, `litmus-packages/any-module/qualified-closed.accept.json` |
 
 ## Interactions
 
