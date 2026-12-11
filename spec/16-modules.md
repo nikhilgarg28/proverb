@@ -278,7 +278,7 @@ the inventory remains checked against the existing compiler, not the proposal.
 | `String` | `std::text` |
 | `Box` | `std::boxed` |
 | `Ptr`, `size_of`, `align_of` | `std::mem` |
-| `Copy`, `Discard`, `Drop`, `Logical` | `std::marker` |
+| `Copy`, `Discard`, `Drop`, `Logical`, `Closed` | `std::marker` |
 | `PartialEq`, `Eq`, `PartialOrd`, `Ord` | `std::cmp` |
 | `Clone` | `std::clone` |
 | `Hash` | `std::hash` |
@@ -288,6 +288,7 @@ the inventory remains checked against the existing compiler, not the proposal.
 | `Nat`, `Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`, `Model`, `model`, `snap`, `final` | `std::logical` |
 | `Lifetime` | `std::lifetime` |
 | `Abort`, `Heap`, `Globals` | `std::perm` |
+| `Any` | `std::any` |
 
 A declaration or import of the module, with one of these
 names hides it. Every other name of `std` is imported. Built-in bang forms
@@ -418,7 +419,8 @@ r[mod.std.builtin]
 Some names of `std` are declared by the specification and not by its
 source: the primitive types of [types.primitive](02-types.md), in
 `std::prim`; `Ptr`, `size_of` and `align_of`, in `std::mem`; `Copy`,
-`Discard` and `Logical`, in `std::marker`; and `Nat`,
+`Discard`, `Logical` and `Closed` ([gen.any.closed](23-trait-values.md)), in
+`std::marker`; and `Nat`,
 `Int`, `Seq`, `Set`, `Prop`, `Snap` and `Held`,
 in `std::logical`; and the root permissions `Abort`, `Heap` and `Globals`
 ([perm.root](18-proposed-fungible-contracts.md)), in `std::perm`, beside
@@ -426,6 +428,12 @@ in `std::logical`; and the root permissions `Abort`, `Heap` and `Globals`
 the one that declares them, and an `impl` block with no trait for one
 of the primitive types is written nowhere else. The names of the primitive
 types are usable in every file without an import, as the prelude's are.
+`Any`, the type former of trait values
+([gen.any.type](23-trait-values.md)), is declared by the specification in
+`std::any` and is in the prelude. Every path or import that reaches it
+there, such as `std::any::Any`, names the same declaration, and is "the
+prelude's `Any`" of `syntax.any.type` and `syntax.any.pattern`. No `impl`
+block names it ([gen.any.no-impl](23-trait-values.md)).
 
 r[mod.std.pending]
 In `std`, a function's body may be written `{ .. }`: the function is
