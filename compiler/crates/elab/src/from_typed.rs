@@ -137,6 +137,26 @@ pub struct Env {
     /// Each trait's associated types, by its path: what a `where` bound
     /// naming it hides (`gen.trait.where`).
     pub trait_assocs: BTreeMap<String, Vec<String>>,
+    /// The std declarations bound to Core's own by language item, by path:
+    /// the name Core gives each (`Charter`, `Asset`, `Deed`). Each is
+    /// checked to equal Core's where it is elaborated.
+    #[serde(default)]
+    pub bound: BTreeMap<String, String>,
+    /// The bound types that a declaration with a body in their own module
+    /// names: there it may build one, so the type is not Core's opaque one
+    /// (`perm.asset`).
+    #[serde(default)]
+    pub opened: BTreeSet<String>,
+}
+
+/// The Core declaration a std language item names, if it binds one.
+pub(crate) fn bound_name(lang: &str) -> Option<&'static str> {
+    match lang {
+        "charter" => Some("Charter"),
+        "asset" => Some("Asset"),
+        "deed" => Some("Deed"),
+        _ => None,
+    }
 }
 
 /// A trait's logical members as Core's interface (`TraitDecl.dictTy`): a
@@ -230,6 +250,11 @@ pub type LogicalCtor = (String, Vec<(String, c::Tm)>);
 /// as a trait. Named by its path until language items (RFC 0018) name it.
 pub const MODEL: &str = "std::logical::Model";
 
+/// `std::perm::Deed`, which the typer knows by its path, as it knows
+/// `Model`: permission types have no typed declarations yet, so its
+/// language item "deed" is read here as the typer reads it.
+pub const DEED: &str = "std::perm::Deed";
+
 /// The name of the drop primitive in an elaborated program
 /// (`core.ctx.drop`); `$` keeps it apart from every source name.
 pub const DROP: &str = "$drop";
@@ -273,6 +298,8 @@ impl Env {
 
     /// The view of no declarations.
     pub fn empty(pointer_width: u32) -> Env {
+        let mut bound = BTreeMap::new();
+        bound.insert(DEED.to_string(), "Deed".to_string());
         Env {
             pointer_width,
             members: BTreeMap::new(),
@@ -293,6 +320,8 @@ impl Env {
             pow_fn: None,
             list: None,
             interfaces: BTreeMap::new(),
+            bound,
+            opened: BTreeSet::new(),
             logic_decls: BTreeSet::new(),
             impl_members: BTreeMap::new(),
             witnesses: BTreeMap::new(),
@@ -311,6 +340,9 @@ impl Env {
         let mut env = self;
         for d in decls {
             let path = d.path_of(d.path).to_string();
+            if let Some(core) = d.lang.as_deref().and_then(bound_name) {
+                env.bound.insert(path.clone(), core.to_string());
+            }
             if let t::DeclKind::Fn(f) = &d.kind
                 && f.attrs.lang.as_deref() == Some(ABORT)
             {
@@ -396,6 +428,28 @@ impl Env {
         for (path, cs) in ctors {
             if let Some(a) = env.logical_adts.get_mut(&path) {
                 a.ctors = cs;
+            }
+        }
+        // Core's `Asset<C>` is opaque: nothing but the deed rules supplies
+        // one. Its fields are private, so only a declaration with a body in
+        // its own module could build one.
+        for d in decls {
+            let body = match &d.kind {
+                t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f) => f.body.is_some(),
+                t::DeclKind::Static { .. } => true,
+                _ => false,
+            };
+            let own = d.path_of(d.path);
+            for (path, core) in &env.bound {
+                let module = path.rsplit_once("::").map_or("", |(m, _)| m);
+                if body
+                    && core == "Asset"
+                    && own != path
+                    && own.starts_with(&format!("{module}::"))
+                    && d.paths.iter().any(|p| p == path)
+                {
+                    env.opened.insert(path.clone());
+                }
             }
         }
         env.declare_models(decls);
@@ -815,6 +869,29 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
         return unsupported(d.node, "a `where` bound on a type that is not a parameter");
     }
     match &d.kind {
+        // a std rule bound to Core's by language item: no declaration of
+        // its own, and its signature must be Core's
+        t::DeclKind::Fn(f)
+            if f.attrs
+                .lang
+                .as_deref()
+                .is_some_and(|l| l.starts_with("deed.")) =>
+        {
+            let names = local_names(f);
+            let lang = f.attrs.lang.as_deref().unwrap_or_default();
+            let rule = format!("Deed::{}", &lang["deed.".len()..]);
+            let Some((_, core)) = c::prelude().trusted.iter().find(|(n, _)| *n == rule) else {
+                return unsupported(d.node, "a language item this stage does not bind");
+            };
+            if !f.attrs.trusted || f.body.is_some() {
+                return unsupported(d.node, "a bound rule that is not trusted or has a body");
+            }
+            let sig = tys.bound_rule(f, &names)?;
+            if same_rule(&sig, core).is_err() {
+                return unsupported(d.node, "a rule whose signature is not Core's");
+            }
+            Ok(Elaborated::Nothing)
+        }
         t::DeclKind::Fn(f) => {
             let names = local_names(f);
             let unwritten = f
@@ -924,6 +1001,23 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 },
             ))
         }
+        // `perm.asset`: std's `Asset<C>` is bound to Core's where it is
+        // Core's inductive, keeps its key private, and nothing in its module
+        // builds one, so that only the deed rules supply an asset
+        t::DeclKind::Struct(s) if env.bound.get(&name).is_some_and(|c| c == "Asset") => {
+            let ours = match (tys.logical_ctors(), env.logical_adts.get(&name)) {
+                (Some(Ok(ctors)), Some(adt)) if s.logical && s.indices.is_empty() => {
+                    tys.inductive_from("Asset", &adt.params, ctors).ok()
+                }
+                _ => None,
+            };
+            let core = c::prelude().inductives.iter().find(|i| i.name == "Asset");
+            let private = s.fields.iter().all(|f| !f.public);
+            if ours.is_none() || ours.as_ref() != core || !private || env.opened.contains(&name) {
+                return unsupported(d.node, "a bound type that is not Core's");
+            }
+            Ok(Elaborated::Nothing)
+        }
         t::DeclKind::Struct(s) if s.logical => {
             if !s.indices.is_empty() {
                 return unsupported(d.node, "a logical struct with indices");
@@ -982,6 +1076,7 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             if tys.path(d.path) == MODEL {
                 return Ok(Elaborated::Nothing);
             }
+            let charter = env.bound.get(&name).is_some_and(|c| c == "Charter");
             let supers = tr
                 .supertraits
                 .iter()
@@ -1031,6 +1126,29 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 members: vec![],
                 defaults: vec![],
             };
+            // `perm.charter`: std's `Charter` is bound to Core's where its
+            // interface is Core's, field for field
+            if charter {
+                let prelude = c::prelude();
+                let core = prelude.traits.iter().find(|t| t.name == "Charter");
+                let core_inductive = prelude
+                    .inductives
+                    .iter()
+                    .find(|i| i.name == "Charter.interface");
+                let same = core.is_some_and(|t| {
+                    t.interface == trait_decl.interface
+                        && t.supers == trait_decl.supers
+                        && t.params == trait_decl.params
+                        && t.indices.is_empty()
+                        && trait_decl.indices.is_empty()
+                        && t.assocs == trait_decl.assocs
+                }) && core_inductive.is_some()
+                    && core_inductive == inductive.as_ref();
+                if !same {
+                    return unsupported(d.node, "a bound trait that is not Core's");
+                }
+                return Ok(Elaborated::Nothing);
+            }
             Ok(Elaborated::Trait(trait_decl, inductive))
         }
         t::DeclKind::Impl(i) => {
@@ -1043,8 +1161,11 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             if tys.path(tr.r#trait) == MODEL {
                 return unsupported(d.node, "a type's own `Model` implementation");
             }
+            // Core's name for the trait, and its path, by which the view
+            // knows it
             let r#trait = tys.path(tr.r#trait);
-            let (witness, models) = match (env.interfaces.get(&r#trait), env.witnesses.get(&name)) {
+            let path = d.path_of(tr.r#trait);
+            let (witness, models) = match (env.interfaces.get(path), env.witnesses.get(&name)) {
                 (Some(_), Some(w)) => w.clone(),
                 // Elaborated again to report why it does not lower.
                 (Some(iface), None) => tys.witness(d.node, iface, i, tr)?,
@@ -1057,7 +1178,7 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 .iter()
                 .map(|(n, t)| Ok((n.clone(), tys.ty(d.node, *t)?)))
                 .collect::<R<Vec<_>>>()?;
-            if let Some(iface) = env.interfaces.get(&r#trait) {
+            if let Some(iface) = env.interfaces.get(path) {
                 for (n, m) in iface.assocs.iter().zip(models) {
                     if !assoc_tys.iter().any(|(a, _)| a == n) {
                         let ty = c::LogicalTy::Ty { r#type: m };
@@ -1120,6 +1241,12 @@ fn build_interface(
         return None;
     };
     let path = d.path_of(d.path).to_string();
+    // a trait bound to Core's by language item has Core's name
+    let core = env
+        .bound
+        .get(&path)
+        .cloned()
+        .unwrap_or_else(|| path.clone());
     let mut assocs = tr.assocs.clone();
     let mut bounds = vec![];
     for (k, w) in tr.wheres.iter().enumerate() {
@@ -1141,7 +1268,7 @@ fn build_interface(
         .chain(assocs.iter().map(|n| model(n)))
         .collect();
     let mut iface = Interface {
-        name: format!("{path}.interface"),
+        name: format!("{core}.interface"),
         params,
         assocs,
         members: vec![],
@@ -2090,8 +2217,18 @@ struct Types<'a> {
 }
 
 impl Types<'_> {
+    /// A declaration's name in Core: its path, or the name of Core's own
+    /// declaration a std language item binds it to.
     fn path(&self, p: t::PathId) -> String {
-        self.d.path_of(p).to_string()
+        self.core_name(self.d.path_of(p))
+    }
+
+    /// [`Self::path`] of a declaration by its path.
+    fn core_name(&self, path: &str) -> String {
+        match self.env.bound.get(path) {
+            Some(core) => core.clone(),
+            None => path.to_string(),
+        }
     }
 
     /// `a` stands for a logical type, its own model: a type parameter of
@@ -2110,6 +2247,9 @@ impl Types<'_> {
                 f.type_params.iter().skip(own).any(|q| q.name == a)
             }
             t::DeclKind::Struct(_) | t::DeclKind::Enum(_) => true,
+            // a permission step is a logic fn: its type parameters are
+            // logical types (`logic.fn.kinds`)
+            t::DeclKind::Fn(f) if f.attrs.erased => f.type_params.iter().any(|q| q.name == a),
             _ => false,
         }
     }
@@ -2294,11 +2434,148 @@ impl Types<'_> {
             .collect()
     }
 
+    /// A std rule bound to one of Core's trusted rules by language item
+    /// (`deed.create` and the others), as Core states its rules: the
+    /// charter and its `Charter` witness, then the logical generics and
+    /// the logical parameters, each a generic, leaving out those the
+    /// signature never names; proofs and permissions taken are `needs`,
+    /// the result's parts are `gives`, and it returns nothing.
+    fn bound_rule(&self, f: &t::FnDecl, names: &[String]) -> R<c::FnSig> {
+        let node = self.d.node;
+        let mut generic = vec![];
+        for q in &f.type_params {
+            generic.push((
+                self.model_var(&q.name),
+                c::LogicalTy::Ty {
+                    r#type: c::Tm::Sort { u: 1 },
+                },
+            ));
+            for b in &q.bounds {
+                let tr = self.d.path_of(b.r#trait);
+                let Some(iface) = self.env.interfaces.get(tr) else {
+                    continue;
+                };
+                if !b.args.is_empty() || !iface.assocs.is_empty() {
+                    return unsupported(node, "a bound rule with a bound of arguments");
+                }
+                generic.push((
+                    c::kernel::dict_name(&q.name, &self.core_name(tr)),
+                    c::LogicalTy::Ty {
+                        r#type: c::kernel::apps(
+                            c::kernel::c(&iface.name, &[]),
+                            [c::Tm::Var {
+                                x: self.model_var(&q.name),
+                            }],
+                        ),
+                    },
+                ));
+            }
+        }
+        let (proofs, values) = proof_params(self.d, f);
+        let logical = contract_locals(self.d, f);
+        let modeled: Vec<t::LocalId> = values.iter().map(|p| p.local).collect();
+        for (x, default) in &f.generic {
+            if default.is_some() {
+                return unsupported(node, "a default for a generic logical parameter");
+            }
+            let l = &f.locals[x.0 as usize];
+            generic.push((
+                names[x.0 as usize].clone(),
+                c::LogicalTy::Ty {
+                    r#type: self.logical_type(l.node, l.ty)?,
+                },
+            ));
+        }
+        let mut needs = vec![];
+        for p in &values {
+            let mut s = logic::Scope::new(&logical, &modeled, names);
+            let (ty, perm) = self.entry_type(node, p.ty, &mut s)?;
+            if perm {
+                needs.push(c::NeedsParam {
+                    name: names[p.local.0 as usize].clone(),
+                    mode: mode(p.mode),
+                    ty,
+                    perm,
+                    after: None,
+                });
+            } else if p.mode != t::Mode::Val {
+                return unsupported(node, "a bound rule taking a logical value by reference");
+            } else {
+                generic.push((names[p.local.0 as usize].clone(), ty));
+            }
+        }
+        for p in &proofs {
+            let mut s = logic::Scope::new(&logical, &modeled, names);
+            let (ty, perm) = self.entry_type(node, p.ty, &mut s)?;
+            needs.push(c::NeedsParam {
+                name: names[p.local.0 as usize].clone(),
+                mode: mode(p.mode),
+                ty,
+                perm,
+                after: None,
+            });
+        }
+        if !f.needs.is_empty() || !f.gives.is_empty() {
+            return unsupported(node, "a bound rule with its own `needs` or `gives`");
+        }
+        let parts: Vec<t::LocalId> = match f.result {
+            Some(l) => vec![l],
+            None if f.result_parts.is_empty() => vec![],
+            None => f.result_parts.clone(),
+        };
+        let mut gives = vec![];
+        let mut in_scope = logical.clone();
+        for l in &parts {
+            let mut s = logic::Scope::new(&in_scope, &modeled, names);
+            let ty = self.entry_type(node, f.locals[l.0 as usize].ty, &mut s)?.0;
+            gives.push((names[l.0 as usize].clone(), ty));
+            in_scope.push(*l);
+        }
+        if parts.is_empty() && !matches!(self.d.ty(f.ret), t::Ty::Tuple(ts) if ts.is_empty()) {
+            let mut s = logic::Scope::new(&logical, &modeled, names);
+            let ty = self.entry_type(node, f.ret, &mut s)?.0;
+            gives.push(("result".into(), ty));
+        }
+        // a generic the signature never names is no parameter of the rule:
+        // nothing at a call could give it
+        let named = |x: &str| {
+            let tm = |t: &c::Tm| t.any_var(&|y| y == x);
+            let lt = |t: &c::LogicalTy| match t {
+                c::LogicalTy::Ty { r#type } => tm(r#type),
+                c::LogicalTy::Perm { indices, .. } => indices.iter().any(tm),
+                _ => true,
+            };
+            generic.iter().any(|(y, t)| y != x && lt(t))
+                || needs.iter().any(|n| lt(&n.ty))
+                || gives.iter().any(|(_, t)| lt(t))
+        };
+        let kept: Vec<(String, c::LogicalTy)> =
+            generic.iter().filter(|(x, _)| named(x)).cloned().collect();
+        Ok(c::FnSig {
+            type_params: vec![],
+            generic: kept,
+            params: vec![],
+            needs,
+            ret: c::FnResult::Owned {
+                ty: c::Ty::Tuple { elems: vec![] },
+            },
+            result: "result".into(),
+            gives,
+            scope_enter: false,
+            scope_exit: false,
+            c_abi: false,
+            drop_def: false,
+            erased: true,
+            intrinsic: None,
+            closed: vec![],
+        })
+    }
+
     fn sig(&self, f: &t::FnDecl, names: &[String]) -> R<(c::FnSig, Vec<holes::Hole>)> {
         let node = self.d.node;
-        if f.attrs.trusted {
-            return unsupported(node, "a trusted item");
-        }
+        // A trusted std fn with no body stays a Core fn with no body, as it
+        // was before the typed tree said which are trusted; those bound to
+        // Core's own rules never reach here.
         // A function of `std` that is a primitive of the core carries its
         // language item and has no body (`core.check.intrinsic`).
         let intrinsic = match &f.attrs.lang {
@@ -2601,6 +2878,94 @@ fn contract_locals(d: &t::TypedDecl, f: &t::FnDecl) -> Vec<t::LocalId> {
         .chain(f.needs.iter().map(|q| q.local))
         .chain(f.gives.iter().map(|g| g.local))
         .collect()
+}
+
+/// Whether `ours`, a std rule's signature, is `core`'s up to the names
+/// of its generics, `needs` and `gives`, which are renamed in order; else
+/// the first part that differs.
+fn same_rule(ours: &c::FnSig, core: &c::FnSig) -> Result<(), String> {
+    if ours.generic.len() != core.generic.len()
+        || ours.needs.len() != core.needs.len()
+        || ours.gives.len() != core.gives.len()
+    {
+        return Err(format!(
+            "{} generics, {} needs and {} gives, not {}, {} and {}",
+            ours.generic.len(),
+            ours.needs.len(),
+            ours.gives.len(),
+            core.generic.len(),
+            core.needs.len(),
+            core.gives.len()
+        ));
+    }
+    let renames: Vec<(String, c::Tm)> = ours
+        .generic
+        .iter()
+        .map(|(x, _)| x)
+        .zip(core.generic.iter().map(|(y, _)| y))
+        .chain(
+            ours.needs
+                .iter()
+                .map(|n| &n.name)
+                .zip(core.needs.iter().map(|n| &n.name)),
+        )
+        .chain(
+            ours.gives
+                .iter()
+                .map(|(x, _)| x)
+                .zip(core.gives.iter().map(|(y, _)| y)),
+        )
+        .map(|(x, y)| (x.clone(), c::Tm::Var { x: y.clone() }))
+        .collect();
+    let renamed = |t: &c::LogicalTy| match t {
+        c::LogicalTy::Ty { r#type } => c::LogicalTy::Ty {
+            r#type: holes::subst_under(r#type, &renames),
+        },
+        c::LogicalTy::Perm { name, indices } => c::LogicalTy::Perm {
+            name: name.clone(),
+            indices: indices
+                .iter()
+                .map(|i| holes::subst_under(i, &renames))
+                .collect(),
+        },
+        other => other.clone(),
+    };
+    for (i, ((_, a), (x, b))) in ours.generic.iter().zip(&core.generic).enumerate() {
+        if renamed(a) != *b {
+            return Err(format!("generic {i} (`{x}`) differs"));
+        }
+    }
+    for (a, b) in ours.needs.iter().zip(&core.needs) {
+        if renamed(&a.ty) != b.ty || a.mode != b.mode || a.perm != b.perm {
+            return Err(format!("`needs` entry `{}` differs", b.name));
+        }
+    }
+    for ((_, a), (x, b)) in ours.gives.iter().zip(&core.gives) {
+        if renamed(a) != *b {
+            return Err(format!("`gives` entry `{x}` differs"));
+        }
+    }
+    let same = ours.type_params == core.type_params
+        && ours.params == core.params
+        && ours.ret == core.ret
+        && (
+            ours.erased,
+            ours.c_abi,
+            ours.drop_def,
+            ours.scope_enter,
+            ours.scope_exit,
+        ) == (
+            core.erased,
+            core.c_abi,
+            core.drop_def,
+            core.scope_enter,
+            core.scope_exit,
+        )
+        && ours.intrinsic == core.intrinsic;
+    if !same {
+        return Err("its parameters, result or kind differ".into());
+    }
+    Ok(())
 }
 
 /// A function's parameters whose types are proofs, which Core takes as

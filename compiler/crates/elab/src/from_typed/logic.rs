@@ -444,7 +444,12 @@ impl Types<'_> {
             {
                 Sort::Other(ty)
             }
-            t::Ty::Adt { path, .. } if self.adt(self.d.path_of(*path)).is_some() => Sort::Other(ty),
+            t::Ty::Adt { path, .. }
+                if self.adt(self.d.path_of(*path)).is_some()
+                    || self.env.bound.contains_key(self.d.path_of(*path)) =>
+            {
+                Sort::Other(ty)
+            }
             _ => return unsupported(node, "a logical value of this type"),
         })
     }
@@ -509,6 +514,15 @@ impl Types<'_> {
                 unsupported(node, "a logical type with indices")
             }
             t::Ty::Adt { path, args, .. } => {
+                // a std type bound to Core's own by language item
+                // (`Asset C`) is Core's at its arguments' models
+                if let Some(core) = self.env.bound.get(self.d.path_of(*path)) {
+                    let args = args
+                        .iter()
+                        .map(|a| self.model_type(node, *a))
+                        .collect::<R<Vec<_>>>()?;
+                    return Ok(k::apps(k::c(core, &[]), args));
+                }
                 let Some(adt) = self.adt(self.d.path_of(*path)) else {
                     return unsupported(node, "a logical value of this type");
                 };
@@ -1420,7 +1434,7 @@ impl Types<'_> {
                 &vals,
                 at,
                 c::Tm::Var {
-                    x: k::dict_name(&a, &i),
+                    x: k::dict_name(&a, &self.core_name(&i)),
                 },
             );
             return Ok((args, dict));
@@ -1443,7 +1457,7 @@ impl Types<'_> {
         Ok((
             args,
             c::Tm::Var {
-                x: k::dict_name(a, tr),
+                x: k::dict_name(a, &self.core_name(tr)),
             },
         ))
     }
@@ -1742,6 +1756,38 @@ impl Types<'_> {
                 },
                 false,
             )),
+            // `Deed<C>(asset, stake)`: Core's deed, indexed by the
+            // charter's model and its `Charter` witness, then the asset
+            // and the stake (`perm.deed`)
+            t::Ty::Adt {
+                path,
+                args,
+                indices,
+            } if self
+                .env
+                .bound
+                .get(self.d.path_of(*path))
+                .map(String::as_str)
+                == Some("Deed") =>
+            {
+                let [carrier] = args[..] else {
+                    return unsupported(node, "a deed without its charter");
+                };
+                let mut tms = vec![
+                    self.model_type(node, carrier)?,
+                    self.charter_witness(node, carrier)?,
+                ];
+                for i in indices {
+                    tms.push(self.term(self.d.term(*i), s)?);
+                }
+                Ok((
+                    c::LogicalTy::Perm {
+                        name: "Deed".into(),
+                        indices: tms,
+                    },
+                    true,
+                ))
+            }
             t::Ty::Adt {
                 path,
                 args,
@@ -1770,6 +1816,27 @@ impl Types<'_> {
                 },
                 false,
             )),
+        }
+    }
+
+    /// The witness of `Charter` for a deed's charter: a type parameter's
+    /// bound in scope. A concrete charter's witness is its
+    /// implementation's, which only a call names.
+    fn charter_witness(&self, node: t::NodeId, carrier: t::TyId) -> R<c::Tm> {
+        let Some(charter) = self
+            .env
+            .bound
+            .iter()
+            .find(|(_, core)| core.as_str() == "Charter")
+            .map(|(path, _)| path)
+        else {
+            return unsupported(node, "a deed with no `Charter` trait bound to Core's");
+        };
+        match self.d.ty(carrier) {
+            t::Ty::Param(a) if self.direct_bound(node, carrier, charter)? => Ok(c::Tm::Var {
+                x: k::dict_name(a, "Charter"),
+            }),
+            _ => unsupported(node, "a deed whose charter is not a type parameter"),
         }
     }
 
@@ -2351,7 +2418,9 @@ impl Types<'_> {
                 .find(|(p, _)| p == x)
                 .map(|(_, t)| t.clone())
                 .expect("a part")),
-            K::Local(x) if s.modeled.contains(x) => Ok(c::Tm::Var {
+            // a logical local, as a permission step's logical generic of a
+            // type parameter (`old: C`), is its own snapshot
+            K::Local(x) if s.modeled.contains(x) || s.logical.contains(x) => Ok(c::Tm::Var {
                 x: s.names[x.0 as usize].clone(),
             }),
             K::Local(x) => match s.next_id {
@@ -2846,7 +2915,7 @@ impl Types<'_> {
                     out.push((x, c::Tm::Sort { u: 1 }));
                 }
                 out.push((
-                    k::dict_name(&q.name, tr),
+                    k::dict_name(&q.name, &self.core_name(tr)),
                     k::apps(k::c(&iface.name, &[]), args),
                 ));
             }
