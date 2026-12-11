@@ -12,9 +12,6 @@ impl std::lifetime::impl#4	uses: it uses `std::lifetime::impl#4::comm`, which is
 impl std::ops::impl#0	uses: it uses `std::ops::impl#0::fail`, which is not covered
 impl std::ops::impl#1	elaboration: a logical member at a type without a model is not supported yet
 impl std::option::Option	uses: it uses `std::option::Option::get`, which is not covered
-impl std::option::impl#1	uses: it uses `std::option::impl#1::eq`, which is not covered
-impl std::option::impl#2	uses: it needs `std::option::impl#1`, its type's implementation of a supertrait, which is not covered
-impl std::option::impl#3	uses: it needs `std::option::impl#1`, its type's implementation of a supertrait, which is not covered
 impl std::option::impl#4	uses: it uses `std::option::impl#4::cmp`, which is not covered
 impl std::perm::impl#1	typed trees: a declaration with a logical or const parameter
 impl std::prim::impl#0	uses: it uses `std::prim::impl#0::rotate_left`, which is not covered
@@ -101,9 +98,6 @@ impl std::prim::impl#302	uses: it uses `std::prim::impl#302::not_value_eq`, whic
 impl std::prim::impl#303	uses: it uses `std::prim::impl#303::rotate_left`, which is not covered
 impl std::prim::impl#328	uses: it uses `std::prim::impl#328::not`, which is not covered
 impl std::prim::impl#329	uses: it uses `std::prim::impl#329::not_value_eq`, which is not covered
-impl std::result::impl#1	uses: it uses `std::result::impl#1::eq`, which is not covered
-impl std::result::impl#2	uses: it needs `std::result::impl#1`, its type's implementation of a supertrait, which is not covered
-impl std::result::impl#3	uses: it needs `std::result::impl#1`, its type's implementation of a supertrait, which is not covered
 impl std::result::impl#4	uses: it uses `std::result::impl#4::cmp`, which is not covered
 fn std::lifetime::read	typed trees: a declaration with a logical or const parameter
 fn std::lifetime::Ref::get	typed trees: a declaration with a logical or const parameter
@@ -154,7 +148,6 @@ fn std::ops::impl#0::fail	the chapter 13 checker: std::ops::impl#0::fail does no
 fn std::ops::impl#1::weaken	uses: it uses `std::ops::impl#1`, which is not covered
 fn std::ops::impl#1::fail	uses: it uses `std::ops::impl#1`, which is not covered
 fn std::option::Option::get	typed trees: an accessor
-fn std::option::impl#1::eq	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::option::impl#4::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::perm::impl#1::create	typed trees: a type this stage does not check yet
 fn std::perm::impl#1::validate	typed trees: a type of the standard library's permissions
@@ -384,5 +377,4 @@ fn std::prim::impl#303::from_ne_bytes	elaboration: the model of a value of this 
 fn std::prim::impl#303::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#328::not	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#329::not_value_eq	uses: it uses `std::prim::impl#328`, which is not covered
-fn std::result::impl#1::eq	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::result::impl#4::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
