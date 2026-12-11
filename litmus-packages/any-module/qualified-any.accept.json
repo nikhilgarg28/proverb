@@ -1,0 +1,12 @@
+{
+  "question": "Is `Any` reached as `std::any::Any` and imported from there?",
+  "spec": [
+    "mod.prelude",
+    "mod.std.builtin"
+  ],
+  "rfc": "0059",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::any::Any as Hidden;\n\ntrait Show { fn show(&self) -> u32; }\n\nfn first(v: std::any::Any<|S: Show| -> Box<S>>) -> u32 {\n    let Any(b) = v;\n    b.show()\n}\n\nfn second(v: Hidden<|S: Show| -> Box<S>>) -> u32 {\n    0\n}\n"
+  }
+}
