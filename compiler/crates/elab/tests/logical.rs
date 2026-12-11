@@ -3897,7 +3897,7 @@ fn indexed_permission_construction_uses_the_exact_live_key() {
     let emitted = serde_json::to_string(&core.program).unwrap();
     assert_eq!(emitted.matches("\"PackAs\"").count(), 2);
     assert!(
-        emitted.contains("\"CapturedRight\",[{\"Named\":\"Piece\"}],[{\"Var\":\"$charter result")
+        emitted.contains("\"CapturedRight\",[{\"Named\":\"Piece\"}],[{\"Var\":\"$named logical result")
     );
     proverb_core::check_program(&core.program).unwrap();
 
