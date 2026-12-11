@@ -1254,6 +1254,8 @@ impl P<'_> {
         // follow a type can come next; after `|`, which opens or closes the
         // parameters of a closure type, either may come
         let mut ended = Some(false);
+        // how many closure-type bars are open
+        let mut bars = 0usize;
         let mut i = start;
         while let Some(t) = toks.get(i) {
             let ok = match t.kind {
@@ -1293,8 +1295,39 @@ impl P<'_> {
                     ok
                 }
                 Pipe => {
+                    // a bar after something that ended, or right after
+                    // another bar, closes; otherwise it opens
+                    if ended != Some(false) && bars > 0 {
+                        bars -= 1;
+                    } else {
+                        bars += 1;
+                    }
                     ended = None;
                     true
+                }
+                // between a closure type's bars an entry may be bounds,
+                // `S: A + ?B`, and a bound's trait may fix an associated
+                // type, `A<N = U>` (`syntax.any.type`)
+                Plus | Eq if bars > 0 => {
+                    let ok = ended != Some(false);
+                    ended = Some(false);
+                    ok
+                }
+                // `!A` is a bound there; any other `!` is the type `!`
+                Bang if bars > 0
+                    && matches!(
+                        toks.get(i + 1).map(|t| t.kind),
+                        Some(Ident | SelfUpper | ColonColon)
+                    ) =>
+                {
+                    let ok = ended != Some(true);
+                    ended = Some(false);
+                    ok
+                }
+                Question if bars > 0 => {
+                    let ok = ended != Some(true);
+                    ended = Some(false);
+                    ok
                 }
                 Ident | SelfUpper | SelfLower | Int | Float | Str | Char | True | False | Bang => {
                     let ok = ended != Some(true);
