@@ -107,6 +107,8 @@ std/logical/mod.prvb:
   46:26 n: Nat
   48:18 a: Nat
   48:26 n: Nat
+  50:18 n: Nat
+  50:26 i: Nat
   56:27 a: Int
   56:35 w: Nat
   152:36 a: A
