@@ -1057,6 +1057,11 @@ pub struct Program {
     /// The standard library definitions the core states facts with.
     #[serde(default)]
     pub lang: Lang,
+    /// The definitions that are source logic fns' bodies: elaboration's
+    /// proof search does not unfold them, since only `unfold!` opens one
+    /// (`logic.unfold`). The checker does not read it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sealed: Vec<String>,
 }
 
 /// The definitions the core states facts with, which the program names
@@ -1192,6 +1197,7 @@ impl Program {
             lang: Lang {
                 pow: self.lang.pow.or_else(|| prelude.lang.pow.clone()),
             },
+            sealed: join(&prelude.sealed, self.sealed),
         }
     }
 }

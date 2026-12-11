@@ -910,6 +910,7 @@ fn admit_after(
         };
         admitted.map_err(|e| (d.name.clone(), format!("`{}` is not admitted: {e}", d.name)))?;
     }
+    env.seal(program.sealed.iter().cloned());
     Ok(env)
 }
 
@@ -1567,6 +1568,30 @@ impl<'p> Kernel<'p> {
             env: Rc::new(RefCell::new(admit_after(program, checked))),
             tele: Rc::default(),
             scope: vec![],
+        }
+    }
+
+    /// `f` with the program's sealed definitions not unfolded by any
+    /// comparison or reduction it asks for: proof search runs so, since a
+    /// source logic fn's body is opened only by `unfold!`
+    /// (`logic.unfold`). Checking a judgement is unchanged.
+    pub fn sealing<R>(&self, f: impl FnOnce() -> R) -> R {
+        let old = match &mut *self.env.borrow_mut() {
+            Ok(e) => Some(e.sealing(true)),
+            Err(_) => None,
+        };
+        let r = f();
+        if let (Some(old), Ok(e)) = (old, &mut *self.env.borrow_mut()) {
+            e.sealing(old);
+        }
+        r
+    }
+
+    /// Seal a definition admitted later ([`Self::admit_definition`]), as
+    /// the program's `sealed` are.
+    pub fn seal(&self, name: &str) {
+        if let Ok(e) = &mut *self.env.borrow_mut() {
+            e.seal([name.to_string()]);
         }
     }
 

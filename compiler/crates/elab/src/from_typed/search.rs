@@ -56,6 +56,15 @@ pub(super) fn complete_holes(
     t: &c::Tm,
     a: &c::LogicalTy,
 ) -> Option<Vec<(u32, c::Tm)>> {
+    k.sealing(|| complete_holes_sealed(k, l, t, a))
+}
+
+fn complete_holes_sealed(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    t: &c::Tm,
+    a: &c::LogicalTy,
+) -> Option<Vec<(u32, c::Tm)>> {
     let mut fills: Vec<(u32, c::Tm)> = vec![];
     if let (c::Tm::LetE { ty, value, body }, c::LogicalTy::Ty { r#type: want }) = (t, a)
         && **body == (c::Tm::Bound { i: 0 })
@@ -544,8 +553,18 @@ fn opening(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm
 /// facts one forward step adds. The forward step is taken where the facts
 /// grow (here, under an [`intro`], in a case of [`bool_split`]), never in
 /// another subgoal, so that a failing search does not repeat every step
-/// at each level.
+/// at each level. The search unfolds no logic fn: only `unfold!` opens one
+/// (`logic.unfold`), so its comparisons run with the program's logic fns
+/// sealed ([`c::kernel::Kernel::sealing`]).
 pub(super) fn solve(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    a: &c::LogicalTy,
+) -> Option<c::Tm> {
+    k.sealing(|| solve_sealed(k, l, a))
+}
+
+fn solve_sealed(
     k: &c::kernel::Kernel<'_>,
     l: &[(String, c::LogicalTy)],
     a: &c::LogicalTy,

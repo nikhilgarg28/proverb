@@ -1451,6 +1451,9 @@ pub(crate) fn fill_definitions(
                 ));
                 continue;
             }
+            // a logic fn: proof search does not open it (`logic.unfold`)
+            k.seal(&d.name);
+            p.sealed.push(d.name.clone());
             if k.admit_definition(d.clone()).is_err() {
                 failed.push((d.name.clone(), not_admitted()));
             }
@@ -1525,6 +1528,14 @@ pub(crate) fn fill_definitions(
             }
             let mut admitted = true;
             for d in defs {
+                // the body and its fuel recursion: only `unfold!`
+                // (through `f.unfold`) opens them; but the power the core
+                // states facts with (`Lang.pow`) is the core's vocabulary,
+                // which the search computes at numerals as the checker does
+                if pow != Some(name.as_str()) {
+                    k.seal(&d.name);
+                    p.sealed.push(d.name.clone());
+                }
                 if admitted && k.admit_definition(d.clone()).is_err() {
                     failed.push((name.clone(), not_admitted()));
                     admitted = false;
@@ -1598,6 +1609,9 @@ pub(crate) fn fill_definitions(
             name,
             opaque_body: false,
         };
+        // proof search does not open it: `unfold!` does (`logic.unfold`)
+        k.seal(&d.name);
+        p.sealed.push(d.name.clone());
         if k.admit_definition(d.clone()).is_err() {
             failed.push((d.name.clone(), not_admitted()));
         }
