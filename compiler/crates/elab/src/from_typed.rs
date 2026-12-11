@@ -50,6 +50,10 @@ pub struct Member {
     /// first so many of a call's types are the trait's, the rest the
     /// member's own.
     pub trait_arity: usize,
+    /// The number of the trait's index parameters (`types.logical.opaque`):
+    /// the first so many of a call's logical arguments are the trait's.
+    #[serde(default)]
+    pub trait_indices: usize,
 }
 
 /// A struct's fields in declaration order, with whether each is logical.
@@ -97,6 +101,10 @@ pub struct Env {
     pub gives: BTreeMap<String, usize>,
     /// The functions that are the language item "abort", by path.
     pub abort_fns: BTreeSet<String>,
+    /// The accessors, by path: a call of one is a hold
+    /// (`elab.accessor-extent`).
+    #[serde(default)]
+    pub accessors: BTreeSet<String>,
     /// The language item "unreachable": a call of it is Core's `absurd`.
     pub unreachable_fns: BTreeSet<String>,
     /// The logic fn that is the language item "logic.pow": the power Core
@@ -280,6 +288,7 @@ impl Env {
             logic_types: BTreeMap::new(),
             gives: BTreeMap::new(),
             abort_fns: BTreeSet::new(),
+            accessors: BTreeSet::new(),
             unreachable_fns: BTreeSet::new(),
             pow_fn: None,
             list: None,
@@ -306,6 +315,11 @@ impl Env {
                 && f.attrs.lang.as_deref() == Some(ABORT)
             {
                 env.abort_fns.insert(path.clone());
+            }
+            if let t::DeclKind::Fn(f) = &d.kind
+                && f.ret_mode != t::Mode::Val
+            {
+                env.accessors.insert(path.clone());
             }
             if let t::DeclKind::Fn(f) = &d.kind
                 && f.attrs.lang.as_deref() == Some(UNREACHABLE)
@@ -356,7 +370,7 @@ impl Env {
                     env.logical_adts
                         .insert(path.clone(), LogicalAdt::of(&path, &e.type_params));
                 }
-                t::DeclKind::Struct(s) if s.indices.is_empty() => {
+                t::DeclKind::Struct(s) if s.indices.iter().all(|i| i.opaque) => {
                     let name = format!("{path}.model");
                     env.models
                         .insert(path, LogicalAdt::of(&name, &s.type_params));
@@ -396,6 +410,7 @@ impl Env {
                             r#trait: d.path_of(d.path).to_string(),
                             name: name.clone(),
                             trait_arity: 1 + tr.type_params.len(),
+                            trait_indices: tr.indices.len(),
                         },
                     );
                 }
@@ -917,7 +932,9 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
         }
         t::DeclKind::Enum(e) if e.logical => Ok(Elaborated::Inductive(tys.inductive(&name)?)),
         t::DeclKind::Struct(s) => {
-            if !s.indices.is_empty() {
+            // an index is opaque (`types.logical.opaque`): Core keys the
+            // struct's type by it, outside its fields' values
+            if s.indices.iter().any(|i| !i.opaque) {
                 return unsupported(d.node, "a struct with indices");
             }
             let fields = s
@@ -930,7 +947,7 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 model,
                 name,
                 type_params: tys.ty_params(d.node, &s.type_params)?,
-                indices: vec![],
+                indices: s.indices.iter().map(|i| i.name.clone()).collect(),
                 plain: !s.linear && !s.drops,
                 linear: s.linear,
                 copy: s.copy,
@@ -977,8 +994,7 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                             .iter()
                             .map(|a| tys.ty(d.node, *a))
                             .collect::<R<_>>()?,
-                        // index parameters: not yet in the typed tree
-                        indices: vec![],
+                        indices: tys.index_tms(d.node, &b.indices)?,
                     })
                 })
                 .collect::<R<Vec<_>>>()?;
@@ -999,7 +1015,18 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 name,
                 interface,
                 params: tr.type_params.iter().map(|p| p.name.clone()).collect(),
-                indices: vec![],
+                indices: tr
+                    .indices
+                    .iter()
+                    .map(|x| {
+                        Ok((
+                            x.name.clone(),
+                            c::LogicalTy::Ty {
+                                r#type: tys.logical_type(d.node, x.ty)?,
+                            },
+                        ))
+                    })
+                    .collect::<R<_>>()?,
                 assocs: iface.map_or_else(|| tr.assocs.clone(), |i| i.assocs.clone()),
                 members: vec![],
                 defaults: vec![],
@@ -1043,8 +1070,19 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             // in its witness.
             Ok(Elaborated::Impl(c::Impl {
                 type_params: tys.ty_params(d.node, &i.type_params)?,
-                indices: vec![],
-                trait_indices: vec![],
+                indices: i
+                    .indices
+                    .iter()
+                    .map(|x| {
+                        Ok((
+                            x.name.clone(),
+                            c::LogicalTy::Ty {
+                                r#type: tys.logical_type(d.node, x.ty)?,
+                            },
+                        ))
+                    })
+                    .collect::<R<_>>()?,
+                trait_indices: tys.index_tms(d.node, &tr.indices)?,
                 ty: tys.ty(d.node, i.self_ty)?,
                 r#trait,
                 witness,
@@ -1062,6 +1100,8 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                     .collect(),
             }))
         }
+        // the Core form of a declared proposition is not settled
+        t::DeclKind::Prop { .. } => unsupported(d.node, "a declared proposition"),
         _ => unsupported(d.node, "this kind of declaration"),
     }
 }
@@ -1262,6 +1302,12 @@ fn elaborate_program_over(
                 return unsupported(d.node, "a trait member without its trait's types");
             }
             sig.type_params.drain(..m.trait_arity);
+            // the trait's indices are the trait's binders, not the member's
+            // (`core.check.trait`)
+            if sig.generic.len() < m.trait_indices {
+                return unsupported(d.node, "a trait member without its trait's indices");
+            }
+            sig.generic.drain(..m.trait_indices);
             member_sigs.insert(path.clone(), sig);
             if f.body.is_none() {
                 continue;
@@ -2006,6 +2052,16 @@ fn intrinsic_sig(
     c::check::intrinsic_ok(i, &sig).then_some((name, sig))
 }
 
+/// The Core name of a function's `i`th local, as [`local_names`] names it,
+/// read from the locals before it alone.
+fn local_name(f: &t::FnDecl, i: usize) -> String {
+    let name = &f.locals[i].name;
+    match f.locals[..i].iter().filter(|l| l.name == *name).count() {
+        0 => name.clone(),
+        n => format!("{name}'{n}"),
+    }
+}
+
 /// Core names for the locals of a function: a source name stays as it is
 /// where one local has it, and shadowed names are numbered after it.
 fn local_names(f: &t::FnDecl) -> Vec<String> {
@@ -2078,6 +2134,26 @@ impl Types<'_> {
         }
     }
 
+    /// An index term of a type: a logical parameter of the declaration
+    /// (`types.logical.opaque`), by its Core name.
+    fn index_tm(&self, node: t::NodeId, id: t::TermId) -> R<c::Tm> {
+        let t::ExprKind::Local(l) = self.d.term(id).kind else {
+            return unsupported(node, "an index term that is not a parameter");
+        };
+        let name = match &self.d.kind {
+            t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f) => local_name(f, l.0 as usize),
+            t::DeclKind::Struct(s) => s.locals[l.0 as usize].name.clone(),
+            t::DeclKind::Impl(i) => i.locals[l.0 as usize].name.clone(),
+            t::DeclKind::Trait(tr) => tr.locals[l.0 as usize].name.clone(),
+            _ => return unsupported(node, "an index term outside a parameter's scope"),
+        };
+        Ok(c::Tm::Var { x: name })
+    }
+
+    fn index_tms(&self, node: t::NodeId, ids: &[t::TermId]) -> R<Vec<c::Tm>> {
+        ids.iter().map(|i| self.index_tm(node, *i)).collect()
+    }
+
     fn ty(&self, node: t::NodeId, id: t::TyId) -> R<c::Ty> {
         let tys =
             |ids: &[t::TyId]| -> R<Vec<c::Ty>> { ids.iter().map(|i| self.ty(node, *i)).collect() };
@@ -2124,16 +2200,16 @@ impl Types<'_> {
                 args,
                 indices,
             } => {
-                if !indices.is_empty() {
-                    return unsupported(node, "a type with indices");
-                }
                 if self.env.perms.contains(self.d.path_of(*path)) {
                     return unsupported(node, "a permission type");
                 }
                 c::Ty::Named {
                     name: self.path(*path),
                     args: tys(args)?,
-                    indices: vec![],
+                    indices: indices
+                        .iter()
+                        .map(|i| self.index_tm(node, *i))
+                        .collect::<R<_>>()?,
                 }
             }
             t::Ty::Param(x) => c::Ty::Param { name: x.clone() },
@@ -2204,7 +2280,7 @@ impl Types<'_> {
                         Ok(c::Bound {
                             r#trait: self.path(b.r#trait),
                             args: b.args.iter().map(|a| self.ty(node, *a)).collect::<R<_>>()?,
-                            indices: vec![],
+                            indices: self.index_tms(node, &b.indices)?,
                         })
                     })
                     .collect::<R<Vec<_>>>()?;
@@ -2342,8 +2418,15 @@ impl Types<'_> {
             generic,
             params,
             needs,
-            ret: c::FnResult::Owned {
-                ty: self.ty(node, f.ret)?,
+            // an accessor yields its result place in the result's mode
+            // (`core.check.accessor-def`)
+            ret: match f.ret_mode {
+                t::Mode::Val => c::FnResult::Owned {
+                    ty: self.ty(node, f.ret)?,
+                },
+                m => c::FnResult::Places {
+                    components: vec![(m == t::Mode::Mut, self.ty(node, f.ret)?)],
+                },
             },
             result,
             gives,
@@ -2624,6 +2707,19 @@ enum Frame {
         params: Vec<(String, c::LogicalTy)>,
         rest: Closed,
     },
+    /// `hold x = f(args; ts) -> (ys)` (`core.check.accessor`): the place
+    /// an accessor yields, held until `release x`.
+    HoldCall {
+        x: String,
+        f: c::Target,
+        args: Vec<c::Arg>,
+        largs: Vec<c::LArg>,
+        binds: Vec<String>,
+    },
+    /// `release x` (`core.check.release`).
+    Release {
+        x: String,
+    },
     /// A loop: the rest of the block is its exit.
     Loop {
         l: String,
@@ -2751,6 +2847,34 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                     chain,
                 ),
                 Frame::Destruct { p } => (c::Stmt::Destruct { p, rest }, vec![], chain),
+                Frame::HoldCall {
+                    x,
+                    f,
+                    args,
+                    largs,
+                    binds,
+                } => (
+                    c::Stmt::HoldCall {
+                        x,
+                        f,
+                        args,
+                        largs,
+                        binds,
+                        apart: vec![],
+                        rest,
+                    },
+                    vec![],
+                    chain,
+                ),
+                Frame::Release { x } => (
+                    c::Stmt::Release {
+                        x,
+                        binds: vec![],
+                        rest,
+                    },
+                    vec![],
+                    chain,
+                ),
                 Frame::LetE { x, ty, value } => {
                     (c::Stmt::LetE { x, ty, value, rest }, vec![], chain)
                 }
@@ -2843,6 +2967,9 @@ impl Seg {
 #[derive(Clone)]
 enum Dest {
     Discard,
+    /// The place an accessor yields: its body's result
+    /// (`core.check.accessor-def`).
+    Yield,
     /// A place, and the node of the form that writes it (a `let`, an
     /// assignment, or the value a temporary holds).
     Place(c::Place, t::NodeId),
@@ -2911,6 +3038,11 @@ struct Body<'a> {
     result_gives: Option<ResultGives>,
     /// The temporary that holds the body's tail value, which it returns.
     result_temp: Option<String>,
+    /// An accessor's body: its tails and returns yield places.
+    accessor: bool,
+    /// The accessor calls held now, innermost last: each is released
+    /// once the value read through it is copied out (`elab.accessor-extent`).
+    holds: Vec<String>,
     /// For a join point the result reaches the return through, its
     /// parameters: the `gives` at the value each arm jumps with.
     join_proofs: BTreeMap<String, Vec<(String, c::LogicalTy)>>,
@@ -3022,6 +3154,8 @@ impl<'a> Body<'a> {
             gives: f.gives.len(),
             result_gives,
             result_temp: None,
+            accessor: f.ret_mode != t::Mode::Val,
+            holds: vec![],
             join_proofs: BTreeMap::new(),
         })
     }
@@ -3056,6 +3190,12 @@ impl<'a> Body<'a> {
         for s in &b.stmts {
             self.stmt(s)?;
         }
+        if self.accessor && self.seg.tail.is_none() {
+            match &b.tail {
+                Some(e) => self.expr_into(e, Dest::Yield)?,
+                None => return unsupported(b.node, "an accessor whose body yields no place"),
+            }
+        }
         if self.seg.tail.is_none() {
             let o = match &b.tail {
                 // A body ending in what does not return, a call of a `!`
@@ -3075,6 +3215,7 @@ impl<'a> Body<'a> {
                 Some(e) => self.operand(e)?,
                 None => c::Operand::Const { c: c::Const::Unit },
             };
+            self.released(0)?;
             if self.seg.tail.is_none() {
                 self.at = b.tail.as_ref().map_or(b.node, |e| e.node);
                 let ty = match &b.tail {
@@ -3115,6 +3256,113 @@ impl<'a> Body<'a> {
         let gives = self.give_holes();
         self.end_with(c::Stmt::Ret { o, gives }, vec![]);
         Ok(())
+    }
+
+    /// Yield the place `p` as the accessor's result, after dropping every
+    /// owned local in scope (`core.check.accessor-def`).
+    fn yield_place(&mut self, p: c::Place) -> R<()> {
+        if self.ended() {
+            return Ok(());
+        }
+        if root(&p).is_some_and(|x| self.owned.contains_key(x)) {
+            return unsupported(self.at, "an accessor yielding a place it owns");
+        }
+        if !self.holds.is_empty() {
+            return unsupported(
+                self.at,
+                "an accessor yielding a place another accessor yields",
+            );
+        }
+        self.drop_all()?;
+        let gives = self.give_holes();
+        self.end_with(c::Stmt::RetPlaces { ps: vec![p], gives }, vec![]);
+        Ok(())
+    }
+
+    /// Whether the place `e` names is reached through an accessor call.
+    fn holds_accessor(&self, e: &t::Expr) -> bool {
+        use t::ExprKind as K;
+        match &e.kind {
+            K::Call { callee, .. } => self.tys.env.accessors.contains(&self.tys.path(callee.item)),
+            K::Field { base, .. } | K::Deref { base, .. } | K::Index { base, .. } => {
+                self.holds_accessor(base)
+            }
+            _ => false,
+        }
+    }
+
+    /// `hold x = f(args; ts) -> (ys)`: the place the accessor call `e`
+    /// yields, held until it is released (`core.check.accessor`).
+    fn hold_call(
+        &mut self,
+        e: &t::Expr,
+        callee: &t::Callee,
+        args: &[t::Expr],
+        needs: &[t::Entry],
+    ) -> R<c::Place> {
+        if self.tys.d.ty(e.ty) == &t::Ty::Never {
+            return unsupported(e.node, "an accessor that does not return");
+        }
+        let indices = self.call_indices(e.node, callee, args)?;
+        let f = self.target_at(e.node, callee, indices)?;
+        let (proofs, args): (Vec<&t::Expr>, Vec<&t::Expr>) = args
+            .iter()
+            .partition(|a| matches!(self.tys.d.ty(a.ty), t::Ty::Proof(_)));
+        let mut largs = vec![];
+        for a in proofs {
+            largs.push(c::LArg::Term {
+                t: self.logic_term(a)?,
+            });
+        }
+        largs.extend(self.entries(e.node, needs)?);
+        let gives = self.tys.env.gives.get(&self.tys.path(callee.item)).copied();
+        let binds = (0..gives.unwrap_or(0))
+            .map(|_| self.fresh("given"))
+            .collect();
+        let args = self.args(args)?;
+        let x = self.fresh("held");
+        self.push(Frame::HoldCall {
+            x: x.clone(),
+            f,
+            args,
+            largs,
+            binds,
+        });
+        self.holds.push(x.clone());
+        Ok(c::Place::Loc { x })
+    }
+
+    /// The value of the place `place`, reached through accessor calls,
+    /// copied into a temporary while they are held, then each released,
+    /// innermost first (`elab.accessor-extent`): the read is the smallest
+    /// statement that uses the place.
+    fn read_held(&mut self, e: &t::Expr, mode: t::UseMode, place: &t::Expr) -> R<c::Operand> {
+        if mode == t::UseMode::Move {
+            return unsupported(e.node, "a move out of the place an accessor yields");
+        }
+        let depth = self.holds.len();
+        let p = self.place(place)?;
+        let ty = self.ty(e)?;
+        if !self.copy(&ty) {
+            return unsupported(
+                e.node,
+                "a read of a place an accessor yields, of a type not copied",
+            );
+        }
+        let x = self.temp(ty);
+        self.write(
+            c::Place::Loc { x: x.clone() },
+            c::RVal::Use {
+                o: c::Operand::Copy { p },
+            },
+        );
+        while self.holds.len() > depth {
+            let h = self.holds.pop().expect("a hold above the depth");
+            self.push(Frame::Release { x: h });
+        }
+        Ok(c::Operand::Copy {
+            p: c::Place::Loc { x },
+        })
     }
 
     fn fresh(&mut self, what: &str) -> String {
@@ -3341,7 +3589,11 @@ impl<'a> Body<'a> {
                 .enumerate()
                 .map(|(i, u)| (i.to_string(), u.clone()))
                 .collect()),
-            c::Ty::Named { name, args, .. } => {
+            c::Ty::Named {
+                name,
+                args,
+                indices,
+            } => {
                 let Some(d) = self.tys.env.adts.0.iter().find(|d| d.name == *name) else {
                     return unsupported(self.at, "dropping a value of this type");
                 };
@@ -3351,9 +3603,15 @@ impl<'a> Body<'a> {
                     .map(|q| q.name.clone())
                     .zip(args.iter().cloned())
                     .collect();
+                let at: Vec<(String, c::Tm)> = d
+                    .indices
+                    .iter()
+                    .cloned()
+                    .zip(indices.iter().cloned())
+                    .collect();
                 Ok(d.fields
                     .iter()
-                    .map(|(f, u)| (f.clone(), u.subst(&sigma, &[])))
+                    .map(|(f, u)| (f.clone(), u.subst(&sigma, &at)))
                     .collect())
             }
             _ => unsupported(self.at, "dropping a value of this type"),
@@ -3776,6 +4034,24 @@ impl<'a> Body<'a> {
     // -- statements ---------------------------------------------------------
 
     fn stmt(&mut self, s: &t::Stmt) -> R<()> {
+        let held = self.holds.len();
+        self.stmt_inner(s)?;
+        self.released(held)
+    }
+
+    /// Every accessor call held since `depth` is released by now: a place
+    /// an accessor yields is only read here, so far (`elab.accessor-extent`).
+    fn released(&self, depth: usize) -> R<()> {
+        if self.holds.len() > depth {
+            return unsupported(
+                self.at,
+                "a place an accessor yields, used other than by a read",
+            );
+        }
+        Ok(())
+    }
+
+    fn stmt_inner(&mut self, s: &t::Stmt) -> R<()> {
         if self.ended() {
             return Ok(());
         }
@@ -3852,10 +4128,12 @@ impl<'a> Body<'a> {
         for s in &b.stmts {
             self.stmt(s)?;
         }
+        let held = self.holds.len();
         match &b.tail {
             Some(e) => self.expr_into(e, dest)?,
             None => self.unit_into(dest),
         }
+        self.released(held)?;
         if !self.ended() {
             self.end_to(depth)?;
         }
@@ -3889,6 +4167,20 @@ impl<'a> Body<'a> {
             return unsupported(e.node, "a logical expression");
         }
         use t::ExprKind as K;
+        // the place an accessor yields, where it is not chosen by a branch
+        if matches!(dest, Dest::Yield)
+            && !matches!(
+                e.kind,
+                K::Block(_) | K::If { .. } | K::IfLet { .. } | K::Match { .. } | K::Return(_)
+            )
+        {
+            // what does not return, `unreachable(_)`, ends the path
+            if self.ty(e)? == c::Ty::Never {
+                return self.expr_into(e, Dest::Discard);
+            }
+            let p = self.place(e)?;
+            return self.yield_place(p);
+        }
         match &e.kind {
             K::Block(b) => self.block(b, dest),
             K::If {
@@ -3979,6 +4271,7 @@ impl<'a> Body<'a> {
                 self.continue_(i)?;
                 Ok(())
             }
+            K::Return(Some(v)) if self.accessor => self.expr_into(v, Dest::Yield),
             K::Return(v) => {
                 let o = match v {
                     Some(v) => self.operand(v)?,
@@ -4096,6 +4389,7 @@ impl<'a> Body<'a> {
                     return Ok(());
                 }
                 match dest {
+                    Dest::Yield => return unsupported(e.node, "a value where a place is yielded"),
                     Dest::Place(p, at) => self.write_at(at, p, r),
                     Dest::Discard => {
                         let effect = !matches!(
@@ -4470,6 +4764,7 @@ impl<'a> Body<'a> {
             K::Lit(lit) => Ok(c::Operand::Const {
                 c: self.lit(e, lit)?,
             }),
+            K::Use { mode, place } if self.holds_accessor(place) => self.read_held(e, *mode, place),
             K::Use { mode, place } => {
                 let p = self.place(place)?;
                 Ok(match mode {
@@ -4621,6 +4916,13 @@ impl<'a> Body<'a> {
     fn place(&mut self, e: &t::Expr) -> R<c::Place> {
         use t::ExprKind as K;
         match &e.kind {
+            K::Call {
+                callee,
+                args,
+                needs,
+            } if self.tys.env.accessors.contains(&self.tys.path(callee.item)) => {
+                self.hold_call(e, callee, args, needs)
+            }
             K::Local(l) => Ok(match self.aliases.get(l) {
                 Some(p) => p.clone(),
                 None => c::Place::Loc { x: self.local(*l) },
@@ -4803,15 +5105,20 @@ impl<'a> Body<'a> {
                     return unsupported(node, "a trait member call without its trait's types");
                 }
                 let (args, own) = types.split_at(m.trait_arity);
+                if indices.len() < m.trait_indices {
+                    return unsupported(node, "a trait member call without its trait's indices");
+                }
+                let mut indices = indices;
+                let own_indices = indices.split_off(m.trait_indices);
                 c::Target {
                     callee: c::Callee::Member {
                         r#trait: m.r#trait.clone(),
                         args: args.to_vec(),
                         m: m.name.clone(),
-                        indices: vec![],
+                        indices,
                     },
                     types: own.to_vec(),
-                    indices,
+                    indices: own_indices,
                 }
             }
             None => c::Target {
@@ -5137,6 +5444,14 @@ impl<'a> Body<'a> {
                 fields: self.operands(fields)?,
                 logical: vec![],
             },
+            // a call of an accessor read for its value: the place it yields,
+            // copied out while held
+            K::Call { callee, .. }
+                if self.tys.env.accessors.contains(&self.tys.path(callee.item)) =>
+            {
+                let o = self.read_held(e, t::UseMode::Copy, e)?;
+                c::RVal::Use { o }
+            }
             K::Call {
                 callee,
                 args,

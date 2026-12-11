@@ -8,7 +8,7 @@ fn example() -> u32 {
     using n.lend() as left {
         using other.lend() as right {
             let value = left.get();
-            prove(value === right); //~ error[P0312]: cannot prove
+            prove!(value === right); //~ error[P0312]: cannot prove
             value
         }
     }

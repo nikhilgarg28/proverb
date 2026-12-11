@@ -3,10 +3,10 @@
 
 struct Point { x: u32, y: u32 }
 
-fn bump(n: &mut u32) needs(@(n < 100)) gives(@(final(n) === n + 1)) { n = n + 1; }
+fn bump(n: &mut u32) needs(@(n < 100)) gives(@(final!(n) === n + 1)) { n = n + 1; }
 
-fn f(p: &mut Point) needs(@(p.x === 1)) gives(@(final(p).x === 2)) {
-    let before = snap(p);
+fn f(p: &mut Point) needs(@(p.x === 1)) gives(@(final!(p).x === 2)) {
+    let before = snap!(p);
     bump(&mut p.x);
-    prove(before.x === 1);
+    prove!(before.x === 1);
 }

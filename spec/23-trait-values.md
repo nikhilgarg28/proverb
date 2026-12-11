@@ -59,7 +59,7 @@ remain true of that earlier content.
 r[gen.any.held]
 The `Held` of a trait value type `Any<|S: B| -> Body>` is the logical trait
 value type `Any<|S: B| -> Held<Body>>`, with the same binders and bounds. The
-`Held` of a trait value built as `Any(e)` is `Any(held(e))`, with the same
+`Held` of a trait value built as `Any(e)` is `Any(held!(e))`, with the same
 witnesses. In erased code the constructor and the destructuring pattern
 apply to it as to a trait value, with `gen.any.construct`, `gen.any.keys`,
 `gen.any.destructure`, `gen.any.destructure.fresh` and `gen.any.scope`.
@@ -75,7 +75,7 @@ bound makes it `Discard`, or ended through its bound, for example by
 type Node<a: AllocId> = Any<|S: Show| -> BoxIn<a, S>>;
 
 logic fn dissolve_node<a: AllocId>(h: Held<Node<a>>, book: &mut Book<a>)
-    gives(@(final(book).outstanding() + 1 === book.outstanding()))
+    gives(@(final!(book).outstanding() + 1 === book.outstanding()))
 {
     let Any::<S>(b) = h;                       // Held<BoxIn<a, S>>
     let inner = abandon(b.ptr) # (b.cell);     // Held<S>: S is Discard, so it may be dropped

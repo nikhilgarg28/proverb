@@ -7,5 +7,5 @@ impl Count for A {}
 
 fn bad(a: &A) {
     let n = a.zero();
-    prove(n === 0); //~ error[P0312]: the declared contract says nothing about n
+    prove!(n === 0); //~ error[P0312]: the declared contract says nothing about n
 }

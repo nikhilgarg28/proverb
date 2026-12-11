@@ -86,7 +86,9 @@ std/lifetime/lifetime.prvb:
   532:13 arm: @(..)
   538:13 arm: @(..)
   544:21 impossible: @(..)
-  560:10 asset: _
+  559:25 key: Lifetime
+  559:40 live: Deed<State>
+  560:10 asset: Asset<State>
   560:17 deed: Deed<State>
   561:9 key: Lifetime
   562:9 projection: @(..)
