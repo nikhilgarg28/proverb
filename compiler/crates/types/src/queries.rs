@@ -522,10 +522,24 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 return Err("unrepresented implementation requirements".into());
             }
             self.generic_bounds(imp.file, &imp.generics)?;
-            if imp.generics.iter().any(|p| p.kind != GenericKind::Type) {
+            // an opaque logical parameter, as `k: Lifetime`, is an index of
+            // the implementation, as of a struct; no other logical or
+            // constant parameter is represented
+            if imp
+                .generics
+                .iter()
+                .any(|p| p.kind != GenericKind::Type && p.opaque_index.is_none())
+            {
                 return Err("unrepresented indexed trait declaration".into());
             }
             let ps = parameters(&imp.generics, false)?;
+            let indices = imp
+                .generics
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| p.opaque_index.is_some())
+                .map(|(i, _)| parameter(false, i as u32))
+                .collect();
             let app = imp
                 .application()
                 .ok_or("unrepresented implementation head")?;
@@ -559,7 +573,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 logical_witness: None,
                 name: format!("source implementation {i}"),
                 parameters: ps,
-                indices: vec![],
+                indices,
                 application: app,
                 bounds,
                 equalities: vec![],
@@ -815,6 +829,47 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &core::Ty, trait_scope: bool) 
             } else {
                 return Err("unknown source constructor".into());
             }
+        }
+        // a struct's logical indices go back where its declaration has
+        // them, among its type arguments (`encode`)
+        core::Ty::Apply(n, args, indices) => {
+            let id = ItemId(
+                n.strip_prefix("source data ")
+                    .ok_or("unknown source constructor")?
+                    .parse()
+                    .map_err(|_| "unknown source data")?,
+            );
+            let declaration = sigs.adts.get(&id).ok_or("unknown source data")?;
+            let (mut args, mut indices) = (args.iter(), indices.iter());
+            let mut ts = Vec::with_capacity(declaration.generics.len());
+            for binder in &declaration.generics {
+                let t = match binder.opaque_index {
+                    None => decode(
+                        store,
+                        sigs,
+                        args.next().ok_or("wrong source arity")?,
+                        trait_scope,
+                    )?,
+                    Some(opaque) => match indices.next().ok_or("wrong source arity")? {
+                        core::Term::Var(n) => {
+                            decode(store, sigs, &core::Ty::Param(n.clone()), trait_scope)?
+                        }
+                        core::Term::Const(c) => {
+                            let scope = c
+                                .strip_prefix("source scope ")
+                                .and_then(|s| s.parse().ok())
+                                .ok_or("unknown source logical index")?;
+                            store.mk(Kind::ScopedIndex(scope, opaque))
+                        }
+                        _ => return Err("unrepresented source logical index".into()),
+                    },
+                };
+                ts.push(t);
+            }
+            if args.next().is_some() || indices.next().is_some() {
+                return Err("wrong source arity".into());
+            }
+            Kind::Adt(id, store.mk_list(&ts))
         }
         core::Ty::Assoc(n, receiver, args, indices, member, own)
             if indices.is_empty() && own.is_empty() =>
