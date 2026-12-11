@@ -268,13 +268,51 @@ fn facts(l: &[(String, c::LogicalTy)]) -> Vec<(c::Tm, c::Tm)> {
         }
         out.push((p, t));
     }
+    let defs = definitions(l);
     let mut out = vec![];
     for (h, b) in l.iter().rev() {
         if let c::LogicalTy::Ty { r#type } = b {
-            split(c::Tm::Var { x: h.clone() }, r#type.clone(), 3, &mut out);
+            split(
+                c::Tm::Var { x: h.clone() },
+                read_through(&defs, r#type),
+                3,
+                &mut out,
+            );
         }
     }
     out
+}
+
+/// The defined variables of `l` (`core.ctx`) that search reads through, each
+/// with its value, itself read through: a `bool`'s (a comparison's decider,
+/// `!` of one) and a record's (an overflowing operation's pair). An
+/// integer's value is not: each value mentions its operands, and reading
+/// those in turn would restate every operand at each use; the linear
+/// procedure reads an integer's model one definition at a time instead.
+fn definitions(l: &[(String, c::LogicalTy)]) -> Vec<(String, c::Tm)> {
+    let mut out: Vec<(String, c::Tm)> = vec![];
+    for (x, a) in l {
+        if let c::LogicalTy::Defined { r#type, value } = a
+            && match r#type.shape() {
+                Some(c::Shape::Scalar { r#type }) => **r#type == c::kernel::bool_ty(),
+                Some(c::Shape::Record { .. }) => true,
+                _ => false,
+            }
+        {
+            let value = read_through(&out, value);
+            out.push((x.clone(), value));
+        }
+    }
+    out
+}
+
+/// `t` with the variables `defs` defines replaced by their values.
+fn read_through(defs: &[(String, c::Tm)], t: &c::Tm) -> c::Tm {
+    if defs.is_empty() {
+        t.clone()
+    } else {
+        t.subst(defs)
+    }
 }
 
 /// A logical `if` goal, `Bool.rec M F T d (Eq.refl d)` (the condition
@@ -514,6 +552,18 @@ pub(super) fn solve(
 ) -> Option<c::Tm> {
     // A field of a record value written out is that value (iota, no
     // unfolding): a tuple result's parts read where the result is known.
+    // A goal is read through the definitions of the variables it names.
+    let defs = definitions(l);
+    let read;
+    let a = match a {
+        c::LogicalTy::Ty { r#type } if !defs.is_empty() => {
+            read = c::LogicalTy::Ty {
+                r#type: read_through(&defs, r#type),
+            };
+            &read
+        }
+        _ => a,
+    };
     let a = match a {
         c::LogicalTy::Ty { r#type } if has_record_field(r#type) => &c::LogicalTy::Ty {
             r#type: record_fields(r#type),
