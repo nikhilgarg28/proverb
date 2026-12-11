@@ -4929,7 +4929,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     let ty = self.lower(arg);
                     let world = &self.cx.reader.unrecorded().world;
                     if let Some(id) =
-                        crate::specs::hidden_inline(world, self.cx.sigs, &self.tys, ty)
+                        crate::specs::hidden_inline(world, &self.cx.sigs.adts, &mut self.tys, ty)
                     {
                         let d = crate::specs::incomplete_use(
                             world,
