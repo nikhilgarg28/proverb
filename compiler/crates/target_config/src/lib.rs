@@ -32,6 +32,12 @@ pub struct Target {
     pub endian: Endian,
 }
 impl Target {
+    /// A little-endian target with 64-bit pointers: the one the reference
+    /// comparisons and the standard library build for.
+    pub const LITTLE_64: Target = Target {
+        pointer_width: PointerWidth::W64,
+        endian: Endian::Little,
+    };
     pub fn host() -> Self {
         Self {
             pointer_width: PointerWidth::from_bits(usize::BITS)

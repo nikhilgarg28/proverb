@@ -7,3 +7,4 @@ publish.workspace = true
 [dependencies]
 proverb-core = { path = "../core" }
 proverb-erase = { path = "../erase" }
+proverb-target = { path = "../target_config" }

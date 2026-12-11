@@ -59,21 +59,6 @@ struct Layout {
     variants: Vec<Vec<Option<Operand>>>,
 }
 
-fn u64_rty() -> RTy {
-    RTy::Int {
-        bits: 64,
-        signed: false,
-    }
-}
-
-fn u64_const(n: u64) -> Operand {
-    Operand::Integer {
-        bits: 64,
-        signed: false,
-        value: IntegerValue::Unsigned(u128::from(n)),
-    }
-}
-
 pub(crate) fn byte_ptr() -> RTy {
     RTy::Ptr(Box::new(RTy::Int {
         bits: 8,
@@ -172,9 +157,9 @@ impl Fx<'_, '_> {
         id
     }
 
-    /// `v`, of type `u64`, in a temporary set on entry.
+    /// `v`, a `usize`, in a temporary set on entry.
     fn entry_u64(&mut self, v: Value) -> Operand {
-        let t = self.temp(u64_rty());
+        let t = self.temp(self.cx.usize_rty());
         self.entry(Stmt::Assign(Place::local(t), v));
         Operand::Read(Place::local(t))
     }
@@ -186,13 +171,23 @@ impl Fx<'_, '_> {
     /// `n` rounded up to a multiple of `a`, a power of two.
     fn align_up(&mut self, n: Operand, a: Operand) -> Operand {
         let up = self.add(n, a.clone());
-        let up = self.entry_u64(Value::Prim(Op::Sub, Overflow::Wrapping, up, u64_const(1)));
-        let mask = self.entry_u64(Value::Prim(Op::Sub, Overflow::Wrapping, u64_const(0), a));
+        let up = self.entry_u64(Value::Prim(
+            Op::Sub,
+            Overflow::Wrapping,
+            up,
+            self.cx.usize_const(1),
+        ));
+        let mask = self.entry_u64(Value::Prim(
+            Op::Sub,
+            Overflow::Wrapping,
+            self.cx.usize_const(0),
+            a,
+        ));
         self.entry_u64(Value::Prim(Op::BitAnd, Overflow::Checked, up, mask))
     }
 
     fn max(&mut self, a: Operand, b: Operand) -> Operand {
-        let t = self.temp(u64_rty());
+        let t = self.temp(self.cx.usize_rty());
         let less = self.temp(RTy::Bool);
         self.entry(Stmt::Assign(
             Place::local(less),
@@ -245,7 +240,7 @@ impl Fx<'_, '_> {
         }
         let rt = self.rty(t)?;
         if !rt.is_runtime() {
-            return Ok((u64_const(0), u64_const(1)));
+            return Ok((self.cx.usize_const(0), self.cx.usize_const(1)));
         }
         let id = self.type_id(rt);
         Ok((Operand::SizeOf(id), Operand::AlignOf(id)))
@@ -271,8 +266,8 @@ impl Fx<'_, '_> {
 
     /// Fields in order, each at the next multiple of its alignment.
     fn tuple_layout(&mut self, ts: &[Ty]) -> Result<Layout> {
-        let mut size = u64_const(0);
-        let mut align = u64_const(1);
+        let mut size = self.cx.usize_const(0);
+        let mut align = self.cx.usize_const(1);
         let mut fields = vec![];
         for t in ts {
             if !self.is_dyn(t) && !self.rty(t)?.is_runtime() {
@@ -310,28 +305,37 @@ impl Fx<'_, '_> {
                 for (_, ts) in self.cx.enum_variants(t)? {
                     payloads.push(self.tuple_layout(&ts)?);
                 }
-                let mut union_size = u64_const(0);
-                let mut union_align = u64_const(1);
+                let mut union_size = self.cx.usize_const(0);
+                let mut union_align = self.cx.usize_const(1);
                 for p in &payloads {
                     union_size = self.max(union_size, p.size.clone());
                     union_align = self.max(union_align, p.align.clone());
                 }
-                let start = self.align_up(u64_const(4), union_align.clone());
-                let align = self.max(u64_const(4), union_align);
+                let start = self.align_up(self.cx.usize_const(4), union_align.clone());
+                let align = self.max(self.cx.usize_const(4), union_align);
                 let end = self.add(start.clone(), union_size.clone());
                 let filled = self.align_up(end, align.clone());
                 // With no payload bytes the enum is its tag.
                 let empty = self.temp(RTy::Bool);
                 self.entry(Stmt::Assign(
                     Place::local(empty),
-                    Value::Prim(Op::Eq, Overflow::Checked, union_size, u64_const(0)),
+                    Value::Prim(
+                        Op::Eq,
+                        Overflow::Checked,
+                        union_size,
+                        self.cx.usize_const(0),
+                    ),
                 ));
-                let size = self.temp(u64_rty());
-                let al = self.temp(u64_rty());
-                let tag_size =
-                    self.entry_child(Stmt::Assign(Place::local(size), Value::Use(u64_const(4))));
-                let tag_align =
-                    self.entry_child(Stmt::Assign(Place::local(al), Value::Use(u64_const(4))));
+                let size = self.temp(self.cx.usize_rty());
+                let al = self.temp(self.cx.usize_rty());
+                let tag_size = self.entry_child(Stmt::Assign(
+                    Place::local(size),
+                    Value::Use(self.cx.usize_const(4)),
+                ));
+                let tag_align = self.entry_child(Stmt::Assign(
+                    Place::local(al),
+                    Value::Use(self.cx.usize_const(4)),
+                ));
                 let yes = self.entry_child(Stmt::Block(vec![tag_size, tag_align]));
                 let full_size =
                     self.entry_child(Stmt::Assign(Place::local(size), Value::Use(filled)));
@@ -495,7 +499,7 @@ impl Fx<'_, '_> {
                     .ok_or_else(|| unsupported("a variant its enum does not declare"))?;
                 let tag = self.offset(
                     l,
-                    u64_const(0),
+                    self.cx.usize_const(0),
                     RTy::Int {
                         bits: 32,
                         signed: false,
@@ -840,7 +844,7 @@ impl Fx<'_, '_> {
         let layout = self.layout(t)?;
         let tag_ptr = self.offset(
             l,
-            u64_const(0),
+            self.cx.usize_const(0),
             RTy::Int {
                 bits: 32,
                 signed: false,
@@ -914,7 +918,7 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         .copied()
         .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
     let mut fx = Fx::new(cx, vec![]);
-    let u64t = u64_rty();
+    let u64t = cx.usize_rty();
     let mut params = vec![];
     let mut tables = FxMap::default();
     let mut records = FxMap::default();
@@ -1351,7 +1355,7 @@ impl Fx<'_, '_> {
                 let start = self.stmts.len();
                 let tag_ptr = self.offset(
                     x,
-                    u64_const(0),
+                    self.cx.usize_const(0),
                     RTy::Int {
                         bits: 32,
                         signed: false,
@@ -1739,7 +1743,7 @@ fn lower_generic_thunk(
     } else {
         result_rty(cx, &closed.ret)?
     };
-    let mark = fx.new_local("mark", u64_rty());
+    let mark = fx.new_local("mark", cx.usize_rty());
     fx.shared = Some(Shared {
         params: FxMap::default(),
         records: records.clone(),
@@ -1937,7 +1941,7 @@ pub(crate) fn lower_shared_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered>
             mode: Mode::Value,
         })
         .collect();
-    let mark = fx.new_local("mark", u64_rty());
+    let mark = fx.new_local("mark", cx.usize_rty());
     fx.shared = Some(Shared {
         params: FxMap::default(),
         records: FxMap::default(),
