@@ -294,6 +294,8 @@ structure IFunction where
   body : Option IStmt
 
 structure IProgram where
+  /-- The width in bits of the target's pointers and `usize`. -/
+  word : Nat := 64
   /-- The runtime statics in declaration order: name, storage, initializer. -/
   statics : List (String × IType × List IOperand)
   structs : List (String × List (String × IType))
@@ -470,6 +472,9 @@ structure Fx where
   tables : Array (Table × Kernel.Ty) := #[]
   /-- Runtime types named only by a size, an alignment or a cast. -/
   used : Array RTy := #[]
+  /-- The width in bits of the target's pointers and `usize`: the type of
+  sizes, offsets and indexes. -/
+  word : Nat := 64
 
 /-- Why a function cannot be lowered, and the statement of its body it is
 at, located as the checker's `CoreError.path` locates one: `[n]` is the
@@ -500,6 +505,15 @@ def EraseError.child (e : EraseError) (i : Nat) : EraseError :=
   { e with path := 0 :: i :: e.path }
 
 abbrev FxM := StateT Fx (Except EraseError)
+
+/-- The `usize` constant `n` of a target whose `usize` has `w` bits: a
+`u32` one on a 32-bit target, as every `u32` constant is. -/
+def usizeC (w n : Nat) : IOperand := if w == 32 then .u32 n else .integer w false n
+
+/-- `usize`, in a function being lowered. -/
+def wordR : FxM RTy := do pure (.int (← get).word false)
+/-- The `usize` constant `n`, in a function being lowered. -/
+def wordC (n : Nat) : FxM IOperand := do pure (usizeC (← get).word n)
 
 def bindTypes' (params : List Kernel.TyParam) (args : List Kernel.Ty) :
     Except String (List (String × Kernel.Ty)) :=
@@ -622,17 +636,17 @@ def glueBody (p : IPlace) (t : Kernel.Ty) : FxM IStmt := do
     -- Each element's glue, first to last, in a loop over the index.
     let .lit n := len | throw (EraseError.of (unsupported "an array whose length is a parameter"))
     let g ← glue P elem
-    let i ← temp (.int 64 false)
+    let i ← temp (← wordR)
     let done ← temp .bool
     let fx ← get
     let label := fx.nextLabel
     set { fx with nextLabel := label + 1 }
     let drop ← glueCall g { p with path := p.path ++ [.element (.local i)] }
     -- `i < n`, so `i + 1` fits.
-    let body := IStmt.block [.assign ⟨done, []⟩ (.prim .eq .checked (.read ⟨i, []⟩) (.integer 64 false n)),
+    let body := IStmt.block [.assign ⟨done, []⟩ (.prim .eq .checked (.read ⟨i, []⟩) (← wordC n)),
       .ite (.read ⟨done, []⟩) (.brk label) (.block []), drop,
-      .assign ⟨i, []⟩ (.prim .add .proved (.read ⟨i, []⟩) (.integer 64 false 1))]
-    return .block [.assign ⟨i, []⟩ (.use (.integer 64 false 0)), .loop label body]
+      .assign ⟨i, []⟩ (.prim .add .proved (.read ⟨i, []⟩) (← wordC 1))]
+    return .block [.assign ⟨i, []⟩ (.use (← wordC 0)), .loop label body]
   let calls ← match t with
     | .tuple ts => glueParts P p ts .field
     | .named n _ _ =>
@@ -697,8 +711,7 @@ partial def tyKey : Kernel.Ty → String
       I ++ " (" ++ ", ".intercalate (as.map tyKey) ++ ")") ++ ")"
     s!"any ({", ".intercalate b}) {ls.length} ({tyKey body})"
 
-def u64R : RTy := .int 64 false
-def u64C (n : Nat) : IOperand := .integer 64 false n
+
 def bytePtr : RTy := .ptr (.int 8 false)
 
 def traitDecl (I : String) : Except String Kernel.TraitDecl :=
@@ -783,8 +796,14 @@ def thunkAbi (sig : FnSig KTm KTy) : Except String RTy := do
 structure Reg where
   structs : List (String × List (String × IType)) := []
   enums : List (String × List (String × List IType)) := []
+  /-- The width of the target's `usize`. -/
+  word : Nat := 64
 
 abbrev RM := StateT Reg (Except String)
+
+/-- The IR type of `usize` on a target whose `usize` has `w` bits: `u32` on
+a 32-bit one, as every `u32` is. -/
+def wordIType (w : Nat) : IType := if w == 32 then .u32 else .int w false
 
 def needed : Option IType → RM IType
   | some t => pure t
@@ -857,7 +876,8 @@ partial def itype : RTy → RM (Option IType)
         fields := fields ++ [(toString i, ← needed (← itype (← liftM (thunkAbi P sig))))]
       let drop ← needed (← itype (.fnPtr [(.value, bytePtr), (.value, bytePtr)] (.tuple [])))
       for a in (← liftM (traitDecl P I)).assocs do
-        fields := fields ++ [(s!"{a}.size", .int 64 false), (s!"{a}.align", .int 64 false), (s!"{a}.drop", drop)]
+        let word := wordIType (← get).word
+        fields := fields ++ [(s!"{a}.size", word), (s!"{a}.align", word), (s!"{a}.drop", drop)]
       setStruct name fields
     pure (some (.struct name))
   | t@(.record n) => do
@@ -865,7 +885,8 @@ partial def itype : RTy → RM (Option IType)
     if !((← get).structs.any (·.1 == name)) then
       modify fun r => { r with structs := r.structs ++ [(name, [])] }
       let drop ← needed (← itype (.fnPtr [(.value, bytePtr), (.value, bytePtr)] (.tuple [])))
-      let mut fields := [("size", IType.int 64 false), ("align", .int 64 false), ("drop", drop)]
+      let word := wordIType (← get).word
+      let mut fields := [("size", word), ("align", word), ("drop", drop)]
       if n > 0 then fields := fields ++ [("args", ← needed (← itype (.array bytePtr n)))]
       setStruct name fields
     pure (some (.struct name))
@@ -889,9 +910,9 @@ def isDyn (t : Kernel.Ty) : FxM Bool := do
 /-- A statement run on entry. -/
 def entry (st : IStmt) : FxM Unit := modifySh fun s => { s with prologue := s.prologue.push st }
 
-/-- `v`, of type `u64`, in a temporary set on entry. -/
+/-- `v`, a `usize`, in a temporary set on entry. -/
 def entryU64 (v : IValue) : FxM IOperand := do
-  let t ← temp u64R
+  let t ← temp (← wordR)
   entry (.assign ⟨t, []⟩ v)
   pure (.read ⟨t, []⟩)
 
@@ -900,12 +921,12 @@ def addE (a b : IOperand) : FxM IOperand := entryU64 (.prim .add .checked a b)
 /-- `n` rounded up to a multiple of `a`, a power of two. -/
 def alignUp (n a : IOperand) : FxM IOperand := do
   let up ← addE n a
-  let up ← entryU64 (.prim .sub .wrapping up (u64C 1))
-  let mask ← entryU64 (.prim .sub .wrapping (u64C 0) a)
+  let up ← entryU64 (.prim .sub .wrapping up (← wordC 1))
+  let mask ← entryU64 (.prim .sub .wrapping (← wordC 0) a)
   entryU64 (.prim .and .checked up mask)
 
 def maxE (a b : IOperand) : FxM IOperand := do
-  let t ← temp u64R
+  let t ← temp (← wordR)
   let less ← temp .bool
   entry (.assign ⟨less, []⟩ (.prim .lt .checked a b))
   entry (.ite (.read ⟨less, []⟩) (.assign ⟨t, []⟩ (.use b)) (.assign ⟨t, []⟩ (.use a)))
@@ -914,7 +935,7 @@ def maxE (a b : IOperand) : FxM IOperand := do
 /-- The IR type of a runtime type, kept for the program's type table. -/
 def typeOf (rt : RTy) : FxM IType := do
   modify fun fx => { fx with used := fx.used.push rt }
-  match (itype P rt).run' {} with
+  match (itype P rt).run' { word := (← get).word } with
   | .ok (some t) => pure t
   | .ok none => throw (EraseError.of (unsupported "a logical type where a value is needed"))
   | .error e => throw (EraseError.of e)
@@ -954,14 +975,14 @@ partial def witness (t : Kernel.Ty) : FxM (IOperand × IOperand) := do
     let l ← layout t
     return (l.size, l.align)
   let rt ← rtyM P t
-  if !rt.isRuntime then return (u64C 0, u64C 1)
+  if !rt.isRuntime then return (← wordC 0, ← wordC 1)
   let it ← typeOf P rt
   pure (.sizeOf it, .alignOf it)
 
 /-- Fields in order, each at the next multiple of its alignment. -/
 partial def tupleLayout (ts : List Kernel.Ty) : FxM DynLayout := do
-  let mut size := u64C 0
-  let mut align := u64C 1
+  let mut size ← wordC 0
+  let mut align ← wordC 1
   let mut fields := []
   for t in ts do
     if !(← isDyn t) then
@@ -989,22 +1010,22 @@ partial def layout (t : Kernel.Ty) : FxM DynLayout := do
         let mut payloads := []
         for (_, ts) in ← liftM (enumVariants P t) do
           payloads := payloads ++ [← tupleLayout ts]
-        let mut unionSize := u64C 0
-        let mut unionAlign := u64C 1
+        let mut unionSize ← wordC 0
+        let mut unionAlign ← wordC 1
         for p in payloads do
           unionSize ← maxE unionSize p.size
           unionAlign ← maxE unionAlign p.align
-        let start ← alignUp (u64C 4) unionAlign
-        let align ← maxE (u64C 4) unionAlign
+        let start ← alignUp (← wordC 4) unionAlign
+        let align ← maxE (← wordC 4) unionAlign
         let stop ← addE start unionSize
         let filled ← alignUp stop align
         -- With no payload bytes the enum is its tag.
         let empty ← temp .bool
-        entry (.assign ⟨empty, []⟩ (.prim .eq .checked unionSize (u64C 0)))
-        let size ← temp u64R
-        let al ← temp u64R
+        entry (.assign ⟨empty, []⟩ (.prim .eq .checked unionSize (← wordC 0)))
+        let size ← temp (← wordR)
+        let al ← temp (← wordR)
         entry (.ite (.read ⟨empty, []⟩)
-          (.block [.assign ⟨size, []⟩ (.use (u64C 4)), .assign ⟨al, []⟩ (.use (u64C 4))])
+          (.block [.assign ⟨size, []⟩ (.use (← wordC 4)), .assign ⟨al, []⟩ (.use (← wordC 4))])
           (.block [.assign ⟨size, []⟩ (.use filled), .assign ⟨al, []⟩ (.use align)]))
         let mut variants := []
         for p in payloads do
@@ -1774,7 +1795,7 @@ def glueDyn (x : Nat) (t : Kernel.Ty) : LM IStmt := do
       return .block (← dropParts P x (fs.map (·.2)) ly.fields)
     let vs ← liftE (enumVariants P t)
     let head : LM Nat := do
-      let tagPtr ← offsetL x (u64C 0) (.int 32 false)
+      let tagPtr ← offsetL x (← liftM (wordC 0)) (.int 32 false)
       let tag ← liftM (temp (.int 32 false))
       emit (.assign ⟨tag, []⟩ (.use (.read ⟨tagPtr, [.deref]⟩)))
       pure tag
@@ -1970,7 +1991,7 @@ def assignDyn (l : Nat) (t : Kernel.Ty) : RVal KTm KTy → LM Unit
     let vs ← liftE (enumVariants P t)
     let some vi := vs.findIdx? (·.1 == v)
       | throwE (unsupported "a variant its enum does not declare")
-    let tag ← offsetL l (u64C 0) (.int 32 false)
+    let tag ← offsetL l (← liftM (wordC 0)) (.int 32 false)
     emit (.assign ⟨tag, [.deref]⟩ (.use (.u32 vi)))
     let ly ← liftM (layout P t)
     for ((ft, o), j) in (vs[vi]!.2.zip fields).zipIdx do
@@ -2037,11 +2058,11 @@ def findLabel (name : String) : LM Nat := do
 def fixed : Index → LM Index
   | .literal n => pure (.literal n)
   | .local l => do
-    let tmp ← liftM (temp (.int 64 false))
+    let tmp ← liftM (wordR >>= temp)
     emit (.assign ⟨tmp, []⟩ (.use (.read ⟨l, []⟩)))
     pure (.local tmp)
   | .deref l => do
-    let tmp ← liftM (temp (.int 64 false))
+    let tmp ← liftM (wordR >>= temp)
     emit (.assign ⟨tmp, []⟩ (.use (.read ⟨l, [.deref]⟩)))
     pure (.local tmp)
 
@@ -2281,7 +2302,7 @@ partial def caseDyn (l : Nat) (t : Kernel.Ty) (arms : List (String × Option (Li
     LM Unit := do
   let vs ← liftE (enumVariants P t)
   let ly ← liftM (layout P t)
-  let tagPtr ← offsetL l (u64C 0) (.int 32 false)
+  let tagPtr ← offsetL l (← liftM (wordC 0)) (.int 32 false)
   let tag ← liftM (temp (.int 32 false))
   emit (.assign ⟨tag, []⟩ (.use (.read ⟨tagPtr, [.deref]⟩)))
   let saved ← names
@@ -2372,7 +2393,7 @@ def finish (fx : Fx) (name : String) (cAbi : Bool) (params : List (Nat × IMode)
     tables := fx.tables.toList, used := fx.used.toList }
 
 /-- Lower one specialized instance. -/
-def lowerSpecialized (inst : Instance) : Except EraseError Lowered := do
+def lowerSpecialized (word : Nat) (inst : Instance) : Except EraseError Lowered := do
   let some sig := runtimeSig P inst.name
     | .error (EraseError.of (unsupported "a call of a function the program does not declare"))
   let s ← bindTypes sig.typeParams inst.types
@@ -2386,13 +2407,13 @@ def lowerSpecialized (inst : Instance) : Except EraseError Lowered := do
       | some b => do pure (some (← block P b))
       | none => pure none
     pure (out, result, body)
-  let ((ps, result, body), fx) ← go.run { types := s }
+  let ((ps, result, body), fx) ← go.run { types := s, word }
   let name := if inst.types.isEmpty then inst.name else inst.key
   pure (finish fx name sig.cAbi ps result body)
 
 /-- The shared body of a generic function: its type parameters stay
 parameters, each given by witnesses and member tables at run time. -/
-def lowerShared (inst : Instance) : Except EraseError Lowered := do
+def lowerShared (word : Nat) (inst : Instance) : Except EraseError Lowered := do
   let some sig := runtimeSig P inst.name
     | .error (EraseError.of (unsupported "a call of a function the program does not declare"))
   let go : FxM (List (Nat × IMode) × RTy × IStmt) := do
@@ -2422,7 +2443,7 @@ def lowerShared (inst : Instance) : Except EraseError Lowered := do
         params := params ++ [(l, IMode.value)]
         pure (some (l, ret), RTy.tuple [])
       else do pure (none, ← liftM (resultRty P sig.ret))
-    let mark ← newLocal "mark" u64R
+    let mark ← newLocal "mark" (← wordR)
     modify fun fx => { fx with shared := some { params := [], records, tables, out, mark, result } }
     entry (.assign ⟨mark, []⟩ .slotMark)
     for (name, r) in records do
@@ -2432,14 +2453,14 @@ def lowerShared (inst : Instance) : Except EraseError Lowered := do
     let some b := P.bodies.lookup inst.name | throw (EraseError.of (unsupported "a bodiless generic function, shared"))
     let body ← block P b
     pure (params, result, .block ((← sh).prologue.toList ++ [body]))
-  let ((ps, result, body), fx) ← go.run { types := [] }
+  let ((ps, result, body), fx) ← go.run { types := [], word }
   pure (finish fx s!"{inst.name}<shared>" false ps result (some body))
 
 /-- The shared glue of a constructor, `fn(record: *u8, value: *u8)`: the
 drop entry of the records made in a shared body for its dynamic types
 (issues/witness-table-dictionaries.md, R1). Its type parameters' records
 are the record's arguments. -/
-def lowerSharedGlue (inst : Instance) : Except EraseError Lowered := do
+def lowerSharedGlue (word : Nat) (inst : Instance) : Except EraseError Lowered := do
   let [t] := inst.types | throw (EraseError.of (unsupported "shared glue of other than one type"))
   let names ← match t with
     | .named _ as _ | .tuple as => pure (as.filterMap fun | .param n => some n | _ => none)
@@ -2447,7 +2468,7 @@ def lowerSharedGlue (inst : Instance) : Except EraseError Lowered := do
   let go : FxM (List (Nat × IMode) × IStmt) := do
     let record ← newLocal "record" bytePtr
     let x ← newLocal "x" bytePtr
-    let mark ← newLocal "mark" u64R
+    let mark ← newLocal "mark" (← wordR)
     let state : Shared := { params := [], records := [], tables := [], out := none, mark, result := .tuple [] }
     modify fun fx => { fx with shared := some state }
     entry (.assign ⟨mark, []⟩ .slotMark)
@@ -2472,7 +2493,7 @@ def lowerSharedGlue (inst : Instance) : Except EraseError Lowered := do
     let (work, pre) ← (glueDyn P x t).run #[]
     let body := pre.toList ++ [work, .slotRelease (.read ⟨mark, []⟩), .ret .unit]
     pure ([(record, .value), (x, .value)], .block ((← sh).prologue.toList ++ body))
-  let ((ps, body), fx) ← go.run { types := [] }
+  let ((ps, body), fx) ← go.run { types := [], word }
   pure (finish fx inst.key false ps (.tuple []) (some body))
 
 section
@@ -2498,7 +2519,7 @@ end
 /-- A generic function at concrete type arguments, compiled as a call of
 its shared body: the witnesses of its type arguments, the member tables of
 its bounds and the addresses of its arguments of generic type. -/
-def lowerAdapter (inst : Instance) : Except EraseError Lowered := do
+def lowerAdapter (word : Nat) (inst : Instance) : Except EraseError Lowered := do
   let some sig := runtimeSig P inst.name
     | .error (EraseError.of (unsupported "a call of a function the program does not declare"))
   let s ← bindTypes sig.typeParams inst.types
@@ -2549,14 +2570,14 @@ def lowerAdapter (inst : Instance) : Except EraseError Lowered := do
         pure (.read ⟨r, []⟩)
     emit (.ret retValue)
     pure (params, resultRt)
-  let (((ps, result), body), fx) ← (go.run #[]).run { types := s }
+  let (((ps, result), body), fx) ← (go.run #[]).run { types := s, word }
   pure (finish fx inst.key false ps result (some (.block body.toList)))
 
 /-- The entry of a member table for a generic member: its own type
 parameters stay parameters, given by records and tables as in a shared
 body, and the implementation's function is called through its shared body
 at the implementation's arguments and those parameters. -/
-def lowerGenericThunk (inst : Instance) (I m : String) (sig : FnSig KTm KTy) : Except EraseError Lowered := do
+def lowerGenericThunk (word : Nat) (inst : Instance) (I m : String) (sig : FnSig KTm KTy) : Except EraseError Lowered := do
   let s ← traitSubst P I inst.types
   let (closed, closedRet) := closeSig P sig s
   let go : LM (List (Nat × IMode) × RTy × List IStmt) := do
@@ -2596,7 +2617,7 @@ def lowerGenericThunk (inst : Instance) (I m : String) (sig : FnSig KTm KTy) : E
         pure (some l)
       else pure none
     let result ← if out.isSome then pure (RTy.tuple []) else liftE (resultRty P closedRet)
-    let mark ← liftM (newLocal "mark" u64R)
+    let mark ← liftM (wordR >>= newLocal "mark")
     modifyThe Fx fun fx => { fx with shared := some { params := [], records, tables, out := none, mark, result } }
     liftM (entry (.assign ⟨mark, []⟩ .slotMark))
     for (name, r) in records do
@@ -2633,16 +2654,16 @@ def lowerGenericThunk (inst : Instance) (I m : String) (sig : FnSig KTm KTy) : E
     emit (.slotRelease (.read ⟨.local mark, []⟩))
     emit (.ret (match value with | some r => .read ⟨.local r, []⟩ | none => .unit))
     pure (params, result, (← liftM (sh)).prologue.toList)
-  let (((ps, result, prologue), body), fx) ← (go.run #[]).run { types := s }
+  let (((ps, result, prologue), body), fx) ← (go.run #[]).run { types := s, word }
   pure (finish fx inst.key false ps result (some (.block (prologue ++ body.toList))))
 
 /-- The entry of a member table: member `member` of trait `I` at the
 concrete type `inst.types[0]`, taking and giving values of type `Self` by
 address. -/
-def lowerThunk (inst : Instance) (I : String) (member : Nat) : Except EraseError Lowered := do
+def lowerThunk (word : Nat) (inst : Instance) (I : String) (member : Nat) : Except EraseError Lowered := do
   let members ← runtimeMembers P I
   let some (m, sig) := members[member]? | throw (EraseError.of (unsupported "a member its trait does not declare"))
-  if !sig.typeParams.isEmpty then return ← lowerGenericThunk P inst I m sig
+  if !sig.typeParams.isEmpty then return ← lowerGenericThunk P word inst I m sig
   let s ← traitSubst P I inst.types
   let (closed, closedRet) := closeSig P sig s
   let go : LM (List (Nat × IMode) × RTy) := do
@@ -2681,24 +2702,24 @@ def lowerThunk (inst : Instance) (I : String) (member : Nat) : Except EraseError
       emit (.assign ⟨r, []⟩ value)
       emit (.ret (.read ⟨r, []⟩))
       pure (params, retRt)
-  let (((ps, result), body), fx) ← (go.run #[]).run { types := s }
+  let (((ps, result), body), fx) ← (go.run #[]).run { types := s, word }
   pure (finish fx inst.key false ps result (some (.block body.toList)))
 
 /-- The drop glue of a concrete type: `fn(x: &mut T)`, its body
 `glueBody` followed by a return. -/
-def lowerGlue (inst : Instance) : Except EraseError Lowered := do
+def lowerGlue (word : Nat) (inst : Instance) : Except EraseError Lowered := do
   let [t] := inst.types | throw (EraseError.of (unsupported "drop glue of other than one type"))
   let go : FxM (List (Nat × IMode) × IStmt) := do
     let x ← newLocal "x" (← rtyM P t)
     let work ← glueBody P ⟨x, []⟩ t
     pure ([(x, IMode.mutable)], .block [work, .ret .unit])
-  let ((ps, body), fx) ← go.run { types := [] }
+  let ((ps, body), fx) ← go.run { types := [], word }
   pure (finish fx inst.key false ps (.tuple []) (some body))
 
 /-- The drop entry of a concrete type's record, `fn(record: *u8, value:
 *u8)`: the type's drop glue on the value, or nothing for the entry of the
 types with no cleanup. -/
-def lowerRecordDrop (inst : Instance) : Except EraseError Lowered := do
+def lowerRecordDrop (word : Nat) (inst : Instance) : Except EraseError Lowered := do
   let go : LM (List (Nat × IMode)) := do
     let record ← liftM (newLocal "record" bytePtr)
     let x ← liftM (newLocal "x" bytePtr)
@@ -2710,21 +2731,21 @@ def lowerRecordDrop (inst : Instance) : Except EraseError Lowered := do
       emit (.assign ⟨u, []⟩ (.call g [.mutable ⟨p, [.deref]⟩]))
     emit (.ret .unit)
     pure [(record, .value), (x, .value)]
-  let ((ps, body), fx) ← (go.run #[]).run { types := [] }
+  let ((ps, body), fx) ← (go.run #[]).run { types := [], word }
   pure (finish fx inst.key false ps (.tuple []) (some (.block body.toList)))
 
 /-- Lower one instance: the work item. `policy` says whether a generic
 function at its type arguments is an adapter to its shared body. -/
-def lower (inst : Instance) (policy : Specialization) : Except EraseError Lowered :=
+def lower (inst : Instance) (policy : Specialization) (word : Nat) : Except EraseError Lowered :=
   match inst.kind with
-  | .shared => lowerShared P inst
-  | .thunk I m => lowerThunk P inst I m
-  | .glue => lowerGlue P inst
-  | .recordDrop => lowerRecordDrop P inst
-  | .sharedGlue => lowerSharedGlue P inst
+  | .shared => lowerShared P word inst
+  | .thunk I m => lowerThunk P word inst I m
+  | .glue => lowerGlue P word inst
+  | .recordDrop => lowerRecordDrop P word inst
+  | .sharedGlue => lowerSharedGlue P word inst
   | .inst =>
-    if !inst.types.isEmpty && policy.shares P inst.name then lowerAdapter P inst
-    else lowerSpecialized P inst
+    if !inst.types.isEmpty && policy.shares P inst.name then lowerAdapter P word inst
+    else lowerSpecialized P word inst
 
 end
 
@@ -2742,8 +2763,8 @@ def recordDropInst (P : Kernel.Program) (t : Kernel.Ty) (rt : RTy) : Instance :=
 /-- Every runtime function with no type parameters, and every instance
 they ask for, lowered and linked, each generic instance specialized or an
 adapter to its function's shared body as `policy` says. -/
-def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
-    Except EraseError IProgram := do
+def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize)
+    (word : Nat := 64) : Except EraseError IProgram := do
   let mut queue : Array Instance := #[]
   for (name, sig) in P.fns do
     if sig.erased || sig.intrinsic.isSome || !sig.typeParams.isEmpty then continue
@@ -2758,7 +2779,7 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
   for _ in [0:100000] do
     if h : next < queue.size then
       let inst := queue[next]
-      let l ← match lower P inst policy with
+      let l ← match lower P inst policy word with
         | .ok l => pure l
         | .error e => throw { e with message := s!"{inst.name}: {e.message}" }
       for c in l.callees do
@@ -2793,7 +2814,7 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
       next := next + 1
     else break
   let mut functions := []
-  let mut reg : Reg := {}
+  let mut reg : Reg := { word }
   for l in lowered do
     let conv : RM IFunction := do
       let result ← needed (← itype P l.result)
@@ -2821,7 +2842,7 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
         let ty ← needed (← itype P (.record 0))
         let (size, align) := match ← itype P (← liftM (rty P t)) with
           | some it => (IOperand.sizeOf it, IOperand.alignOf it)
-          | none => (u64C 0, u64C 1)
+          | none => (usizeC word 0, usizeC word 1)
         pure (ty, [size, align, .function entries[0]!])
       let I := b.trait
       let ty ← needed (← itype P (.table I))
@@ -2832,13 +2853,13 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
         let aty := normTy P (.assoc I a (t :: b.args) [])
         match ← itype P (← liftM (rty P aty)) with
         | some it => init := init ++ [.sizeOf it, .alignOf it, .function drop]
-        | none => init := init ++ [u64C 0, u64C 1, .function drop]
+        | none => init := init ++ [usizeC word 0, usizeC word 1, .function drop]
       pure (ty, init)
     let ((ty, init), r) ← conv.run reg
     reg := r
     statics := statics ++ [(name, ty, init)]
   let byName {α : Type} (xs : List (String × α)) := xs.toArray.qsort (·.1 < ·.1) |>.toList
-  pure { statics, structs := byName reg.structs, enums := byName reg.enums
+  pure { word, statics, structs := byName reg.structs, enums := byName reg.enums
          functions := functions.toArray.qsort (·.name < ·.name) |>.toList }
 
 /-! ## The canonical JSON form -/

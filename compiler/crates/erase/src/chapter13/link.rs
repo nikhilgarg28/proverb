@@ -159,7 +159,7 @@ pub(crate) fn link(cx: &Cx<'_>, policy: Specialization, threads: usize) -> Resul
                 let ty = types.runtime(&RTy::Record(0))?;
                 let (size, align) = match types.id(rt)? {
                     Some(id) => (Operand::SizeOf(id), Operand::AlignOf(id)),
-                    None => (u64_operand(0), u64_operand(1)),
+                    None => (cx.usize_const(0), cx.usize_const(1)),
                 };
                 types.program.statics.push(Static {
                     name: format!("record for {rt}"),
@@ -181,7 +181,7 @@ pub(crate) fn link(cx: &Cx<'_>, policy: Specialization, threads: usize) -> Resul
             let at = assoc_at(cx, bound, t, a);
             let (size, align) = match types.id(&cx.rty(&at)?)? {
                 Some(id) => (Operand::SizeOf(id), Operand::AlignOf(id)),
-                None => (u64_operand(0), u64_operand(1)),
+                None => (cx.usize_const(0), cx.usize_const(1)),
             };
             init.push(size);
             init.push(align);
@@ -231,14 +231,6 @@ fn assoc_at(cx: &Cx<'_>, b: &c::Bound, t: &Ty, a: &str) -> Ty {
         },
         &vec![],
     )
-}
-
-fn u64_operand(n: u128) -> Operand {
-    Operand::Integer {
-        bits: 64,
-        signed: false,
-        value: IntegerValue::Unsigned(n),
-    }
 }
 
 /// The program's types, interned in the order they are first met.
@@ -304,7 +296,10 @@ impl<'a, 'p> Types<'a, 'p> {
     fn new(cx: &'a Cx<'p>) -> Self {
         let mut t = Types {
             cx,
-            program: Program::default(),
+            program: Program {
+                target: Some(cx.target),
+                ..Program::default()
+            },
             ids: FxMap::default(),
             nodes: FxMap::default(),
         };
@@ -429,10 +424,7 @@ impl<'a, 'p> Types<'a, 'p> {
                     has_erased_fields: false,
                     fields: vec![],
                 });
-                let u64t = self.node(Type::Integer {
-                    bits: 64,
-                    signed: false,
-                });
+                let word = self.runtime(&self.cx.usize_rty())?;
                 let bp = super::body::byte_ptr();
                 let drop = self.runtime(&RTy::FnPtr(
                     vec![
@@ -444,11 +436,11 @@ impl<'a, 'p> Types<'a, 'p> {
                 let mut fields = vec![
                     Field {
                         name: "size".into(),
-                        ty: u64t,
+                        ty: word,
                     },
                     Field {
                         name: "align".into(),
-                        ty: u64t,
+                        ty: word,
                     },
                     Field {
                         name: "drop".into(),
@@ -483,17 +475,14 @@ impl<'a, 'p> Types<'a, 'p> {
                         ty,
                     });
                 }
-                let u64t = self.node(Type::Integer {
-                    bits: 64,
-                    signed: false,
-                });
+                let word = self.runtime(&self.cx.usize_rty())?;
                 let bp = super::body::byte_ptr();
                 let drop = self.runtime(&RTy::FnPtr(
                     vec![(crate::Mode::Value, bp.clone()), (crate::Mode::Value, bp)],
                     Box::new(RTy::unit()),
                 ))?;
                 for a in &trait_decl(self.cx, r#trait)?.assocs {
-                    for (w, ty) in [("size", u64t), ("align", u64t), ("drop", drop)] {
+                    for (w, ty) in [("size", word), ("align", word), ("drop", drop)] {
                         fields.push(Field {
                             name: format!("{a}.{w}"),
                             ty,

@@ -124,10 +124,11 @@ impl<'a, 'p> EntrySource13<'a, 'p> {
     /// The program erased under `policy`, with its entry.
     pub fn erase(
         self,
+        target: proverb_target::Target,
         policy: Specialization,
         threads: usize,
     ) -> std::result::Result<Executable, proverb_erase::Error> {
-        let program = erase_with(self.checked, policy, threads)?;
+        let program = erase_with(self.checked, target, policy, threads)?;
         let id = program
             .functions
             .iter()

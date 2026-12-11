@@ -1473,6 +1473,7 @@ pub mod founded;
 pub mod kernel;
 pub mod mentions;
 pub mod print;
+pub mod terms;
 
 #[cfg(test)]
 mod tests;

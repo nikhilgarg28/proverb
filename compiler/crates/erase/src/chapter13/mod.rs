@@ -107,6 +107,9 @@ pub(crate) struct Cx<'p> {
     /// its position here.
     pub(crate) statics: Vec<RuntimeStatic<'p>>,
     pub(crate) static_ids: FxMap<&'p str, usize>,
+    /// The target the program is erased for: its pointer width sizes
+    /// pointers, `usize` and every size and offset.
+    pub(crate) target: proverb_target::Target,
 }
 
 /// A static that has a runtime value, and the type of its storage.
@@ -117,9 +120,31 @@ pub(crate) struct RuntimeStatic<'p> {
 }
 
 impl<'p> Cx<'p> {
-    fn new(p: &'p c::Program) -> Result<Cx<'p>> {
+    /// `usize` of the target: the type of sizes, offsets and indexes.
+    pub(crate) fn usize_rty(&self) -> ty::RTy {
+        ty::RTy::Int {
+            bits: self.target.pointer_width.bits(),
+            signed: false,
+        }
+    }
+
+    /// The `usize` constant `n` (a `u32` one on a 32-bit target, as every
+    /// `u32` constant is).
+    pub(crate) fn usize_const(&self, n: u64) -> crate::Operand {
+        match self.target.pointer_width.bits() {
+            32 => crate::Operand::U32(u32::try_from(n).expect("a size within the target's usize")),
+            bits => crate::Operand::Integer {
+                bits,
+                signed: false,
+                value: crate::IntegerValue::Unsigned(u128::from(n)),
+            },
+        }
+    }
+
+    fn new(p: &'p c::Program, target: proverb_target::Target) -> Result<Cx<'p>> {
         let mut cx = Cx {
             p,
+            target,
             structs: p.structs.iter().map(|d| (d.name.as_str(), d)).collect(),
             enums: p.enums.iter().map(|d| (d.name.as_str(), d)).collect(),
             fns: p
@@ -352,21 +377,28 @@ pub fn statement_count(s: &c::Stmt) -> usize {
     }
 }
 
-/// Erase a checked chapter 13 program, specializing every generic function.
-pub fn erase(checked: &Checked13<'_>, threads: usize) -> Result<Program> {
-    erase_with(checked, Specialization::AlwaysSpecialize, threads)
+/// Erase a checked chapter 13 program for `target`, specializing every
+/// generic function.
+pub fn erase(
+    checked: &Checked13<'_>,
+    target: proverb_target::Target,
+    threads: usize,
+) -> Result<Program> {
+    erase_with(checked, target, Specialization::AlwaysSpecialize, threads)
 }
 
-/// Erase a checked chapter 13 program, compiling each instance of a generic
+/// Erase a checked chapter 13 program for `target`, compiling each instance
+/// of a generic
 /// function as `policy` says, and lowering functions on `threads` threads
 /// (0: as many as the machine has). The output is the same for every thread
 /// count.
 pub fn erase_with(
     checked: &Checked13<'_>,
+    target: proverb_target::Target,
     policy: Specialization,
     threads: usize,
 ) -> Result<Program> {
-    let cx = Cx::new(checked.program)?;
+    let cx = Cx::new(checked.program, target)?;
     link::link(&cx, policy, threads)
 }
 

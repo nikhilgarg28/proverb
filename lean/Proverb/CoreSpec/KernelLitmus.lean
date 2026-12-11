@@ -1325,7 +1325,24 @@ def dropCases : List TraitCase :=
     drop "a value of a ?Discard type parameter dropped" (ignoreSig true) (ignoreBody) "core.ctx.drop",
     drop "a value of a plain type dropped" (ignoreSig false u8) (ignoreBody u8) "core.ctx.drop",
     drop "a drop with a bound on its parameter" (ignoreSig false) (ignoreBody) "core.check.prim"
-      (prim := { dropPrimSig with typeParams := [{ name := "T", bounds := ["Flag"] }] }) ]
+      (prim := { dropPrimSig with typeParams := [{ name := "T", bounds := ["Flag"] }] }),
+    wrapper "a type with a Drop implementation holding a !Discard field dropped" true "ok",
+    wrapper "a type with no Drop implementation holding a !Discard field dropped" false "core.ctx.drop" ]
+where
+  /-- `#[derive(!Discard)] struct Ticket { id: u8 }` inside `struct Auto { t:
+  Ticket }`, with or without `impl Drop for Auto`: a type with a `Drop`
+  implementation is `Discard` whatever its fields are
+  (`values.drop.discharges`), so `drop<Auto>` exists. -/
+  wrapper (name : String) (hasDrop : Bool) (expect : String) : TraitCase :=
+    let auto : Ty := .named "Auto" [] []
+    let ticket : StructDecl := { name := "Ticket", fields := [("id", u8)], linear := true }
+    let autoDecl : StructDecl :=
+      { name := "Auto", fields := [("t", .named "Ticket" [] [])], drop := if hasDrop then some "auto_drop" else none }
+    let autoDrop : Sig := { params := [("self", .mut, auto)], ret := .owned (.tuple []), dropDef := true }
+    { name, structs := [ticket, autoDecl]
+      fns := [("pair_get", pairGetSig), ("drop", dropPrimSig)] ++ (if hasDrop then [("auto_drop", autoDrop)] else [])
+      bodies := [("pair_get", pairGetBody)] ++ (if hasDrop then [("auto_drop", .ret (.const .unit) [])] else [])
+      sig := { params := [("x", .val, auto)], ret := .owned (.tuple []) }, body := ignoreBody auto, expect }
 
 /-- Consuming arms (RFC 0034, `core.check.case`): `enum GOpt<T> { None,
 Some(T) }` dropped by a `case` whose every arm has a binder list, and
