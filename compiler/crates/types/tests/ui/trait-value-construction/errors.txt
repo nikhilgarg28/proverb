@@ -1,0 +1,48 @@
+error[P0254]: `Any(..)` needs an expected trait value type
+  --> app/main.prvb:78:14
+   |
+78 |     let _v = Any(h);
+   |              ^^^ which trait value type is not known here
+   |
+   = bare `Any` builds the trait value type expected where it is written: by a type annotation, a declaration, a parameter or a function's result
+help: write the type: `Any<|S: B| -> Body>(..)`, or annotate the binding
+
+error[P0225]: `Quiet` does not implement `Show`
+  --> app/main.prvb:83:5
+   |
+83 |     AnyShow(h)
+   |     ^^^^^^^^^^ `Quiet` is hidden as `S`
+   |
+   = a value of `Any<|S: Show| -> Holder<S>>` hides a type that satisfies the bound of `S`
+help: hide a type that satisfies the bound, or build a different trait value type
+
+error[P0225]: `Ticket` is linear, and the hidden type is `Discard`
+  --> app/main.prvb:87:5
+   |
+87 |     AnyShow(h)
+   |     ^^^^^^^^^^ `Ticket` is hidden as `S`
+   |
+   = a value of `Any<|S: Show| -> Holder<S>>` hides a type that satisfies the bound of `S`
+help: hide a type that may be dropped, or write `?Discard` in the bound of `S`
+
+error[P0225]: `Item` of `Point` is `u32`, and the trait value type requires `u64`
+  --> app/main.prvb:95:5
+   |
+95 |     Any(h)
+   |     ^^^^^^ `Point` is hidden as `S`
+   |
+   = `Any<|S: Source<Item = u64>| -> Holder<S>>` hides a type whose `Item` is `u64`
+help: hide a type whose associated type is the one required
+
+error[P0200]: expected `Holder<_>`, found `Point`
+  --> app/main.prvb:99:13
+   |
+99 |     AnyShow(p)
+   |             ^ this is `Point`
+
+error[P0201]: a trait value is built from one value, and 2 are given
+   --> app/main.prvb:103:12
+    |
+103 |     AnyShow(h, g)
+    |            ^^^^^^ 2 given
+
