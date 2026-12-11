@@ -13,8 +13,7 @@ trees: 388
 1: a call of a runtime function in logical code
 1: a call whose implementations this stage did not find
 1: a permission this stage did not type
-1: a type of the standard library's permissions
-1: a value whose model is not computed yet
+1: a proposition with its ways to prove it
 1: an assignment to something that is not a local or field
 1: an index of a value that is not a place
 1: an index that is not a parameter in scope
