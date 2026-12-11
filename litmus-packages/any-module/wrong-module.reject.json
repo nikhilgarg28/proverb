@@ -1,0 +1,15 @@
+{
+  "question": "Is `Any` declared in `std::marker`?",
+  "spec": [
+    "mod.std.builtin"
+  ],
+  "rfc": "0059",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::marker::Any;\n\nfn none() {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Any`"
+  }
+}

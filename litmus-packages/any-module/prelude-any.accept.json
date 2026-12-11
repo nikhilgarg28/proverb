@@ -1,0 +1,11 @@
+{
+  "question": "Is `Any` usable in a file with no import?",
+  "spec": [
+    "mod.prelude"
+  ],
+  "rfc": "0059",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\n\nfn total(v: Any<|S: Show| -> Box<S>>) -> u32 {\n    let Any(b) = v;\n    b.show()\n}\n"
+  }
+}
