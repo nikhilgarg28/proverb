@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/proverb.toml": "[package]\nname = \"app\"\n",
-    "app/main.prvb": "struct S {}\nimpl S { logic fn zero(n: Nat) -> Prop { n === 0 } fn test() { let mut x: u32 = 0; rewrite Self::zero(x) => (x === 0) using prove!(Self::zero(x) === unfold!(Self::zero(x))); x = 1; prove(Self::zero(x)); } }\n"
+    "app/main.prvb": "struct S {}\nimpl S { logic fn zero(n: Nat) -> Prop { n === 0 } fn test() { let mut x: u32 = 0; rewrite Self::zero(x) => (x === 0) using unfold!(Self::zero(x)); x = 1; prove(Self::zero(x)); } }\n"
   },
   "error": {
     "path": "app/main.prvb",

@@ -551,7 +551,7 @@ fn block_like(k: K) -> bool {
 }
 
 /// The expressions directly inside a node.
-fn exprs(n: Node<'_>) -> Vec<Node<'_>> {
+pub(crate) fn exprs(n: Node<'_>) -> Vec<Node<'_>> {
     n.children().filter(|c| is_expr(c.kind())).collect()
 }
 
