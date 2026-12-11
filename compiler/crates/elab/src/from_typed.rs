@@ -722,6 +722,9 @@ pub struct Unsupported {
     /// Not a form left for later but a proof the search does not find
     /// (`elab.hole`), in a logic fn of this file.
     pub unproved: Option<Unproved>,
+    /// Not a form left for later but a compiler bug: an invariant
+    /// elaboration relies on did not hold (P0907).
+    pub internal: bool,
 }
 
 /// A proof of a logic fn's `needs` that no fact in scope gives.
@@ -753,6 +756,7 @@ impl fmt::Display for Unsupported {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.unproved {
             Some(_) => write!(f, "{}", Unproved::MESSAGE),
+            None if self.internal => write!(f, "{}", self.construct),
             None => write!(f, "{} is not supported yet", self.construct),
         }
     }
@@ -765,6 +769,18 @@ fn unsupported<T>(node: t::NodeId, construct: &'static str) -> R<T> {
         node,
         construct,
         unproved: None,
+        internal: false,
+    })
+}
+
+/// A compiler bug (P0907): `invariant`, which elaboration relies on, did
+/// not hold here.
+fn bug<T>(node: t::NodeId, invariant: &'static str) -> R<T> {
+    Err(Unsupported {
+        node,
+        construct: invariant,
+        unproved: None,
+        internal: true,
     })
 }
 
@@ -876,7 +892,7 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             if !f.attrs.trusted || f.body.is_some() {
                 return unsupported(d.node, "a bound rule that is not trusted or has a body");
             }
-            let sig = tys.bound_rule(f, &names)?;
+            let sig = tys.step_sig(f, &names, true)?;
             if same_rule(&sig, core).is_err() {
                 return unsupported(d.node, "a rule whose signature is not Core's");
             }
@@ -1623,6 +1639,7 @@ pub(crate) fn fill_definitions(
                     Unsupported {
                         node: t::NodeId(0),
                         construct: "a logic fn using one whose proofs are not found",
+                        internal: false,
                         unproved: None,
                     },
                 ));
@@ -1659,6 +1676,7 @@ pub(crate) fn fill_definitions(
                     Err(Unsupported {
                         node: h.map(|h| h.node).unwrap_or(node),
                         construct: "a proof",
+                        internal: false,
                         unproved: Some(Unproved {
                             file,
                             callee: h.map(|h| h.callee.clone()).unwrap_or_default(),
@@ -1761,6 +1779,7 @@ pub(crate) fn fill_definitions(
                             Unsupported {
                                 node,
                                 construct: "a power whose recursion equations are not shown",
+                                internal: false,
                                 unproved: None,
                             },
                         )),
@@ -1809,6 +1828,7 @@ pub(crate) fn fill_definitions(
                     Unsupported {
                         node: h.map(|h| h.node).unwrap_or(node),
                         construct: "a proof",
+                        internal: false,
                         unproved: Some(Unproved {
                             file,
                             callee: h.map(|h| h.callee.clone()).unwrap_or_default(),
@@ -1818,6 +1838,7 @@ pub(crate) fn fill_definitions(
                 holes::Unfilled::Form => Unsupported {
                     node,
                     construct: "a contract whose proofs stand under this form",
+                    internal: false,
                     unproved: None,
                 },
             })
@@ -1928,6 +1949,7 @@ fn not_admitted() -> Unsupported {
     Unsupported {
         node: t::NodeId(0),
         construct: "a logic fn the kernel does not admit",
+        internal: false,
         unproved: None,
     }
 }
@@ -2311,6 +2333,25 @@ impl Types<'_> {
             t::Ty::Ptr(e) => c::Ty::Ptr {
                 target: Box::new(self.ty(node, *e)?),
             },
+            // A deed's Core type comes from the binding that introduced it:
+            // a rule's `gives`, a `needs` or `gives` entry, an annotated
+            // `let`. One the typed tree inferred has no index terms, and
+            // lowering it would guess them.
+            t::Ty::Adt { path, indices, .. }
+                if self
+                    .env
+                    .bound
+                    .get(self.d.path_of(*path))
+                    .is_some_and(|c| c == "Deed") =>
+            {
+                if indices.is_empty() {
+                    return bug(
+                        node,
+                        "a permission's type was lowered from where it was inferred",
+                    );
+                }
+                return unsupported(node, "a permission type");
+            }
             t::Ty::Adt { path, .. }
                 if self.env.logical_adts.contains_key(self.d.path_of(*path)) =>
             {
@@ -2419,13 +2460,15 @@ impl Types<'_> {
             .collect()
     }
 
-    /// A std rule bound to one of Core's trusted rules by language item
-    /// (`deed.create` and the others), as Core states its rules: the
-    /// charter and its `Charter` witness, then the logical generics and
-    /// the logical parameters, each a generic, leaving out those the
-    /// signature never names; proofs and permissions taken are `needs`,
-    /// the result's parts are `gives`, and it returns nothing.
-    fn bound_rule(&self, f: &t::FnDecl, names: &[String]) -> R<c::FnSig> {
+    /// A permission step (`fn.erase`) as Core states its trusted rules:
+    /// each type parameter's model and its bounds' witnesses, then the
+    /// logical generics and the logical parameters, each a generic;
+    /// proofs and permissions taken are `needs`, the result's parts are
+    /// `gives`, and it returns nothing. A std rule bound to one of Core's
+    /// (`deed.create` and the others) leaves out the generics its
+    /// signature never names, as Core's rules do: nothing at a call could
+    /// give them.
+    fn step_sig(&self, f: &t::FnDecl, names: &[String], bound: bool) -> R<c::FnSig> {
         let node = self.d.node;
         let mut generic = vec![];
         for q in &f.type_params {
@@ -2441,7 +2484,7 @@ impl Types<'_> {
                     continue;
                 };
                 if !b.args.is_empty() || !iface.assocs.is_empty() {
-                    return unsupported(node, "a bound rule with a bound of arguments");
+                    return unsupported(node, "a permission step with a bound of arguments");
                 }
                 generic.push((
                     c::kernel::dict_name(&q.name, &self.core_name(tr)),
@@ -2457,8 +2500,11 @@ impl Types<'_> {
             }
         }
         let (proofs, values) = proof_params(self.d, f);
-        let logical = contract_locals(self.d, f);
-        let modeled: Vec<t::LocalId> = values.iter().map(|p| p.local).collect();
+        // a step's parameters are logical values (and permissions, which
+        // no term names), each a generic or a `needs` entry
+        let mut logical = contract_locals(self.d, f);
+        logical.extend(values.iter().map(|p| p.local));
+        let modeled: Vec<t::LocalId> = vec![];
         for (x, default) in &f.generic {
             if default.is_some() {
                 return unsupported(node, "a default for a generic logical parameter");
@@ -2484,7 +2530,10 @@ impl Types<'_> {
                     after: None,
                 });
             } else if p.mode != t::Mode::Val {
-                return unsupported(node, "a bound rule taking a logical value by reference");
+                return unsupported(
+                    node,
+                    "a permission step taking a logical value by reference",
+                );
             } else {
                 generic.push((names[p.local.0 as usize].clone(), ty));
             }
@@ -2501,7 +2550,7 @@ impl Types<'_> {
             });
         }
         if !f.needs.is_empty() || !f.gives.is_empty() {
-            return unsupported(node, "a bound rule with its own `needs` or `gives`");
+            return unsupported(node, "a permission step with its own `needs` or `gives`");
         }
         let parts: Vec<t::LocalId> = match f.result {
             Some(l) => vec![l],
@@ -2534,8 +2583,11 @@ impl Types<'_> {
                 || needs.iter().any(|n| lt(&n.ty))
                 || gives.iter().any(|(_, t)| lt(t))
         };
-        let kept: Vec<(String, c::LogicalTy)> =
-            generic.iter().filter(|(x, _)| named(x)).cloned().collect();
+        let kept: Vec<(String, c::LogicalTy)> = generic
+            .iter()
+            .filter(|(x, _)| !bound || named(x))
+            .cloned()
+            .collect();
         Ok(c::FnSig {
             type_params: vec![],
             generic: kept,
@@ -2558,6 +2610,9 @@ impl Types<'_> {
 
     fn sig(&self, f: &t::FnDecl, names: &[String]) -> R<(c::FnSig, Vec<holes::Hole>)> {
         let node = self.d.node;
+        if f.attrs.erased {
+            return Ok((self.step_sig(f, names, false)?, vec![]));
+        }
         // A trusted std fn with no body stays a Core fn with no body, as it
         // was before the typed tree said which are trusted; those bound to
         // Core's own rules never reach here.
