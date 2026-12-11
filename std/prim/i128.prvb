@@ -126,12 +126,12 @@ impl i128 {
             && (o <==> self * pow2(n) < 0 - pow(2, 127) || self * pow2(n) >= pow(2, 127))));
     #[attr(Lang { item: "intrinsic.shr.wrapping.i128" })]
     pub fn wrapping_shr(self, n: u32) -> (r: i128)
-        gives(@(r === (self - ((self % pow2(n) + pow2(n)) % pow2(n))) / pow2(n)));
+        gives(@(r === self >> n));
     pub fn checked_shr(self, n: u32) -> (r: Option<i128>)
-        gives(@(match r { Some(v) => v === (self - ((self % pow2(n) + pow2(n)) % pow2(n))) / pow2(n), None => false }))
+        gives(@(match r { Some(v) => v === self >> n, None => false }))
     { .. }
     pub fn overflowing_shr(self, n: u32) -> (r: i128, o: bool)
-        gives(@(r === (self - ((self % pow2(n) + pow2(n)) % pow2(n))) / pow2(n) && o === false))
+        gives(@(r === self >> n && o === false))
     { .. }
 
     // Bits (`ops.int.bit-methods`).
