@@ -33,7 +33,15 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libllvm19
       - name: Test
         working-directory: ${{ steps.validation.outputs.root }}/compiler
-        run: cargo test --workspace
+        # Test programs that abort must not be core-dumped: the runner pipes
+        # dumps to systemd-coredump (which ignores `ulimit -c 0`), and dumping
+        # a sanitized program (its shadow memory) can outlast a run's 10 s
+        # deadline.
+        run: |
+          echo "core dumps were: $(cat /proc/sys/kernel/core_pattern), limit $(ulimit -c)"
+          sudo sysctl -q -w kernel.core_pattern=core
+          ulimit -c 0
+          cargo test --workspace
       - name: Repository checks
         working-directory: compiler
         run: cargo xtask check
