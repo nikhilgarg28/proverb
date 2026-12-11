@@ -48,6 +48,7 @@ pub const PRELUDE: &[(&str, &str)] = &[
     ("Discard", "marker"),
     ("Drop", "marker"),
     ("Logical", "marker"),
+    ("Closed", "marker"),
     ("PartialEq", "cmp"),
     ("Eq", "cmp"),
     ("PartialOrd", "cmp"),
@@ -118,6 +119,8 @@ pub const BUILTIN: &[(&str, &str, Standing)] = &[
     ("Globals", "perm", Standing::Family),
     // the trait value type former (`gen.any.type`, `syntax.any.type`)
     (ANY.0, ANY.1, Standing::TypeAndConstructor),
+    // the class of closed types and values (`gen.any.closed`)
+    ("Closed", "marker", Standing::Trait),
 ];
 
 /// The trait value type former and the module of `std` that declares it.
