@@ -2479,8 +2479,14 @@ partial def prefixExpr (n : Nat) (exp : Option Ty) : B Ty := do
     return .logicInt
   match op with
   | "*" =>
-    let _ ← expr inner none
-    return .unknown
+    -- through `Deref`, the library's (`ops.deref`): a built-in type
+    -- implements none
+    let t ← expr inner none
+    match ← shallow t with
+    | .int _ | .float _ | .bool | .char | .str | .tuple _ | .array _ _ | .slice _ =>
+      report "P0206" n
+      return .error
+    | _ => return .unknown
   | "-" =>
     -- a negative number is one literal
     let t ← if f.kind inner == "Lit" then literal inner exp true else expr inner exp
