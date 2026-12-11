@@ -1,0 +1,9 @@
+[package]
+name = "proverb-store"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+description = "Stored compiler artifacts: a sectioned container file and a shared term store read in place"
+
+[dependencies]
+memmap2 = "0.9"
