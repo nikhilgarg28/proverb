@@ -777,7 +777,10 @@ impl Serialize for Bound {
         if self.args.is_empty() && self.indices.is_empty() {
             return s.serialize_str(&self.r#trait);
         }
-        let mut st = s.serialize_struct("Bound", 3)?;
+        // the number of fields written: a format that writes the count
+        // first (MessagePack) reads exactly that many
+        let len = 1 + usize::from(!self.args.is_empty()) + usize::from(!self.indices.is_empty());
+        let mut st = s.serialize_struct("Bound", len)?;
         st.serialize_field("trait", &self.r#trait)?;
         if !self.args.is_empty() {
             st.serialize_field("args", &self.args)?;
