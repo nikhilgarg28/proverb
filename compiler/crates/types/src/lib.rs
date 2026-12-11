@@ -129,6 +129,7 @@ pub fn check(resolved: &Resolved, threads: usize) -> Checked {
         false,
         proverb_target::Target::host(),
         None,
+        true,
     )
     .0
 }
@@ -142,6 +143,7 @@ pub fn check_with_locals(resolved: &Resolved, threads: usize) -> Checked {
         true,
         proverb_target::Target::host(),
         None,
+        true,
     )
     .0
 }
@@ -153,7 +155,21 @@ pub fn check_for_target(
     locals: bool,
     target: proverb_target::Target,
 ) -> Checked {
-    run(resolved, threads, locals, target, None).0
+    run(resolved, threads, locals, target, None, true).0
+}
+
+/// `check_for_target`, leaving the bodies of the standard library's
+/// functions, implementations and structs unchecked when it is loaded beside
+/// other packages: their signatures are read as usual, and no body's check
+/// depends on another's, so what is found in the other packages is the
+/// same. For callers that read nothing of the standard library's bodies.
+pub fn check_beside_checked_std(
+    resolved: &Resolved,
+    threads: usize,
+    locals: bool,
+    target: proverb_target::Target,
+) -> Checked {
+    run(resolved, threads, locals, target, None, false).0
 }
 
 /// Reuse clean declaration shards and body checks. Diagnostics are always
@@ -165,7 +181,7 @@ pub fn check_with_cache(
     cache: &dyn replay::SourceCache,
     verify: bool,
 ) -> (Checked, SourceReuse) {
-    run(resolved, threads, true, target, Some((cache, verify)))
+    run(resolved, threads, true, target, Some((cache, verify)), true)
 }
 
 #[derive(Default)]
@@ -186,7 +202,11 @@ fn run(
     locals: bool,
     target: proverb_target::Target,
     cache: Option<(&dyn replay::SourceCache, bool)>,
+    std_bodies: bool,
 ) -> (Checked, SourceReuse) {
+    // whether a body is left unchecked: one of the standard library's,
+    // when the caller reads none of them
+    let skipped = |file: FileId| !std_bodies && resolved.world.beside_std(file);
     let verify = cache.is_some_and(|(_, verify)| verify);
     let cache = cache.map(|(cache, _)| cache);
     // every declaration's identity: what stored results are filed under
@@ -251,6 +271,9 @@ fn run(
         let mut text: Option<replay::Revision> = None;
         let mut body = || {
             let id = FnId(i as u32);
+            if skipped(sigs.fns[i].file) {
+                return (check::FnResult::default(), None);
+            }
             let Some((cache, revisions)) = incremental else {
                 return (check::check_fn(&cx, id), None);
             };
@@ -376,6 +399,11 @@ fn run(
         (result, status, used, text)
     });
     let associated_results = in_parallel(sigs.impls.len(), threads, |i| {
+        if skipped(sigs.impls[i].file) {
+            return (0..sigs.impls[i].associated.len())
+                .map(|_| check::FnResult::default())
+                .collect();
+        }
         (0..sigs.impls[i].associated.len())
             .map(|k| check::check_associated(&cx, ImplId(i as u32), k))
             .collect::<Vec<_>>()
@@ -383,6 +411,9 @@ fn run(
     let mut struct_items: Vec<ItemId> = sigs.adts.keys().copied().collect();
     struct_items.sort_by_key(|id| id.0);
     let struct_results = in_parallel(struct_items.len(), threads, |i| {
+        if skipped(sigs.adts[&struct_items[i]].file) {
+            return check::FnResult::default();
+        }
         check::check_struct(&cx, struct_items[i])
     });
     let mut files: Vec<FileTypes> = resolved
