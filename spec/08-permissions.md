@@ -149,7 +149,7 @@ r[perm.state.why]
 An index names what must stay fixed and must survive being moved through
 generic code: an address, a lifetime, an arena. State is what an operation
 may change through a `&mut` borrow of the permission. A write changes
-`final(deed).value` and leaves the type alone.
+`final!(deed).value` and leaves the type alone.
 
 r[perm.state.choose]
 Two permissions of one type may differ in state. A function says which it
@@ -166,7 +166,7 @@ perm Budget(pool: PoolId) {
 
 fn spend(pool: &Pool, k: u32)
     needs(b: &mut Budget(pool.id), @(b.left >= k))
-    gives(@(final(b).left === b.left - k))
+    gives(@(final!(b).left === b.left - k))
 
 spend(&pool, 5);                  // one Budget in scope: found, then b.left >= 5 is checked
 spend(&pool, 5) # (&mut b2);      // two in scope: the caller chooses

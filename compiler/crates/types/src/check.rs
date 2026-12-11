@@ -370,6 +370,19 @@ impl CallImpl {
     }
 }
 
+/// The trait and member an operator calls on a type that compares through
+/// its own implementation (`ops.trait.compare`): `==` and `!=` call `eq`
+/// (`!=` negating it), `<`, `<=`, `>`, `>=` call `lt`, `le`, `gt`, `ge`.
+fn comparison_member(op: &str) -> (&'static str, &'static str) {
+    match op {
+        "<" => ("PartialOrd", "lt"),
+        "<=" => ("PartialOrd", "le"),
+        ">" => ("PartialOrd", "gt"),
+        ">=" => ("PartialOrd", "ge"),
+        _ => ("PartialEq", "eq"),
+    }
+}
+
 /// Whether every implementation named is one of `count`.
 fn retain_implementations(into: &mut Vec<ImplId>, selected: impl IntoIterator<Item = ImplId>) {
     for id in selected {
@@ -3012,9 +3025,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
         for (node, group, span, ty) in std::mem::take(&mut self.comparisons) {
             let op = &self.text[span.start as usize..span.end as usize];
             let ordered = !matches!(op, "==" | "!=");
+            // the member an operator calls on a type with its own
+            // implementation (`ops.trait.compare`)
+            let (interface, name) = comparison_member(op);
             if self.cx.locals
-                && !ordered
-                && let Some(member) = self.bounded_eq_member(ty)
+                && let Some(member) = self.bounded_comparison_member(ty, interface, name)
             {
                 comparison_calls.push((node, member, vec![self.final_type(ty)]));
                 continue;
@@ -3024,8 +3039,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             if comparable {
                 retain_implementations(&mut implementations, selected);
                 if self.cx.locals
-                    && !ordered
-                    && let Some(member) = implementation.and_then(|id| self.nominal_eq_member(id))
+                    && let Some(member) = implementation
+                        .and_then(|id| self.nominal_comparison_member(id, interface, name))
                 {
                     let receiver = self.final_type(ty);
                     if comparison_receivers.insert(receiver) {
@@ -7888,7 +7903,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    fn nominal_eq_member(&self, implementation: ImplId) -> Option<FnId> {
+    fn nominal_comparison_member(
+        &self,
+        implementation: ImplId,
+        interface: &str,
+        name: &str,
+    ) -> Option<FnId> {
         let sigs = self.cx.sigs;
         let header = &sigs.impls[implementation.0 as usize];
         let Some((Def::Item(trait_id), _)) = header.interface else {
@@ -7899,7 +7919,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .reader
             .resolved()
             .world
-            .is_std_item(trait_id, "cmp", "PartialEq")
+            .is_std_item(trait_id, "cmp", interface)
             || !header.interface_args.as_ref().is_some_and(Vec::is_empty)
         {
             return None;
@@ -7911,20 +7931,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .copied()
             .find(|id| {
                 let f = &sigs.fns[id.0 as usize];
-                f.name == "eq" && f.generics.len() == 1
+                f.name == name && f.generics.len() == 1
             })
     }
 
-    fn bounded_eq_member(&mut self, ty: Ty) -> Option<FnId> {
+    fn bounded_comparison_member(&mut self, ty: Ty, interface: &str, name: &str) -> Option<FnId> {
         if !matches!(self.kind(ty), Kind::Param(_) | Kind::Associated(..)) {
             return None;
         }
         let world = self.cx.reader.std();
-        self.bound_methods(ty, "eq")
+        self.bound_methods(ty, name)
             .into_iter()
             .find(|(id, bound)| {
                 bound.arguments.is_empty()
-                    && world.is_std_item(bound.interface, "cmp", "PartialEq")
+                    && world.is_std_item(bound.interface, "cmp", interface)
                     && self.cx.sigs.fns[id.0 as usize].generics.len() == 1
             })
             .map(|(id, _)| id)
