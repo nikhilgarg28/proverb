@@ -453,6 +453,7 @@ impl Not for i128 {
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
+        let ok = prove!(Self::not_ok(self) === unfold!(Self::not_ok(self)));
         let value = prove!(Self::not_value(self) === unfold!(Self::not_value(self)));
         !self
     }
@@ -978,6 +979,7 @@ impl Not for i16 {
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
+        let ok = prove!(Self::not_ok(self) === unfold!(Self::not_ok(self)));
         let value = prove!(Self::not_value(self) === unfold!(Self::not_value(self)));
         !self
     }
@@ -1503,6 +1505,7 @@ impl Not for i32 {
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
+        let ok = prove!(Self::not_ok(self) === unfold!(Self::not_ok(self)));
         let value = prove!(Self::not_value(self) === unfold!(Self::not_value(self)));
         !self
     }
@@ -2028,6 +2031,7 @@ impl Not for i64 {
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
+        let ok = prove!(Self::not_ok(self) === unfold!(Self::not_ok(self)));
         let value = prove!(Self::not_value(self) === unfold!(Self::not_value(self)));
         !self
     }
@@ -2553,6 +2557,7 @@ impl Not for i8 {
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
+        let ok = prove!(Self::not_ok(self) === unfold!(Self::not_ok(self)));
         let value = prove!(Self::not_value(self) === unfold!(Self::not_value(self)));
         !self
     }
@@ -3078,6 +3083,7 @@ impl Not for isize {
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
+        let ok = prove!(Self::not_ok(self) === unfold!(Self::not_ok(self)));
         let value = prove!(Self::not_value(self) === unfold!(Self::not_value(self)));
         !self
     }
@@ -3567,6 +3573,7 @@ impl Not for u128 {
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
+        let ok = prove!(Self::not_ok(self) === unfold!(Self::not_ok(self)));
         let value = prove!(Self::not_value(self) === unfold!(Self::not_value(self)));
         !self
     }
@@ -4053,6 +4060,7 @@ impl Not for u16 {
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
+        let ok = prove!(Self::not_ok(self) === unfold!(Self::not_ok(self)));
         let value = prove!(Self::not_value(self) === unfold!(Self::not_value(self)));
         !self
     }
@@ -4539,6 +4547,7 @@ impl Not for u32 {
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
+        let ok = prove!(Self::not_ok(self) === unfold!(Self::not_ok(self)));
         let value = prove!(Self::not_value(self) === unfold!(Self::not_value(self)));
         !self
     }
@@ -5025,6 +5034,7 @@ impl Not for u64 {
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
+        let ok = prove!(Self::not_ok(self) === unfold!(Self::not_ok(self)));
         let value = prove!(Self::not_value(self) === unfold!(Self::not_value(self)));
         !self
     }
@@ -5511,6 +5521,7 @@ impl Not for u8 {
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
+        let ok = prove!(Self::not_ok(self) === unfold!(Self::not_ok(self)));
         let value = prove!(Self::not_value(self) === unfold!(Self::not_value(self)));
         !self
     }
@@ -5997,6 +6008,7 @@ impl Not for usize {
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
+        let ok = prove!(Self::not_ok(self) === unfold!(Self::not_ok(self)));
         let value = prove!(Self::not_value(self) === unfold!(Self::not_value(self)));
         !self
     }
