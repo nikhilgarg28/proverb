@@ -60,10 +60,16 @@ jobs:
       - name: Install LLVM runtime
         if: steps.validation.outputs.skip_implementation != 'true'
         run: sudo apt-get update && sudo apt-get install -y libllvm19
+      - uses: taiki-e/install-action@v2
+        if: steps.validation.outputs.skip_implementation != 'true'
+        with:
+          tool: cargo-nextest
+      # Every test binary side by side (compiler/.config/nextest.toml). The
+      # workspace has no doctests, so this runs every test `cargo test` does.
       - name: Test
         if: steps.validation.outputs.skip_implementation != 'true'
         working-directory: ${{ steps.validation.outputs.root }}/compiler
-        run: cargo test --workspace
+        run: cargo nextest run --workspace --profile ci
       - name: Repository checks
         working-directory: compiler
         run: cargo xtask check
