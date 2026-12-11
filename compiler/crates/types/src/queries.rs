@@ -425,16 +425,43 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         trait_scope: bool,
     ) -> Result<core::TraitApplication> {
         self.require(Dependency::Trait(a.interface));
+        // a bound written with logical arguments (`T: Tagged<a>`) holds them
+        // in place: they are its indices
+        let generics = self
+            .sigs
+            .traits
+            .get(&a.interface)
+            .map_or(&[][..], |t| &t.generics[..]);
+        let (mut types, mut indices) = (Vec::new(), Vec::new());
+        if generics.len() == a.arguments.len()
+            && generics.iter().any(|g| g.kind == GenericKind::Logical)
+        {
+            for (g, &t) in generics.iter().zip(&a.arguments) {
+                if g.kind == GenericKind::Logical {
+                    indices.push(self.index_term(t, trait_scope)?);
+                } else {
+                    types.push(self.encode(t, trait_scope)?);
+                }
+            }
+        } else {
+            for &t in &a.arguments {
+                types.push(self.encode(t, trait_scope)?);
+            }
+        }
         Ok(core::TraitApplication {
             name: trait_name(a.interface),
             receiver: self.encode(a.receiver, trait_scope)?,
-            types: a
-                .arguments
-                .iter()
-                .map(|t| self.encode(*t, trait_scope))
-                .collect::<Result<_>>()?,
-            indices: vec![],
+            types,
+            indices,
         })
+    }
+    /// An opaque logical index (`k: Lifetime`): a parameter or a scope's key.
+    fn index_term(&self, t: Ty, trait_scope: bool) -> Result<core::Term> {
+        match self.store.read_kind(t) {
+            Kind::Param(index) => Ok(core::Term::Var(parameter(trait_scope, index))),
+            Kind::ScopedIndex(scope, actual) => Ok(scope_term(scope, actual)),
+            _ => Err("unrepresented source logical index".into()),
+        }
     }
     fn bounds(
         &mut self,
@@ -504,10 +531,22 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             return Err("unrepresented trait Self requirement".into());
         }
         self.generic_bounds(t.file, &t.generics)?;
-        if t.generics.iter().any(|p| p.kind != GenericKind::Type) {
+        // an opaque logical parameter (`trait Tagged<by: AllocId>`) is an
+        // index of the trait, outside selection; no other is represented
+        if t.generics
+            .iter()
+            .any(|p| p.kind != GenericKind::Type && p.opaque_index.is_none())
+        {
             return Err("unrepresented indexed trait declaration".into());
         }
         let ps = parameters(&t.generics, false)?;
+        let trait_indices = t
+            .generics
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.opaque_index.is_some())
+            .map(|(i, _)| parameter(false, i as u32))
+            .collect();
         let bounds = self.bounds(&t.bounds, true)?;
         let mut associated = vec![];
         for a in t.associated.iter().filter(|a| !a.logical) {
@@ -545,7 +584,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             logical_self_snapshot: false,
             name: trait_name(id),
             parameters: ps,
-            indices: vec![],
+            indices: trait_indices,
             bounds,
             associated,
             members: vec![],
@@ -584,7 +623,15 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             let app = imp
                 .application()
                 .ok_or("unrepresented implementation head")?;
-            let app = self.application(&app, false)?;
+            let mut app = self.application(&app, false)?;
+            // its head's logical arguments, kept apart from its types
+            if app.indices.is_empty() {
+                app.indices = imp
+                    .interface_indices
+                    .iter()
+                    .map(|&t| self.index_term(t, false))
+                    .collect::<Result<_>>()?;
+            }
             let bounds = self.bounds(&imp.bounds, false)?;
             let mut associated = vec![];
             for a in &imp.associated {

@@ -113,6 +113,10 @@ pub struct TyParam {
 pub struct TraitRef {
     pub r#trait: PathId,
     pub args: Vec<TyId>,
+    /// Its logical arguments, at the trait's opaque index parameters
+    /// (`Tagged<a>`, `types.logical.opaque`): terms, outside selection.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub indices: Vec<TermId>,
     /// `Trait<.., N = U>`: each associated type the bound fixes, by name,
     /// in the order written.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -285,6 +289,12 @@ pub struct PermDecl {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TraitDecl {
     pub type_params: Vec<TyParam>,
+    /// Its opaque index parameters (`trait Tagged<by: AllocId>`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub indices: Vec<LogicalParam>,
+    /// One local per index, in order, which the terms of its types read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locals: Vec<LocalDecl>,
     /// Its `where` predicates on types other than its parameters.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub wheres: Vec<WhereBound>,
@@ -441,6 +451,10 @@ pub enum ImplRef {
     Impl {
         path: PathId,
         args: Vec<TyId>,
+        /// Its arguments at its opaque index parameters
+        /// (`types.logical.opaque`), which `args` leaves out.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        indices: Vec<TermId>,
         impls: Vec<ImplRef>,
     },
     /// A bound in scope, or one it implies: the requirement as met, in the

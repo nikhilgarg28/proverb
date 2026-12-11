@@ -20,6 +20,7 @@ gen-assoc/definition-names-itself.reject.prvb: P0236
 gen-assoc/definitions-name-each-other.reject.prvb: P0236 P0236
 gen-assoc/linear-item-undeclared.reject.prvb: P0225
 gen-assoc/two-bounds-two-types.reject.prvb: P0200
+gen-impl/identity-differs.reject.prvb: P0225
 gen-impl/overlapping.reject.prvb: P0235
 gen-instance/argument-not-copy.reject.prvb: P0225
 gen-instance/unequal-keys-miss-bound.reject.prvb: P0225
