@@ -85,6 +85,29 @@ def nestBody : S :=
     (.var "q" (gpair T) (.assign (loc "q") (call "id" [gpair T] [.val (.move (loc "p"))])
       (.ret (.move (loc "q")) []))))
 
+/-- `fn gfirst<T>(p: &GPair<T>) -> &T { p.a }`: a generic accessor. -/
+def gfirstSig : Sg :=
+  { typeParams := [{ name := "T" }], params := [("p", .shr, gpair T)], ret := .places [(false, T)] }
+def gfirstBody : S := .retPlaces [.field (loc "p") "a"] []
+
+/-- `fn gget_or<T>(o: &GOpt<T>, d: &T) -> &T`: the payload of `Some`, read
+through `o@Some.0`, else `d`. -/
+def ggetOrSig : Sg :=
+  { typeParams := [{ name := "T" }], params := [("o", .shr, gopt T), ("d", .shr, T)]
+    ret := .places [(false, T)] }
+def ggetOrBody : S :=
+  .casePlace false (loc "o") "h"
+    [("None", .retPlaces [loc "d"] []), ("Some", .retPlaces [.field (.payload (loc "o") "Some") "0"] [])]
+
+/-- `fn gval<T: Val>(p: &GPair<T>) -> u32 { let h = gfirst::<T>(p); Val::val(&h) }`:
+a generic body holding a place a generic accessor yields. -/
+def gvalSig : Sg :=
+  { typeParams := [{ name := "T", bounds := ["Val"] }], params := [("p", .shr, gpair T)], ret := .owned u32 }
+def gvalBody : S :=
+  .holdCall "h" { callee := .fn "gfirst", types := [T] } [.shr (loc "p")] [] [] [] <|
+  .var "r" u32 <| .assign (loc "r") (.call { callee := .member "Val" [T] "val" } [.shr (loc "h")] [] [] []) <|
+  .release "h" [] <| .ret (.copy (loc "r")) []
+
 /-- `fn sum<T: Val>(x: &T, y: &T) -> u32 { Val::val(x) + Val::val(y) }` -/
 def sumSig : Sg :=
   { typeParams := [{ name := "T", bounds := ["Val"] }], params := [("x", .shr, T), ("y", .shr, T)]
@@ -298,7 +321,9 @@ def generics : List (String × Sg × S) :=
    ("u8_pass", u8PassSig, .ret (.move (loc "y")) []), ("u8_keep", u8KeepSig, u8KeepBody),
    ("pass_dyn", passDynSig, passDynBody), ("pass_u32", passU32Sig, passU32Body),
    ("keep_dyn", keepDynSig, keepDynBody),
-   ("by_byte", mixAtSig u8, mixAtBody u8 8), ("by_half", mixAtSig u16, mixAtBody u16 16)] ++ droppers
+   ("by_byte", mixAtSig u8, mixAtBody u8 8), ("by_half", mixAtSig u16, mixAtBody u16 16),
+   ("gfirst", gfirstSig, gfirstBody), ("gget_or", ggetOrSig, ggetOrBody), ("gval", gvalSig, gvalBody)]
+  ++ droppers
 
 def withGenerics (P : Program) : Program :=
   let (u8Sig, u8Body) := valFn (.int 8 false false) 10
@@ -424,6 +449,17 @@ def cases : List (String × Ty × S) := [
       (.var "o" (gopt guard) (.assign (loc "o") (.variant (gopt guard) "Some" [.move (loc "g")] [])
         (.var "u" (.tuple []) (.assign (loc "u") (call "drop" [gopt guard] [.val (.move (loc "o"))])
           (.ret (int 7 32 false) []))))))),
+  ("a generic accessor at a concrete type, the place read and released", u64,
+    .var "o" (gopt u64) <| .assign (loc "o") (.variant (gopt u64) "Some" [int 9 64 false] []) <|
+    .var "d" u64 <| .assign (loc "d") (.use (int 1 64 false)) <|
+    .holdCall "h" { callee := .fn "gget_or", types := [u64] } [.shr (loc "o"), .shr (loc "d")] [] [] [] <|
+    .var "r" u64 <| .assign (loc "r") (.use (.copy (loc "h"))) <|
+    .release "h" [] <| .ret (.copy (loc "r")) []),
+  ("a generic body holding a place a generic accessor yields", u32,
+    .var "p" (gpair (.int 8 false false)) <|
+    .assign (loc "p") (call "mk" [.int 8 false false] [.val (int 1 8 false), .val (int 2 8 false)]) <|
+    .var "x" u32 <| .assign (loc "x") (call "gval" [.int 8 false false] [.shr (loc "p")]) <|
+    .ret (.copy (loc "x")) []),
   ("a generic enum with a payload", i64,
     .var "o" (gopt i64) (.assign (loc "o") (.variant (gopt i64) "Some" [int 9 64 true] [])
       (.var "r" i64 (.assign (loc "r") (call "get_or" [i64] [.val (.move (loc "o")), .val (int 1 64 true)])
