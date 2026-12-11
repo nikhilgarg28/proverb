@@ -1803,8 +1803,50 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       | _ => report "P0200" n; return .error
     if let some t := exp then let _ ← unify t .proof
     return .proof
-  -- logical code is not this stage's (TYPES.md), nor are closures
-  | "ClosureExpr" | "TakeExpr" => return .unknown
+  -- `|x: A, ..| e` in logic: a function of the logic, typed
+  -- `A -> .. -> B`; what is expected gives the types not written
+  -- (`logic.fn.closure`). A closure where a proof is expected proves a
+  -- `forall`: not yet.
+  | "ClosureExpr" =>
+    let isProof ← match exp with
+      | some e => pure ((← shallow e) == .proof)
+      | none => pure false
+    if !(← get).logic || isProof then return .unknown
+    logical do
+      let mut expected := exp
+      let mut params : Array Ty := #[]
+      if let some ps := f.child n "Params" then
+        for p in f.nodes ps do
+          if f.kind p != "ClosureParam" then continue
+          let given ← match expected with
+            | some e => match ← shallow e with
+              | .arrow a b => expected := some b; pure (some a)
+              | _ => expected := none; pure none
+            | none => pure none
+          let cx ← read
+          let ty ← match (f.nodes p).find? (fun c => isType (f.kind c)) with
+            | some t =>
+              let written := readTy cx.w cx.sc t
+              -- a mismatch is reported here once: the closure is then of
+              -- the type expected
+              match given with
+              | some a => expect t written (some a); pure a
+              | none => pure written
+            | none => match given with
+              | some a => pure a
+              | none => fresh
+          if let some pat := (f.nodes p).find? (fun c => isPatternKind (f.kind c)) then
+            pattern pat ty .val
+          params := params.push ty
+      let ret ← match parts.find? (fun c => f.kind c != "Params" && !isType (f.kind c)) with
+        | some body => match expected with
+          | some r => let _ ← expr body (some r); pure r
+          | none => expr body none
+        | none => pure .unknown
+      let ty := params.foldr (fun a b => Ty.arrow a b) ret
+      expect n ty exp
+      return ty
+  | "TakeExpr" => return .unknown
   -- `e # (p, q)`: the call, with what the logic passes it
   | "WithPerms" =>
     -- `v # (p)` ending a loop's `else` block (`ops.loop.gives`)
@@ -3007,6 +3049,28 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
     report "P0209" ((pathToks f callee).back?.getD callee)
     unknownArgs n
     return .error
+  -- a function of the logic applied to terms: each argument at its
+  -- parameter's type, one at a time (`logic.fn.closure`)
+  | .arrow .. =>
+    let args := match f.child n "Args" with
+      | some a => f.nodes a
+      | none => #[]
+    let mut fty := ty
+    for i in [0:args.size] do
+      match ← shallow fty with
+      | .arrow p r =>
+        let was := (← get).logic
+        modify fun st => { st with logic := true }
+        let _ ← expr args[i]! (some p)
+        modify fun st => { st with logic := was }
+        fty := r
+      | _ =>
+        report "P0201" args[i]!
+        for g in args.extract i args.size do
+          let _ ← expr g (some .unknown)
+        return .error
+    expect n fty exp
+    return fty
   | _ =>
     unknownArgs n
     return .unknown
