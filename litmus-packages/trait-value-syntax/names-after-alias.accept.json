@@ -1,7 +1,8 @@
 {
   "question": "Does `::<S>` name the hidden type after an alias and the alias's own arguments?",
   "spec": [
-    "syntax.any.pattern"
+    "syntax.any.pattern",
+    "gen.any.destructure"
   ],
   "rfc": "0057",
   "entry": "app",

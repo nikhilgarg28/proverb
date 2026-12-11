@@ -1,7 +1,8 @@
 {
   "question": "Does the form take several binders, a logical one and `?Discard` among them?",
   "spec": [
-    "syntax.any.type"
+    "syntax.any.type",
+    "syntax.type"
   ],
   "rfc": "0057",
   "entry": "app",
