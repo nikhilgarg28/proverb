@@ -27,7 +27,7 @@ brings both in line with the evaluator built for macros.
 | C8 | What bounds does one evaluation have? | (a) those of macro code, per constant expression: ten million steps, 256 MiB, 512 nested calls, with bytes counted as the locals of the calls in progress; (b) other numbers, or a build option | (a) | Decided (a), 2026-12-11. The owner fixed the definition of a step on 2026-12-10. The definition of bytes is the macros thread's; its dependence on the compiler's layout of values was shown to the owner with this decision |
 | C9 | If macros adopt staging, is a `comptime` parameter the same kind of binder as a const parameter? | (a) yes, with one stated difference: a function with a `comptime` parameter is always expanded and may select code by it; (b) two unrelated features | (a) | Waits for the owner's choice on macros; blocks nothing in RFC 0058 |
 | C10 | Does the compiler evaluate float arithmetic? | (a) no, a float constant stays a literal; (b) yes: IEEE 754, round to nearest | (a) was recommended, until `floating-point-runtime-semantics` is decided | Decided (b) in its narrow form, 2026-12-11: `+`, `-`, `*`, `/`, negation and comparisons, exactly IEEE 754; a NaN result is a compile error; no other float operation |
-| C11 | Are associated constants of traits part of this RFC? | (a) no; (b) yes, with `T::NAME` as a third form of const argument | (a) | Open |
+| C11 | Are associated constants of traits part of this RFC? | (a) no; (b) yes, with `T::NAME` as a third form of const argument | (a) | Decided (a), 2026-12-11 |
 | C12 | Do const arguments take part in finding an implementation? | (a) yes: `Tag<1>` and `Tag<2>` may have different implementations; (b) no, as RFC 0044 says: the head of an implementation gives a const position only a parameter | (a) was recommended, for `impl From<[u8; 4]> for Ipv4` | Decided (b), 2026-12-11 |
 | C13 | May a constant written in a spec (RFC 0051) run a function whose body is in the implementation? | (a) no: it reaches no body written inside an implementation; (b) yes: the value of a spec's constant may depend on the implementation | (a): RFC 0051 says a module's signature is its spec, and has the same rule for `unfold!` in a spec | Decided (a), 2026-12-11 |
 
@@ -197,3 +197,8 @@ to exact IEEE 754 arithmetic for these operations, with no fused
 multiply-add and no wider precision. `ops.float.exact` states it. Which
 NaN an operation gives at run time stays open in
 `floating-point-runtime-semantics`. There are 102 cases.
+
+### 2026-12-11, C11
+
+The owner decided C11 (a): associated constants of traits are left to a
+later RFC.

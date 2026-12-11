@@ -734,10 +734,9 @@ filled at startup.
 ## Unresolved questions
 
 Decisions are in [const-parameters](../../issues/const-parameters.md).
-C1 to C8, C10, C12 and C13 are decided. Open, each with its
-recommendation there: C9 (`comptime` parameters; waits for the macros
-decision; blocks nothing here), C11 (no associated constants of
-traits).
+C1 to C8 and C10 to C13 are decided. Open, with its recommendation
+there: C9 (`comptime` parameters; waits for the macros
+decision; blocks nothing here).
 
 Known to be loose: the bound on bytes counts sizes that depend on how
 the compiler lays out its erased code, so the same constant could pass
