@@ -2682,6 +2682,19 @@ enum Frame {
         params: Vec<(String, c::LogicalTy)>,
         rest: Closed,
     },
+    /// `hold x = f(args; ts) -> (ys)` (`core.check.accessor`): the place
+    /// an accessor yields, held until `release x`.
+    HoldCall {
+        x: String,
+        f: c::Target,
+        args: Vec<c::Arg>,
+        largs: Vec<c::LArg>,
+        binds: Vec<String>,
+    },
+    /// `release x` (`core.check.release`).
+    Release {
+        x: String,
+    },
     /// A loop: the rest of the block is its exit.
     Loop {
         l: String,
@@ -2775,6 +2788,34 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                     chain,
                 ),
                 Frame::Destruct { p } => (c::Stmt::Destruct { p, rest }, vec![], chain),
+                Frame::HoldCall {
+                    x,
+                    f,
+                    args,
+                    largs,
+                    binds,
+                } => (
+                    c::Stmt::HoldCall {
+                        x,
+                        f,
+                        args,
+                        largs,
+                        binds,
+                        apart: vec![],
+                        rest,
+                    },
+                    vec![],
+                    chain,
+                ),
+                Frame::Release { x } => (
+                    c::Stmt::Release {
+                        x,
+                        binds: vec![],
+                        rest,
+                    },
+                    vec![],
+                    chain,
+                ),
                 Frame::LetE { x, ty, value } => {
                     (c::Stmt::LetE { x, ty, value, rest }, vec![], chain)
                 }
@@ -2940,6 +2981,9 @@ struct Body<'a> {
     result_temp: Option<String>,
     /// An accessor's body: its tails and returns yield places.
     accessor: bool,
+    /// The accessor calls held now, innermost last: each is released
+    /// once the value read through it is copied out (`elab.accessor-extent`).
+    holds: Vec<String>,
     /// For a join point the result reaches the return through, its
     /// parameters: the `gives` at the value each arm jumps with.
     join_proofs: BTreeMap<String, Vec<(String, c::LogicalTy)>>,
@@ -3052,6 +3096,7 @@ impl<'a> Body<'a> {
             result_gives,
             result_temp: None,
             accessor: f.ret_mode != t::Mode::Val,
+            holds: vec![],
             join_proofs: BTreeMap::new(),
         })
     }
@@ -3111,6 +3156,7 @@ impl<'a> Body<'a> {
                 Some(e) => self.operand(e)?,
                 None => c::Operand::Const { c: c::Const::Unit },
             };
+            self.released(0)?;
             if self.seg.tail.is_none() {
                 self.at = b.tail.as_ref().map_or(b.node, |e| e.node);
                 let ty = match &b.tail {
@@ -3162,10 +3208,102 @@ impl<'a> Body<'a> {
         if root(&p).is_some_and(|x| self.owned.contains_key(x)) {
             return unsupported(self.at, "an accessor yielding a place it owns");
         }
+        if !self.holds.is_empty() {
+            return unsupported(
+                self.at,
+                "an accessor yielding a place another accessor yields",
+            );
+        }
         self.drop_all()?;
         let gives = self.give_holes();
         self.end_with(c::Stmt::RetPlaces { ps: vec![p], gives }, vec![]);
         Ok(())
+    }
+
+    /// Whether the place `e` names is reached through an accessor call.
+    fn holds_accessor(&self, e: &t::Expr) -> bool {
+        use t::ExprKind as K;
+        match &e.kind {
+            K::Call { callee, .. } => self.tys.env.accessors.contains(&self.tys.path(callee.item)),
+            K::Field { base, .. } | K::Deref { base, .. } | K::Index { base, .. } => {
+                self.holds_accessor(base)
+            }
+            _ => false,
+        }
+    }
+
+    /// `hold x = f(args; ts) -> (ys)`: the place the accessor call `e`
+    /// yields, held until it is released (`core.check.accessor`).
+    fn hold_call(
+        &mut self,
+        e: &t::Expr,
+        callee: &t::Callee,
+        args: &[t::Expr],
+        needs: &[t::Entry],
+    ) -> R<c::Place> {
+        if self.tys.d.ty(e.ty) == &t::Ty::Never {
+            return unsupported(e.node, "an accessor that does not return");
+        }
+        let indices = self.call_indices(e.node, callee, args)?;
+        let f = self.target_at(e.node, callee, indices)?;
+        let (proofs, args): (Vec<&t::Expr>, Vec<&t::Expr>) = args
+            .iter()
+            .partition(|a| matches!(self.tys.d.ty(a.ty), t::Ty::Proof(_)));
+        let mut largs = vec![];
+        for a in proofs {
+            largs.push(c::LArg::Term {
+                t: self.logic_term(a)?,
+            });
+        }
+        largs.extend(self.entries(e.node, needs)?);
+        let gives = self.tys.env.gives.get(&self.tys.path(callee.item)).copied();
+        let binds = (0..gives.unwrap_or(0))
+            .map(|_| self.fresh("given"))
+            .collect();
+        let args = self.args(args)?;
+        let x = self.fresh("held");
+        self.push(Frame::HoldCall {
+            x: x.clone(),
+            f,
+            args,
+            largs,
+            binds,
+        });
+        self.holds.push(x.clone());
+        Ok(c::Place::Loc { x })
+    }
+
+    /// The value of the place `place`, reached through accessor calls,
+    /// copied into a temporary while they are held, then each released,
+    /// innermost first (`elab.accessor-extent`): the read is the smallest
+    /// statement that uses the place.
+    fn read_held(&mut self, e: &t::Expr, mode: t::UseMode, place: &t::Expr) -> R<c::Operand> {
+        if mode == t::UseMode::Move {
+            return unsupported(e.node, "a move out of the place an accessor yields");
+        }
+        let depth = self.holds.len();
+        let p = self.place(place)?;
+        let ty = self.ty(e)?;
+        if !self.copy(&ty) {
+            return unsupported(
+                e.node,
+                "a read of a place an accessor yields, of a type not copied",
+            );
+        }
+        let x = self.temp(ty);
+        self.write(
+            c::Place::Loc { x: x.clone() },
+            c::RVal::Use {
+                o: c::Operand::Copy { p },
+            },
+        );
+        while self.holds.len() > depth {
+            let h = self.holds.pop().expect("a hold above the depth");
+            self.push(Frame::Release { x: h });
+        }
+        Ok(c::Operand::Copy {
+            p: c::Place::Loc { x },
+        })
     }
 
     fn fresh(&mut self, what: &str) -> String {
@@ -3837,6 +3975,24 @@ impl<'a> Body<'a> {
     // -- statements ---------------------------------------------------------
 
     fn stmt(&mut self, s: &t::Stmt) -> R<()> {
+        let held = self.holds.len();
+        self.stmt_inner(s)?;
+        self.released(held)
+    }
+
+    /// Every accessor call held since `depth` is released by now: a place
+    /// an accessor yields is only read here, so far (`elab.accessor-extent`).
+    fn released(&self, depth: usize) -> R<()> {
+        if self.holds.len() > depth {
+            return unsupported(
+                self.at,
+                "a place an accessor yields, used other than by a read",
+            );
+        }
+        Ok(())
+    }
+
+    fn stmt_inner(&mut self, s: &t::Stmt) -> R<()> {
         if self.ended() {
             return Ok(());
         }
@@ -3913,10 +4069,12 @@ impl<'a> Body<'a> {
         for s in &b.stmts {
             self.stmt(s)?;
         }
+        let held = self.holds.len();
         match &b.tail {
             Some(e) => self.expr_into(e, dest)?,
             None => self.unit_into(dest),
         }
+        self.released(held)?;
         if !self.ended() {
             self.end_to(depth)?;
         }
@@ -4547,6 +4705,7 @@ impl<'a> Body<'a> {
             K::Lit(lit) => Ok(c::Operand::Const {
                 c: self.lit(e, lit)?,
             }),
+            K::Use { mode, place } if self.holds_accessor(place) => self.read_held(e, *mode, place),
             K::Use { mode, place } => {
                 let p = self.place(place)?;
                 Ok(match mode {
@@ -4698,6 +4857,13 @@ impl<'a> Body<'a> {
     fn place(&mut self, e: &t::Expr) -> R<c::Place> {
         use t::ExprKind as K;
         match &e.kind {
+            K::Call {
+                callee,
+                args,
+                needs,
+            } if self.tys.env.accessors.contains(&self.tys.path(callee.item)) => {
+                self.hold_call(e, callee, args, needs)
+            }
             K::Local(l) => Ok(match self.aliases.get(l) {
                 Some(p) => p.clone(),
                 None => c::Place::Loc { x: self.local(*l) },
@@ -5219,10 +5385,13 @@ impl<'a> Body<'a> {
                 fields: self.operands(fields)?,
                 logical: vec![],
             },
+            // a call of an accessor read for its value: the place it yields,
+            // copied out while held
             K::Call { callee, .. }
                 if self.tys.env.accessors.contains(&self.tys.path(callee.item)) =>
             {
-                return unsupported(e.node, "a call of an accessor, which is a hold");
+                let o = self.read_held(e, t::UseMode::Copy, e)?;
+                c::RVal::Use { o }
             }
             K::Call {
                 callee,
