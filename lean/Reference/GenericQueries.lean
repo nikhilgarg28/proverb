@@ -85,7 +85,7 @@ private def parameters (w : World) (fi : Nat) (gs : Array Generic) : Except Stri
       | some (.builtin _ "Discard") | some (.planned _ "Discard") =>
         if f.has b "Question" then discard := false
       | _ => pure ()
-    return {name := parameter false i,copy,discard}
+    return {name := parameter false i,copy := copy || g.copyClass,discard := discard && !g.maybeLinear}
 
 /-- Every written requirement is represented or stops the affected component.
 An unsupported candidate is never dropped so that another candidate can win. -/
