@@ -1,7 +1,8 @@
 {
   "question": "Is the constructor rejected with a type argument that is not of the form?",
   "spec": [
-    "syntax.any.type"
+    "syntax.any.type",
+    "gen.any.construct"
   ],
   "rfc": "0057",
   "entry": "app",
