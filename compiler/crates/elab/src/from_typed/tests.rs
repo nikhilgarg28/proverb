@@ -3025,7 +3025,8 @@ fn logical_types_are_inductive_types() {
         arg: Box::new(Term::Bound { index: i }),
     };
     assert_eq!(
-        p.inductives,
+        // after the prelude's own
+        p.inductives[c::prelude().inductives.len()..],
         vec![
             Inductive {
                 name: "app::Credits".into(),
