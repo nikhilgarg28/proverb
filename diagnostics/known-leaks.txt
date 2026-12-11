@@ -209,6 +209,10 @@ values-alias/alias-root-used.reject.prvb:4 P0300 [word: elaboration] the compile
 values-drop/not-discard-with-drop.reject.prvb:4 P0216 [rule: values] `Ticket` is declared `!Discard` and also implements `Drop`
 values-element/assign-linear-element.reject.prvb:8 P0300 [word: core] the compiler cannot translate a compound or non-plain indexed assignment to the core yet
 values-element/assign-linear-element.reject.prvb:8 P0300 [word: elaboration] the compiler cannot translate a compound or non-plain indexed assignment to the core yet
+values-element/fact-about-old-version.reject.prvb:6 P0300 [word: core] the compiler cannot translate this runtime body in a typed postcondition to the core yet
+values-element/fact-about-old-version.reject.prvb:6 P0300 [word: elaboration] the compiler cannot translate this runtime body in a typed postcondition to the core yet
+values-element/fact-about-old-version.reject.prvb:8 P0300 [word: core] the compiler cannot translate this runtime body in a typed postcondition to the core yet
+values-element/fact-about-old-version.reject.prvb:8 P0300 [word: elaboration] the compiler cannot translate this runtime body in a typed postcondition to the core yet
 values-element/move-out-of-element.reject.prvb:7 P0300 [word: core] the compiler cannot translate moving an array or slice element to the core yet
 values-element/move-out-of-element.reject.prvb:7 P0300 [word: elaboration] the compiler cannot translate moving an array or slice element to the core yet
 values-exclusive/two-mut-one-place.reject.prvb:4 P0300 [word: core] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet

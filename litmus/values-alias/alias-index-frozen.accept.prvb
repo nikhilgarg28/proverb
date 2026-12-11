@@ -6,5 +6,5 @@ fn f(a: &mut [u32; 4]) {
     let cell = &mut a[i];
     i = 1;
     cell = 7;                       // writes a[0]: the index was fixed at the binding
-    prove(cell == 7);
+    prove!(cell == 7);
 }

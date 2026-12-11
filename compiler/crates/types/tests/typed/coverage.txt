@@ -1,9 +1,9 @@
-trees: 379
+trees: 383
 26: a type this stage does not check yet
 11: an operator on a type that is not primitive
-8: a call this stage did not resolve to a function
 5: a value whose model is not computed yet
 4: a declaration with a logical or const parameter
+3: a call this stage did not resolve to a function
 3: a permission field
 3: this expression (UsingExpr)
 2: `#` after something that is not a call
@@ -19,5 +19,6 @@ trees: 379
 1: an index that is not a parameter in scope
 1: this expression (ClosureExpr)
 1: this expression (RangeExpr)
+1: this expression (SnapExpr)
 1: this name as a value
 1: this statement
