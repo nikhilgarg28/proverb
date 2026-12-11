@@ -9,7 +9,7 @@
     "app/Proverb.toml": "[package]\nname = \"app\"\n",
     "app/src/lib.prvb": "mod owner;\nmod sibling;\n",
     "app/src/owner.prvb": "pub logic fn p(n: Nat) -> Prop { n === n }\n",
-    "app/src/sibling.prvb": "use crate::owner::p as local;\nlogic fn law(n: Nat) -> @(local(n)) { rewrite local(n) => (n === n) using prove!(local(n) === unfold!(local(n))); _ }\n"
+    "app/src/sibling.prvb": "use crate::owner::p as local;\nlogic fn law(n: Nat) -> @(local(n)) { rewrite local(n) => (n === n) using unfold!(local(n)); _ }\n"
   },
   "error": {
     "path": "app/src/sibling.prvb",

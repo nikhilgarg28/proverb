@@ -9,7 +9,7 @@
   "entry": "app",
   "files": {
     "app/proverb.toml": "[package]\nname = \"app\"\n",
-    "app/main.prvb": "struct S {}\nimpl S { pub logic fn p(n: Nat) -> Prop { n === n } }\nstruct Other {}\nimpl Other { logic fn law(n: Nat) -> @(S::p(n)) { rewrite S::p(n) => (n === n) using prove!(S::p(n) === unfold!(S::p(n))); _ } }\n"
+    "app/main.prvb": "struct S {}\nimpl S { pub logic fn p(n: Nat) -> Prop { n === n } }\nstruct Other {}\nimpl Other { logic fn law(n: Nat) -> @(S::p(n)) { rewrite S::p(n) => (n === n) using unfold!(S::p(n)); _ } }\n"
   },
   "error": {
     "path": "app/main.prvb",

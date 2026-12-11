@@ -616,6 +616,9 @@ pub struct LogicDef {
     /// A fn with a measure: `value` is its functional, `f.body`
     /// (`logic.fn.total`).
     pub fuel: Option<fuel::Fuel>,
+    /// Declared with its body elided: a language item, `value` the
+    /// prelude definition it names (`logic_lang_item`). Nothing to open.
+    pub elided: bool,
 }
 
 /// A form of the source this stage does not elaborate yet.

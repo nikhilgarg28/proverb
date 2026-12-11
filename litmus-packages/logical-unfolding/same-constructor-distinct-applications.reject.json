@@ -9,7 +9,7 @@
   "entry": "app",
   "files": {
     "app/proverb.toml": "[package]\nname = \"app\"\n",
-    "app/main.prvb": "struct Wrap<T> { value: T }\nimpl<T> Wrap<T> { logic fn p(n: Nat) -> Prop { n === n } logic fn law(n: Nat) -> @(Wrap<bool>::p(n)) { rewrite Wrap<u32>::p(n) => (n === n) using prove!(Wrap<u32>::p(n) === unfold!(Wrap<u32>::p(n))); _ } }\n"
+    "app/main.prvb": "struct Wrap<T> { value: T }\nimpl<T> Wrap<T> { logic fn p(n: Nat) -> Prop { n === n } logic fn law(n: Nat) -> @(Wrap<bool>::p(n)) { rewrite Wrap<u32>::p(n) => (n === n) using unfold!(Wrap<u32>::p(n)); _ } }\n"
   },
   "error": {
     "path": "app/main.prvb",

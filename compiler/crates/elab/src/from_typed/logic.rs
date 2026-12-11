@@ -2225,7 +2225,11 @@ impl Types<'_> {
             _ => path,
         };
         let Some(super::LogicDef {
-            value, holes, fuel, ..
+            value,
+            holes,
+            fuel,
+            elided,
+            ..
         }) = self.env.logic_fns.get(path)
         else {
             return unsupported(
@@ -2248,7 +2252,7 @@ impl Types<'_> {
             spine.push(rec);
             return Ok(k::apps(k::c(&super::fuel::body_name(path), &[]), spine));
         }
-        if !matches!(value, c::Tm::Lam { .. }) {
+        if *elided {
             return unsupported(call.node, "`unfold!` of a logic fn without a body");
         }
         if !holes.is_empty() {
@@ -2561,9 +2565,10 @@ impl Types<'_> {
         // definition, so the search meets one constant for it.
         let f = match self.env.logic_fns.get(path) {
             Some(super::LogicDef {
-                value: v @ c::Tm::Const { .. },
+                value,
+                elided: true,
                 ..
-            }) => v.clone(),
+            }) => value.clone(),
             _ => k::c(path, &[]),
         };
         let ty = self.env.logic_types.get(path).cloned();
@@ -3469,6 +3474,7 @@ impl Types<'_> {
             value,
             holes,
             fuel,
+            elided: with_body && f.body.is_none(),
         })
     }
 
