@@ -138,7 +138,7 @@ pub fn compare(root: &Path, generated: usize) -> bool {
 
 /// Recheck the exact logical environment emitted from source, including opaque
 /// file boundaries. This checks core certificates, not source preservation.
-fn source_requests(root: &Path) -> Option<Vec<(String, Request, bool)>> {
+pub(crate) fn source_requests(root: &Path) -> Option<Vec<(String, Request, bool)>> {
     let mut cases = Vec::new();
     for fixture in [
         "logical-source.prvb",

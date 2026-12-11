@@ -53,3 +53,4 @@ import Proverb.CoreSpec.PrimRunLitmus
 import Proverb.CoreSpec.GenericRunLitmus
 import Proverb.CoreSpec.Export
 import Proverb.CoreSpec.Print
+import Proverb.TermStore

@@ -20,6 +20,21 @@ pub const MAGIC: [u8; 8] = *b"PRVBSTOR";
 /// Changes whenever any stored layout changes.
 pub const VERSION: u32 = 1;
 const HEADER: usize = 64;
+
+/// The kinds of section a file may hold. A reader asks for the kinds it
+/// knows; a file may hold others.
+pub mod kind {
+    /// A term store (`terms::Frozen`).
+    pub const TERMS: u32 = 1;
+    /// A checked Core program over the term store in the same file.
+    pub const CORE_PROGRAM: u32 = 2;
+    /// The elaborator's view of a library (`proverb_elab::from_typed::Env`).
+    pub const ELAB_ENV: u32 = 3;
+    /// The resolver's and signature checker's prefix for a library.
+    pub const RESOLVED_PREFIX: u32 = 4;
+    /// Small flags about the file, such as that library bodies were checked.
+    pub const FLAGS: u32 = 5;
+}
 const ENTRY: usize = 24;
 
 /// What a file was built from.
