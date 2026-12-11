@@ -20,8 +20,8 @@ into the grammar.
 |---|---|---|---|
 | G1 | How is `\|S: B\| Body` told from a closure's type? | (a) a binder form is an argument of a type's path only; after the closing bar, `->`, `,` or `>` means a closure's type and anything else a binder form; (b) a keyword or other mark before the bars; (c) decide by the name `Any` during parsing | (a) |
 | G2 | How does the pattern name hidden types? | (a) `Any<T, _>(p)`, as type arguments are written everywhere; resolution, seeing `Any`, introduces the names; (b) keep `Any::<T>(p)`, the one place `::<` is legal; (c) names between bars, `Any<\|T, _\|>(p)`; (d) the pattern takes no names and another form names them | (a) |
-| G3 | May an expression's type arguments hold a binder form, as in `Any<\|S: Show\| Box<S>>(e)`? | (a) yes; this changes how `h(a < b, \|x: u32\| x > (c))` parses, a valid program today; (b) no: the constructor is `Any(e)` with an expected type or an alias, and a generic call names such a type through an alias or an annotation | (b) |
-| G4 | May names follow an alias in a pattern, `AnyShow<T>(p)`? | (a) no: an alias's angle brackets hold its own arguments; write `Any<T>(p)`; (b) yes, after the alias's own arguments | (a) |
+| G3 | May an expression's type arguments hold a binder form, as in `Any<\|S: Show\| Box<S>>(e)`? | (a) yes; this changes how `h(a < b, \|x: u32\| x > (c))` parses, a valid program today; (b) no: the constructor is `Any(e)` with an expected type or an alias, and a generic call names such a type through an alias or an annotation; `Vec<a, Any<\|S: Show\| Box<S>>>::new(..)` stays the syntax error it is today ("expected `;` after a `let`, found `,`") until a message is designed | (b) |
+| G4 | May names follow an alias in a pattern, `AnyShow<T>(p)`? One decided example (`core-any/rehide-destructured.accept.json`, RFC 0022) writes `AnyShow::<S>(b)`. | (a) no: an alias's angle brackets hold its own arguments; write `Any<T>(p)`; that example's pattern is rewritten so, with the same verdict; (b) yes, after the alias's own arguments, `Node<a, S>(b)` | (a) |
 | G5 | May a binder carry an attribute, such as `cfg`? | (a) no; (b) yes, as a generic parameter may | (a) |
 
 ## Log
@@ -65,3 +65,33 @@ A fresh review of the first draft found:
 
 New alternative recorded: names between bars in the pattern (G2 (c)).
 The revised text has not been reviewed again.
+
+### 2026-12-11, second review
+
+A second fresh review, of the revised text, found:
+
+1. a decided example names the hidden type after an alias
+   (`core-any/rehide-destructured.accept.json`, `AnyShow::<S>(b)`), which
+   G4 (a) rewrites; 22 examples write `::<` in a pattern, not 21. Now in
+   G4 and the RFC;
+2. "a type after a closure type's closing bar is an error" rejected
+   programs that parse today (`|h: |u32|| -> u32`). A closure's type now
+   ends as today and only a message changes; two examples that parse
+   today pin it;
+3. the pattern production gave `Any<S>(b)` two derivations. It now has
+   its own path production;
+4. the RFC and the chapter disagreed on defaults, and "at any depth" was
+   undefined. A binder form is now read wherever a type is read as a
+   type; only the reading ahead in an expression excludes it, up to
+   where an expression begins;
+5. the reading of entries before the form is known was underspecified
+   (`!`, bindings, attributes, a lone name). Now stated;
+6. a follower that begins no type chose the binder form. The binder form
+   is now chosen exactly when the next token can begin a type;
+7. `Any<u32>(e)`, and `_` before `{`, had no stated verdict. Stated;
+8. no example for the expression that must not change. Added, with a
+   trailing comma, a default and a cast, and constructor arguments;
+9. process narration in the design text removed; `show_all::<T>` as a
+   function's address is noted as a separate question.
+
+The text after these changes has not been reviewed again.
