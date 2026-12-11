@@ -132,3 +132,18 @@ G5 (a) are decided. G4 is open; the owner asked to revisit it.
 The RFC, chapter 57 and the examples were rewritten for the arrow. The
 two fresh reviews above were of the arrowless text; the arrow text has
 not had a fresh review.
+
+### 2026-12-10 (owner's evening), names in a pattern
+
+Revisiting G4 after the arrow, the owner chose `::<..>` for the names a
+pattern introduces, after `Any` and after an alias: `Any::<S>(b)`,
+`Node<a>::<S>(b)`. In a pattern `<..>` supplies type arguments and
+`::<..>` introduces names; in an expression `::<` stays an error. The
+owner asked whether match blocks get more cluttered: naming is optional,
+and a pattern writes `::<..>` only where the arm needs the hidden type's
+name.
+
+This reverses the G2 decision of the same evening (`Any<T>(p)`), which
+was made before aliases were considered, and keeps chapter 23's spelling
+of the pattern and all 22 decided patterns, the alias-headed one
+included. G2 and G4 are decided so. No question remains open.
