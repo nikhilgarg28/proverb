@@ -1,0 +1,637 @@
+//! Core terms in the shared store (`Proverb.CoreSpec.TermStore` in the Lean
+//! model).
+//!
+//! A Core term ([`TmId`]) is a node of the same [`Store`] as kernel terms,
+//! so a kernel term inside a Core term is the kernel term's own node. The
+//! forms Core adds, and the snapshot shapes ([`ShapeId`]) they name, have
+//! tags of their own (`proverb_store::terms::tag`). [`View`] reads a
+//! term's head with the variants and fields of [`Tm`]; [`ShapeView`] reads
+//! a shape's.
+//!
+//! [`intern`] puts a tree in a store and [`unfold`] gives it back. The order
+//! things are put in is fixed, here and in the model: a term's parts before
+//! the term, left to right as the fields of [`Tm`] and [`Shape`] are
+//! written, and a list's items before the list. A shape's named part is a
+//! node of its name and its shape.
+
+use super::{Shape, Tm};
+use proverb_store::terms::{Id, List, Node, Store, Sym, numeral, tag};
+
+/// A Core term: the id of its node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TmId(pub Id);
+
+/// A snapshot shape: the id of its node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ShapeId(pub Id);
+
+/// A list of terms: the items of a stored list from `skip` on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Tms {
+    pub list: List,
+    pub skip: u32,
+}
+
+/// The named parts of a struct or enum shape: its fields or its variants.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Parts(pub List);
+
+/// A Core term's head. The variants and fields are those of [`Tm`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum View {
+    Var {
+        x: Sym,
+    },
+    Bound {
+        i: u32,
+    },
+    Sort {
+        u: u32,
+    },
+    Const {
+        name: Sym,
+        levels: List,
+    },
+    App {
+        f: TmId,
+        a: TmId,
+    },
+    Lam {
+        domain: TmId,
+        body: TmId,
+    },
+    Pi {
+        domain: TmId,
+        body: TmId,
+    },
+    LetE {
+        ty: TmId,
+        value: TmId,
+        body: TmId,
+    },
+    Nat {
+        n: Sym,
+    },
+    Field {
+        t: TmId,
+        f: Sym,
+    },
+    SetField {
+        t: TmId,
+        f: Sym,
+        v: TmId,
+    },
+    Record {
+        s: ShapeId,
+        values: Tms,
+    },
+    Variant {
+        s: ShapeId,
+        v: Sym,
+        values: Tms,
+    },
+    IsBool {
+        t: TmId,
+        value: bool,
+    },
+    ShapeTy {
+        s: ShapeId,
+    },
+    Cases {
+        s: ShapeId,
+        t: TmId,
+        r: TmId,
+        arms: Tms,
+    },
+    Model {
+        t: TmId,
+        r: TmId,
+    },
+    Unrepresented {
+        what: Sym,
+    },
+    Hole {
+        id: u32,
+    },
+    Now {
+        id: u32,
+        x: Sym,
+    },
+}
+
+/// A shape's head. The variants and fields are those of [`Shape`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShapeView {
+    Scalar { r#type: TmId },
+    Record { name: Sym, fields: Parts },
+    Enum { name: Sym, variants: Parts },
+}
+
+fn node(tag: u32, ops: [u32; 3]) -> Node {
+    Node { tag, ops }
+}
+
+/// Core terms and shapes in a [`Store`].
+pub trait Terms {
+    /// The term whose head is `v`.
+    fn tm(&mut self, v: View) -> TmId;
+    /// The head of `t`.
+    fn tm_view(&self, t: TmId) -> View;
+    /// The shape whose head is `v`.
+    fn shape(&mut self, v: ShapeView) -> ShapeId;
+    /// The head of `s`.
+    fn shape_view(&self, s: ShapeId) -> ShapeView;
+    /// The list of `items`.
+    fn tms(&mut self, items: &[TmId]) -> Tms;
+    /// The terms of `l`.
+    fn tms_items(&self, l: Tms) -> Vec<TmId>;
+    /// The parts `items`, each a name and a shape.
+    fn parts(&mut self, items: &[(Sym, ShapeId)]) -> Parts;
+    /// The parts of `p`.
+    fn parts_items(&self, p: Parts) -> Vec<(Sym, ShapeId)>;
+}
+
+impl Terms for Store {
+    fn tm(&mut self, v: View) -> TmId {
+        let n = match v {
+            View::Var { x } => node(tag::VAR, [x.0, 0, 0]),
+            View::Bound { i } => node(tag::BOUND, [i, 0, 0]),
+            View::Sort { u } => node(tag::SORT, [u, 0, 0]),
+            View::Const { name, levels } => node(tag::CONSTANT, [name.0, levels.0, 0]),
+            View::App { f, a } => node(tag::APP, [f.0.0, a.0.0, 0]),
+            View::Lam { domain, body } => node(tag::LAM, [domain.0.0, body.0.0, 0]),
+            View::Pi { domain, body } => node(tag::PI, [domain.0.0, body.0.0, 0]),
+            View::LetE { ty, value, body } => node(tag::LET_E, [ty.0.0, value.0.0, body.0.0]),
+            View::Nat { n } => {
+                assert!(numeral(self.name(n)), "a numeral as stored");
+                node(tag::NAT, [n.0, 0, 0])
+            }
+            View::Field { t, f } => node(tag::FIELD, [t.0.0, f.0, 0]),
+            View::SetField { t, f, v } => node(tag::SET_FIELD, [t.0.0, f.0, v.0.0]),
+            View::Record { s, values } => {
+                let l = self.whole(values);
+                node(tag::RECORD, [s.0.0, l.0, 0])
+            }
+            View::Variant { s, v, values } => {
+                let l = self.whole(values);
+                node(tag::VARIANT, [s.0.0, v.0, l.0])
+            }
+            View::IsBool { t, value } => node(tag::IS_BOOL, [t.0.0, u32::from(value), 0]),
+            View::ShapeTy { s } => node(tag::SHAPE_TY, [s.0.0, 0, 0]),
+            View::Cases { s, t, r, arms } => {
+                let mut items = vec![r];
+                items.extend(self.tms_items(arms));
+                let l = self.tms(&items);
+                node(tag::CASES, [s.0.0, t.0.0, l.list.0])
+            }
+            View::Model { t, r } => node(tag::MODEL, [t.0.0, r.0.0, 0]),
+            View::Unrepresented { what } => node(tag::UNREPRESENTED, [what.0, 0, 0]),
+            View::Hole { id } => node(tag::HOLE, [id, 0, 0]),
+            View::Now { id, x } => node(tag::NOW, [id, x.0, 0]),
+        };
+        TmId(self.mk_node(n))
+    }
+
+    fn tm_view(&self, t: TmId) -> View {
+        let n = self.node(t.0);
+        let [a, b, c] = n.ops;
+        let id = |x: u32| TmId(Id(x));
+        let all = |x: u32| Tms {
+            list: List(x),
+            skip: 0,
+        };
+        match n.tag {
+            tag::VAR => View::Var { x: Sym(a) },
+            tag::BOUND => View::Bound { i: a },
+            tag::SORT => View::Sort { u: a },
+            tag::CONSTANT => View::Const {
+                name: Sym(a),
+                levels: List(b),
+            },
+            tag::APP => View::App { f: id(a), a: id(b) },
+            tag::LAM => View::Lam {
+                domain: id(a),
+                body: id(b),
+            },
+            tag::PI => View::Pi {
+                domain: id(a),
+                body: id(b),
+            },
+            tag::LET_E => View::LetE {
+                ty: id(a),
+                value: id(b),
+                body: id(c),
+            },
+            tag::NAT => View::Nat { n: Sym(a) },
+            tag::FIELD => View::Field {
+                t: id(a),
+                f: Sym(b),
+            },
+            tag::SET_FIELD => View::SetField {
+                t: id(a),
+                f: Sym(b),
+                v: id(c),
+            },
+            tag::RECORD => View::Record {
+                s: ShapeId(Id(a)),
+                values: all(b),
+            },
+            tag::VARIANT => View::Variant {
+                s: ShapeId(Id(a)),
+                v: Sym(b),
+                values: all(c),
+            },
+            tag::IS_BOOL => View::IsBool {
+                t: id(a),
+                value: b == 1,
+            },
+            tag::SHAPE_TY => View::ShapeTy { s: ShapeId(Id(a)) },
+            tag::CASES => View::Cases {
+                s: ShapeId(Id(a)),
+                t: id(b),
+                r: id(*self
+                    .items(List(c))
+                    .first()
+                    .expect("a stored case analysis has its type")),
+                arms: Tms {
+                    list: List(c),
+                    skip: 1,
+                },
+            },
+            tag::MODEL => View::Model { t: id(a), r: id(b) },
+            tag::UNREPRESENTED => View::Unrepresented { what: Sym(a) },
+            tag::HOLE => View::Hole { id: a },
+            tag::NOW => View::Now { id: a, x: Sym(b) },
+            t => unreachable!("a term id names a term, not a node of tag {t}"),
+        }
+    }
+
+    fn shape(&mut self, v: ShapeView) -> ShapeId {
+        let n = match v {
+            ShapeView::Scalar { r#type } => node(tag::SHAPE_SCALAR, [r#type.0.0, 0, 0]),
+            ShapeView::Record { name, fields } => node(tag::SHAPE_RECORD, [name.0, fields.0.0, 0]),
+            ShapeView::Enum { name, variants } => node(tag::SHAPE_ENUM, [name.0, variants.0.0, 0]),
+        };
+        ShapeId(self.mk_node(n))
+    }
+
+    fn shape_view(&self, s: ShapeId) -> ShapeView {
+        let n = self.node(s.0);
+        let [a, b, _] = n.ops;
+        match n.tag {
+            tag::SHAPE_SCALAR => ShapeView::Scalar {
+                r#type: TmId(Id(a)),
+            },
+            tag::SHAPE_RECORD => ShapeView::Record {
+                name: Sym(a),
+                fields: Parts(List(b)),
+            },
+            tag::SHAPE_ENUM => ShapeView::Enum {
+                name: Sym(a),
+                variants: Parts(List(b)),
+            },
+            t => unreachable!("a shape id names a shape, not a node of tag {t}"),
+        }
+    }
+
+    fn tms(&mut self, items: &[TmId]) -> Tms {
+        let raw: Vec<u32> = items.iter().map(|t| t.0.0).collect();
+        Tms {
+            list: self.list(&raw),
+            skip: 0,
+        }
+    }
+
+    fn tms_items(&self, l: Tms) -> Vec<TmId> {
+        self.items(l.list)
+            .into_iter()
+            .skip(l.skip as usize)
+            .map(|i| TmId(Id(i)))
+            .collect()
+    }
+
+    fn parts(&mut self, items: &[(Sym, ShapeId)]) -> Parts {
+        let raw: Vec<u32> = items
+            .iter()
+            .map(|(f, s)| self.mk_node(node(tag::SHAPE_PART, [f.0, s.0.0, 0])).0)
+            .collect();
+        Parts(self.list(&raw))
+    }
+
+    fn parts_items(&self, p: Parts) -> Vec<(Sym, ShapeId)> {
+        self.items(p.0)
+            .into_iter()
+            .map(|i| {
+                let [f, s, _] = self.node(Id(i)).ops;
+                (Sym(f), ShapeId(Id(s)))
+            })
+            .collect()
+    }
+}
+
+trait Whole {
+    /// The stored list holding exactly `l`'s terms.
+    fn whole(&mut self, l: Tms) -> List;
+}
+
+impl Whole for Store {
+    fn whole(&mut self, l: Tms) -> List {
+        if l.skip == 0 {
+            l.list
+        } else {
+            self.tms(&self.tms_items(l)).list
+        }
+    }
+}
+
+/// The id of `t` in `s`, putting in what `s` lacks. A numeral that is not
+/// decimal digits, or a number past 32 bits, is refused.
+pub fn intern(s: &mut Store, t: &Tm) -> Result<TmId, String> {
+    Ok(match t {
+        Tm::Var { x } => {
+            let x = s.sym(x);
+            s.tm(View::Var { x })
+        }
+        Tm::Bound { i } => s.tm(View::Bound { i: *i }),
+        Tm::Sort { u } => s.tm(View::Sort { u: *u }),
+        Tm::Const { name, levels } => {
+            let (name, levels) = (s.sym(name), s.list(levels));
+            s.tm(View::Const { name, levels })
+        }
+        Tm::App { f, a } => {
+            let (f, a) = (intern(s, f)?, intern(s, a)?);
+            s.tm(View::App { f, a })
+        }
+        Tm::Lam { domain, body } => {
+            let (domain, body) = (intern(s, domain)?, intern(s, body)?);
+            s.tm(View::Lam { domain, body })
+        }
+        Tm::Pi { domain, body } => {
+            let (domain, body) = (intern(s, domain)?, intern(s, body)?);
+            s.tm(View::Pi { domain, body })
+        }
+        Tm::LetE { ty, value, body } => {
+            let (ty, value, body) = (intern(s, ty)?, intern(s, value)?, intern(s, body)?);
+            s.tm(View::LetE { ty, value, body })
+        }
+        Tm::Nat { n } if numeral(n) => {
+            let n = s.sym(n);
+            s.tm(View::Nat { n })
+        }
+        Tm::Nat { .. } => return Err("invalid natural literal".into()),
+        Tm::Field { t, f } => {
+            let t = intern(s, t)?;
+            let f = s.sym(f);
+            s.tm(View::Field { t, f })
+        }
+        Tm::SetField { t, f, v } => {
+            let t = intern(s, t)?;
+            let f = s.sym(f);
+            let v = intern(s, v)?;
+            s.tm(View::SetField { t, f, v })
+        }
+        Tm::Record { s: sh, values } => {
+            let sh = intern_shape(s, sh)?;
+            let values = intern_all(s, values)?;
+            s.tm(View::Record { s: sh, values })
+        }
+        Tm::Variant { s: sh, v, values } => {
+            let sh = intern_shape(s, sh)?;
+            let v = s.sym(v);
+            let values = intern_all(s, values)?;
+            s.tm(View::Variant { s: sh, v, values })
+        }
+        Tm::IsBool { t, value } => {
+            let t = intern(s, t)?;
+            s.tm(View::IsBool { t, value: *value })
+        }
+        Tm::ShapeTy { s: sh } => {
+            let sh = intern_shape(s, sh)?;
+            s.tm(View::ShapeTy { s: sh })
+        }
+        Tm::Cases { s: sh, t, r, arms } => {
+            let sh = intern_shape(s, sh)?;
+            let (t, r) = (intern(s, t)?, intern(s, r)?);
+            let mut items = vec![r];
+            for a in arms {
+                items.push(intern(s, a)?);
+            }
+            let list = s.tms(&items).list;
+            s.tm(View::Cases {
+                s: sh,
+                t,
+                r,
+                arms: Tms { list, skip: 1 },
+            })
+        }
+        Tm::Model { t, r } => {
+            let (t, r) = (intern(s, t)?, intern(s, r)?);
+            s.tm(View::Model { t, r })
+        }
+        Tm::Unrepresented { what } => {
+            let what = s.sym(what);
+            s.tm(View::Unrepresented { what })
+        }
+        Tm::Hole { id } => s.tm(View::Hole { id: *id }),
+        Tm::Now { id, x } => {
+            let x = s.sym(x);
+            s.tm(View::Now { id: *id, x })
+        }
+    })
+}
+
+fn intern_all(s: &mut Store, ts: &[Tm]) -> Result<Tms, String> {
+    let items = ts
+        .iter()
+        .map(|t| intern(s, t))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(s.tms(&items))
+}
+
+/// The id of shape `sh` in `s`, putting in what `s` lacks.
+pub fn intern_shape(s: &mut Store, sh: &Shape) -> Result<ShapeId, String> {
+    Ok(match sh {
+        Shape::Scalar { r#type } => {
+            let r#type = intern(s, r#type)?;
+            s.shape(ShapeView::Scalar { r#type })
+        }
+        Shape::Record { name, fields } => {
+            let name = s.sym(name);
+            let fields = intern_parts(s, fields)?;
+            s.shape(ShapeView::Record { name, fields })
+        }
+        Shape::Enum { name, variants } => {
+            let name = s.sym(name);
+            let variants = intern_parts(s, variants)?;
+            s.shape(ShapeView::Enum { name, variants })
+        }
+    })
+}
+
+fn intern_parts(s: &mut Store, parts: &[(String, Shape)]) -> Result<Parts, String> {
+    let mut items = vec![];
+    for (f, sh) in parts {
+        let f = s.sym(f);
+        let sh = intern_shape(s, sh)?;
+        items.push(s.mk_node(node(tag::SHAPE_PART, [f.0, sh.0.0, 0])).0);
+    }
+    Ok(Parts(s.list(&items)))
+}
+
+/// The term `t` names in `s`, as a tree.
+pub fn unfold(s: &Store, t: TmId) -> Tm {
+    let bx = |t| Box::new(unfold(s, t));
+    let all = |l| s.tms_items(l).into_iter().map(|t| unfold(s, t)).collect();
+    let name = |x: Sym| s.name(x).to_owned();
+    match s.tm_view(t) {
+        View::Var { x } => Tm::Var { x: name(x) },
+        View::Bound { i } => Tm::Bound { i },
+        View::Sort { u } => Tm::Sort { u },
+        View::Const { name: n, levels } => Tm::Const {
+            name: name(n),
+            levels: s.items(levels),
+        },
+        View::App { f, a } => Tm::App { f: bx(f), a: bx(a) },
+        View::Lam { domain, body } => Tm::Lam {
+            domain: bx(domain),
+            body: bx(body),
+        },
+        View::Pi { domain, body } => Tm::Pi {
+            domain: bx(domain),
+            body: bx(body),
+        },
+        View::LetE { ty, value, body } => Tm::LetE {
+            ty: bx(ty),
+            value: bx(value),
+            body: bx(body),
+        },
+        View::Nat { n } => Tm::Nat { n: name(n) },
+        View::Field { t, f } => Tm::Field {
+            t: bx(t),
+            f: name(f),
+        },
+        View::SetField { t, f, v } => Tm::SetField {
+            t: bx(t),
+            f: name(f),
+            v: bx(v),
+        },
+        View::Record { s: sh, values } => Tm::Record {
+            s: unfold_shape(s, sh),
+            values: all(values),
+        },
+        View::Variant { s: sh, v, values } => Tm::Variant {
+            s: unfold_shape(s, sh),
+            v: name(v),
+            values: all(values),
+        },
+        View::IsBool { t, value } => Tm::IsBool { t: bx(t), value },
+        View::ShapeTy { s: sh } => Tm::ShapeTy {
+            s: unfold_shape(s, sh),
+        },
+        View::Cases { s: sh, t, r, arms } => Tm::Cases {
+            s: unfold_shape(s, sh),
+            t: bx(t),
+            r: bx(r),
+            arms: all(arms),
+        },
+        View::Model { t, r } => Tm::Model { t: bx(t), r: bx(r) },
+        View::Unrepresented { what } => Tm::Unrepresented { what: name(what) },
+        View::Hole { id } => Tm::Hole { id },
+        View::Now { id, x } => Tm::Now { id, x: name(x) },
+    }
+}
+
+/// The shape `sh` names in `s`, as a tree.
+pub fn unfold_shape(s: &Store, sh: ShapeId) -> Shape {
+    let parts = |p| {
+        s.parts_items(p)
+            .into_iter()
+            .map(|(f, sh)| (s.name(f).to_owned(), unfold_shape(s, sh)))
+            .collect()
+    };
+    match s.shape_view(sh) {
+        ShapeView::Scalar { r#type } => Shape::Scalar {
+            r#type: Box::new(unfold(s, r#type)),
+        },
+        ShapeView::Record { name, fields } => Shape::Record {
+            name: s.name(name).to_owned(),
+            fields: parts(fields),
+        },
+        ShapeView::Enum { name, variants } => Shape::Enum {
+            name: s.name(name).to_owned(),
+            variants: parts(variants),
+        },
+    }
+}
+
+/// Whether `id` is a term's node (not a shape's).
+pub fn is_tm(s: &Store, id: Id) -> bool {
+    proverb_store::terms::sort(s.node(id).tag) == Some(proverb_store::terms::Sort::Term)
+}
+
+/// The terms in a JSON value: each object that reads as a term, outermost
+/// first, its own subterms not listed again. For tests and differential
+/// checks over exported programs.
+pub fn terms_in_json(v: &serde_json::Value, out: &mut Vec<Tm>) {
+    use serde_json::Value;
+    if v.is_object()
+        && let Ok(t) = serde_json::from_value::<Tm>(v.clone())
+    {
+        out.push(t);
+        return;
+    }
+    match v {
+        Value::Array(xs) => xs.iter().for_each(|x| terms_in_json(x, out)),
+        Value::Object(m) => m.values().for_each(|x| terms_in_json(x, out)),
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chapter13::terms::terms_in_json;
+    use proverb_store::Bytes;
+    use proverb_store::terms::Frozen;
+    use std::sync::Arc;
+
+    /// Every term of the exported chapter 13 corpus.
+    pub(crate) fn corpus_terms() -> Vec<Tm> {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../litmus-chapter13");
+        let mut out = vec![];
+        let mut paths: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|e| e == "json"))
+            .collect();
+        paths.sort();
+        for p in paths {
+            let text = std::fs::read_to_string(&p).unwrap();
+            // a program nested past serde_json's limit is left out
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
+                terms_in_json(&v, &mut out);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn corpus_terms_come_back_from_a_written_store() {
+        let terms = corpus_terms();
+        assert!(terms.len() > 1000, "the corpus has terms: {}", terms.len());
+        let mut s = Store::new();
+        let ids: Vec<TmId> = terms.iter().map(|t| intern(&mut s, t).unwrap()).collect();
+        let bytes = s.write();
+        let n = bytes.len();
+        let f = Arc::new(Frozen::open(Bytes::from(bytes), 0..n).unwrap());
+        let back = Store::over(f);
+        for (t, id) in terms.iter().zip(&ids) {
+            assert_eq!(&unfold(&back, *id), t);
+        }
+        // equal terms have one id
+        let mut again = Store::new();
+        for (t, id) in terms.iter().zip(&ids) {
+            assert_eq!(intern(&mut again, t).unwrap(), *id);
+        }
+    }
+}
