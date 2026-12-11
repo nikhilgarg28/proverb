@@ -269,3 +269,27 @@ error[P0206]: `==` is not defined for `Conditional<Missing>`
     = equality is defined on primitive types, and on types that implement `PartialEq`
 help: implement `PartialEq` for `Conditional`
 
+error[P0206]: `*` is not defined for `u32`
+   --> app/main.prvb:118:48
+    |
+118 | fn read_through(n: &mut u32, r: &u32) -> u32 { *n = *r + 1u32; *n }
+    |                                                ^ `*` on `u32`
+    |
+    = `*` reads through a type that implements `Deref`; a parameter or local taken by `&` or `&mut` is itself the place, written by its name
+
+error[P0206]: `*` is not defined for `u32`
+   --> app/main.prvb:118:53
+    |
+118 | fn read_through(n: &mut u32, r: &u32) -> u32 { *n = *r + 1u32; *n }
+    |                                                     ^ `*` on `u32`
+    |
+    = `*` reads through a type that implements `Deref`; a parameter or local taken by `&` or `&mut` is itself the place, written by its name
+
+error[P0206]: `*` is not defined for `u32`
+   --> app/main.prvb:118:64
+    |
+118 | fn read_through(n: &mut u32, r: &u32) -> u32 { *n = *r + 1u32; *n }
+    |                                                                ^ `*` on `u32`
+    |
+    = `*` reads through a type that implements `Deref`; a parameter or local taken by `&` or `&mut` is itself the place, written by its name
+

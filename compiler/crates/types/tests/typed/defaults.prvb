@@ -9,7 +9,7 @@ struct Pair<A, B = A> {
 
 impl Mix for u32 {
     fn mix(&self, r: &u32) -> u32 {
-        *self + *r
+        self + r
     }
 }
 
