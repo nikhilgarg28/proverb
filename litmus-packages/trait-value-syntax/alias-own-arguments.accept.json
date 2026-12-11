@@ -1,0 +1,14 @@
+{
+  "question": "Does an alias with a parameter match with its own arguments written, naming no hidden type?",
+  "spec": [
+    "syntax.any.pattern"
+  ],
+  "rfc": "0057",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\ntype Node<a: AllocId> = Any<|S: Show| BoxIn<a, S>>;\n\nfn first<a: AllocId>(d: &Node<a>) -> u32 {\n    let Node<a>(b) = d;\n    b.show()\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0057 syntax (the binder form `|S: B| Body` as a type argument, `Any(e)` and `Any<T>(p)`) is not implemented; this is paper source. `Box` and `BoxIn` are RFC 0012's assumed declarations."
+  }
+}

@@ -1,12 +1,12 @@
 {
-  "question": "Is `|S: Show| -> Box<S>` a closure's type, and so rejected as the argument of `Any`?",
+  "question": "Is `|x: u32| -> Box<u32>` a closure's type, and so rejected as the argument of `Any`?",
   "spec": [
     "syntax.any.type"
   ],
   "rfc": "0057",
   "entry": "app",
   "files": {
-    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nfn show(d: &Any<|S: Show| -> Box<S>>) -> u32 {\n    0\n}\n"
+    "app/main.prvb": "struct Box<T> { t: T }\n\nfn show(d: &Any<|x: u32| -> Box<u32>>) -> u32 {\n    0\n}\n"
   },
   "error": {
     "path": "app/main.prvb",

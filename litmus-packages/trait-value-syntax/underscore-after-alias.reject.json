@@ -1,0 +1,18 @@
+{
+  "question": "After an alias with a parameter, are angle brackets in a pattern the alias's own arguments, so that `_` there is rejected?",
+  "spec": [
+    "syntax.any.pattern"
+  ],
+  "rfc": "0057",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\ntype Node<a: AllocId> = Any<|S: Show| BoxIn<a, S>>;\n\nfn bad<a: AllocId>(d: &Node<a>) -> u32 {\n    let Node<_>(b) = d;\n    b.show()\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0057 syntax (the binder form `|S: B| Body` as a type argument, `Any(e)` and `Any<T>(p)`) is not implemented; this is paper source. `Box` and `BoxIn` are RFC 0012's assumed declarations."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`_` names a hidden type only after `Any`"
+  }
+}
