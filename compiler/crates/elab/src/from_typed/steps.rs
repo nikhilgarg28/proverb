@@ -1,0 +1,405 @@
+//! Permission steps (`fn.erase`): their bodies and the calls in them.
+//!
+//! A step's Core signature has the shape of Core's trusted rules
+//! ([`Types::step_sig`]): no run-time parameters, generics for its logical
+//! values, `needs` for the permissions and proofs it takes, `gives` for
+//! its result's parts. Its body is a sequence of step calls and moves of
+//! deeds ending in the deeds it gives.
+//!
+//! A deed's Core type is taken only from the binding that introduced it:
+//! the step's own `needs`, a call's `gives` at its arguments. The typed
+//! tree's type of a deed it inferred carries no index terms, and is never
+//! read here. A move of a deed into another name is a rename: the old
+//! name leaves the map, so a second use of it is refused.
+
+use std::collections::BTreeMap;
+
+use proverb_core::chapter13 as c;
+use proverb_typed as t;
+
+use super::{R, Types, holes, logic, unsupported};
+
+/// Where a call finds one generic argument of a step.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Gen {
+    /// The `k`th of the call's type models and witnesses, in the order
+    /// `generic_args` gives them.
+    Type(usize),
+    /// The `k`th generic logical argument, or, where the call leaves it to
+    /// infer, the deeds passed.
+    Logical(usize),
+    /// The logical value passed for a parameter.
+    Param,
+}
+
+/// Where one parameter of a step goes in its Core signature.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Slot {
+    /// A logical value: the generic of this name, or none where the
+    /// signature never names it.
+    Generic(Option<String>),
+    /// The `needs` entry at this index: a permission or a proof.
+    Need(usize),
+}
+
+/// A permission step as a call reaches it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PermStep {
+    /// Core's name for it: the bound rule's (`Deed::update`), or its path.
+    pub callee: String,
+    pub sig: c::FnSig,
+    /// For each of `sig.generic`, where a call finds it.
+    pub from: Vec<Gen>,
+    /// For each parameter, in order.
+    pub params: Vec<Slot>,
+}
+
+/// `t` with `s` for its variables.
+pub(super) fn subst_logical(t: &c::LogicalTy, s: &[(String, c::Tm)]) -> c::LogicalTy {
+    match t {
+        c::LogicalTy::Ty { r#type } => c::LogicalTy::Ty {
+            r#type: holes::subst_under(r#type, s),
+        },
+        c::LogicalTy::Perm { name, indices } => c::LogicalTy::Perm {
+            name: name.clone(),
+            indices: indices.iter().map(|i| holes::subst_under(i, s)).collect(),
+        },
+        other => other.clone(),
+    }
+}
+
+/// A statement whose rest is still to come.
+enum Frame {
+    Call { tmp: String, call: c::RVal },
+}
+
+struct StepBody<'t, 'a> {
+    tys: &'t Types<'a>,
+    sig: &'t c::FnSig,
+    names: Vec<String>,
+    /// The locals a term may name: the step's logical values and the
+    /// logical values its calls give.
+    logical: Vec<t::LocalId>,
+    /// The deeds held, each with its Core name and type.
+    deeds: BTreeMap<t::LocalId, (String, c::LogicalTy)>,
+    frames: Vec<Frame>,
+    fresh: u32,
+}
+
+impl Types<'_> {
+    /// The body of the permission step `f`, whose Core signature is `sig`.
+    pub(super) fn step_body(
+        &self,
+        f: &t::FnDecl,
+        names: &[String],
+        sig: &c::FnSig,
+        b: &t::Block,
+    ) -> R<c::Stmt> {
+        let step = self.step(f, names, false, String::new())?;
+        let mut logical = super::contract_locals(self.d, f);
+        let mut deeds = BTreeMap::new();
+        for (p, slot) in f.params.iter().zip(&step.params) {
+            match slot {
+                Slot::Generic(_) => logical.push(p.local),
+                Slot::Need(i) if sig.needs[*i].perm => {
+                    let n = &sig.needs[*i];
+                    deeds.insert(p.local, (n.name.clone(), n.ty.clone()));
+                }
+                Slot::Need(_) => logical.push(p.local),
+            }
+        }
+        let mut body = StepBody {
+            tys: self,
+            sig,
+            names: names.to_vec(),
+            logical,
+            deeds,
+            frames: vec![],
+            fresh: 0,
+        };
+        let ret = body.block(b)?;
+        Ok(body.close(ret))
+    }
+}
+
+impl StepBody<'_, '_> {
+    fn node(&self) -> t::NodeId {
+        self.tys.d.node
+    }
+
+    fn fresh(&mut self, base: &str) -> String {
+        self.fresh += 1;
+        format!("${base}{}", self.fresh)
+    }
+
+    fn term(&self, e: &t::Expr) -> R<c::Tm> {
+        let mut s = logic::Scope::new(&self.logical, &[], &self.names);
+        self.tys.term(e, &mut s)
+    }
+
+    /// The statements so far around `last`.
+    fn close(&mut self, last: c::Stmt) -> c::Stmt {
+        let mut out = last;
+        while let Some(f) = self.frames.pop() {
+            out = match f {
+                Frame::Call { tmp, call } => c::Stmt::Var {
+                    x: tmp.clone(),
+                    ty: c::Ty::Tuple { elems: vec![] },
+                    rest: Box::new(c::Stmt::Assign {
+                        p: c::Place::Loc { x: tmp },
+                        r: call,
+                        rest: Box::new(out),
+                    }),
+                },
+            };
+        }
+        out
+    }
+
+    /// The block's statements, then its result given.
+    fn block(&mut self, b: &t::Block) -> R<c::Stmt> {
+        for s in &b.stmts {
+            match s {
+                t::Stmt::Let {
+                    pat,
+                    init: Some(init),
+                    els: None,
+                    name: None,
+                } => self.let_(pat, init)?,
+                _ => return unsupported(self.node(), "this statement in a permission step"),
+            }
+        }
+        match &b.tail {
+            Some(e) => self.give(e),
+            None if self.sig.gives.is_empty() => Ok(self.ret(vec![])),
+            None => unsupported(b.node, "a permission step that gives nothing back"),
+        }
+    }
+
+    fn ret(&self, gives: Vec<c::LArg>) -> c::Stmt {
+        c::Stmt::Ret {
+            o: c::Operand::Const { c: c::Const::Unit },
+            gives,
+        }
+    }
+
+    /// The local `e` reads, through a move or a borrow.
+    fn read_local(e: &t::Expr) -> Option<t::LocalId> {
+        match &e.kind {
+            t::ExprKind::Local(l) => Some(*l),
+            t::ExprKind::Use { place, .. } | t::ExprKind::Borrow { place, .. } => {
+                Self::read_local(place)
+            }
+            _ => None,
+        }
+    }
+
+    fn is_step_call(&self, e: &t::Expr) -> bool {
+        matches!(&e.kind, t::ExprKind::Call { callee, .. }
+            if self.tys.env.steps.contains_key(self.tys.d.path_of(callee.item)))
+    }
+
+    fn let_(&mut self, pat: &t::Pat, init: &t::Expr) -> R<()> {
+        let binds: Vec<t::LocalId> = match &pat.kind {
+            t::PatKind::Bind {
+                local, sub: None, ..
+            } => vec![*local],
+            t::PatKind::Tuple(ps) => ps
+                .iter()
+                .map(|p| match &p.kind {
+                    t::PatKind::Bind {
+                        local, sub: None, ..
+                    } => Ok(*local),
+                    _ => unsupported(p.node, "this pattern in a permission step"),
+                })
+                .collect::<R<_>>()?,
+            _ => return unsupported(pat.node, "this pattern in a permission step"),
+        };
+        if self.is_step_call(init) {
+            let given = self.call(init, binds.iter().map(|l| Some(*l)).collect())?;
+            debug_assert_eq!(given.len(), binds.len());
+            return Ok(());
+        }
+        // a deed moved into another name
+        if let ([to], Some(from)) = (binds.as_slice(), Self::read_local(init))
+            && let Some(d) = self.deeds.remove(&from)
+        {
+            self.deeds.insert(*to, d);
+            return Ok(());
+        }
+        unsupported(init.node, "this value in a permission step")
+    }
+
+    /// The step's result: what `e` gives, each part as the step's `gives`.
+    fn give(&mut self, e: &t::Expr) -> R<c::Stmt> {
+        let gives = if self.is_step_call(e) {
+            let parts = self.sig.gives.len();
+            self.call(e, vec![None; parts])?
+        } else {
+            let parts: Vec<&t::Expr> = match &e.kind {
+                t::ExprKind::Tuple(es) => es.iter().collect(),
+                _ => vec![e],
+            };
+            let mut out = vec![];
+            for p in parts {
+                out.push(
+                    match Self::read_local(p).and_then(|l| self.deeds.remove(&l)) {
+                        Some((k, _)) => c::LArg::Perm {
+                            k,
+                            mode: c::Mode::Val,
+                        },
+                        None => c::LArg::Term { t: self.term(p)? },
+                    },
+                );
+            }
+            out
+        };
+        if gives.len() != self.sig.gives.len() {
+            return unsupported(e.node, "a permission step's result of another shape");
+        }
+        Ok(self.ret(gives))
+    }
+
+    /// A call of a step, its `gives` bound to `binds` where given: the
+    /// call's statement is added, and what it gives is returned as
+    /// arguments, in order.
+    fn call(&mut self, e: &t::Expr, binds: Vec<Option<t::LocalId>>) -> R<Vec<c::LArg>> {
+        let node = e.node;
+        let t::ExprKind::Call {
+            callee,
+            args,
+            needs,
+        } = &e.kind
+        else {
+            return unsupported(node, "a step call");
+        };
+        let path = self.tys.d.path_of(callee.item);
+        let Some(step) = self.tys.env.steps.get(path) else {
+            return unsupported(node, "a call of a permission step not known here");
+        };
+        if !needs.is_empty() {
+            return unsupported(node, "a step call with its own `needs` entries");
+        }
+        if args.len() != step.params.len() || binds.len() != step.sig.gives.len() {
+            return unsupported(node, "a step call of another arity");
+        }
+        // the generic arguments the call states
+        let types = self.tys.generic_args(node, path, callee, None)?;
+        let mut solved: Vec<(String, Option<c::Tm>)> = Vec::new();
+        for ((x, _), from) in step.sig.generic.iter().zip(&step.from) {
+            let value = match from {
+                Gen::Type(k) => types.get(*k).cloned(),
+                Gen::Logical(k) => match callee.logical.get(*k) {
+                    Some(a) if !matches!(a.kind, t::ExprKind::Hole) => Some(self.term(a)?),
+                    _ => None,
+                },
+                Gen::Param => None,
+            };
+            solved.push((x.clone(), value));
+        }
+        let at = |solved: &mut Vec<(String, Option<c::Tm>)>, x: &str, v: c::Tm| {
+            if let Some(slot) = solved.iter_mut().find(|(y, _)| y == x) {
+                slot.1 = Some(v);
+            }
+        };
+        // the logical values passed, and the deeds and proofs, in order
+        let mut largs: Vec<Option<c::LArg>> = vec![None; step.sig.needs.len()];
+        for (a, slot) in args.iter().zip(&step.params) {
+            match slot {
+                Slot::Generic(x) => {
+                    let v = self.term(a)?;
+                    if let Some(x) = x {
+                        at(&mut solved, x, v);
+                    }
+                }
+                Slot::Need(i) => {
+                    let need = &step.sig.needs[*i];
+                    if need.perm {
+                        let Some(l) = Self::read_local(a) else {
+                            return unsupported(a.node, "a deed passed that is not a local");
+                        };
+                        let held = if need.mode == c::Mode::Val {
+                            self.deeds.remove(&l)
+                        } else {
+                            self.deeds.get(&l).cloned()
+                        };
+                        let Some((k, ty)) = held else {
+                            return unsupported(a.node, "a deed the step does not hold");
+                        };
+                        if let (
+                            c::LogicalTy::Perm { indices: want, .. },
+                            c::LogicalTy::Perm { indices: have, .. },
+                        ) = (&need.ty, &ty)
+                        {
+                            for (w, h) in want.iter().zip(have) {
+                                logic::first_order_match(w, h, &mut solved);
+                            }
+                        }
+                        largs[*i] = Some(c::LArg::Perm { k, mode: need.mode });
+                    } else {
+                        largs[*i] = Some(c::LArg::Term { t: self.term(a)? });
+                    }
+                }
+            }
+        }
+        let mut indices = vec![];
+        let mut subst = vec![];
+        for (x, v) in solved {
+            let Some(v) = v else {
+                return unsupported(node, "a step call whose generic arguments are not found");
+            };
+            subst.push((x, v.clone()));
+            indices.push(v);
+        }
+        let largs = largs
+            .into_iter()
+            .map(|a| a.ok_or(()))
+            .collect::<Result<Vec<_>, ()>>()
+            .or_else(|()| unsupported(node, "a step call missing an argument"))?;
+        // what it gives, by the names bound
+        let mut given = vec![];
+        let mut bound = vec![];
+        for ((g, ty), b) in step.sig.gives.iter().zip(&binds) {
+            let name = match b {
+                Some(l) => self.names[l.0 as usize].clone(),
+                None => self.fresh("given"),
+            };
+            subst.push((g.clone(), c::Tm::Var { x: name.clone() }));
+            let ty = subst_logical(ty, &subst);
+            let perm = matches!(ty, c::LogicalTy::Perm { .. });
+            match (b, perm) {
+                (Some(l), true) => {
+                    self.deeds.insert(*l, (name.clone(), ty));
+                }
+                (Some(l), false) => self.logical.push(*l),
+                (None, _) => {}
+            }
+            given.push(match perm {
+                true => c::LArg::Perm {
+                    k: name.clone(),
+                    mode: c::Mode::Val,
+                },
+                false => c::LArg::Term {
+                    t: c::Tm::Var { x: name.clone() },
+                },
+            });
+            bound.push(name);
+        }
+        let call = c::RVal::Call {
+            f: c::Target {
+                callee: c::Callee::Fn {
+                    g: step.callee.clone(),
+                },
+                types: vec![],
+                indices,
+            },
+            args: vec![],
+            largs,
+            binds: bound,
+            apart: vec![],
+        };
+        let tmp = self.fresh("step");
+        self.frames.push(Frame::Call { tmp, call });
+        Ok(given)
+    }
+}
