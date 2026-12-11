@@ -1,0 +1,15 @@
+{
+  "question": "Is `Any` rejected with an argument that is not a binder form?",
+  "spec": [
+    "syntax.any.type"
+  ],
+  "rfc": "0057",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nfn show(d: &Any<Box<u32>>) -> u32 {\n    0\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Any` takes one binder form, `|S: B| Body`"
+  }
+}
