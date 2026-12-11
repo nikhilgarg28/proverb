@@ -1,0 +1,11 @@
+{
+  "question": "Does a closure's type still end at its closing bar when another bar follows it?",
+  "spec": [
+    "syntax.any.type"
+  ],
+  "rfc": "0057",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn f(g: |h: |u32|| -> u32) {}\n"
+  }
+}
