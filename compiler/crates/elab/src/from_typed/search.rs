@@ -1165,8 +1165,8 @@ fn rewrite(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm
             _ => None,
         })
         .collect();
-    for (h, b) in facts.iter().cloned() {
-        let Some(("Eq", levels, args)) = spine(&b) else {
+    for (h, b) in &facts {
+        let Some(("Eq", levels, args)) = spine(b) else {
             continue;
         };
         let [ty, t, v] = args.as_slice() else {
@@ -1198,7 +1198,7 @@ fn rewrite(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm
         let Some(p) = p else {
             continue;
         };
-        return Some(transport(ty, t, v, &h, body, p));
+        return Some(transport(ty, t, v, h, body, p));
     }
     None
 }
@@ -2217,14 +2217,13 @@ fn injections(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)]) -> Vec<(c
         let Some((tys, _)) = cx.telescope(cx.ctor) else {
             continue;
         };
-        let n = tys.len();
-        for i in 0..n {
+        for (i, fty) in tys.iter().enumerate() {
             let (xi, yi) = (&cx.fields[i], &cy.fields[i]);
             // a field type that depends on earlier fields is left alone
-            if xi == yi || has_loose(&tys[i]) {
+            if xi == yi || has_loose(fty) {
                 continue;
             }
-            let fty = tys[i].clone();
+            let fty = fty.clone();
             let Some(motive) = cx.by_cases(
                 |_, k| {
                     // under the fields (field i is bound k - 1 - i) and
