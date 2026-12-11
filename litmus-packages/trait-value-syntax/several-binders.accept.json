@@ -1,0 +1,14 @@
+{
+  "question": "Does a binder form take several binders, a logical one and `?Discard` among them?",
+  "spec": [
+    "syntax.any.type"
+  ],
+  "rfc": "0057",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nfn keep<a: AllocId>(d: Any<|S: Show + ?Discard, b: AllocId| (BoxIn<a, S>, BoxIn<b, u8>)>) -> Any<|S: Show + ?Discard, b: AllocId| (BoxIn<a, S>, BoxIn<b, u8>)> {\n    d\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0057 syntax (the binder form `|S: B| Body` as a type argument, `Any(e)` and `Any<T>(p)`) is not implemented; this is paper source. `Box` and `BoxIn` are RFC 0012's assumed declarations."
+  }
+}

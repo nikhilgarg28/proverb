@@ -1,0 +1,11 @@
+{
+  "question": "Is `|u32| -> u32`, and `|x: u32|` before a comma or the closing `>`, still a closure's type as a type argument?",
+  "spec": [
+    "syntax.any.type"
+  ],
+  "rfc": "0057",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "struct Pair<F, G> { f: F, g: G }\n\nfn run(p: &Pair<|u32| -> u32, |x: u32|>, q: &Pair<|u32|, |u32| -> bool>) {}\n"
+  }
+}

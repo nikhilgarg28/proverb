@@ -1,0 +1,18 @@
+{
+  "question": "Is a binder form rejected as the argument of a type other than `Any`?",
+  "spec": [
+    "syntax.any.type"
+  ],
+  "rfc": "0057",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nstruct Wrap<T> { t: T }\n\nfn show(d: &Wrap<|S: Show| Box<S>>) -> u32 {\n    0\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0057 syntax (the binder form `|S: B| Body` as a type argument, `Any(e)` and `Any<T>(p)`) is not implemented; this is paper source. `Box` and `BoxIn` are RFC 0012's assumed declarations."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "only `Any` takes a binder form"
+  }
+}
