@@ -320,6 +320,12 @@ impl<'a> Emit<'a> {
             K::FieldExpr => return self.read(n),
             K::CallExpr if self.variant_callee(n).is_some() => self.logic_variant(n)?,
             K::CallExpr if self.applies_proof(n) => return self.apply_proof(n),
+            K::MethodCall if self.builtin_len(n).is_some() => {
+                let recv = self.builtin_len(n).expect("checked above");
+                t::ExprKind::Len {
+                    base: Box::new(self.term(recv)?),
+                }
+            }
             K::CallExpr | K::MethodCall => {
                 let kind = self.logic_call(n)?;
                 // a lemma's proof: its proposition is the callee's result
