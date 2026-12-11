@@ -6,7 +6,31 @@ on:
   # started by the restack workflow on a pull request's branch it has moved
   workflow_dispatch:
 
+# A newer push to a pull request's branch, or a restack of it, supersedes
+# the run in progress there. Runs on main are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
+  # Whether the range is design-only and leaves CI alone (see
+  # .github/scripts/README.md). The compiler, the model and the corpus they
+  # run are then the base's, already checked on main, so the jobs that only
+  # test them are skipped.
+  scope:
+    runs-on: ubuntu-24.04
+    outputs:
+      skip_implementation: ${{ steps.validation.outputs.skip_implementation }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Select regression corpus
+        id: validation
+        env:
+          BASE_REVISION: ${{ github.event_name == 'push' && github.event.before || format('origin/{0}', github.base_ref || 'main') }}
+        run: python3 .github/scripts/validation_scope.py --base "$BASE_REVISION" --destination "$RUNNER_TEMP/proverb-validation"
+
   repository:
     runs-on: ubuntu-24.04
     steps:
@@ -16,6 +40,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: compiler
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Check validation scope selection
         run: python3 .github/scripts/test_validation_scope.py
       - name: Select regression corpus
@@ -30,10 +58,18 @@ jobs:
         working-directory: compiler
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Install LLVM runtime
+        if: steps.validation.outputs.skip_implementation != 'true'
         run: sudo apt-get update && sudo apt-get install -y libllvm19
+      - uses: taiki-e/install-action@v2
+        if: steps.validation.outputs.skip_implementation != 'true'
+        with:
+          tool: cargo-nextest
+      # Every test binary side by side (compiler/.config/nextest.toml). The
+      # workspace has no doctests, so this runs every test `cargo test` does.
       - name: Test
+        if: steps.validation.outputs.skip_implementation != 'true'
         working-directory: ${{ steps.validation.outputs.root }}/compiler
-        run: cargo test --workspace
+        run: cargo nextest run --workspace --profile ci
       - name: Repository checks
         working-directory: compiler
         run: cargo xtask check
@@ -48,10 +84,16 @@ jobs:
           cargo xtask pr-check --base origin/${{ github.base_ref || 'main' }} "${args[@]}"
 
   reproducible-linux-c:
+    needs: scope
+    if: needs.scope.outputs.skip_implementation != 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: compiler
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build Proverb
         working-directory: compiler
         run: cargo build --locked --package proverb-driver
@@ -59,6 +101,8 @@ jobs:
         run: python3 .github/scripts/reproduce_linux_c.py compiler/target/debug/proverb
 
   model:
+    needs: scope
+    if: needs.scope.outputs.skip_implementation != 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -72,9 +116,27 @@ jobs:
           BASE_REVISION: ${{ github.event_name == 'push' && github.event.before || format('origin/{0}', github.base_ref || 'main') }}
         run: python3 .github/scripts/validation_scope.py --base "$BASE_REVISION" --destination "$RUNNER_TEMP/proverb-validation"
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: compiler
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # The toolchain, by lean-toolchain; the build, by every Lean source.
+      # Lake rebuilds only what changed since the restored build: its traces
+      # are content hashes. Only main saves, so branches share main's cache.
+      - name: Restore the Lean toolchain and build
+        id: lean-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.elan
+            lean/.lake
+          key: lean-${{ runner.os }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.*', 'lean/lake-manifest.json') }}-${{ hashFiles('lean/**/*.lean') }}
+          restore-keys: lean-${{ runner.os }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.*', 'lean/lake-manifest.json') }}-
       - name: Install Lean
         run: |
-          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          if [ ! -x "$HOME/.elan/bin/elan" ]; then
+            curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          fi
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - name: The model's litmus and random programs
         working-directory: ${{ steps.validation.outputs.root }}/lean
@@ -130,18 +192,31 @@ jobs:
       - name: C (sanitized), Cranelift and LLVM execution against the model
         working-directory: ${{ steps.validation.outputs.root }}/compiler
         run: cargo xtask diff-run --fuzz 200
+      - name: Save the Lean toolchain and build
+        if: always() && github.ref == 'refs/heads/main' && steps.lean-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.elan
+            lean/.lake
+          key: ${{ steps.lean-cache.outputs.cache-primary-key }}
 
   compile-time:
     permissions:
       contents: read
       pull-requests: read
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'compile-time-change'))
+    needs: scope
+    if: needs.scope.outputs.skip_implementation != 'true' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'compile-time-change')))
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: compiler
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Read compile-time approval for a restacked PR
         if: github.event_name == 'workflow_dispatch'
         id: approval
