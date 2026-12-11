@@ -725,9 +725,18 @@ fn derive(reader: &Reader<'_>, sigs: &mut Sigs) {
     sigs.diags.extend(founded.diags);
     sigs.invalid_associated_traits.extend(founded.rejected);
     sigs.self_requiring_traits = founded.self_requiring;
-    let mut finite = finite::check(reader, sigs);
+    let (mut finite, inline) = finite::check(reader, sigs);
+    let written: Vec<_> = sigs
+        .interner
+        .written
+        .iter()
+        .filter(|(_, file, _)| !sigs.done(*file))
+        .copied()
+        .collect();
+    finite.extend(finite::trait_values(reader, &sigs.interner, &inline, &written));
     finite.retain(|(file, _)| !sigs.done(*file));
     sigs.diags.extend(finite);
+    sigs.held_inline = inline;
     implied_equalities(sigs);
     defaults::lower(reader, sigs);
     specs::check(reader, sigs);
