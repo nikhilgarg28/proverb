@@ -13,6 +13,6 @@
   },
   "error": {
     "path": "app/src/sibling.prvb",
-    "contains": "neither the defining module nor a descendant"
+    "contains": "may be opened only in the module that declares it"
   }
 }
