@@ -3359,7 +3359,8 @@ impl<'a> Emit<'a> {
         b: Operand<'a>,
     ) -> R<t::ExprKind> {
         if self.body.calls.contains_key(&key.index()) {
-            // `==` or `!=` of a type with its own `eq`
+            // a comparison of a type with its own `eq`, `lt`, `le`, `gt`
+            // or `ge` (`ops.trait.compare`)
             let (sig, callee) = self.callee(key)?;
             let modes = Self::modes(sig);
             if modes.len() != 2 {
@@ -3372,7 +3373,12 @@ impl<'a> Emit<'a> {
                 needs: Vec::new(),
             };
             return match (op, sig.name.as_str()) {
-                ("==", "eq") | ("!=", "ne") => Ok(call),
+                ("==", "eq")
+                | ("!=", "ne")
+                | ("<", "lt")
+                | ("<=", "le")
+                | (">", "gt")
+                | (">=", "ge") => Ok(call),
                 ("!=", "eq") => {
                     let bool_ty = self.bool();
                     let eq = self.node_expr(at, bool_ty, call);
