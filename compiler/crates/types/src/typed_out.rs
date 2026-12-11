@@ -151,6 +151,7 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
         bound_nodes: Vec::new(),
         default: None,
         in_contract: false,
+        closed: false,
     }];
     scope.extend(tr.generics.iter().cloned());
     let mut e = Emit::new(resolved, sigs, &empty, &scope, tr.file);

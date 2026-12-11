@@ -1,0 +1,81 @@
+// What a trait value may hide (`gen.any.closed`, `gen.any.keys`): a
+// witness names no type parameter the caller chooses unless it is bounded
+// `Closed`, and each logical name it mentions stays in the type.
+use std::lifetime::{Lifetime, Ref};
+use std::mem::Ptr;
+
+pub trait Show {
+    fn show(&self) -> u32;
+}
+
+pub trait Handler {
+    type Out;
+    fn handle(&mut self) -> u32;
+}
+
+pub struct Holder<T> {
+    t: Ptr<T>,
+}
+
+pub struct Keep<k: Lifetime> {
+    r: Ref<k, u32>,
+    n: u32,
+}
+
+impl<k: Lifetime> Show for Keep<k> {
+    fn show(&self) -> u32 {
+        self.n
+    }
+}
+
+impl<k: Lifetime> Handler for Keep<k> {
+    type Out = Ref<k, u32>;
+    fn handle(&mut self) -> u32 {
+        self.n
+    }
+}
+
+pub type AnyShow = Any<|S: Show| -> Holder<S>>;
+
+pub fn unmarked<C: Show>(h: Holder<C>) -> AnyShow {
+    AnyShow(h)
+}
+
+pub fn marked<C: Show + Closed>(h: Holder<C>) -> AnyShow {
+    AnyShow(h)
+}
+
+
+pub fn open_caller<T: Show>(h: Holder<T>) -> AnyShow {
+    marked(h)
+}
+
+pub fn hides_key<k: Lifetime>(h: Holder<Keep<k>>) -> AnyShow {
+    AnyShow(h)
+}
+
+pub fn names_key<k: Lifetime>(h: Holder<Keep<k>>, r: Ref<k, u32>) -> Any<|S: Show| -> (Holder<S>, Ref<k, u32>)> {
+    Any((h, r))
+}
+
+pub fn closed_key<k: Lifetime + Closed>(h: Holder<Keep<k>>) -> AnyShow {
+    AnyShow(h)
+}
+
+pub fn logical_witness<k: Lifetime>(r: Ref<k, u32>) -> Any<|j: Lifetime| -> Ref<j, u32>> {
+    Any(r)
+}
+
+pub fn passes_key<k: Lifetime>(h: Holder<Keep<k>>) -> AnyShow {
+    closed_key(h)
+}
+
+pub trait Maker {
+    fn make<C: Show + Closed>(&self, h: Holder<C>) -> AnyShow;
+}
+
+pub trait Erase {
+    fn erase(h: Holder<Self>) -> Any<|S: Erase| -> Holder<S>> {
+        Any(h)
+    }
+}
