@@ -66,7 +66,7 @@ Option 3 is taken.
 
 | Stage | Reference | Compared |
 |---|---|---|
-| Parse | None: property tests in Rust | A program printed and parsed again gives the same tree; random expressions printed with the fewest parentheses the precedence table allows parse back to themselves |
+| Parse | A Lean lexer and reader of the grammar chapter (`lean/Reference/Parse`) | The tokens and lexical errors; for a text the compiler accepts, the tree, every node and token; for a text it rejects, that the reference's first error is one of the compiler's, code and place |
 | Resolve | A Lean resolver | The verdict, and the code of each error; for each use of a name, the declaration it refers to |
 | Type-check | A Lean type checker | The verdict, and the code of each error; the type of each expression and local; the function each call means; the mode of each argument; which numbers took their type by default |
 | Elaborate | A Lean elaborator | The verdict, and the code of each error; each contract and proposition exactly; each function body by behaviour |
@@ -98,7 +98,7 @@ compared, and the count is printed.
 the examples of the diagnostic pages, and generated programs, built up in
 steps:
 
-1. Litmus programs mutated: cut, reordered, a token changed.
+1. Litmus programs mutated: cut, reordered, a deed changed.
 2. Well-typed programs of the first slice: integers, `bool`, structs and
    enums, control flow, calls, contracts over arithmetic.
 3. Each widening of elaboration widens the generator.

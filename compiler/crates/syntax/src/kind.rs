@@ -15,6 +15,12 @@ macro_rules! kinds {
         }
 
         impl Kind {
+    /// `mod m`, `spec mod m` or `impl mod m`: a declaration the loader
+    /// handles before name resolution.
+    pub fn is_module_declaration(self) -> bool {
+        matches!(self, Self::ModItem | Self::SpecModItem | Self::ImplModItem)
+    }
+
             pub(crate) fn from_tag(tag: u8) -> Option<Self> {
                 const ALL: &[Kind] = &[$(Kind::$tok,)* $(Kind::$kw,)* $(Kind::$node,)*];
                 ALL.get(usize::from(tag)).copied()
@@ -64,6 +70,12 @@ kinds! {
         Int "a number",
         Float "a number",
         Str "a string",
+        Shebang "a `#!` line",
+        Frontmatter "an embedded manifest",
+        FormatStart "a formatting literal",
+        FormatText "text in a formatting literal",
+        FormatSpec "a format",
+        FormatEnd "the end of a formatting literal",
         Char "a character",
         Underscore "`_`",
         LParen "`(`",
@@ -170,7 +182,17 @@ kinds! {
         CfgExpr,
         AttributedForm,
         AbortExpr,
+        HeldExpr,
+        DebugExpr,
+        AssertExpr,
+        AssertEqExpr,
+        MatchesExpr,
+        BangExpr,
+        FormatLit,
+        FormatHole,
         ModItem,
+        SpecModItem,
+        ImplModItem,
         Vis,
         UseItem,
         UseTree,
@@ -188,11 +210,15 @@ kinds! {
         StaticItem,
         PropItem,
         PermItem,
+        // the word `perm` at the start of a permission record, which is a `StructItem`
+        PermWord,
         Generics,
         GenericParam,
         ConstParam,
         Bounds,
         Bound,
+        DeriveArgs,
+        DeriveArg,
         WhereClause,
         WherePred,
         Params,
@@ -206,6 +232,8 @@ kinds! {
         Elided,
         FieldList,
         Field,
+        TupleFieldList,
+        TupleField,
         VariantList,
         Variant,
         ItemList,
@@ -224,6 +252,7 @@ kinds! {
         ArrowType,
         QualifiedType,
         GenericArgs,
+        TypeBinding,
         ValueArgs,
 
         // patterns
@@ -238,11 +267,20 @@ kinds! {
         FieldPat,
         RestPat,
         WitnessPat,
+        // `x @ p`, and in a slice `rest @ ..` (`ops.pat.bind`)
+        BindPat,
+        // `p | q`
+        OrPat,
+        // `a..=b`, `a..b`, `a..`, `..=b`, `..b`
+        RangePat,
+        // `[p, .., q]`
+        SlicePat,
+        // `(p)`
+        ParenPat,
         PermBinds,
 
         // statements
         LetStmt,
-        UsingStmt,
         RewriteStmt,
         ExprStmt,
 
@@ -253,6 +291,9 @@ kinds! {
         PathSeg,
         Hole,
         ParenExpr,
+        // `(h: c)`: an operand of `&&`, `||` or `==>` with a name for its
+        // fact (`logic.facts.flow.named`)
+        NamedCond,
         TupleExpr,
         ArrayExpr,
         RepeatExpr,
@@ -266,6 +307,8 @@ kinds! {
         LoopExpr,
         ForExpr,
         UsingExpr,
+        // `<k>` or `<(j, k)>` after `using`: the key's names
+        UsingKey,
         ReturnExpr,
         BreakExpr,
         ContinueExpr,
@@ -282,6 +325,11 @@ kinds! {
         PrefixExpr,
         RefExpr,
         BinExpr,
+        ChainExpr,
+        // `e by p`: the proof of `e`'s outermost operation
+        ByExpr,
+        // `let p = e`, a link of the condition of `if` or `while`
+        LetExpr,
         AssignExpr,
         RangeExpr,
         CastExpr,

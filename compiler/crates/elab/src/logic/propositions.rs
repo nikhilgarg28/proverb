@@ -96,13 +96,13 @@ fn bind_carriers(cx: &mut Context<'_>, decl: Node<'_>) -> Result<Vec<Term>> {
         let mut logical = false;
         let mut copy = false;
         for bound in parameter.child(K::Bounds).map(children).unwrap_or_default() {
-            let token = bound
+            let deed = bound
                 .child(K::PathType)
                 .and_then(|p| p.child(K::PathSeg))
                 .filter(|s| s.child(K::GenericArgs).is_none() && s.child(K::ValueArgs).is_none())
                 .and_then(|s| s.child(K::Ident));
             let Some(Def::Builtin(index)) =
-                token.and_then(|t| resolved_at(cx.resolved, cx.file, t.index()))
+                deed.and_then(|t| resolved_at(cx.resolved, cx.file, t.index()))
             else {
                 return Err(unsupported(bound, "this proposition type requirement"));
             };
@@ -165,7 +165,7 @@ pub(super) fn declaration(
             ));
         }
         // This is an opaque kernel type family. No introduction or case
-        // eliminator is exported; End supplies evidence as a resource action.
+        // eliminator is exported; End supplies evidence as a charter action.
         return Ok(vec![Definition {
             name: family_name(id),
             r#type: pi(key.clone(), Term::Sort { level: 0 }),
@@ -398,13 +398,13 @@ impl Context<'_> {
         } else {
             (head, vec![])
         };
-        let token = path
+        let deed = path
             .children()
             .filter(|c| c.kind() == K::PathSeg)
             .last()
             .and_then(|s| s.child(K::Ident));
         let Some(Def::Variant(owner, arm)) =
-            token.and_then(|t| resolved_at(self.resolved, self.file, t.index()))
+            deed.and_then(|t| resolved_at(self.resolved, self.file, t.index()))
         else {
             return Err(unsupported(path, "this proof constructor name"));
         };

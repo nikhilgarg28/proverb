@@ -1,0 +1,16 @@
+{
+  "question": "Is `unreachable(h)` rejected with a proof of something other than `False`?",
+  "spec": [
+    "core.check.absurd"
+  ],
+  "rfc": "0038",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn f(h: @(1 == 1)) -> u32 {\n    unreachable(h)\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "False"
+  }
+}

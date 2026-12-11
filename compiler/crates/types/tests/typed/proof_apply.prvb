@@ -1,0 +1,15 @@
+// A proof of a `forall` is used by applying it (`logic.prop.forall`).
+pub logic fn small(n: Nat) -> Prop { n < 10 }
+pub fn use_it(n: u32, h: @(forall |m: Nat| small(m))) {
+    let _ = h(n);
+}
+pub logic fn app(n: Nat, h: @(forall |m: Nat| small(m))) -> @(small(n)) { h(n) }
+// a number nothing fixes is a `Nat`; an application's result is a proof
+// that applies in turn
+pub logic fn literal(h: @(forall |n: Nat| n <= n + 1)) -> @(3 <= 4) {
+    let a = h(3);
+    a
+}
+pub logic fn twice(h: @(forall |n: Nat| n < 10 ==> n < 20)) -> @(5 < 20) {
+    h(5)(prove!(5 < 10))
+}

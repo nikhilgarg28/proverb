@@ -1,0 +1,28 @@
+use std::logical::sym;
+use std::perm::{Fungible, Asset as Asset, Deed};
+#[derive(Logical, Copy)]
+struct Key { at: Asset<Piece> }
+
+#[derive(!Discard)]
+perm Right(key: Key) { owned: Deed<Piece>(key.at, Piece::empty()) }
+
+impl<key: Key> Fungible for Right(key) {
+    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+}
+
+logic fn issue() -> (key: Key, right: Right(key)) {
+    let (at, owned) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let key = Key { at };
+    let projection = prove(key.at === at);
+    prove(at === key.at) by sym(projection);
+    let right: Right(key) = Right { owned };
+    (key, right)
+}
+
+fn main() -> u32 {
+    let (key, right) = issue();
+    let equal = Right::same(&right, &right);
+    let Right { owned } = right;
+    let valid = Deed<Piece>::validate(&owned);
+    42
+}

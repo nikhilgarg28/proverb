@@ -2,7 +2,7 @@
 
 use crate::{PackageSource, Vis};
 use proverb_syntax::configuration::{Configuration, decode_string, select};
-use proverb_syntax::{Kind, Node, Parsed, parse_module};
+use proverb_syntax::{Kind, Node, Parsed, Span, parse_module};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, ErrorKind};
@@ -13,6 +13,40 @@ pub struct ModuleInput {
     pub logical_path: Vec<String>,
     pub physical_path: PathBuf,
     pub visibility: Vis,
+    /// the entry whose item list declares this module, and the module's
+    /// name as written there; none for the root
+    pub declared_in: Option<(usize, Span)>,
+    /// For one block of a module with a spec (`mod.spec`, RFC 0051): which
+    /// block, and where it is declared.
+    pub block: Option<SpecBlock>,
+}
+
+/// The two blocks of a module with a spec (`mod.spec`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlockKind {
+    Spec,
+    Implementation,
+}
+
+/// A `spec mod` or `impl mod` declaration, as the loader found it.
+#[derive(Clone, Debug)]
+pub struct SpecBlock {
+    pub kind: BlockKind,
+    /// the entry (of `OrganizedCrate::modules`) whose item list declares it
+    pub declared_in: usize,
+    /// where the declaration writes the module's name
+    pub name_at: Span,
+    /// Why its items were not loaded: an implementation with no spec, a
+    /// second implementation, or one loading the spec's file (`mod.spec`,
+    /// `mod.spec.syntax`). Such a block is an entry with no items.
+    pub unloaded: Option<Unloaded>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unloaded {
+    NoSpec,
+    SecondImplementation,
+    SameFile,
 }
 
 #[derive(Clone)]
@@ -29,8 +63,17 @@ struct Loader<'a> {
     out: OrganizedCrate,
     ancestors: Vec<PathBuf>,
     definitions: BTreeSet<Vec<String>>,
+    /// the loaded blocks of each module with a spec, and the file each
+    /// loaded from, if any
+    blocks: BTreeMap<Vec<String>, Vec<(BlockKind, Option<PathBuf>)>>,
     texts: BTreeMap<PathBuf, String>,
     parse: &'a mut dyn FnMut(&Path, &str) -> Parsed,
+    /// the entry declaring the module whose items are loaded next, and the
+    /// module's name there
+    declaring: Option<(usize, Span)>,
+    /// A single-file package (`pkg.script.modules`): its root is the only
+    /// file, and the only one that may carry an embedded manifest.
+    single_file: bool,
 }
 
 fn invalid(message: impl Into<String>) -> io::Error {
@@ -91,6 +134,7 @@ impl Loader<'_> {
         child_dir: &Path,
         logical: Vec<String>,
         visibility: Vis,
+        block: Option<SpecBlock>,
     ) -> io::Result<()> {
         let canonical = self.canonical_file(file)?;
         if self.ancestors.contains(&canonical) {
@@ -111,6 +155,18 @@ impl Loader<'_> {
             }
         };
         let parsed = select((self.parse)(&canonical, &text), &text, self.configuration);
+        let embedded_manifest = parsed
+            .tree
+            .root()
+            .children()
+            .any(|n| n.kind() == Kind::Frontmatter);
+        if embedded_manifest && !(self.single_file && logical.is_empty()) {
+            return Err(invalid(format!(
+                "{}: an embedded manifest is read only at the top of a single-file package; \
+                 this file belongs to a package with a Proverb.toml",
+                file.display()
+            )));
+        }
         self.ancestors.push(canonical);
         let result = self.items(
             &text,
@@ -121,6 +177,7 @@ impl Loader<'_> {
             logical,
             visibility,
             true,
+            block,
         );
         self.ancestors.pop();
         result
@@ -137,11 +194,14 @@ impl Loader<'_> {
         logical: Vec<String>,
         visibility: Vis,
         include_diagnostics: bool,
+        block: Option<SpecBlock>,
     ) -> io::Result<()> {
         if logical.len() >= 256 {
             return Err(invalid("module nesting exceeds 255 levels"));
         }
-        if !self.definitions.insert(logical.clone()) {
+        // the blocks of a module with a spec are paired, and reported, by
+        // `mod.spec`; a plain module is declared once
+        if block.is_none() && !self.definitions.insert(logical.clone()) {
             return Err(invalid(format!(
                 "module {} is declared twice",
                 logical.join("::")
@@ -165,24 +225,36 @@ impl Loader<'_> {
                 vec![]
             },
             comments: vec![],
+            ordinals: parsed.ordinals.clone(),
         });
+        let entry = self.out.modules.len();
+        let declared_in = self.declaring.take();
         self.out.modules.push(ModuleInput {
             logical_path: logical.clone(),
             physical_path: file.to_path_buf(),
             visibility,
+            declared_in,
+            block,
         });
         if !parsed.diags.is_empty() {
             return Ok(());
         }
-        for declaration in items.children().filter(|n| n.kind() == Kind::ModItem) {
-            let Some(name) = declaration
+        // Plain modules and specs first, so that an implementation is
+        // paired with a spec written after it.
+        let declarations = items
+            .children()
+            .filter(|n| matches!(n.kind(), Kind::ModItem | Kind::SpecModItem))
+            .chain(items.children().filter(|n| n.kind() == Kind::ImplModItem));
+        for declaration in declarations {
+            // the name is the last word before the body or `;`
+            let Some(name_node) = declaration
                 .children()
                 .filter(|n| n.kind() == Kind::Ident)
-                .nth(1)
+                .last()
             else {
                 continue;
             };
-            let name = name.text(text);
+            let name = name_node.text(text);
             let mut child = logical.clone();
             child.push(name.into());
             let visibility = declaration
@@ -191,7 +263,28 @@ impl Loader<'_> {
                 .transpose()?
                 .unwrap_or(Vis::File);
             let path = path_attribute(declaration, text)?;
-            if let Some(body) = declaration.child(Kind::ItemList) {
+            let body = declaration.child(Kind::ItemList);
+            let kind = match declaration.kind() {
+                Kind::SpecModItem => Some(BlockKind::Spec),
+                Kind::ImplModItem => Some(BlockKind::Implementation),
+                _ => None,
+            };
+            self.declaring = Some((entry, name_node.span()));
+            let mut block = kind.map(|kind| SpecBlock {
+                kind,
+                declared_in: entry,
+                name_at: name_node.span(),
+                unloaded: None,
+            });
+            if self.single_file && (path.is_some() || body.is_none()) {
+                return Err(invalid(format!(
+                    "{}: module `{name}` would load another file, but a single-file package \
+                     is one file; write `mod {name} {{ .. }}` here, or make it a package with \
+                     a Proverb.toml",
+                    file.display()
+                )));
+            }
+            if let Some(body) = body {
                 let dir = match path {
                     Some(path) => {
                         let base = if items.kind() == Kind::File {
@@ -203,7 +296,16 @@ impl Loader<'_> {
                     }
                     None => child_dir.join(name),
                 };
-                self.items(text, parsed, body, file, &dir, child, visibility, false)?;
+                if let Some(b) = &mut block {
+                    b.unloaded = self.pair(&child, b.kind, None);
+                    if b.unloaded.is_some() {
+                        self.unloaded(file, text, child, visibility, block);
+                        continue;
+                    }
+                }
+                self.items(
+                    text, parsed, body, file, &dir, child, visibility, false, block,
+                )?;
             } else if let Some(path) = path {
                 let dir = if items.kind() == Kind::File {
                     file.parent().expect("module file has a parent")
@@ -220,11 +322,20 @@ impl Loader<'_> {
                     }
                     return Err(error);
                 }
+                if let Some(b) = &mut block {
+                    let canonical = self.canonical_file(&source)?;
+                    b.unloaded = self.pair(&child, b.kind, Some(canonical));
+                    if b.unloaded.is_some() {
+                        self.unloaded(file, text, child, visibility, block);
+                        continue;
+                    }
+                }
                 self.file(
                     &source,
                     source.parent().expect("module file has a parent"),
                     child,
                     visibility,
+                    block,
                 )?;
             } else {
                 let flat = child_dir.join(format!("{name}.prvb"));
@@ -258,10 +369,82 @@ impl Loader<'_> {
                         )));
                     }
                 };
-                self.file(&source, &dir, child, visibility)?;
+                if let Some(b) = &mut block {
+                    let canonical = self.canonical_file(&source)?;
+                    b.unloaded = self.pair(&child, b.kind, Some(canonical));
+                    if b.unloaded.is_some() {
+                        self.unloaded(file, text, child, visibility, block);
+                        continue;
+                    }
+                }
+                self.file(&source, &dir, child, visibility, block)?;
             }
         }
         Ok(())
+    }
+}
+
+impl Loader<'_> {
+    /// Pair a block of a module with a spec with the blocks already loaded
+    /// for it, and say why it is not loaded, if it is not (`mod.spec`).
+    fn pair(
+        &mut self,
+        logical: &[String],
+        kind: BlockKind,
+        loaded: Option<PathBuf>,
+    ) -> Option<Unloaded> {
+        let blocks = self.blocks.entry(logical.to_vec()).or_default();
+        let unloaded = match kind {
+            BlockKind::Spec => None,
+            BlockKind::Implementation => {
+                let spec = blocks.iter().find(|(k, _)| *k == BlockKind::Spec);
+                match spec {
+                    None => Some(Unloaded::NoSpec),
+                    Some(_) if blocks.iter().any(|(k, _)| *k == BlockKind::Implementation) => {
+                        Some(Unloaded::SecondImplementation)
+                    }
+                    Some((_, spec_file))
+                        if loaded.is_some() && spec_file.as_ref() == loaded.as_ref() =>
+                    {
+                        Some(Unloaded::SameFile)
+                    }
+                    Some(_) => None,
+                }
+            }
+        };
+        if unloaded.is_none() {
+            blocks.push((kind, loaded));
+        }
+        unloaded
+    }
+
+    /// An entry for a block whose items are not loaded, so that its
+    /// declaration can be reported.
+    fn unloaded(
+        &mut self,
+        file: &Path,
+        text: &str,
+        logical: Vec<String>,
+        visibility: Vis,
+        block: Option<SpecBlock>,
+    ) {
+        self.out
+            .source
+            .files
+            .push((file.display().to_string(), text.into()));
+        self.out.parsed.push(Parsed {
+            diags: vec![],
+            comments: vec![],
+            ..proverb_syntax::parse_module("")
+        });
+        let declared_in = block.as_ref().map(|b| (b.declared_in, b.name_at));
+        self.out.modules.push(ModuleInput {
+            logical_path: logical,
+            physical_path: file.to_path_buf(),
+            visibility,
+            declared_in,
+            block,
+        });
     }
 }
 
@@ -318,14 +501,47 @@ pub fn read_crate_with_parser(
     cfg: &Configuration,
     mut parse: impl FnMut(&Path, &str) -> Parsed,
 ) -> io::Result<OrganizedCrate> {
-    load(package.canonicalize()?, root, name, None, cfg, &mut parse)
+    load(
+        package.canonicalize()?,
+        root,
+        name,
+        None,
+        cfg,
+        &mut parse,
+        false,
+    )
 }
 
+/// Read the one-file crate of a single-file package (`pkg.script`), whose
+/// root is `file`. Out-of-line modules are errors.
+pub fn read_script_with_parser(
+    file: &Path,
+    name: &str,
+    cfg: &Configuration,
+    mut parse: impl FnMut(&Path, &str) -> Parsed,
+) -> io::Result<OrganizedCrate> {
+    let file = file.canonicalize()?;
+    let (Some(package), Some(root)) = (file.parent(), file.file_name()) else {
+        return Err(invalid("a single-file package names a file"));
+    };
+    load(
+        package.to_path_buf(),
+        Path::new(root),
+        name,
+        None,
+        cfg,
+        &mut parse,
+        true,
+    )
+}
+
+/// Read a standard library from its source texts, given by path relative to
+/// `package`, the directory they are shown under.
 pub(crate) fn read_embedded_standard(
+    package: PathBuf,
     sources: Vec<(String, String)>,
     cfg: &Configuration,
 ) -> io::Result<OrganizedCrate> {
-    let package = PathBuf::from("std");
     let embedded = sources
         .into_iter()
         .map(|(path, text)| (package.join(path), text))
@@ -337,6 +553,7 @@ pub(crate) fn read_embedded_standard(
         Some(embedded),
         cfg,
         &mut |_, text| parse_module(text),
+        false,
     )
 }
 
@@ -347,6 +564,7 @@ fn load(
     embedded: Option<BTreeMap<PathBuf, String>>,
     cfg: &Configuration,
     parse: &mut dyn FnMut(&Path, &str) -> Parsed,
+    single_file: bool,
 ) -> io::Result<OrganizedCrate> {
     let root = package.join(root);
     let mut loader = Loader {
@@ -365,8 +583,11 @@ fn load(
         embedded,
         ancestors: vec![],
         definitions: BTreeSet::new(),
+        blocks: BTreeMap::new(),
+        declaring: None,
         texts: BTreeMap::new(),
         parse,
+        single_file,
     };
     loader.file(
         &root,
@@ -374,6 +595,7 @@ fn load(
             .ok_or_else(|| invalid("crate root has no parent"))?,
         vec![],
         Vis::Public,
+        None,
     )?;
     Ok(loader.out)
 }

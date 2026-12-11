@@ -1,0 +1,20 @@
+use std::perm::{Asset, Charter, Deed as Permission};
+
+logic fn create_direct<R: ?Discard + Charter>(value: R, valid: @(R::valid(value)))
+    -> (at: Asset<R>, deed: Permission<R>(at, value)) {
+    Permission::create(value, valid)
+}
+
+logic fn created<R: ?Discard + Charter>(value: R, valid: @(R::valid(value)))
+    -> (at: Asset<R>, deed: Permission<R>(at, value)) {
+    let (first, first_deed) = create_direct<R>(value, valid);
+    let (second, second_deed) = Permission<R>::create(value, valid);
+    observe<R>(first, value, &first_deed);
+    (second, second_deed)
+}
+
+logic fn observe<R: ?Discard + Charter>(
+    at: Asset<R>, value: R, deed: &Permission<R>(at, value)
+) {}
+
+fn main() -> u32 { 42 }

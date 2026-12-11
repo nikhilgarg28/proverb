@@ -171,23 +171,23 @@ def main : IO Unit := do
   assertThat "plan never re-enables a fresh runtime read after move" (!(obligationPlan [identity,afterMove] afterMove post).isOk)
   let attach (program : Program) (contract : Proverb.TypedPostcondition) : Program :=
     { program with fns := program.fns.map fun f => { f with typedPostcondition := some contract } }
-  let resource := GenericLitmus.tokenStepProgram .accept
-  let mixed := attach resource scalarPost
+  let charter := GenericLitmus.deedStepProgram .accept
+  let mixed := attach charter scalarPost
   discard <| checked (checkProgram mixed (some env))
-  assertThat "runtime certificates preserve token rejection"
-    (!(checkProgram (attach (GenericLitmus.tokenStepProgram .missing) scalarPost) (some env)).isOk)
+  assertThat "runtime certificates preserve deed rejection"
+    (!(checkProgram (attach (GenericLitmus.deedStepProgram .missing) scalarPost) (some env)).isOk)
   let falsePost := { scalarPost with condition := .lam (c "Nat") (equal (c "Nat") (.bound 0) (.nat "43")) }
-  assertThat "valid token actions do not justify an incorrect runtime result"
-    (!(checkProgram (attach resource falsePost) (some env)).isOk)
-  let worker := resource.fns.head!
+  assertThat "valid deed actions do not justify an incorrect runtime result"
+    (!(checkProgram (attach charter falsePost) (some env)).isOk)
+  let worker := charter.fns.head!
   let some (.seq acquire (.seq validate _)) := worker.body
-    | throw (IO.userError "missing resource operations in fixture")
+    | throw (IO.userError "missing charter operations in fixture")
   let loopWith (setup action : Stmt) := { worker with
     body := some (blk [setup, .loop "L" (blk [action, .brk "L"]), .ret (.nat 42) []]) }
   let mixedLoop := loopWith acquire validate
   let plainLoop := loopWith .skip .skip
-  let mixedGoal ← checked (ProofLoop.obligation mixedLoop scalarPost [mixedLoop] [] [] resource)
-  let plainGoal ← checked (ProofLoop.obligation plainLoop scalarPost [plainLoop] [] [] resource)
-  assertThat "token actions leave the typed loop obligation unchanged" (mixedGoal == plainGoal)
-  discard <| checked (checkProgram {resource with fns := [mixedLoop]} (some env))
+  let mixedGoal ← checked (ProofLoop.obligation mixedLoop scalarPost [mixedLoop] [] [] charter)
+  let plainGoal ← checked (ProofLoop.obligation plainLoop scalarPost [plainLoop] [] [] charter)
+  assertThat "deed actions leave the typed loop obligation unchanged" (mixedGoal == plainGoal)
+  discard <| checked (checkProgram {charter with fns := [mixedLoop]} (some env))
   IO.println "Straight-line proof-site plan contexts, erasure, capture availability and kernel checks passed"

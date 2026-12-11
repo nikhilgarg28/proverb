@@ -1,0 +1,29 @@
+use std::perm::{Asset, Deed};
+
+#[derive(!Discard)]
+perm Right(key: Nat) {
+    asset: Asset<Piece>,
+    owned: Deed<Piece>(asset, Piece::empty()),
+}
+
+fn forward<k: Nat>(right: Right(k)) -> Right(k) {
+    right
+}
+
+fn observe<k: Nat>(right: Right(k)) -> u32 {
+    let Right { asset, owned } = right;
+    let validity = Deed<Piece>::validate(&owned);
+    42
+}
+
+fn check_borrow<k: Nat>(right: &Right(k)) {
+    let valid = Deed<Piece>::validate(&right.owned);
+}
+
+fn main() -> u32 {
+    let (asset, owned) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let right: Right(7) = Right { asset, owned };
+    let right = forward<7>(right);
+    check_borrow<7>(&right);
+    observe<7>(right)
+}

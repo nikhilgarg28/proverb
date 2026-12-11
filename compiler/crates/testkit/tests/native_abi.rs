@@ -6,8 +6,8 @@ fn function(name: &str, params: Vec<Param>, ret: Ty, body: Option<Stmt>) -> FnDe
     FnDecl {
         trusted: None,
         intrinsic: None,
-        resource_step: false,
-        token_contract: None,
+        permission_step: false,
+        deed_contract: None,
         lresults: vec![],
         ret_mode: Mode::Val,
         typed_postcondition: None,

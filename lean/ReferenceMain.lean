@@ -13,6 +13,8 @@ This is tooling. It is not part of what is proved, and its functions need
 not be total.
 -/
 import Reference.Resolve
+import Reference.Parse.Lex
+import Reference.Parse.Grammar
 import Reference.Check
 import Reference.ContractLookup
 import Reference.DependentRewrite
@@ -95,7 +97,8 @@ def typesCase (kinds : Array String) (tokens : Array Bool) (std : SPackage) (c :
   let files := results.map fun r => Json.mkObj
     [("package", jstr r.pkg), ("path", jstr r.path),
      ("uses", Json.arr (r.uses.map fun (t, d) => Json.arr #[toJson t, jstr d])),
-     ("errors", Json.arr (r.errors.map fun (code, line) => Json.arr #[jstr code, toJson line])),
+     -- the comparison reads warnings with the errors, by code
+     ("errors", Json.arr ((r.errors ++ r.warnings).map fun (code, line) => Json.arr #[jstr code, toJson line])),
      ("skipped", Json.arr (r.skipped.map fun (a, b, l1, l2, why, includeRoot) =>
         Json.arr (#[toJson a, toJson b, toJson l1, toJson l2, jstr why] ++
           if includeRoot then #[Json.bool true] else #[])))]
@@ -142,9 +145,32 @@ def main (args : List String) : IO UInt32 := do
           | .ok b => Json.mkObj [("selected", toJson b)]
           | .error e => Json.mkObj [("error", toJson e)])) inp out
   | ["organization", inp, out] => run Organization.compareCases inp out
+  | ["lex", inp, out] => run (fun input => do
+      let texts ← input.getArr?
+      return Json.arr (← texts.mapM fun t => do
+        let text ← t.getStr?
+        let (toks, errs, covered) := Parse.lex text.toUTF8
+        return Json.mkObj [
+          ("covered", toJson covered),
+          ("tokens", Json.arr (toks.map fun k => Json.arr #[jstr k.kind, toJson k.start, toJson k.stop])),
+          ("errors", Json.arr (errs.map fun e => Json.arr #[toJson e.code, toJson e.at_]))])) inp out
+  | ["parse", inp, out] => run (fun input => do
+      let texts ← input.getArr?
+      return Json.arr (← texts.mapM fun t => do
+        let text ← t.getStr?
+        let src := text.toUTF8
+        let (toks, errs, covered) := Parse.lex src
+        if !covered || !errs.isEmpty then
+          return Json.mkObj [("covered", toJson false)]
+        match Parse.Grammar.parse src toks with
+        | .ok elems => return Json.mkObj [("covered", toJson true),
+            ("tree", Json.arr (elems.map fun e =>
+              Json.arr #[jstr e.kind, toJson e.start, toJson e.stop, toJson e.next]))]
+        | .error e => return Json.mkObj [("covered", toJson true),
+            ("error", Json.arr #[toJson e.code, toJson e.at_])])) inp out
   | ["unfolding", inp, out] => run (fun input => do
       let requests ← fromJson? input (α := Array Unfolding.Request)
       return toJson (requests.map Unfolding.permits)) inp out
   | _ =>
-    IO.eprintln "usage: reference resolve|types|unfolding|configuration|organization <in> <out>"
+    IO.eprintln "usage: reference resolve|types|unfolding|configuration|organization|lex|parse <in> <out>"
     return 2

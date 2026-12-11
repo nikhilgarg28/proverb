@@ -26,13 +26,20 @@ impl Workspace {
     }
     fn command(&self, args: &[&str]) -> Command {
         let mut c = Command::new(env!("CARGO_BIN_EXE_proverb"));
-        c.current_dir(&self.0).args(args);
+        // Scripts keep their lock and build output in this per-user cache.
+        c.current_dir(&self.0)
+            .env("PROVERB_CACHE_DIR", self.cache())
+            .args(args);
         c
+    }
+    fn cache(&self) -> PathBuf {
+        self.0.with_extension("cache")
     }
 }
 impl Drop for Workspace {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
+        let _ = fs::remove_dir_all(self.cache());
     }
 }
 fn success(out: Output) -> Output {
@@ -173,7 +180,7 @@ fn float_abi_limitation_is_reported_at_the_declaration() {
 #[test]
 fn checked_lending_builds_report_the_three_admitted_assumptions() {
     let w = Workspace::new();
-    let source = "fn main() -> u32 { let n = 42u32; using r = n.lend(); r.get() }";
+    let source = "fn main() -> u32 { let n = 42u32; using n.lend() as r { r.get() } }";
     w.write("main.prvb", source);
     for profile in ["dev", "release"] {
         success(w.run(&[
@@ -240,7 +247,7 @@ fn warm_lending_build_preserves_borrows_after_a_callee_body_edit() {
     w.write("Proverb.toml", "[package]\nname = \"lender\"\n");
     w.write(
         "src/main.prvb",
-        "mod seed; fn main() -> u32 { let n = seed::value(); using r = n.lend(); r.get() }",
+        "mod seed; fn main() -> u32 { let n = seed::value(); using n.lend() as r { r.get() } }",
     );
     let args = ["run", "--backend", "c", "--timings"];
     w.write("src/seed.prvb", "pub fn value() -> u32 { 42u32 }");
@@ -299,13 +306,16 @@ fn build_run_statuses_profiles_and_stage_timings() {
                 assert_eq!(timing["backend"], backend);
                 assert_eq!(timing["profile"], profile);
                 let stages = timing["stages"].as_array().unwrap();
-                for name in ["erase", "backend-prepare", "c-compile", "link"] {
+                for name in ["erase", "backend-prepare", "link"] {
                     assert!(stages.iter().any(|s| s["stage"] == name), "{timing}");
                 }
-                let compile = stages.iter().find(|s| s["stage"] == "c-compile").unwrap()["ms"]
-                    .as_f64()
-                    .unwrap();
-                assert_eq!(compile == 0.0, backend != "c");
+                // Only the C backend runs a C compiler; a native backend
+                // reports its own stages.
+                let compile = stages
+                    .iter()
+                    .find(|s| s["stage"] == "c-compile")
+                    .map_or(0.0, |s| s["ms"].as_f64().unwrap());
+                assert_eq!(compile == 0.0, backend != "c", "{timing}");
                 assert!(
                     stages
                         .iter()
@@ -418,8 +428,14 @@ fn source_entry_rejects_obligations_and_unsupported_results() {
         w.write("main.prvb", source);
         let out = w.run(&["check", "--executable", "--json", "main.prvb"]);
         assert!(!out.status.success(), "{source}");
-        let d: Value = serde_json::from_slice(&out.stdout).unwrap();
-        assert_eq!(d["code"], "P0902", "{source}: {d}");
+        // the errors, after any warning (an unused `x`)
+        let codes: Vec<Value> = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .filter(|d| d["severity"] != "warning")
+            .map(|d| d["code"].clone())
+            .collect();
+        assert_eq!(codes, ["P0902"], "{source}");
     }
     w.write("main.prvb", "fn main() gives(@(true)) {}");
     success(w.run(&["check", "--executable", "main.prvb"]));
@@ -626,9 +642,150 @@ fn help_and_invalid_options() {
 }
 
 #[test]
+fn unused_imports_warn_and_are_reported_again_when_reused() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "\
+mod math {
+    pub fn add(a: u32, b: u32) -> u32 { a + b }
+    pub fn sub(a: u32, b: u32) -> u32 { a - b }
+}
+mod shapes {
+    pub trait Area { fn area(&self) -> u32; }
+    pub trait Square { fn square(&self) -> u32; }
+    pub struct Box2 { pub w: u32 }
+    impl Area for Box2 { fn area(&self) -> u32 { self.w } }
+    impl Square for Box2 { fn square(&self) -> u32 { self.w } }
+}
+use crate::math::{add, sub};
+use crate::shapes::{Area, Box2};
+use crate::shapes::Square as _;
+
+fn main() -> u32 {
+    let b = Box2 { w: 3u32 };
+    {
+        use crate::math::sub as minus;
+        use crate::math::add as plus;
+        minus(add(b.area(), 2u32), 1u32)
+    }
+}
+",
+    );
+    let file = w.0.join("main.prvb").display().to_string();
+    let expected = "\
+warning[W0001]: `sub` is imported and never used
+  --> main.prvb:12:24
+   |
+12 | use crate::math::{add, sub};
+   |                        ^^^ unused import
+help: remove the import
+   |
+12 | use crate::math::{add};
+
+warning[W0001]: `plus` is imported and never used
+  --> main.prvb:20:33
+   |
+20 |         use crate::math::add as plus;
+   |                                 ^^^^ unused import
+help: remove the import
+   |
+20 | 
+
+warning[W0001]: the import of `Square` as `_` is never used
+  --> main.prvb:14:30
+   |
+14 | use crate::shapes::Square as _;
+   |                              ^ no method call goes through this trait
+help: remove the import
+   |
+14 | 
+
+3 warnings
+Checked main.prvb
+";
+    // the second run reuses the first one's result, and reports its
+    // warnings again
+    for _ in 0..2 {
+        let out = success(w.run(&["check", &file]));
+        assert_eq!(text(&out).replace(&file, "main.prvb"), expected);
+    }
+    let out = w.run(&["check", "--deny-warnings", &file]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        text(&out).ends_with(
+            "3 warnings\nerror: the source has warnings, and --deny-warnings makes them fail the build\n"
+        ),
+        "{}",
+        text(&out)
+    );
+}
+
+/// `issues/configuration-in-every-key.md`: an item checked in one
+/// configuration is reused by another that selects the same text, and an
+/// item whose selected text differs is checked again.
+#[test]
+fn configurations_share_the_items_they_select_alike() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"shared\"\n");
+    let source = |gated: &str| {
+        format!(
+            "fn same(x: u32) -> u32 {{ x }}\n\
+             fn other(x: u32) -> u32 {{ x }}\n\
+             fn gated() -> u32 {{\n    #[cfg(debug_assertions)] {gated}\n    1u32\n}}\n\
+             fn main() -> u32 {{ same(other(gated())) }}\n"
+        )
+    };
+    let reuse = |profile: &str| {
+        let out = w.run(&["check", "--profile", profile, "--timings-json", "time.json"]);
+        let t: Value = serde_json::from_slice(&fs::read(w.0.join("time.json")).unwrap()).unwrap();
+        let stage = |name: &str| {
+            t["stages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["stage"] == name)
+                .map(|s| {
+                    (
+                        s["reused"].as_u64().unwrap(),
+                        s["recomputed"].as_u64().unwrap(),
+                    )
+                })
+        };
+        (out, stage("typed-body"))
+    };
+    w.write("src/main.prvb", source("let y: u32 = 2u32;"));
+    let (out, _) = reuse("dev");
+    success(out);
+    // release selects the same text in every body but `gated`
+    let (out, bodies) = reuse("release");
+    success(out);
+    let (reused, recomputed) = bodies.unwrap();
+    assert_eq!(recomputed, 1, "only `gated` differs: {reused} reused");
+    assert!(reused >= 3);
+    // a body that is wrong only where it is selected
+    w.write("src/main.prvb", source("let y: bool = 2u32;"));
+    let (out, _) = reuse("release");
+    success(out);
+    let (out, _) = reuse("dev");
+    assert!(
+        !out.status.success() && text(&out).contains("P02"),
+        "{}",
+        text(&out)
+    );
+    let (out, _) = reuse("release");
+    success(out);
+}
+
+#[test]
 fn cli_diagnostic_pages_are_executable_examples() {
     let w = Workspace::new();
-    for page in ["P0902", "P0903", "P0904", "P0905"] {
+    for page in [
+        "P0023", "P0113", "P0121", "P0122", "P0123", "P0124", "P0125", "P0126", "P0127", "P0128",
+        "P0251", "P0252", "P0253", "W0001", "W0002", "W0003", "W0004", "W0005", "W0006", "P0902",
+        "P0903", "P0904", "P0905",
+    ] {
         success(w.run(&["explain", page]));
         let text = fs::read_to_string(root().join(format!("diagnostics/{page}.md"))).unwrap();
         let mut examples = 0;
@@ -655,7 +812,25 @@ fn cli_diagnostic_pages_are_executable_examples() {
             if !testing {
                 args.push("--json");
             }
-            let out = w.run(&args);
+            // the chapter 13 path links the toolchain's checked standard
+            // library, built once for these examples
+            let out = if args.contains(&"--chapter13") {
+                let sysroot = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("pages-sysroot");
+                if !sysroot.join("std-64.core").exists() {
+                    success(
+                        w.command(&["std", "build"])
+                            .env("PROVERB_SYSROOT", &sysroot)
+                            .output()
+                            .unwrap(),
+                    );
+                }
+                w.command(&args)
+                    .env("PROVERB_SYSROOT", &sysroot)
+                    .output()
+                    .unwrap()
+            } else {
+                w.run(&args)
+            };
             if kind == "check" {
                 success(out);
             } else {
@@ -666,8 +841,18 @@ fn cli_diagnostic_pages_are_executable_examples() {
                         String::from_utf8_lossy(&out.stderr).contains(&format!("error[{page}]"))
                     );
                 } else {
-                    let d: Value = serde_json::from_slice(&out.stdout).unwrap();
-                    assert_eq!(d["code"], page, "{d}");
+                    // the page's diagnostic, after any other warnings the
+                    // example has
+                    let stdout = String::from_utf8_lossy(&out.stdout);
+                    let errors: Vec<Value> = stdout
+                        .lines()
+                        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+                        .filter(|d| d["severity"] != "warning" || d["code"] == page)
+                        .collect();
+                    assert!(
+                        errors.first().is_some_and(|d| d["code"] == page),
+                        "{stdout}"
+                    );
                 }
             }
             examples += 1;
@@ -915,7 +1100,7 @@ fn explicit_modules_and_cfg_are_checked_from_manifest_roots() {
         "src/lib.prvb",
         "mod codec;\n#[cfg(false)] mod absent;\n#[cfg(extra)] mod missing;\n\
          pub fn value() -> u32 { codec::value() }\n\
-         struct S { #[cfg(false)] omitted: Missing, value: u32 }\n\
+         struct S { value: u32 }\n\
          fn cfg_value() -> bool {\n\
             #[cfg(false)] missing();\n\
             let s = S { #[cfg(false)] omitted: missing(), value: 1u32 };\n\
@@ -1769,9 +1954,9 @@ fn cfg_selects_list_elements_and_validates_the_remaining_form() {
         "src/main.prvb",
         r#"
 #[cfg_attr(all(), cfg_attr(true, derive(Copy)))]
-struct Pair { #[cfg(false)] gone: Missing, kept: u32 }
-enum Shape { Value(#[cfg(false)] Missing, u32), #[cfg(false)] Hidden(Missing) }
-fn pick(#[cfg(false)] gone: Missing, x: u32) -> u32 { x }
+struct Pair { kept: u32 }
+enum Shape { Value(u32) }
+fn pick(x: u32) -> u32 { x }
 fn main() -> u32 {
     let p = Pair { #[cfg(false)] gone: missing(), kept: pick(#[cfg(false)] missing(), 7u32) };
     let shape = Shape::Value(#[cfg(false)] missing(), p.kept);
@@ -1806,7 +1991,7 @@ fn main() {
             "unknown configuration option",
         ),
         (
-            "#[cfg_attr(false, unimplemented)] fn main() {}",
+            "#[cfg_attr(false, decreases(1))] fn main() {}",
             "unsupported conditional attribute",
         ),
         (
@@ -2006,6 +2191,157 @@ fn reuse_counts(output: &Output, stage: &str) -> (usize, usize) {
         .unwrap_or_else(|| panic!("missing {stage} in {log}"))
 }
 
+/// A check and a build select the same sources, so the build reuses every
+/// body the check stored: whether a build needs an entry is not part of the
+/// shared store's key (RFC 0056).
+#[test]
+fn a_build_after_a_check_reuses_its_bodies() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"shared\"\n");
+    w.write(
+        "src/main.prvb",
+        "fn value() -> u32 { 17u32 }\nfn main() -> u32 { if value() == 17u32 { 0u32 } else { 1u32 } }",
+    );
+    let check = success(w.run(&["check", "--timings"]));
+    let (_, typed) = reuse_counts(&check, "typed-body");
+    let build = success(w.run(&["build", "--backend", "c", "--timings", "-o", "app"]));
+    assert_reuse(&build, "typed-body", typed, 0);
+}
+
+/// `--verify-incremental` checks every reused body again and finds it
+/// the same (RFC 0056).
+#[test]
+fn verified_reuse_agrees_with_a_fresh_check() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"verified\"\n");
+    w.write(
+        "src/other.prvb",
+        "pub struct P { pub x: u32 }\npub fn value(p: P) -> u32 { p.x }",
+    );
+    let main = |value: &str| {
+        w.write(
+            "src/main.prvb",
+            format!(
+                "mod other;\nfn main() -> u32 {{ if other::value(other::P {{ x: {value} }}) == 17u32 {{ 0u32 }} else {{ 1u32 }} }}"
+            ),
+        )
+    };
+    let check = || w.run(&["check", "--verify-incremental", "--timings"]);
+    main("17u32");
+    let cold = success(check());
+    let (_, typed) = reuse_counts(&cold, "typed-body");
+    main("(17u32)");
+    assert_reuse(&success(check()), "typed-body", typed - 1, 1);
+}
+
+/// A body is checked again only when something it read changed: a header
+/// edited elsewhere, even in a module it calls, leaves every body that did
+/// not read that header reused (RFC 0056).
+#[test]
+fn an_edited_header_rechecks_only_its_readers() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"readers\"\n");
+    let other = |text: &str| w.write("src/other.prvb", text);
+    w.write(
+        "src/main.prvb",
+        "mod other;\nfn a() -> u32 { other::value(1u32) }\nfn b() -> u32 { 2u32 }\n\
+         fn main() -> u32 { if a() == 17u32 && b() == 2u32 { 0u32 } else { 1u32 } }",
+    );
+    let check = || w.run(&["check", "--verify-incremental", "--timings"]);
+    let value = "pub fn value(x: u32) -> u32 { x + 16u32 }\n";
+    other(&format!("{value}pub fn unrelated() -> u32 {{ 1u32 }}"));
+    let cold = success(check());
+    let (_, typed) = reuse_counts(&cold, "typed-body");
+    // its own header changed: only `unrelated` is checked again
+    other(&format!("{value}pub fn unrelated(x: u32) -> u32 {{ x }}"));
+    assert_reuse(&success(check()), "typed-body", typed - 1, 1);
+    // new declarations are checked; nothing else is
+    other(&format!(
+        "{value}pub fn unrelated(x: u32) -> u32 {{ x }}\npub fn added() -> u32 {{ 3u32 }}"
+    ));
+    assert_reuse(&success(check()), "typed-body", typed, 1);
+    // `value`'s header changed: it and its reader `a` are checked again
+    other(
+        "pub fn value(y: u32) -> u32 { y + 16u32 }\n\
+         pub fn unrelated(x: u32) -> u32 { x }\npub fn added() -> u32 { 3u32 }",
+    );
+    assert_reuse(&success(check()), "typed-body", typed - 1, 2);
+}
+
+/// A test build adds its test module's items. Bodies outside the module
+/// read none of them and are reused, and a later dev build reuses its own
+/// entries: one identity keeps both (RFC 0056).
+#[test]
+fn a_test_build_reuses_every_body_outside_its_tests() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"tested\"\n");
+    let lib = |twice: &str| {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "pub fn parse(x: u32) -> u32 {{ x + 1u32 }}\n\
+                 pub fn twice(x: u32) -> u32 {{ {twice} }}\n\
+                 #[cfg(test)] mod tests {{ use crate::parse;\n\
+                 #[test] fn one() {{ assert(parse(1u32) == 2u32); }} }}\n"
+            ),
+        )
+    };
+    lib("parse(parse(x))");
+    let dev = success(w.run(&["check", "--timings"]));
+    let (_, typed) = reuse_counts(&dev, "typed-body");
+    // the test and the function that runs it are checked, nothing else
+    let test = success(w.run(&["test", "--no-run", "--timings"]));
+    assert_reuse(&test, "typed-body", typed, 2);
+    // the dev build's entries are still there
+    lib("parse((parse(x)))");
+    assert_reuse(
+        &success(w.run(&["check", "--timings"])),
+        "typed-body",
+        typed - 1,
+        1,
+    );
+}
+
+/// The item store keeps every text's entry within its size budget, and
+/// over it removes the least recently used: an entry this build used is
+/// never removed (RFC 0056, R4).
+#[test]
+fn the_item_store_drops_its_least_recently_used_entries_over_budget() {
+    for (budget, removed) in [(None, 0), (Some("1"), 1)] {
+        let w = Workspace::new();
+        fs::create_dir(w.0.join("src")).unwrap();
+        w.write("Proverb.toml", "[package]\nname = \"budget\"\n");
+        let lib = |twice: &str| {
+            w.write(
+                "src/lib.prvb",
+                format!(
+                    "pub fn parse(x: u32) -> u32 {{ x + 1u32 }}\n\
+                     pub fn twice(x: u32) -> u32 {{ {twice} }}\n"
+                ),
+            )
+        };
+        let check = || {
+            let mut command = w.command(&["check", "--timings"]);
+            if let Some(budget) = budget {
+                command.env("PROVERB_CACHE_BUDGET", budget);
+            }
+            command.output().unwrap()
+        };
+        lib("parse(parse(x))");
+        let (_, typed) = reuse_counts(&success(check()), "typed-body");
+        lib("parse((parse(x)))");
+        assert_reuse(&success(check()), "typed-body", typed - 1, 1);
+        // the first text of `twice` is still stored, unless the budget
+        // removed it as the oldest entry
+        lib("parse(parse(x))");
+        assert_reuse(&success(check()), "typed-body", typed - removed, removed);
+    }
+}
+
 #[test]
 fn warm_source_replay_keeps_shifted_functions_and_other_module_signatures() {
     let w = Workspace::new();
@@ -2053,11 +2389,13 @@ fn warm_source_replay_keeps_shifted_functions_and_other_module_signatures() {
         "src/other.prvb",
         "pub fn value() -> u32 { let value = 170u32; value }",
     );
+    // a module's signatures are filed by its text (RFC 0056): an edited
+    // body collects its own module again, and only that one
     assert_reuse(
         &success(check()),
         "module-signatures",
-        modules_already_cached + modules_recomputed,
-        0,
+        modules_already_cached + modules_recomputed - 1,
+        1,
     );
 }
 
@@ -2107,15 +2445,15 @@ fn warm_source_replay_type_checks_changed_imports_and_function_types() {
 }
 
 #[test]
-fn a_resource_proof_erases_after_specialization() {
+fn a_charter_proof_erases_after_specialization() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
-    w.write("Proverb.toml", "[package]\nname = \"resource_proof\"\n");
+    w.write("Proverb.toml", "[package]\nname = \"charter_proof\"\n");
     w.write(
         "src/main.prvb",
-        include_str!("../../elab/tests/resource-laws.prvb").replace(
+        include_str!("../../elab/tests/charter-laws.prvb").replace(
             "fn main() -> u32 { 42 }",
-            include_str!("../../elab/tests/token-proof-runtime.prvb"),
+            include_str!("../../elab/tests/deed-proof-runtime.prvb"),
         ),
     );
     for profile in ["dev", "release"] {
@@ -2136,7 +2474,7 @@ fn warm_source_proofs_replay_after_runtime_edits_and_observe_opened_bodies() {
             "src/laws.prvb",
             format!(
                 "logic fn same(n: Nat) -> Nat {{ {definition} }}\n\
-                 logic fn law(n: Nat) -> @(same(n) === n) {{ unfold!(same(n)) }}\n\
+                 logic fn law(n: Nat) -> @(same(n) === n) {{ prove!(same(n) === unfold!(same(n))) }}\n\
                  fn proven(n: u32) -> (r: u32) gives(@(r === same(n))) {{\n\
                      rewrite same(n) => (n) using unfold!(same(n)); n\n\
                  }}"
@@ -2296,7 +2634,7 @@ fn unit_tests_use_cfg_and_require_a_normal_exit_and_report() {
         "src/lib.prvb",
         "#[test]\nfn aborts() { assert(false); }\n\
         #[cfg(test)] mod inner { #[test] fn survives() {} }\n\
-        #[test] #[ignore = \"fixture\"] fn ignored() {}\n",
+        #[test(ignore = \"fixture\")] fn ignored() {}\n",
     );
     success(w.run(&["check"]));
     let output = w.run(&["test", "--", "--test-threads", "1"]);
@@ -2609,7 +2947,7 @@ fn module_imports_preserve_namespaces_and_follow_forward_aliases() {
 }
 
 #[test]
-fn token_records_cross_crates_with_declared_field_visibility() {
+fn deed_records_cross_crates_with_declared_field_visibility() {
     let w = Workspace::new();
     for path in ["app/src", "provider/src"] {
         fs::create_dir_all(w.0.join(path)).unwrap();
@@ -2619,26 +2957,26 @@ fn token_records_cross_crates_with_declared_field_visibility() {
         "[package]\nname = \"app\"\n[dependencies]\nparcel = { path = \"../provider\" }\n",
     );
     w.write("provider/Proverb.toml", "[package]\nname = \"provider\"\n");
-    let provider = include_str!("../../elab/tests/resource-laws.prvb").replace(
+    let provider = include_str!("../../elab/tests/charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        r#"use std::perm::{Loc as Address, Token as Inventory};
+        r#"use std::perm::{Asset as Address, Deed as Inventory};
 
 #[derive(!Discard)]
 pub struct Packet {
     place: Address<Piece>,
-    token: Inventory<Piece>(place, Piece::empty()),
+    deed: Inventory<Piece>(place, Piece::empty()),
     value: u32,
 }
 
 pub fn new(value: u32) -> Packet {
-    let (place, token) = Inventory<Piece>::create(Piece::empty(), Piece::valid_empty());
-    let packet = Packet { place, token, value };
+    let (place, deed) = Inventory<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let packet = Packet { place, deed, value };
     packet
 }
 
 pub fn read(packet: Packet) -> u32 {
-    let Packet { place, token, value } = packet;
-    let permission: Inventory<Piece>(place, Piece::empty()) = token;
+    let Packet { place, deed, value } = packet;
+    let permission: Inventory<Piece>(place, Piece::empty()) = deed;
     let valid = Inventory<Piece>::validate(&permission);
     value
 }"#,
@@ -2658,45 +2996,45 @@ fn main() -> u32 {
 
     let unpacked = client.replace(
         "    read(output)",
-        "    let Renamed { place, token, value } = output;\n    value",
+        "    let Renamed { place, deed, value } = output;\n    value",
     );
     w.write("app/src/main.prvb", &unpacked);
     let rejected = w.run(&["check", "app"]);
     assert!(!rejected.status.success());
     let diagnostic = text(&rejected);
     assert!(
-        diagnostic.contains("P0204") && diagnostic.contains("the field `token` of `Packet`"),
+        diagnostic.contains("P0204") && diagnostic.contains("the field `deed` of `Packet`"),
         "{diagnostic}"
     );
 
     let public_provider = provider
         .replace("enum Piece", "pub enum Piece")
         .replace("    place: Address", "    pub place: Address")
-        .replace("    token: Inventory", "    pub token: Inventory")
+        .replace("    deed: Inventory", "    pub deed: Inventory")
         .replace("    value: u32,", "    pub value: u32,");
     let constructed = unpacked
         .replace(
             "use parcel::{Packet as Renamed, new, read};",
-            "use parcel::{Packet as Renamed, Piece};\nuse std::perm::{Resource, Token};",
+            "use parcel::{Packet as Renamed, Piece};\nuse std::perm::{Charter, Deed};",
         )
         .replace(
             "    let input = new(42);",
-            "    let (place, token) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let input = Renamed { place, token, value: 42 };",
+            "    let (place, deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let input = Renamed { place, deed, value: 42 };",
         );
     w.write("provider/src/lib.prvb", public_provider);
     w.write("app/src/main.prvb", &constructed);
     success(w.run(&["check", "app"]));
 
     let stale = constructed.replace(
-        "    let input = Renamed { place, token, value: 42 };",
-        "    let (other, other_token) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let input = Renamed { place: other, token, value: 42 };",
+        "    let input = Renamed { place, deed, value: 42 };",
+        "    let (other, other_deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let input = Renamed { place: other, deed, value: 42 };",
     );
     w.write("app/src/main.prvb", stale);
     let rejected = w.run(&["check", "app"]);
     assert!(!rejected.status.success());
     let diagnostic = text(&rejected);
     assert!(
-        diagnostic.contains("P0312") && diagnostic.contains("the location of `token`"),
+        diagnostic.contains("P0312") && diagnostic.contains("the asset of `deed`"),
         "{diagnostic}"
     );
 }
@@ -2774,58 +3112,67 @@ fn public_reexports_keep_private_paths_and_dependencies_private() {
 }
 
 #[test]
-fn glob_imports_deduplicate_and_only_diagnose_used_ambiguity() {
+fn a_glob_is_one_error_that_names_what_the_module_uses() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"globs\"\n");
+    // `mod.use.glob`: the error is at the `*`, and the names the module
+    // uses from there are its help, not errors of their own
     w.write(
         "src/lib.prvb",
         "
-        mod a { pub fn only() -> u32 { 1u32 } pub use crate::b::*; }
-        mod b { pub use crate::a::*; }
-        use crate::{a::*, b::*};
-        fn one() -> u32 { only() }
+        mod shapes { pub struct Circle {} pub fn unit() -> u32 { 1u32 } }
+        use crate::shapes::*;
+        fn paint() -> u32 { let c = Circle {}; unit() + unit() }
+    ",
+    );
+    let glob = w.run(&["check"]);
+    let shown = text(&glob);
+    assert!(!glob.status.success(), "{shown}");
+    assert_eq!(shown.matches("error[").count(), 1, "{shown}");
+    assert!(
+        shown.contains("glob imports are not supported")
+            && shown.contains("use crate::shapes::{Circle, unit};"),
+        "{shown}"
+    );
+
+    // whatever the path names, used or not, in a brace list or re-exported
+    for source in [
+        "use self::*;",
+        "mod a { pub fn value() -> u32 { 1u32 } } pub use crate::a::*;",
+        "mod a { pub enum Choice { Yes, No } } use crate::a::{Choice::*};",
+        "mod a { pub fn value() -> u32 { 1u32 } } fn f() -> u32 { use crate::a::*; value() }",
+    ] {
+        w.write("src/lib.prvb", source);
+        let glob = w.run(&["check"]);
+        assert!(
+            !glob.status.success() && text(&glob).contains("glob imports are not supported"),
+            "{source}: {}",
+            text(&glob)
+        );
+    }
+
+    // named re-exports resolve in any order, each by following its path;
+    // a cycle of them has nothing behind it
+    w.write(
+        "src/lib.prvb",
+        "
+        mod a { pub use crate::b::value; }
+        mod b { pub use crate::c::value; }
+        mod c { pub fn value() -> u32 { 1u32 } }
+        use crate::a::value;
+        fn one() -> u32 { value() }
     ",
     );
     success(w.run(&["check"]));
-
-    let declarations = "
-        mod a { pub fn value() -> u32 { 1u32 } pub(crate) fn local() {} fn hidden() {} }
-        mod b { pub use crate::a::*; }
-        mod c { pub fn value() -> u32 { 2u32 } }
-        mod empty_a { pub use crate::empty_b::*; }
-        mod empty_b { pub use crate::empty_a::*; }
-        pub use crate::{a::*, b::*, c::*};
-    ";
     w.write(
         "src/lib.prvb",
-        format!("{declarations} fn ok() {{ local(); }}"),
+        "mod a { pub use crate::b::Thing; } mod b { pub use crate::a::Thing; }",
     );
-    success(w.run(&["check"]));
-
-    w.write(
-        "src/lib.prvb",
-        format!("{declarations} fn bad() -> u32 {{ value() }}"),
+    let cycle = w.run(&["check"]);
+    assert!(
+        !cycle.status.success() && text(&cycle).contains("cannot resolve `Thing` in this import")
     );
-    let ambiguous = w.run(&["check"]);
-    assert!(!ambiguous.status.success() && text(&ambiguous).contains("`value` is ambiguous"));
-
-    w.write(
-        "src/lib.prvb",
-        format!("{declarations} use crate::a::value; fn ok() -> u32 {{ value() }}"),
-    );
-    success(w.run(&["check"]));
-
-    w.write(
-        "src/lib.prvb",
-        format!("{declarations} fn bad() {{ hidden(); }}"),
-    );
-    let hidden = w.run(&["check"]);
-    assert!(!hidden.status.success() && text(&hidden).contains("hidden"));
-
-    w.write("src/lib.prvb", "use crate::*;");
-    let self_glob = w.run(&["check"]);
-    assert!(!self_glob.status.success() && text(&self_glob).contains("cannot import itself"));
 }
 
 #[test]
@@ -2901,7 +3248,7 @@ fn trait_methods_require_lexical_access_and_inherent_methods_take_precedence() {
         "src/lib.prvb",
         format!(
             "{declarations} fn read(d: &values::Data) -> u32 {{
-             let n = d.n(); use crate::extensions::*; n
+             let n = d.n(); use crate::values::A as _; n
          }}"
         ),
     );
@@ -3526,7 +3873,7 @@ fn test_filters_and_json_follow_the_rust_test_workflow() {
 fn answer() -> u32 { 42u32 }
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::answer;
     use std::test::{TestResult, expect};
 
     #[test]
@@ -3535,8 +3882,7 @@ mod tests {
     #[test]
     fn fails() -> TestResult { expect(answer() == 3u32) }
 
-    #[test]
-    #[ignore]
+    #[test(ignore)]
     fn ignored() { abort!(); }
 }
 "#,
@@ -3814,4 +4160,122 @@ pub fn value() -> u32 { if clock() == 0i64 { 0u32 } else { 42u32 } }
         "{}",
         text(&unsupported),
     );
+}
+
+#[test]
+fn a_source_file_is_a_single_file_package() {
+    let w = Workspace::new();
+    let script = "#!/usr/bin/env proverb\n---proverb\n[package]\nversion = \"0.1.0\"\n---\n\
+                  mod inner { pub fn code() -> u32 { 7u32 } }\nfn main() -> u32 { inner::code() }\n";
+    w.write("hello-world.prvb", script);
+    let run = w.run(&["run", "hello-world.prvb"]);
+    assert_eq!(run.status.code(), Some(7), "{}", text(&run));
+    success(w.run(&["check", "--manifest-path", "hello-world.prvb"]));
+    // The lock and the build output live in the cache, keyed by the file.
+    let names = |dir: &PathBuf| {
+        let mut names: Vec<_> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(names(&w.0), ["hello-world.prvb"]);
+    let state = w.cache().join("scripts");
+    let [entry] = names(&state).try_into().unwrap();
+    assert!(entry.starts_with("hello-world-"), "{entry}");
+    let lock = fs::read_to_string(state.join(&entry).join("Proverb.lock")).unwrap();
+    assert!(lock.contains("name = \"hello_world\""), "{lock}");
+    assert!(lock.contains("path = \"hello-world.prvb\""), "{lock}");
+    assert!(state.join(&entry).join("target/dev/hello-world").is_file());
+    w.write(
+        "unit.prvb",
+        "#[test]\nfn works() { let x = 1u32; }\nfn main() {}\n",
+    );
+    let tested = success(w.run(&["test", "--manifest-path", "unit.prvb"]));
+    assert!(String::from_utf8_lossy(&tested.stdout).contains("test works ... ok"));
+    assert_eq!(names(&w.0), ["hello-world.prvb", "unit.prvb"]);
+
+    // Paths in the frontmatter are relative to the file's directory.
+    fs::create_dir_all(w.0.join("tools/dep/src")).unwrap();
+    w.write("tools/dep/Proverb.toml", "[package]\nname = \"dep\"\n");
+    w.write("tools/dep/src/lib.prvb", "pub fn one() -> u32 { 1u32 }\n");
+    w.write(
+        "tools/use-dep.prvb",
+        "---proverb\n[dependencies]\ndep = { path = \"dep\" }\n---\nfn main() -> u32 { dep::one() }\n",
+    );
+    let run = w.run(&["run", "tools/use-dep.prvb"]);
+    assert_eq!(run.status.code(), Some(1), "{}", text(&run));
+
+    for (source, message) in [
+        (
+            "---proverb\n[workspace]\n---\nfn main() {}\n",
+            "a single-file package cannot set `workspace`",
+        ),
+        (
+            "---proverb\n[package]\nautobins = true\n---\nfn main() {}\n",
+            "a single-file package cannot set `package.autobins`",
+        ),
+        (
+            "---proverb\n[[bin]]\nname = \"x\"\n---\nfn main() {}\n",
+            "a single-file package cannot set `bin`",
+        ),
+        (
+            "mod other;\nfn main() {}\n",
+            "module `other` would load another file, but a single-file package is one file",
+        ),
+    ] {
+        w.write("bad.prvb", source);
+        let out = w.run(&["check", "bad.prvb"]);
+        assert!(!out.status.success());
+        assert!(text(&out).contains(message), "{}", text(&out));
+    }
+    w.write("1st.prvb", "fn main() {}\n");
+    let out = w.run(&["check", "1st.prvb"]);
+    assert!(
+        text(&out).contains("\"1st\" needs a valid source target name"),
+        "{}",
+        text(&out)
+    );
+    let out = w.run(&["check", "hello-world.prvb", "1st.prvb"]);
+    assert!(
+        text(&out).contains("a command takes one single-file package"),
+        "{}",
+        text(&out)
+    );
+    let out = w.run(&["add", "dep", "--manifest-path", "hello-world.prvb"]);
+    assert!(text(&out).contains("its frontmatter"), "{}", text(&out));
+    let out = w.run(&["build", "hello-world.prvb", "--toolchain", "pinned"]);
+    assert!(
+        text(&out).contains("has no workspace toolchain file"),
+        "{}",
+        text(&out)
+    );
+
+    // A frontmatter belongs only to a single-file package.
+    fs::create_dir_all(w.0.join("pkg/src")).unwrap();
+    w.write("pkg/Proverb.toml", "[package]\nname = \"pkg\"\n");
+    w.write("pkg/src/main.prvb", "---proverb\n---\nfn main() {}\n");
+    let out = w.run(&["check", "pkg"]);
+    assert!(
+        text(&out)
+            .contains("an embedded manifest is read only at the top of a single-file package"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
+fn a_standard_library_directory_replaces_the_built_in_one() {
+    let w = Workspace::new();
+    let std = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../std");
+    w.write("main.prvb", "fn main() -> u32 { 3u32 }\n");
+    let run = w.run(&["run", "--std", std, "main.prvb"]);
+    assert_eq!(run.status.code(), Some(3), "{}", text(&run));
+    fs::create_dir_all(w.0.join("app/src")).unwrap();
+    w.write("app/Proverb.toml", "[package]\nname = \"app\"\n");
+    w.write("app/src/main.prvb", "fn main() {}\n");
+    success(w.run(&["check", "--std", std, "app"]));
+    let out = w.run(&["check", "--std", "missing", "main.prvb"]);
+    assert!(text(&out).contains("missing"), "{}", text(&out));
 }

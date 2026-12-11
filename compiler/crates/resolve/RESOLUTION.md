@@ -18,7 +18,7 @@ The output says, for every name used, what it refers to:
 | a variant | of an enum or union, or a constructor of a proposition, named through its type |
 | a module | in an import or as the first part of a path |
 | a local | a name bound by a `let` or another pattern, or by a closure or a quantifier; a parameter; a generic parameter, an earlier field in a later field's type, a permission or proof named in a contract or by a call, a named result, an associated name of the trait or `impl` around it, a declaration inside a block, `self` |
-| a name of `std` declared by rule | the primitive types, and the other names `mod.std.builtin` declares in `std::mem`, `std::class` and `std::logical` |
+| a name of `std` declared by rule | the primitive types, and the other names `mod.std.builtin` declares in `std::mem`, `std::marker` and `std::logical` |
 | a name of `std` still to be written | provisional; see [The standard library](#the-standard-library) |
 | a member | any later part of a path whose meaning depends on types: a field, a method, an associated item. Type checking finds it |
 
@@ -109,7 +109,7 @@ A name of `std` is one of three kinds:
 
 | | |
 |---|---|
-| declared in its source | `Option` in `std::option`, `Drop` in `std::class`: a declaration like any other |
+| declared in its source | `Option` in `std::option`, `Drop` in `std::marker`: a declaration like any other |
 | declared by rule (`mod.std.builtin`) | `BUILTIN` in `src/names.rs`: the primitive types in `std::prim`, `Ptr`, `size_of` and `align_of` in `std::mem`, and so on. No source can declare them |
 | still to be written | `PLANNED` in `src/names.rs`: a name the design of the library places in a module whose source does not declare it yet, such as `PointsTo` in `std::mem`. Type checking knows nothing of it. An entry goes when the source declares the name |
 

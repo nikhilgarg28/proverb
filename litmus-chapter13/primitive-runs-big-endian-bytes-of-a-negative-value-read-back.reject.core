@@ -1,0 +1,13 @@
+#[intrinsic(to_be_bytes)]
+fn op(a0: i64) -> (result: val [u8; 8]);
+
+#[intrinsic(from_be_bytes)]
+fn op2(a0: [u8; 8]) -> (result: val i64);
+
+fn main() -> (result: val i64) {
+    var r: [u8; 8];
+    r := op(-2i64);
+    var s: i64;
+    s := op2(move r);
+    return (copy s)
+}

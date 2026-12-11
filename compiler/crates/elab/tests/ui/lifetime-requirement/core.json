@@ -64,11 +64,11 @@
               "mode": "Shr",
               "ty": {
                 "Perm": [
-                  "Token",
+                  "Deed",
                   {
                     "App": [
                       {
-                        "Const": "std::lifetime::exclusive contribution"
+                        "Const": "std::lifetime::exclusive stake"
                       },
                       {
                         "Var": "k"
@@ -158,11 +158,11 @@
               "mode": "Shr",
               "ty": {
                 "Perm": [
-                  "Token",
+                  "Deed",
                   {
                     "App": [
                       {
-                        "Const": "std::lifetime::exclusive contribution"
+                        "Const": "std::lifetime::exclusive stake"
                       },
                       {
                         "Var": "k"
@@ -318,7 +318,7 @@
   "enums": [],
   "perms": [
     [
-      "Token",
+      "Deed",
       true
     ]
   ],

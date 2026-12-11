@@ -1,0 +1,10 @@
+// Named arms (`ops.match.named`): `h` proves the scrutinee's model equals
+// the pattern read as a term, its bindings standing for the parts.
+enum Shape { Dot, Line(u32) }
+struct P { a: u32, b: bool }
+fn zero(n: u32) -> u32 needs(h: @(n == 0)) { 42 }
+fn line(s: Shape, n: u32) -> u32 needs(h: @(s == Shape::Line(n))) { n }
+fn point(p: P, a: u32) -> u32 needs(h: @(p == P { a, b: true })) { a }
+fn lit(n: u32) -> u32 { match n { h: 0 => zero(n)#(h), _ => 0 } }
+fn variant(s: Shape) -> u32 { match s { h: Shape::Line(n) => line(s, n)#(h), Shape::Dot => 0 } }
+fn record(p: P) -> u32 { match p { h: P { a, b: true } => point(p, a)#(h), _ => 0 } }

@@ -33,7 +33,7 @@ fn tag<T:Tag>(x:&T)->u32 { x.tag() }
 fn retained(n:i32,b:bool)->(r:i32) gives(@(r === n)) {
     let saved=n;
     let mut current=n;
-    let h=unfold!(same<Int>(n,saved));
+    let h=prove!(same<Int>(n,saved) === unfold!(same<Int>(n,saved)));
     if b { current=-7; } else { current=9; }
     rewrite same<Int>(n,saved) => n === saved using h;
     prove(same<Int>(n,saved));

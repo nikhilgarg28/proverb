@@ -1,0 +1,16 @@
+// A proved addition's result is the exact sum, so `a < a + 1` and
+// `b === a + 1` follow from what the operation computes.
+//~ exit 42
+fn above(a: u32, b: u32) -> u32 needs(@(a < b)) { b }
+
+fn same(a: u32, b: u32) -> u32 needs(@(a === b)) { b }
+
+fn step(a: u32) -> u32 needs(@(a + 1 < 4294967296)) {
+    let b = a + 1u32;
+    let c = same(b, a + 1u32);
+    above(a, b)
+}
+
+fn main() -> u32 {
+    step(41u32)
+}

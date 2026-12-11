@@ -191,7 +191,7 @@ pub enum IRVal {
         args: Run,
         largs: Run,
         binds: Run,
-        typed_tokens: bool,
+        typed_deeds: bool,
     },
     Struct(TyId, Run),
     Enum(TyId, Name, Run),
@@ -200,7 +200,7 @@ pub enum IRVal {
     ArrayRepeat(IOperand, u64),
     Len(IPlace),
     CallPtr(IOperand, Run),
-    /// read through a reference; the second name is the lifetime's token
+    /// read through a reference; the second name is the lifetime's deed
     Deref(Name, Name),
 }
 
@@ -221,7 +221,7 @@ pub enum ICaseInput {
 pub enum IStmt {
     UnpreparedInstance,
     Skip,
-    TokenSnapshot(Name, TyId),
+    DeedSnapshot(Name, TyId),
     /// Optional frontend policy wrapper. Never produced from serialized core.
     SourceScope(u32, StmtId),
     SourceLocation(u32, StmtId),
@@ -249,7 +249,7 @@ pub enum IStmt {
     /// `prove p`, and `let h := p`: the name is not used
     Prove(TermId),
     Assert(IOperand),
-    /// reference, lent local, token, exclusive
+    /// reference, lent local, deed, exclusive
     Lend(Name, Name, Name, bool),
     Unlend(Name, Name),
     Store(Name, IOperand, Name),
@@ -271,7 +271,7 @@ pub enum IStmt {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ResourceChecks {
+pub(crate) enum CharterChecks {
     Absent,
     Ledger,
     Specialized,
@@ -283,9 +283,9 @@ pub struct Lower<'a, 'p> {
     pub scope: &'a mut Scope<'p>,
     pub store: &'a mut Store,
     pub lists: &'a mut Lists,
-    pub(crate) resource_checks: ResourceChecks,
-    pub(crate) unchecked_token_steps: bool,
-    pub(crate) typed_token_returns: bool,
+    pub(crate) charter_checks: CharterChecks,
+    pub(crate) unchecked_deed_steps: bool,
+    pub(crate) typed_deed_returns: bool,
 }
 
 impl<'p> Lower<'_, 'p> {
@@ -553,7 +553,7 @@ impl<'p> Lower<'_, 'p> {
                 args: self.args(args),
                 largs: self.largs(largs),
                 binds: self.names(binds),
-                typed_tokens: false,
+                typed_deeds: false,
             },
             RVal::Struct(n, fields) => {
                 let n = self.name(n);
@@ -631,44 +631,44 @@ impl<'p> Lower<'_, 'p> {
             Stmt::Step(g, largs, binds) => {
                 IStmt::Step(self.name(g), self.largs(largs), self.names(binds))
             }
-            Stmt::TokenStep(step) => {
-                self.unchecked_token_steps |= match self.resource_checks {
-                    ResourceChecks::Absent => true,
-                    ResourceChecks::Ledger => false,
-                    ResourceChecks::Specialized => {
+            Stmt::DeedStep(step) => {
+                self.unchecked_deed_steps |= match self.charter_checks {
+                    CharterChecks::Absent => true,
+                    CharterChecks::Ledger => false,
+                    CharterChecks::Specialized => {
                         step.exported_proof().is_none()
                             && step.required_proof().is_none()
                             && !matches!(
                                 step.as_ref(),
-                                crate::TokenStep::CaptureSnapshot(..)
-                                    | crate::TokenStep::ExportValue(..)
+                                crate::DeedStep::CaptureSnapshot(..)
+                                    | crate::DeedStep::ExportValue(..)
                             )
                     }
                 };
                 match step.as_ref() {
-                    crate::TokenStep::Return(..) => IStmt::Ret(IOperand::Unit, self.names(&[])),
-                    crate::TokenStep::RuntimeReturn(value, ..) => {
+                    crate::DeedStep::Return(..) => IStmt::Ret(IOperand::Unit, self.names(&[])),
+                    crate::DeedStep::RuntimeReturn(value, ..) => {
                         IStmt::Ret(self.operand(value), self.names(&[]))
                     }
-                    crate::TokenStep::RuntimeCall(destination, name, args, ..) => IStmt::Assign(
+                    crate::DeedStep::RuntimeCall(destination, name, args, ..) => IStmt::Assign(
                         self.place(destination),
                         IRVal::Call {
                             f: self.name(name),
                             args: self.args(args),
                             largs: self.largs(&[]),
                             binds: self.names(&[]),
-                            typed_tokens: true,
+                            typed_deeds: true,
                         },
                     ),
-                    crate::TokenStep::RuntimeCallInstance(destination, ..) => {
+                    crate::DeedStep::RuntimeCallInstance(destination, ..) => {
                         IStmt::Assign(self.place(destination), IRVal::UnpreparedGeneric)
                     }
-                    crate::TokenStep::Snapshot(name, ty)
-                    | crate::TokenStep::CaptureSnapshot(name, ty, _) => {
+                    crate::DeedStep::Snapshot(name, ty)
+                    | crate::DeedStep::CaptureSnapshot(name, ty, _) => {
                         let name = self.name(name);
                         let (names, scope) = (self.names, &mut *self.scope);
                         let ty = self.store.lower_ty(ty, &mut |s| scope.resolve(names, s));
-                        IStmt::TokenSnapshot(name, ty)
+                        IStmt::DeedSnapshot(name, ty)
                     }
                     _ => IStmt::Skip,
                 }
@@ -697,7 +697,7 @@ impl<'p> Lower<'_, 'p> {
             Stmt::Cont(l) => IStmt::Cont(self.name(l)),
             Stmt::Ret(o, gives) => {
                 let o = self.operand(o);
-                let gives = if self.typed_token_returns {
+                let gives = if self.typed_deed_returns {
                     &[]
                 } else {
                     gives.as_slice()

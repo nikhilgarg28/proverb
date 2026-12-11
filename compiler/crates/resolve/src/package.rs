@@ -7,17 +7,113 @@
 
 use crate::names;
 use crate::resolve::Def;
+use proverb_syntax::hash::FastMap;
 use proverb_syntax::{Kind, Node, Parsed, Span};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub struct PackageId(pub u32);
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ModuleId(pub u32);
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct FileId(pub u32);
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct ItemId(pub u32);
+
+/// How files and items are written while a [`codec::Codec`] is set:
+/// by an index into a table the codec keeps, such as one of identities,
+/// so that a stored value does not depend on this build's numbering
+/// (RFC 0056). Without one, by number.
+pub mod codec {
+    use super::{FileId, ItemId};
+    use std::cell::RefCell;
+
+    pub trait Codec {
+        fn into_any(self: Box<Self>) -> Box<dyn std::any::Any>;
+        fn write_file(&mut self, file: FileId) -> Option<u32>;
+        fn write_item(&mut self, item: ItemId) -> Option<u32>;
+        fn read_file(&mut self, index: u32) -> Option<FileId>;
+        fn read_item(&mut self, index: u32) -> Option<ItemId>;
+    }
+
+    thread_local! {
+        static CODEC: RefCell<Option<Box<dyn Codec>>> = const { RefCell::new(None) };
+    }
+
+    /// Run `f` with `codec` translating every file and item it writes or
+    /// reads on this thread; the codec is given back with the result.
+    pub fn with<C: Codec + 'static, R>(codec: C, f: impl FnOnce() -> R) -> (R, C) {
+        let previous = CODEC.with(|c| c.borrow_mut().replace(Box::new(codec)));
+        let result = f();
+        let codec = CODEC
+            .with(|c| std::mem::replace(&mut *c.borrow_mut(), previous))
+            .expect("the codec is still set");
+        let codec = codec
+            .into_any()
+            .downcast::<C>()
+            .expect("the codec set is the one given");
+        (result, *codec)
+    }
+
+    pub(super) fn write(file: Option<FileId>, item: Option<ItemId>) -> Result<Option<u32>, ()> {
+        CODEC.with(|c| match c.borrow_mut().as_mut() {
+            None => Ok(None),
+            Some(codec) => match (file, item) {
+                (Some(file), _) => codec.write_file(file).map(Some).ok_or(()),
+                (_, Some(item)) => codec.write_item(item).map(Some).ok_or(()),
+                _ => Err(()),
+            },
+        })
+    }
+
+    pub(super) fn read(index: u32, file: bool) -> Result<u32, ()> {
+        CODEC.with(|c| match c.borrow_mut().as_mut() {
+            None => Ok(index),
+            Some(codec) => if file {
+                codec.read_file(index).map(|f| f.0)
+            } else {
+                codec.read_item(index).map(|i| i.0)
+            }
+            .ok_or(()),
+        })
+    }
+}
+
+impl serde::Serialize for FileId {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match codec::write(Some(*self), None) {
+            Ok(index) => s.serialize_u32(index.unwrap_or(self.0)),
+            Err(()) => Err(serde::ser::Error::custom("a file with no identity")),
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for FileId {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let index = u32::deserialize(d)?;
+        codec::read(index, true)
+            .map(FileId)
+            .map_err(|()| serde::de::Error::custom("a file that is gone"))
+    }
+}
+
+impl serde::Serialize for ItemId {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match codec::write(None, Some(*self)) {
+            Ok(index) => s.serialize_u32(index.unwrap_or(self.0)),
+            Err(()) => Err(serde::ser::Error::custom("an item with no identity")),
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for ItemId {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let index = u32::deserialize(d)?;
+        codec::read(index, false)
+            .map(ItemId)
+            .map_err(|()| serde::de::Error::custom("an item that is gone"))
+    }
+}
 
 /// Where a declaration can be used from (`mod.vis`), narrowest first.
 #[derive(
@@ -169,6 +265,9 @@ pub struct Item {
     /// the variants of an enum or union, or the constructors of a
     /// proposition, with where each is written
     pub variants: Vec<(String, Span)>,
+    /// A tuple struct (`types.struct.tuple`): its name is also its
+    /// constructor, a value (`mod.names.struct`).
+    pub constructor: bool,
 }
 
 pub struct Module {
@@ -177,8 +276,8 @@ pub struct Module {
     pub path: Vec<String>,
     pub files: Vec<FileId>,
     /// by name, in the order of the files and of the text
-    pub names: HashMap<String, Vec<ItemId>>,
-    pub children: HashMap<String, ModuleId>,
+    pub names: FastMap<String, Vec<ItemId>>,
+    pub children: FastMap<String, ModuleId>,
 }
 
 impl Module {
@@ -365,6 +464,42 @@ pub struct World {
     pub std: Option<PackageId>,
     /// `mod.prelude`: what each name of the table refers to in `std`
     pub prelude: HashMap<&'static str, Def>,
+    /// The language items (`mod.std.lang`, RFC 0018): each declaration of
+    /// `std` marked `#[attr(Lang { item: "name" })]`, by its name. A name
+    /// marked twice keeps its first declaration here.
+    pub lang: HashMap<String, ItemId>,
+    /// The blocks of modules with a spec (`mod.spec`, RFC 0051), by the
+    /// file that holds each block's items.
+    pub spec_blocks: HashMap<FileId, SpecBlockAt>,
+    /// For each open function or struct of a spec that its implementation
+    /// completes, the spec's declaration (`mod.spec.restate`,
+    /// `mod.spec.fields`). The item itself is the implementation's copy: the
+    /// merged module has one declaration, with the spec's visibility.
+    pub spec_declarations: HashMap<ItemId, (FileId, u32)>,
+    /// Each node of an implementation that completes one of a spec, the
+    /// spec's node: the copy of an open item and its listed fields. Its
+    /// visibility is the spec's (`mod.spec`).
+    pub completions: HashMap<(FileId, u32), (FileId, u32)>,
+    /// The spec's nodes of `spec_declarations`: open declarations that an
+    /// implementation completes.
+    pub completed: HashSet<(FileId, u32)>,
+    /// The file that declares each organized module's file, and where it
+    /// writes the module's name, by file; none for a crate root.
+    pub declared_in: HashMap<FileId, (FileId, Span)>,
+    /// An implementation's declaration whose name the spec declares
+    /// complete, or another kind: written again (`mod.spec.final`). It is
+    /// not a name of the module.
+    pub written_again: Vec<(FileId, u32, ItemId)>,
+}
+
+/// One block of a module with a spec, placed in the world.
+#[derive(Clone, Debug)]
+pub struct SpecBlockAt {
+    pub kind: crate::organization::BlockKind,
+    /// the file that holds the `spec mod` or `impl mod` declaration, and
+    /// where it writes the module's name
+    pub declared: (FileId, Span),
+    pub unloaded: Option<crate::organization::Unloaded>,
 }
 
 impl World {
@@ -410,7 +545,7 @@ impl World {
             return true;
         }
         let mut pending = vec![from];
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
         while let Some(id) = pending.pop() {
             if id == to {
                 return true;
@@ -476,8 +611,8 @@ impl World {
             package,
             path,
             files: Vec::new(),
-            names: HashMap::new(),
-            children: HashMap::new(),
+            names: FastMap::default(),
+            children: FastMap::default(),
         });
         ModuleId(self.modules.len() as u32 - 1)
     }
@@ -532,11 +667,38 @@ impl World {
                 root,
             });
             let under = source.shown_under;
+            let first = world.files.len() as u32;
             for (path, text) in source.files {
                 let module = if let Some(Some(input)) = organization.next() {
                     let module =
                         world.module_at(package, input.logical_path.iter().map(String::as_str));
-                    world.organized_modules.insert(module, input.visibility);
+                    // a spec's visibility is the module's; an implementation
+                    // writes none
+                    if input
+                        .block
+                        .as_ref()
+                        .is_none_or(|b| b.kind == crate::organization::BlockKind::Spec)
+                    {
+                        world.organized_modules.insert(module, input.visibility);
+                    } else {
+                        world.organized_modules.entry(module).or_insert(Vis::File);
+                    }
+                    if let Some((entry, at)) = input.declared_in {
+                        world.declared_in.insert(
+                            FileId(world.files.len() as u32),
+                            (FileId(first + entry as u32), at),
+                        );
+                    }
+                    if let Some(block) = input.block {
+                        world.spec_blocks.insert(
+                            FileId(world.files.len() as u32),
+                            SpecBlockAt {
+                                kind: block.kind,
+                                declared: (FileId(first + block.declared_in as u32), block.name_at),
+                                unloaded: block.unloaded,
+                            },
+                        );
+                    }
                     module
                 } else {
                     let dirs = path
@@ -562,7 +724,34 @@ impl World {
             }
         }
         world.prelude = world.find_prelude();
+        world.lang = world.find_lang_items();
         world
+    }
+
+    /// The declarations of `std` marked as language items, by name.
+    fn find_lang_items(&self) -> HashMap<String, ItemId> {
+        let mut lang = HashMap::new();
+        for (i, item) in self.items.iter().enumerate() {
+            if !self.in_std(item.module) {
+                continue;
+            }
+            let file = self.file(item.file);
+            let decl = file.parsed.tree.node(item.node);
+            if let Some(name) = lang_attr(decl, &file.text) {
+                lang.entry(name).or_insert(ItemId(i as u32));
+            }
+        }
+        lang
+    }
+
+    /// The declaration of `std` that is the language item `name`.
+    pub fn lang_item(&self, name: &str) -> Option<ItemId> {
+        self.lang.get(name).copied()
+    }
+
+    /// Whether an item is the language item `name` (`mod.std.lang`).
+    pub fn is_lang(&self, id: ItemId, name: &str) -> bool {
+        self.lang_item(name) == Some(id)
     }
 
     /// Whether a file is of the standard library, loaded beside the
@@ -678,11 +867,77 @@ impl World {
         let module = file.module;
         let mut found = Vec::new();
         collect(file.parsed.tree.root(), &file.text, &mut found);
+        let implementation = self
+            .spec_blocks
+            .get(&id)
+            .is_some_and(|b| b.kind == crate::organization::BlockKind::Implementation);
         for (node, kind) in found {
             let n = file.parsed.tree.node(node);
             let Some(name) = name_of(n) else {
                 continue;
             };
+            // An implementation's copy of an open item of the spec completes
+            // it: the module has one declaration (`mod.spec`).
+            if implementation {
+                let open = self.modules[module.0 as usize]
+                    .names
+                    .get(name.text(&file.text))
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .find(|&i| {
+                        let item = &self.items[i.0 as usize];
+                        let spec = &self.files[item.file.0 as usize];
+                        item.kind == kind
+                            && !self.spec_declarations.contains_key(&i)
+                            && self
+                                .spec_blocks
+                                .get(&item.file)
+                                .is_some_and(|b| b.kind == crate::organization::BlockKind::Spec)
+                            && open_item(&spec.parsed, item.node)
+                    });
+                if open.is_none()
+                    && let Some(&spec_item) = self.modules[module.0 as usize]
+                        .names
+                        .get(name.text(&file.text))
+                        .into_iter()
+                        .flatten()
+                        .find(|&&i| {
+                            self.spec_blocks
+                                .get(&self.items[i.0 as usize].file)
+                                .is_some_and(|b| b.kind == crate::organization::BlockKind::Spec)
+                                || self.spec_declarations.contains_key(&i)
+                        })
+                {
+                    self.written_again.push((id, node, spec_item));
+                    continue;
+                }
+                if let Some(open) = open {
+                    let item = &mut self.items[open.0 as usize];
+                    let spec_at = (item.file, item.node);
+                    self.spec_declarations.insert(open, spec_at);
+                    self.completed.insert(spec_at);
+                    self.completions.insert((id, node), spec_at);
+                    if kind == ItemKind::Struct {
+                        let spec = &self.files[spec_at.0.0 as usize];
+                        let spec_fields = fields_of(spec.parsed.tree.node(spec_at.1), &spec.text);
+                        for (field_name, field_node) in fields_of(n, &file.text) {
+                            if let Some((_, spec_field)) =
+                                spec_fields.iter().find(|(f, _)| *f == field_name)
+                            {
+                                self.completions
+                                    .insert((id, field_node), (spec_at.0, *spec_field));
+                            }
+                        }
+                    }
+                    let item = &mut self.items[open.0 as usize];
+                    item.file = id;
+                    item.node = node;
+                    item.name_span = name.span();
+                    item.constructor = false;
+                    continue;
+                }
+            }
             let variants = n
                 .children()
                 .flat_map(|c| match c.kind() {
@@ -703,6 +958,7 @@ impl World {
                 node,
                 name_span: name.span(),
                 variants,
+                constructor: kind == ItemKind::Struct && n.child(Kind::TupleFieldList).is_some(),
             };
             let item_id = ItemId(self.items.len() as u32);
             self.modules[module.0 as usize]
@@ -765,7 +1021,79 @@ impl World {
         }
     }
 
+    /// Whether the node is an open declaration of a spec that its
+    /// implementation completes: the module's declaration is the
+    /// implementation's copy, and the spec's is compared with it
+    /// (`mod.spec.restate`).
+    pub fn completed_in_spec(&self, file: FileId, node: u32) -> bool {
+        self.completed.contains(&(file, node))
+    }
+
+    /// For an open struct of a module that has no active implementation (an
+    /// incomplete module, `mod.spec.complete`), the module: its hidden
+    /// fields are not known, and neither is any fact that depends on them.
+    pub fn incomplete_struct(&self, id: ItemId) -> Option<ModuleId> {
+        if self.spec_blocks.is_empty() {
+            return None;
+        }
+        let item = &self.items[id.0 as usize];
+        if item.kind != ItemKind::Struct
+            || self.spec_declarations.contains_key(&id)
+            || !self
+                .spec_blocks
+                .get(&item.file)
+                .is_some_and(|b| b.kind == crate::organization::BlockKind::Spec)
+            || !open_declaration(self.files[item.file.0 as usize].parsed.tree.node(item.node))
+        {
+            return None;
+        }
+        let module = self.files[item.file.0 as usize].module;
+        let implemented = self.modules[module.0 as usize].files.iter().any(|f| {
+            self.spec_blocks.get(f).is_some_and(|b| {
+                b.kind == crate::organization::BlockKind::Implementation && b.unloaded.is_none()
+            })
+        });
+        (!implemented).then_some(module)
+    }
+
+    /// The declaration that writes an item's classes and attributes: for an
+    /// open struct of a spec, the spec's (`mod.spec.fields`); otherwise the
+    /// item's own.
+    pub fn attributed(&self, id: ItemId) -> (FileId, u32) {
+        let item = &self.items[id.0 as usize];
+        self.spec_declarations
+            .get(&id)
+            .copied()
+            .unwrap_or((item.file, item.node))
+    }
+
+    /// For an `impl` block written directly in an implementation, the
+    /// `impl` the module's spec declares and the block restates
+    /// (`mod.spec.restate`): the same trait, or none, and the same
+    /// implementing type, as written.
+    pub fn restated_impl(&self, file: FileId, node: u32) -> Option<(FileId, u32)> {
+        let block = self.spec_blocks.get(&file)?;
+        if block.kind != crate::organization::BlockKind::Implementation {
+            return None;
+        }
+        let n = self.file(file).parsed.tree.node(node);
+        crate::specs::declared_impl(self, file, n)
+    }
+
+    /// Whether a file holds the items of a spec (`mod.spec`).
+    pub fn is_spec_block(&self, file: FileId) -> bool {
+        self.spec_blocks
+            .get(&file)
+            .is_some_and(|b| b.kind == crate::organization::BlockKind::Spec)
+    }
+
     pub fn visibility_of(&self, file: FileId, item: Node<'_>) -> Vis {
+        // the implementation's copy of an open item has the spec's
+        // visibility (`mod.spec`)
+        if let Some(&(spec_file, spec_node)) = self.completions.get(&(file, item.index())) {
+            let spec = self.file(spec_file);
+            return self.visibility_of(spec_file, spec.parsed.tree.node(spec_node));
+        }
         let f = self.file(file);
         if self.organized_modules.contains_key(&f.module) {
             item.child(Kind::Vis)
@@ -868,8 +1196,47 @@ pub fn name_of(item: Node<'_>) -> Option<Node<'_>> {
     names.next()
 }
 
+/// Whether a declaration is a permission record, `perm Name(indices) { fields }`.
+/// It is a struct in the tree, declared with the word `perm`, and is
+/// always `Logical`.
+pub fn is_perm_record(item: Node<'_>) -> bool {
+    item.kind() == Kind::StructItem && item.child(Kind::PermWord).is_some()
+}
+
 /// The declarations of a file that have a name of the module: its items,
 /// and those of the C headers it imports.
+/// Whether a declaration written directly in a spec is open
+/// (`mod.spec.items`): a function with no body, or a struct whose field list
+/// ends in `..`. A function of a C import block is complete.
+fn open_item(parsed: &Parsed, node: u32) -> bool {
+    let root = parsed.tree.root();
+    root.children().any(|c| c.index() == node) && open_declaration(parsed.tree.node(node))
+}
+
+/// Whether a declaration of a spec is open, wherever it is written.
+pub(crate) fn open_declaration(n: Node<'_>) -> bool {
+    match n.kind() {
+        Kind::FnItem => n.child(Kind::Block).is_none(),
+        Kind::StructItem => n
+            .child(Kind::FieldList)
+            .is_some_and(|list| list.child(Kind::Elided).is_some()),
+        _ => false,
+    }
+}
+
+/// The named fields of a struct, with their nodes.
+pub(crate) fn fields_of<'t>(n: Node<'t>, text: &'t str) -> Vec<(&'t str, u32)> {
+    n.child(Kind::FieldList)
+        .into_iter()
+        .flat_map(|list| list.children())
+        .filter(|c| c.kind() == Kind::Field)
+        .filter_map(|f| {
+            f.child(Kind::Ident)
+                .map(|name| (name.text(text), f.index()))
+        })
+        .collect()
+}
+
 fn collect(root: Node<'_>, text: &str, out: &mut Vec<(u32, ItemKind)>) {
     let _ = text;
     for item in root.children() {
@@ -881,4 +1248,38 @@ fn collect(root: Node<'_>, text: &str, out: &mut Vec<(u32, ItemKind)>) {
             collect(list, text, out);
         }
     }
+}
+
+/// `#[attr(Lang { item: "name" })]` among a declaration's attributes: the
+/// language item it marks (RFC 0018), whatever file it is in.
+pub fn lang_attr(decl: proverb_syntax::Node<'_>, text: &str) -> Option<String> {
+    use proverb_syntax::Kind as K;
+    decl.children()
+        .filter(|c| c.kind() == K::Attr)
+        .find_map(|attr| {
+            // `#[` and `]` may or may not be children of the attribute
+            let toks: Vec<proverb_syntax::Node<'_>> = attr
+                .children()
+                .filter(|t| !matches!(t.kind(), K::Hash | K::LBracket | K::RBracket))
+                .collect();
+            let words = [
+                (0, K::Ident, Some("attr")),
+                (1, K::LParen, None),
+                (2, K::Ident, Some("Lang")),
+                (3, K::LBrace, None),
+                (4, K::Ident, Some("item")),
+                (5, K::Colon, None),
+                (7, K::RBrace, None),
+                (8, K::RParen, None),
+            ];
+            if toks.len() != 9
+                || !words.iter().all(|&(i, k, word)| {
+                    toks[i].kind() == k && word.is_none_or(|w| toks[i].text(text) == w)
+                })
+                || toks[6].kind() != K::Str
+            {
+                return None;
+            }
+            proverb_syntax::lex::string_value(toks[6].text(text))
+        })
 }

@@ -1,0 +1,12 @@
+// RFC 0050 C1′: configuration selects whole declarations
+fn trace(x: u32, #[cfg(test)] verbose: bool) -> u32 { x }
+
+struct Stats {
+    count: u32,
+    #[cfg_attr(test, cfg(not(test)))]
+    calls: u32,
+}
+
+enum Event { Start, #[cfg(test)] Trace }
+
+trait Meter { #[cfg(test)] fn count(&self) -> u32; }

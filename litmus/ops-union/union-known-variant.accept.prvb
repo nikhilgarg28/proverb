@@ -5,6 +5,15 @@ use std::mem::{replace};
 
 union Slot<T> { Empty, Full(T) }
 
+impl<T> Slot<T> {
+    logic fn is_full(self) -> bool {
+        match self {
+            Full(_) => true,
+            Empty => false,
+        }
+    }
+}
+
 fn take_full<T>(s: &mut Slot<T>) -> T
     needs(@(s.is_full()))
 {

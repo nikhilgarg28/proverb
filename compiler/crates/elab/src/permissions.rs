@@ -1,12 +1,12 @@
 //! Lower lifetime capability signatures. The sealed Alive view
-//! denotes the exclusive Token contribution at this lifetime's location.
+//! denotes the exclusive Deed stake at this lifetime's asset.
 use crate::codes;
 use proverb_core::{Intrinsic, Mode, Param, Term};
 use proverb_resolve::{Def, Resolved};
 use proverb_syntax::{Diagnostic, Kind as K, Node};
 use proverb_types::FnSig;
 
-pub(crate) use proverb_core::intrinsics::TOKEN;
+pub(crate) use proverb_core::intrinsics::DEED;
 
 pub(crate) fn contract_labels<'a>(
     list: Node<'a>,
@@ -41,7 +41,7 @@ pub(crate) fn contract_labels<'a>(
     })
 }
 
-fn last_token(path: Node<'_>) -> Option<Node<'_>> {
+fn last_deed(path: Node<'_>) -> Option<Node<'_>> {
     path.children()
         .filter(|n| n.kind() == K::PathSeg)
         .last()?
@@ -70,7 +70,7 @@ fn shared_tuple(clause: K, item: Node<'_>) -> Option<Node<'_>> {
 }
 
 fn is_alive_path(resolved: &Resolved, file: proverb_resolve::FileId, path: Node<'_>) -> bool {
-    matches!(last_token(path).and_then(|name| crate::logic::resolved_at(resolved, file, name.index())),
+    matches!(last_deed(path).and_then(|name| crate::logic::resolved_at(resolved, file, name.index())),
         Some(Def::Item(id)) if path.kind() == K::PathType && alive_item(resolved, id))
 }
 
@@ -195,7 +195,7 @@ pub(crate) fn contract(
                     "an Alive need without one key",
                 )));
             };
-            let parameter = last_token(*arg).and_then(def).and_then(|d| match d {
+            let parameter = last_deed(*arg).and_then(def).and_then(|d| match d {
                 Def::Local(local) if arg.kind() == K::PathExpr => signature
                     .generics
                     .iter()
