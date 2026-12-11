@@ -1,0 +1,104 @@
+// Building trait values (`gen.any.construct`): the witness is found from
+// the argument's type and checked against the binder's bound.
+use std::mem::Ptr;
+
+pub trait Show {
+    fn show(&self) -> u32;
+}
+
+pub trait Source {
+    type Item;
+    fn next(&mut self) -> Self::Item;
+}
+
+pub struct Holder<T> {
+    t: Ptr<T>,
+}
+
+pub struct Point {
+    x: u32,
+}
+
+impl Show for Point {
+    fn show(&self) -> u32 {
+        self.x
+    }
+}
+
+impl Source for Point {
+    type Item = u32;
+    fn next(&mut self) -> u32 {
+        self.x
+    }
+}
+
+pub struct Quiet {}
+
+#[derive(!Discard)]
+pub struct Ticket {
+    id: u32,
+}
+
+impl Show for Ticket {
+    fn show(&self) -> u32 {
+        self.id
+    }
+}
+
+pub type AnyShow = Any<|S: Show| -> Holder<S>>;
+
+pub fn written(h: Holder<Point>) -> Any<|S: Show| -> Holder<S>> {
+    Any<|S: Show| -> Holder<S>>(h)
+}
+
+pub fn alias(h: Holder<Point>) -> AnyShow {
+    AnyShow(h)
+}
+
+pub fn bare_result(h: Holder<Point>) -> AnyShow {
+    Any(h)
+}
+
+pub fn bare_annotated(h: Holder<Point>) -> u32 {
+    let _v: AnyShow = Any(h);
+    0
+}
+
+pub fn take(_v: AnyShow) {}
+
+pub fn bare_argument(h: Holder<Point>) {
+    take(Any(h))
+}
+
+pub fn fixed(h: Holder<Point>) -> Any<|S: Source<Item = u32>| -> Holder<S>> {
+    Any(h)
+}
+
+pub fn bare_unexpected(h: Holder<Point>) -> u32 {
+    let _v = Any(h);
+    0
+}
+
+pub fn missing(h: Holder<Quiet>) -> AnyShow {
+    AnyShow(h)
+}
+
+pub fn linear(h: Holder<Ticket>) -> AnyShow {
+    AnyShow(h)
+}
+
+pub fn linear_allowed(h: Holder<Ticket>) -> Any<|S: Show + ?Discard| -> Holder<S>> {
+    Any(h)
+}
+
+pub fn wrong_item(h: Holder<Point>) -> Any<|S: Source<Item = u64>| -> Holder<S>> {
+    Any(h)
+}
+
+pub fn not_the_body(p: Point) -> AnyShow {
+    AnyShow(p)
+}
+
+pub fn two(h: Holder<Point>, g: Holder<Point>) -> AnyShow {
+    AnyShow(h, g)
+}
