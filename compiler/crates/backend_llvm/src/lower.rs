@@ -50,12 +50,6 @@ impl Lower<'_> {
     fn type_id(&self, t: Type) -> TypeId {
         self.type_ids[&t]
     }
-    fn u64(&self) -> TypeId {
-        self.type_id(Type::Integer {
-            bits: 64,
-            signed: false,
-        })
-    }
     fn stack(&mut self, t: TypeId) -> String {
         let size = self.layouts[t.0].size;
         if size == 0 {
@@ -239,11 +233,11 @@ impl Lower<'_> {
                 v: "null".into(),
             },
             Operand::SizeOf(t) => Val {
-                ty: self.u64(),
+                ty: self.type_id(self.p.usize_type()),
                 v: self.layouts[t.0].size.to_string(),
             },
             Operand::AlignOf(t) => Val {
-                ty: self.u64(),
+                ty: self.type_id(self.p.usize_type()),
                 v: self.layouts[t.0].align.to_string(),
             },
             Operand::Function(id) => {
@@ -398,7 +392,8 @@ impl Lower<'_> {
                 }
             }
             Value::SlotMark => Val {
-                ty: self.u64(),
+                // the host's `usize`: this backend builds for the host
+                ty: self.type_id(self.p.usize_type()),
                 v: self.expr("load i64, ptr @pv_slot_top, align 8"),
             },
             Value::Offset(base, bytes) => {

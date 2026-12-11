@@ -644,17 +644,11 @@ impl Fx<'_, '_> {
                 return Err(unsupported("an array whose length is a parameter"));
             };
             let g = self.glue(elem)?;
-            let u64t = RTy::Int {
-                bits: 64,
-                signed: false,
-            };
-            let u64c = |v: u64| Operand::Integer {
-                bits: 64,
-                signed: false,
-                value: IntegerValue::Unsigned(u128::from(v)),
-            };
-            let i = self.temp(u64t);
-            let init = self.emit(Stmt::Assign(Place::local(i), Value::Use(u64c(0))));
+            let word = self.cx.usize_rty();
+            let cx = self.cx;
+            let word_const = |v: u64| cx.usize_const(v);
+            let i = self.temp(word);
+            let init = self.emit(Stmt::Assign(Place::local(i), Value::Use(word_const(0))));
             let done = self.temp(RTy::Bool);
             let test = self.emit(Stmt::Assign(
                 Place::local(done),
@@ -662,7 +656,7 @@ impl Fx<'_, '_> {
                     Op::Eq,
                     Overflow::Checked,
                     Operand::Read(Place::local(i)),
-                    u64c(*n),
+                    word_const(*n),
                 ),
             ));
             let label = self.next_label;
@@ -680,7 +674,7 @@ impl Fx<'_, '_> {
                     Op::Add,
                     Overflow::Proved,
                     Operand::Read(Place::local(i)),
-                    u64c(1),
+                    word_const(1),
                 ),
             ));
             let body = self.emit(Stmt::Block(vec![test, exit, drop, step]));
@@ -1393,13 +1387,10 @@ impl Fx<'_, '_> {
                 let mut fixed = vec![];
                 for step in path.path {
                     fixed.push(match step {
-                        Proj::Element(ix) => Proj::Element(self.fixed(
-                            ix,
-                            RTy::Int {
-                                bits: 64,
-                                signed: false,
-                            },
-                        )),
+                        Proj::Element(ix) => {
+                            let word = self.cx.usize_rty();
+                            Proj::Element(self.fixed(ix, word))
+                        }
                         other => other,
                     });
                 }

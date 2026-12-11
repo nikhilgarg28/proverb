@@ -178,7 +178,11 @@ def asLoc : Cell → M Loc
 
 def offsetBy (l : Loc) (k : Nat) : Loc := ⟨l.block, l.off + k⟩
 
-def usize : IType := .int 64 false
+/-- `usize` of the program's target. -/
+def usize (P : IProgram) : IType := Erase.wordIType P.word
+
+/-- The bytes of a pointer, a function address or a `usize`. -/
+def ptrBytes (P : IProgram) : Nat := P.word / 8
 
 structure Frame where
   /-- Where each local is stored, by index. -/
@@ -206,7 +210,7 @@ def sequence (P : IProgram) (l : Loc) : IType → M (Loc × Nat × IType)
   | .array t n => pure (l, n, t)
   | .slice t => do
     let p ← readScalar P l (.ptr t)
-    let n ← readScalar P (offsetBy l 8) usize
+    let n ← readScalar P (offsetBy l (ptrBytes P)) (usize P)
     pure (← asLoc p, ← asNat n, t)
   | _ => stuck "an element of a value that is neither an array nor a slice"
 
@@ -242,14 +246,14 @@ def placeOf (P : IProgram) (fr : Frame) (p : IPlace) : M (Loc × IType) := do
   pure (l, t)
 
 /-- The type of a constant operand. -/
-def constType : IOperand → Option IType
+def constType (P : IProgram) : IOperand → Option IType
   | .u32 _ => some .u32
   | .integer w s _ => some (.int w s)
   | .bool _ => some .bool
   | .char _ => some .char
   | .unit => some .unit
   | .function _ => some (.ptr .unit)
-  | .sizeOf _ | .alignOf _ => some usize
+  | .sizeOf _ | .alignOf _ => some (usize P)
   | .read _ => none
 
 /-- An operand's image, and its type. -/
@@ -259,14 +263,14 @@ def operand (P : IProgram) (fr : Frame) : IOperand → M (Image × IType)
     let ly ← lay P t
     if l.off % ly.align != 0 then stuck "a misaligned read"
     pure (← readImage l ly.size, t)
-  | .function g => pure (scalar (.fn g []) 8, .ptr .unit)
+  | .function g => pure (scalar (.fn g []) (ptrBytes P), .ptr .unit)
   | .u32 n => pure (scalar (.int n) 4, .u32)
   | .integer w s v => pure (scalar (.int v) (w / 8), .int w s)
   | .bool b => pure (scalar (.bool b) 1, .bool)
   | .char c => pure (scalar (.char c) 4, .char)
   | .unit => pure (#[], .unit)
-  | .sizeOf t => do pure (scalar (.int (← size P t)) 8, usize)
-  | .alignOf t => do pure (scalar (.int (← lay P t).align) 8, usize)
+  | .sizeOf t => do pure (scalar (.int (← size P t)) (ptrBytes P), usize P)
+  | .alignOf t => do pure (scalar (.int (← lay P t).align) (ptrBytes P), usize P)
 
 def cell (P : IProgram) (fr : Frame) (o : IOperand) : M Cell := do
   scalarOf (← operand P fr o).1
@@ -393,7 +397,7 @@ partial def value (P : IProgram) (fr : Frame) (dest : IType) : IValue → M Imag
     -- The tag is a `u32` at offset 0 (`CoreSpec.Layout`): a shared generic
     -- body reads and writes it as one.
     pure (assemble ly.size ((scalar (.int v) 4, 0) :: parts.zip offs))
-  | .address p => do let (l, _) ← placeOf P fr p; pure (scalar (.ptr l.block l.off) 8)
+  | .address p => do let (l, _) ← placeOf P fr p; pure (scalar (.ptr l.block l.off) (ptrBytes P))
   | .array os => do
     let parts ← os.mapM fun o => return (← operand P fr o).1
     pure (parts.foldl (· ++ ·) #[])
@@ -408,7 +412,8 @@ partial def value (P : IProgram) (fr : Frame) (dest : IType) : IValue → M Imag
     let hi ← index P fr hi
     if lo > hi || hi > n then stuck "a range outside its sequence"
     let start := offsetBy data (lo * (← size P u))
-    pure (assemble 16 [(scalar (.ptr start.block start.off) 8, 0), (scalar (.int (hi - lo : Nat)) 8, 8)])
+    let w := ptrBytes P
+    pure (assemble (2 * w) [(scalar (.ptr start.block start.off) w, 0), (scalar (.int (hi - lo : Nat)) w, w)])
   | .len p _ => do
     let (l, t) ← placeOf P fr p
     let (_, n, _) ← sequence P l t
@@ -417,12 +422,12 @@ partial def value (P : IProgram) (fr : Frame) (dest : IType) : IValue → M Imag
     let size ← asNat (← cell P fr size)
     let align ← asNat (← cell P fr align)
     let l ← slot size align
-    pure (scalar (.ptr l.block l.off) 8)
-  | .slotMark => do pure (scalar (.int (← get).slotTop) 8)
+    pure (scalar (.ptr l.block l.off) (ptrBytes P))
+  | .slotMark => do pure (scalar (.int (← get).slotTop) (ptrBytes P))
   | .offset base bytes => do
     let l ← asLoc (← cell P fr base)
     let n ← asNat (← cell P fr bytes)
-    pure (scalar (.ptr l.block (l.off + n)) 8)
+    pure (scalar (.ptr l.block (l.off + n)) (ptrBytes P))
   -- Memory is untyped bytes: a cast keeps the address.
   | .pointerCast o _ => do pure (← operand P fr o).1
 
@@ -496,7 +501,7 @@ def allocStatics (P : IProgram) : M Unit :=
     let l ← alloc (← size P t)
     let mut off := 0
     for o in init do
-      let some ct := constType o | stuck "a static initialized by a read"
+      let some ct := constType P o | stuck "a static initialized by a read"
       let ly ← lay P ct
       off := (off + ly.align - 1) / ly.align * ly.align
       let img ← match o with
@@ -504,10 +509,10 @@ def allocStatics (P : IProgram) : M Unit :=
         | .u32 n => pure (scalar (.int n) 4)
         | .bool b => pure (scalar (.bool b) 1)
         | .char c => pure (scalar (.char c) 4)
-        | .function g => pure (scalar (.fn g []) 8)
+        | .function g => pure (scalar (.fn g []) (ptrBytes P))
         -- A witness in a member table.
-        | .sizeOf t => do pure (scalar (.int (← size P t)) 8)
-        | .alignOf t => do pure (scalar (.int (← lay P t).align) 8)
+        | .sizeOf t => do pure (scalar (.int (← size P t)) (ptrBytes P))
+        | .alignOf t => do pure (scalar (.int (← lay P t).align) (ptrBytes P))
         | _ => pure #[]
       writeImage (offsetBy l off) img
       off := off + ly.size

@@ -601,12 +601,15 @@ impl Lower<'_, '_> {
                 } else {
                     l.align
                 };
+                let ty = self.shared.p.usize_type();
+                let word = if self.shared.p.pointer_bits() == 32 {
+                    types::I32
+                } else {
+                    types::I64
+                };
                 Value {
-                    ty: self.type_id(Type::Integer {
-                        bits: 64,
-                        signed: false,
-                    }),
-                    value: self.b.ins().iconst(types::I64, i64::from(n)),
+                    ty: self.type_id(ty),
+                    value: self.b.ins().iconst(word, i64::from(n)),
                 }
             }
         }
@@ -1155,10 +1158,8 @@ impl Lower<'_, '_> {
             proverb_erase::Value::SlotMark => {
                 let (_, top) = self.slot_stack();
                 Value {
-                    ty: self.type_id(Type::Integer {
-                        bits: 64,
-                        signed: false,
-                    }),
+                    // the host's `usize`: this backend builds for the host
+                    ty: self.type_id(self.shared.p.usize_type()),
                     value: self.b.ins().load(types::I64, MemFlagsData::new(), top, 0),
                 }
             }

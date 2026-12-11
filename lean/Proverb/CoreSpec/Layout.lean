@@ -11,8 +11,10 @@ backends use against the model (issues/witness-table-dictionaries.md, W4).
 
 - A scalar is as large as it is aligned: `u32`, `char` 4; an integer of
   `w` bits `w / 8`; `bool` 1; a float of `w` bits `w / 8`; a pointer or
-  function address 8. `()` has size 0 and alignment 1.
-- A slice is a pointer at 0 and a length at 8: size 16, alignment 8.
+  function address as many bytes as the target's pointers (`IProgram.word`
+  bits). `()` has size 0 and alignment 1.
+- A slice is a pointer at 0 and a `usize` length after it: twice a
+  pointer's size, aligned as a pointer.
 - An array of `n` elements is `n` element sizes, aligned as its element,
   or to 1 when its size is 0.
 - A struct, and the payload of each enum variant, places its fields in
@@ -62,8 +64,8 @@ partial def layout (P : IProgram) : IType → Except String Layout
   | .bool => pure (scalar 1)
   | .float w => pure (scalar (w / 8))
   | .unit => pure { size := 0, align := 1 }
-  | .ptr _ | .fnPtr .. => pure (scalar 8)
-  | .slice _ => pure { size := 16, align := 8, fields := [0, 8] }
+  | .ptr _ | .fnPtr .. => pure (scalar (P.word / 8))
+  | .slice _ => pure { size := 2 * (P.word / 8), align := P.word / 8, fields := [0, P.word / 8] }
   | .array t n => do
     let e ← layout P t
     let size := e.size * n

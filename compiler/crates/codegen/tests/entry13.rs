@@ -59,7 +59,11 @@ fn entry(needs: Vec<c::NeedsParam>) -> Result<(), String> {
     let checked = Checked13::new(&p).map_err(|e| format!("checker: {}", e.message))?;
     let source = EntrySource13::new(&checked, "main")?;
     source
-        .erase(Specialization::AlwaysShare, 1)
+        .erase(
+            proverb_target::Target::LITTLE_64,
+            Specialization::AlwaysShare,
+            1,
+        )
         .map(|_| ())
         .map_err(|e| e.message)
 }

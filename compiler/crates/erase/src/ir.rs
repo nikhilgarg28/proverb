@@ -83,6 +83,8 @@ pub struct Function {
 }
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Program {
+    /// The target the program is for; a program with none is for a 64-bit
+    /// one.
     pub target: Option<proverb_target::Target>,
     pub statics: Vec<Static>,
     pub type_exports: Vec<(String, Option<TypeId>)>,
@@ -90,6 +92,22 @@ pub struct Program {
     pub structs: Vec<Struct>,
     pub enums: Vec<Enum>,
     pub functions: Vec<Function>,
+}
+impl Program {
+    /// The width in bits of the target's pointers and of `usize`.
+    pub fn pointer_bits(&self) -> u32 {
+        self.target.map_or(64, |t| t.pointer_width.bits())
+    }
+    /// The IR type of `usize`: `u32` on a 32-bit target, as every `u32` is.
+    pub fn usize_type(&self) -> Type {
+        match self.pointer_bits() {
+            32 => Type::U32,
+            bits => Type::Integer {
+                bits,
+                signed: false,
+            },
+        }
+    }
 }
 /// A place is a root followed by projections, applied left to right:
 /// `x.f[i]` is `Local(x)` then `Field(f)`, then `Element(i)`.
@@ -174,10 +192,10 @@ pub enum Operand {
     Bool(bool),
     Char(u32),
     Unit,
-    /// The size in bytes of a concrete type, as a `u64`, by the backends'
-    /// layout rule (`proverb_codegen::native_layout`).
+    /// The size in bytes of a concrete type, as a `usize` of the program's
+    /// target, by the backends' layout rule (`proverb_codegen::native_layout`).
     SizeOf(TypeId),
-    /// The alignment in bytes of a concrete type, as a `u64`.
+    /// The alignment in bytes of a concrete type, as a `usize`.
     AlignOf(TypeId),
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -257,16 +275,16 @@ pub enum Value {
     /// Internal layout adapter: object pointers only, never function pointers.
     /// Erasure introduces this after the original generic body was checked.
     PointerCast(Operand, TypeId),
-    /// A pointer plus a number of bytes (a `u64`), as a pointer of the
+    /// A pointer plus a number of bytes (a `usize`), as a pointer of the
     /// destination's type: how a shared generic body reaches a field whose
     /// offset it computes from witnesses.
     Offset(Operand, Operand),
-    /// A slot of the slot stack of a size and an alignment (both `u64`,
+    /// A slot of the slot stack of a size and an alignment (both `usize`,
     /// the alignment at most [`SLOT_ALIGN`]), as a pointer of the
     /// destination's type: storage for a value whose size a shared generic
     /// body knows only from a witness. Aborts when the stack is full.
     Slot(Operand, Operand),
-    /// The slot stack's top, a `u64`, to be given back by
+    /// The slot stack's top, a `usize`, to be given back by
     /// [`Stmt::SlotRelease`].
     SlotMark,
     Array(Vec<Operand>),

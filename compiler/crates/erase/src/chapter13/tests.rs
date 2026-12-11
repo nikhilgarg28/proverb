@@ -105,7 +105,7 @@ fn an_error_is_located_at_its_statement_in_every_chain() {
         for path in all {
             let mut broken = program.clone();
             break_at(&mut broken.bodies[main].1, &path).unwrap();
-            let cx = Cx::new(&broken).unwrap();
+            let cx = Cx::new(&broken, proverb_target::Target::LITTLE_64).unwrap();
             let e = link::link(&cx, Specialization::AlwaysSpecialize, 1).unwrap_err();
             assert_eq!(e.path, path, "{name}: {e}");
             checked_paths += 1;
