@@ -6,9 +6,9 @@
   "rfc": "0012",
   "entry": "app",
   "files": {
-    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\ntype AnyShow = Any<|S: Show| Box<S>>;\n\nenum Shape { Circle(u32), Custom(AnyShow) }\n\nfn size(s: &Shape) -> u32 {\n    match s {\n        Shape::Circle(r) => r,\n        Shape::Custom(Any::<T>(b)) => b.show(),\n    }\n}\n"
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\ntype AnyShow = Any<|S: Show| -> Box<S>>;\n\nenum Shape { Circle(u32), Custom(AnyShow) }\n\nfn size(s: &Shape) -> u32 {\n    match s {\n        Shape::Circle(r) => r,\n        Shape::Custom(Any::<T>(b)) => b.show(),\n    }\n}\n"
   },
   "unparsed": {
-    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern, tuple-struct construction) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
+    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| -> Body>`, its constructor and destructuring pattern, tuple-struct construction) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
   }
 }

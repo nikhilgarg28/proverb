@@ -8,9 +8,6 @@
   "rfc": "0012",
   "entry": "app",
   "files": {
-    "app/main.prvb": "fn widen(d: Any<|S: Ord| Box<S>>) -> Any<|S: Eq| Box<S>> {\n    let Any(b) = d;\n    Any(b)\n}\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern, tuple-struct construction) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
+    "app/main.prvb": "fn widen(d: Any<|S: Ord| -> Box<S>>) -> Any<|S: Eq| -> Box<S>> {\n    let Any(b) = d;\n    Any(b)\n}\n"
   }
 }

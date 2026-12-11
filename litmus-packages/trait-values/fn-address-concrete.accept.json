@@ -6,9 +6,9 @@
   "rfc": "0012",
   "entry": "app",
   "files": {
-    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nstruct Point { x: u32 }\nimpl Show for Point { fn show(&self) -> u32 { self.x } }\ntype AnyShow = Any<|S: Show| Box<S>>;\n\nfn show_all<X: Show>(x: &X) -> u32 { x.show() }\n\nfn ok(d: &AnyShow) -> u32 {\n    let Any(b) = d;\n    let f: fn(&Point) -> u32 = show_all::<Point>;\n    b.show()\n}\n"
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nstruct Point { x: u32 }\nimpl Show for Point { fn show(&self) -> u32 { self.x } }\ntype AnyShow = Any<|S: Show| -> Box<S>>;\n\nfn show_all<X: Show>(x: &X) -> u32 { x.show() }\n\nfn ok(d: &AnyShow) -> u32 {\n    let Any(b) = d;\n    let f: fn(&Point) -> u32 = show_all::<Point>;\n    b.show()\n}\n"
   },
   "unparsed": {
-    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern, tuple-struct construction) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
+    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| -> Body>`, its constructor and destructuring pattern, tuple-struct construction) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
   }
 }

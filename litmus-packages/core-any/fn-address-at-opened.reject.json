@@ -7,10 +7,10 @@
   "rfc": "0022",
   "entry": "app",
   "files": {
-    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nfn show_it<X: Show>(x: &X) -> u32 { x.show() }\n\nfn escape(d: &Any<|S: Show| Box<S>>) -> u32 {\n    let f = {\n        let Any::<T>(b) = d;\n        show_it::<T>\n    };\n    0\n}\n"
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nfn show_it<X: Show>(x: &X) -> u32 { x.show() }\n\nfn escape(d: &Any<|S: Show| -> Box<S>>) -> u32 {\n    let f = {\n        let Any::<T>(b) = d;\n        show_it::<T>\n    };\n    0\n}\n"
   },
   "unparsed": {
-    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern) is not implemented; this is paper source for RFC 0022's core rules. `Box` is the RFC's assumed declaration."
+    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| -> Body>`, its constructor and destructuring pattern) is not implemented; this is paper source for RFC 0022's core rules. `Box` is the RFC's assumed declaration."
   },
   "error": {
     "path": "app/main.prvb",

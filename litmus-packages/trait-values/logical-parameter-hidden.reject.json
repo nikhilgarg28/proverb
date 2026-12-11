@@ -6,10 +6,7 @@
   "rfc": "0053",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::alloc::{AllocId};\n\ntrait Show { fn show(&self) -> u32; }\n\nstruct Tagged<a: AllocId> { n: u32 }\nimpl<a: AllocId> Show for Tagged<a> { fn show(&self) -> u32 { self.n } }\ntype AnyShow = Any<|S: Show| Box<S>>;\n\nfn stash<a: AllocId>(x: Tagged<a>) -> AnyShow { AnyShow(Box::new(x)) }\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern, tuple-struct construction) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
+    "app/main.prvb": "use std::alloc::{AllocId};\n\ntrait Show { fn show(&self) -> u32; }\n\nstruct Tagged<a: AllocId> { n: u32 }\nimpl<a: AllocId> Show for Tagged<a> { fn show(&self) -> u32 { self.n } }\ntype AnyShow = Any<|S: Show| -> Box<S>>;\n\nfn stash<a: AllocId>(x: Tagged<a>) -> AnyShow { AnyShow(Box::new(x)) }\n"
   },
   "error": {
     "path": "app/main.prvb",

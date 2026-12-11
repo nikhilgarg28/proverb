@@ -1,6 +1,6 @@
 # RFC 0057: How trait values are written
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/trait-value-syntax.md
 - **Supersedes:** none
 
@@ -24,7 +24,7 @@ It adds `syntax.any.type` and `syntax.any.pattern`, revises the closure
 type's production in `syntax.type`, and respells `gen.any.type`,
 `gen.any.construct`, `gen.any.destructure`, `gen.any.held` and the
 surface types written in chapter 25. No rule about what a trait value means changes. Accepting it
-authorizes the proposed chapter 57, its 25 package examples and the
+authorizes chapter 57, its 25 package examples and the
 respelling of the 96 decided examples that write a trait value type.
 Nothing has run: 13 examples parse today, and the others are paper
 source marked `unparsed`.

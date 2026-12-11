@@ -1,11 +1,12 @@
-# 57. Proposed: how trait values are written (RFC 0057)
+# 57. How trait values are written (RFC 0057)
 
-**Every rule in this chapter is proposed by
-[RFC 0057](../design/rfcs/0057-trait-value-syntax.md), which is proposed.
-None is accepted and none is implemented.** If accepted,
-`syntax.any.type` joins `syntax.type` in chapter 30, `syntax.any.pattern`
-joins `syntax.pattern` there, and chapters 23 and 25 are respelled as the
-RFC's revised rules say. The pattern keeps chapter 23's spelling.
+**Every rule in this chapter is from
+[RFC 0057](../design/rfcs/0057-trait-value-syntax.md), which the owner
+accepted on 2026-12-10. None is implemented yet.** When it is built,
+`syntax.any.type` joins `syntax.type` in chapter 30 and
+`syntax.any.pattern` joins `syntax.pattern` there. The closure type's
+production in chapter 30 and the spellings in chapters 7, 23 and 25
+already follow it.
 
 r[syntax.any.type]
 A trait value type is written `Any<|S: B| -> Body>`: the one type

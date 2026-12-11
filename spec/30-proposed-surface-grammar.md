@@ -259,7 +259,7 @@ type1       = path-type | `!`
             | `[` type `]` | `[` type `;` expr `]`
             | `(` list(type) `)`
             | `extern`? `fn` `(` list(type) `)` (`->` type)?
-            | `|` list((name `:`)? type) `|` (`->` type)?   -- a closure's type
+            | `|` list((name `:`)? bounds) `|` (`->` type)?  -- a closure's type; syntax.any.type
             | `<` type `as` type `>` (`::` name generic-args?)*
 path-type   = `::`? segment (`::` segment)* (`(` list(expr) `)`)?
 segment     = (name | `Self` | `self` | `crate` | `super`) generic-args?

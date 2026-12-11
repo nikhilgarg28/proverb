@@ -7,9 +7,9 @@
   "rfc": "0053",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::alloc::{AllocId, Allocator};\nuse std::vec::{VecIn};\n\ntype Pool = Any<|a: AllocId, A: Allocator<a>| (Box<A>, VecIn<a, u32>)>;\n\nfn rewrap(p: Pool) -> Pool {\n    let Any::<b, B>(x) = p;\n    Any(x)\n}\n"
+    "app/main.prvb": "use std::alloc::{AllocId, Allocator};\nuse std::vec::{VecIn};\n\ntype Pool = Any<|a: AllocId, A: Allocator<a>| -> (Box<A>, VecIn<a, u32>)>;\n\nfn rewrap(p: Pool) -> Pool {\n    let Any::<b, B>(x) = p;\n    Any(x)\n}\n"
   },
   "unparsed": {
-    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern, tuple-struct construction) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
+    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| -> Body>`, its constructor and destructuring pattern, tuple-struct construction) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
   }
 }
