@@ -1,0 +1,15 @@
+{
+  "question": "Is `Any` rejected when its argument has no `->` and body?",
+  "spec": [
+    "syntax.any.type"
+  ],
+  "rfc": "0057",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\ntype AnyThing = Any<|S: Show|>;\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Any` needs a body after `->`"
+  }
+}

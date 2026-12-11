@@ -6,10 +6,10 @@
   "rfc": "0057",
   "entry": "app",
   "files": {
-    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\ntype AnyShow = Any<|S: Show| Box<S>>;\n\nfn bad(d: &AnyShow) -> u32 {\n    let Any::<S>(b) = d;\n    b.show()\n}\n"
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nstruct Box<T> { t: T }\ntype AnyShow = Any<|S: Show| -> Box<S>>;\n\nfn bad(d: &AnyShow) -> u32 {\n    let Any::<S>(b) = d;\n    b.t.show()\n}\n"
   },
   "unparsed": {
-    "app/main.prvb": "RFC 0057 syntax (the binder form `|S: B| Body` as a type argument, `Any(e)` and `Any<T>(p)`) is not implemented; this is paper source. `Box` and `BoxIn` are RFC 0012's assumed declarations."
+    "app/main.prvb": "RFC 0057 syntax (bounds between the bars of `Any<|S: B| -> Body>`, and names in the pattern `Any<T>(p)`) is not implemented; this is paper source. `Box` and `BoxIn` are RFC 0012's assumed declarations."
   },
   "error": {
     "path": "app/main.prvb",
