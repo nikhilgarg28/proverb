@@ -7,9 +7,17 @@ use std::alloc::{AllocId};
 
 struct Owned<a: AllocId> { v: u32 }
 
-trait Tagged<by: AllocId> { fn tag(&self) -> u32; }
+trait Tagged<by: AllocId> {
+    fn tag(&self) -> u32;
+    // a member's own index after the trait's: a call passes the trait's
+    // first
+    fn with<c: AllocId>(&self, other: &Owned<c>) -> u32;
+}
 
-impl<a: AllocId> Tagged<a> for Owned<a> { fn tag(&self) -> u32 { self.v } }
+impl<a: AllocId> Tagged<a> for Owned<a> {
+    fn tag(&self) -> u32 { self.v }
+    fn with<c: AllocId>(&self, other: &Owned<c>) -> u32 { other.v }
+}
 
 impl<a: AllocId> Owned<a> {
     fn value(&self) -> u32 { self.v }
@@ -21,6 +29,11 @@ fn ask<a: AllocId, T: Tagged<a>>(t: &T, _of: &Owned<a>) -> u32 { t.tag() }
 fn both<a: AllocId>(x: &Owned<a>) -> u32 { ask(&x, &x) }
 
 fn get<a: AllocId>(x: &Owned<a>) -> u32 { x.value() }
+
+// the member's index `b` differs from the trait's `a`
+fn across<a: AllocId, b: AllocId, T: Tagged<a>>(t: &T, _x: &Owned<a>, y: &Owned<b>) -> u32 {
+    t.with(&y)
+}
 
 logic fn small(n: u32) -> Prop { n < 5 }
 
