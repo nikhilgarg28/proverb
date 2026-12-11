@@ -1105,9 +1105,9 @@ partial def tyNoArrow : P Nat := do
       if ← eat "Arrow" then ty
       pure "FnType"
     | "Pipe" =>
-      listHere "Pipe" atTypeElement do
+      -- an entry takes no attribute (`syntax.any.type`)
+      listHere "Pipe" atTypeStart do
         let p ← openN
-        attributes
         if (← at_ "Ident") && (← nth 1) == "Colon" then bumpN 2
         closureEntry
         discard <| close p "Param"
