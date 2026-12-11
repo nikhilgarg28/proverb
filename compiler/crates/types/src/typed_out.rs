@@ -1930,21 +1930,22 @@ impl<'a> Emit<'a> {
                     return unsupported(n, "an index with a missing part");
                 };
                 if index.kind() == K::RangeExpr {
-                    return unsupported(n, "an index by a range");
-                }
-                let base_ty = self.body.exprs.get(&base.index()).copied();
-                if !base_ty
-                    .is_some_and(|t| matches!(self.view.kind(t), Kind::Array(..) | Kind::Slice(_)))
-                {
-                    return unsupported(n, "an index of a value that is not an array or slice");
-                }
-                if !self.place_expr(base) {
-                    return unsupported(n, "an index of a value that is not a place");
-                }
-                t::ExprKind::Index {
-                    base: Box::new(self.expr(base)?),
-                    index: Box::new(self.value(index)?),
-                    via: None,
+                    self.index_range(n, base, index)?
+                } else {
+                    let base_ty = self.body.exprs.get(&base.index()).copied();
+                    if !base_ty.is_some_and(|t| {
+                        matches!(self.view.kind(t), Kind::Array(..) | Kind::Slice(_))
+                    }) {
+                        return unsupported(n, "an index of a value that is not an array or slice");
+                    }
+                    if !self.place_expr(base) {
+                        return unsupported(n, "an index of a value that is not a place");
+                    }
+                    t::ExprKind::Index {
+                        base: Box::new(self.expr(base)?),
+                        index: Box::new(self.value(index)?),
+                        via: None,
+                    }
                 }
             }
             K::MatchExpr => self.match_expr(n)?,
@@ -3405,7 +3406,57 @@ impl<'a> Emit<'a> {
 
     /// `recv.m(args)`: a call with the receiver first, borrowed or read as
     /// the method's `self` asks.
+    /// `v[a..b]` on a built-in array or slice: the range place
+    /// (`elab.element`). A range with `..=` is not written out yet.
+    fn index_range(&mut self, n: Node<'a>, base: Node<'a>, range: Node<'a>) -> R<t::ExprKind> {
+        let base_ty = self.body.exprs.get(&base.index()).copied();
+        if !base_ty.is_some_and(|t| matches!(self.view.kind(t), Kind::Array(..) | Kind::Slice(_))) {
+            return unsupported(n, "a range of a value that is not an array or slice");
+        }
+        if !self.place_expr(base) {
+            return unsupported(n, "a range of a value that is not a place");
+        }
+        let (start, end) = range_ends(range)?;
+        Ok(t::ExprKind::IndexRange {
+            base: Box::new(self.expr(base)?),
+            start: start.map(|e| self.value(e).map(Box::new)).transpose()?,
+            end: end.map(|e| self.value(e).map(Box::new)).transpose()?,
+        })
+    }
+
+    /// `v.len()` on a built-in array, slice or `str`, which the type
+    /// checker types with no call: its receiver, if `n` is one.
+    pub(super) fn builtin_len(&self, n: Node<'a>) -> Option<Node<'a>> {
+        if n.kind() != K::MethodCall || self.body.calls.contains_key(&n.index()) {
+            return None;
+        }
+        let recv = n.children().find(|c| is_expr(c.kind()))?;
+        let name = n
+            .children()
+            .skip_while(|c| c.kind() != K::Dot)
+            .find(|c| c.kind() == K::Ident)?;
+        let no_args = n
+            .child(K::Args)
+            .is_none_or(|a| a.children().all(|c| c.is_token()));
+        let ty = self.body.exprs.get(&recv.index()).copied()?;
+        (name.text(self.text) == "len"
+            && no_args
+            && matches!(
+                self.view.kind(ty),
+                Kind::Array(..) | Kind::Slice(_) | Kind::Str
+            ))
+        .then_some(recv)
+    }
+
     fn method_call(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        if let Some(recv) = self.builtin_len(n) {
+            if !self.place_expr(recv) {
+                return unsupported(n, "the length of a value that is not a place");
+            }
+            return Ok(t::ExprKind::Len {
+                base: Box::new(self.expr(recv)?),
+            });
+        }
         let recv = n
             .children()
             .find(|c| is_expr(c.kind()))
@@ -3660,6 +3711,27 @@ impl<'a> Emit<'a> {
         }
         Ok(t::ExprKind::Struct { fields, base: None })
     }
+}
+
+/// The written ends of a range `a..b`, `..b`, `a..` or `..`; `..=` is
+/// not written out yet.
+fn range_ends<'a>(range: Node<'a>) -> R<(Option<Node<'a>>, Option<Node<'a>>)> {
+    if range.child(K::DotDotEq).is_some() {
+        return unsupported(range, "a range with `..=` as an index");
+    }
+    let Some(dots) = range.child(K::DotDot) else {
+        return unsupported(range, "a range with no `..`");
+    };
+    let mut start = None;
+    let mut end = None;
+    for part in range.children().filter(|c| is_expr(c.kind())) {
+        if part.span().start < dots.span().start {
+            start = Some(part);
+        } else {
+            end = Some(part);
+        }
+    }
+    Ok((start, end))
 }
 
 fn is_expr(k: K) -> bool {
