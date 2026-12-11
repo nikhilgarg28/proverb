@@ -154,6 +154,8 @@ struct Opened {
     /// the block or `match` arm it is in scope in (`gen.any.scope`)
     scope: Span,
     ended: bool,
+    /// the pattern that introduces it
+    pattern: u32,
 }
 
 /// What declared a local: for saying how to make it changeable.
@@ -289,6 +291,26 @@ pub struct Body {
     /// source names, by declaring token, sorted: whether a proof found by
     /// search uses each is elaboration's to say (RFC 0050 U2).
     pub unwritten: Vec<u32>,
+    /// The hidden types the body takes apart (`gen.any.destructure`), each
+    /// a generic parameter after the signature's, by parameter index.
+    pub opened: Vec<BodyOpened>,
+}
+
+/// A hidden type a trait value pattern takes apart: the parameter
+/// `Param(index)` of the body, which no signature declares.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct BodyOpened {
+    /// the pattern `Any::<S>(p)` that introduces it
+    pub pattern: u32,
+    pub index: u32,
+    /// its name in the pattern, or the binder's position name when
+    /// unnamed
+    pub name: String,
+    /// the trait value type taken apart, and the binder there: its bound
+    /// gives the parameter's traits and associated types, with every
+    /// binder of the pattern replaced by its parameter
+    pub any: Ty,
+    pub binder: u32,
 }
 
 impl CallImpl {
@@ -3091,6 +3113,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .collect();
             (exprs, pats, locals, calls)
         });
+        let mut opened: Vec<BodyOpened> = std::mem::take(&mut self.opened)
+            .into_iter()
+            .map(|o| BodyOpened {
+                pattern: o.pattern,
+                index: o.index,
+                name: self.f.generics[o.index as usize].name.clone(),
+                any: self.final_type(o.any),
+                binder: o.binder,
+            })
+            .collect();
+        opened.sort_by_key(|o| o.index);
         FnResult {
             diags: self.diags,
             locals,
@@ -3121,6 +3154,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     unwritten.sort_unstable();
                     unwritten
                 },
+                opened,
             }),
             logical: None,
         }
@@ -9553,6 +9587,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 binder: i as u32,
                 scope,
                 ended: false,
+                pattern: p.index(),
             });
         }
         // what each binder's bound gives it, with the new types in place
