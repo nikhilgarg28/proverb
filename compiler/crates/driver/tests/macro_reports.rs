@@ -93,7 +93,7 @@ fn report(dir: &Path) -> String {
 }
 
 /// A macro's own code is checked as any other (`macro.fn.code`): a proof
-/// it lacks is reported in the macro, once, whatever its uses.
+/// it lacks is reported in the macro, once, whether or not it is used.
 #[test]
 fn a_proof_the_code_of_a_macro_lacks_is_reported_in_the_macro() {
     let dir = scratch(
@@ -102,7 +102,7 @@ fn a_proof_the_code_of_a_macro_lacks_is_reported_in_the_macro() {
          \n\
          macro fn bump(a: Expr<u32>, n: u32) -> Expr<u32> {\n    let k = n + 1u32;\n    `$a + $(k)`\n}\n\
          \n\
-         fn main() -> u32 { bump!(1u32, 2u32) }\n",
+         fn main() -> u32 { 3u32 }\n",
     );
     let stderr = report(&dir);
     let expected = "\
@@ -139,4 +139,30 @@ error[P0906]: the macro `spin` gives no code here: its code takes more than ten 
   = a macro's code runs when the macro is used, within fixed bounds, and must end with the code to place
 ";
     assert!(stderr.contains(expected), "{stderr}");
+}
+
+/// A macro's code may abort if it says so with `needs(&Abort)`; each use
+/// whose run aborts is reported, in one build, and a use passes no
+/// permission.
+#[test]
+fn every_use_whose_macro_aborts_is_reported() {
+    let dir = scratch(
+        "macro-code-aborts",
+        "use std::macros::Expr;\n\
+         use std::ops::abort;\n\
+         \n\
+         macro fn bits(a: Expr<u32>, n: u32) -> Expr<u32> needs(&Abort) {\n    if n > 32u32 { abort(); }\n    `$a + $(n)`\n}\n\
+         \n\
+         fn main() -> u32 { bits!(1u32, 2u32) + bits!(1u32, 40u32) + bits!(2u32, 50u32) }\n",
+    );
+    let stderr = report(&dir);
+    assert_eq!(
+        stderr
+            .matches("error[P0906]: the macro `bits` gives no code here: its code aborts")
+            .count(),
+        2,
+        "{stderr}"
+    );
+    assert!(stderr.contains(" --> main.prvb:9:40"), "{stderr}");
+    assert!(stderr.contains(" --> main.prvb:9:61"), "{stderr}");
 }

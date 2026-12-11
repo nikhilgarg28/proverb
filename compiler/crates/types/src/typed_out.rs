@@ -1996,11 +1996,12 @@ impl<'a> Emit<'a> {
             .into_iter()
             .map(|a| self.value(a))
             .collect::<R<Vec<_>>>()?;
-        let needs = self.call_needs(n, sig, &callee.types)?;
+        // a use passes no permission: a macro's `needs` are its own code's,
+        // granted where that code runs (`macro.fn.code`)
         Ok(t::ExprKind::Call {
             callee,
             args,
-            needs,
+            needs: Vec::new(),
         })
     }
 
@@ -4420,14 +4421,16 @@ pub fn no_run(m: &t::Macro, _: &[t::Lit]) -> Result<t::Made, String> {
 /// Put the code each macro yields in place of its uses
 /// (`macro.use.expansion`). The macros are those of every package: a
 /// macro is used wherever it is visible. `run` runs the code of a macro
-/// that has some.
+/// that has some. Gives each use not placed, by its file: every use whose
+/// macro's code gave nothing, and the first each declaration refuses.
 pub fn place_macros(
     macros: &Macros,
     out: &mut [(u32, String, R<t::TypedDecl>)],
     run: t::place::Run<'_>,
-) {
+) -> Vec<(u32, Unsupported)> {
+    let mut failed = Vec::new();
     if macros.is_empty() {
-        return;
+        return failed;
     }
     let find = |path: &str| macros.get(path).and_then(|t| t.as_ref().ok());
     for (_, _, tree) in out.iter_mut() {
@@ -4442,13 +4445,24 @@ pub fn place_macros(
             });
             continue;
         }
-        if let Err(not) = t::place::place_macros(decl, &find, &mut *run) {
+        if let Err(nots) = t::place::place_macros(decl, &find, &mut *run) {
+            let file = decl.file;
+            for not in &nots {
+                failed.push((
+                    file,
+                    Unsupported {
+                        node: not.node.0,
+                        what: not.what.clone(),
+                    },
+                ));
+            }
             *tree = Err(Unsupported {
-                node: not.node.0,
-                what: not.what,
+                node: nots[0].node.0,
+                what: nots[0].what.clone(),
             });
         }
     }
+    failed
 }
 
 /// Whether every part of `p` is named or a literal, so that it reads as a

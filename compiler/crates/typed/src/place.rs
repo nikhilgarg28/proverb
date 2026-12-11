@@ -119,6 +119,9 @@ struct Placer<'f, 'r> {
     /// how deep in the parts of a template being built: their code is
     /// placed before the template that holds them
     parts: u32,
+    /// the uses whose macro's code gave nothing to place: each is left
+    /// as it is, so that the uses after it are run and reported too
+    failed: Vec<NotPlaced>,
     /// the uses being placed, outermost first: a macro whose template uses
     /// itself has no end
     open: Vec<String>,
@@ -132,20 +135,21 @@ struct Placer<'f, 'r> {
 /// Replace every use of a macro in `decl` by the code the macro yields.
 /// `find` gives a macro by its path, and `None` for every other path;
 /// `run` runs the code of a macro that has some. Returns how many
-/// templates were placed.
+/// templates were placed, or each use not placed: every use whose
+/// macro's code gave nothing, or the first that placement refuses.
 pub fn place_macros<'f, 'r>(
     decl: &mut TypedDecl,
     find: &'f dyn Fn(&str) -> Option<&'f Macro>,
     run: Run<'r>,
-) -> R<usize> {
+) -> Result<usize, Vec<NotPlaced>> {
     if !decl.paths.iter().any(|p| find(p).is_some()) {
         return Ok(0);
     }
     let (DeclKind::Fn(f) | DeclKind::LogicFn(f)) = &mut decl.kind else {
-        return Err(NotPlaced {
+        return Err(vec![NotPlaced {
             node: decl.node,
             what: "a macro used outside the body of a function".into(),
-        });
+        }]);
     };
     let Some(body) = f.body.take() else {
         return Ok(0);
@@ -160,6 +164,7 @@ pub fn place_macros<'f, 'r>(
         find,
         run,
         parts: 0,
+        failed: Vec::new(),
         open: Vec::new(),
         placed: 0,
         uses: Vec::new(),
@@ -170,8 +175,11 @@ pub fn place_macros<'f, 'r>(
     decl.tys = p.t.tys;
     decl.terms = p.t.terms;
     f.locals = p.t.locals;
-    f.body = Some(body?);
+    f.body = Some(body.map_err(|e| vec![e])?);
     decl.placed = p.uses;
+    if !p.failed.is_empty() {
+        return Err(p.failed);
+    }
     Ok(p.placed)
 }
 
@@ -626,7 +634,16 @@ impl<'f> Placer<'f, '_> {
                 let find = self.find;
                 if let Some(m) = find(&self.t.paths[callee.item.0 as usize]) {
                     let node = self.node(c, e.node);
-                    return self.place_use(m, callee, args, needs, node, e.role);
+                    let ty = self.ty(c, e.ty)?;
+                    let u = Use {
+                        m,
+                        callee,
+                        args,
+                        needs,
+                        node,
+                        role: e.role,
+                    };
+                    return self.place_use(u, ty);
                 }
                 K::Call {
                     callee,
@@ -850,26 +867,19 @@ impl<'f> Placer<'f, '_> {
         })
     }
 
-    /// The code a use of the macro `m` stands for: `callee`, `args` and
-    /// `needs` are the use's, in the user's tables.
-    fn place_use(
-        &mut self,
-        m: &'f Macro,
-        callee: Callee,
-        args: Vec<Expr>,
-        needs: Vec<Entry>,
-        node: NodeId,
-        role: Role,
-    ) -> R<Expr> {
+    /// The code the use `u` stands for, all of it in the user's tables;
+    /// `ty` is the type of the use.
+    fn place_use(&mut self, u: Use<'f>, ty: TyId) -> R<Expr> {
+        let (m, node) = (u.m, u.node);
         let outer = std::mem::replace(&mut self.at, node);
-        if m.code.len() != args.len() {
+        if m.code.len() != u.args.len() {
             return self.refuse("a use with a different number of arguments");
         }
         let made = match &m.fixed {
             Some(made) => made.clone(),
             None => {
                 let mut constants = Vec::new();
-                for (arg, code) in args.iter().zip(&m.code) {
+                for (arg, code) in u.args.iter().zip(&m.code) {
                     match &arg.kind {
                         _ if *code => {}
                         ExprKind::Lit(l) => constants.push(l.clone()),
@@ -878,17 +888,23 @@ impl<'f> Placer<'f, '_> {
                 }
                 match (self.run)(m, &constants) {
                     Ok(made) => made,
-                    Err(why) => return self.refuse(why),
+                    Err(why) => {
+                        // the use stays a call, and the uses after it run
+                        self.failed.push(NotPlaced { node, what: why });
+                        self.at = outer;
+                        return Ok(Expr {
+                            node,
+                            ty,
+                            role: u.role,
+                            kind: ExprKind::Call {
+                                callee: u.callee,
+                                args: u.args,
+                                needs: u.needs,
+                            },
+                        });
+                    }
                 }
             }
-        };
-        let u = Use {
-            m,
-            callee,
-            args,
-            needs,
-            node,
-            role,
         };
         let mut times = vec![0u32; u.args.len()];
         let code = self.made(&u, &made, &mut times)?;

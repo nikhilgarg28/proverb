@@ -23,9 +23,9 @@ pub struct Stop {
     /// A proof of a logic fn's `needs` the search does not find, where the
     /// call stands (file, node): a user error, not a form left for later.
     pub unproved: Option<(u32, proverb_typed::NodeId, String)>,
-    /// A macro whose code ended without a result, at the use that ran it:
-    /// a user error too (`macro.fn.code`).
-    pub stopped: Option<Box<MacroStopped>>,
+    /// Each use of a macro whose code ended without a result: user
+    /// errors too (`macro.fn.code`).
+    pub stopped: Vec<MacroStopped>,
 }
 
 /// A use of a macro whose code ended without a result.
@@ -64,7 +64,7 @@ pub fn chapter13_program(
                     stage: "typed trees",
                     why: why.what,
                     unproved: None,
-                    stopped: None,
+                    stopped: Vec::new(),
                 });
             }
         }
@@ -83,7 +83,7 @@ pub fn chapter13_program(
                     stage: "typed trees",
                     why: format!("the standard library's `{path}`: {}", why.what),
                     unproved: None,
-                    stopped: None,
+                    stopped: Vec::new(),
                 });
             }
         }
@@ -93,7 +93,7 @@ pub fn chapter13_program(
         stage: "elaboration",
         why: e.to_string(),
         unproved: e.unproved.as_ref().map(|u| (u.file, e.node, u.help())),
-        stopped: None,
+        stopped: Vec::new(),
     })
 }
 
@@ -266,6 +266,67 @@ fn made(m: &t::Macro, v: Value) -> Result<t::Made, String> {
     }
 }
 
+/// Elaborate the macros' own code and what it reaches, after `library`,
+/// and hand it to `code`, which checks and compiles it. A proof the code
+/// lacks is the user's to give: where it is needed goes to `unproved`.
+fn load_macro_code(
+    macros: &typed_out::Macros,
+    before: &[t::TypedDecl],
+    std: &[t::TypedDecl],
+    pointer_width: u32,
+    library: Option<&c::Program>,
+    code: &mut dyn MacroCode,
+    unproved: &mut Option<(u32, t::NodeId, String)>,
+) -> Result<(), String> {
+    let Some(library) = library else {
+        return Err("a macro that runs code of its own, where nothing can run it".into());
+    };
+    let roots: Vec<t::TypedDecl> = macros
+        .values()
+        .filter_map(|m| m.as_ref().ok())
+        .flat_map(|m| m.run.iter().cloned())
+        .collect();
+    let mut program: Vec<(u32, String, Result<t::TypedDecl, typed_out::Unsupported>)> = roots
+        .iter()
+        .cloned()
+        .chain(reached(&roots, before))
+        .map(|d| (d.file, String::new(), Ok(d)))
+        .collect();
+    // a macro used in that code is placed there if it is one template;
+    // one that must itself be run is not ordered before the code yet
+    // (`macro.fn.tier`)
+    typed_out::place_macros(macros, &mut program, &mut |m, _| {
+        Err(format!(
+            "code of a macro that uses `{}`, a macro that runs code of its own",
+            m.path
+        ))
+    });
+    let program: Vec<t::TypedDecl> = program
+        .into_iter()
+        .map(|(_, _, d)| d.map_err(|why| why.what))
+        .collect::<Result<_, _>>()?;
+    let all: Vec<_> = program.iter().chain(std).cloned().collect();
+    let env = Env::of(pointer_width, &all);
+    let (program, origins) = elaborate_program_after(&env, &program, library)
+        .map_err(|e| format!("the code of a macro: {e}"))?;
+    code.load(program).map_err(|rejected| {
+        if rejected.unproved
+            && let Some((name, path)) = &rejected.at
+            && let Some(f) = origins.iter().find(|o| o.name == *name)
+        {
+            let node = f.origins.node_at(path).unwrap_or(f.decl);
+            *unproved = Some((
+                f.file,
+                node,
+                "Establish the fact with an `if` around it, or write its proof: \
+                 a macro's own code is checked as any other."
+                    .to_string(),
+            ));
+        }
+        rejected.why
+    })
+}
+
 /// The typed trees of a program's own declarations, each use of a macro
 /// placed, and of the standard library's covered ones
 /// (`std_not_covered.txt` lists those left out).
@@ -292,7 +353,7 @@ fn trees(
             stage: "typed trees",
             why: format!("the standard library's `{path}`: {}", why.what),
             unproved: None,
-            stopped: None,
+            stopped: Vec::new(),
         })?);
     }
     let macros = typed_out::macros(resolved, checked);
@@ -311,11 +372,32 @@ fn trees(
     } else {
         vec![]
     };
-    let mut loaded = false;
+    // Loading the macros' code checks it: it happens at the first use
+    // that needs a run, or after placement if none does, so that the code
+    // of a macro is checked whether or not it is used.
+    let mut tried: Option<Result<(), String>> = None;
     // what the user is to fix, kept apart from what is not built: a proof
     // the macros' code lacks, and the runs that ended without a result
     let mut unproved: Option<(u32, t::NodeId, String)> = None;
     let mut stopped: Vec<(String, String, String)> = Vec::new();
+    let mut load = |code: &mut dyn MacroCode,
+                    unproved: &mut Option<(u32, t::NodeId, String)>|
+     -> Result<(), String> {
+        if let Some(done) = &tried {
+            return done.clone();
+        }
+        let result = load_macro_code(
+            &macros,
+            &before,
+            &std,
+            pointer_width,
+            library,
+            code,
+            unproved,
+        );
+        tried = Some(result.clone());
+        result
+    };
     let mut yielded: std::collections::HashMap<(String, Vec<t::Lit>), Result<t::Made, String>> =
         Default::default();
     let mut run = |m: &t::Macro, constants: &[t::Lit]| -> Result<t::Made, String> {
@@ -324,60 +406,13 @@ fn trees(
             return known.clone();
         }
         let mut one = || -> Result<t::Made, String> {
-            if !loaded {
-                let Some(library) = library else {
-                    return Err(format!(
-                        "a use of `{}`, a macro that runs code of its own, where nothing can run it",
-                        m.path
-                    ));
-                };
-                let roots: Vec<t::TypedDecl> = macros
-                    .values()
-                    .filter_map(|m| m.as_ref().ok())
-                    .flat_map(|m| m.run.iter().cloned())
-                    .collect();
-                let mut program: Vec<(u32, String, Result<t::TypedDecl, typed_out::Unsupported>)> =
-                    roots
-                        .iter()
-                        .cloned()
-                        .chain(reached(&roots, &before))
-                        .map(|d| (d.file, String::new(), Ok(d)))
-                        .collect();
-                // a macro used in that code is placed there if it is one
-                // template; one that must itself be run is not ordered
-                // before the code yet (`macro.fn.tier`)
-                typed_out::place_macros(&macros, &mut program, &mut |m, _| {
-                    Err(format!(
-                        "code of a macro that uses `{}`, a macro that runs code of its own",
-                        m.path
-                    ))
-                });
-                let program: Vec<t::TypedDecl> = program
-                    .into_iter()
-                    .map(|(_, _, d)| d.map_err(|why| why.what))
-                    .collect::<Result<_, _>>()?;
-                let all: Vec<_> = program.iter().chain(&std).cloned().collect();
-                let env = Env::of(pointer_width, &all);
-                let (program, origins) = elaborate_program_after(&env, &program, library)
-                    .map_err(|e| format!("the code of a macro: {e}"))?;
-                if let Err(rejected) = code.load(program) {
-                    if rejected.unproved
-                        && let Some((name, path)) = &rejected.at
-                        && let Some(f) = origins.iter().find(|o| o.name == *name)
-                    {
-                        let node = f.origins.node_at(path).unwrap_or(f.decl);
-                        unproved = Some((
-                            f.file,
-                            node,
-                            "Establish the fact with an `if` around it, or write its proof: \
-                             a macro's own code is checked as any other."
-                                .to_string(),
-                        ));
-                    }
-                    return Err(rejected.why);
-                }
-                loaded = true;
+            if library.is_none() {
+                return Err(format!(
+                    "a use of `{}`, a macro that runs code of its own, where nothing can run it",
+                    m.path
+                ));
             }
+            load(&mut *code, &mut unproved)?;
             let Some(t::DeclKind::Fn(f)) = m.run.first().map(|d| &d.kind) else {
                 return Err(format!("`{}` has no code to run", m.path));
             };
@@ -407,26 +442,41 @@ fn trees(
         yielded.insert(key, result.clone());
         result
     };
-    typed_out::place_macros(&macros, &mut named, &mut run);
+    let failed = typed_out::place_macros(&macros, &mut named, &mut run);
+    drop(run);
+    // every use whose macro's code ended without a result, by its file
+    let stopped_uses: Vec<MacroStopped> = failed
+        .iter()
+        .filter_map(|(file, why)| {
+            let (_, name, how) = stopped.iter().find(|(what, _, _)| *what == why.what)?;
+            Some(MacroStopped {
+                file: *file,
+                node: t::NodeId(why.node),
+                name: name.clone(),
+                how: how.clone(),
+            })
+        })
+        .collect();
     let mut own = vec![];
-    for (file, _, tree) in named {
-        own.push(tree.map_err(|why| {
-            Stop {
-                stage: "typed trees",
-                stopped: stopped.iter().find(|(what, _, _)| *what == why.what).map(
-                    |(_, name, how)| {
-                        Box::new(MacroStopped {
-                            file,
-                            node: t::NodeId(why.node),
-                            name: name.clone(),
-                            how: how.clone(),
-                        })
-                    },
-                ),
-                unproved: unproved.clone(),
-                why: why.what,
-            }
+    for (_, _, tree) in named {
+        own.push(tree.map_err(|why| Stop {
+            stage: "typed trees",
+            stopped: stopped_uses.clone(),
+            unproved: unproved.clone(),
+            why: why.what,
         })?);
+    }
+    // the code of macros no use ran is checked too
+    if runs
+        && library.is_some()
+        && let Err(why) = load(&mut *code, &mut unproved)
+    {
+        return Err(Stop {
+            stage: "typed trees",
+            why,
+            unproved,
+            stopped: Vec::new(),
+        });
     }
     Ok((own, std))
 }
@@ -436,7 +486,7 @@ fn elaboration_stop(e: crate::from_typed::Unsupported) -> Stop {
         stage: "elaboration",
         why: e.to_string(),
         unproved: e.unproved.as_ref().map(|u| (u.file, e.node, u.help())),
-        stopped: None,
+        stopped: Vec::new(),
     }
 }
 

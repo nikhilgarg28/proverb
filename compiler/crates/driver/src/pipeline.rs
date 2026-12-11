@@ -627,29 +627,32 @@ pub fn load(
                 )
             })
             .map_err(|stop| {
-                if let Some(stopped) = &stop.stopped
-                    && let Some(f) = resolved.world.files.get(stopped.file as usize)
-                {
-                    let file = &SourceFile {
-                        path: f.path.clone(),
-                        text: f.text.clone(),
-                        tree: f.parsed.tree.clone(),
-                    };
-                    let name = stopped.name.rsplit("::").next().unwrap_or(&stopped.name);
-                    let d = Diagnostic::new(
-                        Code(906),
-                        format!(
-                            "the macro `{name}` gives no code here: its code {}",
-                            stopped.how
-                        ),
-                        file.tree.node(stopped.node.0).span(),
-                        "this use",
-                    )
-                    .note(
-                        "a macro's code runs when the macro is used, within fixed bounds, \
-                         and must end with the code to place",
-                    );
-                    diagnostic(file, &d, options.json);
+                if !stop.stopped.is_empty() {
+                    for stopped in &stop.stopped {
+                        let Some(f) = resolved.world.files.get(stopped.file as usize) else {
+                            continue;
+                        };
+                        let file = &SourceFile {
+                            path: f.path.clone(),
+                            text: f.text.clone(),
+                            tree: f.parsed.tree.clone(),
+                        };
+                        let name = stopped.name.rsplit("::").next().unwrap_or(&stopped.name);
+                        let d = Diagnostic::new(
+                            Code(906),
+                            format!(
+                                "the macro `{name}` gives no code here: its code {}",
+                                stopped.how
+                            ),
+                            file.tree.node(stopped.node.0).span(),
+                            "this use",
+                        )
+                        .note(
+                            "a macro's code runs when the macro is used, within fixed bounds, \
+                             and must end with the code to place",
+                        );
+                        diagnostic(file, &d, options.json);
+                    }
                     return Failure::reported();
                 }
                 if let Some((file, node, help)) = &stop.unproved
