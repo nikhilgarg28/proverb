@@ -124,6 +124,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Int(t) => Shape::Ints(vec![int_domain(t)]),
             Kind::Char => Shape::Ints(vec![(0, SURROGATES.0 - 1), (SURROGATES.1 + 1, 0x10FFFF)]),
             Kind::Tuple(l) => Shape::Single(self.tys.list(l).to_vec()),
+            // one value, the body: what it is matched against is the body's
+            // shape, whatever the hidden types are (`gen.any.destructure`)
+            Kind::Any(_, body) => Shape::Single(vec![body]),
             Kind::Array(elem, len) => Shape::Slice {
                 elem,
                 len: len.map(|n| n as usize),

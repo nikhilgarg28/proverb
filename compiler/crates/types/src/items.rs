@@ -763,6 +763,9 @@ pub(crate) struct Lower<'a, 'r, S: Store> {
     /// last: the token that declares each, and its `Hidden` once lowered
     /// (`gen.any.type`).
     pub binders: Vec<Vec<(u32, Option<Ty>)>>,
+    /// bounds of type parameters known beside their declarations: those
+    /// of the types a destructure introduced (`gen.any.destructure`)
+    pub extra_bounds: &'a [TraitApplication],
     /// Where a written reference took a default, for the notes of later
     /// diagnostics (`gen.param.default.call`).
     pub filled: Option<&'a mut Vec<Filled>>,
@@ -1183,6 +1186,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 aliases: self.aliases,
                 expanding: std::mem::take(&mut self.expanding),
                 binders: Vec::new(),
+                extra_bounds: &[],
                 trait_context: None,
                 short_queries: vec![],
                 filled: None,
@@ -1657,6 +1661,12 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             && let Some(i) = self.generics.iter().position(|g| g.decl == local.decl)
         {
             let receiver = self.mk(Kind::Param(i as u32));
+            applications.extend(
+                self.extra_bounds
+                    .iter()
+                    .filter(|b| b.receiver == receiver)
+                    .cloned(),
+            );
             let nodes = self.generics[i].bound_nodes.clone();
             // Bound arguments are read in the same declaration scope.
             // Recursive short-path queries do not invent an identity.
@@ -2026,7 +2036,10 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                     }
                 }
             }
-            Some(Def::Local(local)) if local.kind == LocalKind::Generic => {
+            // a type a destructure introduced is a parameter of its scope
+            Some(Def::Local(local))
+                if local.kind == LocalKind::Generic || local.kind == LocalKind::Hidden =>
+            {
                 match self.generics.iter().position(|g| g.decl == local.decl) {
                     Some(i) if self.generics[i].kind == GenericKind::Type => {
                         self.mk(Kind::Param(i as u32))
@@ -2056,7 +2069,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     }
 
     /// `type Name<..> = T;`, expanded where it is used.
-    fn alias(&mut self, id: ItemId, at: Node<'r>) -> Ty {
+    pub(crate) fn alias(&mut self, id: ItemId, at: Node<'r>) -> Ty {
         let Some(&(file, node)) = self.aliases.get(&id) else {
             return self.unknown();
         };
@@ -2095,6 +2108,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             aliases: self.aliases,
             expanding: std::mem::take(&mut self.expanding),
             binders: Vec::new(),
+            extra_bounds: &[],
             trait_context: None,
             short_queries: vec![],
             filled: None,
@@ -2248,6 +2262,7 @@ pub(crate) fn index_parameters<S: Store>(
         aliases: lower.aliases,
         expanding: Vec::new(),
         binders: Vec::new(),
+        extra_bounds: &[],
         trait_context: None,
         short_queries: vec![],
         filled: None,
@@ -2783,6 +2798,7 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
             aliases: &sigs.aliases,
             expanding: Vec::new(),
             binders: Vec::new(),
+            extra_bounds: &[],
             trait_context: None,
             short_queries: vec![],
             filled: None,
@@ -2895,6 +2911,7 @@ pub(crate) fn spec_struct(
         aliases: &sigs.aliases,
         expanding: Vec::new(),
         binders: Vec::new(),
+        extra_bounds: &[],
         trait_context: None,
         short_queries: vec![],
         filled: None,
@@ -2950,6 +2967,7 @@ pub(crate) fn lower_in_file(reader: &Reader<'_>, sigs: &mut Sigs, file: FileId, 
         aliases: &sigs.aliases,
         expanding: Vec::new(),
         binders: Vec::new(),
+        extra_bounds: &[],
         trait_context: None,
         short_queries: vec![],
         filled: None,
@@ -3017,6 +3035,7 @@ fn collect_file(
             aliases,
             expanding: Vec::new(),
             binders: Vec::new(),
+            extra_bounds: &[],
             trait_context: None,
             short_queries: vec![],
             filled: None,
@@ -3224,6 +3243,7 @@ fn collect_file(
             aliases,
             expanding: vec![],
             binders: Vec::new(),
+            extra_bounds: &[],
             trait_context: None,
             short_queries: vec![],
             filled: None,
@@ -3288,6 +3308,7 @@ fn collect_file(
             aliases,
             expanding: Vec::new(),
             binders: Vec::new(),
+            extra_bounds: &[],
             trait_context: None,
             short_queries: vec![],
             filled: None,
@@ -3661,6 +3682,7 @@ fn implementation(
         aliases,
         expanding: Vec::new(),
         binders: Vec::new(),
+        extra_bounds: &[],
         trait_context: None,
         short_queries: vec![],
         filled: None,
@@ -3873,6 +3895,7 @@ fn function(
         aliases,
         expanding: Vec::new(),
         binders: Vec::new(),
+        extra_bounds: &[],
         trait_context,
         short_queries: vec![],
         filled: Some(&mut filled),
