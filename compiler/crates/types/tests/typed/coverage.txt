@@ -1,6 +1,8 @@
-trees: 388
-26: a type this stage does not check yet
-7: an operator on a type that is not primitive
+trees: 383
+23: a type this stage does not check yet
+11: an operator on a type that is not primitive
+8: a call this stage did not resolve to a function
+5: a value whose model is not computed yet
 4: a declaration with a logical or const parameter
 4: this logical expression (TupleExpr)
 3: a call this stage did not resolve to a function

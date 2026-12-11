@@ -1381,37 +1381,6 @@ partial def logicalTy (w : World) (fi : Nat) (n : Nat) : Bool :=
     | none => false
   | _ => false
 
-private def linearLogicalResult (w : World) (fi n : Nat) : Bool := Id.run do
-  let tf := w.files[fi]!
-  unless tf.src.kind n == "PathType" do return false
-  let some (.item key) := (segments tf.src n).1.back?.bind (fun tok => tf.names[tok]?)
-    | return false
-  let some (file,decl) := w.locate key | return false
-  let owner := w.files[file]!
-  unless ["StructItem","EnumItem"].contains (owner.src.kind decl) &&
-      hasClass w file decl "Logical" do return false
-  let some bounds := owner.src.child decl "Bounds" | return false
-  return (owner.src.nodes bounds).any fun b =>
-    owner.src.has b "Bang" && (owner.src.nodes b).any fun p =>
-      ((segments owner.src p).1.back?.bind (fun tok => owner.names[tok]?)) ==
-        some (.builtin "marker" "Discard")
-
-private partial def opaqueLogicalResult (w : World) (fi n : Nat)
-    (seen : List String := []) : Bool := Id.run do
-  let tf := w.files[fi]!
-  unless tf.src.kind n == "PathType" do return false
-  let some (.item key) := (segments tf.src n).1.back?.bind (fun tok => tf.names[tok]?)
-    | return false
-  if seen.contains key then return false
-  let some (file, decl) := w.locate key | return false
-  let f := w.files[file]!.src
-  if (f.child decl "Generics").isSome then return false
-  if f.kind decl == "TypeItem" then
-    return (f.child decl "PathType").any (fun t => opaqueLogicalResult w file t (key :: seen))
-  return f.kind decl == "StructItem" && hasClass w file decl "Logical" &&
-    (f.child decl "FieldList").any (fun fs =>
-      (f.nodes fs).any (fun field => f.kind field == "Field" && (f.child field "Vis").isNone))
-
 def collectAdt (w : World) (fi : Nat) (n : Nat) : Adt := Id.run do
   let tf := w.files[fi]!
   let f := tf.src
@@ -1592,11 +1561,7 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
           (f.nodes p).find? (fun c => isType (f.kind c))
         let values := parts.toList.map fun t =>
           let (mode, ty) := modeTy w sc t
-          match ty with
-          | .adt "Deed" [_] => (mode, ty)
-          | _ => if logicalTy w fi t && !linearLogicalResult w fi t &&
-                      !(f.has n "Logic" && opaqueLogicalResult w fi t) then (.val, .unknown)
-                 else (mode, ty)
+          (mode, ty)
         match values with
         | [value] => value
         | _ => (.val, .tuple (values.map Prod.snd))

@@ -2653,21 +2653,6 @@ fn logical_type_node(reader: &Reader<'_>, file: FileId, n: Node<'_>) -> bool {
     }
 }
 
-fn linear_logical_result(reader: &Reader<'_>, file: FileId, node: Node<'_>) -> bool {
-    if node.kind() != K::PathType {
-        return false;
-    }
-    let Some(Def::Item(id)) = last_segment(node).and_then(|name| reader.def(file, name.index()))
-    else {
-        return false;
-    };
-    if !matches!(reader.item(id).kind, ItemKind::Struct | ItemKind::Enum) {
-        return false;
-    }
-    let (_, linear, logical, _) = declared_class(reader, id);
-    linear && logical
-}
-
 /// Read the signatures of every declaration of the packages: each file's
 /// on its own, on `threads` threads, then put together in the order of the
 /// files.
@@ -4111,16 +4096,6 @@ fn function(
                         if reader.item(id).kind == ItemKind::Perm
                             && reader.unrecorded().world.is_std_item(id, "perm", "Deed"));
                     returns_named_deed |= logic && deed;
-                    if logical_type_node(lower.reader, file, tnode)
-                        && !deed
-                        && !linear_logical_result(lower.reader, file, tnode)
-                        && !(logic
-                            && declaration
-                                .is_some_and(|def| opaque_index_type(reader, def).is_some()))
-                    {
-                        tys.push(lower.interner.mk(Kind::Unknown));
-                        continue;
-                    }
                     let (m, inner) = mode_of(tnode);
                     mode = m;
                     tys.push(match inner {
