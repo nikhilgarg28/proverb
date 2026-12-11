@@ -3,7 +3,7 @@
   "paths": [
     "patterns::Shape"
   ],
-  "file": 31,
+  "file": 32,
   "node": 12,
   "tys": [
     {
@@ -59,7 +59,7 @@
     "patterns::sized",
     "patterns::Shape"
   ],
-  "file": 31,
+  "file": 32,
   "node": 43,
   "tys": [
     {
@@ -270,7 +270,7 @@
   "paths": [
     "patterns::bucket"
   ],
-  "file": 31,
+  "file": 32,
   "node": 117,
   "tys": [
     {
@@ -489,7 +489,7 @@
   "paths": [
     "patterns::letters"
   ],
-  "file": 31,
+  "file": 32,
   "node": 195,
   "tys": [
     "char",
@@ -626,7 +626,7 @@
   "paths": [
     "patterns::ends"
   ],
-  "file": 31,
+  "file": 32,
   "node": 254,
   "tys": [
     {
@@ -813,7 +813,7 @@
   "paths": [
     "patterns::head"
   ],
-  "file": 31,
+  "file": 32,
   "node": 310,
   "tys": [
     {
@@ -1153,7 +1153,7 @@
     "patterns::unwrap_or",
     "std::option::Option"
   ],
-  "file": 31,
+  "file": 32,
   "node": 411,
   "tys": [
     {
@@ -1328,7 +1328,7 @@
     "patterns::chained",
     "std::option::Option"
   ],
-  "file": 31,
+  "file": 32,
   "node": 472,
   "tys": [
     {
@@ -1606,7 +1606,7 @@
     "patterns::drain",
     "std::option::Option"
   ],
-  "file": 31,
+  "file": 32,
   "node": 567,
   "tys": [
     {

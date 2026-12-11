@@ -17,7 +17,10 @@ use crate::items::{
     AdtKind, AdtSig, Filled, FnId, FnSig, Generic, GenericKind, ImplId, Lower, Mode, Reader, Sigs,
     TraitApplication, index_binding, is_type_node, last_args, last_segment, segments, std_name,
 };
-use crate::ty::{FastMap, IntTy, Interner, Kind, List, Std, Store, Ty, Types};
+use crate::ty::{
+    FastMap, HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOGICAL, IntTy, Interner, Kind, List, Std, Store,
+    Ty, Types,
+};
 pub(crate) use patterns::{ConstValue, const_value};
 use proverb_resolve::names::Standing;
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, Vis};
@@ -1315,8 +1318,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     fn show_zonked(&self, t: Ty) -> String {
+        self.show_at(t, 0)
+    }
+
+    /// A type as written, inside `level` trait value types.
+    fn show_at(&self, t: Ty, level: u32) -> String {
         let list = |s: &Self, l: List| -> Vec<String> {
-            s.tys.list(l).iter().map(|t| s.show_zonked(*t)).collect()
+            s.tys.list(l).iter().map(|t| s.show_at(*t, level)).collect()
         };
         match self.tys.kind(t) {
             Kind::Int(i) => i.name().to_string(),
@@ -1332,9 +1340,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     format!("({})", parts.join(", "))
                 }
             }
-            Kind::Array(e, Some(n)) => format!("[{}; {n}]", self.show_zonked(e)),
-            Kind::Array(e, None) => format!("[{}; _]", self.show_zonked(e)),
-            Kind::Slice(e) => format!("[{}]", self.show_zonked(e)),
+            Kind::Array(e, Some(n)) => format!("[{}; {n}]", self.show_at(e, level)),
+            Kind::Array(e, None) => format!("[{}; _]", self.show_at(e, level)),
+            Kind::Slice(e) => format!("[{}]", self.show_at(e, level)),
             Kind::Adt(id, l) => {
                 let name = &self.cx.reader.item(id).name;
                 let args = list(self, l);
@@ -1350,7 +1358,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::LogicInt => "Int".to_string(),
             Kind::Prop => "Prop".to_string(),
             Kind::Proof => "@(..)".to_string(),
-            Kind::Arrow(a, b) => format!("{} -> {}", self.show_zonked(a), self.show_zonked(b)),
+            Kind::Arrow(a, b) => {
+                format!("{} -> {}", self.show_at(a, level), self.show_at(b, level))
+            }
             Kind::Associated(id, member, l) => {
                 let tr = self.cx.reader.item(id);
                 let member = self
@@ -1383,6 +1393,78 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 VarKind::Any => "_".to_string(),
             },
             Kind::Unknown | Kind::Error => "_".to_string(),
+            Kind::Any(l, b) => {
+                let binders: Vec<String> = self
+                    .tys
+                    .list(l)
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &h)| {
+                        let name = binder_name(level, i as u32);
+                        match self.tys.kind(h) {
+                            Kind::HiddenValue(t) => {
+                                format!("{name}: {}", self.show_at(t, level + 1))
+                            }
+                            _ => format!("{name}: {}", self.show_at(h, level + 1)),
+                        }
+                    })
+                    .collect();
+                format!(
+                    "Any<|{}| -> {}>",
+                    binders.join(", "),
+                    self.show_at(b, level + 1)
+                )
+            }
+            Kind::Hidden(l, flags) => {
+                // each equality is written in its trait's arguments,
+                // `Source<Item = u32>`
+                let entries = self.tys.list(l).to_vec();
+                let mut parts = Vec::new();
+                for &e in &entries {
+                    let Kind::Trait(id, args) = self.tys.kind(e) else {
+                        continue;
+                    };
+                    let mut shown = list(self, args);
+                    for &q in &entries {
+                        if let Kind::Equal(projection, value) = self.tys.kind(q)
+                            && let Kind::Associated(tr, member, _) = self.tys.kind(projection)
+                            && tr == id
+                        {
+                            let file = self.cx.reader.item(tr).file;
+                            let name = self.cx.reader.node(file, member).text(self.cx.reader.text(file));
+                            shown.push(format!("{name} = {}", self.show_at(value, level)));
+                        }
+                    }
+                    let name = &self.cx.reader.item(id).name;
+                    parts.push(if shown.is_empty() {
+                        name.clone()
+                    } else {
+                        format!("{name}<{}>", shown.join(", "))
+                    });
+                }
+                if flags & HIDDEN_COPY != 0 {
+                    parts.push("Copy".into());
+                }
+                if flags & HIDDEN_LOGICAL != 0 {
+                    parts.push("Logical".into());
+                }
+                if flags & HIDDEN_LINEAR != 0 {
+                    parts.push("?Discard".into());
+                }
+                parts.join(" + ")
+            }
+            Kind::HiddenValue(t) => self.show_at(t, level),
+            Kind::Trait(id, l) => {
+                let name = &self.cx.reader.item(id).name;
+                let args = list(self, l);
+                if args.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{name}<{}>", args.join(", "))
+                }
+            }
+            Kind::Equal(a, b) => format!("{} = {}", self.show_at(a, level), self.show_at(b, level)),
+            Kind::BoundVar(depth, i) => binder_name(level.saturating_sub(depth + 1), i),
         }
     }
 
@@ -3883,6 +3965,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             diags: &mut self.diags,
             aliases: &self.cx.sigs.aliases,
             expanding: Vec::new(),
+            binders: Vec::new(),
             short_queries: vec![],
             filled: Some(&mut self.filled),
             equalities: Vec::new(),
@@ -7425,6 +7508,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // logical values are compared in the logic, not at run time
             Kind::ScopedIndex(..) | Kind::LocalIndex(..) => false,
             Kind::Nat | Kind::LogicInt | Kind::Prop | Kind::Proof | Kind::Arrow(..) => false,
+            // a trait value implements no comparison (`gen.any.no-impl`)
+            Kind::Any(..)
+            | Kind::Hidden(..)
+            | Kind::HiddenValue(_)
+            | Kind::Trait(..)
+            | Kind::Equal(..)
+            | Kind::BoundVar(..) => false,
             Kind::Tuple(l) => (0..self.tys.list(l).len())
                 .all(|i| self.comparable_as(self.tys.at(l, i), interfaces, selected)),
             Kind::Adt(id, args) => self
@@ -9108,5 +9198,19 @@ fn int_value_float_suffix(text: &str) -> Option<u8> {
         Some(64)
     } else {
         None
+    }
+}
+
+/// How a binder of a trait value type is shown: `S`, `T`, .. in the
+/// outermost one, then with the level, `S1`, `T1`, .. inside it.
+fn binder_name(level: u32, i: u32) -> String {
+    const NAMES: [&str; 6] = ["S", "T", "U", "V", "W", "X"];
+    let base = NAMES
+        .get(i as usize)
+        .map_or_else(|| format!("S{i}_"), |n| (*n).to_string());
+    if level == 0 {
+        base
+    } else {
+        format!("{base}{level}")
     }
 }
