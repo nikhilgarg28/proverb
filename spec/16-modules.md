@@ -278,7 +278,7 @@ the inventory remains checked against the existing compiler, not the proposal.
 | `String` | `std::text` |
 | `Box` | `std::boxed` |
 | `Ptr`, `size_of`, `align_of` | `std::mem` |
-| `Copy`, `Discard`, `Drop`, `Logical` | `std::marker` |
+| `Copy`, `Discard`, `Drop`, `Logical`, `Closed` | `std::marker` |
 | `PartialEq`, `Eq`, `PartialOrd`, `Ord` | `std::cmp` |
 | `Clone` | `std::clone` |
 | `Hash` | `std::hash` |
@@ -419,7 +419,8 @@ r[mod.std.builtin]
 Some names of `std` are declared by the specification and not by its
 source: the primitive types of [types.primitive](02-types.md), in
 `std::prim`; `Ptr`, `size_of` and `align_of`, in `std::mem`; `Copy`,
-`Discard` and `Logical`, in `std::marker`; and `Nat`,
+`Discard`, `Logical` and `Closed` ([gen.any.closed](23-trait-values.md)), in
+`std::marker`; and `Nat`,
 `Int`, `Seq`, `Set`, `Prop`, `Snap` and `Held`,
 in `std::logical`; and the root permissions `Abort`, `Heap` and `Globals`
 ([perm.root](18-proposed-fungible-contracts.md)), in `std::perm`, beside
