@@ -1,8 +1,11 @@
 //! The toolchain's checked standard library (`core.syntax.decls`): `proverb
-//! std build` elaborates and checks the covered standard library once, with
-//! every proof the checker finds written in, and stores it beside the
-//! compiler. A chapter 13 build loads it and checks only its own
-//! declarations against it, so no build checks the standard library again.
+//! std build` elaborates and checks the covered standard library once and
+//! stores it beside the compiler without its proofs: its bodies keep only
+//! what erasure reads, and each proof among its definitions only its
+//! statement (`Program::stored_library`). A chapter 13 build loads it,
+//! admits its definitions without checking them again and checks only its
+//! own declarations against it, so no build checks the standard library
+//! again.
 //!
 //! The stored library names the compiler that made it (a digest of the
 //! executable): one made by another compiler is refused, never used.
@@ -84,13 +87,15 @@ fn read_program(json: &[u8]) -> Option<c::Program> {
     })
 }
 
-/// The names of the library's functions, whose bodies are checked already.
+/// The names of the library's functions, whose bodies are checked
+/// already, and of its logical definitions, admitted without checking.
 pub fn checked_fns(library: &c::Program) -> std::collections::HashSet<String> {
     library
         .fns
         .iter()
         .map(|(n, _)| n.clone())
         .chain(library.erased_fns.iter().map(|(n, _)| n.clone()))
+        .chain(library.definitions.iter().map(|d| d.name.clone()))
         .collect()
 }
 
@@ -117,7 +122,15 @@ pub fn command(args: &[String]) -> ExitCode {
     }
     for width in WIDTHS {
         let library = match proverb_elab::from_source::std_library(&resolved, &checked, width) {
-            Ok(l) => l,
+            // checked here, so stored without its proofs (only erasure
+            // reads a library body again)
+            Ok(l) => match l.stored_library() {
+                Ok(l) => l,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    return ExitCode::FAILURE;
+                }
+            },
             Err(e) => {
                 eprintln!("error: {e}");
                 return ExitCode::FAILURE;
