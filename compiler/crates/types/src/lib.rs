@@ -217,14 +217,30 @@ pub fn check_beside_prefix(
     run(resolved, threads, locals, target, None, false, Some(prefix)).0
 }
 
+/// `check_for_target` for a program resolved after `std`'s prefix: the
+/// library's bodies are checked too, for the stages that lower some of
+/// them from source; its identities and signatures are not found again.
+pub fn check_with_prefix(
+    prefix: &TypesPrefix,
+    resolved: &Resolved,
+    threads: usize,
+    locals: bool,
+    target: proverb_target::Target,
+) -> Checked {
+    run(resolved, threads, locals, target, None, true, Some(prefix)).0
+}
+
 /// Reuse clean declaration shards and body checks. Diagnostics are always
-/// computed for dirty items using their current source locations.
+/// computed for dirty items using their current source locations. With a
+/// `prefix`, the program was resolved after it, and the library's
+/// signatures are not collected again.
 pub fn check_with_cache(
     resolved: &Resolved,
     threads: usize,
     target: proverb_target::Target,
     cache: &dyn replay::SourceCache,
     verify: bool,
+    prefix: Option<&TypesPrefix>,
 ) -> (Checked, SourceReuse) {
     run(
         resolved,
@@ -233,7 +249,7 @@ pub fn check_with_cache(
         target,
         Some((cache, verify)),
         true,
-        None,
+        prefix,
     )
 }
 
@@ -276,21 +292,13 @@ fn run(
     });
     let table = cache.map(|_| replay::Revisions::new(resolved, target, identities.clone()));
     let incremental = cache.zip(table.as_ref());
-    let (mut sigs, signatures, signatures_differ) = if incremental.is_some() {
-        items::collect_with_cache(resolved, threads, incremental, verify)
-    } else if let Some(p) = prefix {
-        (
-            items::collect_after(resolved, threads, &p.merged),
-            replay::Reuse::default(),
-            Vec::new(),
-        )
-    } else {
-        (
-            items::collect(resolved, threads),
-            replay::Reuse::default(),
-            Vec::new(),
-        )
-    };
+    let (mut sigs, signatures, signatures_differ) = items::collect_with_cache(
+        resolved,
+        threads,
+        incremental,
+        verify,
+        prefix.map(|p| &p.merged),
+    );
     sigs.target = target;
     sigs.identities = identities.clone();
     let reader = Reader::new(resolved);

@@ -453,7 +453,9 @@ impl PackageSource {
 
 #[derive(Default, Clone)]
 pub struct World {
-    pub crate_edges: Vec<crate::CrateEdges>,
+    /// Each package's manifest edges, by package: none for the standard
+    /// library, and none at all for packages loaded without a manifest.
+    crate_edges: Vec<Option<crate::CrateEdges>>,
     pub(crate) imports: crate::imports::ImportIndex,
     /// Organized module declarations carry visibility at their parent binding.
     pub organized_modules: HashMap<ModuleId, Vis>,
@@ -530,9 +532,44 @@ impl World {
             .map(|i| PackageId(i as u32))
     }
 
+    /// Whether the packages were loaded from manifests, with edges.
+    pub fn has_manifests(&self) -> bool {
+        !self.crate_edges.is_empty()
+    }
+
+    /// A package's manifest edges: none for the standard library.
+    pub fn edges(&self, package: PackageId) -> Option<&crate::CrateEdges> {
+        self.crate_edges.get(package.0 as usize)?.as_ref()
+    }
+
+    /// Give the packages that are not the standard library their manifest
+    /// edges, `edges[i]` to the `i`th of them in load order. An edge's
+    /// target is numbered as `edges` is, and is renumbered to that
+    /// package's id here: the library may be loaded before them.
+    pub(crate) fn set_crate_edges(&mut self, edges: Vec<crate::CrateEdges>) {
+        if edges.is_empty() {
+            // loaded without manifests
+            self.crate_edges.clear();
+            return;
+        }
+        let others: Vec<PackageId> = (0..self.packages.len() as u32)
+            .map(PackageId)
+            .filter(|p| self.std != Some(*p))
+            .collect();
+        assert_eq!(others.len(), edges.len(), "one entry of edges per package");
+        let mut by_package: Vec<Option<crate::CrateEdges>> = vec![None; self.packages.len()];
+        for (package, mut entry) in others.iter().zip(edges) {
+            for (target, _) in entry.aliases.values_mut() {
+                *target = others[target.0 as usize];
+            }
+            by_package[package.0 as usize] = Some(entry);
+        }
+        self.crate_edges = by_package;
+    }
+
     pub fn package_named_from(&self, from: ModuleId, name: &str) -> Option<PackageId> {
         let source = self.module(from).package;
-        if let Some(edges) = self.crate_edges.get(source.0 as usize) {
+        if let Some(edges) = self.edges(source) {
             if name == "std" {
                 return self.std;
             }
@@ -555,7 +592,7 @@ impl World {
                 return true;
             }
             if seen.insert(id)
-                && let Some(edges) = self.crate_edges.get(id.0 as usize)
+                && let Some(edges) = self.edges(id)
             {
                 pending.extend(
                     edges
@@ -595,7 +632,7 @@ impl World {
                 path.reverse();
                 return Some(path);
             }
-            if let Some(edges) = self.crate_edges.get(source.0 as usize) {
+            if let Some(edges) = self.edges(source) {
                 for (alias, &(target, public)) in &edges.aliases {
                     if target != from
                         && let std::collections::hash_map::Entry::Vacant(slot) =

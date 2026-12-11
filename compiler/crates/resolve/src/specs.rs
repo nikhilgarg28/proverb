@@ -1035,7 +1035,7 @@ fn completeness(world: &World, specs: &[FileId], out: &mut Report) {
             .is_some_and(|b| b.kind == BlockKind::Spec);
         let parent_implemented = implemented(world.file(declared.0).module);
         // a crate other than the one checked is used as a dependency
-        let dependency = world.module(module).package.0 != 0;
+        let dependency = world.module(module).package != world.root_package();
         if !parent_spec && dependency {
             out.push(
                 declared.0,

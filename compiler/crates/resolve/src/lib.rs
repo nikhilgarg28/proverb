@@ -184,11 +184,29 @@ pub struct StdPrefix {
 }
 
 impl StdPrefix {
-    /// The shipped library for `target`, resolved.
+    /// The shipped library for `target`, resolved, as packages without
+    /// manifests load it (`with_std_for_target`).
     pub fn new(target: proverb_target::Target, threads: usize) -> StdPrefix {
         let sources = with_std_for_target(Vec::new(), target);
         let parsed = parse_all(&sources, threads);
-        let mut resolved = resolve_parsed(sources, parsed, threads);
+        StdPrefix::alone(resolve_parsed(sources, parsed, threads), target)
+    }
+
+    /// The shipped library for `target`, resolved, as packages with
+    /// manifests load it (`organized_standard`).
+    pub fn organized(target: proverb_target::Target, threads: usize) -> StdPrefix {
+        let standard = organized_standard(target);
+        let resolved = resolve_organized(
+            vec![standard.source],
+            standard.parsed,
+            standard.modules.into_iter().map(Some).collect(),
+            Vec::new(),
+            threads,
+        );
+        StdPrefix::alone(resolved, target)
+    }
+
+    fn alone(mut resolved: Resolved, target: proverb_target::Target) -> StdPrefix {
         // what is reported of the library only when it is alone: its
         // unused imports (U1), which are not reported beside a program
         for f in &mut resolved.files {
@@ -224,6 +242,27 @@ pub fn resolve_beside(
     resolve_world(world, threads, Some(&std.resolved))
 }
 
+/// `resolve_organized` for packages, none of them the standard library,
+/// after `std` (`StdPrefix::organized`): `edges` has an entry for each of
+/// `sources`.
+pub fn resolve_organized_beside(
+    std: &StdPrefix,
+    sources: Vec<PackageSource>,
+    parsed: Vec<Parsed>,
+    organization: Vec<Option<organization::ModuleInput>>,
+    edges: Vec<CrateEdges>,
+    threads: usize,
+) -> Resolved {
+    assert!(
+        sources.iter().all(|s| !s.standard),
+        "the library is the prefix"
+    );
+    let mut world = std.resolved.world.clone();
+    world.extend(sources, parsed, organization);
+    world.set_crate_edges(edges);
+    resolve_world(world, threads, Some(&std.resolved))
+}
+
 /// Direct manifest aliases of a crate. The Boolean carries public exposure
 /// authorization for this edge, independently of source visibility.
 #[derive(Default, Clone)]
@@ -241,7 +280,7 @@ pub fn resolve_organized(
     threads: usize,
 ) -> Resolved {
     let mut world = World::with_organizations(sources, parsed, organization);
-    world.crate_edges = edges;
+    world.set_crate_edges(edges);
     resolve_world(world, threads, None)
 }
 
