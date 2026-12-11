@@ -103,6 +103,15 @@ fn walk(sigs: &Sigs, store: &mut impl Store, own: Option<ImplId>, t: Ty, depth: 
             let b = walk(sigs, store, own, b, depth + 1);
             store.mk(Kind::Arrow(a, b))
         }
+        Kind::FnPtr(l, r, ext) => {
+            let l = each(sigs, store, own, l, depth);
+            let r = walk(sigs, store, own, r, depth + 1);
+            store.mk(Kind::FnPtr(l, r, ext))
+        }
+        Kind::Lent(e, m) => {
+            let e = walk(sigs, store, own, e, depth + 1);
+            store.mk(Kind::Lent(e, m))
+        }
         _ => t,
     }
 }
