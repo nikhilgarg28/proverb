@@ -2327,6 +2327,59 @@ pub(crate) fn index_parameters<S: Store>(
     out
 }
 
+/// The parameters of a declared proposition, `prop Dead(k: Lifetime);`:
+/// where each is named and its type, for the arguments it is
+/// written with (`@Dead(k)`). A proposition with type parameters has none
+/// here: its arguments are not checked yet.
+pub(crate) fn prop_parameters<S: Store>(
+    lower: &mut Lower<'_, '_, S>,
+    prop: ItemId,
+) -> Vec<(FileId, Span, Ty)> {
+    let item = lower.reader.item(prop);
+    let file = item.file;
+    let tree = lower.reader.tree(file);
+    let decl = tree.node(item.node);
+    let Some(params) = decl.child(K::Params) else {
+        return Vec::new();
+    };
+    if decl.child(K::Generics).is_some() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    // a parameter's errors are reported at its declaration
+    let mut scratch = Vec::new();
+    let mut inner = Lower {
+        heads: lower.heads,
+        reader: lower.reader,
+        interner: &mut *lower.interner,
+        file,
+        generics: &[],
+        scoped_indices: None,
+        self_ty: None,
+        diags: &mut scratch,
+        aliases: lower.aliases,
+        expanding: Vec::new(),
+        binders: Vec::new(),
+        extra_bounds: &[],
+        trait_context: None,
+        short_queries: vec![],
+        filled: None,
+        equalities: Vec::new(),
+    };
+    for p in params.children().filter(|c| c.kind() == K::Param) {
+        let Some(written) = p.children().find(|c| is_type_node(c.kind())) else {
+            return Vec::new();
+        };
+        // the parameter is named by its pattern, written before its type
+        let name = p
+            .child(K::Ident)
+            .or_else(|| p.children().find(|c| !c.is_token()))
+            .unwrap_or(written);
+        out.push((file, name.span(), inner.ty(written)));
+    }
+    out
+}
+
 /// Whether an associated type member declares only logical parameters,
 /// `type Bound<p: Prop>`: its arguments are index terms, outside its
 /// identity.
