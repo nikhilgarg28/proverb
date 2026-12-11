@@ -69,6 +69,16 @@ pub enum Content {
 }
 
 impl Content {
+    /// Moved-out: moved, or an open trait value place with owned access
+    /// whose payload is moved out (`core.any.exit`, `Content.movedOut`).
+    pub fn moved_out(&self) -> bool {
+        match self {
+            Content::Moved => true,
+            Content::AnyOpen(Mode::Val, _, _, c) => **c == Content::Moved,
+            _ => false,
+        }
+    }
+
     /// The path goes into the payload of a trait value place opened with
     /// read access, which `p@any` keeps (`core.any.open`): nothing there is
     /// changed.

@@ -1810,7 +1810,7 @@ impl<'k, 'p> Checker<'k, 'p> {
         let moved: Vec<String> = s
             .locals
             .iter()
-            .filter(|e| e.1.content == Content::Moved)
+            .filter(|e| e.1.content.moved_out())
             .map(|e| e.0.clone())
             .collect();
         need!(
