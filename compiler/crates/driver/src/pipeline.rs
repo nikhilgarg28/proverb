@@ -328,8 +328,9 @@ fn read_manifest_sources(
     })
 }
 
-/// Add the standard library: the compiler's own, or the source directory
-/// that `--std` names.
+/// Add the standard library before the packages: the compiler's own, or
+/// the source directory that `--std` names. Loaded first, its ids are the
+/// same in every program (`proverb_resolve::with_std_for_target`).
 fn add_manifest_std(
     options: &Options,
     sources: &mut Vec<proverb_resolve::PackageSource>,
@@ -341,10 +342,55 @@ fn add_manifest_std(
             .map_err(|e| Failure::io(directory, e))?,
         None => proverb_resolve::organized_standard(options.target),
     };
-    organization.extend(standard.modules.into_iter().map(Some));
-    parsed.extend(standard.parsed);
-    sources.push(standard.source);
+    organization.splice(0..0, standard.modules.into_iter().map(Some));
+    parsed.splice(0..0, standard.parsed);
+    sources.insert(0, standard.source);
     Ok(())
+}
+
+/// The shipped library's prefix for packages with manifests, unless
+/// `--std` names another library.
+fn manifest_prefix(
+    options: &Options,
+    timings: &mut Timings,
+) -> Option<std::sync::Arc<proverb_sysroot::Prefix>> {
+    options.standard.is_none().then(|| {
+        timings.measure("std-prefix", || {
+            proverb_sysroot::organized_prefix(options.target)
+        })
+    })
+}
+
+/// Resolve packages with manifests: after the library's `prefix`, or with
+/// the library that `--std` names loaded first.
+fn resolve_manifest_sources(
+    options: &Options,
+    prefix: Option<&proverb_sysroot::Prefix>,
+    mut sources: Vec<proverb_resolve::PackageSource>,
+    mut parsed: Vec<proverb_syntax::Parsed>,
+    mut organization: Vec<Option<proverb_resolve::organization::ModuleInput>>,
+    edges: Vec<proverb_resolve::CrateEdges>,
+) -> Result<proverb_resolve::Resolved> {
+    Ok(match prefix {
+        Some(prefix) => proverb_resolve::resolve_organized_beside(
+            &prefix.resolved,
+            sources,
+            parsed,
+            organization,
+            edges,
+            options.threads,
+        ),
+        None => {
+            add_manifest_std(options, &mut sources, &mut parsed, &mut organization)?;
+            proverb_resolve::resolve_organized(
+                sources,
+                parsed,
+                organization,
+                edges,
+                options.threads,
+            )
+        }
+    })
 }
 
 pub fn resolve_manifest(
@@ -352,26 +398,22 @@ pub fn resolve_manifest(
     package: PackageInput<'_>,
 ) -> Result<proverb_resolve::Resolved> {
     let graph = package.graph.reachable(package.root);
+    let mut timings = Timings::new();
     let ManifestSources {
-        mut sources,
-        mut parsed,
-        mut organization,
+        sources,
+        parsed,
+        organization,
         ..
-    } = read_manifest_sources(
+    } = read_manifest_sources(options, &package, &graph, &mut timings, &mut Vec::new())?;
+    let prefix = manifest_prefix(options, &mut timings);
+    resolve_manifest_sources(
         options,
-        &package,
-        &graph,
-        &mut Timings::new(),
-        &mut Vec::new(),
-    )?;
-    add_manifest_std(options, &mut sources, &mut parsed, &mut organization)?;
-    Ok(proverb_resolve::resolve_organized(
+        prefix.as_deref(),
         sources,
         parsed,
         organization,
         graph.edges,
-        options.threads,
-    ))
+    )
 }
 
 pub fn load(
@@ -414,6 +456,10 @@ pub fn load(
     let mut report_wrappers = Vec::new();
     let mut cache = None;
     let mut frontend_key = None;
+    // the shipped library resolved and its signatures, once per process,
+    // that a program loaded beside it starts from; not for a library that
+    // `--std` names
+    let mut prefix = None;
     let (resolved, inputs) = if let Some(package) = package {
         let graph = package.graph.reachable(package.root);
         // The cache keys on the compiler, whose standard library `--std`
@@ -445,11 +491,15 @@ pub fn load(
                 selected_source_key(&sources, &parsed, &organization)
             }));
         }
-        add_manifest_std(options, &mut sources, &mut parsed, &mut organization)?;
         if let (Some(key), Some(target_cache)) = (frontend_key, &cache) {
             let remembered: Option<Frontend> = timings.measure("frontend-cache-read", || {
                 target_cache.read_keyed("frontend.json", key)
             });
+            // the stored locations are of the library's files too
+            let added = (sources.len(), parsed.len(), organization.len());
+            if remembered.is_some() {
+                add_manifest_std(options, &mut sources, &mut parsed, &mut organization)?;
+            }
             if let Some((program, locations, tests, warnings, incomplete)) = remembered
                 && let Some(locations) = source_locations(&sources, &parsed, locations)
             {
@@ -488,16 +538,27 @@ pub fn load(
                 });
             }
             timings.reuse("frontend", 0, 1);
+            // not reused: the library is the prefix again, or added below
+            let std_parts = (
+                sources.len() - added.0,
+                parsed.len() - added.1,
+                organization.len() - added.2,
+            );
+            sources.drain(..std_parts.0);
+            parsed.drain(..std_parts.1);
+            organization.drain(..std_parts.2);
         }
+        prefix = manifest_prefix(options, timings);
         let resolved = timings.measure("resolve", || {
-            proverb_resolve::resolve_organized(
+            resolve_manifest_sources(
+                options,
+                prefix.as_deref(),
                 sources,
                 parsed,
                 organization,
                 graph.edges,
-                options.threads,
             )
-        });
+        })?;
         (resolved, inputs)
     } else {
         let sources = timings.measure("read-input", || -> Result<_> {
@@ -520,12 +581,17 @@ pub fn load(
                 standard.name = "std".into();
                 standard.standard = true;
                 sources.push(standard);
+                return Ok(proverb_resolve::with_std_for_target(
+                    sources,
+                    options.target,
+                ));
             }
-            Ok(proverb_resolve::with_std_for_target(
-                sources,
-                options.target,
-            ))
+            Ok(sources)
         })?;
+        if options.standard.is_none() {
+            prefix =
+                Some(timings.measure("std-prefix", || proverb_sysroot::prefix(options.target)));
+        }
         let inputs = sources
             .iter()
             .filter(|p| !p.standard || options.standard.is_some())
@@ -538,8 +604,11 @@ pub fn load(
         let parsed = timings.measure("parse", || {
             proverb_resolve::parse_all(&sources, options.threads)
         });
-        let resolved = timings.measure("resolve", || {
-            proverb_resolve::resolve_parsed(sources, parsed, options.threads)
+        let resolved = timings.measure("resolve", || match &prefix {
+            Some(prefix) => {
+                proverb_resolve::resolve_beside(&prefix.resolved, sources, parsed, options.threads)
+            }
+            None => proverb_resolve::resolve_parsed(sources, parsed, options.threads),
         });
         (resolved, inputs)
     };
@@ -565,6 +634,7 @@ pub fn load(
                 options.target,
                 cache,
                 options.verify_incremental,
+                prefix.as_ref().map(|p| &p.types),
             )
         });
         if std::env::var_os("PROVERB_WIDE_READS").is_some() {
@@ -603,8 +673,19 @@ pub fn load(
         timings.reuse("typed-body", reuse.bodies.reused, reuse.bodies.recomputed);
         checked
     } else {
-        timings.measure("typecheck", || {
-            proverb_types::check_for_target(&resolved, options.threads, true, options.target)
+        timings.measure("typecheck", || match &prefix {
+            // the library's bodies are checked too: the stages after this
+            // lower some of them from source
+            Some(prefix) => proverb_types::check_with_prefix(
+                &prefix.types,
+                &resolved,
+                options.threads,
+                true,
+                options.target,
+            ),
+            None => {
+                proverb_types::check_for_target(&resolved, options.threads, true, options.target)
+            }
         })
     };
     if options.types {

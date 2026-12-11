@@ -555,10 +555,7 @@ impl<'w> R<'w> {
         let f = w.file(id);
         let module = f.module;
         let organized = w.organized_modules.contains_key(&module);
-        let record_signatures = organized
-            && w.crate_edges
-                .get(w.module(module).package.0 as usize)
-                .is_some();
+        let record_signatures = organized && w.edges(w.module(module).package).is_some();
         Self {
             w,
             id,
@@ -3387,7 +3384,10 @@ impl<'w> R<'w> {
             && self.record_signatures
             && !self.in_block
             && !self.quiet
-            && self.w.crate_edges[self.w.module(self.f.module).package.0 as usize].library
+            && self
+                .w
+                .edges(self.w.module(self.f.module).package)
+                .is_some_and(|e| e.library)
             && (implements
                 || n.child(Kind::ItemList).is_some_and(|list| {
                     list.children()
