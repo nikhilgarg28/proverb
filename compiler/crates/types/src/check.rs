@@ -5137,8 +5137,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         .get(&id)
                         .copied()
                         .unwrap_or_else(|| self.unknown()),
-                    // a function's address, a logical item
-                    ItemKind::Fn | ItemKind::Perm | ItemKind::Prop => self.unknown(),
+                    // a function's address (`gen.any.fn-address`): its
+                    // type arguments mention no type a destructure introduced
+                    ItemKind::Fn => {
+                        self.function_address(n);
+                        self.unknown()
+                    }
+                    // a logical item
+                    ItemKind::Perm | ItemKind::Prop => self.unknown(),
                     // a tuple struct's constructor as a function
                     // (`types.struct.tuple.constructor`)
                     ItemKind::Struct if self.cx.sigs.adts.get(&id).is_some_and(|a| a.tuple) => {
@@ -9601,6 +9607,38 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.pattern(s, u, mode);
                 }
             }
+        }
+    }
+
+    /// A function's address whose type arguments mention a type a
+    /// destructure introduced is rejected (`gen.any.fn-address`): its
+    /// code would have to be chosen for a type known only here.
+    fn function_address(&mut self, n: Node<'r>) {
+        let Some(args) = crate::items::last_args(n) else {
+            return;
+        };
+        for a in args.children().filter(|c| !c.is_token()) {
+            let t = self.lower(a);
+            let mut names = Vec::new();
+            self.open_names(t, &mut names);
+            let Some(o) = names.iter().find_map(|&(p, _)| match self.kind(p) {
+                Kind::Param(i) => self.opened.iter().find(|o| o.index == i).copied(),
+                _ => None,
+            }) else {
+                continue;
+            };
+            let name = self.f.generics[o.index as usize].name.clone();
+            self.report(
+                Diagnostic::new(
+                    codes::TRAIT_VALUE_TYPE,
+                    format!("a function's address cannot be taken at `{name}`, a type a trait value hides"),
+                    a.span(),
+                    format!("mentions `{name}`"),
+                )
+                .note("a function's address is code compiled for its type arguments, and a hidden type is known only where its trait value is taken apart")
+                .help("call the function here instead, or take its address at a type the program names"),
+            );
+            return;
         }
     }
 
