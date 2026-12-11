@@ -623,7 +623,8 @@ here.
 **Finding an unrunnable function when the run arrives at it.** Simpler,
 and accepts `untaken-branch`. Rejected because the same constant could
 then compile or not depending on its inputs, and the error would arrive
-after the run's cost had been paid (C5).
+after the run's cost had been paid. Rejected by the owner (2026-12-11,
+decision C5).
 
 **A type too large for the target, found when the shared body runs.**
 The body would check its layout arithmetic and end the process. No walk
@@ -696,8 +697,8 @@ filled at startup.
 ## Unresolved questions
 
 Decisions are in [const-parameters](../../issues/const-parameters.md).
-C1 to C4, C6, C7, C12 and C13 are decided. Open, each with its recommendation
-there: C5 (reach checked before running; blocks `const.eval.code`), C8 (the bounds and the definition of bytes; blocks
+C1 to C7, C12 and C13 are decided. Open, each with its recommendation
+there: C8 (the bounds and the definition of bytes; blocks
 `const.eval.bounds`), C9 (`comptime` parameters; waits for the macros
 decision; blocks nothing here), C10 (no float arithmetic), C11 (no
 associated constants of traits).
