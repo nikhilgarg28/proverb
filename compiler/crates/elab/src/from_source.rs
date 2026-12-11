@@ -168,22 +168,21 @@ impl MacroCode for NoMacroCode {
 /// The declarations among `own` that `roots` reach by the paths they
 /// name, and what those reach.
 fn reached(roots: &[t::TypedDecl], own: &[t::TypedDecl]) -> Vec<t::TypedDecl> {
-    let mut wanted: std::collections::BTreeSet<&str> = roots
+    // a type and its inherent `impl` share a path
+    let mut by_path: std::collections::HashMap<&str, Vec<usize>> = Default::default();
+    for (i, d) in own.iter().enumerate() {
+        by_path.entry(d.path_of(d.path)).or_default().push(i);
+    }
+    let mut taken = vec![false; own.len()];
+    let mut work: Vec<&str> = roots
         .iter()
         .flat_map(|d| d.paths.iter().map(String::as_str))
         .collect();
-    let mut taken = vec![false; own.len()];
-    loop {
-        let mut grew = false;
-        for (i, d) in own.iter().enumerate() {
-            if !taken[i] && wanted.contains(d.path_of(d.path)) {
-                taken[i] = true;
-                grew = true;
-                wanted.extend(d.paths.iter().map(String::as_str));
+    while let Some(path) = work.pop() {
+        for &i in by_path.get(path).into_iter().flatten() {
+            if !std::mem::replace(&mut taken[i], true) {
+                work.extend(own[i].paths.iter().map(String::as_str));
             }
-        }
-        if !grew {
-            break;
         }
     }
     own.iter()
