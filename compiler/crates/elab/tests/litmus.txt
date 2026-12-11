@@ -61,6 +61,7 @@ logic-facts/negated-condition-after-break.reject.prvb: 1 left out
 logic-facts/negated-condition-no-break.accept.prvb: core accepts
 logic-facts/short-circuit-fact.accept.prvb: core accepts
 logic-fn/create-is-not-a-term.reject.prvb: P0230
+logic-hole/constructor-facts.accept.prvb: 3 left out
 logic-hole/hole-does-not-instantiate.reject.prvb: 1 left out
 logic-hole/linear-combination.accept.prvb: P0312
 logic-hole/linear-implies-fact.reject.prvb: P0312
