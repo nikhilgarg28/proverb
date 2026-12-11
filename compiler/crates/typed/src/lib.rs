@@ -55,6 +55,10 @@ pub struct TypedDecl {
     pub tys: Vec<Ty>,
     pub terms: Vec<Expr>,
     pub kind: DeclKind,
+    /// The language item the declaration is (`#[attr(Lang { item: .. })]`,
+    /// std only; RFC 0018).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1059,6 +1063,7 @@ mod tests {
     fn a_declaration_round_trips_through_json() {
         let unit = TyId(1);
         let decl = TypedDecl {
+            lang: None,
             path: PathId(0),
             paths: vec!["app::main".into()],
             file: 0,
