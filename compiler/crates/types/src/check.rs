@@ -2967,6 +2967,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
             locals.push((span, name, shown));
         }
         locals.sort_by_key(|(s, _, _)| s.start);
+        // gen.any.layout: trait value types first written in this body
+        let held = crate::finite::trait_values(
+            &self.cx.reader,
+            &self.tys,
+            &self.cx.sigs.held_inline,
+            self.tys.written_here(),
+        );
+        self.diags.extend(held);
         self.diags.sort_by_key(|(_, d)| d.primary.span.start);
         let body = self.cx.locals.then(|| {
             let exprs: Vec<(u32, Ty)> = std::mem::take(&mut self.exprs);
