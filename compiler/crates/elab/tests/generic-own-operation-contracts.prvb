@@ -6,7 +6,7 @@ trait Identity {
 impl Identity for u32 {
     logic fn same(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop { a === b }
     fn identity(x: u32) -> (r: u32) gives(@(Self::same(x,r))) {
-        rewrite Self::same(x,x) => (x === x) using unfold!(Self::same(x,x));
+        rewrite Self::same(x,x) => (x === x) using prove!(Self::same(x,x) === unfold!(Self::same(x,x)));
         x
     }
 }

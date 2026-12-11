@@ -190,6 +190,8 @@ inductive Passes : State Tm LT → Target Tm LT → List (Arg Tm LT) → List (L
   | intro {S S1 S2 f args largs us fs σ0 σ1 σ2 ws lws used lused pu} :
       D.sig f.callee = some fs →
       Instantiates K D S.logic fs.typeParams fs.generic f σ0 →
+      ClosedArgs K S fs f →
+      (∀ e ∈ fs.needs.zip largs, e.1.name ∈ fs.closed → ∀ t, e.2 = .term t → TmClosed K S t) →
       (fs.intrinsic = some .drop → ∀ T ∈ f.types, D.droppable T) →
       ArgsOk K D S args fs.params σ0 S1 σ1 ws used →
       LArgsOk K D fs.erased S1 σ1 largs fs.needs S2 σ2 lws lused pu →
@@ -282,7 +284,56 @@ def Enters (base : State Tm LT) (listed : List (String × String)) (params : Lis
         payloads := base.payloads.filter fun e =>
           match e.1.root with
           | .loc x => x ∉ listed.map Prod.fst
-          | .stat _ => true }
+          | .stat _ => true
+        opened := base.opened
+        openParams := base.openParams
+        closedVars := base.closedVars }
+
+/-! ## Trait values (chapter 25) -/
+
+/-- A trait value type's body at the witnesses given
+(`core.any.construct`): type binder `i` replaced by `Cs[i]`, logical binder
+`j` by `ts[j]`, at every level of nesting. -/
+def anyAt (Cs : List (CTy Tm LT)) (ts : List Tm) (body : CTy Tm LT) : CTy Tm LT :=
+  let σ : Nat → Inst Tm LT := fun d => { terms := ts.mapIdx fun j t => (anyLogical d j, t) }
+  body.instAny 0 Cs (fun d => K.substTm (σ d)) (fun d => K.subst (σ d))
+
+/-- The bounds of a binder at the witnesses given. -/
+def boundsAt (Cs : List (CTy Tm LT)) (ts : List Tm) (bs : List (String × List (CTy Tm LT))) :
+    List (Bound Tm LT) :=
+  bs.map fun b => { trait := b.1, args := b.2.map (anyAt K Cs ts) }
+
+/-- `core.any.witness` for a type witness `C` of a construction of type
+`T`: exactly a name bound by an enclosing `open`, whose open names (those
+of the type it was opened from) `T` mentions; or a type mentioning no open
+type or const parameter and no opened name, every open logical name of
+which `T` mentions. -/
+def TypeWitnessOk (S : State Tm LT) (T C : CTy Tm LT) : Prop :=
+  (∃ a U, C = .param a ∧ S.opened.lookup a = some U ∧
+    ∀ x, S.openName x → x ∉ S.opened.map Prod.fst → tyMentions K U x → tyMentions K T x) ∨
+  ((∀ a, (a ∈ S.openParams ∨ a ∈ S.opened.map Prod.fst) → ¬ tyMentions K C a) ∧
+    ∀ x, S.openName x → tyMentions K C x → tyMentions K T x)
+
+/-- `core.any.witness` for a logical witness: exactly a logical name bound
+by an enclosing `open`, or a closed term. -/
+def LogicWitnessOk (S : State Tm LT) (t : Tm) : Prop :=
+  (∃ a, t = K.var a ∧ a ∈ S.opened.map Prod.fst) ∨ ∀ x, S.openName x → K.occursTm x t = false
+
+/-- The state in the body of `open p as <names.., lnames..>`
+(`core.any.open`): the payload `p@any` at a fresh content `e`, of the body
+type with the binders named; each opened type in `L` as a type parameter
+with its binder's bounds; each opened logical name in `L` at its binder's
+type; every opened name recorded with the place's type. -/
+def openedState (S1 : State Tm LT) (T : CTy Tm LT)
+    (binders : List (List (String × List (CTy Tm LT)) × Bool)) (ls : List LT)
+    (names lnames : List String) : State Tm LT :=
+  let Cs := names.map CTy.param
+  let ts := lnames.map K.var
+  { S1 with
+    logic := S1.logic ++
+      ((names.zip binders).flatMap fun e => K.typeVarContext e.1 (boundsAt K Cs ts e.2.1)) ++
+      (lnames.zip ls).map (fun e => (e.1, K.subst { terms := ts.mapIdx fun j t => (anyLogical 0 j, t) } e.2))
+    opened := S1.opened ++ (names ++ lnames).map (·, T) }
 
 /-! ## Right-hand sides -/
 
@@ -307,7 +358,8 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
       WritesAll K D S2 ws S3 → S3.fresh r →
       GivesOk K (S3.addLogic [(r, K.resultTy fs σ R)]) (σ.bind fs.result (K.var r))
         binds fs.gives S4 σ' →
-      RValOk S (.call f args largs binds us) (K.substTy σ R) (K.var r) S4
+      RValOk S (.call f args largs binds us) (K.substTy σ R) (K.var r)
+        (S4.close (closedBinds fs.closed binds fs.gives))
   /-- `core.check.enter.pinned`: `exit` takes the pinned permission by value, with
   `&x` for the hold it is pinned to, and only the function the same
   implementation names for `exit`. -/
@@ -362,6 +414,23 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   | len {S p rp T t} :
       PlaceOk K D S p rp T (.whole t) → T.unsized = true → S.canRead K rp →
       RValOk S (.len p) (.int D.usize false true) (K.len t) S
+  /-- `core.any.construct`, `core.any.witness`: the operand has the body's
+  type at the witnesses; each type witness meets its binder's bounds (an
+  opened name only by the traits of the bound it was opened with and their
+  supertraits, which is what `D` answers for it) and is `Discard` unless
+  the binder is `?Discard`; each logical witness has its binder's type; the
+  witnesses hide no open name the type does not mention. The result has a
+  fresh content. -/
+  | anyMk {S S1 T binders ls body Cs ts o U u x} :
+      T = .any binders ls body → D.anyType T → Cs.length = binders.length → ts.length = ls.length →
+      OperandOk K D S o U u S1 → K.convTy S.logic [] U (anyAt K Cs ts body) →
+      (∀ e ∈ binders.zip Cs, ∀ b ∈ boundsAt K Cs ts e.1.1, D.implements e.2 b) →
+      (∀ e ∈ binders.zip Cs, e.1.2 = false → D.linear e.2 = false) →
+      (∀ e ∈ ls.zip ts,
+        K.hasType S.logic e.2 (K.subst { terms := ts.mapIdx fun j t => (anyLogical 0 j, t) } e.1)) →
+      (∀ C ∈ Cs, TypeWitnessOk K S T C) → (∀ t ∈ ts, LogicWitnessOk K S t) →
+      S1.fresh x →
+      RValOk S (.anyMk T Cs ts o) T (K.var x) (S1.addLogic [(x, K.snap T)])
 
 /-! ## Holds -/
 
@@ -401,10 +470,19 @@ inductive Releases : State Tm LT → String → List String → State Tm LT → 
       GivesOk K S1 (σ.bind (finalName res) (resultTerm K l.ty ts)) zs finals S2 σ' →
       Releases S x zs S2
 
-/-- Every hold in force is released, innermost first. -/
+/-- Every hold in force is released, innermost first. A trait value place
+left open under a returned borrow is closed, as `pack` closes it, once its
+payload is whole and no hold is on it (`core.any.exit`). Owned access does
+not occur there. -/
 inductive Unwinds : State Tm LT → State Tm LT → Prop
   | done {S} : S.holds = [] → Unwinds S S
   | step {S S1 S2 x zs} : Releases K D S x zs S1 → Unwinds S1 S2 → Unwinds S S2
+  | close {S S1 S2 p rp T m t U u t' x} :
+      PlaceOk K D S p rp T (.anyOpen m t U (.whole u)) → m ≠ .val →
+      (∀ h ∈ S.held, ¬ (rp.push .any).prefixOf h.1) →
+      t' = (if m = .shr then t else K.var x) → S.fresh x →
+      Writes K D S rp (.whole t') S1 →
+      Unwinds (S1.addLogic [(x, K.snap T)]) S2 → Unwinds S S2
 
 /-- The name a hold of an accessor call binds: the one place it yields, or
 a tuple place whose components have the signature's modes, each with a
@@ -431,6 +509,7 @@ def Place.noStatic : Place Tm LT → Bool
   | .elem p o _ => p.noStatic && o.noStatic
   | .range p lo hi _ => p.noStatic && lo.noStatic && hi.noStatic
   | .payload p _ => p.noStatic
+  | .anyPayload p => p.noStatic
 /-- The operand names no static and takes no function's address. -/
 def Operand.noStatic : Operand Tm LT → Bool
   | .copy p | .move p => p.noStatic
@@ -515,6 +594,26 @@ partial def Stmt.callees : Stmt Tm LT → List (Callee Tm LT)
   | .casePlace _ _ _ arms => arms.flatMap fun a => a.2.callees
   | .join _ _ _ b s => b.callees ++ s.callees
   | .loop _ _ _ _ _ _ b s => b.callees ++ s.callees
+  | .openAny _ _ _ _ b | .anyHold _ _ _ _ _ b => b.callees
+  | _ => []
+
+/-- The names a body's `open`s bind, as type parameters with the bounds of
+their binders and `?Discard` as their binders have it: what a function's
+declarations answer for as for its own type parameters (`Decls`,
+`core.any.open`). -/
+partial def Stmt.openedScope : Stmt Tm LT → List (TyParam Tm LT)
+  | .var _ _ s | .letE _ _ _ s | .take _ _ s | .put _ _ s | .unpack _ s | .destruct _ s
+  | .pack _ _ s | .select _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s | .release _ _ s
+  | .assign _ _ s | .holdCall _ _ _ _ _ _ s | .enter _ _ _ _ _ s => s.openedScope
+  | .case _ _ arms => arms.flatMap fun a => a.2.2.openedScope
+  | .casePlace _ _ _ arms => arms.flatMap fun a => a.2.openedScope
+  | .join _ _ _ b s | .loop _ _ _ _ _ _ b s => b.openedScope ++ s.openedScope
+  | .openAny _ (.any bs _ _) names lnames b =>
+    (names.zip bs).map (fun e =>
+      { name := e.1
+        bounds := boundsAt K (names.map CTy.param) (lnames.map K.var) e.2.1
+        maybeLinear := e.2.2 }) ++ b.openedScope
+  | .openAny _ _ _ _ b | .anyHold _ _ _ _ _ b => b.openedScope
   | _ => []
 
 /-- The erased functions of a program, by name with their bodies, call
@@ -554,12 +653,18 @@ inductive RootedAll : State Tm LT → List (RPlace Tm × Mode) → List String �
 end
 
 /-- The places `return places` yields against the declared components: each
-is whole, of the declared type, and rooted for its mode. -/
+is whole, of the declared type, and rooted for its mode. A place in the
+payload of an open trait value has a type that mentions no opened name, and
+is yielded by `&mut` only when the open has `&mut` access
+(`core.any.exit`). -/
 inductive Yields : State Tm LT → List (Place Tm LT) → List (Bool × CTy Tm LT) → List Tm →
     List (RPlace Tm × Bool) → List String → Prop
   | nil {S} : Yields S [] [] [] [] []
   | cons {S p rp T U t ex ps cs ts rps hs1 hs} :
       PlaceOk K D S p rp T (.whole t) → K.convTy S.logic [] T U → Rooted sig S rp ex hs1 →
+      (∀ a ∈ S.opened, ¬ tyMentions K T a.1) →
+      (ex = true → ∀ x l, rp.root = .loc x → S.lookup x = some l →
+        l.content.sharedOpenOn rp.path = false) →
       Yields S ps cs ts rps hs →
       Yields S (p :: ps) ((ex, U) :: cs) (t :: ts) ((rp, ex) :: rps) (hs1 ++ hs)
 
@@ -571,6 +676,9 @@ type, or open with its enclosing obligation consumed and every field so. -/
 inductive Discardable : CTy Tm LT → Content Tm LT → Prop
   | plain {T c} : D.plain T → Discardable T c
   | moved {T} : Discardable T .moved
+  /-- `core.any.exit`: with owned access, an open trait value whose payload
+  is moved out is moved-out. -/
+  | anyGone {T t U} : Discardable T (.anyOpen .val t U .moved)
   | opened {T fs} : (∀ e ∈ fs, Discardable e.2.1 e.2.2) → Discardable T (.opened fs false)
 
 /-- The parameters that must be whole at a return, each with the name of
@@ -657,6 +765,41 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       S.fresh k → Writes K D S rp .moved S1 →
       Checks J { S1 with perms := S1.perms ++ [(k, { ty := A, snap := t })] } s →
       Checks J S (.take k p s)
+  /-- `core.check.take` of a logical trait value (`core.any.held`): its
+  type in `L` is the permission type of the place's trait value type. -/
+  | takeAny {J S S1 k p rp T A t s} :
+      PlaceOk K D S p rp T (.whole t) → K.anyLT T = some A → S.canWrite K rp →
+      S.fresh k → Writes K D S rp .moved S1 →
+      Checks J { S1 with perms := S1.perms ++ [(k, { ty := A, snap := t })] } s →
+      Checks J S (.take k p s)
+  /-- `core.check.put` of a logical trait value into a local of its type
+  (`core.any.held`). -/
+  | putAny {J S S1 p rp k pv T A s} :
+      PlaceOk K D S p rp T .moved → rp.path = [] → K.anyLT T = some A →
+      S.perms.lookup k = some pv → pv.lent = none → K.conv S.logic [] pv.ty A →
+      ¬ S.pinned k → ¬ S.permHeld k false → S.canWrite K rp →
+      Writes K D S rp (.whole pv.snap) S1 →
+      Checks J (S1.removePerm k) s →
+      Checks J S (.put p k s)
+  /-- `core.any.construct` as a step (`core.any.held`): the variable `k` of
+  `L`, of the body's type at the witnesses, becomes a logical trait value
+  `x` of `L`, a fresh variable about which nothing is known. -/
+  | anyHold {J S x T binders ls B B' Cs ts k pv A s} :
+      T = .any binders ls (.logical B) → D.anyType T → K.anyLT T = some A →
+      Cs.length = binders.length → ts.length = ls.length →
+      S.perms.lookup k = some pv → pv.lent = none → ¬ S.pinned k → ¬ S.permHeld k false →
+      anyAt K Cs ts (.logical B) = .logical B' → K.conv S.logic [] pv.ty B' →
+      (∀ e ∈ binders.zip Cs, ∀ b ∈ boundsAt K Cs ts e.1.1, D.implements e.2 b) →
+      (∀ e ∈ binders.zip Cs, e.1.2 = false → D.linear e.2 = false) →
+      (∀ e ∈ ls.zip ts,
+        K.hasType S.logic e.2 (K.subst { terms := ts.mapIdx fun j t => (anyLogical 0 j, t) } e.1)) →
+      (∀ C ∈ Cs, TypeWitnessOk K S T C) → (∀ t ∈ ts, LogicWitnessOk K S t) →
+      S.fresh x →
+      Checks J
+        { S.removePerm k with
+          logic := (S.removePerm k).logic ++ [(x, K.permSnap A)]
+          perms := (S.removePerm k).perms ++ [(x, { ty := A, snap := K.var x })] } s →
+      Checks J S (.anyHold x T Cs ts k s)
   /-- `core.check.put` into a permission local: its declared type equals the
   permission's. Never a pinned permission (`core.check.enter.pinned`). -/
   | put {J S S1 p rp k pv A s} :
@@ -719,6 +862,41 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       Writes K D S rp (.whole (K.struct T ((cs.map Prod.fst).zip ts))) S1 →
       Checks J S1 s →
       Checks J S (.pack p proofs s)
+  /-- `core.any.open`: a whole place with its own entry (a local, or a
+  component of an open place, as `Writes` requires of a content that is
+  not whole) is opened with the access its path gives it now, recorded:
+  `&` where it may be read, `&mut` where written, owned where it is also an
+  owned local's. The names are fresh, and each opened type meets the
+  bounds of its binder (`D` answers for it as for a type parameter). The
+  body has no continuation. -/
+  | openAny {J S S1 p rp T T' binders ls body t m names lnames e s} :
+      PlaceOk K D S p rp T' (.whole t) → K.convTy S.logic [] T' T → T = .any binders ls body →
+      (∀ j ∈ rp.path, j = .any ∨ ∃ f, j = .field f) → (∃ x, rp.root = .loc x) →
+      names.length = binders.length → lnames.length = ls.length →
+      (e :: names ++ lnames).Nodup → (∀ y ∈ e :: names ++ lnames, S.fresh y) →
+      (∀ y ∈ names ++ lnames, y ∉ S.openParams ∧ y ∉ S.opened.map Prod.fst) →
+      (match m with
+        | .shr => S.canRead K rp
+        | .mut => S.canWrite K rp
+        | .val => S.canWrite K rp ∧ S.owned rp) →
+      (∀ q ∈ names.zip binders, ∀ b ∈ boundsAt K (names.map CTy.param) (lnames.map K.var) q.2.1,
+        D.implements (.param q.1) b) →
+      Writes K D S rp
+        (.anyOpen m t (anyAt K (names.map CTy.param) (lnames.map K.var) body) (.whole (K.var e)))
+        S1 →
+      Checks J (openedState K (S1.addLogic [(e, K.snap (anyAt K (names.map CTy.param)
+        (lnames.map K.var) body))]) T binders ls names lnames) s →
+      Checks J S (.openAny p T names lnames s)
+  /-- `core.any.close`: the payload is whole and no hold is on it; the place
+  is whole again, at its content at the `open` after read access and at a
+  fresh content otherwise. -/
+  | packAny {J S S1 p rp T m t U u t' x s} :
+      PlaceOk K D S p rp T (.anyOpen m t U (.whole u)) →
+      (∀ h ∈ S.held, ¬ (rp.push .any).prefixOf h.1) →
+      t' = (if m = .shr then t else K.var x) → S.fresh x →
+      Writes K D S rp (.whole t') S1 →
+      Checks J (S1.addLogic [(x, K.snap T)]) s →
+      Checks J S (.pack p [] s)
   /-- `core.check.case`, by value. -/
   | case {J S S1 o T t h arms vs} :
       OperandOk K D S o T t S1 → D.variants T = some vs →
@@ -786,20 +964,25 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       sig.ret = .owned R → OperandOk K D S o T t S1 → K.convTy S1.logic [] T R →
       ListedWhole S1 (mutParams sig) { terms := permFinals S1 } σ →
       (∀ e ∈ S1.locals, e.2.access = .owned → Discardable D e.2.ty e.2.content) →
+      (∀ e ∈ S1.locals, e.2.content.hasAnyOpen = false) →
       DropSelf D sig S1 → S1.holds = [] →
       JumpArgsOk K S1 (σ.bind sig.result t) gives sig.gives S2 →
+      ClosedGives K S1 sig.closed gives sig.gives →
       NoLinear K S2 →
       Checks J S (.ret o gives)
   /-- `core.check.return` for an accessor, `core.check.accessor-def`,
   `core.check.accessor.pass`. Each yielded place is rooted for its mode, and
   the only holds in force are those the roots go through; they pass to the
-  caller. The `gives` arguments are checked at the final contents: each
+  caller. A trait value place may be left open under a returned borrow
+  (`core.any.exit`): the release closes it, and none is open after it. The `gives` arguments are checked at the final contents: each
   `&mut` component gets a fresh variable, the holds are released as the
   caller will release them, and `final x` is then the content of `x`. -/
   | retPlaces {J S S1 S2 S3 ps cs ts rps hs fvs gives σ} :
       sig.ret = .places cs → Yields K D sig S ps cs ts rps hs →
       (∀ h ∈ S.holds, h.name ∈ hs) →
       (∀ e ∈ S.locals, e.2.access = .owned → Discardable D e.2.ty e.2.content) →
+      (∀ e ∈ S.locals, e.2.access = .owned → e.2.content.hasAnyOpen = false) →
+      (∀ e ∈ S2.locals, e.2.content.hasAnyOpen = false) →
       fvs.length = cs.length → fvs.Nodup → (∀ v ∈ fvs, S.fresh v) →
       WritesAll K D (S.addLogic ((fvs.zip cs).map fun e => (e.1, K.snap e.2.2)))
         ((rps.zip fvs).filterMap fun e => if e.1.2 then some (e.1.1, K.var e.2) else none) S1 →
@@ -809,6 +992,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
         ((σ.bind sig.result (resultTerm K (.tuple (cs.map (·.2))) ts)).bind (finalName sig.result)
           (resultTerm K (.tuple (cs.map (·.2))) ((rps.zip (ts.zip fvs)).map fun e => if e.1.2 then K.var e.2.2 else e.2.1)))
         gives sig.gives S3 →
+      ClosedGives K S2 sig.closed gives sig.gives →
       NoLinear K S3 →
       Checks J S (.retPlaces ps gives)
   /-- `core.check.abort`: `abort &k` borrows a permission of type `Abort`. -/
@@ -870,6 +1054,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   | enter {J S S1 v f fs x key pin h l t self P R σ0 σ' s} :
       D.sig f.callee = some fs → fs.scopeEnter = true →
       Instantiates K D S.logic fs.typeParams fs.generic f σ0 →
+      ClosedArgs K S fs f →
       h ∈ S.holds → h.name = x → h.entered = false →
       S.lookup x = some l → l.access = .lent false → l.content = .whole t →
       fs.params = [(self, .shr, P)] → K.convTy S.logic [] l.ty (K.substTy σ0 P) →
@@ -905,6 +1090,9 @@ def FnChecks (body : Stmt Tm LT) : Prop :=
                 content := .whole (K.var q.1) })
       logic := sig.generic ++ sig.params.map (fun q => (q.1, K.snap q.2.2)) ++
         sig.needs.map fun q => (q.name, if q.perm then K.permSnap q.ty else q.ty)
+      openParams := (sig.typeParams.map TyParam.name ++ sig.generic.map Prod.fst).filter
+        (· ∉ sig.closed)
+      closedVars := sig.closed
       perms := sig.needs.filterMap fun q =>
         if q.perm then
           some (q.name, { ty := q.ty, snap := K.var q.name

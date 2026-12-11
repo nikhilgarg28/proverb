@@ -766,6 +766,7 @@ struct CheckedBody {
     props: Vec<u32>,
     to_nat: Vec<u32>,
     unwritten: Vec<u32>,
+    opened: Vec<crate::check::BodyOpened>,
     summaries: Vec<(Span, String, String)>,
     /// warnings about the body (RFC 0050 W1: stored with the result),
     /// with spans from the declaration's start
@@ -848,6 +849,17 @@ pub(crate) fn encode_body(
         .unwritten
         .iter()
         .map(|&index| node(index))
+        .collect::<Option<Vec<_>>>()?;
+    let opened = body
+        .opened
+        .iter()
+        .map(|o| {
+            Some(crate::check::BodyOpened {
+                pattern: node(o.pattern)?,
+                any: ty(o.any),
+                ..o.clone()
+            })
+        })
         .collect::<Option<Vec<_>>>()?;
     let to_nat = body
         .to_nat
@@ -974,6 +986,7 @@ pub(crate) fn encode_body(
         props,
         to_nat,
         unwritten,
+        opened,
         summaries,
         warnings: checked
             .diags
@@ -1006,6 +1019,7 @@ pub(crate) fn decode_body(
         props,
         to_nat,
         unwritten,
+        opened,
         summaries,
         implementations,
         warnings,
@@ -1055,6 +1069,16 @@ pub(crate) fn decode_body(
     let unwritten = unwritten
         .into_iter()
         .map(node)
+        .collect::<Option<Vec<_>>>()?;
+    let opened = opened
+        .into_iter()
+        .map(|o| {
+            Some(crate::check::BodyOpened {
+                pattern: node(o.pattern)?,
+                any: ty(o.any)?,
+                ..o
+            })
+        })
         .collect::<Option<Vec<_>>>()?;
     let pats = pats
         .into_iter()
@@ -1149,6 +1173,7 @@ pub(crate) fn decode_body(
         props,
         to_nat,
         unwritten,
+        opened,
     });
     let (body, logical) = if logical { (None, body) } else { (body, None) };
     Some(FnResult {

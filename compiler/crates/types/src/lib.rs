@@ -26,14 +26,14 @@ mod specs;
 pub mod ty;
 pub mod typed_out;
 
-pub use check::{Body, BodyCall, BodyLocal, Lending};
+pub use check::{Body, BodyCall, BodyLocal, BodyOpened, Lending};
 pub use items::{
     AdtKind, AdtSig, AssociatedSig, FnId, FnSig, Generic, GenericKind, ImplId, ImplSig, Mode, Sigs,
 };
 pub use queries::{
     class_evidence, class_evidence_in_body, implementation_dependencies, unsupported_supertrait,
 };
-pub use ty::{IntTy, Kind, List, Std, Ty, View};
+pub use ty::{HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOGICAL, IntTy, Kind, List, Std, Ty, View};
 
 use crate::ty::FastMap;
 use items::Reader;
@@ -129,6 +129,8 @@ pub fn check(resolved: &Resolved, threads: usize) -> Checked {
         false,
         proverb_target::Target::host(),
         None,
+        true,
+        None,
     )
     .0
 }
@@ -142,6 +144,8 @@ pub fn check_with_locals(resolved: &Resolved, threads: usize) -> Checked {
         true,
         proverb_target::Target::host(),
         None,
+        true,
+        None,
     )
     .0
 }
@@ -153,19 +157,100 @@ pub fn check_for_target(
     locals: bool,
     target: proverb_target::Target,
 ) -> Checked {
-    run(resolved, threads, locals, target, None).0
+    run(resolved, threads, locals, target, None, true, None).0
+}
+
+/// `check_for_target`, leaving the bodies of the standard library's
+/// functions, implementations and structs unchecked when it is loaded beside
+/// other packages: their signatures are read as usual, and no body's check
+/// depends on another's, so what is found in the other packages is the
+/// same. For callers that read nothing of the standard library's bodies.
+pub fn check_beside_checked_std(
+    resolved: &Resolved,
+    threads: usize,
+    locals: bool,
+    target: proverb_target::Target,
+) -> Checked {
+    run(resolved, threads, locals, target, None, false, None).0
+}
+
+/// What type checking finds of the standard library alone, to start each
+/// program from: its declarations' identities and merged signatures. The
+/// library is loaded first, so they are a prefix of every program's.
+pub struct TypesPrefix {
+    identities: identity::Identities,
+    merged: items::Merged,
+    /// what the reporting passes over every declaration find of the
+    /// library (`reports`)
+    reports: Vec<(FileId, Diagnostic)>,
+}
+
+impl TypesPrefix {
+    pub fn new(std: &proverb_resolve::StdPrefix, threads: usize) -> TypesPrefix {
+        let resolved = std.resolved();
+        let identities = identity::Identities::new(&resolved.world);
+        let mut sigs = items::collect(resolved, threads);
+        sigs.target = std.target();
+        sigs.identities = std::sync::Arc::new(identities.clone());
+        let reader = Reader::new(resolved);
+        derive(&reader, &mut sigs);
+        let foreign = foreign::Values::new(&sigs);
+        let reports = reports(&reader, &sigs, &foreign);
+        TypesPrefix {
+            identities,
+            merged: items::Merged::done(sigs, resolved),
+            reports,
+        }
+    }
+}
+
+/// `check_beside_checked_std` for a program resolved after `std`'s prefix
+/// (`proverb_resolve::resolve_beside`): the library's identities and
+/// signatures are not found again.
+pub fn check_beside_prefix(
+    prefix: &TypesPrefix,
+    resolved: &Resolved,
+    threads: usize,
+    locals: bool,
+    target: proverb_target::Target,
+) -> Checked {
+    run(resolved, threads, locals, target, None, false, Some(prefix)).0
+}
+
+/// `check_for_target` for a program resolved after `std`'s prefix: the
+/// library's bodies are checked too, for the stages that lower some of
+/// them from source; its identities and signatures are not found again.
+pub fn check_with_prefix(
+    prefix: &TypesPrefix,
+    resolved: &Resolved,
+    threads: usize,
+    locals: bool,
+    target: proverb_target::Target,
+) -> Checked {
+    run(resolved, threads, locals, target, None, true, Some(prefix)).0
 }
 
 /// Reuse clean declaration shards and body checks. Diagnostics are always
-/// computed for dirty items using their current source locations.
+/// computed for dirty items using their current source locations. With a
+/// `prefix`, the program was resolved after it, and the library's
+/// signatures are not collected again.
 pub fn check_with_cache(
     resolved: &Resolved,
     threads: usize,
     target: proverb_target::Target,
     cache: &dyn replay::SourceCache,
     verify: bool,
+    prefix: Option<&TypesPrefix>,
 ) -> (Checked, SourceReuse) {
-    run(resolved, threads, true, target, Some((cache, verify)))
+    run(
+        resolved,
+        threads,
+        true,
+        target,
+        Some((cache, verify)),
+        true,
+        prefix,
+    )
 }
 
 #[derive(Default)]
@@ -186,36 +271,38 @@ fn run(
     locals: bool,
     target: proverb_target::Target,
     cache: Option<(&dyn replay::SourceCache, bool)>,
+    std_bodies: bool,
+    prefix: Option<&TypesPrefix>,
 ) -> (Checked, SourceReuse) {
+    // whether a body is left unchecked: one of the standard library's,
+    // when the caller reads none of them
+    let skipped = |file: FileId| !std_bodies && resolved.world.beside_std(file);
     let verify = cache.is_some_and(|(_, verify)| verify);
     let cache = cache.map(|(cache, _)| cache);
     // every declaration's identity: what stored results are filed under
     // and what keeps the names of nested functions and implementations
     // apart (RFC 0056)
-    let identities = std::sync::Arc::new(identity::Identities::new(&resolved.world));
+    let identities = std::sync::Arc::new(match prefix {
+        Some(p) => {
+            let mut identities = p.identities.clone();
+            identities.extend(&resolved.world);
+            identities
+        }
+        None => identity::Identities::new(&resolved.world),
+    });
     let table = cache.map(|_| replay::Revisions::new(resolved, target, identities.clone()));
     let incremental = cache.zip(table.as_ref());
-    let (mut sigs, signatures, signatures_differ) = if incremental.is_some() {
-        items::collect_with_cache(resolved, threads, incremental, verify)
-    } else {
-        (
-            items::collect(resolved, threads),
-            replay::Reuse::default(),
-            Vec::new(),
-        )
-    };
+    let (mut sigs, signatures, signatures_differ) = items::collect_with_cache(
+        resolved,
+        threads,
+        incremental,
+        verify,
+        prefix.map(|p| &p.merged),
+    );
     sigs.target = target;
     sigs.identities = identities.clone();
     let reader = Reader::new(resolved);
-    // termination by form (RFC 0044): no other analysis runs
-    let founded = founded::check(&reader, &sigs);
-    sigs.diags.extend(founded.diags);
-    sigs.invalid_associated_traits = founded.rejected;
-    sigs.self_requiring_traits = founded.self_requiring;
-    sigs.diags.extend(finite::check(&reader, &sigs));
-    implied_equalities(&mut sigs);
-    defaults::lower(&reader, &mut sigs);
-    specs::check(&reader, &mut sigs);
+    derive(&reader, &mut sigs);
     let foreign = foreign::Values::new(&sigs);
     let reference = |name| {
         sigs.adts.iter().find_map(|(&id, declaration)| {
@@ -251,6 +338,9 @@ fn run(
         let mut text: Option<replay::Revision> = None;
         let mut body = || {
             let id = FnId(i as u32);
+            if skipped(sigs.fns[i].file) {
+                return (check::FnResult::default(), None);
+            }
             let Some((cache, revisions)) = incremental else {
                 return (check::check_fn(&cx, id), None);
             };
@@ -376,6 +466,11 @@ fn run(
         (result, status, used, text)
     });
     let associated_results = in_parallel(sigs.impls.len(), threads, |i| {
+        if skipped(sigs.impls[i].file) {
+            return (0..sigs.impls[i].associated.len())
+                .map(|_| check::FnResult::default())
+                .collect();
+        }
         (0..sigs.impls[i].associated.len())
             .map(|k| check::check_associated(&cx, ImplId(i as u32), k))
             .collect::<Vec<_>>()
@@ -383,6 +478,9 @@ fn run(
     let mut struct_items: Vec<ItemId> = sigs.adts.keys().copied().collect();
     struct_items.sort_by_key(|id| id.0);
     let struct_results = in_parallel(struct_items.len(), threads, |i| {
+        if skipped(sigs.adts[&struct_items[i]].file) {
+            return check::FnResult::default();
+        }
         check::check_struct(&cx, struct_items[i])
     });
     let mut files: Vec<FileTypes> = resolved
@@ -394,14 +492,11 @@ fn run(
     for (file, d) in &sigs.diags {
         files[file.0 as usize].diags.push(d.clone());
     }
-    for (file, d) in classes(&cx.reader, &sigs)
+    // the prefix's, found once
+    let found = prefix.map_or(&[][..], |p| &p.reports);
+    for (file, d) in reports(&cx.reader, &sigs, &foreign)
         .into_iter()
-        .chain(own_clashes(&cx.reader, &sigs))
-        .chain(coherence::check(&cx.reader, &sigs))
-        .chain(members::check(&cx.reader, &sigs))
-        .chain(founded::requirements(&cx.reader, &sigs))
-        .chain(defaults::check(&cx.reader, &sigs))
-        .chain(foreign::types(&cx.reader, &foreign))
+        .chain(found.iter().cloned())
     {
         files[file.0 as usize].diags.push(d);
     }
@@ -629,9 +724,63 @@ impl Checked {
 /// What a function's bounds fix through their traits: a bound `W: Words`
 /// with `trait Words: Source<Item = u32>` fixes `<W as Source>::Item` in
 /// the function too, through every supertrait in turn.
+/// What the passes over every declaration derive into `sigs`, and what
+/// they find wrong, of the declarations they have not been through
+/// (`Sigs::done`).
+fn derive(reader: &Reader<'_>, sigs: &mut Sigs) {
+    // termination by form (RFC 0044): no other analysis runs
+    let founded = founded::check(reader, sigs);
+    sigs.diags.extend(founded.diags);
+    sigs.invalid_associated_traits.extend(founded.rejected);
+    sigs.self_requiring_traits = founded.self_requiring;
+    let (mut finite, inline) = finite::check(reader, sigs);
+    let written: Vec<_> = sigs
+        .interner
+        .written
+        .iter()
+        .filter(|(_, file, _)| !sigs.done(*file))
+        .copied()
+        .collect();
+    finite.extend(finite::trait_values(
+        reader,
+        &sigs.interner,
+        &inline,
+        &written,
+    ));
+    finite.retain(|(file, _)| !sigs.done(*file));
+    sigs.diags.extend(finite);
+    sigs.held_inline = inline;
+    implied_equalities(sigs);
+    defaults::lower(reader, sigs);
+    specs::check(reader, sigs);
+}
+
+/// What the reporting passes over every declaration find of those they
+/// have not been through (`Sigs::done`). What they find of a done file's
+/// declarations reads only done files', and was found with them.
+fn reports(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    foreign: &foreign::Values,
+) -> Vec<(FileId, Diagnostic)> {
+    classes(reader, sigs)
+        .into_iter()
+        .chain(own_clashes(reader, sigs))
+        .chain(coherence::check(reader, sigs))
+        .chain(members::check(reader, sigs))
+        .chain(founded::requirements(reader, sigs))
+        .chain(defaults::check(reader, sigs))
+        .chain(foreign::types(reader, foreign))
+        .filter(|(file, _)| !sigs.done(*file))
+        .collect()
+}
+
 fn implied_equalities(sigs: &mut items::Sigs) {
     use ty::Store;
     for f in 0..sigs.fns.len() {
+        if sigs.done(sigs.fns[f].file) {
+            continue;
+        }
         let mut todo: Vec<items::TraitApplication> = sigs.fns[f].bounds.clone();
         let mut seen: Vec<items::TraitApplication> = Vec::new();
         let mut found = Vec::new();
@@ -986,7 +1135,7 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
 /// discardable unless the trait declares it `?Discard`.
 fn associated_classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = vec![];
-    for imp in &sigs.impls {
+    for imp in sigs.impls.iter().filter(|imp| !sigs.done(imp.file)) {
         let Some((proverb_resolve::Def::Item(interface), _)) = &imp.interface else {
             continue;
         };
@@ -1150,6 +1299,8 @@ pub(crate) fn show_in(
             }
         }
         Kind::Std(s, l) if list(l).is_empty() => s.name().to_string(),
+        // a permission, as it is written: `Alive(k)`
+        Kind::Std(Std::Alive, l) => format!("Alive({})", list(l).join(", ")),
         Kind::Std(s, l) => format!("{}<{}>", s.name(), list(l).join(", ")),
         Kind::Nat => "Nat".to_string(),
         Kind::LogicInt => "Int".to_string(),

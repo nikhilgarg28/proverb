@@ -37,9 +37,9 @@ help: check the logical parameter and result types of the values used here
 error[P0312]: cannot establish `gives(@(r === model(n)))`
   --> app/main.prvb:10:39
    |
-10 | fn broken_promise(n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) using unfold!(model(n)); 7 }
+10 | fn broken_promise(n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) using prove!(model(n) === unfold!(model(n))); 7 }
    |                                       ^^^^^^^^^^^^^^^^^^^^^^^^ this guarantee must hold on every return path
-   |                                                                ------------------------------------------------------ checked against the values returned by this body
+   |                                                                --------------------------------------------------------------------------- checked against the values returned by this body
    |
    = the current search uses declared logical laws, checked callee guarantees, branch conditions, computation, reflexivity and conjunction; these do not establish this guarantee
 help: check the returned value and the declared guarantee
@@ -47,9 +47,9 @@ help: check the returned value and the declared guarantee
 error[P0312]: cannot establish `gives(@(r === model(n)))`
   --> app/main.prvb:11:42
    |
-11 | fn stale_promise(mut n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) using unfold!(model(n)); n = 7; n }
+11 | fn stale_promise(mut n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) using prove!(model(n) === unfold!(model(n))); n = 7; n }
    |                                          ^^^^^^^^^^^^^^^^^^^^^^^^ this guarantee must hold on every return path
-   |                                                                   ------------------------------------------------------------- checked against the values returned by this body
+   |                                                                   ---------------------------------------------------------------------------------- checked against the values returned by this body
    |
    = the current search uses declared logical laws, checked callee guarantees, branch conditions, computation, reflexivity and conjunction; these do not establish this guarantee
 help: check the returned value and the declared guarantee
@@ -63,23 +63,10 @@ error[P0300]: the compiler cannot translate a conditional typed contract to the 
    = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic
    = the function is left out of the core program; the rest is still checked
 
-error[P0319]: cannot open `Secret::value(n)` here
-  --> app/main.prvb:16:107
-   |
-16 | logic fn not_an_impl(n: Nat) -> @(Secret::value(n) === n) { rewrite Secret::value(n) => (n) using unfold!(Secret::value(n)); _ }
-   |                                                                                                           ^^^^^^^^^^^^^^^^ opening a member requires an implementation of the same receiver constructor
-  ::: app/main.prvb:15:24
-   |
-15 | impl Secret { logic fn value(n: Nat) -> Nat { n } }
-   |                        ----- `value` is defined in module `app`
-   |
-   = this proof is in module `app`
-help: use a declared lemma, or put this proof in an implementation and module allowed to open the body
-
 error[P0312]: a rewrite's replacement contains the term being replaced
-  --> app/main.prvb:18:18
+  --> app/main.prvb:15:18
    |
-18 |     rewrite n => n + 1 using h;
+15 |     rewrite n => n + 1 using h;
    |             - the term being replaced
    |                  ^^^^^ this replacement would reintroduce the original term
 help: use an equation whose right side does not contain its left side

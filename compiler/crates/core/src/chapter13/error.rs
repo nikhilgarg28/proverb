@@ -9,6 +9,20 @@ use std::fmt;
 /// A rule of chapter 13 (or of erased functions) that can reject.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Rule {
+    #[serde(rename = "core.any.close")]
+    AnyClose,
+    #[serde(rename = "core.any.construct")]
+    AnyConstruct,
+    #[serde(rename = "core.any.exit")]
+    AnyExit,
+    #[serde(rename = "core.any.held")]
+    AnyHeld,
+    #[serde(rename = "core.any.open")]
+    AnyOpen,
+    #[serde(rename = "core.any.type")]
+    AnyType,
+    #[serde(rename = "core.any.witness")]
+    AnyWitness,
     #[serde(rename = "core.check.accessor")]
     CheckAccessor,
     #[serde(rename = "core.check.accessor-def")]
@@ -174,6 +188,13 @@ impl Rule {
             Rule::SyntaxStatements => "core.syntax.statements",
             Rule::SyntaxTerms => "core.syntax.terms",
             Rule::ElabHole => "elab.hole",
+            Rule::AnyClose => "core.any.close",
+            Rule::AnyConstruct => "core.any.construct",
+            Rule::AnyExit => "core.any.exit",
+            Rule::AnyHeld => "core.any.held",
+            Rule::AnyOpen => "core.any.open",
+            Rule::AnyType => "core.any.type",
+            Rule::AnyWitness => "core.any.witness",
             Rule::FnErase => "fn.erase",
             Rule::FnEraseBody => "fn.erase.body",
             Rule::FnEraseSignature => "fn.erase.signature",

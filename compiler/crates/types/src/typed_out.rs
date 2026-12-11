@@ -151,6 +151,7 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
         bound_nodes: Vec::new(),
         default: None,
         in_contract: false,
+        closed: false,
     }];
     scope.extend(tr.generics.iter().cloned());
     let mut e = Emit::new(resolved, sigs, &empty, &scope, tr.file);
@@ -544,7 +545,10 @@ impl<'a> Emit<'a> {
             Kind::Proof => {
                 return unsupported(at, "a proof type, whose proposition is not typed yet");
             }
-            Kind::Arrow(..) => return unsupported(at, "a logical function type"),
+            Kind::Arrow(a, b) => t::Ty::Arrow {
+                param: self.ty_in(at, a, args)?,
+                ret: self.ty_in(at, b, args)?,
+            },
             Kind::Tuple(l) => {
                 let parts = self.view.list(l).to_vec();
                 t::Ty::Tuple(self.ty_list_in(at, &parts, args)?)
@@ -615,6 +619,12 @@ impl<'a> Emit<'a> {
             Kind::ScopedIndex(..) | Kind::LocalIndex(..) => {
                 return unsupported(at, "a type indexed by a logical value");
             }
+            Kind::Any(..)
+            | Kind::Hidden(..)
+            | Kind::HiddenValue(_)
+            | Kind::Trait(..)
+            | Kind::Equal(..)
+            | Kind::BoundVar(..) => return unsupported(at, "a trait value type"),
             Kind::Var(_) => return unsupported(at, "a type inference could not settle"),
             Kind::Unknown => return unsupported(at, "a type this stage does not check yet"),
             Kind::Error => return unsupported(at, "a type with an error"),
@@ -631,8 +641,12 @@ impl<'a> Emit<'a> {
     }
 
     /// The type checking found for an expression.
-    fn expr_ty(&mut self, n: Node<'_>) -> R<t::TyId> {
+    fn expr_ty(&mut self, n: Node<'a>) -> R<t::TyId> {
         match self.body.exprs.get(&n.index()) {
+            // a proof whose proposition checking does not track, as a
+            // `match` that proves one thing in every arm: the proposition
+            // is the one expected where it stands, which elaboration knows
+            Some(&ty) if self.view.kind(ty) == Kind::Proof => Ok(self.proof_from_callee(n)),
             Some(&ty) => self.ty(n, ty),
             None => unsupported(n, "an expression this stage did not type"),
         }
@@ -1247,6 +1261,7 @@ impl<'a> Emit<'a> {
                 }
                 k if is_expr(k) && last => tail = Some(Box::new(self.value(*s)?)),
                 k if is_expr(k) => stmts.push(t::Stmt::Expr(self.expr(*s)?)),
+                K::RewriteStmt => stmts.push(self.rewrite_stmt(*s)?),
                 _ => return unsupported(*s, "this statement"),
             }
         }
@@ -1272,6 +1287,28 @@ impl<'a> Emit<'a> {
             stmts,
             tail,
         })
+    }
+
+    /// `rewrite t => u using p;` (`logic.rewrite`): its parts are logical.
+    fn rewrite_stmt(&mut self, s: Node<'a>) -> R<t::Stmt> {
+        // the parts as type checking read them
+        let parts = crate::check::exprs(s);
+        let [from, to, ref proof @ ..] = parts[..] else {
+            return unsupported(s, "a rewrite with a side missing");
+        };
+        let was = std::mem::replace(&mut self.logic, true);
+        let out = (|| {
+            Ok(t::Stmt::Rewrite {
+                from: Box::new(self.term(from)?),
+                to: Box::new(self.term(to)?),
+                proof: match proof.first() {
+                    Some(&p) => Some(Box::new(self.term(p)?)),
+                    None => None,
+                },
+            })
+        })();
+        self.logic = was;
+        out
     }
 
     fn let_stmt(&mut self, s: Node<'a>) -> R<t::Stmt> {
@@ -1930,21 +1967,22 @@ impl<'a> Emit<'a> {
                     return unsupported(n, "an index with a missing part");
                 };
                 if index.kind() == K::RangeExpr {
-                    return unsupported(n, "an index by a range");
-                }
-                let base_ty = self.body.exprs.get(&base.index()).copied();
-                if !base_ty
-                    .is_some_and(|t| matches!(self.view.kind(t), Kind::Array(..) | Kind::Slice(_)))
-                {
-                    return unsupported(n, "an index of a value that is not an array or slice");
-                }
-                if !self.place_expr(base) {
-                    return unsupported(n, "an index of a value that is not a place");
-                }
-                t::ExprKind::Index {
-                    base: Box::new(self.expr(base)?),
-                    index: Box::new(self.value(index)?),
-                    via: None,
+                    self.index_range(n, base, index)?
+                } else {
+                    let base_ty = self.body.exprs.get(&base.index()).copied();
+                    if !base_ty.is_some_and(|t| {
+                        matches!(self.view.kind(t), Kind::Array(..) | Kind::Slice(_))
+                    }) {
+                        return unsupported(n, "an index of a value that is not an array or slice");
+                    }
+                    if !self.place_expr(base) {
+                        return unsupported(n, "an index of a value that is not a place");
+                    }
+                    t::ExprKind::Index {
+                        base: Box::new(self.expr(base)?),
+                        index: Box::new(self.value(index)?),
+                        via: None,
+                    }
                 }
             }
             K::MatchExpr => self.match_expr(n)?,
@@ -3405,7 +3443,57 @@ impl<'a> Emit<'a> {
 
     /// `recv.m(args)`: a call with the receiver first, borrowed or read as
     /// the method's `self` asks.
+    /// `v[a..b]` on a built-in array or slice: the range place
+    /// (`elab.element`). A range with `..=` is not written out yet.
+    fn index_range(&mut self, n: Node<'a>, base: Node<'a>, range: Node<'a>) -> R<t::ExprKind> {
+        let base_ty = self.body.exprs.get(&base.index()).copied();
+        if !base_ty.is_some_and(|t| matches!(self.view.kind(t), Kind::Array(..) | Kind::Slice(_))) {
+            return unsupported(n, "a range of a value that is not an array or slice");
+        }
+        if !self.place_expr(base) {
+            return unsupported(n, "a range of a value that is not a place");
+        }
+        let (start, end) = range_ends(range)?;
+        Ok(t::ExprKind::IndexRange {
+            base: Box::new(self.expr(base)?),
+            start: start.map(|e| self.value(e).map(Box::new)).transpose()?,
+            end: end.map(|e| self.value(e).map(Box::new)).transpose()?,
+        })
+    }
+
+    /// `v.len()` on a built-in array, slice or `str`, which the type
+    /// checker types with no call: its receiver, if `n` is one.
+    pub(super) fn builtin_len(&self, n: Node<'a>) -> Option<Node<'a>> {
+        if n.kind() != K::MethodCall || self.body.calls.contains_key(&n.index()) {
+            return None;
+        }
+        let recv = n.children().find(|c| is_expr(c.kind()))?;
+        let name = n
+            .children()
+            .skip_while(|c| c.kind() != K::Dot)
+            .find(|c| c.kind() == K::Ident)?;
+        let no_args = n
+            .child(K::Args)
+            .is_none_or(|a| a.children().all(|c| c.is_token()));
+        let ty = self.body.exprs.get(&recv.index()).copied()?;
+        (name.text(self.text) == "len"
+            && no_args
+            && matches!(
+                self.view.kind(ty),
+                Kind::Array(..) | Kind::Slice(_) | Kind::Str
+            ))
+        .then_some(recv)
+    }
+
     fn method_call(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        if let Some(recv) = self.builtin_len(n) {
+            if !self.place_expr(recv) {
+                return unsupported(n, "the length of a value that is not a place");
+            }
+            return Ok(t::ExprKind::Len {
+                base: Box::new(self.expr(recv)?),
+            });
+        }
         let recv = n
             .children()
             .find(|c| is_expr(c.kind()))
@@ -3660,6 +3748,27 @@ impl<'a> Emit<'a> {
         }
         Ok(t::ExprKind::Struct { fields, base: None })
     }
+}
+
+/// The written ends of a range `a..b`, `..b`, `a..` or `..`; `..=` is
+/// not written out yet.
+fn range_ends<'a>(range: Node<'a>) -> R<(Option<Node<'a>>, Option<Node<'a>>)> {
+    if range.child(K::DotDotEq).is_some() {
+        return unsupported(range, "a range with `..=` as an index");
+    }
+    let Some(dots) = range.child(K::DotDot) else {
+        return unsupported(range, "a range with no `..`");
+    };
+    let mut start = None;
+    let mut end = None;
+    for part in range.children().filter(|c| is_expr(c.kind())) {
+        if part.span().start < dots.span().start {
+            start = Some(part);
+        } else {
+            end = Some(part);
+        }
+    }
+    Ok((start, end))
 }
 
 fn is_expr(k: K) -> bool {

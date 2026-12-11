@@ -47,6 +47,9 @@ inductive Cell where
   /-- The address of a function at its type arguments. -/
   | fn (g : String) (types : List Kernel.Ty)
   | tag (variant : Nat)
+  /-- The type witnesses of a trait value, after the frame's type arguments
+  are substituted (`core.any.dyn`): one cell before the body's cells. -/
+  | types (ts : List Kernel.Ty)
   deriving Inhabited
 
 structure Loc where
@@ -122,6 +125,12 @@ partial def size (P : Kernel.Program) : Kernel.Ty → Except Stop Nat
   | .array T (Len.lit n) => return n * (← size P T)
   | .tuple Ts => Ts.foldlM (fun n T => return n + (← size P T)) 0
   | .never | .logical _ => pure 0
+  -- One cell for the witnesses, then the body (`core.any.dyn`). The body
+  -- meets `gen.any.layout`, so its size does not depend on the witnesses and
+  -- is computed with the binders left abstract: a binder held inline in it
+  -- has no layout and is stuck.
+  | .any _ _ (.logical _) => pure 0
+  | .any _ _ body => return 1 + (← size P body)
   | T@(.named n _ _) => do
     if let some vs := variantsOf P T then
       let sizes ← vs.mapM fun v => v.2.foldlM (fun n T => return n + (← size P T)) 0
@@ -278,6 +287,12 @@ partial def place (P : Kernel.Program) (fr : Frame) : Place KTm KTy → M Bindin
     let some vs := variantsOf P T | stuck "a payload of a value P that is not an enum"
     let some us := vs.lookup v | stuck s!"no variant {v}"
     pure (.at ⟨l.block, l.off + 1⟩ (.tuple us) none)
+  | .anyPayload p => do
+    let .at l T _ ← place P fr p | stuck "the payload of a tuple of places"
+    let .any _ _ body := T | stuck "the payload of a value that is not a trait value"
+    let [.types Cs] ← readCells l 1 | stuck "a trait value with no witnesses"
+    -- Logical witnesses are erased; the body at the type witnesses.
+    pure (.at ⟨l.block, l.off + 1⟩ (body.instAny 0 Cs (fun _ t => t) (fun _ t => t)) none)
 
 /-- `move p`, `copy p`: read P the cells at `p`. -/
 partial def operand (P : Kernel.Program) (fr : Frame) : Operand KTm KTy → M (List Cell)
@@ -358,6 +373,11 @@ partial def dropAt (P : Kernel.Program) (b : Binding) : M Unit := do
   if isPlain P T || (← sizeM P T) == 0 then return
   if let some (f, ts) := dropFnOf P T then
     let _ ← callFn P f ts [b]
+    return
+  -- `core.any.dyn`: the body at the witnesses its cell holds.
+  if let .any _ _ body := T then
+    let [.types Cs] ← readCells l 1 | stuck "a trait value with no witnesses"
+    dropAt P (.at ⟨l.block, l.off + 1⟩ (body.instAny 0 Cs (fun _ t => t) (fun _ t => t)) none)
     return
   if let .array U (.lit n) := T then
     let w ← sizeM P U
@@ -450,6 +470,9 @@ partial def value (P : Kernel.Program) (fr : Frame) : RVal KTm KTy → M (List C
     | .at _ (.array _ (.lit n)) _ => pure [.int n]
     | .at _ _ (some n) => pure [.int n]
     | _ => stuck "the length of a value P that is not an array"
+  | .anyMk _ Cs _ o => do
+    -- `core.any.dyn`: the witness cell, then the body; logical witnesses erase.
+    return .types (Cs.map (close P fr)) :: (← operand P fr o)
 
 /-- Run a statement and the rest of its block. -/
 partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
@@ -464,6 +487,7 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
     -- A call P of an erased function has no cells to store.
     if !cs.isEmpty then write P b cs
     exec P fr s
+  | .anyHold _ _ _ _ _ s => exec P fr s
   | .letE _ _ _ s | .take _ _ s | .put _ _ s | .unpack _ s | .destruct _ s
   | .pack _ _ s | .select _ _ _ s => exec P fr s
   -- `clear p` (RFC 0032) ends a plain value: nothing to do at run time.
@@ -488,6 +512,15 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
     let cs ← value P fr (.call f [.shr (.loc x)] [] [] [])
     if !cs.isEmpty then write P b cs
     exec P fr s
+  -- `core.any.dyn`: the opened type names are bound to the witnesses in the
+  -- frame, as a call binds its type arguments; `pack` has no effect.
+  -- `core.any.held`: opening a logical trait value has no run-time effect.
+  | .openAny _ (.any _ _ (.logical _)) _ _ body => exec P fr body
+  | .openAny p _ names _ body => do
+    let .at l (.any ..) _ ← place P fr p | stuck "an open of a value that is not a trait value"
+    let [.types Cs] ← readCells l 1 | stuck "a trait value with no witnesses"
+    if Cs.length != names.length then stuck "an open with the wrong number of names"
+    exec P { fr with types := names.zip Cs ++ fr.types } body
   | .case o _ arms => do
     match o, ← operand P fr o with
     | _, [.bool b] =>

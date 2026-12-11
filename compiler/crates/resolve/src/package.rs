@@ -252,6 +252,7 @@ impl ItemKind {
 }
 
 /// A declaration with a name of its module.
+#[derive(Clone)]
 pub struct Item {
     pub name: String,
     pub kind: ItemKind,
@@ -270,6 +271,7 @@ pub struct Item {
     pub constructor: bool,
 }
 
+#[derive(Clone)]
 pub struct Module {
     pub package: PackageId,
     /// the path of the module: the package's name, then directories
@@ -286,6 +288,7 @@ impl Module {
     }
 }
 
+#[derive(Clone)]
 pub struct File {
     pub module: ModuleId,
     /// the path as given, for messages
@@ -294,6 +297,7 @@ pub struct File {
     pub parsed: Parsed,
 }
 
+#[derive(Clone)]
 pub struct Package {
     pub name: String,
     pub root: ModuleId,
@@ -447,9 +451,11 @@ impl PackageSource {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct World {
-    pub crate_edges: Vec<crate::CrateEdges>,
+    /// Each package's manifest edges, by package: none for the standard
+    /// library, and none at all for packages loaded without a manifest.
+    crate_edges: Vec<Option<crate::CrateEdges>>,
     pub(crate) imports: crate::imports::ImportIndex,
     /// Organized module declarations carry visibility at their parent binding.
     pub organized_modules: HashMap<ModuleId, Vis>,
@@ -526,9 +532,44 @@ impl World {
             .map(|i| PackageId(i as u32))
     }
 
+    /// Whether the packages were loaded from manifests, with edges.
+    pub fn has_manifests(&self) -> bool {
+        !self.crate_edges.is_empty()
+    }
+
+    /// A package's manifest edges: none for the standard library.
+    pub fn edges(&self, package: PackageId) -> Option<&crate::CrateEdges> {
+        self.crate_edges.get(package.0 as usize)?.as_ref()
+    }
+
+    /// Give the packages that are not the standard library their manifest
+    /// edges, `edges[i]` to the `i`th of them in load order. An edge's
+    /// target is numbered as `edges` is, and is renumbered to that
+    /// package's id here: the library may be loaded before them.
+    pub(crate) fn set_crate_edges(&mut self, edges: Vec<crate::CrateEdges>) {
+        if edges.is_empty() {
+            // loaded without manifests
+            self.crate_edges.clear();
+            return;
+        }
+        let others: Vec<PackageId> = (0..self.packages.len() as u32)
+            .map(PackageId)
+            .filter(|p| self.std != Some(*p))
+            .collect();
+        assert_eq!(others.len(), edges.len(), "one entry of edges per package");
+        let mut by_package: Vec<Option<crate::CrateEdges>> = vec![None; self.packages.len()];
+        for (package, mut entry) in others.iter().zip(edges) {
+            for (target, _) in entry.aliases.values_mut() {
+                *target = others[target.0 as usize];
+            }
+            by_package[package.0 as usize] = Some(entry);
+        }
+        self.crate_edges = by_package;
+    }
+
     pub fn package_named_from(&self, from: ModuleId, name: &str) -> Option<PackageId> {
         let source = self.module(from).package;
-        if let Some(edges) = self.crate_edges.get(source.0 as usize) {
+        if let Some(edges) = self.edges(source) {
             if name == "std" {
                 return self.std;
             }
@@ -551,7 +592,7 @@ impl World {
                 return true;
             }
             if seen.insert(id)
-                && let Some(edges) = self.crate_edges.get(id.0 as usize)
+                && let Some(edges) = self.edges(id)
             {
                 pending.extend(
                     edges
@@ -591,7 +632,7 @@ impl World {
                 path.reverse();
                 return Some(path);
             }
-            if let Some(edges) = self.crate_edges.get(source.0 as usize) {
+            if let Some(edges) = self.edges(source) {
                 for (alias, &(target, public)) in &edges.aliases {
                     if target != from
                         && let std::collections::hash_map::Entry::Vacant(slot) =
@@ -650,11 +691,26 @@ impl World {
 
     pub(crate) fn with_organizations(
         sources: Vec<PackageSource>,
-        mut parsed: Vec<Parsed>,
+        parsed: Vec<Parsed>,
         organization: Vec<Option<crate::organization::ModuleInput>>,
     ) -> World {
-        let mut organization = organization.into_iter();
         let mut world = World::default();
+        world.extend(sources, parsed, organization);
+        world.prelude = world.find_prelude();
+        world.lang = world.find_lang_items();
+        world
+    }
+
+    /// Add packages after those already loaded: their modules, files and
+    /// items come after the others, whose ids stay as they are.
+    pub(crate) fn extend(
+        &mut self,
+        sources: Vec<PackageSource>,
+        mut parsed: Vec<Parsed>,
+        organization: Vec<Option<crate::organization::ModuleInput>>,
+    ) {
+        let world = self;
+        let mut organization = organization.into_iter();
         parsed.reverse();
         for source in sources {
             let package = PackageId(world.packages.len() as u32);
@@ -723,9 +779,6 @@ impl World {
                 world.declare(id);
             }
         }
-        world.prelude = world.find_prelude();
-        world.lang = world.find_lang_items();
-        world
     }
 
     /// The declarations of `std` marked as language items, by name.
@@ -758,6 +811,24 @@ impl World {
     /// packages being compiled: what is printed of them leaves it out.
     pub fn beside_std(&self, file: FileId) -> bool {
         self.in_std(self.file(file).module) && self.packages.len() > 1
+    }
+
+    /// The package being compiled: the first that is not the standard
+    /// library, which is loaded first; the library when it is alone.
+    pub fn root_package(&self) -> PackageId {
+        (0..self.packages.len() as u32)
+            .map(PackageId)
+            .find(|p| self.std != Some(*p))
+            .unwrap_or(PackageId(0))
+    }
+
+    /// The first file of the package being compiled.
+    pub fn root_file(&self) -> FileId {
+        let root = self.root_package();
+        (0..self.files.len() as u32)
+            .map(FileId)
+            .find(|f| self.module(self.file(*f).module).package == root)
+            .unwrap_or(FileId(0))
     }
 
     /// Whether a module is of the standard library.

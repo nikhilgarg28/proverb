@@ -247,6 +247,7 @@ pub fn drop_sig() -> c::FnSig {
         drop_def: false,
         erased: false,
         intrinsic: Some(c::Intrinsic::Drop),
+        closed: vec![],
     }
 }
 
@@ -638,6 +639,9 @@ pub struct LogicDef {
     /// A fn with a measure: `value` is its functional, `f.body`
     /// (`logic.fn.total`).
     pub fuel: Option<fuel::Fuel>,
+    /// Declared with its body elided: a language item, `value` the
+    /// prelude definition it names (`logic_lang_item`). Nothing to open.
+    pub elided: bool,
 }
 
 /// A form of the source this stage does not elaborate yet.
@@ -1996,6 +2000,7 @@ fn intrinsic_sig(
         drop_def: false,
         erased: false,
         intrinsic: Some(i),
+        closed: vec![],
     };
     c::check::intrinsic_ok(i, &sig).then_some((name, sig))
 }
@@ -2153,7 +2158,7 @@ impl Types<'_> {
             t::Ty::Closure(_) => return unsupported(node, "a closure"),
             // A logical value in a run-time position (a field, a
             // parameter): its logical type (`core.syntax.types`).
-            t::Ty::Nat | t::Ty::IntLogic | t::Ty::Prop => c::Ty::Logical {
+            t::Ty::Nat | t::Ty::IntLogic | t::Ty::Prop | t::Ty::Arrow { .. } => c::Ty::Logical {
                 ty: c::LogicalTy::Ty {
                     r#type: self.logical_type(node, id)?,
                 },
@@ -2347,6 +2352,7 @@ impl Types<'_> {
             drop_def: false,
             erased: f.attrs.erased,
             intrinsic,
+            closed: vec![],
         };
         Ok((sig, sig_holes))
     }
@@ -2913,7 +2919,8 @@ fn root(p: &c::Place) -> Option<&str> {
         c::Place::Field { p, .. }
         | c::Place::Elem { p, .. }
         | c::Place::Range { p, .. }
-        | c::Place::Payload { p, .. } => root(p),
+        | c::Place::Payload { p, .. }
+        | c::Place::AnyPayload { p } => root(p),
     }
 }
 
@@ -3741,6 +3748,7 @@ impl<'a> Body<'a> {
         self.at = match s {
             t::Stmt::Let { pat, .. } => pat.node,
             t::Stmt::Expr(e) => e.node,
+            t::Stmt::Rewrite { from, .. } => from.node,
         };
         match s {
             t::Stmt::Let {
@@ -3794,6 +3802,9 @@ impl<'a> Body<'a> {
                 }
             }
             t::Stmt::Expr(e) => self.expr_into(e, Dest::Discard)?,
+            t::Stmt::Rewrite { from, .. } => {
+                return unsupported(from.node, "a rewrite in a run-time function");
+            }
         }
         if !self.ended() {
             self.end_temps(depth)?;
@@ -4616,6 +4627,52 @@ impl<'a> Body<'a> {
                 })
             }
             K::Index { .. } => unsupported(e.node, "an overloaded index"),
+            // `a[lo..hi]` of a built-in array: the range place, its bound
+            // `lo <= hi && hi <= len` a hole (`elab.element`,
+            // `core.check.element`). A missing start is 0 and a missing end
+            // the array's length. A slice's length waits on the model of
+            // sequences, as for an element.
+            K::IndexRange { base, start, end } => {
+                let t::Ty::Array { len, .. } = self.tys.d.ty(base.ty) else {
+                    return unsupported(e.node, "a range of a slice");
+                };
+                let width = self.tys.env.pointer_width;
+                let constant = |n: u64| c::Operand::Const {
+                    c: c::Const::Int {
+                        value: c::Integer::new(false, n.into()).expect("a length fits"),
+                        width,
+                        signed: false,
+                        size: true,
+                    },
+                };
+                let length = match len {
+                    t::LenKey::Lit(n) => Some(*n),
+                    t::LenKey::Param(_) => None,
+                };
+                let p = self.place(base)?;
+                let lo = match start {
+                    Some(start) => self.operand(start)?,
+                    None => constant(0),
+                };
+                let hi = match (end, length) {
+                    (Some(end), _) => self.operand(end)?,
+                    (None, Some(n)) => constant(n),
+                    (None, None) => {
+                        return unsupported(
+                            e.node,
+                            "a range to the end of an array of a const length",
+                        );
+                    }
+                };
+                let id = self.next_id;
+                self.next_id += 1;
+                Ok(c::Place::Range {
+                    p: Box::new(p),
+                    lo: Box::new(lo),
+                    hi: Box::new(hi),
+                    proof: c::Tm::Hole { id },
+                })
+            }
             _ => {
                 let x = self.temp(self.ty(e)?);
                 let p = c::Place::Loc { x };
@@ -5102,9 +5159,13 @@ impl<'a> Body<'a> {
             K::For { .. } => return unsupported(e.node, "a `for` loop"),
             K::Using { .. } => return unsupported(e.node, "a `using` block"),
             K::Try { .. } => return unsupported(e.node, "the `?` operator"),
-            K::Index { .. } => {
+            K::Index { .. } | K::IndexRange { .. } => {
                 return unsupported(e.node, "a place read without a move or a copy");
             }
+            // the length of a built-in array or slice place
+            K::Len { base } => c::RVal::Len {
+                p: self.place(base)?,
+            },
             K::Borrow { .. } | K::PlaceTuple { .. } => {
                 return unsupported(e.node, "a borrow outside a call");
             }

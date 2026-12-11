@@ -1,0 +1,13 @@
+{
+  "question": "May a trait value hide an allocator's identity together with its type, and a destructure use the fresh identity to reach the matching storage?",
+  "spec": [
+    "gen.any.construct",
+    "gen.any.destructure",
+    "gen.any.scope"
+  ],
+  "rfc": "0012",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::alloc::{AllocId, Allocator};\nuse std::vec::{VecIn};\n\ntype Pool = Any<|a: AllocId, A: Allocator<a>| -> (Box<A>, VecIn<a, u32>)>;\n\nfn make<a: AllocId + Closed, A: Allocator<a> + Closed>(alloc: A) -> Pool {\n    Any((Box::new(alloc), VecIn::new()))\n}\n\nfn add(p: &mut Pool, x: u32) {\n    let Any::<b, B>((alloc, v)) = p;\n    v.push(&mut *alloc, x);\n}\n"
+  }
+}

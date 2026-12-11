@@ -71,6 +71,15 @@ pub(super) struct Scope<'s> {
     /// of its members at `Self` is that member's field of the interface
     /// (`core.check.trait`), named by [`field_var`].
     interface: Option<String>,
+    /// What the term about to be lowered proves, where a proof is due and
+    /// its proposition is the one expected there (a `match`, a block):
+    /// taken by the next term lowered, so it reaches only that one.
+    goal: Option<c::Tm>,
+    /// The proofs a `rewrite` has bound again (`logic.rewrite.compare`):
+    /// the local, the depth of `binders` it is bound at, and its rewritten
+    /// proposition over the binders before it; the newest of a local is
+    /// its proposition, not the one it was declared with.
+    rewritten: Vec<(t::LocalId, usize, c::Tm)>,
 }
 
 /// The short name of the logic fn being defined, for a hole's message.
@@ -148,6 +157,8 @@ impl<'s> Scope<'s> {
             next_id: None,
             holes: None,
             interface: None,
+            goal: None,
+            rewritten: vec![],
         }
     }
 
@@ -341,6 +352,35 @@ pub(super) fn quotient_gives(a: &c::Tm, m: &c::Tm) -> [(c::Tm, c::Tm); 2] {
     ]
 }
 
+/// The name a binder of the scope stands under while a term is taken
+/// apart as if closed.
+fn binder_var(i: u32) -> String {
+    format!("%binder{i}")
+}
+
+/// `t` with each of the `n` innermost binders of the scope, free in `t`,
+/// a variable, so that a walk that wants a closed term can take it.
+fn close_binders(t: &c::Tm, n: u32) -> c::Tm {
+    super::holes::map_free(t, 0, &|j, d| {
+        if j < n {
+            c::Tm::Var { x: binder_var(j) }
+        } else {
+            c::Tm::Bound { i: j + d }
+        }
+    })
+}
+
+/// `t` with those variables the binders again, under `extra` more binders
+/// than where they were taken; `None` where `t` has a form the walk does
+/// not look into.
+fn open_binders(t: &c::Tm, n: u32, extra: u32) -> Option<c::Tm> {
+    let mut t = t.clone();
+    for i in 0..n {
+        t = super::search::abstract_var(&t, &binder_var(i), i + extra)?;
+    }
+    Some(t)
+}
+
 fn pi(domain: c::Tm, body: c::Tm) -> c::Tm {
     c::Tm::Pi {
         domain: Box::new(domain),
@@ -396,7 +436,7 @@ impl Types<'_> {
             t::Ty::IntLogic => Sort::Int,
             t::Ty::Bool => Sort::Bool,
             t::Ty::Prop => Sort::Prop,
-            t::Ty::Param(_) | t::Ty::Snap(_) => Sort::Other(ty),
+            t::Ty::Param(_) | t::Ty::Snap(_) | t::Ty::Arrow { .. } => Sort::Other(ty),
             t::Ty::Tuple(ts) if ts.is_empty() => Sort::Other(ty),
             t::Ty::Assoc { args, .. }
                 if matches!(args.first().map(|a| self.d.ty(*a)), Some(t::Ty::Param(_)))
@@ -439,6 +479,10 @@ impl Types<'_> {
             }),
             t::Ty::Tuple(ts) if ts.is_empty() => Ok(k::unit_ty()),
             t::Ty::Snap(u) => self.snapshot_type(node, *u),
+            t::Ty::Arrow { param, ret } => Ok(pi(
+                self.logical_type(node, *param)?,
+                super::holes::shift(&self.logical_type(node, *ret)?, 1),
+            )),
             // `<a as I<..>>::N`: the variable Core gives the bound `a: I`
             // for it (`core.ty.assoc`).
             t::Ty::Assoc {
@@ -531,8 +575,27 @@ impl Types<'_> {
         e: &t::Expr,
         scrutinee: &t::Expr,
         arms: &[t::Arm],
+        goal: Option<c::Tm>,
         s: &mut Scope,
     ) -> R<c::Tm> {
+        let proves = matches!(self.d.ty(e.ty), t::Ty::Proof(_));
+        // `match p {}` on a proof of `False`: what is due here, from it
+        if arms.is_empty() && matches!(self.d.ty(scrutinee.ty), t::Ty::Proof(_)) {
+            let proof = self.term(scrutinee, s)?;
+            // typed `!` where a proof is due: that proof
+            let never = matches!(self.d.ty(e.ty), t::Ty::Never);
+            let (ty, level) = match goal {
+                Some(g) if proves || never => (g, 0),
+                _ if proves => {
+                    return unsupported(
+                        e.node,
+                        "a proof by `match` whose proposition is not known here",
+                    );
+                }
+                _ => (self.logical_type(e.node, e.ty)?, 1),
+            };
+            return Ok(k::apps(k::c("False.elim", &[level]), [ty, proof]));
+        }
         let (path, adt, args) = self.adt_at(scrutinee.node, scrutinee.ty)?;
         let inst: Vec<(String, c::Tm)> = adt.params.iter().cloned().zip(args.clone()).collect();
         let whole_decl = k::apps(
@@ -540,7 +603,18 @@ impl Types<'_> {
             adt.params.iter().map(|p| c::Tm::Var { x: p.clone() }),
         );
         let whole = k::apps(k::c(path, &[]), args.clone());
-        let result = self.logical_type(e.node, e.ty)?;
+        // A `match` that proves: its proposition is the one due where it
+        // stands, at each arm's constructor (`logic.match.refine`).
+        let result = match (proves, goal) {
+            (true, Some(g)) => g,
+            (true, None) => {
+                return unsupported(
+                    e.node,
+                    "a proof by `match` whose proposition is not known here",
+                );
+            }
+            (false, _) => self.logical_type(e.node, e.ty)?,
+        };
         // A match on a parameter of the fn being defined, at its result
         // type, gives each recursive field bound by name its hypothesis.
         let on_param = match (named_local(scrutinee), &s.this) {
@@ -558,6 +632,21 @@ impl Types<'_> {
         };
         let motive = match &general {
             Some((p, g)) => self.general_motive(e.node, &whole, *p, g, s)?,
+            None if proves => {
+                // the proposition at the scrutinee abstracted: each arm
+                // proves it at its constructor
+                let n = s.binders.len() as u32;
+                let x = close_binders(&self.term(scrutinee, s)?, n);
+                let body = super::search::abstract_term(&close_binders(&result, n), &x, 0)
+                    .and_then(|b| open_binders(&b, n, 1));
+                let Some(body) = body else {
+                    return unsupported(e.node, "a proof by `match` of a proposition of this form");
+                };
+                c::Tm::Lam {
+                    domain: Box::new(whole.clone()),
+                    body: Box::new(body),
+                }
+            }
             None => c::Tm::Lam {
                 domain: Box::new(whole.clone()),
                 body: Box::new(result.clone()),
@@ -625,6 +714,8 @@ impl Types<'_> {
             };
             let mut ih_tys = vec![];
             let mut taken = vec![];
+            // what the arm proves, under the binders it takes
+            let mut general_goal = None;
             if let Some((_, g)) = &general {
                 let mut r = 0;
                 for (j, (_, ty)) in fields.iter().enumerate() {
@@ -652,6 +743,20 @@ impl Types<'_> {
                     };
                     taken.push((locals[j], *domain));
                     ty = *body;
+                }
+                general_goal = Some(ty);
+            } else if proves {
+                let mut r = 0;
+                for (j, (_, ty)) in fields.iter().enumerate() {
+                    if *ty == whole_decl {
+                        ih_tys.push(at(
+                            nf + r,
+                            c::Tm::Bound {
+                                i: (nf - 1 - j + r) as u32,
+                            },
+                        ));
+                        r += 1;
+                    }
                 }
             } else {
                 ih_tys = vec![result.clone(); recursive];
@@ -684,6 +789,11 @@ impl Types<'_> {
                         })),
                 )
             };
+            // what a proving arm proves: the motive at its constructor
+            let arm_goal = match general_goal {
+                Some(g) => proves.then_some(g),
+                None => proves.then(|| at(n as usize, ctor_at(0))),
+            };
             let arm_body = |s: &mut Scope| match &arm.pat.kind {
                 t::PatKind::Bind {
                     local, sub: None, ..
@@ -691,14 +801,43 @@ impl Types<'_> {
                     // `x => body`: `x` is the constructor at the fields.
                     let value = ctor_at(0);
                     let ty = whole.clone();
-                    s.under(Some(*local), |s| self.term(&arm.body, s))
+                    s.under(Some(*local), |s| {
+                        s.goal = arm_goal.as_ref().map(|g| super::holes::shift(g, 1));
+                        self.term(&arm.body, s)
+                    })
+                    .map(|body| c::Tm::LetE {
+                        ty: Box::new(ty),
+                        value: Box::new(value),
+                        body: Box::new(body),
+                    })
+                }
+                _ => match arm.name {
+                    // `h: p =>` on a variable of the logic: in the arm the
+                    // variable is the constructor, so `h` is reflexivity
+                    // (`ops.match.named`)
+                    Some(h) if refined.is_some() => {
+                        let value = ctor_at(0);
+                        let ty = k::eq(whole.clone(), value.clone(), value.clone());
+                        let refl = k::apps(k::c("Eq.refl", &[1]), [whole.clone(), value]);
+                        s.under(Some(h), |s| {
+                            s.goal = arm_goal.as_ref().map(|g| super::holes::shift(g, 1));
+                            self.term(&arm.body, s)
+                        })
                         .map(|body| c::Tm::LetE {
                             ty: Box::new(ty),
-                            value: Box::new(value),
+                            value: Box::new(refl),
                             body: Box::new(body),
                         })
-                }
-                _ => self.term(&arm.body, s),
+                    }
+                    Some(_) => unsupported(
+                        arm.pat.node,
+                        "a named arm in logic on something other than a variable",
+                    ),
+                    None => {
+                        s.goal = arm_goal.clone();
+                        self.term(&arm.body, s)
+                    }
+                },
             };
             // `logic.match.refine`: a match on a logical variable checks
             // each arm with the variable replaced by the arm's constructor,
@@ -747,8 +886,10 @@ impl Types<'_> {
                 }
             }
         }
+        // a proof's motive is into `Prop`
+        let level = if proves { 0 } else { 1 };
         Ok(k::apps(
-            k::c(&format!("{path}.rec"), &[1]),
+            k::c(&format!("{path}.rec"), &[level]),
             args.into_iter()
                 .chain([motive])
                 .chain(minors)
@@ -1647,6 +1788,7 @@ impl Types<'_> {
     /// The Core term of a typed term or proposition.
     pub(super) fn term(&self, e: &t::Expr, s: &mut Scope) -> R<c::Tm> {
         use t::ExprKind as K;
+        let goal = s.goal.take();
         match &e.kind {
             K::Lit(l) => self.lit(e, l),
             K::Local(x) => {
@@ -1673,7 +1815,11 @@ impl Types<'_> {
                 callee,
                 args,
                 needs,
-            } => self.logic_call(e, callee, args, needs, s),
+            } => {
+                // `unreachable(p)` proves what is due where it stands
+                s.goal = goal;
+                self.logic_call(e, callee, args, needs, s)
+            }
             K::If {
                 cond,
                 then,
@@ -1681,7 +1827,18 @@ impl Types<'_> {
                 name: None,
             } => self.logic_if(e, cond, then, els.as_deref(), s),
             K::If { .. } => unsupported(e.node, "a named `if` in logical code"),
-            K::Block(b) => self.logic_block(b, s),
+            K::Block(b) => match &b.tail {
+                Some(tail) => self.logic_stmts(&b.stmts, tail, goal.as_ref(), s),
+                None => self.logic_block(b, s),
+            },
+            K::Lambda { params, body } => self.lambda(params, body, s),
+            K::Apply { fun, args } => {
+                let mut f = self.term(fun, s)?;
+                for a in args {
+                    f = k::app(f, self.term(a, s)?);
+                }
+                Ok(f)
+            }
             K::Unfold { call } => self.unfold(call, s),
             K::Final(x) => self.final_value(e, *x, s),
             K::Struct { fields, base: None } => {
@@ -1705,7 +1862,7 @@ impl Types<'_> {
                     .collect::<R<Vec<_>>>()?;
                 self.construct(e, variant, values)
             }
-            K::Match { scrutinee, arms } => self.logic_match(e, scrutinee, arms, s),
+            K::Match { scrutinee, arms } => self.logic_match(e, scrutinee, arms, goal, s),
             K::Matches {
                 scrutinee,
                 pat,
@@ -2068,7 +2225,11 @@ impl Types<'_> {
             _ => path,
         };
         let Some(super::LogicDef {
-            value, holes, fuel, ..
+            value,
+            holes,
+            fuel,
+            elided,
+            ..
         }) = self.env.logic_fns.get(path)
         else {
             return unsupported(
@@ -2091,7 +2252,7 @@ impl Types<'_> {
             spine.push(rec);
             return Ok(k::apps(k::c(&super::fuel::body_name(path), &[]), spine));
         }
-        if !matches!(value, c::Tm::Lam { .. }) {
+        if *elided {
             return unsupported(call.node, "`unfold!` of a logic fn without a body");
         }
         if !holes.is_empty() {
@@ -2164,6 +2325,21 @@ impl Types<'_> {
         }
     }
 
+    /// `|x: A, ..| e` in logic: one abstraction per parameter.
+    fn lambda(&self, params: &[(t::LocalId, t::TyId)], body: &t::Expr, s: &mut Scope) -> R<c::Tm> {
+        let Some(((x, ty), rest)) = params.split_first() else {
+            return self.term(body, s);
+        };
+        // a parameter's type is reported at the parameter
+        let at = self.d_fn_local(body.node, *x).map_or(body.node, |l| l.node);
+        let domain = self.logical_type(at, *ty)?;
+        let body = s.under(Some(*x), |s| self.lambda(rest, body, s))?;
+        Ok(c::Tm::Lam {
+            domain: Box::new(domain),
+            body: Box::new(body),
+        })
+    }
+
     fn forall(&self, binders: &[t::LocalId], body: &t::Expr, s: &mut Scope) -> R<c::Tm> {
         let Some((x, rest)) = binders.split_first() else {
             return self.term(body, s);
@@ -2217,7 +2393,18 @@ impl Types<'_> {
             // A proof left to find is due at the callee's parameter.
             let mut t = match (&a.kind, &ty) {
                 (t::ExprKind::Hole, Some(c::Tm::Pi { domain, .. })) => {
-                    self.hole(a.node, (**domain).clone(), "", s)?
+                    // at a parameter typed by a function argument, the
+                    // application reduced: `p(a)` at `|x| e` is `e` at `a`
+                    self.hole(a.node, super::search::beta_head((**domain).clone()), "", s)?
+                }
+                // a proof whose proposition is the one due here, as a
+                // block: it proves the callee's parameter
+                (_, Some(c::Tm::Pi { domain, .. }))
+                    if matches!(self.d.ty(a.ty), t::Ty::Proof(p)
+                        if matches!(self.d.term(*p).kind, t::ExprKind::Hole)) =>
+                {
+                    s.goal = Some(super::search::beta_head((**domain).clone()));
+                    self.term(a, s)?
                 }
                 _ => self.term(a, s)?,
             };
@@ -2290,6 +2477,7 @@ impl Types<'_> {
         s: &mut Scope,
     ) -> R<c::Tm> {
         let path = self.d.path_of(callee.item);
+        let goal = s.goal.take();
         // `unreachable(p)` in logic is the empty match on `p` at the type
         // expected where it stands (`logic.unreachable.logic`).
         if self.env.unreachable_fns.contains(path) {
@@ -2302,6 +2490,18 @@ impl Types<'_> {
                 _ => self.term(p, s)?,
             };
             let (ty, level) = match self.d.ty(e.ty) {
+                // a proof of what is due here, as an arm's
+                t::Ty::Proof(p) if matches!(self.d.term(*p).kind, t::ExprKind::Hole) => {
+                    match goal {
+                        Some(g) => (g, 0),
+                        None => {
+                            return unsupported(
+                                e.node,
+                                "an `unreachable` whose proposition is not known here",
+                            );
+                        }
+                    }
+                }
                 t::Ty::Proof(_) => match self.entry_type(e.node, e.ty, s)? {
                     (c::LogicalTy::Ty { r#type }, false) => (r#type, 0),
                     _ => return unsupported(e.node, "an `unreachable` at this type"),
@@ -2365,9 +2565,10 @@ impl Types<'_> {
         // definition, so the search meets one constant for it.
         let f = match self.env.logic_fns.get(path) {
             Some(super::LogicDef {
-                value: v @ c::Tm::Const { .. },
+                value,
+                elided: true,
                 ..
-            }) => v.clone(),
+            }) => value.clone(),
             _ => k::c(path, &[]),
         };
         let ty = self.env.logic_types.get(path).cloned();
@@ -2886,9 +3087,15 @@ impl Types<'_> {
         let Some((first, rest)) = stmts.split_first() else {
             return match (&tail.kind, expect) {
                 (t::ExprKind::Hole, Some(goal)) => self.hole(tail.node, goal.clone(), "", s),
-                _ => self.term(tail, s),
+                _ => {
+                    s.goal = expect.cloned();
+                    self.term(tail, s)
+                }
             };
         };
+        if let t::Stmt::Rewrite { from, to, proof } = first {
+            return self.rewrite(from, to, proof.as_deref(), rest, tail, expect, s);
+        }
         let t::Stmt::Let {
             pat:
                 t::Pat {
@@ -2896,6 +3103,7 @@ impl Types<'_> {
                         t::PatKind::Bind {
                             local, sub: None, ..
                         },
+                    ty: written,
                     ..
                 },
             init: Some(e),
@@ -2907,6 +3115,16 @@ impl Types<'_> {
         };
         let value = self.term(e, s)?;
         let ty = match self.d.ty(e.ty) {
+            // `let h: @P = e`: the proposition written
+            t::Ty::Proof(_)
+                if matches!(self.d.ty(*written), t::Ty::Proof(p)
+                    if !matches!(self.d.term(*p).kind, t::ExprKind::Hole)) =>
+            {
+                let t::Ty::Proof(p) = self.d.ty(*written) else {
+                    unreachable!("matched above")
+                };
+                self.term(self.d.term(*p), s)?
+            }
             t::Ty::Proof(_) => self.proof_type(e, &value, s)?,
             _ => match self.entry_type(e.node, e.ty, s)? {
                 (c::LogicalTy::Ty { r#type }, false) => r#type,
@@ -2920,6 +3138,149 @@ impl Types<'_> {
         Ok(c::Tm::LetE {
             ty: Box::new(ty),
             value: Box::new(value),
+            body: Box::new(body),
+        })
+    }
+
+    /// `rewrite t => u using h; rest` where `G` is due (`logic.rewrite`):
+    /// `rest` proves `G` with `t` replaced by `u`, and that proof is moved
+    /// back to `G` along `h : t = u` (`Eq.rec`). Core knows no rewrite.
+    #[allow(clippy::too_many_arguments)]
+    fn rewrite(
+        &self,
+        from: &t::Expr,
+        to: &t::Expr,
+        proof: Option<&t::Expr>,
+        rest: &[t::Stmt],
+        tail: &t::Expr,
+        expect: Option<&c::Tm>,
+        s: &mut Scope,
+    ) -> R<c::Tm> {
+        let Some(goal) = expect else {
+            return unsupported(
+                from.node,
+                "a rewrite where what is to be proved is not known",
+            );
+        };
+        let goal = &super::search::beta_head(goal.clone());
+        // propositions are rewritten along an equation of them; `<==>`
+        // would need propositional extensionality, which Core lacks
+        if self.sort(from.node, from.ty)? == Sort::Prop
+            && let Some(p) = proof
+            && let t::Ty::Proof(prop) = self.d.ty(p.ty)
+            && matches!(
+                self.d.term(*prop).kind,
+                t::ExprKind::LogicOp {
+                    op: t::LogicOp::Iff,
+                    ..
+                }
+            )
+        {
+            return unsupported(from.node, "a rewrite of a proposition along `<==>`");
+        }
+        let ty = self.logical_type(from.node, from.ty)?;
+        let t = self.term(from, s)?;
+        let u = self.term(to, s)?;
+        let h = match proof {
+            Some(p) => self.term(p, s)?,
+            None => self.hole(from.node, k::eq(ty.clone(), t.clone(), u.clone()), "", s)?,
+        };
+        // the two sides the same where the rewrite stands (a variable the
+        // arm of a `match` has made its constructor): nothing to move
+        if t == u {
+            return self.logic_stmts(rest, tail, Some(goal), s);
+        }
+        let n = s.binders.len() as u32;
+        let [goal_c, t_c, u_c, ty_c, h_c] = [goal, &t, &u, &ty, &h].map(|x| close_binders(x, n));
+        let unsupported_form = || unsupported(from.node, "a rewrite in a proposition of this form");
+        // `P` with `t` replaced by `u`, closed
+        let replaced = |p: &c::Tm| {
+            super::search::abstract_term(p, &t_c, 0)
+                .map(|open| super::holes::instantiate(&open, &u_c))
+        };
+        // Each proof in scope whose proposition mentions `t` is moved along
+        // `h` and bound again, so that facts are compared rewritten too:
+        // `let x : P[u/t] := Eq.rec .. x h` (`logic.rewrite.compare`).
+        let mut rebound = vec![];
+        let mut seen = vec![];
+        for b in s.binders.iter().rev().flatten() {
+            if seen.contains(b) {
+                continue;
+            }
+            seen.push(*b);
+            let l = self.d_fn_local(from.node, *b)?;
+            let t::Ty::Proof(prop) = self.d.ty(l.ty) else {
+                continue;
+            };
+            rebound.push((*b, *prop));
+        }
+        let mut lets = vec![];
+        for (x, prop) in rebound {
+            let p = match s.rewritten.iter().rev().find(|(l, ..)| *l == x) {
+                // already rewritten: its proposition at the depth it was bound
+                Some((_, depth, p)) => super::holes::shift(p, n - *depth as u32),
+                None => self.term(self.d.term(prop), s)?,
+            };
+            let p = close_binders(&p, n);
+            if !super::search::occurs(&t_c, &p) {
+                continue;
+            }
+            let (Some(body), Some(at_u)) =
+                (super::search::abstract_term(&p, &t_c, 1), replaced(&p))
+            else {
+                return unsupported_form();
+            };
+            let Some(proof) = s.local_at(x) else {
+                continue;
+            };
+            let moved =
+                super::search::forward(&ty_c, &t_c, &u_c, &h_c, body, close_binders(&proof, n));
+            let (Some(ty), Some(value)) = (open_binders(&at_u, n, 0), open_binders(&moved, n, 0))
+            else {
+                return unsupported_form();
+            };
+            lets.push((x, ty, value));
+        }
+        // the goal at `u`, which the rest proves
+        let Some(at_u) = replaced(&goal_c).and_then(|g| open_binders(&g, n, 0)) else {
+            return unsupported_form();
+        };
+        let p = self.rebound(&lets, 0, &at_u, rest, tail, s)?;
+        let Some(body) = super::search::abstract_term(&goal_c, &t_c, 1) else {
+            return unsupported_form();
+        };
+        let moved = super::search::transport(&ty_c, &t_c, &u_c, &h_c, body, close_binders(&p, n));
+        match open_binders(&moved, n, 0) {
+            Some(m) => Ok(m),
+            None => unsupported_form(),
+        }
+    }
+
+    /// `rest` under the proofs a rewrite binds again, from the `i`th: each
+    /// a `let` over the ones before it, the goal shifted past them.
+    fn rebound(
+        &self,
+        lets: &[(t::LocalId, c::Tm, c::Tm)],
+        i: usize,
+        goal: &c::Tm,
+        rest: &[t::Stmt],
+        tail: &t::Expr,
+        s: &mut Scope,
+    ) -> R<c::Tm> {
+        let Some((x, ty, value)) = lets.get(i) else {
+            return self.logic_stmts(rest, tail, Some(goal), s);
+        };
+        let shifted = |t: &c::Tm| super::holes::shift(t, i as u32);
+        let goal = super::holes::shift(goal, 1);
+        s.rewritten.push((*x, s.binders.len(), shifted(ty)));
+        let body = s.under(Some(*x), |s| {
+            self.rebound(lets, i + 1, &goal, rest, tail, s)
+        });
+        s.rewritten.pop();
+        let body = body?;
+        Ok(c::Tm::LetE {
+            ty: Box::new(shifted(ty)),
+            value: Box::new(shifted(value)),
             body: Box::new(body),
         })
     }
@@ -3113,6 +3474,7 @@ impl Types<'_> {
             value,
             holes,
             fuel,
+            elided: with_body && f.body.is_none(),
         })
     }
 

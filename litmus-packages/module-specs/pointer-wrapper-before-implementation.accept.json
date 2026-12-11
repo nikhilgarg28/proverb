@@ -1,0 +1,13 @@
+{
+  "question": "Is a struct that holds a generic wrapper keeping an incomplete module's struct behind a pointer accepted?",
+  "spec": [
+    "mod.spec.complete",
+    "mod.spec.fields"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m { pub struct S { .. } }\npub struct Handle<T> { pub p: Ptr<T> }\npub struct Holder { pub value: Handle<m::S> }\npub fn bytes() -> usize { size_of<Handle<m::S>>() }\n"
+  }
+}

@@ -203,6 +203,7 @@ fn standing(s: Standing) -> &'static str {
         Standing::Family => "family",
         Standing::Function => "function",
         Standing::Value => "value",
+        Standing::TypeAndConstructor => "type-and-constructor",
     }
 }
 
@@ -227,7 +228,8 @@ impl Stage {
 /// compiler's resolver made of every file of it, the standard library's
 /// included: each stage's reference reads the compiler's output of the
 /// stage before.
-fn input(cases: &[Case], resolved: &[Resolved], stage: Stage) -> Value {
+fn input(cases_in: &[Case], resolved: &[Resolved], stage: Stage) -> Value {
+    let cases = cases_in;
     let mut kinds: Vec<(&'static str, bool)> = Vec::new();
     let standard_for = |bits| {
         proverb_resolve::with_std_for_target(
@@ -266,16 +268,11 @@ fn input(cases: &[Case], resolved: &[Resolved], stage: Stage) -> Value {
             let mut case =
                 json!({ "name": c.name, "packages": packages, "pointer_bits": c.pointer_bits, "alone": c.packages.is_empty() || c.packages.iter().all(|p| p.standard) });
             if stage == Stage::Types {
-                let names: Vec<Value> = answer_of(r, true)
-                    .files
-                    .into_iter()
-                    .map(|((pkg, path), fa)| {
-                        let uses: Vec<Value> =
-                            fa.uses.into_iter().map(|(at, d)| json!([at, d])).collect();
-                        json!({ "package": pkg, "path": path, "uses": uses })
-                    })
-                    .collect();
-                case["names"] = Value::Array(names);
+                // the shipped library's names are given once, beside the cases
+                let shared = packages
+                    .iter()
+                    .all(|p| !p["standard"].as_bool().unwrap_or(false));
+                case["names"] = names_json(answer_of(r, !shared));
             }
             case
         })
@@ -288,14 +285,46 @@ fn input(cases: &[Case], resolved: &[Resolved], stage: Stage) -> Value {
         .iter()
         .map(|(n, m, s)| json!([n, m, standing(*s)]))
         .collect();
-    json!({
+    let mut out = json!({
         "kinds": kinds,
         "tokens": tokens,
         "planned": planned,
         "std": std,
         "std32": std32,
         "cases": cases,
-    })
+    });
+    if stage == Stage::Types {
+        // What the compiler's resolver made of the shipped library: the same
+        // in every case that has it, so given once. The case of the library
+        // alone has it; when a filter left that case out, it is resolved here.
+        let names = match cases_in.iter().position(|c| c.name.starts_with("std@")) {
+            Some(i) => answer_of(&resolved[i], true),
+            None => {
+                let bits = cases_in.first().map_or(64, |c| c.pointer_bits);
+                let target = proverb_target::Target {
+                    pointer_width: proverb_target::PointerWidth::from_bits(bits).unwrap(),
+                    ..proverb_target::Target::host()
+                };
+                let alone = proverb_resolve::with_std_for_target(Vec::new(), target);
+                answer_of(&proverb_resolve::resolve(alone), true)
+            }
+        };
+        out["std_names"] = names_json(names);
+    }
+    out
+}
+
+/// A resolver's answer as the reference reads it: by file, each use.
+fn names_json(a: Answer) -> Value {
+    Value::Array(
+        a.files
+            .into_iter()
+            .map(|((pkg, path), fa)| {
+                let uses: Vec<Value> = fa.uses.into_iter().map(|(at, d)| json!([at, d])).collect();
+                json!({ "package": pkg, "path": path, "uses": uses })
+            })
+            .collect(),
+    )
 }
 
 fn local_kind(k: LocalKind) -> &'static str {
@@ -309,6 +338,8 @@ fn local_kind(k: LocalKind) -> &'static str {
         LocalKind::Associated => "associated",
         LocalKind::Nested => "nested",
         LocalKind::SelfValue => "self",
+        LocalKind::Binder => "binder",
+        LocalKind::Hidden => "hidden",
     }
 }
 
@@ -337,7 +368,7 @@ fn answer_of(r: &Resolved, alone: bool) -> Answer {
     let mut out = Answer::default();
     for (i, names) in r.files.iter().enumerate() {
         let f = FileId(i as u32);
-        if w.beside_std(f) && !alone {
+        if w.in_std(w.file(f).module) && !alone {
             continue;
         }
         let file = w.file(f);
@@ -436,6 +467,24 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
         Kind::Prop => "Prop".to_string(),
         Kind::Proof => "proof".to_string(),
         Kind::Arrow(a, b) => format!("({} -> {})", ty_text(v, w, a), ty_text(v, w, b)),
+        Kind::Any(l, body) => format!("Any<|{}| -> {}>", list(l).join(", "), ty_text(v, w, body)),
+        Kind::Hidden(l, flags) => {
+            let mut parts = list(l);
+            for (bit, name) in [
+                (proverb_types::HIDDEN_LINEAR, "linear"),
+                (proverb_types::HIDDEN_COPY, "copy"),
+                (proverb_types::HIDDEN_LOGICAL, "logical"),
+            ] {
+                if flags & bit != 0 {
+                    parts.push(name.to_string());
+                }
+            }
+            format!("hidden({})", parts.join(" + "))
+        }
+        Kind::HiddenValue(t) => format!("value {}", ty_text(v, w, t)),
+        Kind::Trait(id, l) => format!("trait {}{}", item_key(w, id), args(l)),
+        Kind::Equal(a, b) => format!("{} = {}", ty_text(v, w, a), ty_text(v, w, b)),
+        Kind::BoundVar(depth, i) => format!("bound {depth}.{i}"),
     }
 }
 
@@ -456,7 +505,12 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
         pointer_width: proverb_target::PointerWidth::from_bits(pointer_bits).unwrap(),
         ..proverb_target::Target::host()
     };
-    let checked = proverb_types::check_for_target(r, 1, true, target);
+    // the library's own bodies are compared in the case of it alone
+    let checked = if alone {
+        proverb_types::check_for_target(r, 1, true, target)
+    } else {
+        proverb_types::check_beside_checked_std(r, 1, true, target)
+    };
     let sigs = &checked.sigs;
     let none = Interner::default();
     let mut out = Answer::default();
@@ -725,10 +779,9 @@ fn compare_target(
         dir.join(format!("{}-{pointer_bits}-out.json", stage.name())),
     );
     // each case resolved once, by the compiler
-    let resolved: Vec<Resolved> = cases
-        .iter()
-        .map(|c| proverb_resolve::resolve(c.packages.clone()))
-        .collect();
+    let resolved: Vec<Resolved> = proverb_resolve::in_parallel(cases.len(), 0, |i| {
+        proverb_resolve::resolve(cases[i].packages.clone())
+    });
     if let Err(e) = fs::write(&inp, input(&cases, &resolved, stage).to_string()) {
         eprintln!("error: cannot write {}: {e}", inp.display());
         return false;
@@ -753,12 +806,16 @@ fn compare_target(
     let mut unsupported: BTreeMap<String, usize> = BTreeMap::new();
     let mut not_checked: BTreeMap<String, usize> = BTreeMap::new();
     let mut shown = 0usize;
-    for (case, r) in cases.iter().zip(&resolved) {
+    // the compiler's answers, each case on its own: in parallel
+    let answers = proverb_resolve::in_parallel(cases.len(), 0, |i| {
+        let (case, r) = (&cases[i], &resolved[i]);
         let alone = case.packages.is_empty() || case.packages.iter().all(|p| p.standard);
-        let mut ours = match stage {
+        match stage {
             Stage::Resolve => answer_of(r, alone),
             Stage::Types => types_of(r, alone, case.pointer_bits),
-        };
+        }
+    });
+    for ((case, _), mut ours) in cases.iter().zip(&resolved).zip(answers) {
         for f in ours.files.values_mut() {
             f.errors.retain(|(code, _), _| codes.contains(code));
         }

@@ -8,17 +8,17 @@ fn rebuild(x:Choice)->(r:Choice) gives(@(same<ModelOf<Choice>>(x,r))) {
     loop { match x {
         Choice::Empty => {
             let y=Choice::Empty;
-            rewrite same<ModelOf<Choice>>(x,y) => x === y using unfold!(same<ModelOf<Choice>>(x,y));
+            rewrite same<ModelOf<Choice>>(x,y) => x === y using prove!(same<ModelOf<Choice>>(x,y) === unfold!(same<ModelOf<Choice>>(x,y)));
             return y;
         },
         Choice::One(n) => {
             let y=Choice::One(n);
-            rewrite same<ModelOf<Choice>>(x,y) => x === y using unfold!(same<ModelOf<Choice>>(x,y));
+            rewrite same<ModelOf<Choice>>(x,y) => x === y using prove!(same<ModelOf<Choice>>(x,y) === unfold!(same<ModelOf<Choice>>(x,y)));
             return y;
         },
         Choice::Other(n) => {
             let y=Choice::Other(n);
-            rewrite same<ModelOf<Choice>>(x,y) => x === y using unfold!(same<ModelOf<Choice>>(x,y));
+            rewrite same<ModelOf<Choice>>(x,y) => x === y using prove!(same<ModelOf<Choice>>(x,y) === unfold!(same<ModelOf<Choice>>(x,y)));
             return y;
         },
     }; }
@@ -27,12 +27,12 @@ fn rebuild_generic<T:Copy>(x:Maybe<T>)->(r:Maybe<T>) gives(@(same<ModelOf<Maybe<
     match x {
         Maybe::Nothing => {
             let y:Maybe<T>=Maybe::Nothing;
-            rewrite same<ModelOf<Maybe<T>>>(x,y) => x === y using unfold!(same<ModelOf<Maybe<T>>>(x,y));
+            rewrite same<ModelOf<Maybe<T>>>(x,y) => x === y using prove!(same<ModelOf<Maybe<T>>>(x,y) === unfold!(same<ModelOf<Maybe<T>>>(x,y)));
             y
         },
         Maybe::Value(n) => {
             let y:Maybe<T>=Maybe::Value(n);
-            rewrite same<ModelOf<Maybe<T>>>(x,y) => x === y using unfold!(same<ModelOf<Maybe<T>>>(x,y));
+            rewrite same<ModelOf<Maybe<T>>>(x,y) => x === y using prove!(same<ModelOf<Maybe<T>>>(x,y) === unfold!(same<ModelOf<Maybe<T>>>(x,y)));
             y
         },
     }
@@ -53,7 +53,7 @@ fn continued(x:Choice)->(r:Choice) gives(@(same<ModelOf<Choice>>(x,r))) {
         Choice::One(n) => Choice::One(n),
         Choice::Other(n) => Choice::Other(n),
     };
-    rewrite same<ModelOf<Choice>>(x,y) => x === y using unfold!(same<ModelOf<Choice>>(x,y));
+    rewrite same<ModelOf<Choice>>(x,y) => x === y using prove!(same<ModelOf<Choice>>(x,y) === unfold!(same<ModelOf<Choice>>(x,y)));
     y
 }
 fn cycled<T:Copy>(x:Maybe<T>,go:bool)->(r:Maybe<T>) gives(@(same<ModelOf<Maybe<T>>>(x,r))) {
@@ -62,14 +62,14 @@ fn cycled<T:Copy>(x:Maybe<T>,go:bool)->(r:Maybe<T>) gives(@(same<ModelOf<Maybe<T
         match x {
             Maybe::Nothing => {
                 let y:Maybe<T>=Maybe::Nothing;
-                rewrite same<ModelOf<Maybe<T>>>(x,y) => x === y using unfold!(same<ModelOf<Maybe<T>>>(x,y));
+                rewrite same<ModelOf<Maybe<T>>>(x,y) => x === y using prove!(same<ModelOf<Maybe<T>>>(x,y) === unfold!(same<ModelOf<Maybe<T>>>(x,y)));
                 prove(same<ModelOf<Maybe<T>>>(x,y));
                 go=false;
                 continue;
             },
             Maybe::Value(n) => {
                 let y:Maybe<T>=Maybe::Value(n);
-                rewrite same<ModelOf<Maybe<T>>>(x,y) => x === y using unfold!(same<ModelOf<Maybe<T>>>(x,y));
+                rewrite same<ModelOf<Maybe<T>>>(x,y) => x === y using prove!(same<ModelOf<Maybe<T>>>(x,y) === unfold!(same<ModelOf<Maybe<T>>>(x,y)));
                 prove(same<ModelOf<Maybe<T>>>(x,y));
                 go=false;
                 continue;
@@ -84,12 +84,12 @@ fn after_loop<T:Copy>(x:Maybe<T>,go:bool)->(r:Maybe<T>) gives(@(same<ModelOf<May
     match x {
         Maybe::Nothing => {
             let y:Maybe<T>=Maybe::Nothing;
-            rewrite same<ModelOf<Maybe<T>>>(x,y) => x === y using unfold!(same<ModelOf<Maybe<T>>>(x,y));
+            rewrite same<ModelOf<Maybe<T>>>(x,y) => x === y using prove!(same<ModelOf<Maybe<T>>>(x,y) === unfold!(same<ModelOf<Maybe<T>>>(x,y)));
             return y;
         },
         Maybe::Value(n) => {
             let y:Maybe<T>=Maybe::Value(n);
-            rewrite same<ModelOf<Maybe<T>>>(x,y) => x === y using unfold!(same<ModelOf<Maybe<T>>>(x,y));
+            rewrite same<ModelOf<Maybe<T>>>(x,y) => x === y using prove!(same<ModelOf<Maybe<T>>>(x,y) === unfold!(same<ModelOf<Maybe<T>>>(x,y)));
             return y;
         },
     }

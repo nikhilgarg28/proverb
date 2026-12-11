@@ -68,6 +68,10 @@ name = "test-core-spec-kernel"
 root = "CoreSpecKernelTests"
 
 [[lean_exe]]
+name = "test-trait-values"
+root = "TraitValueTests"
+
+[[lean_exe]]
 name = "test-typed-postcondition-plan"
 root = "TypedPostconditionPlanTests"
 

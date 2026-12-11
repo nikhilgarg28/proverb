@@ -555,7 +555,7 @@ impl Gen {
         if self.shallow() {
             return self.upper();
         }
-        self.deeper(|g| match g.pick(16) {
+        self.deeper(|g| match g.pick(18) {
             0 => format!("&{}", g.ty()),
             1 => format!("&mut {}", g.ty()),
             2 => "!".into(),
@@ -570,6 +570,18 @@ impl Gen {
             11 => format!("{} -> {}", g.upper(), g.ty()),
             12 => format!("{}{}", g.path(), g.generic_args()),
             13 => format!("{}({})", g.upper(), g.comma(2, |g| g.name())),
+            // RFC 0057: bounds between a closure type's bars
+            14 => format!(
+                "|{}| -> {}",
+                g.comma(2, |g| match g.pick(4) {
+                    0 => format!("{}: {} + ?{}", g.upper(), g.bound(), g.upper()),
+                    1 => format!("{}: !{} + {}", g.name(), g.upper(), g.bound()),
+                    2 => "!".into(),
+                    _ => format!("{}: {}", g.upper(), g.bound()),
+                }),
+                g.ty()
+            ),
+            15 => format!("Any<|{}: {}| -> {}>", g.upper(), g.bound(), g.ty()),
             _ => g.path(),
         })
     }
@@ -610,6 +622,23 @@ impl Gen {
             15 => format!("{} @ {}", g.name(), g.pat()),
             16 => format!("({})", g.pat()),
             17 => format!("({}, .., {})", g.pat(), g.pat()),
+            // RFC 0057: type arguments in a pattern's path, and names for
+            // the hidden types of a trait value
+            18 => format!("{}{}({})", g.upper(), g.generic_args(), g.pat()),
+            19 => format!(
+                "{}::<{}>({})",
+                g.upper(),
+                g.comma(2, |g| if g.chance(30) { "_".into() } else { g.name() }),
+                g.pat()
+            ),
+            20 => format!(
+                "{}{}::<{}>({})",
+                g.upper(),
+                g.generic_args(),
+                g.name(),
+                g.pat()
+            ),
+            21 => format!("{}<{}>::{}({})", g.upper(), g.ty(), g.upper(), g.pat()),
             _ => g.name(),
         })
     }

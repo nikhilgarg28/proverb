@@ -268,6 +268,9 @@ impl Cx<'_> {
             }
             Ty::Never => RTy::Never,
             Ty::Param { .. } => return Err(unsupported("an unsubstituted type parameter")),
+            // Erasure with member tables (`core.any.dyn`, `gen.any.compile`)
+            // is a later slice.
+            Ty::Any { .. } => return Err(unsupported("a trait value")),
             Ty::Logical { .. } => RTy::Erased,
         })
     }

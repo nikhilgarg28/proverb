@@ -21,7 +21,13 @@ enum Node {
     Associated(ItemId, u32),
 }
 
-pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+/// Which parameters each run-time struct and enum holds inline
+/// (`types.decl.finite`), by position.
+pub(crate) type HeldInline = HashMap<ItemId, Vec<bool>>;
+
+/// The errors of `types.decl.finite`, and what each declaration holds
+/// inline, which `gen.any.layout` reads.
+pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> (Vec<(FileId, Diagnostic)>, HeldInline) {
     let store = &sigs.interner;
     let mut adts: Vec<ItemId> = sigs
         .adts
@@ -176,7 +182,166 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
             .help("hold the value behind a pointer, as `Ptr<..>` does"),
         ));
     }
+    (out, inline)
+}
+
+/// `gen.any.layout`: the body of each trait value type written in
+/// `written` holds none of its binders inline, after each associated type
+/// its bound fixes is replaced by its definition. A trait value type holds
+/// inline what its body holds inline.
+pub(crate) fn trait_values(
+    reader: &Reader<'_>,
+    store: &impl Store,
+    inline: &HeldInline,
+    written: &[(Ty, FileId, u32)],
+) -> Vec<(FileId, Diagnostic)> {
+    let mut out = Vec::new();
+    for &(ty, file, node) in written {
+        let Some((i, holder)) = held_binder(store, inline, ty) else {
+            continue;
+        };
+        let form = reader.node(file, node);
+        let text = reader.text(file);
+        let Some(name) = form
+            .children()
+            .filter(|c| c.kind() == K::Param)
+            .nth(i as usize)
+            .and_then(|p| p.child(K::Ident))
+            .map(|n| n.text(text))
+        else {
+            continue;
+        };
+        let what = match holder {
+            Some(id) => format!(
+                "`{}` holds `{name}` inline",
+                reader.resolved().world.item(id).name
+            ),
+            None => format!("the body holds `{name}` inline"),
+        };
+        out.push((
+            file,
+            Diagnostic::new(codes::TRAIT_VALUE_TYPE, what, form.span(), "the hidden types and the body")
+                .note("a trait value has one size whatever type it hides, so its body holds each hidden type behind a pointer")
+                .help(format!("hold `{name}` behind a pointer, as `Ptr<{name}>` does")),
+        ));
+    }
     out
+}
+
+/// The first binder of a trait value type that its body holds inline, and
+/// the outermost struct or enum of the body through which it does.
+pub(crate) fn held_binder(
+    store: &impl Store,
+    inline: &HeldInline,
+    any: Ty,
+) -> Option<(u32, Option<ItemId>)> {
+    let Kind::Any(binders, body) = store.kind(any) else {
+        return None;
+    };
+    let mut found = None;
+    held(store, inline, binders, body, 0, None, 0, &mut found);
+    found
+}
+
+#[allow(clippy::too_many_arguments)]
+fn held(
+    store: &impl Store,
+    inline: &HeldInline,
+    binders: crate::ty::List,
+    t: Ty,
+    depth: u32,
+    holder: Option<ItemId>,
+    steps: u32,
+    found: &mut Option<(u32, Option<ItemId>)>,
+) {
+    if found.is_some() || steps > 64 {
+        return;
+    }
+    let list = |l| {
+        (0..store.len(l))
+            .map(|k| store.at(l, k))
+            .collect::<Vec<_>>()
+    };
+    match store.kind(t) {
+        Kind::BoundVar(d, i) if d == depth => *found = Some((i, holder)),
+        Kind::Tuple(l) => {
+            for p in list(l) {
+                held(store, inline, binders, p, depth, holder, steps + 1, found);
+            }
+        }
+        Kind::Array(e, _) | Kind::Slice(e) => {
+            held(store, inline, binders, e, depth, holder, steps + 1, found)
+        }
+        Kind::Adt(id, l) => {
+            let Some(own) = inline.get(&id) else {
+                return;
+            };
+            for (p, &h) in list(l).into_iter().zip(own) {
+                if h {
+                    held(
+                        store,
+                        inline,
+                        binders,
+                        p,
+                        depth,
+                        holder.or(Some(id)),
+                        steps + 1,
+                        found,
+                    );
+                }
+            }
+        }
+        Kind::Associated(tr, member, l) => {
+            let parts = list(l);
+            // fixed by the bound: its definition, in the binders' own frame
+            if let Some(&receiver) = parts.first()
+                && let Kind::BoundVar(d, i) = store.kind(receiver)
+                && d == depth
+                && let Some(value) = fixed(store, binders, i, tr, member)
+            {
+                held(store, inline, binders, value, 0, holder, steps + 1, found);
+                return;
+            }
+            for p in parts {
+                held(store, inline, binders, p, depth, holder, steps + 1, found);
+            }
+        }
+        Kind::Any(_, b) => held(
+            store,
+            inline,
+            binders,
+            b,
+            depth + 1,
+            holder,
+            steps + 1,
+            found,
+        ),
+        _ => {}
+    }
+}
+
+/// The definition binder `i`'s bound gives the associated type `member`
+/// of `tr`, if it fixes it.
+fn fixed(
+    store: &impl Store,
+    binders: crate::ty::List,
+    i: u32,
+    tr: ItemId,
+    member: u32,
+) -> Option<Ty> {
+    if i as usize >= store.len(binders) {
+        return None;
+    }
+    let Kind::Hidden(entries, _) = store.kind(store.at(binders, i as usize)) else {
+        return None;
+    };
+    (0..store.len(entries)).find_map(|k| match store.kind(store.at(entries, k)) {
+        Kind::Equal(projection, value) => match store.kind(projection) {
+            Kind::Associated(t, m, _) if t == tr && m == member => Some(value),
+            _ => None,
+        },
+        _ => None,
+    })
 }
 
 /// What a type holds inline.
@@ -226,6 +391,8 @@ fn reach(
                 reach(store, inline, p, f);
             }
         }
+        // a trait value type holds what its body holds (`gen.any.layout`)
+        Kind::Any(_, body) => reach(store, inline, body, f),
         _ => {}
     }
 }

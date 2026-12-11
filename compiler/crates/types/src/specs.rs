@@ -191,6 +191,8 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &mut Sigs) {
     fields(reader, sigs, &mut diags);
     private_impls(reader, sigs, &mut diags);
     incomplete_declarations(reader, sigs, &mut diags);
+    // a done file's are there already
+    diags.retain(|(file, _)| !sigs.done(*file));
     sigs.diags.extend(diags);
 }
 
@@ -214,28 +216,38 @@ fn incomplete_declarations(
     {
         return;
     }
-    let mut adts: Vec<_> = sigs.adts.values().filter(|a| !a.logical).collect();
-    adts.sort_by_key(|a| a.item.0);
-    for a in adts {
-        let fields = a
-            .fields
-            .iter()
-            .filter(|f| !f.logical)
-            .map(|f| (f.ty, f.span));
-        let payloads = a
-            .variants
-            .iter()
-            .flat_map(|v| v.payload.iter().map(move |&t| (t, v.span)));
-        if let Some((id, at)) = fields
-            .chain(payloads)
-            .find_map(|(t, at)| Some((hidden_inline(world, sigs, &sigs.interner, t)?, at)))
+    let mut holders: Vec<_> = sigs
+        .adts
+        .values()
+        .filter(|a| !a.logical)
+        .map(|a| {
+            let parts: Vec<(Ty, Span)> = a
+                .fields
+                .iter()
+                .filter(|f| !f.logical)
+                .map(|f| (f.ty, f.span))
+                .chain(
+                    a.variants
+                        .iter()
+                        .flat_map(|v| v.payload.iter().map(move |&t| (t, v.span))),
+                )
+                .collect();
+            (a.item, a.file, a.name.clone(), parts)
+        })
+        .collect();
+    holders.sort_by_key(|(id, ..)| id.0);
+    let Sigs { adts, interner, .. } = &mut *sigs;
+    for (_, file, name, parts) in holders {
+        if let Some((id, at)) = parts
+            .into_iter()
+            .find_map(|(t, at)| Some((hidden_inline(world, adts, interner, t)?, at)))
         {
             diags.push((
-                a.file,
+                file,
                 incomplete_use(
                     world,
                     id,
-                    &format!("whether `{}` has a finite size", a.name),
+                    &format!("whether `{name}` has a finite size"),
                     at,
                 ),
             ));
@@ -245,7 +257,7 @@ fn incomplete_declarations(
     values.sort_by_key(|(id, _)| id.0);
     for (id, ty) in values {
         let item = world.item(id);
-        if let Some(hidden) = hidden_inline(world, sigs, &sigs.interner, ty) {
+        if let Some(hidden) = hidden_inline(world, &sigs.adts, &mut sigs.interner, ty) {
             diags.push((
                 item.file,
                 incomplete_use(
@@ -295,7 +307,7 @@ fn incomplete_declarations(
                 .filter(|c| crate::items::is_type_node(c.kind()))
             {
                 let t = crate::items::lower_in_file(reader, sigs, item.file, arg);
-                if let Some(hidden) = hidden_inline(world, sigs, &sigs.interner, t) {
+                if let Some(hidden) = hidden_inline(world, &sigs.adts, &mut sigs.interner, t) {
                     let text = arg.text(reader.text(item.file));
                     diags.push((
                         item.file,
@@ -780,12 +792,18 @@ fn fields(reader: &Reader<'_>, sigs: &mut Sigs, diags: &mut Vec<(FileId, Diagnos
         } else if adt
             .generics
             .iter()
+            .zip(&declared.generics)
             .zip(&declared.defaults)
-            .any(|(g, d)| match g.kind {
-                crate::items::GenericKind::Type => {
+            .any(|((g, h), d)| match (g.kind, g.default, h.default) {
+                (crate::items::GenericKind::Type, ..) => {
                     sigs.defaults.get(&(adt.file, g.decl)).copied() != *d
                 }
-                _ => g.default.is_some() != d.is_some(),
+                (_, Some(x), Some(y)) => !same_default(
+                    reader,
+                    (adt.file, x, &adt.generics),
+                    (spec_file, y, &declared.generics),
+                ),
+                (_, x, y) => x.is_some() != y.is_some(),
             })
         {
             Some("the defaults of the generic parameters differ")
@@ -841,60 +859,130 @@ fn fields(reader: &Reader<'_>, sigs: &mut Sigs, diags: &mut Vec<(FileId, Diagnos
     }
 }
 
+/// Two defaults of a const or logical parameter as resolved text: the same
+/// tokens, each name referring to the same declaration, or to the generic
+/// parameter at the same position of its declaration.
+fn same_default(
+    reader: &Reader<'_>,
+    (fa, na, ga): (FileId, u32, &[crate::items::Generic]),
+    (fb, nb, gb): (FileId, u32, &[crate::items::Generic]),
+) -> bool {
+    fn walk(
+        reader: &Reader<'_>,
+        (fa, a, ga): (FileId, Node<'_>, &[crate::items::Generic]),
+        (fb, b, gb): (FileId, Node<'_>, &[crate::items::Generic]),
+    ) -> bool {
+        if a.kind() != b.kind() {
+            return false;
+        }
+        if a.is_token() {
+            if a.kind() != K::Ident {
+                return a.text(reader.text(fa)) == b.text(reader.text(fb));
+            }
+            return match (reader.def(fa, a.index()), reader.def(fb, b.index())) {
+                (Some(Def::Local(x)), Some(Def::Local(y))) => {
+                    let at =
+                        |g: &[crate::items::Generic], d: u32| g.iter().position(|p| p.decl == d);
+                    at(ga, x.decl).is_some() && at(ga, x.decl) == at(gb, y.decl)
+                }
+                (Some(x), Some(y)) => x == y,
+                (None, None) => a.text(reader.text(fa)) == b.text(reader.text(fb)),
+                _ => false,
+            };
+        }
+        let (xs, ys): (Vec<_>, Vec<_>) = (a.children().collect(), b.children().collect());
+        xs.len() == ys.len()
+            && xs
+                .into_iter()
+                .zip(ys)
+                .all(|(x, y)| walk(reader, (fa, x, ga), (fb, y, gb)))
+    }
+    walk(
+        reader,
+        (fa, reader.tree(fa).node(na), ga),
+        (fb, reader.tree(fb).node(nb), gb),
+    )
+}
+
 /// The open struct of an incomplete module that a type holds inline, if
 /// any: the type's layout, and every other fact that depends on the
 /// struct's hidden fields, is not known (`mod.spec.complete`,
 /// `mod.spec.fields`). A pointer or reference holds nothing inline.
 pub(crate) fn hidden_inline(
     world: &proverb_resolve::World,
-    sigs: &Sigs,
-    store: &impl Store,
+    adts: &crate::record::ItemTable<crate::items::AdtSig>,
+    store: &mut impl Store,
     ty: Ty,
 ) -> Option<ItemId> {
     if world.spec_blocks.is_empty() {
         return None;
     }
-    let mut seen = Vec::new();
-    hidden_in(world, sigs, store, ty, &mut seen)
+    let mut walk = Inline {
+        world,
+        adts,
+        active: Vec::new(),
+        done: std::collections::HashSet::new(),
+    };
+    walk.hidden(store, ty)
 }
 
-fn hidden_in(
-    world: &proverb_resolve::World,
-    sigs: &Sigs,
-    store: &impl Store,
-    ty: Ty,
-    seen: &mut Vec<ItemId>,
-) -> Option<ItemId> {
-    match store.kind(ty) {
-        Kind::Tuple(l) => {
-            (0..store.len(l)).find_map(|i| hidden_in(world, sigs, store, store.at(l, i), seen))
-        }
-        Kind::Array(e, _) => hidden_in(world, sigs, store, e, seen),
-        Kind::Adt(id, l) => {
-            if world.incomplete_struct(id).is_some() {
-                return Some(id);
+/// A walk over what a type holds inline: each struct or enum at its
+/// arguments, by the types of its fields there. A type is visited once;
+/// one being visited is not entered again.
+struct Inline<'w> {
+    world: &'w proverb_resolve::World,
+    adts: &'w crate::record::ItemTable<crate::items::AdtSig>,
+    active: Vec<Ty>,
+    done: std::collections::HashSet<Ty>,
+}
+
+impl Inline<'_> {
+    /// How deep the instantiations nest before the walk stops: a type that
+    /// holds a growing instantiation of itself inline has no finite size,
+    /// which `types.decl.finite` reports.
+    const DEPTH: usize = 64;
+
+    fn hidden(&mut self, store: &mut impl Store, ty: Ty) -> Option<ItemId> {
+        match store.kind(ty) {
+            Kind::Tuple(l) => {
+                let parts: Vec<Ty> = (0..store.len(l)).map(|i| store.at(l, i)).collect();
+                parts.into_iter().find_map(|t| self.hidden(store, t))
             }
-            if seen.contains(&id) {
-                return None;
-            }
-            seen.push(id);
-            let a = sigs.adts.get(&id)?;
-            // the arguments it holds inline are among its fields' types,
-            // or are given here
-            let parts = a
-                .fields
-                .iter()
-                .filter(|f| !f.logical)
-                .map(|f| f.ty)
-                .chain(a.variants.iter().flat_map(|v| v.payload.iter().copied()));
-            for t in parts {
-                if let Some(h) = hidden_in(world, sigs, store, t, seen) {
-                    return Some(h);
+            Kind::Array(e, _) => self.hidden(store, e),
+            Kind::Adt(id, l) => {
+                if self.world.incomplete_struct(id).is_some() {
+                    return Some(id);
                 }
+                if self.done.contains(&ty)
+                    || self.active.contains(&ty)
+                    || self.active.len() >= Self::DEPTH
+                {
+                    return None;
+                }
+                let a = self.adts.get(&id)?;
+                let args: Vec<Ty> = (0..store.len(l)).map(|i| store.at(l, i)).collect();
+                // the runtime parts, at these arguments: an argument is held
+                // inline only where a field holds it so
+                let parts: Vec<Ty> = a
+                    .fields
+                    .iter()
+                    .filter(|f| !f.logical)
+                    .map(|f| f.ty)
+                    .chain(a.variants.iter().flat_map(|v| v.payload.iter().copied()))
+                    .collect();
+                self.active.push(ty);
+                let found = parts.into_iter().find_map(|t| {
+                    let t = store.subst(t, &args);
+                    self.hidden(store, t)
+                });
+                self.active.pop();
+                if found.is_none() {
+                    self.done.insert(ty);
+                }
+                found
             }
-            (0..store.len(l)).find_map(|i| hidden_in(world, sigs, store, store.at(l, i), seen))
+            _ => None,
         }
-        _ => None,
     }
 }
 

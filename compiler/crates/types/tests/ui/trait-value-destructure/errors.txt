@@ -1,0 +1,119 @@
+warning[W0003]: `h` is never used
+  --> app/main.prvb:53:18
+   |
+53 |     let Any::<S>(h) = v;
+   |                  ^ unused name
+help: begin the name with `_`, or remove it
+   |
+53 |     let Any::<S>(_h) = v;
+
+warning[W0003]: `h` is never used
+  --> app/main.prvb:59:18
+   |
+59 |     let Any::<S>(h) = v;
+   |                  ^ unused name
+help: begin the name with `_`, or remove it
+   |
+59 |     let Any::<S>(_h) = v;
+
+warning[W0003]: `same` is never used
+  --> app/main.prvb:61:9
+   |
+61 |     let same: Holder<S> = g;
+   |         ^^^^ unused name
+help: begin the name with `_`, or remove it
+   |
+61 |     let _same: Holder<S> = g;
+
+error[P0200]: expected `Holder<S>`, found `Holder<T>`
+  --> app/main.prvb:61:27
+   |
+61 |     let same: Holder<S> = g;
+   |               --------- annotated as `Holder<S>`
+   |                           ^ this is `Holder<T>`
+
+error[P0254]: `keep` is `Option<Holder<S>>`, which mentions `S` after its scope
+  --> app/main.prvb:70:5
+   |
+70 |     }
+   |     ^ `S` ends here
+   |
+   = a type a trait value hides is known only where it is taken apart, so nothing outside holds a value of it
+help: keep the value of `keep` inside the block, or build a trait value of it again
+
+warning[W0003]: `h` is never used
+  --> app/main.prvb:75:9
+   |
+75 |     let h = {
+   |         ^ unused name
+help: begin the name with `_`, or remove it
+   |
+75 |     let _h = {
+
+error[P0254]: this value's type `Holder<S>` mentions `S`, which is in scope only inside the block
+  --> app/main.prvb:78:5
+   |
+78 |     };
+   |     ^ `S` ends here
+   |
+   = a type a trait value hides is known only where it is taken apart
+help: give the value a type that does not mention it, or build a trait value of it again
+
+error[P0200]: a trait value pattern matches a trait value, and this is `u32`
+  --> app/main.prvb:83:9
+   |
+83 |     let Any::<S>(h) = n;
+   |         ^^^^^^^^^^^ a trait value pattern
+help: annotate the value with its trait value type
+
+warning[W0003]: `h` is never used
+  --> app/main.prvb:83:18
+   |
+83 |     let Any::<S>(h) = n;
+   |                  ^ unused name
+help: begin the name with `_`, or remove it
+   |
+83 |     let Any::<S>(_h) = n;
+
+error[P0201]: `Any<|S: Show| -> Holder<S>>` hides 1 value, and the pattern names 2
+  --> app/main.prvb:88:14
+   |
+88 |     let Any::<S, T>(h) = v;
+   |              ^^^^^^ one name for each binder, `_` for one left unnamed
+
+warning[W0003]: `h` is never used
+  --> app/main.prvb:88:21
+   |
+88 |     let Any::<S, T>(h) = v;
+   |                     ^ unused name
+help: begin the name with `_`, or remove it
+   |
+88 |     let Any::<S, T>(_h) = v;
+
+warning[W0003]: `h` is never used
+  --> app/main.prvb:98:18
+   |
+98 |     let Any::<S>(h) = v;
+   |                  ^ unused name
+help: begin the name with `_`, or remove it
+   |
+98 |     let Any::<S>(_h) = v;
+
+error[P0225]: `Holder<S>` is not `Closed`
+   --> app/main.prvb:100:5
+    |
+100 |     Any(p)
+    |     ^^^^^^ `Holder<S>` is hidden as `S`
+    |
+    = `Holder<S>` mentions `S`, which stands for a type the caller chooses; a trait value hides only closed types
+help: bound `S` by `Closed`, so that each caller gives a type that names nothing of its context
+
+error[P0225]: `Describe` is not a trait of the bound it was destructured with
+   --> app/main.prvb:122:5
+    |
+122 |     Any(h)
+    |     ^^^^^^ `S` is hidden as `S`
+    |
+    = `S` is hidden again only under the traits of its own bound and their supertraits, whose member tables the trait value carries
+help: hide `S` under its own bound, or under a trait that bound has as a supertrait
+

@@ -129,6 +129,8 @@ partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
   | .never => pure .never
   | .param _ => throw (unsupported "an unsubstituted type parameter")
   | .logical _ => pure .erased
+  -- Erasure with member tables (`core.any.dyn`, `gen.any.compile`) is a later slice.
+  | .any .. => throw (unsupported "a trait value")
 
 /-- The core type of a runtime type: what is needed to lay it out. -/
 partial def RTy.toTy : RTy → Kernel.Ty
@@ -390,7 +392,7 @@ def statementCount {Tm LT : Type} : Stmt Tm LT → Nat
   | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .take _ _ s | .put _ _ s
   | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ s | .endE _ s
   | .clear _ s | .hold _ _ _ _ s | .holdCall _ _ _ _ _ _ s | .release _ _ s
-  | .enter _ _ _ _ _ s => 1 + statementCount s
+  | .enter _ _ _ _ _ s | .openAny _ _ _ _ s | .anyHold _ _ _ _ _ s => 1 + statementCount s
   | .case _ _ arms => 1 + armsCount arms
   | .casePlace _ _ _ arms => 1 + placeArmsCount arms
   | .join _ _ _ body rest | .loop _ _ _ _ _ _ body rest =>
@@ -690,6 +692,10 @@ partial def tyKey : Kernel.Ty → String
   | .never => "never"
   | .param n => s!"param {n}"
   | .logical _ => "logical"
+  | .any bs ls body =>
+    let b := bs.map fun (bounds, m) => s!"{m} (" ++ ", ".intercalate (bounds.map fun (I, as) =>
+      I ++ " (" ++ ", ".intercalate (as.map tyKey) ++ ")") ++ ")"
+    s!"any ({", ".intercalate b}) {ls.length} ({tyKey body})"
 
 def u64R : RTy := .int 64 false
 def u64C (n : Nat) : IOperand := .integer 64 false n
@@ -1313,6 +1319,7 @@ partial def place : Place KTm KTy → LM PlaceL
     let some v := vs.findIdx? (·.1 == variant)
       | throwE (unsupported "a variant its enum does not declare")
     pure (.payload path v vs[v]!.2)
+  | .anyPayload _ => throwE (unsupported "a trait value")
 
 partial def field (path : Path) (t : Kernel.Ty) (f : String) : LM PlaceL := do
   let (tys, i) ← match t with
@@ -1931,6 +1938,7 @@ def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
       | throwE (unsupported "the length of a place that is not whole")
     let .int w _ _ := t | throwE (unsupported "a length that is not an integer")
     pure (some (.len path.ir w))
+  | .anyMk .. => throwE (unsupported "a trait value")
 
 /-- Write operand `o` of type `t` at `off` bytes past the address in `l`. -/
 def writePart (l : Nat) (off : IOperand) (t : Kernel.Ty) (o : Operand KTm KTy) : LM Unit := do
@@ -2261,6 +2269,9 @@ partial def step : Stmt KTm KTy → LM Unit
   -- Unreachable (its proof of `False`): it runs as an abort would, which
   -- no run reaches.
   | .absurd _ => emit .abort
+  | .openAny .. => throwE (unsupported "a trait value")
+  -- a step: nothing at run time
+  | .anyHold _ _ _ _ _ rest => chain rest
 
 /-- `case o of ..` where `o` is dynamic, its address in `l`: an `if` on its
 tag per arm, each arm's names bound to its payload's places. The arms are

@@ -17,7 +17,7 @@ fn helper<T: ?Discard>(x: T) -> T { x }
 pub logic fn retain<key: Nat>(other: Nat) -> Nat { key }
 
 pub logic fn expose<key: Nat>(other: Nat) -> @(retain<key>(other) === key) {
-    rewrite retain<key>(other) => key using unfold!(retain<key>(other));
+    rewrite retain<key>(other) => key using prove!(retain<key>(other) === unfold!(retain<key>(other)));
     _
 }
 

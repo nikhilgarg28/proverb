@@ -60,7 +60,34 @@ inductive Ty where
   | proof
   /-- `A -> B`, a logical function -/
   | arrow (a b : Ty)
+  /-- `Any<|S: B, ..| -> Body>` (`gen.any.type`): its binders, each a
+  `hidden` or a `hiddenValue`, in order, and its body, in which a binder is
+  a `bound`. Bounds are sorted, so two equal trait value types are one
+  type. -/
+  | any (binders : List Ty) (body : Ty)
+  /-- A type binder of a trait value type: its bound's traits (`trait`),
+  sorted by declaration, then its associated-type equalities (`equal`), and
+  its classes (`hiddenLinear`, `hiddenCopy`, `hiddenLogical`). -/
+  | hidden (entries : List Ty) (flags : Nat)
+  /-- A logical binder of a trait value type, with its type. -/
+  | hiddenValue (t : Ty)
+  /-- A trait of a binder's bound, with its arguments after the receiver,
+  which is the binder. Only in a `hidden`'s list. -/
+  | trait (key : String) (args : List Ty)
+  /-- `<S as Tr>::N = U` in a binder's bound. Only in a `hidden`'s list. -/
+  | equal (a b : Ty)
+  /-- A binder of a trait value type in its body or bounds: how many trait
+  value types out from the innermost one around it, and its position
+  there. -/
+  | bound (depth i : Nat)
   deriving BEq, Inhabited, Repr
+
+/-- A type binder's bound includes `?Discard`. -/
+def hiddenLinear : Nat := 1
+/-- A type binder's bound includes `Copy`. -/
+def hiddenCopy : Nat := 2
+/-- A type binder's bound includes `Logical`. -/
+def hiddenLogical : Nat := 4
 
 def unit : Ty := .tuple []
 
@@ -116,8 +143,19 @@ partial def Ty.text : Ty → String
   | .prop => "Prop"
   | .proof => "proof"
   | .arrow a b => s!"({a.text} -> {b.text})"
+  | .any bs body => "Any<|" ++ ", ".intercalate (bs.map Ty.text) ++ "| -> " ++ body.text ++ ">"
+  | .hidden es flags =>
+    let named := [(hiddenLinear, "linear"), (hiddenCopy, "copy"), (hiddenLogical, "logical")]
+    let parts := es.map Ty.text ++ (named.filter (fun (bit, _) => flags &&& bit != 0)).map (·.2)
+    "hidden(" ++ " + ".intercalate parts ++ ")"
+  | .hiddenValue t => "value " ++ t.text
+  | .trait k [] => "trait " ++ k
+  | .trait k as => "trait " ++ k ++ "<" ++ ", ".intercalate (as.map Ty.text) ++ ">"
+  | .equal a b => a.text ++ " = " ++ b.text
+  | .bound d i => s!"bound {d}.{i}"
 
-/-- Replace each parameter by its argument. -/
+/-- Replace each parameter by its argument. A binder is not a parameter:
+only the parameters around a trait value type are replaced. -/
 partial def Ty.subst (args : Array Ty) : Ty → Ty
   | .param i => args[i]?.getD .error
   | .tuple ts => .tuple (ts.map (Ty.subst args))
@@ -128,9 +166,71 @@ partial def Ty.subst (args : Array Ty) : Ty → Ty
   | .ptr t => .ptr (t.subst args)
   | .snap t => .snap (t.subst args)
   | .arrow a b => .arrow (a.subst args) (b.subst args)
+  | .any bs body => .any (bs.map (Ty.subst args)) (body.subst args)
+  | .hidden es flags => .hidden (es.map (Ty.subst args)) flags
+  | .hiddenValue t => .hiddenValue (t.subst args)
+  | .trait k as => .trait k (as.map (Ty.subst args))
+  | .equal a b => .equal (a.subst args) (b.subst args)
   | t => t
 
-/-! ## What resolution made of each name -/
+/-- `t` with each binder `depth` or more trait value types out moved `by`
+further out. -/
+partial def Ty.shift (by_ : Nat) (cutoff : Nat := 0) : Ty → Ty
+  | .bound d i => if d ≥ cutoff then .bound (d + by_) i else .bound d i
+  | .tuple ts => .tuple (ts.map (Ty.shift by_ cutoff))
+  | .array t n => .array (t.shift by_ cutoff) n
+  | .slice t => .slice (t.shift by_ cutoff)
+  | .adt k as => .adt k (as.map (Ty.shift by_ cutoff))
+  | .assoc k m as => .assoc k m (as.map (Ty.shift by_ cutoff))
+  | .ptr t => .ptr (t.shift by_ cutoff)
+  | .snap t => .snap (t.shift by_ cutoff)
+  | .arrow a b => .arrow (a.shift by_ cutoff) (b.shift by_ cutoff)
+  | .any bs body => .any (bs.map (Ty.shift by_ (cutoff + 1))) (body.shift by_ (cutoff + 1))
+  | .hidden es flags => .hidden (es.map (Ty.shift by_ cutoff)) flags
+  | .hiddenValue t => .hiddenValue (t.shift by_ cutoff)
+  | .trait k as => .trait k (as.map (Ty.shift by_ cutoff))
+  | .equal a b => .equal (a.shift by_ cutoff) (b.shift by_ cutoff)
+  | t => t
+
+/-- `t`, a part of a trait value type, with that type's binders, `depth`
+trait value types out, replaced by the witnesses. -/
+partial def Ty.instantiate (witnesses : Array Ty) (depth : Nat := 0) : Ty → Ty
+  | .bound d i =>
+    if d == depth then ((witnesses[i]?).map (Ty.shift depth 0 ·)).getD .error
+    else if d > depth then .bound (d - 1) i else .bound d i
+  | .tuple ts => .tuple (ts.map (Ty.instantiate witnesses depth))
+  | .array t n => .array (t.instantiate witnesses depth) n
+  | .slice t => .slice (t.instantiate witnesses depth)
+  | .adt k as => .adt k (as.map (Ty.instantiate witnesses depth))
+  | .assoc k m as => .assoc k m (as.map (Ty.instantiate witnesses depth))
+  | .ptr t => .ptr (t.instantiate witnesses depth)
+  | .snap t => .snap (t.instantiate witnesses depth)
+  | .arrow a b => .arrow (a.instantiate witnesses depth) (b.instantiate witnesses depth)
+  | .any bs body => .any (bs.map (Ty.instantiate witnesses (depth + 1))) (body.instantiate witnesses (depth + 1))
+  | .hidden es flags => .hidden (es.map (Ty.instantiate witnesses depth)) flags
+  | .hiddenValue t => .hiddenValue (t.instantiate witnesses depth)
+  | .trait k as => .trait k (as.map (Ty.instantiate witnesses depth))
+  | .equal a b => .equal (a.instantiate witnesses depth) (b.instantiate witnesses depth)
+  | t => t
+
+/-- Where binder `i`, `depth` trait value types out, occurs in `t`: outside
+any projection, inside one, and whether `t` has a part this stage does not
+know, which may hold it. -/
+partial def Ty.occurrences (depth i : Nat) (inside : Bool := false) : Ty → Bool × Bool × Bool
+  | .bound d j => if d == depth && j == i then (if inside then (false, true, false) else (true, false, false)) else (false, false, false)
+  | .tuple ts | .adt _ ts | .trait _ ts | .hidden ts _ => all ts depth inside
+  | .assoc _ _ ts => all ts depth true
+  | .array t _ | .slice t | .hiddenValue t | .ptr t | .snap t => t.occurrences depth i inside
+  | .arrow a b | .equal a b => all [a, b] depth inside
+  | .any bs body => all (bs ++ [body]) (depth + 1) inside
+  | .unknown | .error => (false, false, true)
+  | _ => (false, false, false)
+where
+  all (ts : List Ty) (depth : Nat) (inside : Bool) : Bool × Bool × Bool :=
+    ts.foldl (fun (a, b, c) t =>
+      let (x, y, z) := t.occurrences depth i inside
+      (a || x, b || y, c || z)) (false, false, false)
+
 
 /-- What a name refers to, as the compiler's resolver wrote it. -/
 inductive RDef where
@@ -198,6 +298,12 @@ structure Generic where
   inContract : Bool := false
   /-- a trait's `Self` whose trait has `Logical` among its supertraits -/
   logical : Bool := false
+  /-- bounded `Closed` (`gen.any.closed`) -/
+  closed : Bool := false
+  /-- a hidden type taken apart (`gen.any.destructure`): its bound's
+  classes, which it has no bound nodes to write -/
+  copyClass : Bool := false
+  maybeLinear : Bool := false
   deriving Inhabited
 
 /-- Source visibility, read independently of the resolver. -/
@@ -369,14 +475,18 @@ def isModelTrait (w : World) (d : RDef) : Bool := Id.run do
 /-- Logical value indices are not runtime type parameters. The reference's
 current `Ty` representation cannot compare their identities. -/
 partial def hasLogicalIndices (w : World) : Ty → Bool
+  -- the lifetime capability's one argument is its key (`perm Alive(k)`)
+  | .adt "Alive" [_] => true
   | .adt key args =>
     ((w.adts[key]?).map (fun a =>
       let f := w.files[a.file]!.src
       a.generics.any (·.kind == .logical) ||
         (f.child a.node "Params").any fun params => (f.nodes params).any (fun p => f.kind p == "Param"))).getD false ||
       args.any (hasLogicalIndices w)
-  | .tuple parts => parts.any (hasLogicalIndices w)
-  | .array t _ | .slice t | .ptr t | .snap t => hasLogicalIndices w t
+  | .tuple parts | .hidden parts _ | .trait _ parts => parts.any (hasLogicalIndices w)
+  | .any parts body => parts.any (hasLogicalIndices w) || hasLogicalIndices w body
+  | .array t _ | .slice t | .ptr t | .snap t | .hiddenValue t => hasLogicalIndices w t
+  | .equal a b => hasLogicalIndices w a || hasLogicalIndices w b
   | _ => false
 
 /-- Only the declarations in the standard option/result modules receive
@@ -401,7 +511,36 @@ structure TyScope where
   generics : Array Generic
   selfTy : Option Ty
   traitContext : Option TraitApplication := none
+  /-- the binders of the trait value types around, innermost first: each
+  binder's declaring token and, once read, its `hidden` or `hiddenValue` -/
+  binders : List (Array (Nat × Option Ty)) := []
   deriving Inhabited
+
+/-- The binder a token declares among those around: how many trait value
+types out, its position, and its `hidden` once read. -/
+def TyScope.binder (sc : TyScope) (decl : Nat) : Option (Nat × Nat × Option Ty) :=
+  go sc.binders 0
+where
+  go : List (Array (Nat × Option Ty)) → Nat → Option (Nat × Nat × Option Ty)
+    | [], _ => none
+    | names :: rest, depth =>
+      match names.findIdx? (·.1 == decl) with
+      | some i => some (depth, i, names[i]!.2)
+      | none => go rest (depth + 1)
+
+/-- The order of declarations, as the compiler numbers them: by file, then
+by position. -/
+def World.order (w : World) (key : String) : Nat × Nat :=
+  (w.locate key).getD (w.files.size, 0)
+
+/-- Lexicographic order of pairs. -/
+def pairLt (a b : Nat × Nat) : Bool := a.1 < b.1 || (a.1 == b.1 && a.2 < b.2)
+
+/-- A stable insertion sort. -/
+def stableSort {α : Type} (lt : α → α → Bool) (xs : List α) : List α :=
+  xs.foldl (fun acc x =>
+    let (before, after) := acc.span (fun y => !lt x y)
+    before ++ x :: after) []
 
 /-- The built-in logical types: the types of `std::logical` (`mod.std.builtin`).
 A declared logical type says so with `#[derive(Logical)]`. -/
@@ -572,7 +711,13 @@ def genericsOf (w : World) (fi : Nat) (n : Nat) : Array Generic :=
       (f.nodes bs).any fun b => (f.nodes b).any fun p =>
         ((segments f p).1.back?.bind (fun t => tf.names[t]?)).any
           (fun d => logicalBound w d (w.kinds.size + 1))).getD false
-    { generic with kind := if generic.kind == .const then .const else if logical then .logical else .type }
+    -- bounded `Closed`: each argument names nothing of its context
+    -- (`gen.any.closed`)
+    let closed := parameter.any fun p => ((f.child p "Bounds").map fun bs =>
+      (f.nodes bs).any fun b => (f.nodes b).any fun p =>
+        ((segments f p).1.back?.bind (fun t => tf.names[t]?)) == some (.builtin "marker" "Closed")).getD false
+    { generic with kind := if generic.kind == .const then .const else if logical then .logical else .type,
+                   closed }
 
 /-- Candidate identity comes from the source scope, never from the desired output. -/
 private def shortAssociatedCandidates (w : World) (sc : TyScope) (n : Nat)
@@ -599,8 +744,15 @@ private def shortAssociatedCandidates (w : World) (sc : TyScope) (n : Nat)
     | some (.item key) => if !w.adts.contains key then return none
     | some (.builtin "prim" name) =>
       if !(intNames ++ ["bool","char","f32","f64"]).contains name then return none
-    | some (.loc _ "generic") | some .selfType => pure ()
+    | some (.loc _ "generic") | some .selfType | some (.loc _ "binder") => pure ()
     | _ => return none
+    -- `S::Item` for a hidden type: its bound's traits
+    if let some (.loc decl "binder") := tf.names[segs[0]!]? then
+      if let some (depth, i, some (.hidden entries _)) := sc.binder decl then
+        for e in entries do
+          if let .trait key args := e then
+            applications := applications ++
+              [{key, receiver := .bound depth i, arguments := (args.map (·.shift depth 0)).toArray}]
     if let some (.loc decl "generic") := tf.names[segs[0]!]? then
       if let some i := sc.generics.findIdx? (·.decl == decl) then
         for b in sc.generics[i]!.boundNodes do
@@ -715,6 +867,16 @@ def modelMember (w : World) (key : String) : Option String := do
   let m ← (f.nodes items).find? fun m => f.kind m == "TypeItem"
   return f.text (← f.child m "Ident")
 
+def traitGenerics (w : World) (key : String) : Array Generic :=
+  ((w.locate key).map fun (file, decl) => genericsOf w file decl).getD #[]
+
+/-- The associated types a trait declares, by name. -/
+def declaredAssociated (w : World) (key : String) : Array String := Id.run do
+  let some (fi, decl) := w.locate key | return #[]
+  let f := w.files[fi]!.src
+  let members := ((f.child decl "ItemList").map f.nodes).getD #[]
+  return (members.filter (f.kind · == "TypeItem")).filterMap fun m => (f.child m "Ident").map f.text
+
 /-- Read a written type with exact declaration-reading cycle keys. -/
 partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := []) : Ty :=
   let tf := w.files[sc.file]!
@@ -724,7 +886,8 @@ partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := [
   | "PathType" =>
     let (names, generics) := segments f n
     let declaration := (names.back?.bind (fun tok => tf.names[tok]?)).getD .unresolved
-    if standardItem w declaration "perm" "PermItem" "Deed" then
+    if declaration == .builtin "any" "Any" then anyTy w sc n busy
+    else if standardItem w declaration "perm" "PermItem" "Deed" then
       match (argNodes f generics).toList, f.child n "ValueArgs" with
       | [carrier], some indices =>
         -- The source signature table represents the carrier. The charter
@@ -775,6 +938,108 @@ partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := [
     | _ => .unknown
   | _ => .unknown
 where
+  /-- `Any<|S: B, ..| -> Body>` (`gen.any.type`): one type, whose binders
+  are found by position and whose bounds are sorted, so that two trait
+  value types equal up to renaming are one type. Name resolution has
+  reported a malformed argument (`syntax.any.type`). -/
+  anyTy (w : World) (sc : TyScope) (n : Nat) (busy : List String) : Ty := Id.run do
+    let f := w.files[sc.file]!.src
+    let some written := (segments f n).2 | return .unknown
+    let found : Option Nat := match (f.nodes written).toList with
+      | [one] => if f.kind one == "ClosureType" then some one else none
+      | _ => none
+    let some form := found | return .unknown
+    let params := (f.nodes form).filter (f.kind · == "Param")
+    let names := params.filterMap (f.child · "Ident")
+    let afterArrow := (f.children form).toList.dropWhile (f.kind · != "Arrow")
+    let some body := afterArrow.find? (fun c => isType (f.kind c)) | return .unknown
+    if names.size != params.size || names.isEmpty then return .unknown
+    let mut inner : Array (Nat × Option Ty) := names.map (·, none)
+    let mut binders : Array Ty := #[]
+    for i in [:params.size] do
+      let here := { sc with binders := inner :: sc.binders }
+      let h := hiddenTy w here params[i]! i busy
+      inner := inner.set! i (names[i]!, some h)
+      binders := binders.push h
+    let bodyTy := readTy w { sc with binders := inner :: sc.binders } body busy
+    for i in [:binders.size] do
+      if let .hiddenValue _ := binders[i]! then continue
+      let (outside, _, unknown) := bodyTy.occurrences 0 i
+      -- a part this stage does not know may hold it
+      if !outside && !unknown then return .error
+    return .any binders.toList bodyTy
+  /-- One binder of a trait value type, at position `i`: a `hidden` type
+  with its sorted bound, or a `hiddenValue` when a bound is a logical
+  type. -/
+  hiddenTy (w : World) (sc : TyScope) (p i : Nat) (busy : List String) : Ty := Id.run do
+    let tf := w.files[sc.file]!
+    let f := tf.src
+    let nodes : Array Nat := match f.child p "Bounds" with
+      | some bs => (f.nodes bs).filter (f.kind · == "Bound")
+      | none => #[p]
+    let mut flags := 0
+    for b in nodes do
+      let some path := f.child b "PathType" | continue
+      let d := ((segments f path).1.back?.bind (tf.names[·]?)).getD .unresolved
+      if logicalStdDef d || logicalBound w d (w.kinds.size + 1) then
+        return .hiddenValue (readTy w sc path busy)
+      match d with
+      | .builtin _ "Copy" | .planned _ "Copy" => flags := flags ||| hiddenCopy
+      | .builtin _ "Discard" | .planned _ "Discard" =>
+        if f.has b "Question" then flags := flags ||| hiddenLinear
+      | .builtin _ "Logical" | .planned _ "Logical" => flags := flags ||| hiddenLogical
+      | _ => pure ()
+    let receiver := Ty.bound 0 i
+    let mut traits : Array (String × List Ty) := #[]
+    let mut fixed : Array ((Nat × Nat) × Nat × Ty) := #[]
+    for b in nodes do
+      let some path := f.child b "PathType" | continue
+      let (segs, args) := segments f path
+      let some (.item key) := (segs.back?.bind (tf.names[·]?)) | continue
+      if w.kinds[key]? != some "TraitItem" then continue
+      let parameters := traitGenerics w key
+      let mut arguments : Array Ty := (argNodes f args).mapIdx fun k a =>
+        if (parameters[k]?).any (·.kind == .logical) then
+          match (segments f a).1.back?.bind (tf.names[·]?) with
+          | some (.loc d "binder") => match sc.binder d with
+            | some (depth, j, _) => .bound depth j
+            | none => .unknown
+          | some (.loc d "generic") =>
+            match sc.generics.findIdx? (fun g => g.decl == d && g.kind == .logical) with
+            | some j => .param j
+            | none => .unknown
+          | _ => .unknown
+        else readTy w sc a busy
+      if let some (fi, _) := w.locate key then
+        let selfParam : Generic := {decl := w.files[fi]!.src.elems.size, name := "Self", kind := .type}
+        let scope : TyScope := {file := fi, generics := #[selfParam] ++ parameters, selfTy := some (.param 0)}
+        for k in [arguments.size:parameters.size] do
+          let t := match parameters[k]!.default, parameters[k]!.kind with
+            | some d, .type => (readTy w scope d).subst (#[receiver] ++ arguments)
+            | _, _ => .unknown
+          arguments := arguments.push t
+      traits := traits.push (key, arguments.toList)
+      -- each binding `N = U` fixes one associated type of the trait, once
+      let some written := args | continue
+      let declared := declaredAssociated w key
+      let mut seen : Array String := #[]
+      for c in f.nodes written do
+        if f.kind c != "TypeBinding" then continue
+        let some name := (f.child c "Ident").map f.text | continue
+        let some at_ := declared.findIdx? (· == name) | continue
+        if seen.contains name then continue
+        seen := seen.push name
+        let value := match (f.nodes c).find? (fun t => isType (f.kind t)) with
+          | some t => readTy w sc t busy
+          | none => .unknown
+        let projection := Ty.assoc key name (receiver :: arguments.toList)
+        fixed := fixed.push (w.order key, at_, .equal projection value)
+    let sorted := stableSort (fun (a : String × List Ty) b => pairLt (w.order a.1) (w.order b.1)) traits.toList
+    -- one trait, two times, is reported where the type is checked
+    let unique := sorted.foldl (fun acc t => if acc.any (·.1 == t.1) then acc else acc ++ [t]) []
+    let equalities := stableSort (fun (a : (Nat × Nat) × Nat × Ty) b =>
+      pairLt a.1 b.1 || (a.1 == b.1 && a.2.1 < b.2.1)) fixed.toList
+    return .hidden (unique.map (fun (k, as) => Ty.trait k as) ++ equalities.map (·.2.2)) flags
   /-- The arguments of a reference, with the missing trailing ones taken
   from the parameters' defaults, each read where it is declared with the
   earlier arguments in place (`gen.param.default.type`). -/
@@ -841,9 +1106,14 @@ where
           | some _ => .error
           | none => .unknown
       | .selfType => sc.selfTy.getD .error
-      | .loc d "generic" =>
+      | .loc d "generic" | .loc d "hidden" =>
         match sc.generics.findIdx? (·.decl == d) with
         | some i => if sc.generics[i]!.kind == .const then .unknown else .param i
+        | none => .unknown
+      -- a binder of a trait value type around (`gen.any.type`)
+      | .loc d "binder" =>
+        match sc.binder d with
+        | some (depth, i, _) => .bound depth i
         | none => .unknown
       | .item key =>
         match w.adts[key]? with
@@ -865,6 +1135,35 @@ where
           | _ => .error
       | .unresolved => .error
       | _ => .unknown
+
+/-- Whether the alias `key` stands for a trait value type, through other
+aliases. -/
+def traitValueAlias (w : World) (key : String) : Nat → Bool
+  | 0 => false
+  | fuel + 1 => Id.run do
+    if w.kinds[key]? != some "TypeItem" then return false
+    let some (fi, node) := w.locate key | return false
+    let tf := w.files[fi]!
+    let f := tf.src
+    let some target := (f.nodes node).find? (fun c =>
+      !["Generics", "Vis", "Attr", "Bounds"].contains (f.kind c)) | return false
+    if f.kind target != "PathType" then return false
+    match (segments f target).1.back?.bind (tf.names[·]?) with
+    | some (.builtin "any" "Any") => return true
+    | some (.item next) => return traitValueAlias w next fuel
+    | _ => return false
+
+/-- The form `|S: B, ..| -> Body` of a written `Any<..>`. -/
+def anyFormOf (w : World) (fi n : Nat) : Option Nat := do
+  let tf := w.files[fi]!
+  let f := tf.src
+  guard (f.kind n == "PathType")
+  let last ← (segments f n).1.back?
+  guard (tf.names[last]? == some (.builtin "any" "Any"))
+  let written ← (segments f n).2
+  let [form] := (f.nodes written).toList | none
+  guard (f.kind form == "ClosureType")
+  return form
 
 /-- The names in a written type that are not types (`P0209`): their
 tokens. -/
@@ -892,7 +1191,7 @@ partial def typeErrors (w : World) (fi : Nat) (n : Nat) (scope : Option TyScope 
   let tf := w.files[fi]!
   let f := tf.src
   let mut out := (notTypes w fi n).map ("P0209", ·)
-  let rec walk (n : Nat) : Array (String × Nat) := Id.run do
+  let rec walk (scope : Option TyScope) (n : Nat) : Array (String × Nat) := Id.run do
     let mut acc := #[]
     if f.kind n == "PathType" then
       let (segs, gargs) := segments f n
@@ -921,11 +1220,48 @@ partial def typeErrors (w : World) (fi : Nat) (n : Nat) (scope : Option TyScope 
               ((argNodes f gargs).size != 1 ||
                 ((f.child n "ValueArgs" |>.map f.nodes).getD #[]).size != 2) then
             acc := acc.push ("P0201", n)
+    -- inside a trait value type, its binders are in scope
+    if let some form := anyFormOf w fi n then
+      let params := (f.nodes form).filter (f.kind · == "Param")
+      let names := params.filterMap (f.child · "Ident")
+      let inner := if names.size != params.size then scope else scope.map fun sc => Id.run do
+        let mut binders : Array (Nat × Option Ty) := names.map (·, none)
+        for i in [:params.size] do
+          let h := readTy.hiddenTy w { sc with binders := binders :: sc.binders } params[i]! i []
+          binders := binders.set! i (names[i]!, some h)
+        return { sc with binders := binders :: sc.binders }
+      -- each trait once in a bound, each binder in the body outside a
+      -- projection (`gen.any.type`)
+      if let some sc := inner then
+        for p in params do
+          let keys := (((f.child p "Bounds").map f.nodes).getD #[]).filterMap fun b => do
+            let path ← f.child b "PathType"
+            let .item key ← (segments f path).1.back?.bind (tf.names[·]?) | none
+            guard (w.kinds[key]? == some "TraitItem")
+            return key
+          if keys.toList.any (fun k => keys.toList.count k > 1) then acc := acc.push ("P0254", p)
+        let afterArrow := (f.children form).toList.dropWhile (f.kind · != "Arrow")
+        if let some body := afterArrow.find? (fun c => isType (f.kind c)) then
+          let bodyTy := readTy w sc body
+          let binders := (sc.binders.head?.getD #[])
+          for i in [:binders.size] do
+            if let some (.hiddenValue _) := binders[i]!.2 then continue
+            let (outside, _, unknown) := bodyTy.occurrences 0 i
+            if !outside && !unknown then
+              acc := acc.push ("P0254", body)
+              break
+      for p in params do
+        for b in ((f.child p "Bounds").map f.nodes).getD #[] do
+          for t in f.nodes b do
+            if isType (f.kind t) then acc := acc ++ walk inner t
+      for c in f.nodes form do
+        if isType (f.kind c) then acc := acc ++ walk inner c
+      return acc
     for c in f.nodes n do
       if f.kind c == "GenericArgs" || isType (f.kind c) || f.kind c == "PathSeg" then
-        acc := acc ++ walk c
+        acc := acc ++ walk scope c
     return acc
-  out := out ++ walk n
+  out := out ++ walk scope n
   return out
 
 /-- Explicit coverage boundary for short forms whose relevant candidates this
@@ -946,9 +1282,6 @@ partial def hasInvalidAssociated (w : World) : Ty → Bool
   | .ptr t | .snap t | .slice t | .array t _ => hasInvalidAssociated w t
   | .arrow a b => hasInvalidAssociated w a || hasInvalidAssociated w b
   | _ => false
-
-def traitGenerics (w : World) (key : String) : Array Generic :=
-  ((w.locate key).map fun (file, decl) => genericsOf w file decl).getD #[]
 
 def readTraitArgument (w : World) (sc : TyScope) (parameter : Option Generic) (node : Nat) : Ty :=
   if parameter.any (·.kind == .logical) then Id.run do
@@ -1117,13 +1450,6 @@ def declarationBounds (w : World) (sc : TyScope) (decl : Nat) : Array TraitAppli
       if f.kind b != "Bound" then continue
       if let some a := boundApplication w sc receiver b then out := out.push a
   return out
-
-/-- The associated types a trait declares, by name. -/
-def declaredAssociated (w : World) (key : String) : Array String := Id.run do
-  let some (fi, decl) := w.locate key | return #[]
-  let f := w.files[fi]!.src
-  let members := ((f.child decl "ItemList").map f.nodes).getD #[]
-  return (members.filter (f.kind · == "TypeItem")).filterMap fun m => (f.child m "Ident").map f.text
 
 /-- What a written bound's bindings `Tr<N = U>` fix: the projection of each
 associated type of the trait they name, at `receiver` and the bound's

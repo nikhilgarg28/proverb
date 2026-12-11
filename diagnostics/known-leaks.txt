@@ -100,6 +100,48 @@ ops-using/using-key-escapes.reject.prvb:4 P0300 [word: core] the compiler cannot
 ops-using/using-key-escapes.reject.prvb:4 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 ops-using/using-place-held.reject.prvb:4 P0300 [word: core] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 ops-using/using-place-held.reject.prvb:4 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
+range-loops/for-range-bound-past.reject.prvb:7 P0300 [word: core] the compiler cannot translate this expression to the core yet
+range-loops/for-range-bound-past.reject.prvb:7 P0300 [word: elaboration] the compiler cannot translate this expression to the core yet
+range-loops/not-restated.reject.prvb:14 P0300 [word: core] the compiler cannot translate a proposition-valued logical condition to the core yet
+range-loops/not-restated.reject.prvb:14 P0300 [word: elaboration] the compiler cannot translate a proposition-valued logical condition to the core yet
+range-loops/not-restated.reject.prvb:20 P0300 [word: core] the compiler cannot translate a runtime or unrepresented member in pure logical code to the core yet
+range-loops/not-restated.reject.prvb:20 P0300 [word: elaboration] the compiler cannot translate a runtime or unrepresented member in pure logical code to the core yet
+range-loops/not-restated.reject.prvb:21 P0300 [word: core] the compiler cannot translate unit inputs on this kind of function to the core yet
+range-loops/not-restated.reject.prvb:21 P0300 [word: elaboration] the compiler cannot translate unit inputs on this kind of function to the core yet
+range-loops/not-restated.reject.prvb:std P0300 [word: core] the compiler cannot translate a permission in this typed contract to the core yet
+range-loops/not-restated.reject.prvb:std P0300 [word: core] the compiler cannot translate this logical witness receiver to the core yet
+range-loops/not-restated.reject.prvb:std P0300 [word: elaboration] the compiler cannot translate a permission in this typed contract to the core yet
+range-loops/not-restated.reject.prvb:std P0300 [word: elaboration] the compiler cannot translate this logical witness receiver to the core yet
+range-loops/range-ends-differ.reject.prvb:6 P0300 [word: core] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
+range-loops/range-ends-differ.reject.prvb:6 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
+range-loops/range-inclusive-value.reject.prvb:6 P0300 [word: core] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
+range-loops/range-inclusive-value.reject.prvb:6 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
+range-loops/restated-generic.reject.prvb:7 P0300 [word: core] the compiler cannot translate a permission in this typed contract to the core yet
+range-loops/restated-generic.reject.prvb:7 P0300 [word: elaboration] the compiler cannot translate a permission in this typed contract to the core yet
+range-loops/restated-generic.reject.prvb:std P0300 [word: core] the compiler cannot translate a permission in this typed contract to the core yet
+range-loops/restated-generic.reject.prvb:std P0300 [word: core] the compiler cannot translate this logical witness receiver to the core yet
+range-loops/restated-generic.reject.prvb:std P0300 [word: elaboration] the compiler cannot translate a permission in this typed contract to the core yet
+range-loops/restated-generic.reject.prvb:std P0300 [word: elaboration] the compiler cannot translate this logical witness receiver to the core yet
+range-loops/restated-stronger.reject.prvb:14 P0300 [word: core] the compiler cannot translate a proposition-valued logical condition to the core yet
+range-loops/restated-stronger.reject.prvb:14 P0300 [word: elaboration] the compiler cannot translate a proposition-valued logical condition to the core yet
+range-loops/restated-stronger.reject.prvb:20 P0300 [word: core] the compiler cannot translate a runtime or unrepresented member in pure logical code to the core yet
+range-loops/restated-stronger.reject.prvb:20 P0300 [word: elaboration] the compiler cannot translate a runtime or unrepresented member in pure logical code to the core yet
+range-loops/restated-stronger.reject.prvb:21 P0300 [word: core] the compiler cannot translate unit inputs on this kind of function to the core yet
+range-loops/restated-stronger.reject.prvb:21 P0300 [word: elaboration] the compiler cannot translate unit inputs on this kind of function to the core yet
+range-loops/restated-stronger.reject.prvb:std P0300 [word: core] the compiler cannot translate a permission in this typed contract to the core yet
+range-loops/restated-stronger.reject.prvb:std P0300 [word: core] the compiler cannot translate this logical witness receiver to the core yet
+range-loops/restated-stronger.reject.prvb:std P0300 [word: elaboration] the compiler cannot translate a permission in this typed contract to the core yet
+range-loops/restated-stronger.reject.prvb:std P0300 [word: elaboration] the compiler cannot translate this logical witness receiver to the core yet
+range-loops/within-unproved.reject.prvb:14 P0300 [word: core] the compiler cannot translate a proposition-valued logical condition to the core yet
+range-loops/within-unproved.reject.prvb:14 P0300 [word: elaboration] the compiler cannot translate a proposition-valued logical condition to the core yet
+range-loops/within-unproved.reject.prvb:22 P0300 [word: core] the compiler cannot translate a proposition-valued logical condition to the core yet
+range-loops/within-unproved.reject.prvb:22 P0300 [word: elaboration] the compiler cannot translate a proposition-valued logical condition to the core yet
+range-loops/within-unproved.reject.prvb:24 P0300 [word: core] the compiler cannot translate unit inputs on this kind of function to the core yet
+range-loops/within-unproved.reject.prvb:24 P0300 [word: elaboration] the compiler cannot translate unit inputs on this kind of function to the core yet
+range-loops/within-unproved.reject.prvb:std P0300 [word: core] the compiler cannot translate a permission in this typed contract to the core yet
+range-loops/within-unproved.reject.prvb:std P0300 [word: core] the compiler cannot translate this logical witness receiver to the core yet
+range-loops/within-unproved.reject.prvb:std P0300 [word: elaboration] the compiler cannot translate a permission in this typed contract to the core yet
+range-loops/within-unproved.reject.prvb:std P0300 [word: elaboration] the compiler cannot translate this logical witness receiver to the core yet
 static-class/static-linear.reject.prvb:7 P0300 [word: core] the compiler cannot translate a static to the core yet
 static-class/static-linear.reject.prvb:7 P0300 [word: elaboration] the compiler cannot translate a static to the core yet
 static-mut/static-mut-initial-value.reject.prvb:6 P0300 [word: core] the compiler cannot translate a static to the core yet
@@ -166,6 +208,22 @@ types-param/linear-in-unmarked-param.reject.prvb:8 P0300 [word: core] the compil
 types-param/linear-in-unmarked-param.reject.prvb:8 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 types-param/param-used-twice.reject.prvb:5 P0300 [word: core] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 types-param/param-used-twice.reject.prvb:5 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
+unfold-term/no-silent-open.reject.prvb:7 P0300 [word: core] the compiler cannot translate this runtime snapshot type to the core yet
+unfold-term/no-silent-open.reject.prvb:7 P0300 [word: elaboration] the compiler cannot translate this runtime snapshot type to the core yet
+unfold-term/open-through-callee.reject.prvb:12 P0300 [word: core] the compiler cannot translate this runtime snapshot type to the core yet
+unfold-term/open-through-callee.reject.prvb:12 P0300 [word: elaboration] the compiler cannot translate this runtime snapshot type to the core yet
+unfold-term/restate-wrong-application.reject.prvb:14 P0300 [word: core] the compiler cannot translate a proposition-valued logical condition to the core yet
+unfold-term/restate-wrong-application.reject.prvb:14 P0300 [word: elaboration] the compiler cannot translate a proposition-valued logical condition to the core yet
+unfold-term/restate-wrong-application.reject.prvb:20 P0300 [word: core] the compiler cannot translate a runtime or unrepresented member in pure logical code to the core yet
+unfold-term/restate-wrong-application.reject.prvb:20 P0300 [word: elaboration] the compiler cannot translate a runtime or unrepresented member in pure logical code to the core yet
+unfold-term/restate-wrong-application.reject.prvb:21 P0300 [word: core] the compiler cannot translate unit inputs on this kind of function to the core yet
+unfold-term/restate-wrong-application.reject.prvb:21 P0300 [word: elaboration] the compiler cannot translate unit inputs on this kind of function to the core yet
+unfold-term/restate-wrong-application.reject.prvb:std P0300 [word: core] the compiler cannot translate a permission in this typed contract to the core yet
+unfold-term/restate-wrong-application.reject.prvb:std P0300 [word: core] the compiler cannot translate this logical witness receiver to the core yet
+unfold-term/restate-wrong-application.reject.prvb:std P0300 [word: elaboration] the compiler cannot translate a permission in this typed contract to the core yet
+unfold-term/restate-wrong-application.reject.prvb:std P0300 [word: elaboration] the compiler cannot translate this logical witness receiver to the core yet
+unfold-term/signature-one-layer.reject.prvb:10 P0300 [word: core] the compiler cannot translate this runtime snapshot type to the core yet
+unfold-term/signature-one-layer.reject.prvb:10 P0300 [word: elaboration] the compiler cannot translate this runtime snapshot type to the core yet
 values-alias/alias-root-read-in-proof.reject.prvb:4 P0300 [word: core] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 values-alias/alias-root-read-in-proof.reject.prvb:4 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 values-alias/alias-root-used.reject.prvb:4 P0300 [word: core] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet

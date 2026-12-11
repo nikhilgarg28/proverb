@@ -1,0 +1,16 @@
+{
+  "question": "Are two trait value types with different bounds different types in the core?",
+  "spec": [
+    "core.any.type",
+    "gen.any.type"
+  ],
+  "rfc": "0022",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\ntrait Tag { fn tag(&self) -> u32; }\n\nfn widen(d: Any<|S: Show| -> Box<S>>) -> Any<|S: Show + Tag| -> Box<S>> { d }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "expected `Any<|S: Show + Tag| -> Box<S>>`"
+  }
+}
