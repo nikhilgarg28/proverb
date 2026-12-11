@@ -3407,14 +3407,18 @@ fn lower(
         // a tuple's model (`model_of_ty`): the tuple of its components'
         // models, a component whose model type is its snapshot type kept
         // as it is
-        Tm::Model { t: inner, r } if matches!(&**r, Tm::ShapeTy { s: Shape::Record { .. } }) => {
+        Tm::Model { t: inner, r } if matches!(&**r, Tm::ShapeTy { s: Shape::Record { name, .. } } if name == "()") =>
+        {
             let Tm::ShapeTy {
                 s: s @ Shape::Record { fields, .. },
             } = &**r
             else {
                 unreachable!()
             };
-            let Shape::Record { fields: sources, .. } = shape_of(l, bound, inner)? else {
+            let Shape::Record {
+                fields: sources, ..
+            } = shape_of(l, bound, inner)?
+            else {
                 return Err("the model of a tuple of a value that is not a tuple".into());
             };
             if sources.len() != fields.len() {
