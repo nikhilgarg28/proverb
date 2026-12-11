@@ -3922,25 +3922,11 @@ pub fn emit_adt(
         adt.file,
     );
     let path = e.path(item_path(resolved, item));
-    let mut type_params = Vec::new();
-    for g in &adt.generics {
-        if g.kind != GenericKind::Type {
-            return unsupported(decl, "a declaration with a logical or const parameter");
-        }
-        let default = match sigs.defaults.get(&(adt.file, g.decl)) {
-            Some(&ty) => Some(e.ty(decl, ty)?),
-            None => None,
-        };
-        type_params.push(t::TyParam {
-            name: g.name.clone(),
-            bounds: Vec::new(),
-            default,
-            maybe_linear: g.maybe_linear,
-            copy: g.copy,
-        });
-    }
-    if !adt.bounds.is_empty() {
-        return unsupported(decl, "a declaration with bounds on its parameters");
+    // each parameter with the bounds whose receiver it is (`Asset<C:
+    // Charter>`); a bound on another type has no place in a type's tree
+    let (type_params, wheres) = e.type_params(decl, &adt.generics, &adt.bounds, false)?;
+    if !wheres.is_empty() {
+        return unsupported(decl, "a type whose `where` bounds are on other types");
     }
     let kind = match adt.kind {
         crate::items::AdtKind::Struct => {
