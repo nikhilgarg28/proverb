@@ -11,9 +11,6 @@ impl std::lifetime::State	uses: it uses `std::lifetime::State::end_frame`, which
 impl std::ops::impl#ab6868c8	uses: it uses `std::ops::impl#ab6868c8::fail`, which is not covered
 impl std::ops::impl#a0950f3d	elaboration: a logical member at a type without a model is not supported yet
 impl std::option::Option	uses: it uses `std::option::Option::get`, which is not covered
-impl std::option::impl#2b461ac0	uses: it uses `std::option::impl#2b461ac0::eq`, which is not covered
-impl std::option::impl#f1b69f68	uses: it needs `std::option::impl#2b461ac0`, its type's implementation of a supertrait, which is not covered
-impl std::option::impl#2b489b6c	uses: it needs `std::option::impl#2b461ac0`, its type's implementation of a supertrait, which is not covered
 impl std::option::impl#c52c4bda	uses: it uses `std::option::impl#c52c4bda::cmp`, which is not covered
 impl std::perm::impl#732b7a33	typed trees: a declaration with a logical or const parameter
 impl std::prim::impl#c8a5a79e	uses: it uses `std::prim::impl#c8a5a79e::rotate_left`, which is not covered
@@ -100,9 +97,6 @@ impl std::prim::impl#de4daee2	uses: it uses `std::prim::impl#de4daee2::not_value
 impl std::prim::impl#68b25713	uses: it uses `std::prim::impl#68b25713::rotate_left`, which is not covered
 impl std::prim::impl#e0ac0fc6	uses: it uses `std::prim::impl#e0ac0fc6::not`, which is not covered
 impl std::prim::impl#702bfc04	uses: it uses `std::prim::impl#702bfc04::not_value_eq`, which is not covered
-impl std::result::impl#e3c51575	uses: it uses `std::result::impl#e3c51575::eq`, which is not covered
-impl std::result::impl#e5cb02b8	uses: it needs `std::result::impl#e3c51575`, its type's implementation of a supertrait, which is not covered
-impl std::result::impl#bf4d4965	uses: it needs `std::result::impl#e3c51575`, its type's implementation of a supertrait, which is not covered
 impl std::result::impl#d61a4844	uses: it uses `std::result::impl#d61a4844::cmp`, which is not covered
 fn std::lifetime::read	typed trees: a declaration with a logical or const parameter
 fn std::lifetime::Ref::get	typed trees: a declaration with a logical or const parameter
@@ -128,7 +122,6 @@ fn std::ops::impl#ab6868c8::fail	the chapter 13 checker: std::ops::impl#ab6868c8
 fn std::ops::impl#a0950f3d::weaken	uses: it uses `std::ops::impl#a0950f3d`, which is not covered
 fn std::ops::impl#a0950f3d::fail	uses: it uses `std::ops::impl#a0950f3d`, which is not covered
 fn std::option::Option::get	typed trees: an accessor
-fn std::option::impl#2b461ac0::eq	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::option::impl#c52c4bda::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::perm::impl#732b7a33::create	typed trees: a type this stage does not check yet
 fn std::perm::impl#732b7a33::validate	typed trees: a type of the standard library's permissions
@@ -358,5 +351,4 @@ fn std::prim::impl#68b25713::from_ne_bytes	elaboration: the model of a value of 
 fn std::prim::impl#68b25713::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#e0ac0fc6::not	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#702bfc04::not_value_eq	uses: it uses `std::prim::impl#e0ac0fc6`, which is not covered
-fn std::result::impl#e3c51575::eq	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::result::impl#d61a4844::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
