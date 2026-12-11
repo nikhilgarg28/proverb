@@ -350,9 +350,13 @@ pub fn with_std_for_target(
     mut sources: Vec<PackageSource>,
     target: proverb_target::Target,
 ) -> Vec<PackageSource> {
+    // The standard library first: its packages, modules, files and items
+    // then have the same ids in every program, whatever is loaded beside
+    // it, so what is found of it can be reused.
     if !sources.iter().any(|s| s.standard) {
-        sources.push(standard());
+        sources.insert(0, standard());
     }
+    sources.sort_by_key(|s| !s.standard);
     for p in sources.iter_mut().filter(|p| p.standard) {
         if p.files.iter().any(|(path, text)| {
             path == "lib.prvb" && text.starts_with("// Module roots of the standard crate.")

@@ -6,7 +6,7 @@ use crate::manifest::Resolution;
 use crate::package_graph::PackageGraph;
 use crate::pipeline::{self, Failure, Loaded, PackageInput, Result};
 use crate::timings::Timings;
-use proverb_resolve::{PackageId, Resolved};
+use proverb_resolve::Resolved;
 use proverb_syntax::{Kind, Node, Span, parse_module};
 use proverb_types::Checked;
 use std::io::Read;
@@ -162,7 +162,7 @@ pub fn discovery_key(resolved: &Resolved, wrappers: &ReportWrappers) -> [u8; 32]
     let mut key = blake3::Hasher::new();
     let world = &resolved.world;
     for (i, file) in world.files.iter().enumerate() {
-        if world.module(file.module).package != PackageId(0) {
+        if world.module(file.module).package != world.root_package() {
             continue;
         }
         for item in file
@@ -203,7 +203,7 @@ pub fn discover(
         .files
         .iter()
         .enumerate()
-        .filter(|(_, f)| world.module(f.module).package == PackageId(0))
+        .filter(|(_, f)| world.module(f.module).package == world.root_package())
     {
         for node in file
             .parsed
