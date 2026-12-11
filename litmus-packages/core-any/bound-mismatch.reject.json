@@ -7,13 +7,13 @@
   "rfc": "0022",
   "entry": "app",
   "files": {
-    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\ntrait Tag { fn tag(&self) -> u32; }\n\nfn widen(d: Any<|S: Show| Box<S>>) -> Any<|S: Show + Tag| Box<S>> { d }\n"
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\ntrait Tag { fn tag(&self) -> u32; }\n\nfn widen(d: Any<|S: Show| -> Box<S>>) -> Any<|S: Show + Tag| -> Box<S>> { d }\n"
   },
   "unparsed": {
-    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern) is not implemented; this is paper source for RFC 0022's core rules. `Box`, `BoxIn`, `Book` and `abandon` are as RFC 0012 assumes."
+    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| -> Body>`, its constructor and destructuring pattern) is not implemented; this is paper source for RFC 0022's core rules. `Box`, `BoxIn`, `Book` and `abandon` are as RFC 0012 assumes."
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "expected `Any<|S: Show + Tag| Box<S>>`"
+    "contains": "expected `Any<|S: Show + Tag| -> Box<S>>`"
   }
 }

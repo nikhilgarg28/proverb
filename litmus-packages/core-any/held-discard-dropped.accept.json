@@ -7,9 +7,6 @@
   "rfc": "0022",
   "entry": "app",
   "files": {
-    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\n\nlogic fn forget(h: Any<|S: Show| Held<Ptr<S>>>) {}\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern) is not implemented; this is paper source for RFC 0022's core rules. `Box`, `abandon` and `Held` are as RFC 0012 assumes."
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\n\nlogic fn forget(h: Any<|S: Show| -> Held<Ptr<S>>>) {}\n"
   }
 }

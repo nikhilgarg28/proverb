@@ -7,10 +7,7 @@
   "rfc": "0022",
   "entry": "app",
   "files": {
-    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\ntype AnyShow = Any<|S: Show| Box<S>>;\n\nfn same(a: &AnyShow, b: &AnyShow)\n    gives(@(model(a) === model(b)))\n{}\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern) is not implemented; this is paper source for RFC 0022's core rules. `Box`, `abandon` and `Held` are as RFC 0012 assumes."
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\ntype AnyShow = Any<|S: Show| -> Box<S>>;\n\nfn same(a: &AnyShow, b: &AnyShow)\n    gives(@(model(a) === model(b)))\n{}\n"
   },
   "error": {
     "path": "app/main.prvb",

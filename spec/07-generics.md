@@ -160,7 +160,7 @@ rule introduces neither type-parameterized associated types nor Try semantics.
 
 r[gen.no-dyn]
 A trait is not a type. The trait values are the values of the types
-`Any<|S: B| Body>` ([gen.any.type](23-trait-values.md)).
+`Any<|S: B| -> Body>` ([gen.any.type](23-trait-values.md)).
 
 ## Compilation of generics
 

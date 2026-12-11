@@ -6,9 +6,9 @@
   "rfc": "0012",
   "entry": "app",
   "files": {
-    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\ntype Node<a: AllocId> = Any<|S: Show| BoxIn<a, S>>;\n\nlogic fn dissolve_node<a: AllocId>(h: Held<Node<a>>, book: &mut Book<a>)\n    gives(@(final(book).outstanding() + 1 === book.outstanding()))\n{\n    let Any::<S>(b) = h;\n    let inner = abandon(b.ptr) # (b.cell);\n    book.free(b.block, as_bytes(..));\n}\n"
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\ntype Node<a: AllocId> = Any<|S: Show| -> BoxIn<a, S>>;\n\nlogic fn dissolve_node<a: AllocId>(h: Held<Node<a>>, book: &mut Book<a>)\n    gives(@(final(book).outstanding() + 1 === book.outstanding()))\n{\n    let Any::<S>(b) = h;\n    let inner = abandon(b.ptr) # (b.cell);\n    book.free(b.block, as_bytes(..));\n}\n"
   },
   "unparsed": {
-    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern, tuple-struct construction) is not implemented; this is paper source. `BoxIn`, `Book`, `abandon` and `Dissolve` are as in chapter 9 and design/allocators.md."
+    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| -> Body>`, its constructor and destructuring pattern, tuple-struct construction) is not implemented; this is paper source. `BoxIn`, `Book`, `abandon` and `Dissolve` are as in chapter 9 and design/allocators.md."
   }
 }
