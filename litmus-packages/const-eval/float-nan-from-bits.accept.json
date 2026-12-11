@@ -1,0 +1,12 @@
+{
+  "question": "May a constant hold a NaN that `from_bits` made from written bits?",
+  "spec": [
+    "const.eval.supplied"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "const QUIET: f32 = f32::from_bits(2143289344);\n"
+  }
+}

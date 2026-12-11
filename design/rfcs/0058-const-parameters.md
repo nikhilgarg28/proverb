@@ -50,8 +50,8 @@ accepted), 0044 (finding implementations; accepted), 0051 (module specs;
 accepted), 0056 (recorded dependencies; accepted), 0003 (`Abort`; a draft
 on main) and 0016 (macros; proposed). It changes no grammar.
 
-Nothing here is implemented. The 97 package cases are paper source: the
-repository check parses 95 of them, two wait for the parser of RFC 0051,
+Nothing here is implemented. The 102 package cases are paper source: the
+repository check parses 100 of them, two wait for the parser of RFC 0051,
 and nothing has run any of them. The evaluator
 exists on the macros build branch (PR 174) and is compared there with its
 Lean model and the backends; it has never evaluated a constant.
@@ -174,14 +174,34 @@ in signatures; it is left as a follow-on (see Alternatives).
 A few functions have no body because the compiler is their body:
 `const.eval.supplied` lists them. They are the core's primitive
 operations on integers, `bool` and `char`, `size_of` and `align_of`, and
-`Static<T>::get`. The list is closed and short on purpose, since each
+`Static<T>::get`, and the float operations named below. The list is
+closed and short on purpose, since each
 entry is code the evaluator and the backends must agree on.
 
-Floats stay as they are: a float constant is a literal, or a copy of
-one. The compiler evaluates no float arithmetic, comparison or
-conversion, because what a float operation gives at run time is still
-open
-([floating-point-runtime-semantics](../../issues/floating-point-runtime-semantics.md)).
+Floats get the narrow form of arithmetic (owner, 2026-12-11, decision
+C10). The compiler evaluates `+`, `-`, `*`, `/`, negation and
+comparisons on `f32` and `f64`, and nothing else on floats. Two things
+make that safe to promise.
+
+- `ops.float.exact` is new, and is a rule about the running program as
+  much as about the compiler: these operations give exactly the IEEE 754
+  result, with no fused multiply-add and no wider intermediate
+  precision, whenever the result is not a NaN. So the value a constant
+  gets is the value the same code would compute at run time, bit for
+  bit, on every target. This decides part of
+  [floating-point-runtime-semantics](../../issues/floating-point-runtime-semantics.md);
+  which NaN an operation gives stays open there.
+- An evaluation in which an operation gives a NaN is a compile error
+  (`float-nan.reject`). A NaN's bits are the one thing IEEE 754 does not
+  fix, `to_bits` can observe them, and a proof knows a constant's bits.
+  Rust leaves the same case unspecified and lets a constant and the
+  running program disagree; here the disagreement cannot be written. A
+  NaN made from written bits with `from_bits` is fine: nothing about it
+  is unspecified.
+
+Functions such as square root and the trigonometric ones are not
+supplied. Floats stay opaque in the logic: the rule fixes what is
+computed and gives proofs no law about float arithmetic.
 
 ### What a constant means
 
@@ -554,9 +574,9 @@ is a package case, parsed and never run, except the two of
 | `const.expr` | `litmus-packages/const-eval/abort-held.accept.json`, `litmus-packages/const-eval/call.accept.json`, `litmus-packages/const-eval/closed-in-generic-impl.accept.json`, `litmus-packages/const-eval/control-flow.accept.json`, `litmus-packages/const-eval/handle-from-call.reject.json`, `litmus-packages/const-eval/handle-from-computed-constant.accept.json`, `litmus-packages/const-eval/names-generic-parameter.reject.json`, `litmus-packages/const-eval/names-parameter.reject.json`, `litmus-packages/const-eval/needs-heap.reject.json`, `litmus-packages/const-eval/self-of-generic-impl.reject.json`, `litmus-packages/const-eval/static-handle.accept.json`, `litmus-packages/const-eval/static-initializer.accept.json`, `litmus-packages/const-eval/static-mut-initializer.accept.json`, `litmus-packages/const-eval/static-mut-literal-form.accept.json`, `litmus-packages/const-eval/static-mut-not-literal.reject.json`, `litmus-packages/const-eval/static-read.reject.json`, `litmus-packages/const-params/arithmetic-in-block.reject.json`, `litmus-packages/const-params/arithmetic-in-length.reject.json`, `litmus-packages/const-params/in-constant.reject.json` |
 | `const.eval` | `litmus-packages/const-eval/abort-held.accept.json`, `litmus-packages/const-eval/aborts.reject.json`, `litmus-packages/const-eval/false-assumption.reject.json` |
 | `const.eval.code` | `litmus-packages/const-eval/cross-package.accept.json`, `litmus-packages/const-eval/for-loop.accept.json`, `litmus-packages/const-eval/foreign.reject.json`, `litmus-packages/const-eval/trusted-lemma.accept.json`, `litmus-packages/const-eval/untaken-branch.reject.json` |
-| `const.eval.supplied` | `litmus-packages/const-eval/float-arithmetic.reject.json`, `litmus-packages/const-eval/float-literal.accept.json`, `litmus-packages/const-eval/float-moved.accept.json`, `litmus-packages/const-eval/size-of.accept.json`, `litmus-packages/const-eval/static-get.accept.json` |
+| `const.eval.supplied` | `litmus-packages/const-eval/float-arithmetic.accept.json`, `litmus-packages/const-eval/float-comparison.accept.json`, `litmus-packages/const-eval/float-infinity.accept.json`, `litmus-packages/const-eval/float-literal.accept.json`, `litmus-packages/const-eval/float-moved.accept.json`, `litmus-packages/const-eval/float-nan-from-bits.accept.json`, `litmus-packages/const-eval/float-nan.reject.json`, `litmus-packages/const-eval/size-of.accept.json`, `litmus-packages/const-eval/static-get.accept.json` |
 | `const.eval.bounds` | `litmus-packages/const-eval/too-deep.reject.json`, `litmus-packages/const-eval/too-many-steps.reject.json`, `litmus-packages/const-eval/within-bounds.accept.json`, `litmus-packages/const-eval/zero-sized-elements.reject.json` |
-| `const.eval.value` | `litmus-packages/const-eval/as-literal.accept.json`, `litmus-packages/const-eval/contract-not-known.reject.json`, `litmus-packages/const-eval/fact-by-lemma.accept.json`, `litmus-packages/const-eval/static-mut-not-literal.reject.json` |
+| `const.eval.value` | `litmus-packages/const-eval/as-literal.accept.json`, `litmus-packages/const-eval/contract-not-known.reject.json`, `litmus-packages/const-eval/fact-by-lemma.accept.json`, `litmus-packages/const-eval/float-bits-known.accept.json`, `litmus-packages/const-eval/static-mut-not-literal.reject.json` |
 | `const.eval.order` | `litmus-packages/const-eval/cycle-through-body.reject.json`, `litmus-packages/const-eval/cycle-through-contract.reject.json`, `litmus-packages/const-eval/cycle-through-layout.reject.json`, `litmus-packages/const-eval/cycle-through-static.reject.json`, `litmus-packages/const-eval/cycle-two-constants.reject.json`, `litmus-packages/const-eval/order.accept.json` |
 | `types.param.const` | `litmus-packages/const-params/float-type.reject.json`, `litmus-packages/const-params/generic-type.reject.json`, `litmus-packages/const-params/kinds.accept.json`, `litmus-packages/const-params/not-literal.reject.json`, `litmus-packages/const-params/static-str.accept.json`, `litmus-packages/const-params/trait-parameter.accept.json`, `litmus-packages/const-params/unsized-type.reject.json`, `litmus-packages/const-params/user-enum.accept.json` |
 | `types.param.const.value` | `litmus-packages/const-params/assigned.reject.json`, `litmus-packages/const-params/value-in-code.accept.json` |
@@ -576,6 +596,7 @@ is a package case, parsed and never run, except the two of
 | `types.layout.fits` | `litmus-packages/const-params/fits.accept.json`, `litmus-packages/const-params/too-large-cross-package.reject.json`, `litmus-packages/const-params/too-large-struct.reject.json`, `litmus-packages/const-params/too-large-through-generic.reject.json`, `litmus-packages/const-params/too-large-type-parameter.reject.json`, `litmus-packages/const-params/too-large-written.reject.json`, `litmus-packages/const-params/too-large.reject.json` |
 | `const.eval.spec` | `litmus-packages/const-eval/spec-body-in-implementation.reject.json`, `litmus-packages/const-eval/spec-body-in-spec.accept.json` |
 | `mod.check` | `litmus-packages/const-params/too-large-cross-package.reject.json` |
+| `ops.float.exact` | `litmus-packages/const-eval/float-bits-known.accept.json`, `litmus-packages/const-eval/float-infinity.accept.json`, `litmus-packages/const-eval/float-nan.reject.json` |
 
 Some rules have examples on one side or none, on purpose. `core.syntax.const` is
 syntax of the core, which no source program writes; its rejected side
@@ -597,12 +618,12 @@ cases are under `const.eval.code` and `types.layout.fits`.
 | Types and interfaces | Const arguments join type identity and take no part in the search for implementations, as RFC 0044 says (C12): the head of an `impl` block gives a const position only a parameter. A const parameter's type is `Literal + Structural`. A trait may take a const parameter. Associated constants of traits are not added: `T::LEN` as a const argument would be a third form of argument, neither a value nor a parameter, and is left out (C11). A parameter default (RFC 0027, not accepted) would be a constant expression |
 | Contracts, logic and proofs | A const parameter is a variable of its type's model in every contract of its declaration. A constant is its value's model, as `const.use` says today. No new proof form. A logical declaration takes no const parameter; the model of a type that has one takes the value as a logical parameter (`core.syntax.const`) |
 | Ownership and permissions | A constant expression holds `&Abort` and nothing else. A use of a const parameter copies the value, as a use of a constant does. The types of constants and statics are unchanged (`const.item`, `static.class`, RFC 0052). Every evaluated value has a `Literal` type and holds no permission or proof; a `static mut` of another type is written as a literal form |
-| Erasure and runtime behavior | Shared bodies gain one argument per const parameter and treat types that mention one as types of a size known at run time. A type too large for the target is rejected when the program is compiled, at the use that gives the values, under both strategies (`types.layout.fits`, C7); a shared body's layout arithmetic therefore never wraps. The evaluator computes for the target: today's evaluator assumes a 64-bit `usize` and must take the target's widths before it evaluates constants |
+| Erasure and runtime behavior | Shared bodies gain one argument per const parameter and treat types that mention one as types of a size known at run time. A type too large for the target is rejected when the program is compiled, at the use that gives the values, under both strategies (`types.layout.fits`, C7); a shared body's layout arithmetic therefore never wraps. The evaluator computes for the target: today's evaluator assumes a 64-bit `usize` and must take the target's widths before it evaluates constants. `ops.float.exact` binds every backend: no fused multiply-add, no fast-math flags and no wider intermediate precision, which for the C backend means compiling with contraction off and rejecting a target whose C compiler evaluates floats in extended precision |
 | Modules, compilation and caching | `mod.signature`, `mod.check` and `mod.declaration.complete` are revised: a signature that mentions a computed constant waits for the code that constant reaches to be checked, elaborated and erased, in the early pass that macro code already needs. RFC 0056's table gains three kinds of recorded dependency: the value of a constant expression, a reached body, and the record of a declaration's types that `types.layout.fits` reads. Each constant expression is evaluated once; its dependents are rechecked only when its value changes. A use that gives values depends on the records of the declarations it reaches, so `gen.compile`'s "calls are signature-only" gets that exception. Nothing is evaluated per instance. A package keeps, for its dependents, the checked core of functions a dependent's constant may run; it keeps that for specialization already |
 | Module specs (RFC 0051) | A constant written in a spec has its initializer there. `const.eval.spec` keeps that initializer from reaching a body written in an implementation, so that the constant's value follows from specs, as RFC 0051 says a module's signature does and as its rule for `unfold!` in a spec already requires (C13, decided) |
 | C interoperability | An imported C function and a `trusted` function are never run by the compiler. An `extern fn` defined in Proverb has a checked body and runs like any function. An imported constant (`trust.import.const`) is unchanged |
 | Diagnostics | A failed evaluation is reported at the constant expression with the calls in progress, in source names: what aborted, which bound, which assumed fact is false, or which function cannot be run and the chain of calls that reaches it. A type too large for the target names the type, the declaration that writes it and the use that gave the value. A use of a const parameter in a constant expression says to give the result its own parameter and state the relation in `needs`. Two array types that differ by a parameter and a value say that a proof does not make them one type. The macros build reports its failed runs as P0906; one code should serve both |
-| Trust model and Lean model | No new trust: `design/TRUST.md` is unchanged, by `const.eval.value` and the core's check of the evaluated value. A constant expression's `Abort` is not a root and changes no report of roots. The core's syntax and checker gain const parameters, in the Lean model first. The evaluator's Lean model exists (`TreeRun.lean`). The reach check, the ordering of evaluation and the layout check at uses are new stages and need Lean references and comparisons like every other stage |
+| Trust model and Lean model | No new trust: `design/TRUST.md` is unchanged, by `const.eval.value` and the core's check of the evaluated value. A constant expression's `Abort` is not a root and changes no report of roots. The core's syntax and checker gain const parameters, in the Lean model first. The evaluator's Lean model exists (`TreeRun.lean`). The reach check, the ordering of evaluation and the layout check at uses are new stages and need Lean references and comparisons like every other stage. The evaluator's float operations need the same in its Lean model, and a run-time comparison across backends for `ops.float.exact` |
 
 ## Alternatives
 
@@ -656,6 +677,15 @@ and lets a value select code. Rejected by the owner (2026-12-11).
 under "What a constant means". Rejected by the owner (2026-12-11): it
 would put the evaluator in the trust model.
 
+**No float arithmetic in constants**, the recommendation before the
+owner's decision: a float constant is a literal or a copy. It decides
+nothing about floats and leaves computed float tables to tools.
+
+**Float arithmetic as Rust has it**, where a NaN computed by the
+compiler may differ in its bits from the one the program computes. A
+proof knows a constant's bits, so the logic would hold a fact the
+running program does not.
+
 **A function with two readings**, the third design of
 [compile-time.md](../compile-time.md): one function read as runtime code
 and as a logic function. It would let a contract mention `tri(k)`. It is
@@ -682,6 +712,13 @@ filled at startup.
 - **C++.** A non-type template parameter must have a structural type,
   the same idea as `Structural`. `constexpr` is a marker; templates are
   checked per instance.
+- **Floats.** Rust evaluates float arithmetic in constants with a
+  software float (stable since 1.82) and says a NaN's bits may differ
+  between compile time and run time
+  ([RFC 3514](https://rust-lang.github.io/rfcs/3514-float-semantics.html)).
+  Zig evaluates float code at `comptime` with its own software floats and
+  promises no agreement with run time. This RFC takes Rust's exact
+  operations and makes the NaN case an error.
 - **Zig.** `comptime` runs ordinary code with no marker and finds what
   cannot run when it gets there. Proverb takes the first and not the
   second, and unlike Zig checks generic code once.
@@ -697,10 +734,10 @@ filled at startup.
 ## Unresolved questions
 
 Decisions are in [const-parameters](../../issues/const-parameters.md).
-C1 to C8, C12 and C13 are decided. Open, each with its recommendation
-there: C9 (`comptime` parameters; waits for the macros
-decision; blocks nothing here), C10 (no float arithmetic), C11 (no
-associated constants of traits).
+C1 to C8, C10, C12 and C13 are decided. Open, each with its
+recommendation there: C9 (`comptime` parameters; waits for the macros
+decision; blocks nothing here), C11 (no associated constants of
+traits).
 
 Known to be loose: the bound on bytes counts sizes that depend on how
 the compiler lays out its erased code, so the same constant could pass
@@ -724,14 +761,16 @@ comparison of the two:
 5. Constant evaluation: the reach check, the order of evaluation in the
    early pass shared with macros, the two new kinds of recorded
    dependency, and the evaluator of PR 174 behind today's folding of
-   operator expressions. The evaluator needs four changes first: a step
+   operator expressions. The evaluator needs five changes first: the
+   float operations of `const.eval.supplied` with the NaN check (it may
+   use the host's arithmetic where the host is exactly IEEE 754), a step
    for each element of an array of elements with no scalar, which the
    macros build made on 2026-12-11, and the target's integer widths,
    float values that can be copied and reading a static through a
    handle, which it has started.
 6. `std`: the array functions that take a length.
 
-Acceptance of the build: the 97 cases give their verdicts; the
+Acceptance of the build: the 102 cases give their verdicts; the
 declarations stopped at the typed tree for a const parameter compile and
 run under both strategies with equal results; no measured stage regresses
 past the gate without the label.

@@ -1,0 +1,17 @@
+{
+  "question": "Is an evaluation in which a float division gives a NaN a compile error?",
+  "spec": [
+    "const.eval.supplied",
+    "ops.float.exact"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn zero_by_zero() -> f32 {\n    let z = 0.0f32;\n    z / z\n}\nconst N: f32 = zero_by_zero();\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "gives a NaN"
+  }
+}

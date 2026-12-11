@@ -7,9 +7,9 @@ rules replace and follow `const.expr`, `const.eval` and `const.use` in
 chapter 3, the `types.` rules replace and follow `types.param.const` and
 `types.array` in chapter 2, the `gen.` rules join chapters 7 and 17, the
 `mod.` rules replace their namesakes in chapter 16, and the `core.` rules
-join chapter 13. It also adds one position to RFC 0052's
-`types.static.form` (`types.arg.const`) and a rule for the specs of RFC
-0051 (`const.eval.spec`).
+join chapter 13, and `ops.float.exact` joins chapter 6. It also adds one
+position to RFC 0052's `types.static.form` (`types.arg.const`) and a
+rule for the specs of RFC 0051 (`const.eval.spec`).
 
 The chapter uses `Literal`, `Structural` and `Static<T>` from RFC 0052,
 the root permission `Abort` from RFC 0003, and the grammar of RFC 0028.
@@ -133,17 +133,44 @@ const Y: c_int = pick(false, 3);    // reject: const.eval.code (reaches `abs`, t
 r[const.eval.supplied]
 The compiler supplies, and evaluates itself, the primitive operations of
 the core on integers, `bool` and `char` (chapter 13), `size_of` and
-`align_of` (`mod.std.builtin`), and `Static<T>::get` (RFC 0052). It
-supplies no operation on floats: a constant expression may write a float
-literal and copy or store a float value, and the code it reaches contains
-no arithmetic, comparison or conversion of floats.
+`align_of` (`mod.std.builtin`), and `Static<T>::get` (RFC 0052). On `f32`
+and `f64` it supplies `+`, `-`, `*`, `/`, negation, the comparisons, and
+`to_bits` and `from_bits`, with the results `ops.float.exact` and
+`ops.float.bits` give. It supplies no other operation on floats. An
+evaluation in which `+`, `-`, `*` or `/` gives a NaN is a compile error
+at the constant expression, since which NaN that would be at run time is
+not fixed; the error names the operation.
 
 ```
 const WORD: usize = size_of<usize>();           // accept
 const H: f32 = 1.5;                             // accept
-const PAIR: (f32, f32) = { let h = H; (h, h) }; // accept: floats are copied
 fn half(x: f32) -> f32 { x / 2.0 }
-const Q: f32 = half(3.0);                       // reject: const.eval.supplied
+const Q: f32 = half(3.0);                       // accept: 1.5, the same bits as H
+const INF: f32 = 1.0 / 0.0;                     // accept: positive infinity
+const BELOW: bool = Q < 2.0;                    // accept: true
+fn zero_by_zero() -> f32 { let z = 0.0f32; z / z }
+const N: f32 = zero_by_zero();                  // reject: const.eval.supplied (the division gives a NaN)
+```
+
+r[ops.float.exact]
+On `f32` and `f64`, the operators `+`, `-`, `*` and `/` give the result
+IEEE 754 defines for binary32 and binary64, rounded to nearest with ties
+to even, whenever that result is not a NaN. Subnormal results are kept,
+an operation is never carried out at a wider precision, and a
+multiplication and an addition are never fused. Negation changes the
+sign bit and nothing else. A comparison is the one IEEE 754 defines: a
+NaN is unordered, and the two zeros are equal. None of these operations
+aborts or needs a proof. This holds when the program runs, on every
+target and backend, and when the compiler evaluates. Which NaN an
+operation gives is not fixed by this rule.
+
+Floats stay opaque in the logic (`types.float.opaque`): this rule fixes
+what a program computes, and states no law a proof can use. A proof
+knows the bits of a float constant, as of any constant.
+
+```
+const Q: f32 = half(3.0);
+fn bits() -> (r: u32) gives(@(r === 1069547520)) { Q.to_bits() }     // accept: 0x3FC00000, on every target
 ```
 
 r[const.eval.bounds]
