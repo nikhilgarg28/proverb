@@ -20,6 +20,7 @@ proverb-types = { path = "../types" }
 proverb-elab = { path = "../elab" }
 proverb-typed = { path = "../typed" }
 proverb-core = { path = "../core" }
+proverb-sysroot = { path = "../sysroot" }
 proverb-erase = { path = "../erase" }
 proverb-eval = { path = "../eval" }
 proverb-backend-c = { path = "../backend_c" }

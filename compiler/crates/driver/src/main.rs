@@ -37,7 +37,7 @@ usage: proverb <command>
   features                          explain enabled package features; use --help
   add / remove                      edit package dependencies; use --help\n\
   update                            refresh Git selections in Proverb.lock
-  std build                         check the standard library once for this compiler
+  std build                         check and store the standard library for this compiler ahead of use
   build / check / run               compile, check through core, or build and execute; use --help
                                      aliases: b / c / r
   explain <code>                     what an error code means and how to fix it
