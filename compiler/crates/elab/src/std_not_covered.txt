@@ -7,56 +7,103 @@ trait std::ops::IndexMut	uses: it uses `std::ops::Index`, which is not covered
 impl std::lifetime::Ref	typed trees: a declaration with a logical or const parameter
 impl std::lifetime::Ref	typed trees: a declaration with a logical or const parameter
 impl std::lifetime::RefMut	typed trees: a declaration with a logical or const parameter
-impl std::lifetime::State	uses: it uses `std::lifetime::State::cases`, which is not covered
-impl std::lifetime::impl#0bf84a21	uses: it uses `std::lifetime::impl#0bf84a21::comm`, which is not covered
-impl std::logical::impl#86a50b86	uses: it uses `std::logical::impl#86a50b86::sum`, which is not covered
-impl std::logical::impl#ae90f975	uses: it uses `std::logical::impl#ae90f975::difference`, which is not covered
-impl std::logical::impl#858869df	uses: it uses `std::logical::impl#858869df::product`, which is not covered
-impl std::logical::impl#4e2aa205	uses: it uses `std::logical::impl#4e2aa205::quotient`, which is not covered
-impl std::logical::impl#c6235946	uses: it uses `std::logical::impl#c6235946::remainder`, which is not covered
-impl std::logical::impl#a447b384	uses: it uses `std::logical::impl#a447b384::intersection`, which is not covered
-impl std::logical::impl#bb6fb43e	uses: it uses `std::logical::impl#bb6fb43e::unite`, which is not covered
-impl std::logical::impl#a0930c70	uses: it uses `std::logical::impl#a0930c70::symmetric_difference`, which is not covered
-impl std::logical::impl#4eeafce1	uses: it uses `std::logical::impl#4eeafce1::shift_left`, which is not covered
-impl std::logical::impl#b7341747	uses: it uses `std::logical::impl#b7341747::shift_right`, which is not covered
-impl std::logical::impl#88a8e849	uses: it uses `std::logical::impl#88a8e849::sum`, which is not covered
-impl std::logical::impl#fef13f3d	uses: it uses `std::logical::impl#fef13f3d::difference`, which is not covered
-impl std::logical::impl#1ec99b34	uses: it uses `std::logical::impl#1ec99b34::product`, which is not covered
-impl std::logical::impl#48db288a	uses: it uses `std::logical::impl#48db288a::quotient`, which is not covered
-impl std::logical::impl#2eeebbf3	uses: it uses `std::logical::impl#2eeebbf3::remainder`, which is not covered
-impl std::logical::impl#0d708dd1	uses: it uses `std::logical::impl#0d708dd1::negation`, which is not covered
-impl std::logical::impl#393e2048	uses: it uses `std::logical::impl#393e2048::intersection`, which is not covered
-impl std::logical::impl#31e153a6	uses: it uses `std::logical::impl#31e153a6::unite`, which is not covered
-impl std::logical::impl#eccd8c82	uses: it uses `std::logical::impl#eccd8c82::symmetric_difference`, which is not covered
-impl std::logical::impl#677f8174	uses: it uses `std::logical::impl#677f8174::shift_left`, which is not covered
-impl std::logical::impl#61a4ca87	uses: it uses `std::logical::impl#61a4ca87::shift_right`, which is not covered
-impl std::logical::impl#8ecb0cb6	uses: it uses `std::logical::impl#8ecb0cb6::complement`, which is not covered
-impl std::ops::impl#6f16e190	uses: it uses `std::ops::Assurance`, which is not covered
-impl std::ops::impl#0203b1e4	uses: it uses `std::ops::Assurance`, which is not covered
-impl std::option::Option	uses: it uses `std::option::Option::unwrap`, which is not covered
-impl std::option::impl#fd15d66f	uses: it uses `std::option::impl#fd15d66f::eq`, which is not covered
-impl std::option::impl#01e0f502	uses: it needs `std::option::impl#fd15d66f`, its type's implementation of a supertrait, which is not covered
-impl std::option::impl#b7842339	uses: it uses `std::option::impl#b7842339::partial_cmp`, which is not covered
-impl std::option::impl#baf8720d	uses: it uses `std::option::impl#baf8720d::cmp`, which is not covered
-impl std::perm::impl#d04983f1	uses: it uses `std::perm::impl#d04983f1::same`, which is not covered
-impl std::perm::impl#745f2278	typed trees: a declaration with a logical or const parameter
-impl std::prim::impl#da2f11e1	uses: it uses `std::prim::impl#da2f11e1::leading_zeros`, which is not covered
-impl std::prim::impl#ad790476	uses: it uses `std::prim::impl#ad790476::leading_zeros`, which is not covered
-impl std::prim::impl#8211ab0b	uses: it uses `std::prim::impl#8211ab0b::leading_zeros`, which is not covered
-impl std::prim::impl#95d851bf	uses: it uses `std::prim::impl#95d851bf::leading_zeros`, which is not covered
-impl std::prim::impl#8edc9dc1	uses: it uses `std::prim::impl#8edc9dc1::leading_zeros`, which is not covered
-impl std::prim::impl#ad17ff9e	uses: it uses `std::prim::impl#ad17ff9e::leading_zeros`, which is not covered
-impl std::prim::impl#1d6088c0	uses: it uses `std::prim::impl#1d6088c0::leading_zeros`, which is not covered
-impl std::prim::impl#d373568d	uses: it uses `std::prim::impl#d373568d::leading_zeros`, which is not covered
-impl std::prim::impl#4cb08a81	uses: it uses `std::prim::impl#4cb08a81::leading_zeros`, which is not covered
-impl std::prim::impl#d02ea857	uses: it uses `std::prim::impl#d02ea857::leading_zeros`, which is not covered
-impl std::prim::impl#8d52857d	uses: it uses `std::prim::impl#8d52857d::leading_zeros`, which is not covered
-impl std::prim::impl#48a237fb	uses: it uses `std::prim::impl#48a237fb::leading_zeros`, which is not covered
-impl std::result::Result	uses: it uses `std::result::Result::unwrap`, which is not covered
-impl std::result::impl#123e1ef9	uses: it uses `std::result::impl#123e1ef9::eq`, which is not covered
-impl std::result::impl#b063062a	uses: it needs `std::result::impl#123e1ef9`, its type's implementation of a supertrait, which is not covered
-impl std::result::impl#8647bfff	uses: it uses `std::result::impl#8647bfff::partial_cmp`, which is not covered
-impl std::result::impl#5b6f38ea	uses: it uses `std::result::impl#5b6f38ea::cmp`, which is not covered
+impl std::lifetime::State	uses: it uses `std::lifetime::State::end_frame`, which is not covered
+impl std::ops::impl#ab6868c8	uses: it uses `std::ops::impl#ab6868c8::fail`, which is not covered
+impl std::ops::impl#a0950f3d	elaboration: a logical member at a type without a model is not supported yet
+impl std::option::Option	uses: it uses `std::option::Option::get`, which is not covered
+impl std::option::impl#2b461ac0	uses: it uses `std::option::impl#2b461ac0::eq`, which is not covered
+impl std::option::impl#f1b69f68	uses: it needs `std::option::impl#2b461ac0`, its type's implementation of a supertrait, which is not covered
+impl std::option::impl#2b489b6c	uses: it needs `std::option::impl#2b461ac0`, its type's implementation of a supertrait, which is not covered
+impl std::option::impl#c52c4bda	uses: it uses `std::option::impl#c52c4bda::cmp`, which is not covered
+impl std::perm::impl#732b7a33	typed trees: a declaration with a logical or const parameter
+impl std::prim::impl#c8a5a79e	uses: it uses `std::prim::impl#c8a5a79e::rotate_left`, which is not covered
+impl std::prim::impl#e7678fea	uses: it uses `std::prim::impl#e7678fea::shr`, which is not covered
+impl std::prim::impl#7df462ea	uses: it uses `std::prim::impl#7df462ea::shr_assign`, which is not covered
+impl std::prim::impl#69b65ad3	uses: it uses `std::prim::impl#69b65ad3::bitand`, which is not covered
+impl std::prim::impl#62d74b1b	uses: it uses `std::prim::impl#62d74b1b::bitand_assign`, which is not covered
+impl std::prim::impl#7175e515	uses: it uses `std::prim::impl#7175e515::bitor`, which is not covered
+impl std::prim::impl#b6c14c69	uses: it uses `std::prim::impl#b6c14c69::bitor_assign`, which is not covered
+impl std::prim::impl#aa212601	uses: it uses `std::prim::impl#aa212601::bitxor`, which is not covered
+impl std::prim::impl#22a5478a	uses: it uses `std::prim::impl#22a5478a::bitxor_assign`, which is not covered
+impl std::prim::impl#58f4d14b	uses: it uses `std::prim::impl#58f4d14b::not`, which is not covered
+impl std::prim::impl#e3995e3d	uses: it uses `std::prim::impl#e3995e3d::shr_ok_eq`, which is not covered
+impl std::prim::impl#8b2e0d11	uses: it uses `std::prim::impl#8b2e0d11::rotate_left`, which is not covered
+impl std::prim::impl#eccb279d	uses: it uses `std::prim::impl#eccb279d::shr`, which is not covered
+impl std::prim::impl#15301946	uses: it uses `std::prim::impl#15301946::shr_assign`, which is not covered
+impl std::prim::impl#25d044b1	uses: it uses `std::prim::impl#25d044b1::bitand`, which is not covered
+impl std::prim::impl#d7950aff	uses: it uses `std::prim::impl#d7950aff::bitand_assign`, which is not covered
+impl std::prim::impl#512f47d4	uses: it uses `std::prim::impl#512f47d4::bitor`, which is not covered
+impl std::prim::impl#7ed70211	uses: it uses `std::prim::impl#7ed70211::bitor_assign`, which is not covered
+impl std::prim::impl#1f43f46b	uses: it uses `std::prim::impl#1f43f46b::bitxor`, which is not covered
+impl std::prim::impl#5b409762	uses: it uses `std::prim::impl#5b409762::bitxor_assign`, which is not covered
+impl std::prim::impl#e633183a	uses: it uses `std::prim::impl#e633183a::not`, which is not covered
+impl std::prim::impl#6899f13d	uses: it uses `std::prim::impl#6899f13d::shr_ok_eq`, which is not covered
+impl std::prim::impl#b1bd2221	uses: it uses `std::prim::impl#b1bd2221::rotate_left`, which is not covered
+impl std::prim::impl#75c62d9a	uses: it uses `std::prim::impl#75c62d9a::shr`, which is not covered
+impl std::prim::impl#58f29e56	uses: it uses `std::prim::impl#58f29e56::shr_assign`, which is not covered
+impl std::prim::impl#7fa1e3b8	uses: it uses `std::prim::impl#7fa1e3b8::bitand`, which is not covered
+impl std::prim::impl#02ad5f1e	uses: it uses `std::prim::impl#02ad5f1e::bitand_assign`, which is not covered
+impl std::prim::impl#f1854a39	uses: it uses `std::prim::impl#f1854a39::bitor`, which is not covered
+impl std::prim::impl#bb569da8	uses: it uses `std::prim::impl#bb569da8::bitor_assign`, which is not covered
+impl std::prim::impl#47c63470	uses: it uses `std::prim::impl#47c63470::bitxor`, which is not covered
+impl std::prim::impl#738f0d50	uses: it uses `std::prim::impl#738f0d50::bitxor_assign`, which is not covered
+impl std::prim::impl#b909c1d3	uses: it uses `std::prim::impl#b909c1d3::not`, which is not covered
+impl std::prim::impl#02ef1279	uses: it uses `std::prim::impl#02ef1279::shr_ok_eq`, which is not covered
+impl std::prim::impl#cfb54e1d	uses: it uses `std::prim::impl#cfb54e1d::rotate_left`, which is not covered
+impl std::prim::impl#66cad2cc	uses: it uses `std::prim::impl#66cad2cc::shr`, which is not covered
+impl std::prim::impl#4b8f60df	uses: it uses `std::prim::impl#4b8f60df::shr_assign`, which is not covered
+impl std::prim::impl#35c7bfbc	uses: it uses `std::prim::impl#35c7bfbc::bitand`, which is not covered
+impl std::prim::impl#870dfec3	uses: it uses `std::prim::impl#870dfec3::bitand_assign`, which is not covered
+impl std::prim::impl#a59cf222	uses: it uses `std::prim::impl#a59cf222::bitor`, which is not covered
+impl std::prim::impl#17398464	uses: it uses `std::prim::impl#17398464::bitor_assign`, which is not covered
+impl std::prim::impl#93bfb1ef	uses: it uses `std::prim::impl#93bfb1ef::bitxor`, which is not covered
+impl std::prim::impl#47351b7d	uses: it uses `std::prim::impl#47351b7d::bitxor_assign`, which is not covered
+impl std::prim::impl#38698f7c	uses: it uses `std::prim::impl#38698f7c::not`, which is not covered
+impl std::prim::impl#df0da5d3	uses: it uses `std::prim::impl#df0da5d3::shr_ok_eq`, which is not covered
+impl std::prim::impl#41477341	uses: it uses `std::prim::impl#41477341::rotate_left`, which is not covered
+impl std::prim::impl#ed667d33	uses: it uses `std::prim::impl#ed667d33::shr`, which is not covered
+impl std::prim::impl#513f59f7	uses: it uses `std::prim::impl#513f59f7::shr_assign`, which is not covered
+impl std::prim::impl#031346e3	uses: it uses `std::prim::impl#031346e3::bitand`, which is not covered
+impl std::prim::impl#6c44b55d	uses: it uses `std::prim::impl#6c44b55d::bitand_assign`, which is not covered
+impl std::prim::impl#a895ba90	uses: it uses `std::prim::impl#a895ba90::bitor`, which is not covered
+impl std::prim::impl#4eaaa79a	uses: it uses `std::prim::impl#4eaaa79a::bitor_assign`, which is not covered
+impl std::prim::impl#2b7fef12	uses: it uses `std::prim::impl#2b7fef12::bitxor`, which is not covered
+impl std::prim::impl#67099066	uses: it uses `std::prim::impl#67099066::bitxor_assign`, which is not covered
+impl std::prim::impl#e97a03c5	uses: it uses `std::prim::impl#e97a03c5::not`, which is not covered
+impl std::prim::impl#a8f2ba05	uses: it uses `std::prim::impl#a8f2ba05::shr_ok_eq`, which is not covered
+impl std::prim::impl#cca9ed02	uses: it uses `std::prim::impl#cca9ed02::rotate_left`, which is not covered
+impl std::prim::impl#9c9264a8	uses: it uses `std::prim::impl#9c9264a8::shr`, which is not covered
+impl std::prim::impl#b9fd5e5f	uses: it uses `std::prim::impl#b9fd5e5f::shr_assign`, which is not covered
+impl std::prim::impl#5b3e77ad	uses: it uses `std::prim::impl#5b3e77ad::bitand`, which is not covered
+impl std::prim::impl#4f4c69c9	uses: it uses `std::prim::impl#4f4c69c9::bitand_assign`, which is not covered
+impl std::prim::impl#867afdc4	uses: it uses `std::prim::impl#867afdc4::bitor`, which is not covered
+impl std::prim::impl#8aceb46f	uses: it uses `std::prim::impl#8aceb46f::bitor_assign`, which is not covered
+impl std::prim::impl#0f3d167f	uses: it uses `std::prim::impl#0f3d167f::bitxor`, which is not covered
+impl std::prim::impl#1f107c5c	uses: it uses `std::prim::impl#1f107c5c::bitxor_assign`, which is not covered
+impl std::prim::impl#bc4db232	uses: it uses `std::prim::impl#bc4db232::not`, which is not covered
+impl std::prim::impl#9ca77572	uses: it uses `std::prim::impl#9ca77572::shr_ok_eq`, which is not covered
+impl std::prim::impl#bdadcb78	uses: it uses `std::prim::impl#bdadcb78::rotate_left`, which is not covered
+impl std::prim::impl#24308430	uses: it uses `std::prim::impl#24308430::not`, which is not covered
+impl std::prim::impl#ee640090	uses: it uses `std::prim::impl#ee640090::not_value_eq`, which is not covered
+impl std::prim::impl#fc05e0b9	uses: it uses `std::prim::impl#fc05e0b9::rotate_left`, which is not covered
+impl std::prim::impl#429d8f65	uses: it uses `std::prim::impl#429d8f65::not`, which is not covered
+impl std::prim::impl#a7c76978	uses: it uses `std::prim::impl#a7c76978::not_value_eq`, which is not covered
+impl std::prim::impl#f1eb9da1	uses: it uses `std::prim::impl#f1eb9da1::rotate_left`, which is not covered
+impl std::prim::impl#d5e49627	uses: it uses `std::prim::impl#d5e49627::not`, which is not covered
+impl std::prim::impl#c6f3fe43	uses: it uses `std::prim::impl#c6f3fe43::not_value_eq`, which is not covered
+impl std::prim::impl#cc8a0676	uses: it uses `std::prim::impl#cc8a0676::rotate_left`, which is not covered
+impl std::prim::impl#ffe26440	uses: it uses `std::prim::impl#ffe26440::not`, which is not covered
+impl std::prim::impl#9644a69c	uses: it uses `std::prim::impl#9644a69c::not_value_eq`, which is not covered
+impl std::prim::impl#3c1b1ee5	uses: it uses `std::prim::impl#3c1b1ee5::rotate_left`, which is not covered
+impl std::prim::impl#f884e0ce	uses: it uses `std::prim::impl#f884e0ce::not`, which is not covered
+impl std::prim::impl#de4daee2	uses: it uses `std::prim::impl#de4daee2::not_value_eq`, which is not covered
+impl std::prim::impl#68b25713	uses: it uses `std::prim::impl#68b25713::rotate_left`, which is not covered
+impl std::prim::impl#e0ac0fc6	uses: it uses `std::prim::impl#e0ac0fc6::not`, which is not covered
+impl std::prim::impl#702bfc04	uses: it uses `std::prim::impl#702bfc04::not_value_eq`, which is not covered
+impl std::result::impl#e3c51575	uses: it uses `std::result::impl#e3c51575::eq`, which is not covered
+impl std::result::impl#e5cb02b8	uses: it needs `std::result::impl#e3c51575`, its type's implementation of a supertrait, which is not covered
+impl std::result::impl#bf4d4965	uses: it needs `std::result::impl#e3c51575`, its type's implementation of a supertrait, which is not covered
+impl std::result::impl#d61a4844	uses: it uses `std::result::impl#d61a4844::cmp`, which is not covered
 fn std::lifetime::read	typed trees: a declaration with a logical or const parameter
 fn std::lifetime::Ref::get	typed trees: a declaration with a logical or const parameter
 fn std::lifetime::Ref::deref	typed trees: a declaration with a logical or const parameter
@@ -66,32 +113,7 @@ fn std::lifetime::RefMut::deref_mut	typed trees: a declaration with a logical or
 fn std::lifetime::RefMut::freeze	typed trees: a declaration with a logical or const parameter
 fn std::lifetime::begin_mutable	typed trees: a type parameter out of place
 fn std::lifetime::end_mutable	typed trees: a declaration with a logical or const parameter
-fn std::lifetime::State::cases	typed trees: a logical function type
-fn std::lifetime::State::empty_left	uses: it uses `std::lifetime::impl#0bf84a21`, which is not covered
-fn std::lifetime::State::empty_right	typed trees: this logical expression (ClosureExpr)
-fn std::lifetime::State::conflict_left	uses: it uses `std::lifetime::impl#0bf84a21`, which is not covered
-fn std::lifetime::State::conflict_right	typed trees: this logical expression (ClosureExpr)
-fn std::lifetime::State::live_live	uses: it uses `std::lifetime::impl#0bf84a21`, which is not covered
-fn std::lifetime::State::live_ended	uses: it uses `std::lifetime::impl#0bf84a21`, which is not covered
-fn std::lifetime::State::ended_live	uses: it uses `std::lifetime::impl#0bf84a21`, which is not covered
-fn std::lifetime::State::ended_ended	uses: it uses `std::lifetime::impl#0bf84a21`, which is not covered
-fn std::lifetime::State::comm_live	typed trees: this logical expression (ClosureExpr)
-fn std::lifetime::State::comm_ended	typed trees: this logical expression (ClosureExpr)
-fn std::lifetime::State::assoc_through	typed trees: this statement
-fn std::lifetime::State::assoc_live_live	typed trees: this logical expression (ClosureExpr)
-fn std::lifetime::State::assoc_live_ended	typed trees: this logical expression (ClosureExpr)
-fn std::lifetime::State::assoc_live	typed trees: this logical expression (ClosureExpr)
-fn std::lifetime::State::assoc_ended_live	typed trees: this logical expression (ClosureExpr)
-fn std::lifetime::State::assoc_ended_ended	typed trees: this logical expression (ClosureExpr)
-fn std::lifetime::State::assoc_ended	typed trees: this logical expression (ClosureExpr)
-fn std::lifetime::State::end_with_frame	typed trees: this statement
 fn std::lifetime::State::end_frame	typed trees: a type this stage does not check yet
-fn std::lifetime::State::valid_live	typed trees: this statement
-fn std::lifetime::impl#0bf84a21::comm	typed trees: this logical expression (ClosureExpr)
-fn std::lifetime::impl#0bf84a21::assoc	typed trees: this logical expression (ClosureExpr)
-fn std::lifetime::impl#0bf84a21::unit	typed trees: this statement
-fn std::lifetime::impl#0bf84a21::valid_part	typed trees: this statement
-fn std::lifetime::impl#0bf84a21::valid_empty	typed trees: this statement
 fn std::lifetime::new_live	typed trees: a type of the standard library's permissions
 fn std::lifetime::end_live	typed trees: a type of the standard library's permissions
 fn std::lifetime::certify_death	typed trees: a type of the standard library's permissions
