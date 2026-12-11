@@ -694,20 +694,23 @@ impl<'k, 'p> Checker<'k, 'p> {
             .map(|q| q.name.clone())
             .zip(f.types.iter().cloned())
             .collect();
-        need!(
-            type_params
-                .iter()
-                .zip(&f.types)
-                .all(|(q, t)| q.bounds.iter().all(|b| self.k.meets(t, &b.subst(&sigma)))),
-            Rule::CheckTrait,
-            "a type argument does not meet its bound"
-        );
         let inst = Inst {
             types: sigma,
             terms: vec![],
             params: type_params.to_vec(),
         };
-        self.indices(l, inst, &f.indices, generic)
+        let inst = self.indices(l, inst, &f.indices, generic)?;
+        // a bound's indices may name the logical parameters, so it is read
+        // under the whole instantiation (`Logic.substBound`)
+        need!(
+            type_params.iter().zip(&f.types).all(|(q, t)| q
+                .bounds
+                .iter()
+                .all(|b| self.k.meets(t, &self.k.subst_bound(&inst, b)))),
+            Rule::CheckTrait,
+            "a type argument does not meet its bound"
+        );
+        Ok(inst)
     }
 
     /// The element type and the length of an array or a slice whose content
@@ -3391,8 +3394,12 @@ fn impls_ok(k: &Kernel<'_>, checked: &dyn Fn(&str) -> bool) -> Chk<()> {
                     FnResult::Owned { ty } => Some(k.norm_ty(ty)),
                     _ => None,
                 };
+                // and the trait's indices first among its logical parameters
+                let n = t.indices.len();
                 let ok = fs.type_params.len() == lead.len() + msig.type_params.len()
                     && fs.type_params[..lead.len()] == lead[..]
+                    && fs.generic.len() == n + msig.generic.len()
+                    && fs.generic[..n] == t.indices[..]
                     && params(&fs) == params(msig)
                     && ret(&fs).is_some()
                     && ret(&fs) == ret(msig)
@@ -3447,10 +3454,42 @@ fn impls_ok(k: &Kernel<'_>, checked: &dyn Fn(&str) -> bool) -> Chk<()> {
                 i.r#trait
             )
         }
+        if i.trait_indices.len() != t.indices.len() {
+            fail!(
+                Rule::CheckTrait,
+                "the implementation of {} gives the wrong number of indices",
+                i.r#trait
+            )
+        }
+        // each index is fixed where the head stands (`kernel::impl_indices`)
+        let mut positions: Vec<Tm> = i.trait_indices.clone();
+        for h in std::iter::once(&i.ty).chain(&i.args) {
+            let mut pairs = vec![];
+            super::kernel::index_pairs(h, h, &mut pairs);
+            positions.extend(pairs.into_iter().map(|(p, _)| p));
+        }
+        if !i.indices.iter().all(|(x, _)| {
+            positions
+                .iter()
+                .any(|p| matches!(p, Tm::Var { x: y } if y == x))
+        }) {
+            fail!(
+                Rule::CheckTrait,
+                "an index of an implementation of {} is not an index of its type, arguments or trait",
+                i.r#trait
+            )
+        }
         if !vars.is_empty() && i.witness.any_var(&|_| true) {
             fail!(
                 Rule::CheckTrait,
                 "a generic implementation of {} gives a witness that mentions a variable",
+                i.r#trait
+            )
+        }
+        if i.witness.any_var(&|v| i.indices.iter().any(|(x, _)| x == v)) {
+            fail!(
+                Rule::CheckTrait,
+                "the witness of the implementation of {} mentions one of its indices; a logical member takes the trait's indices as its own first arguments",
                 i.r#trait
             )
         }
@@ -3472,8 +3511,11 @@ fn impls_ok(k: &Kernel<'_>, checked: &dyn Fn(&str) -> bool) -> Chk<()> {
             let under = k.scoped(i.type_params.clone());
             let mut sigma = vec![("Self".to_string(), i.ty.clone())];
             sigma.extend(t.params.iter().cloned().zip(i.args.iter().cloned()));
+            let iota = super::kernel::index_names(&t.indices, &i.trait_indices);
             for s in &t.supers {
-                if !under.meets(&i.ty, &s.subst(&sigma)) {
+                let mut s = s.subst(&sigma);
+                s.indices = s.indices.iter().map(|x| x.subst(&iota)).collect();
+                if !under.meets(&i.ty, &s) {
                     fail!(
                         Rule::CheckTrait,
                         "the implementation of {} has no implementation of its supertrait {s}",
@@ -3536,9 +3578,12 @@ fn impls_ok(k: &Kernel<'_>, checked: &dyn Fn(&str) -> bool) -> Chk<()> {
                 fail!(Rule::CheckTrait, "no function {f}")
             };
             // The function takes the implementation's parameters first, as
-            // it declares them.
+            // it declares them, and its indices first among its logical
+            // parameters.
             if fs.type_params.len() < vars.len()
                 || fs.type_params[..vars.len()] != i.type_params[..]
+                || fs.generic.len() < i.indices.len()
+                || fs.generic[..i.indices.len()] != i.indices[..]
             {
                 fail!(
                     Rule::CheckTrait,
@@ -3546,9 +3591,15 @@ fn impls_ok(k: &Kernel<'_>, checked: &dyn Fn(&str) -> bool) -> Chk<()> {
                 )
             }
             fs.type_params.drain(..vars.len());
+            fs.generic.drain(..i.indices.len());
             let mut types = vec![("Self".to_string(), i.ty.clone())];
             types.extend(t.params.iter().cloned().zip(i.args.iter().cloned()));
-            let exp = k.subst_sig(&types, &super::kernel::lead(t), msig);
+            let exp = k.subst_sig(
+                &types,
+                &super::kernel::lead(t),
+                msig,
+                &super::kernel::index_names(&t.indices, &i.trait_indices),
+            );
             let tys = |s: &FnSig| -> Vec<(Mode, Ty)> {
                 s.params
                     .iter()
@@ -3567,7 +3618,7 @@ fn impls_ok(k: &Kernel<'_>, checked: &dyn Fn(&str) -> bool) -> Chk<()> {
             if !(tys(&fs) == tys(&exp)
                 && ret(&fs) == ret(&exp)
                 && fs.type_params.len() == exp.type_params.len()
-                && entries_convert(&under, &fs, &exp))
+                && entries_convert(&under, &i.indices, &fs, &exp))
             {
                 fail!(
                     Rule::CheckTrait,
@@ -3598,7 +3649,7 @@ fn impls_ok(k: &Kernel<'_>, checked: &dyn Fn(&str) -> bool) -> Chk<()> {
 /// the `gives` entries pairwise, each convertible to the other's under what
 /// comes before it in `sig`, so an implementation may write its contract
 /// with logic fns unfolded (`gen.trait.contract.restate`).
-fn entries_convert(k: &Kernel, sig: &FnSig, other: &FnSig) -> bool {
+fn entries_convert(k: &Kernel, lead: &[(String, LogicalTy)], sig: &FnSig, other: &FnSig) -> bool {
     let entry = |x: &str, a: &LogicalTy| {
         let a = if k.is_perm(a) {
             k.perm_snap(a)
@@ -3613,7 +3664,8 @@ fn entries_convert(k: &Kernel, sig: &FnSig, other: &FnSig) -> bool {
     {
         return false;
     }
-    let mut l: Vec<(String, LogicalTy)> = vec![];
+    // the implementation's indices are in scope
+    let mut l: Vec<(String, LogicalTy)> = lead.to_vec();
     for (g, h) in sig.generic.iter().zip(&other.generic) {
         if !k.conv(&l, &g.1, &h.1) {
             return false;

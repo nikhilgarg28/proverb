@@ -966,6 +966,8 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                             .iter()
                             .map(|a| tys.ty(d.node, *a))
                             .collect::<R<_>>()?,
+                        // index parameters: not yet in the typed tree
+                        indices: vec![],
                     })
                 })
                 .collect::<R<Vec<_>>>()?;
@@ -986,6 +988,7 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 name,
                 interface,
                 params: tr.type_params.iter().map(|p| p.name.clone()).collect(),
+                indices: vec![],
                 assocs: iface.map_or_else(|| tr.assocs.clone(), |i| i.assocs.clone()),
                 members: vec![],
                 defaults: vec![],
@@ -1029,6 +1032,8 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             // in its witness.
             Ok(Elaborated::Impl(c::Impl {
                 type_params: tys.ty_params(d.node, &i.type_params)?,
+                indices: vec![],
+                trait_indices: vec![],
                 ty: tys.ty(d.node, i.self_ty)?,
                 r#trait,
                 witness,
@@ -2182,6 +2187,7 @@ impl Types<'_> {
                         Ok(c::Bound {
                             r#trait: self.path(b.r#trait),
                             args: b.args.iter().map(|a| self.ty(node, *a)).collect::<R<_>>()?,
+                            indices: vec![],
                         })
                     })
                     .collect::<R<Vec<_>>>()?;
@@ -4749,6 +4755,7 @@ impl<'a> Body<'a> {
                         r#trait: m.r#trait.clone(),
                         args: args.to_vec(),
                         m: m.name.clone(),
+                        indices: vec![],
                     },
                     types: own.to_vec(),
                     indices,
