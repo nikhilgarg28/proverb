@@ -3798,6 +3798,11 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
 /// A shift is stated with the power the program names (`Lang.pow`), as
 /// `x * pow 2 n` and `x / pow 2 n`; with none named, its result stays a
 /// fresh variable.
+/// `2^(W-1) - 1`, the largest magnitude a signed `W`-bit snapshot holds.
+fn signed_max(w: u32) -> u128 {
+    u128::MAX >> (129 - w.clamp(1, 128))
+}
+
 pub fn prim_value(
     pow: Option<&str>,
     i: super::Intrinsic,
@@ -3941,6 +3946,75 @@ pub fn prim_value(
             A::Rem if w == wb => under(w, a, "Nat.mod", "Nat.mod_le", y),
             _ => None,
         };
+    }
+    // Signed, `x & y`, `x | y` and `x ^ y` are the prelude's `Int.land`,
+    // `Int.lor` and `Int.xor` of the operands, and `x >> n` is the floor
+    // `Int.fdivNat x (pow 2 n)`; each keeps the magnitude within the bound
+    // the operands meet (`Int.land_fits` and the rest).
+    if let (
+        I::Arith {
+            op: op @ (A::And | A::Or | A::Xor | A::Shr),
+            mode: Wrapping,
+        },
+        [
+            (
+                a,
+                Ty::Int {
+                    width: w,
+                    signed: true,
+                    ..
+                },
+            ),
+            (b, tb),
+        ],
+    ) = (i, ins)
+    {
+        let w = *w;
+        if w == 0 {
+            return None;
+        }
+        let (wb, sb) = int_of(tb)?;
+        let (domain, range) = super::kernel::int_parts(w, true).ok()?;
+        let snd = |v: &str| {
+            apps(
+                c("PSigma.snd", &[1, 0]),
+                [embed(&domain), embed(&range), var(v)],
+            )
+        };
+        let x = int_model(w, true, a);
+        let bits = |f: &str, lemma: &str| -> Option<(Tm, Tm)> {
+            if wb != w || !sb {
+                return None;
+            }
+            let y = int_model(w, true, b);
+            Some((
+                apps(c(f, &[]), [x.clone(), y.clone()]),
+                apps(
+                    c(lemma, &[]),
+                    [nat(u128::from(w - 1)), x.clone(), y, snd(a), snd(b)],
+                ),
+            ))
+        };
+        let (e, fits) = match op {
+            A::And => bits("Int.land", "Int.land_fits")?,
+            A::Or => bits("Int.lor", "Int.lor_fits")?,
+            A::Xor => bits("Int.xor", "Int.xor_fits")?,
+            _ if !sb => {
+                let q = two(int_model(wb, false, b))?;
+                (
+                    apps(c("Int.fdivNat", &[]), [x.clone(), q.clone()]),
+                    apps(
+                        c("Int.fdivNat_fits", &[]),
+                        [nat(signed_max(w)), q, x, snd(a)],
+                    ),
+                )
+            }
+            _ => return None,
+        };
+        return Some(apps(
+            c("PSigma.mk", &[1, 0]),
+            [embed(&domain), embed(&range), e, fits],
+        ));
     }
     // Signed, the result is the mathematical one `e` wrapped into the type,
     // `((e + h) % 2h + 2h) % 2h - h` with `h = 2^(W-1)`, as the `ops.int`
@@ -4217,6 +4291,58 @@ pub fn prim_value(
             })
         }
         (I::Not, [(a, Ty::Bool)]) => Some(app(c("Bool.not", &[]), var(a))),
+        // `!x` is `Int.lnot x` signed, which keeps the magnitude
+        // (`Int.lnot_fits`), and `x ^ (2^W - 1)` unsigned, below `2^W` as
+        // both operands are (`Nat.xor_lt`).
+        (I::Not, [(a, ta)]) => {
+            let (w, s) = int_of(ta)?;
+            if w == 0 {
+                return None;
+            }
+            let (domain, range) = super::kernel::int_parts(w, s).ok()?;
+            let snd = apps(
+                c("PSigma.snd", &[1, 0]),
+                [embed(&domain), embed(&range), var(a)],
+            );
+            let x = int_model(w, s, a);
+            if s {
+                return Some(apps(
+                    c("PSigma.mk", &[1, 0]),
+                    [
+                        embed(&domain),
+                        embed(&range),
+                        app(c("Int.lnot", &[]), x.clone()),
+                        apps(c("Int.lnot_fits", &[]), [nat(signed_max(w)), x, snd]),
+                    ],
+                ));
+            }
+            let lim = pow2(w);
+            let ones = nat(u128::MAX >> (128 - w.min(128)));
+            let yes = apps(c("Eq.refl", &[1]), [c("Bool", &[]), c("Bool.true", &[])]);
+            let below = apps(
+                c("Nat.ble.sound", &[]),
+                [
+                    app(c("Nat.succ", &[]), x.clone()),
+                    lim.clone(),
+                    apps(c("Nat.ble.complete", &[]), [x.clone(), ones.clone(), snd]),
+                ],
+            );
+            let e = apps(c("Nat.xor", &[]), [x.clone(), ones.clone()]);
+            let pf = apps(
+                c("Nat.xor_lt", &[]),
+                [
+                    nat(u128::from(w)),
+                    x,
+                    ones.clone(),
+                    below,
+                    apps(
+                        c("Nat.ble.sound", &[]),
+                        [app(c("Nat.succ", &[]), ones), lim, yes],
+                    ),
+                ],
+            );
+            fitting(w, e, pf)
+        }
         _ => None,
     }
 }
