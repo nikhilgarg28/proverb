@@ -494,7 +494,10 @@ impl<'a> Emit<'a> {
     }
 
     fn finish(self, path: t::PathId, file: FileId, node: u32, kind: t::DeclKind) -> t::TypedDecl {
+        let decl = self.resolved.world.file(file).parsed.tree.node(node);
+        let lang = self.lang_item(decl);
         t::TypedDecl {
+            lang,
             path,
             paths: self.paths,
             file: file.0,
