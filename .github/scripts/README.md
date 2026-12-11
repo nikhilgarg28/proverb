@@ -7,8 +7,12 @@ core-fixture or unrecognized path selects the full proposed corpus.
 
 For a design-only range, a detached worktree retains the proposed code but
 restores surface litmus, package fixtures and diagnostic examples from the
-merge base. Existing compiler/model regressions still run; new semantic
-expectations are listed explicitly as pending in the job summary. On a push to main the pre-push commit is the base; on a PR or restack
+merge base. New semantic expectations are listed explicitly as pending in
+the job summary. When such a range also leaves `.github/` alone, its compiler,
+model and regression corpus are exactly the base's, which main has already
+checked, so CI skips the jobs that only run them (`skip_implementation`):
+the tests in `repository`, and `model`, `reproducible-linux-c` and
+`compile-time`. A range that changes CI itself still runs them. On a push to main the pre-push commit is the base; on a PR or restack
 run it is the merge base with the target branch. The
 original checkout retains every proposed fixture for repository, syntax and
 expectation checks. An implementation PR always tests its complete corpus.
