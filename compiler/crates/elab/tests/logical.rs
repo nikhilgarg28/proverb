@@ -1793,8 +1793,12 @@ fn primitive_deed_snapshot_types_check_their_indices_and_erase() {
         "Snap<Deed<R>(0, R::empty())>",
         1,
     );
+    // the type checker types a deed's indices (`perm.deed`)
     let (_, diagnostics) = elaborate(&wrong_key);
-    assert!(diagnostics.contains("type does not match"), "{diagnostics}");
+    assert!(
+        diagnostics.contains("expected `Asset<R>`, found `{integer}`"),
+        "{diagnostics}"
+    );
 
     let wrong_value = source.replace("(snap!(a), _)", "(0, _)");
     let (_, diagnostics) = elaborate(&wrong_value);

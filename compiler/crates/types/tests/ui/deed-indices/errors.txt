@@ -1,0 +1,14 @@
+error[P0200]: expected `R`, found `Asset<R>`
+  --> app/main.prvb:11:27
+   |
+11 |     input: Deed<R>(value, key)
+   |            ------------------- the indices of a `Deed` are its asset and its stake
+   |                           ^^^ this is `Asset<R>`
+
+error[P0200]: expected `Asset<R>`, found `{integer}`
+  --> app/main.prvb:17:20
+   |
+17 |     input: Deed<R>(0, value)
+   |            ----------------- the indices of a `Deed` are its asset and its stake
+   |                    ^ this is `{integer}`
+
