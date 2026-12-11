@@ -472,7 +472,11 @@ pub fn compare(root: &Path, filter: Option<&str>, verbose: bool) -> bool {
         }
         let macros: Vec<J> = templates
             .iter()
-            .map(|(path, tree)| json!({ "path": path, "tree": tree.as_ref().ok().map(marked) }))
+            // no code of a macro is run here: a use of a macro that has
+            // code to run is refused by both
+            .map(|(path, tree)| {
+                json!({ "path": path, "tree": tree.as_ref().ok().map(marked), "runs": [] })
+            })
             .collect();
         cases.push(json!({ "name": name, "decls": decls, "macros": macros }));
         ours.push(placed);

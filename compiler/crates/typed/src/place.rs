@@ -107,9 +107,18 @@ impl Copy<'_> {
     }
 }
 
-struct Placer<'f> {
+/// Runs a macro's own code for one list of constant arguments, in the
+/// order of the parameters that are not code, and gives what it yields or
+/// why there is none, in source terms.
+pub type Run<'f> = &'f mut dyn FnMut(&Macro, &[Lit]) -> Result<Made, String>;
+
+struct Placer<'f, 'r> {
     t: Tables,
-    find: &'f dyn Fn(&str) -> Option<&'f TypedDecl>,
+    find: &'f dyn Fn(&str) -> Option<&'f Macro>,
+    run: Run<'r>,
+    /// how deep in the parts of a template being built: their code is
+    /// placed before the template that holds them
+    parts: u32,
     /// the uses being placed, outermost first: a macro whose template uses
     /// itself has no end
     open: Vec<String>,
@@ -120,12 +129,14 @@ struct Placer<'f> {
     at: NodeId,
 }
 
-/// Replace every use of a macro in `decl` by the macro's template.
-/// `find` gives the typed declaration of a macro by its path, and `None`
-/// for every other path. Returns how many uses were placed.
-pub fn place_macros<'f>(
+/// Replace every use of a macro in `decl` by the code the macro yields.
+/// `find` gives a macro by its path, and `None` for every other path;
+/// `run` runs the code of a macro that has some. Returns how many
+/// templates were placed.
+pub fn place_macros<'f, 'r>(
     decl: &mut TypedDecl,
-    find: &'f dyn Fn(&str) -> Option<&'f TypedDecl>,
+    find: &'f dyn Fn(&str) -> Option<&'f Macro>,
+    run: Run<'r>,
 ) -> R<usize> {
     if !decl.paths.iter().any(|p| find(p).is_some()) {
         return Ok(0);
@@ -147,6 +158,8 @@ pub fn place_macros<'f>(
             locals: std::mem::take(&mut f.locals),
         },
         find,
+        run,
+        parts: 0,
         open: Vec::new(),
         placed: 0,
         uses: Vec::new(),
@@ -162,7 +175,7 @@ pub fn place_macros<'f>(
     Ok(p.placed)
 }
 
-impl<'f> Placer<'f> {
+impl<'f> Placer<'f, '_> {
     fn refuse<T>(&self, what: impl Into<String>) -> R<T> {
         Err(NotPlaced {
             node: self.at,
@@ -613,8 +626,7 @@ impl<'f> Placer<'f> {
                 let find = self.find;
                 if let Some(m) = find(&self.t.paths[callee.item.0 as usize]) {
                     let node = self.node(c, e.node);
-                    let ty = self.ty(c, e.ty)?;
-                    return self.place(m, callee, args, needs, node, ty, e.role);
+                    return self.place_use(m, callee, args, needs, node, e.role);
                 }
                 K::Call {
                     callee,
@@ -838,37 +850,111 @@ impl<'f> Placer<'f> {
         })
     }
 
-    /// The template of the macro `m` in place of a use of it: `callee`,
-    /// `args` and `needs` are the use's, in the user's tables.
-    #[allow(clippy::too_many_arguments)]
-    fn place(
+    /// The code a use of the macro `m` stands for: `callee`, `args` and
+    /// `needs` are the use's, in the user's tables.
+    fn place_use(
         &mut self,
-        m: &'f TypedDecl,
+        m: &'f Macro,
         callee: Callee,
         args: Vec<Expr>,
         needs: Vec<Entry>,
         node: NodeId,
-        ty: TyId,
         role: Role,
     ) -> R<Expr> {
         let outer = std::mem::replace(&mut self.at, node);
+        if m.code.len() != args.len() {
+            return self.refuse("a use with a different number of arguments");
+        }
+        let made = match &m.fixed {
+            Some(made) => made.clone(),
+            None => {
+                let mut constants = Vec::new();
+                for (arg, code) in args.iter().zip(&m.code) {
+                    match &arg.kind {
+                        _ if *code => {}
+                        ExprKind::Lit(l) => constants.push(l.clone()),
+                        _ => return self.refuse("a constant argument that is not a literal"),
+                    }
+                }
+                match (self.run)(m, &constants) {
+                    Ok(made) => made,
+                    Err(why) => return self.refuse(why),
+                }
+            }
+        };
+        let u = Use {
+            m,
+            callee,
+            args,
+            needs,
+            node,
+            role,
+        };
+        let mut times = vec![0u32; u.args.len()];
+        let code = self.made(&u, &made, &mut times)?;
+        self.at = outer;
+        Ok(code)
+    }
+
+    /// The code of what a macro yielded, at the use `u`. `times` counts
+    /// how often each argument has been placed: a second copy of an
+    /// argument binds locals of its own.
+    fn made(&mut self, u: &Use<'f>, made: &Made, times: &mut [u32]) -> R<Expr> {
+        match made {
+            Made::Argument(i) => {
+                let Some(argument) = u.args.get(*i as usize) else {
+                    return self.refuse("a macro that yields an argument the use does not give");
+                };
+                times[*i as usize] += 1;
+                let mut own = Copy::own();
+                own.rebind = times[*i as usize] > 1;
+                self.expr(&mut own, argument)
+            }
+            Made::Lit(_) => self.refuse("a macro that yields a value where code is expected"),
+            Made::Template { template, parts } => {
+                let Some(t) =
+                    u.m.templates
+                        .iter()
+                        .find(|t| t.path_of(t.path) == template.as_str())
+                else {
+                    return self.refuse("a macro that yields a template it does not have");
+                };
+                self.parts += 1;
+                let mut placed = Vec::with_capacity(parts.len());
+                for part in parts {
+                    placed.push(match part {
+                        Made::Lit(l) => Part::Lit(l.clone()),
+                        other => Part::Code(self.made(u, other, times)?),
+                    });
+                }
+                self.parts -= 1;
+                self.place(t, u, placed)
+            }
+        }
+    }
+
+    /// The template `m` in place of a use of its macro, with what each of
+    /// its splices places.
+    fn place(&mut self, m: &'f TypedDecl, u: &Use<'f>, parts: Vec<Part>) -> R<Expr> {
+        let node = u.node;
         let name = m.path_of(m.path).to_string();
         if self.open.contains(&name) {
             return self.refuse("a macro whose template uses the macro itself");
         }
         let (DeclKind::Fn(f) | DeclKind::LogicFn(f)) = &m.kind else {
-            return self.refuse("a macro that is not one template");
+            return self.refuse("a template that is not code");
         };
         let Some(body) = &f.body else {
-            return self.refuse("a macro with no body");
+            return self.refuse("a template with no code");
         };
+        let callee = &u.callee;
         if !f.generic.is_empty() || !callee.logical.is_empty() {
             return self.refuse("a macro with logical parameters");
         }
-        if !f.needs.is_empty() || !f.gives.is_empty() || !needs.is_empty() {
+        if !f.needs.is_empty() || !f.gives.is_empty() || !u.needs.is_empty() {
             return self.refuse("a macro with `needs` or `gives`");
         }
-        if f.params.len() != args.len() || f.type_params.len() != callee.types.len() {
+        if f.params.len() != parts.len() || f.type_params.len() != callee.types.len() {
             return self.refuse("a use with a different number of arguments");
         }
         let bounds: Vec<(String, TraitRef)> = f
@@ -891,18 +977,26 @@ impl<'f> Placer<'f> {
                 .collect(),
             impls: bounds
                 .into_iter()
-                .zip(callee.impls)
+                .zip(callee.impls.iter().cloned())
                 .map(|((p, b), met)| (p, b, met))
-                .collect(),
-            arguments: f
-                .params
-                .iter()
-                .zip(args)
-                .map(|(p, a)| (p.local.0, a))
                 .collect(),
             ..Copy::own()
         };
-        if self.open.is_empty() {
+        for (p, part) in f.params.iter().zip(parts) {
+            let code = match part {
+                Part::Code(code) => code,
+                // a value is placed as its literal, of the type the
+                // template has there
+                Part::Lit(l) => Expr {
+                    node,
+                    ty: self.ty(&mut c, p.ty)?,
+                    role: Role::Runtime,
+                    kind: ExprKind::Lit(l),
+                },
+            };
+            c.arguments.insert(p.local.0, code);
+        }
+        if self.open.is_empty() && self.parts == 0 {
             // the code of a use inside a template has the node of the
             // outermost use, so that one is the use a report names
             self.uses.push(Placed {
@@ -915,7 +1009,6 @@ impl<'f> Placer<'f> {
         let block = self.block(&mut c, body)?;
         self.open.pop();
         self.placed += 1;
-        self.at = outer;
         // a body that is its template alone is that template's code
         if block.stmts.is_empty()
             && let Some(code) = block.tail
@@ -924,9 +1017,25 @@ impl<'f> Placer<'f> {
         }
         Ok(Expr {
             node,
-            ty,
-            role,
+            ty: self.ty(&mut c, f.ret)?,
+            role: u.role,
             kind: ExprKind::Block(block),
         })
     }
+}
+
+/// A use being placed, in the user's tables.
+struct Use<'f> {
+    m: &'f Macro,
+    callee: Callee,
+    args: Vec<Expr>,
+    needs: Vec<Entry>,
+    node: NodeId,
+    role: Role,
+}
+
+/// What a splice of a template places.
+enum Part {
+    Code(Expr),
+    Lit(Lit),
 }

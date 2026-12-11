@@ -2,23 +2,13 @@
   "path": 0,
   "paths": [
     "macro_placed::f",
-    "macro_placed::larger",
-    "std::macros::Expr"
+    "macro_placed::larger"
   ],
   "file": 0,
   "node": 104,
   "tys": [
     {
       "int": "u32"
-    },
-    {
-      "adt": {
-        "path": 2,
-        "args": [
-          0
-        ],
-        "indices": []
-      }
     },
     "bool"
   ],
@@ -125,7 +115,7 @@
                   "if": {
                     "cond": {
                       "node": 131,
-                      "ty": 2,
+                      "ty": 1,
                       "role": "runtime",
                       "kind": {
                         "prim": {

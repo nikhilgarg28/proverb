@@ -1,18 +1,24 @@
 /-
-The reference for placing a macro's typed template at its uses (RFC 0016,
+The reference for placing what a macro yields at its uses (RFC 0016,
 `macro.use.expansion`): the model of `compiler/crates/typed/src/place.rs`.
 
-Type checking types a macro's template once, as the body of a function
-whose parameters stand for the macro's code parameters, and types a use as
-a call of that function. Placement turns each such call into the template:
-a copy of the typed body in which
+Type checking types each template of a macro once, and what follows has it
+as the body of a function whose parameters stand for what its splices
+place; it types a use as a call. A macro yields a tree of its templates,
+down to the arguments of the use and the values its code computed: known
+beforehand where the macro's body is one template whose splices name
+parameters, and otherwise the result of running its code, which this
+reference is given. Placement turns a use into that tree's code. Each
+template in it is a copy of the typed body in which
 
 - each type parameter of the macro is the use's type argument,
 - each bound of the macro is met as the use met it,
 - each local of the template is a fresh local of the user,
 - each syntax node is the node of the use, and
-- each read of a parameter is the argument's code, which may bind locals of
-  its own: every copy after the first binds fresh ones.
+- each read of a parameter is the code placed there: another template of
+  the tree, a value as its literal, or an argument of the use, which may
+  bind locals of its own: every copy of an argument after the first binds
+  fresh ones.
 
 The compiler's trees name their types, paths and terms by their place in
 the declaration's tables. Here a tree has no tables: every type, path and
@@ -136,15 +142,42 @@ structure Copy where
   /-- the node of the use -/
   node : Option Json := none
 
+/-- A macro (`macro.fn`). -/
+structure Macro where
+  /-- each template, by its path, as a function whose parameters stand
+  for what its splices place, written out -/
+  templates : List (String × Json)
+  /-- for each parameter, whether it is code; the others take constant
+  arguments -/
+  code : Array Bool
+  /-- what the macro yields, where no code need run to know it -/
+  fixed : Option Json
+  /-- what running the macro's code yielded, for each list of constant
+  arguments it was run with. Running is not this reference's: the
+  evaluator has its own (`Proverb.CoreSpec.TreeRun`). -/
+  runs : List (Json × Json)
+
 structure Env where
-  /-- the typed template of each macro, by its path, written out -/
-  macros : List (String × Json)
+  /-- each macro, by its path -/
+  macros : List (String × Macro)
+
+/-- A use being placed, in the user's terms. -/
+structure Use where
+  m : Macro
+  callee : Json
+  args : Array Json
+  needs : Array Json
+  node : Json
+  role : Json
 
 structure St where
   /-- the user's locals, and after them the ones placement adds -/
   locals : Array Json
-  /-- the macros being placed, outermost first -/
+  /-- the templates being placed, outermost first -/
   opened : List String := []
+  /-- how many times each argument of the use being placed has been
+  placed -/
+  times : List (Nat × Nat) := []
   cur : Copy := {}
 
 abbrev M := StateT St (Except String)
@@ -237,7 +270,7 @@ partial def expr (env : Env) (j : Json) : M Json := do
     let node ← walk env (field f "node")
     let ty ← walk env (field f "ty")
     match env.macros.lookup (pathOf (field (fieldsOf callee) "item")) with
-    | some m => return ← place env m callee args needs node ty (field f "role")
+    | some m => return ← placeUse env { m, callee, args, needs, node, role := field f "role" }
     | none =>
       let cf := [("callee", callee), ("args", Json.arr args)] ++
         (if (field cf "needs").isNull then [] else [("needs", Json.arr needs)])
@@ -262,27 +295,73 @@ partial def argumentCode (env : Env) (again : Bool) (argument : Json) : M Json :
   modify fun s => { s with cur := outer }
   return out
 
-/-- The template of the macro `m` in place of a use of it. -/
-partial def place (env : Env) (m callee : Json) (args needs : Array Json) (node ty role : Json) :
-    M Json := do
+/-- The code a use of a macro stands for (`macro.use.expansion`): what
+the macro yields, placed. -/
+partial def placeUse (env : Env) (u : Use) : M Json := do
+  if u.m.code.size != u.args.size then throw "a use with a different number of arguments"
+  let yielded ← match u.m.fixed with
+    | some y => pure y
+    | none =>
+      let mut constants := #[]
+      for (arg, code) in u.args.zip u.m.code do
+        if code then continue
+        let kind := field (fieldsOf arg) "kind"
+        if variant? kind "ExprKind" != some "lit" then
+          throw "a constant argument that is not a literal"
+        constants := constants.push (field kind "v")
+      match u.m.runs.lookup (Json.arr constants) with
+      | some y => pure y
+      | none => throw "a macro whose code was not run"
+  let outer := (← get).times
+  modify fun s => { s with times := [] }
+  let code ← made env u yielded
+  modify fun s => { s with times := outer }
+  return code
+
+/-- The code of what a macro yielded, at the use `u`: an argument is the
+user's code, a template is placed with the code of its parts. -/
+partial def made (env : Env) (u : Use) (y : Json) : M Json := do
+  match variant? y "Made" with
+  | some "argument" =>
+    let some i := (field y "v").getNat?.toOption
+      | throw "a macro that yields an argument the use does not give"
+    let some argument := u.args[i]?
+      | throw "a macro that yields an argument the use does not give"
+    let times := ((← get).times.lookup i).getD 0 + 1
+    modify fun s => { s with times := (i, times) :: s.times }
+    argumentCode env (times > 1) argument
+  | some "template" =>
+    let f := fieldsOf y
+    let some t := u.m.templates.lookup (text (field f "template"))
+      | throw "a macro that yields a template it does not have"
+    let mut parts : Array (Json ⊕ Json) := #[]
+    for p in items (field f "parts") do
+      if variant? p "Made" == some "lit" then parts := parts.push (.inr (field p "v"))
+      else parts := parts.push (.inl (← made env u p))
+    place env t u parts
+  | _ => throw "a macro that yields a value where code is expected"
+
+/-- The template `m` in place of a use of its macro, with what each of
+its splices places: code, or a value placed as its literal. -/
+partial def place (env : Env) (m : Json) (u : Use) (parts : Array (Json ⊕ Json)) : M Json := do
   let mf := fieldsOf m
   let name := pathOf (field mf "path")
   if (← get).opened.contains name then throw "a macro whose template uses the macro itself"
   let kind := field mf "kind"
   unless variant? kind "DeclKind" == some "fn" || variant? kind "DeclKind" == some "logicFn" do
-    throw "a macro that is not one template"
+    throw "a template that is not code"
   let f := fieldsOf (field kind "v")
   let body := field f "body"
-  if body.isNull then throw "a macro with no body"
-  let cf := fieldsOf callee
+  if body.isNull then throw "a template with no code"
+  let cf := fieldsOf u.callee
   if !(items (field f "generic")).isEmpty || !(items (field cf "logical")).isEmpty then
     throw "a macro with logical parameters"
-  if !(items (field f "needs")).isEmpty || !(items (field f "gives")).isEmpty || !needs.isEmpty then
+  if !(items (field f "needs")).isEmpty || !(items (field f "gives")).isEmpty || !u.needs.isEmpty then
     throw "a macro with `needs` or `gives`"
   let params := items (field f "params")
   let typeParams := items (field f "type_params")
   let given := items (field cf "types")
-  if params.size != args.size || typeParams.size != given.size then
+  if params.size != parts.size || typeParams.size != given.size then
     throw "a use with a different number of arguments"
   let bounds := typeParams.flatMap fun p =>
     (items (field (fieldsOf p) "bounds")).map fun b => (text (field (fieldsOf p) "name"), b)
@@ -293,21 +372,38 @@ partial def place (env : Env) (m callee : Json) (args needs : Array Json) (node 
   let copy : Copy := {
     template := true
     declared := items (field f "locals")
-    node := some node
+    node := some u.node
     types := (typeParams.zip given).toList.map fun (p, t) => (text (field (fieldsOf p) "name"), t)
-    impls := (bounds.zip met).toList.map fun ((p, b), i) => (p, b, i)
-    arguments := (params.zip args).toList.filterMap fun (p, a) =>
-      (idOf? (field (fieldsOf p) "local") "LocalId").map fun l => (l, a) }
-  modify fun s => { s with cur := copy, opened := name :: s.opened }
+    impls := (bounds.zip met).toList.map fun ((p, b), i) => (p, b, i) }
+  modify fun s => { s with cur := copy }
+  -- a value is placed as its literal, of the type the template has there
+  let mut arguments := []
+  for (p, part) in params.zip parts do
+    let some l := idOf? (field (fieldsOf p) "local") "LocalId" | continue
+    let code ← match part with
+      | .inl code => pure code
+      | .inr lit =>
+        let ty ← walk env (field (fieldsOf p) "ty")
+        pure (Json.mkObj
+          [("s", "Expr"),
+           ("f", Json.mkObj
+             [("node", u.node), ("ty", ty),
+              ("role", Json.mkObj [("e", "Role"), ("c", "runtime")]),
+              ("kind", Json.mkObj [("e", "ExprKind"), ("c", "lit"), ("v", lit)])])])
+    arguments := (l, code) :: arguments
+  modify fun s => { s with cur := { s.cur with arguments }, opened := name :: s.opened }
   let block ← walk env body
-  modify fun s => { s with cur := outer, opened := s.opened.drop 1 }
   -- a body that is its template alone is that template's code
   let code := field (fieldsOf block) "tail"
-  if (items (field (fieldsOf block) "stmts")).isEmpty && !code.isNull then return code
+  if (items (field (fieldsOf block) "stmts")).isEmpty && !code.isNull then
+    modify fun s => { s with cur := outer, opened := s.opened.drop 1 }
+    return code
+  let ty ← walk env (field f "ret")
+  modify fun s => { s with cur := outer, opened := s.opened.drop 1 }
   return Json.mkObj
     [("s", "Expr"),
      ("f", Json.mkObj
-       [("node", node), ("ty", ty), ("role", role),
+       [("node", u.node), ("ty", ty), ("role", u.role),
         ("kind", Json.mkObj [("e", "ExprKind"), ("c", "block"), ("v", block)])])]
 
 end
@@ -336,7 +432,8 @@ def placeDecl (env : Env) (failed : List String) (decl : Json) : Json :=
     | .error why => refused why
 
 /-- A case: `decls`, the declarations of a program as type checking leaves
-them, and `macros`, each macro's path with its typed template or `null`. -/
+them, and `macros`, each macro's path with its typed trees or `null`, and
+with what each run of its code yielded. -/
 def placeCase (c : Json) : Except String Json := do
   let name ← c.getObjValAs? String "name"
   let macros ← (← c.getObjVal? "macros").getArr?
@@ -347,11 +444,19 @@ def placeCase (c : Json) : Except String Json := do
     let tree := field m "tree"
     if tree.isNull then failed := path :: failed
     else
-      let t := tablesOf tree
-      let whole := withFields tree
-        [("path", written t (field (fieldsOf tree) "path")),
-         ("kind", written t (field (fieldsOf tree) "kind"))]
-      found := (path, whole) :: found
+      let mf := fieldsOf tree
+      let templates := (items (field mf "templates")).toList.map fun tree =>
+        let t := tablesOf tree
+        let own := written t (field (fieldsOf tree) "path")
+        (pathOf own, withFields tree [("path", own), ("kind", written t (field (fieldsOf tree) "kind"))])
+      let fixed := field mf "fixed"
+      let runs := (items (field m "runs")).toList.map fun r => (field r "constants", field r "made")
+      let info : Macro := {
+        templates
+        code := (items (field mf "code")).map (· == Json.bool true)
+        fixed := if fixed.isNull then none else some fixed
+        runs := runs.filter (!·.2.isNull) }
+      found := (path, info) :: found
   let decls ← (← c.getObjVal? "decls").getArr?
   return Json.mkObj
     [("name", name), ("decls", Json.arr (decls.map (placeDecl { macros := found } failed)))]
