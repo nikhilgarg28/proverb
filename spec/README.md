@@ -35,12 +35,13 @@ predate numbered RFCs without changing their status.
 | [16-modules](16-modules.md) | Modules, packages, visibility |
 | [17-packages](17-packages.md) | Manifests, registry-free packages and crate dependency visibility (RFC 0006) |
 | [17-generic-declarations](17-generic-declarations.md) | Accepted generic checking and compilation boundaries (RFC 0007) |
-| [22-logical-unfolding](22-logical-unfolding.md) | Proposed explicit proof-body access and implementation contexts (RFC 0008) |
+| [22-logical-unfolding](22-logical-unfolding.md) | Proposed explicit proof-body access and implementation contexts (RFC 0008); `unfold!` as a term for a body (RFC 0046, accepted, not built) |
 | [36-proposed-comparison-chains](36-proposed-comparison-chains.md) | Comparison chains such as `0 <= i < n` (RFC 0035, accepted, not built) |
 | [39-proposed-logical-matches](39-proposed-logical-matches.md) | `matches!(e, p)` in logic, and named arms with `_`, `..`, ranges or alternatives (RFC 0039, accepted, not built) |
 | [40-proposed-loop-exits](40-proposed-loop-exits.md) | Named loop conditions, a loop's `gives` and `else`, and named iterators in place (RFC 0040, accepted, not built) |
 | [42-proposed-operand-facts](42-proposed-operand-facts.md) | Facts of left operands of `&&`, `||` and `==>`, and naming them with `(h: c)` (RFC 0042, accepted) |
 | [44-proposed-impl-termination](44-proposed-impl-termination.md) | Termination of implementations by their form, no size-change analysis (RFC 0044, accepted, not built) |
+| [41-proposed-range-loops](41-proposed-range-loops.md) | `a..b` as std's `Range<T>`, the built-in range loop retired, what an iterator keeps across steps, and implementations that restate contracts (RFC 0041, accepted, not built) |
 | [18-try-blocks](18-try-blocks.md) | Proposed local propagation and lawful Try protocol (RFC 0002) |
 | [18-proposed-fungible-contracts](18-proposed-fungible-contracts.md) | Accepted by RFC 0003, not yet implemented: contract determination, fungible permissions, root permissions and proved arithmetic |
 | [19-configuration-and-tests](19-configuration-and-tests.md) | Target layout, cfg and testing (RFC 0006) |

@@ -252,6 +252,7 @@ impl ItemKind {
 }
 
 /// A declaration with a name of its module.
+#[derive(Clone)]
 pub struct Item {
     pub name: String,
     pub kind: ItemKind,
@@ -270,6 +271,7 @@ pub struct Item {
     pub constructor: bool,
 }
 
+#[derive(Clone)]
 pub struct Module {
     pub package: PackageId,
     /// the path of the module: the package's name, then directories
@@ -286,6 +288,7 @@ impl Module {
     }
 }
 
+#[derive(Clone)]
 pub struct File {
     pub module: ModuleId,
     /// the path as given, for messages
@@ -294,6 +297,7 @@ pub struct File {
     pub parsed: Parsed,
 }
 
+#[derive(Clone)]
 pub struct Package {
     pub name: String,
     pub root: ModuleId,
@@ -447,7 +451,7 @@ impl PackageSource {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct World {
     pub crate_edges: Vec<crate::CrateEdges>,
     pub(crate) imports: crate::imports::ImportIndex,
@@ -650,11 +654,26 @@ impl World {
 
     pub(crate) fn with_organizations(
         sources: Vec<PackageSource>,
-        mut parsed: Vec<Parsed>,
+        parsed: Vec<Parsed>,
         organization: Vec<Option<crate::organization::ModuleInput>>,
     ) -> World {
-        let mut organization = organization.into_iter();
         let mut world = World::default();
+        world.extend(sources, parsed, organization);
+        world.prelude = world.find_prelude();
+        world.lang = world.find_lang_items();
+        world
+    }
+
+    /// Add packages after those already loaded: their modules, files and
+    /// items come after the others, whose ids stay as they are.
+    pub(crate) fn extend(
+        &mut self,
+        sources: Vec<PackageSource>,
+        mut parsed: Vec<Parsed>,
+        organization: Vec<Option<crate::organization::ModuleInput>>,
+    ) {
+        let world = self;
+        let mut organization = organization.into_iter();
         parsed.reverse();
         for source in sources {
             let package = PackageId(world.packages.len() as u32);
@@ -723,9 +742,6 @@ impl World {
                 world.declare(id);
             }
         }
-        world.prelude = world.find_prelude();
-        world.lang = world.find_lang_items();
-        world
     }
 
     /// The declarations of `std` marked as language items, by name.
@@ -758,6 +774,24 @@ impl World {
     /// packages being compiled: what is printed of them leaves it out.
     pub fn beside_std(&self, file: FileId) -> bool {
         self.in_std(self.file(file).module) && self.packages.len() > 1
+    }
+
+    /// The package being compiled: the first that is not the standard
+    /// library, which is loaded first; the library when it is alone.
+    pub fn root_package(&self) -> PackageId {
+        (0..self.packages.len() as u32)
+            .map(PackageId)
+            .find(|p| self.std != Some(*p))
+            .unwrap_or(PackageId(0))
+    }
+
+    /// The first file of the package being compiled.
+    pub fn root_file(&self) -> FileId {
+        let root = self.root_package();
+        (0..self.files.len() as u32)
+            .map(FileId)
+            .find(|f| self.module(self.file(*f).module).package == root)
+            .unwrap_or(FileId(0))
     }
 
     /// Whether a module is of the standard library.

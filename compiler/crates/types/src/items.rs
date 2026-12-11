@@ -354,10 +354,15 @@ impl ImplSig {
 /// A public declaration and, for concrete trait selection, its implementation.
 pub type SelectedMethod = (FnId, Option<ImplId>);
 
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Sigs {
     #[serde(skip)]
     pub(crate) checked_programs: crate::queries::CheckedPrograms,
+    /// How many files, from the first, the passes over every declaration
+    /// have been through already: a prefix's (`TypesPrefix`). What those
+    /// passes find of a declaration there reads only declarations there.
+    #[serde(skip)]
+    pub(crate) done_files: u32,
     #[serde(skip)]
     pub(crate) invalid_associated_traits: std::collections::HashSet<ItemId>,
     /// The traits that require themselves (`core.check.trait.acyclic`):
@@ -430,6 +435,11 @@ pub struct Sigs {
 }
 
 impl Sigs {
+    /// Whether the passes over every declaration have been through `file`.
+    pub(crate) fn done(&self, file: FileId) -> bool {
+        file.0 < self.done_files
+    }
+
     /// An erased record whose nominal head can be used by type queries.
     pub fn erased_permission_head(&self, resolved: &Resolved, id: ItemId) -> bool {
         if !self.erased_permission_record(resolved, id) {
@@ -2356,8 +2366,61 @@ pub(crate) fn collect_with_cache(
     cache: Option<(&dyn SourceCache, &Revisions)>,
     verify: bool,
 ) -> (Sigs, Reuse, Vec<FileId>) {
+    let (sigs, reuse, differs) = collect_merged(resolved, threads, cache, verify, None);
+    (finish(sigs, resolved), reuse, differs)
+}
+
+/// The signatures of the program's files merged after those of a prefix of
+/// its files collected alone, as the standard library's are: what
+/// `collect` gives, without collecting the prefix's files again.
+pub(crate) fn collect_after(resolved: &Resolved, threads: usize, prefix: &Merged) -> Sigs {
+    let (sigs, _, _) = collect_merged(resolved, threads, None, false, Some(prefix));
+    finish(sigs, resolved)
+}
+
+/// The signatures of a world's files, with what the passes over every
+/// declaration derive from them: what a program's files are collected
+/// after, and those passes skip (`Sigs::done`).
+#[derive(Clone)]
+pub struct Merged {
+    sigs: Sigs,
+    files: usize,
+}
+
+impl Merged {
+    /// `sigs`, of every file of `resolved`, through those passes.
+    pub(crate) fn done(mut sigs: Sigs, resolved: &Resolved) -> Merged {
+        let files = resolved.world.files.len();
+        sigs.done_files = files as u32;
+        // what the passes' queries met: a program's are its own
+        sigs.checked_programs = Default::default();
+        Merged { sigs, files }
+    }
+}
+
+fn collect_merged(
+    resolved: &Resolved,
+    threads: usize,
+    cache: Option<(&dyn SourceCache, &Revisions)>,
+    verify: bool,
+    prefix: Option<&Merged>,
+) -> (Sigs, Reuse, Vec<FileId>) {
+    assert!(
+        cache.is_none() || prefix.is_none(),
+        "a prefix is collected without a cache"
+    );
+    // the files the prefix has: the runs start after them
+    let done = prefix.map_or(0, |p| p.files);
     let world = &resolved.world;
-    let heads = std::sync::Arc::new(crate::associated::HeadIndex::new(&Reader::new(resolved)));
+    // the prefix's heads, then those of the files after it
+    let heads = std::sync::Arc::new(match prefix {
+        Some(p) => {
+            let mut heads = (*p.sigs.short_heads).clone();
+            heads.extend(&Reader::new(resolved), done);
+            heads
+        }
+        None => crate::associated::HeadIndex::new(&Reader::new(resolved)),
+    });
     let aliases: crate::record::ItemTable<(FileId, u32)> = world
         .items
         .iter()
@@ -2376,11 +2439,12 @@ pub(crate) fn collect_with_cache(
         0 => std::thread::available_parallelism().map_or(1, |t| t.get()),
         t => t,
     };
-    let runs = (threads * 4).min(world.files.len()).max(1);
+    let todo = world.files.len() - done;
+    let runs = (threads * 4).min(todo).max(1);
     let per = if cache.is_some() {
         1
     } else {
-        world.files.len().div_ceil(runs).max(1)
+        todo.div_ceil(runs).max(1)
     };
     // what collecting a file may record reads no signatures
     let empty = Sigs::default();
@@ -2388,8 +2452,8 @@ pub(crate) fn collect_with_cache(
         crate::keys::Current::new(resolved, revisions, &empty, [0; 32], false)
     });
     let cache = cache.map(|(cache, _)| cache);
-    let parts = proverb_resolve::in_parallel(world.files.len().div_ceil(per), threads, |r| {
-        let start = r * per;
+    let parts = proverb_resolve::in_parallel(todo.div_ceil(per), threads, |r| {
+        let start = done + r * per;
         let end = (start + per).min(world.files.len());
         let mut sigs = Sigs {
             short_heads: heads.clone(),
@@ -2435,21 +2499,28 @@ pub(crate) fn collect_with_cache(
     });
     let mut reuse = Reuse::default();
     let mut differs = Vec::new();
-    let mut sigs = merge(
+    let sigs = merge(
+        prefix.map(|p| p.sigs.clone()).unwrap_or_default(),
         parts
             .into_iter()
             .enumerate()
             .map(|(i, (sigs, hit, differ))| {
                 reuse.record(hit);
                 if differ {
-                    differs.push(FileId(i as u32));
+                    differs.push(FileId((done + i) as u32));
                 }
                 sigs
             }),
         aliases,
         |id| world.item(id).file,
     );
+    let mut sigs = sigs;
     sigs.short_heads = heads;
+    (sigs, reuse, differs)
+}
+
+/// What is derived from the merged signatures of every file.
+fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
     // module specs: restating `impl` blocks join their declared `impl`s
     if crate::specs::fold(&mut sigs, resolved) {
         index_impls(&mut sigs);
@@ -2459,6 +2530,9 @@ pub(crate) fn collect_with_cache(
     ids.sort_by_key(|id| id.0);
     for id in ids {
         let (file, node) = sigs.aliases[&id];
+        if sigs.done(file) {
+            continue;
+        }
         let decl = reader.node(file, node);
         if decl.child(K::Extern).is_none() || decl.child(K::Generics).is_some() {
             continue;
@@ -2492,7 +2566,8 @@ pub(crate) fn collect_with_cache(
             if sigs.adts.get(&item).is_some_and(|adt| adt.logical && adt.fields.iter().any(|field|
                 matches!(sigs.interner.global_kind(field.ty), Kind::Std(Std::Deed, _)))))
     };
-    for f in &mut sigs.fns {
+    let done = sigs.done_files;
+    for f in sigs.fns.iter_mut().filter(|f| f.file.0 >= done) {
         f.record_needs.retain(|need| has_deed_record(need.ty));
         f.record_gives.retain(|given| has_deed_record(given.ty));
         if !f.logic || f.permission_step {
@@ -2515,7 +2590,7 @@ pub(crate) fn collect_with_cache(
     sigs.model_trait = resolved.world.lang_item("model");
     sigs.list_adt = resolved.world.lang_item("list");
     sigs.unreachable = resolved.world.lang_item("unreachable");
-    (sigs, reuse, differs)
+    sigs
 }
 
 fn check_class_arguments(sigs: &mut Sigs, reader: &Reader<'_>, file_id: FileId) {
@@ -3019,12 +3094,15 @@ fn collect_file(
 /// and every map is filled in that order. The merged signatures, the number
 /// of every type included, are therefore the same however the files were
 /// cut into runs, and so however many threads collected them.
+/// Merge the signatures of runs of files, after those of `out`'s files.
 fn merge(
+    mut out: Sigs,
     parts: impl IntoIterator<Item = Sigs>,
     aliases: crate::record::ItemTable<(FileId, u32)>,
     file_of: impl Fn(ItemId) -> FileId,
 ) -> Sigs {
-    let mut out = Sigs::default();
+    // what `out` starts with is indexed already
+    let indexed = out.impls.len();
     for part in parts {
         let fn_base = out.fns.len() as u32;
         let impl_base = out.impls.len() as u32;
@@ -3216,7 +3294,7 @@ fn merge(
         }
         out.diags.extend(part.diags);
     }
-    index_impls(&mut out);
+    index_impls_from(&mut out, indexed);
     out.aliases = aliases;
     out
 }
@@ -3229,7 +3307,13 @@ pub(crate) fn index_impls(out: &mut Sigs) {
     out.impls_of = Default::default();
     out.adt_methods = Default::default();
     out.primitive_methods = Default::default();
-    for (i, imp) in out.impls.iter().enumerate() {
+    index_impls_from(out, 0);
+}
+
+/// `index_impls` for the `impl`s from `from` on, after those before it,
+/// which are indexed already: each list keeps `impl` order.
+fn index_impls_from(out: &mut Sigs, from: usize) {
+    for (i, imp) in out.impls.iter().enumerate().skip(from) {
         if let Some((Def::Item(trait_id), _)) = imp.interface.as_ref() {
             out.impls_of_trait
                 .entry(*trait_id)
@@ -3240,7 +3324,7 @@ pub(crate) fn index_impls(out: &mut Sigs) {
             out.impls_of.entry(adt).or_default().push(ImplId(i as u32));
         }
     }
-    for (i, imp) in out.impls.iter().enumerate() {
+    for (i, imp) in out.impls.iter().enumerate().skip(from) {
         let head = out.interner.global_kind(imp.self_ty);
         // Associated operations on the Deed family dispatch by the
         // declaration; inference still checks the member's full signature.

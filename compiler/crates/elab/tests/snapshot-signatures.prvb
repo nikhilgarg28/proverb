@@ -15,7 +15,7 @@ logic fn capture_byte(x: Snapshot<u8>) -> Snap<u8> { snap!(x) }
 logic fn capture<A: Logical + Copy>(value: A) -> A { snap!(value) }
 logic fn capture_law(n: Nat) -> @(capture<Nat>(n) === n) { prove!(capture<Nat>(n) === unfold!(capture<Nat>(n))) }
 fn mirror(x: bool) -> (r: bool) gives(@(r === keep_bool(x))) {
-    rewrite keep_bool(x) => x using unfold!(keep_bool(x));
+    rewrite keep_bool(x) => x using prove!(keep_bool(x) === unfold!(keep_bool(x)));
     x
 }
 fn main() -> u32 { if mirror(true) { 42 } else { 0 } }

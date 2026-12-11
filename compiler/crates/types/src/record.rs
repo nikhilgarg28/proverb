@@ -148,6 +148,7 @@ pub trait Keyed {
     fn dep(key: Self::Key) -> Dep;
 }
 
+#[derive(Clone)]
 pub struct FnKey;
 impl Keyed for FnKey {
     type Key = usize;
@@ -156,6 +157,7 @@ impl Keyed for FnKey {
     }
 }
 
+#[derive(Clone)]
 pub struct ImplKey;
 impl Keyed for ImplKey {
     type Key = usize;
@@ -278,6 +280,7 @@ pub trait MapKey {
 }
 
 /// The header of the item.
+#[derive(Clone)]
 pub struct ItemKey;
 impl MapKey for ItemKey {
     type Key = ItemId;
@@ -287,6 +290,7 @@ impl MapKey for ItemKey {
 }
 
 /// The implementations whose type has this head.
+#[derive(Clone)]
 pub struct HeadKey;
 impl MapKey for HeadKey {
     type Key = ItemId;
@@ -296,6 +300,7 @@ impl MapKey for HeadKey {
 }
 
 /// The implementations of this trait.
+#[derive(Clone)]
 pub struct TraitImplsKey;
 impl MapKey for TraitImplsKey {
     type Key = ItemId;
@@ -305,6 +310,7 @@ impl MapKey for TraitImplsKey {
 }
 
 /// The file a source position is in.
+#[derive(Clone)]
 pub struct AtKey;
 impl MapKey for AtKey {
     type Key = (FileId, u32);
@@ -314,6 +320,7 @@ impl MapKey for AtKey {
 }
 
 /// What the standard library declares: the methods of primitive types.
+#[derive(Clone)]
 pub struct StdKey;
 impl MapKey for StdKey {
     type Key = crate::ty::Kind;

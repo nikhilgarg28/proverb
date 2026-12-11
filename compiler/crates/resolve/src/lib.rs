@@ -41,7 +41,7 @@ pub struct AssumptionSite {
 }
 
 /// What resolution found in one file.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct FileNames {
     /// Function declaration nodes inside blocks, in source order. Resolution
     /// already visits them; signature collection need not walk bodies again.
@@ -172,12 +172,61 @@ pub fn resolve_parsed(
     parsed: Vec<Parsed>,
     threads: usize,
 ) -> Resolved {
-    resolve_world(World::new(sources, parsed), threads)
+    resolve_world(World::new(sources, parsed), threads, None)
+}
+
+/// The standard library resolved alone, to start each program from: its
+/// modules, files and items keep their ids in every program, since the
+/// library is loaded first and resolves the same whatever is beside it.
+pub struct StdPrefix {
+    resolved: Resolved,
+    target: proverb_target::Target,
+}
+
+impl StdPrefix {
+    /// The shipped library for `target`, resolved.
+    pub fn new(target: proverb_target::Target, threads: usize) -> StdPrefix {
+        let sources = with_std_for_target(Vec::new(), target);
+        let parsed = parse_all(&sources, threads);
+        let mut resolved = resolve_parsed(sources, parsed, threads);
+        // what is reported of the library only when it is alone: its
+        // unused imports (U1), which are not reported beside a program
+        for f in &mut resolved.files {
+            f.diags.retain(|d| !d.code.is_warning());
+        }
+        StdPrefix { resolved, target }
+    }
+
+    pub fn resolved(&self) -> &Resolved {
+        &self.resolved
+    }
+
+    /// The target the library was configured for.
+    pub fn target(&self) -> proverb_target::Target {
+        self.target
+    }
+}
+
+/// Resolve packages, none of them the standard library, after `std`: the
+/// same as resolving them with it, without resolving it again.
+pub fn resolve_beside(
+    std: &StdPrefix,
+    sources: Vec<PackageSource>,
+    parsed: Vec<Parsed>,
+    threads: usize,
+) -> Resolved {
+    assert!(
+        sources.iter().all(|s| !s.standard),
+        "the library is the prefix"
+    );
+    let mut world = std.resolved.world.clone();
+    world.extend(sources, parsed, Vec::new());
+    resolve_world(world, threads, Some(&std.resolved))
 }
 
 /// Direct manifest aliases of a crate. The Boolean carries public exposure
 /// authorization for this edge, independently of source visibility.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct CrateEdges {
     pub library: bool,
     pub aliases: std::collections::BTreeMap<String, (PackageId, bool)>,
@@ -193,10 +242,13 @@ pub fn resolve_organized(
 ) -> Resolved {
     let mut world = World::with_organizations(sources, parsed, organization);
     world.crate_edges = edges;
-    resolve_world(world, threads)
+    resolve_world(world, threads, None)
 }
 
-fn resolve_world(mut world: World, threads: usize) -> Resolved {
+fn resolve_world(mut world: World, threads: usize, prefix: Option<&Resolved>) -> Resolved {
+    // what the prefix's files and modules already have
+    let (done_files, done_modules) =
+        prefix.map_or((0, 0), |p| (p.world.files.len(), p.world.modules.len()));
     let import_files = if world.organized_modules.is_empty() {
         Vec::new()
     } else {
@@ -204,9 +256,10 @@ fn resolve_world(mut world: World, threads: usize) -> Resolved {
         world.imports = imports;
         files
     };
-    let across = resolve::across_files(&world);
-    let mut files: Vec<FileNames> = in_parallel(world.files.len(), threads, |i| {
-        resolve::file(&world, FileId(i as u32))
+    let across = resolve::across_files(&world, done_modules);
+    let mut files: Vec<FileNames> = in_parallel(world.files.len(), threads, |i| match prefix {
+        Some(p) if i < done_files => p.files[i].clone(),
+        _ => resolve::file(&world, FileId(i as u32)),
     });
     for (output, imports) in files.iter_mut().zip(import_files) {
         output.uses.extend(imports.uses);
@@ -251,9 +304,12 @@ fn resolve_world(mut world: World, threads: usize) -> Resolved {
     for f in &mut files {
         trait_imports.append(&mut f.trait_imports);
     }
-    for (names, file) in files.iter_mut().zip(&world.files) {
+    for (names, file) in files.iter_mut().zip(&world.files).skip(done_files) {
         names.diags.extend(file.parsed.diags.iter().cloned());
         names.diags.sort_by_key(|d| d.primary.span.start);
+    }
+    if let Some(p) = prefix {
+        trait_imports.splice(0..0, p.trait_imports.iter().cloned());
     }
     Resolved {
         world,
@@ -350,9 +406,13 @@ pub fn with_std_for_target(
     mut sources: Vec<PackageSource>,
     target: proverb_target::Target,
 ) -> Vec<PackageSource> {
+    // The standard library first: its packages, modules, files and items
+    // then have the same ids in every program, whatever is loaded beside
+    // it, so what is found of it can be reused.
     if !sources.iter().any(|s| s.standard) {
-        sources.push(standard());
+        sources.insert(0, standard());
     }
+    sources.sort_by_key(|s| !s.standard);
     for p in sources.iter_mut().filter(|p| p.standard) {
         if p.files.iter().any(|(path, text)| {
             path == "lib.prvb" && text.starts_with("// Module roots of the standard crate.")

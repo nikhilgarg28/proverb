@@ -2,7 +2,7 @@
 pub logic fn identity<A: Logical + Copy>(value: A) -> A { value }
 pub logic fn identity_law<A: Logical + Copy>(value: A) -> @(identity<A>(value) === value) {
     let proof: @(identity<A>(value) === value) = {
-        rewrite identity<A>(value) => (value) using unfold!(identity<A>(value));
+        rewrite identity<A>(value) => (value) using prove!(identity<A>(value) === unfold!(identity<A>(value)));
         _
     };
     proof
@@ -15,13 +15,13 @@ pub struct S {}
 impl Order for S {
     logic fn le(a: Nat,b: Nat) -> Prop { a <= b }
     logic fn reflexive(a: Nat) -> @(Self::le(a,a)) {
-        rewrite Self::le(a,a) => (a <= a) using unfold!(Self::le(a,a));
+        rewrite Self::le(a,a) => (a <= a) using prove!(Self::le(a,a) === unfold!(Self::le(a,a)));
         _
     }
 }
 // file: opening/child/law.prvb
 use opening::identity as alias;
 logic fn child_law(n: Nat) -> @(alias<Nat>(n) === n) {
-    rewrite alias<Nat>(n) => (n) using unfold!(alias<Nat>(n));
+    rewrite alias<Nat>(n) => (n) using prove!(alias<Nat>(n) === unfold!(alias<Nat>(n)));
     _
 }

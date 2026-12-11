@@ -719,6 +719,20 @@ pub enum ExprKind {
         body: Box<Expr>,
     },
     Prove(Box<Expr>),
+    /// `|x: A, ..| e` in logic: a function of the logic, typed the curried
+    /// `Arrow` over its parameters' types; each parameter is a local, with
+    /// its type here.
+    Lambda {
+        params: Vec<(LocalId, TyId)>,
+        body: Box<Expr>,
+    },
+    /// A term of `Arrow` type applied to terms, `p(a, ..)`: its type is
+    /// what is left after one parameter per argument. A logic function's
+    /// call is a `Call`.
+    Apply {
+        fun: Box<Expr>,
+        args: Vec<Expr>,
+    },
     /// `unfold!(f(args))` (RFC 0046): a term of the call's type, one
     /// layer of the callee's body at the arguments (its role the call's).
     /// `call` is the logic call term. Written in a declaration's body or
@@ -864,6 +878,15 @@ pub enum Stmt {
         name: Option<LocalId>,
     },
     Expr(Expr),
+    /// `rewrite from => to using proof;` (`logic.rewrite`): `from` and `to`
+    /// are terms of one type, or two propositions; `proof` proves
+    /// `from === to`, or `from <==> to` for propositions, and `None` is a
+    /// hole. It holds from here to the end of the enclosing block.
+    Rewrite {
+        from: Box<Expr>,
+        to: Box<Expr>,
+        proof: Option<Box<Expr>>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -920,6 +943,12 @@ pub enum Ty {
     },
     Closure(PathId),
     // Logical types.
+    /// `A -> B`, a function of the logic; `A -> B -> C` is
+    /// `Arrow(A, Arrow(B, C))`.
+    Arrow {
+        param: TyId,
+        ret: TyId,
+    },
     Nat,
     IntLogic,
     Prop,

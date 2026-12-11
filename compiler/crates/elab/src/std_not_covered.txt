@@ -7,8 +7,7 @@ trait std::ops::IndexMut	uses: it uses `std::ops::Index`, which is not covered
 impl std::lifetime::Ref	typed trees: a declaration with a logical or const parameter
 impl std::lifetime::Ref	typed trees: a declaration with a logical or const parameter
 impl std::lifetime::RefMut	typed trees: a declaration with a logical or const parameter
-impl std::lifetime::State	uses: it uses `std::lifetime::State::cases`, which is not covered
-impl std::lifetime::impl#4d0442c9	uses: it uses `std::lifetime::impl#4d0442c9::comm`, which is not covered
+impl std::lifetime::State	uses: it uses `std::lifetime::State::end_frame`, which is not covered
 impl std::ops::impl#ab6868c8	uses: it uses `std::ops::impl#ab6868c8::fail`, which is not covered
 impl std::ops::impl#a0950f3d	elaboration: a logical member at a type without a model is not supported yet
 impl std::option::Option	uses: it uses `std::option::Option::get`, which is not covered
@@ -114,32 +113,7 @@ fn std::lifetime::RefMut::deref_mut	typed trees: a declaration with a logical or
 fn std::lifetime::RefMut::freeze	typed trees: a declaration with a logical or const parameter
 fn std::lifetime::begin_mutable	typed trees: a type parameter out of place
 fn std::lifetime::end_mutable	typed trees: a declaration with a logical or const parameter
-fn std::lifetime::State::cases	typed trees: a logical function type
-fn std::lifetime::State::empty_left	uses: it uses `std::lifetime::impl#4d0442c9`, which is not covered
-fn std::lifetime::State::empty_right	typed trees: this logical expression (ClosureExpr)
-fn std::lifetime::State::conflict_left	uses: it uses `std::lifetime::impl#4d0442c9`, which is not covered
-fn std::lifetime::State::conflict_right	typed trees: this logical expression (ClosureExpr)
-fn std::lifetime::State::live_live	uses: it uses `std::lifetime::impl#4d0442c9`, which is not covered
-fn std::lifetime::State::live_ended	uses: it uses `std::lifetime::impl#4d0442c9`, which is not covered
-fn std::lifetime::State::ended_live	uses: it uses `std::lifetime::impl#4d0442c9`, which is not covered
-fn std::lifetime::State::ended_ended	uses: it uses `std::lifetime::impl#4d0442c9`, which is not covered
-fn std::lifetime::State::comm_live	typed trees: this logical expression (ClosureExpr)
-fn std::lifetime::State::comm_ended	typed trees: this logical expression (ClosureExpr)
-fn std::lifetime::State::assoc_through	typed trees: this statement
-fn std::lifetime::State::assoc_live_live	typed trees: this logical expression (ClosureExpr)
-fn std::lifetime::State::assoc_live_ended	typed trees: this logical expression (ClosureExpr)
-fn std::lifetime::State::assoc_live	typed trees: this logical expression (ClosureExpr)
-fn std::lifetime::State::assoc_ended_live	typed trees: this logical expression (ClosureExpr)
-fn std::lifetime::State::assoc_ended_ended	typed trees: this logical expression (ClosureExpr)
-fn std::lifetime::State::assoc_ended	typed trees: this logical expression (ClosureExpr)
-fn std::lifetime::State::end_with_frame	typed trees: this statement
 fn std::lifetime::State::end_frame	typed trees: a type this stage does not check yet
-fn std::lifetime::State::valid_live	typed trees: this statement
-fn std::lifetime::impl#4d0442c9::comm	typed trees: this logical expression (ClosureExpr)
-fn std::lifetime::impl#4d0442c9::assoc	typed trees: this logical expression (ClosureExpr)
-fn std::lifetime::impl#4d0442c9::unit	typed trees: this statement
-fn std::lifetime::impl#4d0442c9::valid_part	typed trees: this statement
-fn std::lifetime::impl#4d0442c9::valid_empty	typed trees: this statement
 fn std::lifetime::new_live	typed trees: a type of the standard library's permissions
 fn std::lifetime::end_live	typed trees: a type of the standard library's permissions
 fn std::lifetime::certify_death	typed trees: a type of the standard library's permissions

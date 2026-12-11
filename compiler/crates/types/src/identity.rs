@@ -16,7 +16,7 @@ use proverb_syntax::identity::{head, is_declaration, ordinal, ordinals};
 pub type Identity = [u8; 32];
 
 /// The identity of every declaration of every file, by file and node.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Identities {
     files: Vec<FastMap<u32, Identity>>,
     /// each file's own identity: its package, module path and path
@@ -37,10 +37,20 @@ pub struct Identities {
 
 impl Identities {
     pub fn new(world: &World) -> Self {
-        let mut files = Vec::with_capacity(world.files.len());
-        let mut roots = Vec::with_capacity(world.files.len());
+        let mut out = Self::default();
+        out.extend(world);
+        out
+    }
+
+    /// Add the files of `world` after those already here, which keep
+    /// theirs: a prefix of the world, as the standard library is, is not
+    /// walked again.
+    pub fn extend(&mut self, world: &World) {
+        let from = self.files.len();
+        let mut files = Vec::with_capacity(world.files.len() - from);
+        let mut roots = Vec::with_capacity(world.files.len() - from);
         let mut by_module: FastMap<(FileId, u32), Identity> = FastMap::default();
-        for file in &world.files {
+        for file in &world.files[from..] {
             let module = world.module(file.module);
             let package = &world.packages[module.package.0 as usize].name;
             // the file by its name alone: the path it was read from
@@ -63,7 +73,7 @@ impl Identities {
             // one file (`mod.spec`): each is a file of its own, by its
             // kind. A block that is not loaded has no declarations, and is
             // told apart by where it is declared.
-            let id = FileId(files.len() as u32);
+            let id = FileId((from + files.len()) as u32);
             if let Some(block) = world.spec_blocks.get(&id) {
                 let kind: u8 = match block.kind {
                     proverb_resolve::organization::BlockKind::Spec => 1,
@@ -99,7 +109,6 @@ impl Identities {
                 &mut map,
                 Some((&module_root, &mut top)),
             );
-            let id = FileId(files.len() as u32);
             by_module.extend(
                 top.into_iter()
                     .map(|(node, identity)| ((id, node), identity)),
@@ -107,44 +116,41 @@ impl Identities {
             files.push(map);
             roots.push(root);
         }
-        let mut located = FastMap::default();
         for (file, map) in files.iter().enumerate() {
             for (&node, &identity) in map {
-                located.insert(identity, (FileId(file as u32), node));
+                self.located
+                    .insert(identity, (FileId((from + file) as u32), node));
             }
         }
-        let items = world
-            .items
+        // the items not already here: the prefix's come first
+        let known = self.by_item.len();
+        for (i, item) in world.items.iter().enumerate().skip(known) {
+            self.items.insert((item.file, item.node), ItemId(i as u32));
+        }
+        for (i, root) in roots.iter().enumerate() {
+            self.file_at.insert(*root, FileId((from + i) as u32));
+        }
+        self.files.extend(files);
+        self.roots.extend(roots);
+        let by_item: Vec<Option<Identity>> = world.items[known..]
             .iter()
-            .enumerate()
-            .map(|(i, item)| ((item.file, item.node), ItemId(i as u32)))
+            .map(|item| {
+                self.files
+                    .get(item.file.0 as usize)?
+                    .get(&item.node)
+                    .copied()
+            })
             .collect();
-        let file_at = roots
-            .iter()
-            .enumerate()
-            .map(|(i, root)| (*root, FileId(i as u32)))
-            .collect();
-        let by_item = world
-            .items
-            .iter()
-            .map(|item| files.get(item.file.0 as usize)?.get(&item.node).copied())
-            .collect();
+        self.by_item.extend(by_item);
         // two declarations of one module that would share an identity (the
-        // same head at the top of two of its files) keep their files'
+        // same head at the top of two of its files) keep their files'. A
+        // module is all in the prefix or all after it.
         let mut count: FastMap<Identity, u32> = FastMap::default();
         for identity in by_module.values() {
             *count.entry(*identity).or_default() += 1;
         }
         by_module.retain(|_, identity| count[identity] == 1);
-        Self {
-            files,
-            roots,
-            by_module,
-            located,
-            items,
-            file_at,
-            by_item,
-        }
+        self.by_module.extend(by_module);
     }
 
     /// What tells apart declarations that share a written name, such as
