@@ -244,7 +244,7 @@ impl Kind {
 
 pub use proverb_syntax::hash::{FastHasher, FastMap};
 
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Interner {
     kinds: Vec<Kind>,
     #[serde(skip)]
