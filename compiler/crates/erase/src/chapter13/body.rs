@@ -422,7 +422,9 @@ impl Fx<'_, '_> {
         let types: Vec<Ty> = f.types.iter().map(|t| self.close(t)).collect();
         let (g, types) = match &f.callee {
             Callee::Fn { g } => (g.clone(), types),
-            Callee::Member { r#trait, args, m } => {
+            Callee::Member {
+                r#trait, args, m, ..
+            } => {
                 let args: Vec<Ty> = args.iter().map(|t| self.close(t)).collect();
                 member_fn(self.cx, r#trait, &args, m, types)?
             }

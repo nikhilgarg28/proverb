@@ -69,6 +69,11 @@ pub fn lead(t: &super::TraitDecl) -> Vec<TyParam> {
                 .iter()
                 .map(|p| Ty::Param { name: p.clone() })
                 .collect(),
+            indices: t
+                .indices
+                .iter()
+                .map(|(x, _)| Tm::Var { x: x.clone() })
+                .collect(),
         }],
         // Any type may implement a trait, linear ones included: a default
         // body never drops a `Self` value.
@@ -684,6 +689,15 @@ impl Shape {
 }
 
 impl LogicalTy {
+    /// The shape of a snapshot type, also a defined variable's.
+    pub fn shape(&self) -> Option<&Shape> {
+        match self {
+            LogicalTy::Snap { s } => Some(s),
+            LogicalTy::Defined { r#type, .. } => r#type.shape(),
+            _ => None,
+        }
+    }
+
     pub fn subst(&self, s: &[(String, Tm)]) -> LogicalTy {
         match self {
             LogicalTy::Ty { r#type } => LogicalTy::Ty {
@@ -696,6 +710,10 @@ impl LogicalTy {
             },
             LogicalTy::Root { r } => LogicalTy::Root { r: *r },
             LogicalTy::None => LogicalTy::None,
+            LogicalTy::Defined { r#type, value } => LogicalTy::Defined {
+                r#type: std::sync::Arc::new(r#type.subst(s)),
+                value: std::sync::Arc::new(value.subst(s)),
+            },
         }
     }
 
@@ -706,6 +724,7 @@ impl LogicalTy {
             LogicalTy::Perm { indices, .. } => indices.iter().any(|t| t.any_var(p)),
             LogicalTy::Root { .. } => false,
             LogicalTy::None => false,
+            LogicalTy::Defined { r#type, value } => r#type.any_var(p) || value.any_var(p),
         }
     }
 
@@ -720,6 +739,10 @@ impl LogicalTy {
                 name: name.clone(),
                 indices: indices.iter().map(|t| t.fill(fs)).collect(),
             },
+            LogicalTy::Defined { r#type, value } => LogicalTy::Defined {
+                r#type: std::sync::Arc::new(r#type.fill(fs)),
+                value: std::sync::Arc::new(value.fill(fs)),
+            },
             t => t.clone(),
         }
     }
@@ -731,6 +754,10 @@ impl LogicalTy {
             LogicalTy::Ty { r#type } => r#type.holes_into(&mut out),
             LogicalTy::Snap { s } => s.holes_into(&mut out),
             LogicalTy::Perm { indices, .. } => indices.iter().for_each(|t| t.holes_into(&mut out)),
+            LogicalTy::Defined { r#type, value } => {
+                out.extend(r#type.holes());
+                value.holes_into(&mut out);
+            }
             _ => {}
         }
         out
@@ -875,6 +902,20 @@ pub type Unadmitted = (String, String);
 /// The kernel environment of a program's inductive types and definitions,
 /// in order; an error names the first declaration not admitted.
 fn admit(program: &Program) -> Result<CheckedLogicEnv, Unadmitted> {
+    admit_after(program, &|_| false)
+}
+
+/// The admitted environment of a program's own logical declarations.
+pub(crate) fn admitted(program: &Program) -> Result<CheckedLogicEnv, Unadmitted> {
+    admit(program)
+}
+
+/// [`admit`], with the definitions `checked` names (a library checked
+/// when it was built) taken as checked.
+fn admit_after(
+    program: &Program,
+    checked: &dyn Fn(&str) -> bool,
+) -> Result<CheckedLogicEnv, Unadmitted> {
     let mut env = CheckedLogicEnv::with_inductives(&program.inductives, vec![]).map_err(|e| {
         (
             String::new(),
@@ -882,9 +923,12 @@ fn admit(program: &Program) -> Result<CheckedLogicEnv, Unadmitted> {
         )
     })?;
     for d in &program.definitions {
-        env = env
-            .with_definition(d.clone())
-            .map_err(|e| (d.name.clone(), format!("`{}` is not admitted: {e}", d.name)))?;
+        let admitted = if checked(&d.name) {
+            env.admit_checked(d.clone())
+        } else {
+            env.admit(d.clone())
+        };
+        admitted.map_err(|e| (d.name.clone(), format!("`{}` is not admitted: {e}", d.name)))?;
     }
     Ok(env)
 }
@@ -899,7 +943,28 @@ pub struct Kernel<'p> {
     /// Which parameters each struct and enum holds inline, found when a
     /// trait value type first asks (`core.any.type`).
     held: Rc<std::cell::OnceCell<super::founded::Held>>,
+    /// The context of the last judgement, lowered, which `env` keeps
+    /// checked: shared with `env`.
+    tele: Rc<RefCell<Telescope>>,
     pub scope: Vec<TyParam>,
+}
+
+/// The logical context of the last judgement the kernel checked, lowered:
+/// the proof kernel keeps its entries checked
+/// ([`CheckedLogicEnv::set_telescope`]), and a judgement under a context
+/// sharing a prefix with it lowers and checks only the rest. The checker
+/// and the search check many judgements in one context that grows a
+/// variable at a time (each primitive result defined there); without this,
+/// each judgement lowered and checked every definition before it.
+#[derive(Default)]
+struct Telescope {
+    /// The context, entry by entry.
+    full: Vec<(String, LogicalTy)>,
+    /// The names of the entries whose types the kernel represents: those
+    /// it binds, outermost first.
+    names: Vec<String>,
+    /// For each entry of `full`, how many of `names` come before it.
+    before: Vec<usize>,
 }
 
 /// What deciding a type's classes needs: the declarations, the type
@@ -1051,18 +1116,16 @@ pub fn match_ty(vars: &[&str], s: &mut Vec<(String, Ty)>, p: &Ty, t: &Ty) -> Opt
             match_ty(vars, s, p, t)
         }
         (Ty::Tuple { elems: ps }, Ty::Tuple { elems: ts }) => match_tys(vars, s, ps, ts),
+        // indices are disregarded: an implementation is selected by types
+        // alone (`gen.impl.coherence`), its index constraints checked after
         (
             Ty::Named {
-                name: n,
-                args: ps,
-                indices: is,
+                name: n, args: ps, ..
             },
             Ty::Named {
-                name: m,
-                args: ts,
-                indices: js,
+                name: m, args: ts, ..
             },
-        ) if n == m && is == js => match_tys(vars, s, ps, ts),
+        ) if n == m => match_tys(vars, s, ps, ts),
         (
             Ty::FnPtr {
                 modes: ms,
@@ -1151,18 +1214,16 @@ pub fn unify_ty(vars: &[String], s: &mut Vec<(String, Ty)>, a: &Ty, b: &Ty) -> O
             unify_ty(vars, s, p, t)
         }
         (Ty::Tuple { elems: ps }, Ty::Tuple { elems: ts }) => unify_tys(vars, s, ps, ts),
+        // indices are disregarded: an implementation is selected by types
+        // alone (`gen.impl.coherence`), its index constraints checked after
         (
             Ty::Named {
-                name: n,
-                args: ps,
-                indices: is,
+                name: n, args: ps, ..
             },
             Ty::Named {
-                name: m,
-                args: ts,
-                indices: js,
+                name: m, args: ts, ..
             },
-        ) if n == m && is == js => unify_tys(vars, s, ps, ts),
+        ) if n == m => unify_tys(vars, s, ps, ts),
         (
             Ty::FnPtr {
                 modes: ms,
@@ -1229,6 +1290,98 @@ pub fn impls_overlap(i: &super::Impl, j: &super::Impl) -> bool {
     unify_tys(&vars, &mut vec![], &head(i), &jh).is_some()
 }
 
+/// Types for type parameters.
+pub type TySubst = Vec<(String, Ty)>;
+/// Terms for logical variables.
+pub type TmSubst = Vec<(String, Tm)>;
+
+/// A trait's index names paired with the terms a use gives them.
+pub fn index_names(indices: &[(String, LogicalTy)], terms: &[Tm]) -> Vec<(String, Tm)> {
+    indices
+        .iter()
+        .map(|(x, _)| x.clone())
+        .zip(terms.iter().cloned())
+        .collect()
+}
+
+/// The index positions of a pattern type against a type of the same
+/// structure, pairwise: each index of a struct, enum or union in `p` with
+/// the one at the same place in `t` (`Kernel.indexPairs`).
+pub fn index_pairs(p: &Ty, t: &Ty, out: &mut Vec<(Tm, Tm)>) {
+    match (p, t) {
+        (Ty::Ptr { target: p }, Ty::Ptr { target: t })
+        | (Ty::Slice { elem: p }, Ty::Slice { elem: t })
+        | (Ty::Array { elem: p, .. }, Ty::Array { elem: t, .. }) => index_pairs(p, t, out),
+        (Ty::Tuple { elems: ps }, Ty::Tuple { elems: ts }) => {
+            ps.iter().zip(ts).for_each(|(p, t)| index_pairs(p, t, out))
+        }
+        (
+            Ty::Named {
+                args: ps,
+                indices: is,
+                ..
+            },
+            Ty::Named {
+                args: ts,
+                indices: js,
+                ..
+            },
+        ) => {
+            out.extend(is.iter().cloned().zip(js.iter().cloned()));
+            ps.iter().zip(ts).for_each(|(p, t)| index_pairs(p, t, out))
+        }
+        (
+            Ty::FnPtr {
+                params: ps, ret: r, ..
+            },
+            Ty::FnPtr {
+                params: ts, ret: q, ..
+            },
+        )
+        | (Ty::ExternFn { params: ps, ret: r }, Ty::ExternFn { params: ts, ret: q }) => {
+            index_pairs(r, q, out);
+            ps.iter().zip(ts).for_each(|(p, t)| index_pairs(p, t, out))
+        }
+        _ => {}
+    }
+}
+
+/// The terms an implementation's indices take where its head stands at the
+/// types `ts` and, when known, the trait's indices `idx`
+/// (`Kernel.implIndices`, `core.check.trait`): an index standing alone at
+/// a position takes the term there; every index must take one, and every
+/// other position must then be the same term (`gen.impl.coherence`:
+/// indices take no part in selecting it). Without `idx` only the positions
+/// in `ts` are read and none is required to agree.
+pub fn impl_indices(m: &super::Impl, ts: &[Ty], idx: Option<&[Tm]>) -> Option<Vec<(String, Tm)>> {
+    let mut pairs = vec![];
+    for (p, t) in std::iter::once(&m.ty).chain(&m.args).zip(ts) {
+        index_pairs(p, t, &mut pairs);
+    }
+    if let Some(js) = idx {
+        pairs.extend(m.trait_indices.iter().cloned().zip(js.iter().cloned()));
+    }
+    let mut s: Vec<(String, Tm)> = vec![];
+    for (p, t) in &pairs {
+        if let Tm::Var { x } = p
+            && m.indices.iter().any(|(v, _)| v == x)
+            && lookup(&s, x.as_str()).is_none()
+        {
+            s.push((x.clone(), t.clone()));
+        }
+    }
+    if idx.is_some() {
+        let all = m
+            .indices
+            .iter()
+            .all(|(v, _)| lookup(&s, v.as_str()).is_some());
+        if !all || !pairs.iter().all(|(p, t)| &p.subst(&s) == t) {
+            return None;
+        }
+    }
+    Some(s)
+}
+
 /// Which implementation a trait at a type uses: the program's
 /// implementations and the type parameters in scope, with no logic
 /// environment, so erasure resolves members exactly as the checker does.
@@ -1239,34 +1392,53 @@ pub struct Impls<'p, 's> {
 }
 
 impl<'p> Impls<'p, '_> {
-    /// `T` implements `I<args..>` (`Kernel.implementsTy`): a type parameter
-    /// by a declared bound or one it brings, any other type by an
-    /// implementation whose head matches and whose bounds hold.
+    /// `T` implements `I<args..>`, its indices not asked about
+    /// ([`Impls::implements_at`]).
     pub fn implements(&self, t: &Ty, i: &str, args: &[Ty]) -> bool {
-        match t {
-            Ty::Param { name } => self.scope.iter().any(|q| {
-                &q.name == name
-                    && q.bounds.iter().any(|b| {
-                        self.closure_at(t, b)
-                            .iter()
-                            .any(|c| c.r#trait == i && c.args == args)
-                    })
-            }),
-            _ => {
-                let ts: Vec<Ty> = std::iter::once(t.clone())
-                    .chain(args.iter().cloned())
-                    .collect();
-                self.program
-                    .impls
-                    .iter()
-                    .any(|m| m.r#trait == i && self.impl_match(m, &ts).is_some())
-            }
-        }
+        self.implements_at(t, i, args, None)
     }
 
-    /// `T` meets the bound `b`.
+    /// `T` implements `I<args..; idx..>` (`Kernel.implementsTy`): a type
+    /// parameter by a declared bound or one it brings, at the same indices,
+    /// any other type by an implementation whose head matches and whose
+    /// bounds and index constraints hold. Without `idx` the indices are not
+    /// asked about.
+    pub fn implements_at(&self, t: &Ty, i: &str, args: &[Ty], idx: Option<&[Tm]>) -> bool {
+        // a use gives every index of the trait
+        let given = idx.is_none_or(|js| {
+            self.program
+                .traits
+                .iter()
+                .find(|tr| tr.name == i)
+                .is_none_or(|tr| tr.indices.len() == js.len())
+        });
+        given
+            && match t {
+                Ty::Param { name } => self.scope.iter().any(|q| {
+                    &q.name == name
+                        && q.bounds.iter().any(|b| {
+                            self.closure_at(t, b).iter().any(|c| {
+                                c.r#trait == i
+                                    && c.args == args
+                                    && idx.is_none_or(|idx| c.indices == idx)
+                            })
+                        })
+                }),
+                _ => {
+                    let ts: Vec<Ty> = std::iter::once(t.clone())
+                        .chain(args.iter().cloned())
+                        .collect();
+                    self.program
+                        .impls
+                        .iter()
+                        .any(|m| m.r#trait == i && self.impl_match_at(m, &ts, idx).is_some())
+                }
+            }
+    }
+
+    /// `T` meets the bound `b`, at its indices.
     pub fn meets(&self, t: &Ty, b: &Bound) -> bool {
-        self.implements(t, &b.r#trait, &b.args)
+        self.implements_at(t, &b.r#trait, &b.args, Some(&b.indices))
     }
 
     /// The bounds a bound `b` on the receiver `t` brings: `b` and,
@@ -1283,7 +1455,13 @@ impl<'p> Impls<'p, '_> {
             if let Some(tr) = self.program.traits.iter().find(|tr| tr.name == c.r#trait) {
                 let mut sigma = vec![("Self".to_string(), t.clone())];
                 sigma.extend(tr.params.iter().cloned().zip(c.args.iter().cloned()));
-                todo.extend(tr.supers.iter().map(|s| s.subst(&sigma)));
+                // the trait's indices are the bound's
+                let iota = index_names(&tr.indices, &c.indices);
+                todo.extend(tr.supers.iter().map(|s| {
+                    let mut s = s.subst(&sigma);
+                    s.indices = s.indices.iter().map(|x| x.subst(&iota)).collect();
+                    s
+                }));
             }
             seen.push(c);
         }
@@ -1319,31 +1497,77 @@ impl<'p> Impls<'p, '_> {
 
     /// The types an implementation's parameters take for the receiver and
     /// arguments `ts`, when its head matches them and its bounds hold there
-    /// (`Kernel.implMatch`).
+    /// ([`Impls::impl_match_at`], its indices not asked about).
     pub fn impl_match(&self, m: &super::Impl, ts: &[Ty]) -> Option<Vec<(String, Ty)>> {
+        self.impl_match_at(m, ts, None).map(|(s, _)| s)
+    }
+
+    /// The types an implementation's parameters take for the receiver and
+    /// arguments `ts`, and the terms its indices take, when its head matches
+    /// them and its bounds and index constraints hold there
+    /// (`Kernel.implMatch`, [`impl_indices`]).
+    pub fn impl_match_at(
+        &self,
+        m: &super::Impl,
+        ts: &[Ty],
+        idx: Option<&[Tm]>,
+    ) -> Option<(TySubst, TmSubst)> {
         let vars: Vec<&str> = m.type_params.iter().map(|q| q.name.as_str()).collect();
         let mut s = vec![];
         let head: Vec<Ty> = std::iter::once(m.ty.clone())
             .chain(m.args.iter().cloned())
             .collect();
         match_tys(&vars, &mut s, &head, ts)?;
-        let holds = m.type_params.iter().all(|q| {
-            q.bounds.iter().all(|b| match lookup(&s, q.name.as_str()) {
-                Some(u) => self.meets(u, &b.subst(&s)),
+        let iota = impl_indices(m, ts, idx)?;
+        self.impl_bounds_hold(m, &s, &iota, idx.is_some())
+            .then_some((s, iota))
+    }
+
+    /// The bounds of an implementation's parameters hold at the types `s`
+    /// and index terms `iota` they take, at the bounds' indices when
+    /// `indexed`.
+    fn impl_bounds_hold(
+        &self,
+        m: &super::Impl,
+        s: &[(String, Ty)],
+        iota: &[(String, Tm)],
+        indexed: bool,
+    ) -> bool {
+        m.type_params.iter().all(|q| {
+            q.bounds.iter().all(|b| match lookup(s, q.name.as_str()) {
+                Some(u) => {
+                    let b = b.subst_all(s, iota);
+                    self.implements_at(u, &b.r#trait, &b.args, indexed.then_some(&b.indices[..]))
+                }
                 None => false,
             })
-        });
-        holds.then_some(s)
+        })
     }
 
     /// The implementation of `I<args>` for a concrete receiver: the unique
-    /// one (`core.check.trait`), with the types its parameters take.
+    /// one (`core.check.trait`), with the types its parameters take
+    /// ([`Impls::impl_at_indices`], its indices not asked about).
     pub fn impl_at(
         &self,
         recv: &Ty,
         i: &str,
         args: &[Ty],
     ) -> Option<(&'p super::Impl, Vec<(String, Ty)>)> {
+        self.impl_at_indices(recv, i, args, None)
+            .map(|(m, s, _)| (m, s))
+    }
+
+    /// The implementation of `I<args; idx>` for a concrete receiver: the
+    /// unique one whose head matches by types (`core.check.trait`), with the
+    /// types its parameters take and the terms its indices take; with
+    /// `idx`, its index constraints hold (`Kernel.implAt`).
+    pub fn impl_at_indices(
+        &self,
+        recv: &Ty,
+        i: &str,
+        args: &[Ty],
+        idx: Option<&[Tm]>,
+    ) -> Option<(&'p super::Impl, TySubst, TmSubst)> {
         let ts: Vec<Ty> = std::iter::once(recv.clone())
             .chain(args.iter().cloned())
             .collect();
@@ -1352,11 +1576,21 @@ impl<'p> Impls<'p, '_> {
             .impls
             .iter()
             .filter(|m| m.r#trait == i)
-            .filter_map(|m| self.impl_match(m, &ts).map(|s| (m, s)));
-        match (found.next(), found.next()) {
-            (Some(m), None) => Some(m),
-            _ => None,
+            .filter_map(|m| {
+                self.impl_match_at(m, &ts, None)
+                    .map(|(s, iota)| (m, s, iota))
+            });
+        let (m, s, iota) = match (found.next(), found.next()) {
+            (Some(one), None) => one,
+            _ => return None,
+        };
+        if idx.is_none() {
+            return Some((m, s, iota));
         }
+        // the index step, on the selected implementation alone
+        let iota = impl_indices(m, &ts, idx)?;
+        self.impl_bounds_hold(m, &s, &iota, true)
+            .then_some((m, s, iota))
     }
 }
 
@@ -1366,6 +1600,19 @@ impl<'p> Kernel<'p> {
             program,
             env: Rc::new(RefCell::new(admit(program))),
             held: Rc::default(),
+            tele: Rc::default(),
+            scope: vec![],
+        }
+    }
+
+    /// A kernel whose definitions `checked` names are a library's,
+    /// checked when it was built, and admitted without checking again.
+    pub fn new_after(program: &'p Program, checked: &dyn Fn(&str) -> bool) -> Kernel<'p> {
+        Kernel {
+            program,
+            env: Rc::new(RefCell::new(admit_after(program, checked))),
+            held: Rc::default(),
+            tele: Rc::default(),
             scope: vec![],
         }
     }
@@ -1395,6 +1642,7 @@ impl<'p> Kernel<'p> {
             program: self.program,
             env: Rc::clone(&self.env),
             held: Rc::clone(&self.held),
+            tele: Rc::clone(&self.tele),
             scope,
         }
     }
@@ -1523,9 +1771,12 @@ impl<'p> Kernel<'p> {
                 match ts.split_first() {
                     Some((Ty::Param { .. }, _)) | None => kept(),
                     Some((recv, rest)) => {
-                        match self.impl_at(recv, r#trait, rest).and_then(|(m, s)| {
-                            lookup(&m.assoc_tys, name.as_str()).map(|u| u.subst(&s, &[]))
-                        }) {
+                        match self
+                            .impls()
+                            .impl_at_indices(recv, r#trait, rest, None)
+                            .and_then(|(m, s, iota)| {
+                                lookup(&m.assoc_tys, name.as_str()).map(|u| u.subst(&s, &iota))
+                            }) {
                             Some(u) => self.norm_ty(&u),
                             None => kept(),
                         }
@@ -1536,15 +1787,18 @@ impl<'p> Kernel<'p> {
         }
     }
 
-    /// A signature with type parameters replaced by types, and their logical
-    /// variables by terms (`Kernel.substSig`).
+    /// A signature with type parameters replaced by types, their logical
+    /// variables by terms, and the variables `indices` names by its terms
+    /// (`Kernel.substSig`).
     pub fn subst_sig(
         &self,
         types: &[(String, Ty)],
         params: &[TyParam],
         sig: &super::FnSig,
+        indices: &[(String, Tm)],
     ) -> super::FnSig {
-        let s = self.type_terms(&|t| self.image(t), types, params, true);
+        let mut s = self.type_terms(&|t| self.image(t), types, params, true);
+        s.extend(indices.iter().cloned());
         let ty = |t: &Ty| self.norm_ty(&t.subst(types, &s));
         let mut out = sig.clone();
         out.generic = sig
@@ -1580,24 +1834,29 @@ impl<'p> Kernel<'p> {
         out
     }
 
-    /// The signature of `I::m` for a full trait application, receiver first
-    /// (`Kernel.memberSig`, `core.check.trait`).
-    pub fn member_sig(&self, i: &str, ts: &[Ty], m: &str) -> Option<super::FnSig> {
+    /// The signature of `I::m` for a full trait application, receiver
+    /// first, at the trait's indices `idx`: the member's declaration with
+    /// `Self`, the trait's parameters and its indices replaced. The receiver
+    /// implements `I` at those indices: a type parameter by its bound, a
+    /// concrete type by its unique implementation, whose index constraints
+    /// hold and which names a function for `m` (`Kernel.memberSig`,
+    /// `core.check.trait`).
+    pub fn member_sig(&self, i: &str, ts: &[Ty], m: &str, idx: &[Tm]) -> Option<super::FnSig> {
         let t = self.program.traits.iter().find(|t| t.name == i)?;
         let ts: Vec<Ty> = ts.iter().map(|t| self.norm_ty(t)).collect();
         let (recv, args) = ts.split_first()?;
-        if args.len() != t.params.len() {
+        if args.len() != t.params.len() || idx.len() != t.indices.len() {
             return None;
         }
         let sig = lookup(&t.members, m)?;
         match recv {
             Ty::Param { .. } => {
-                if !self.implements(recv, i, args) {
+                if !self.impls().implements_at(recv, i, args, Some(idx)) {
                     return None;
                 }
             }
             _ => {
-                let imp = self.impl_of(recv, i, args)?;
+                let (imp, _, _) = self.impls().impl_at_indices(recv, i, args, Some(idx))?;
                 if lookup(&imp.members, m).is_none() && lookup(&t.defaults, m).is_none() {
                     return None;
                 }
@@ -1605,7 +1864,7 @@ impl<'p> Kernel<'p> {
         }
         let mut types = vec![("Self".to_string(), recv.clone())];
         types.extend(t.params.iter().cloned().zip(args.iter().cloned()));
-        Some(self.subst_sig(&types, &lead(t), sig))
+        Some(self.subst_sig(&types, &lead(t), sig, &index_names(&t.indices, idx)))
     }
 
     /// The dictionary of `T` for `I<args..>` (`Kernel.witnessOf`).
@@ -1614,16 +1873,7 @@ impl<'p> Kernel<'p> {
             Ty::Param { name } => self.implements(t, i, args).then(|| Tm::Var {
                 x: dict_name(name, i),
             }),
-            _ => {
-                let ts: Vec<Ty> = std::iter::once(t.clone())
-                    .chain(args.iter().cloned())
-                    .collect();
-                self.program
-                    .impls
-                    .iter()
-                    .find(|m| m.r#trait == i && self.impl_match(m, &ts).is_some())
-                    .map(|m| m.witness.clone())
-            }
+            _ => self.impl_of(t, i, args).map(|m| m.witness.clone()),
         }
     }
 
@@ -1694,10 +1944,12 @@ impl<'p> Kernel<'p> {
             .zip(types.iter().cloned())
             .collect();
         let fits = types.len() == d.type_params.len()
-            && d.type_params
-                .iter()
-                .zip(types)
-                .all(|(q, t)| q.bounds.iter().all(|b| self.meets(t, &b.subst(&sigma))));
+            && d.type_params.iter().zip(types).all(|(q, t)| {
+                q.bounds.iter().all(|b| {
+                    let b = b.subst(&sigma);
+                    self.implements(t, &b.r#trait, &b.args)
+                })
+            });
         if !fits {
             return None;
         }
@@ -1726,10 +1978,12 @@ impl<'p> Kernel<'p> {
             .zip(types.iter().cloned())
             .collect();
         let fits = types.len() == d.type_params.len()
-            && d.type_params
-                .iter()
-                .zip(types)
-                .all(|(q, t)| q.bounds.iter().all(|b| self.meets(t, &b.subst(&sigma))));
+            && d.type_params.iter().zip(types).all(|(q, t)| {
+                q.bounds.iter().all(|b| {
+                    let b = b.subst(&sigma);
+                    self.implements(t, &b.r#trait, &b.args)
+                })
+            });
         if !fits {
             return None;
         }
@@ -2017,13 +2271,72 @@ impl<'p> Kernel<'p> {
         }
     }
 
+    /// Run `f` with the proof kernel's kept telescope set to the scope's
+    /// context then `l`, lowered (`Kernel.telescope`): `f` is given that
+    /// context and the names bound, to lower its terms under. The prefix
+    /// shared with the last context is neither lowered nor checked again.
+    fn under<T>(
+        &self,
+        l: &[(String, LogicalTy)],
+        f: impl FnOnce(&[(String, LogicalTy)], &[String], &mut CheckedLogicEnv) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let inds = &self.program.inductives;
+        let scope = self.scope_context();
+        let wanted = scope.iter().chain(l);
+        let mut tele = self.tele.borrow_mut();
+        let tele = &mut *tele;
+        let p = tele
+            .full
+            .iter()
+            .zip(wanted.clone())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let keep = tele.before.get(p).copied().unwrap_or(tele.names.len());
+        tele.full.truncate(p);
+        tele.before.truncate(p);
+        tele.names.truncate(keep);
+        let mut more = vec![];
+        for (x, a) in wanted.skip(p) {
+            tele.before.push(tele.names.len());
+            tele.full.push((x.clone(), a.clone()));
+            // an entry is lowered under those before it, as `telescope`
+            if let Ok(t) = lower_ty(inds, &tele.full, &tele.names, &[], a) {
+                let value = match a {
+                    LogicalTy::Defined { value, .. } => {
+                        lower(inds, &tele.full, &tele.names, &[], value).ok()
+                    }
+                    _ => None,
+                };
+                tele.names.push(x.clone());
+                more.push((t, value));
+            }
+        }
+        let mut bad = false;
+        let result = self.with_env(|env| {
+            if let Err(why) = env.set_telescope(keep, &more) {
+                bad = true;
+                return Err(why);
+            }
+            f(&tele.full, &tele.names, env)
+        });
+        if bad {
+            // forget the context: the kernel kept only part of it
+            tele.full.truncate(p);
+            tele.before.truncate(p);
+            tele.names.truncate(keep);
+            let _ = self.with_env(|env| env.set_telescope(keep, &[]));
+        }
+        result
+    }
+
     /// `L |- t : A`, by the kernel.
     pub fn check(&self, l: &[(String, LogicalTy)], t: &Tm, a: &LogicalTy) -> Result<(), String> {
-        let l = [self.scope_context(), l.to_vec()].concat();
-        let (names, types) = telescope(&self.program.inductives, &l);
-        let term = lower(&self.program.inductives, &l, &names, &[], t)?;
-        let ty = lower_ty(&self.program.inductives, &l, &names, &[], a)?;
-        self.with_env(|env| env.check_in_context(&types, &term, &ty))
+        let inds = &self.program.inductives;
+        self.under(l, |l, names, env| {
+            let term = lower(inds, l, names, &[], t)?;
+            let ty = lower_ty(inds, l, names, &[], a)?;
+            env.check_here(&[], &term, &ty)
+        })
     }
 
     /// Two logical types are equal: permission types of one name whose
@@ -2035,9 +2348,14 @@ impl<'p> Kernel<'p> {
         a: &LogicalTy,
         b: &LogicalTy,
     ) -> Result<(), String> {
-        let l = [self.scope_context(), l.to_vec()].concat();
-        let (names, types) = telescope(&self.program.inductives, &l);
-        match (a, b) {
+        if let (LogicalTy::Root { r }, LogicalTy::Root { r: s }) = (a, b) {
+            if r != s {
+                return Err("different root permission types".into());
+            }
+            return Ok(());
+        }
+        let inds = &self.program.inductives;
+        self.under(l, |l, names, env| match (a, b) {
             (
                 LogicalTy::Perm {
                     name: n,
@@ -2053,37 +2371,29 @@ impl<'p> Kernel<'p> {
                 }
                 let is = is
                     .iter()
-                    .map(|t| lower(&self.program.inductives, &l, &names, &[], t))
+                    .map(|t| lower(inds, l, names, &[], t))
                     .collect::<Result<Vec<_>, _>>()?;
                 let js = js
                     .iter()
-                    .map(|t| lower(&self.program.inductives, &l, &names, &[], t))
+                    .map(|t| lower(inds, l, names, &[], t))
                     .collect::<Result<Vec<_>, _>>()?;
                 if is.len() != js.len() {
                     return Err("permission types with different numbers of indices".into());
                 }
                 for (i, j) in is.iter().zip(&js) {
-                    if i != j && !self.with_env(|env| env.equal_in_context(&types, i, j))? {
+                    if i != j && !env.equal_here(i, j)? {
                         return Err("the indices differ".into());
                     }
                 }
                 Ok(())
             }
-            (LogicalTy::Root { r }, LogicalTy::Root { r: s }) => {
-                if r != s {
-                    return Err("different root permission types".into());
-                }
-                Ok(())
-            }
             _ => {
-                let a = lower_ty(&self.program.inductives, &l, &names, &[], a)?;
-                let b = lower_ty(&self.program.inductives, &l, &names, &[], b)?;
+                let a = lower_ty(inds, l, names, &[], a)?;
+                let b = lower_ty(inds, l, names, &[], b)?;
                 let b = runtime_model::shift(&b, 1, 0)?;
-                let mut domains = types;
-                domains.push(a);
-                self.with_env(|env| env.check_in_context(&domains, &Term::Bound { index: 0 }, &b))
+                env.check_here(&[(a, None)], &Term::Bound { index: 0 }, &b)
             }
-        }
+        })
     }
 
     // -- `Logic` ----------------------------------------------------------
@@ -2107,20 +2417,19 @@ impl<'p> Kernel<'p> {
         if let Some(i) = candidates.iter().position(|u| *u == t) {
             return Some(i);
         }
-        let l = [self.scope_context(), l.to_vec()].concat();
-        let (names, types) = telescope(&self.program.inductives, &l);
-        let lowered = |t| lower(&self.program.inductives, &l, &names, &[], t);
-        let t = lowered(t).ok()?;
-        // a candidate the kernel does not represent is left out, by index
-        let (index, us): (Vec<usize>, Vec<Term>) = candidates
-            .iter()
-            .enumerate()
-            .filter_map(|(i, u)| Some((i, lowered(u).ok()?)))
-            .unzip();
-        let j = self
-            .with_env(|env| env.first_equal_in_context(&types, &t, &us))
-            .ok()??;
-        Some(index[j])
+        let inds = &self.program.inductives;
+        self.under(l, |l, names, env| {
+            let lowered = |t| lower(inds, l, names, &[], t);
+            let t = lowered(t)?;
+            // a candidate the kernel does not represent is left out, by index
+            let (index, us): (Vec<usize>, Vec<Term>) = candidates
+                .iter()
+                .enumerate()
+                .filter_map(|(i, u)| Some((i, lowered(u).ok()?)))
+                .unzip();
+            Ok(env.first_equal_here(&t, &us)?.map(|j| index[j]))
+        })
+        .ok()?
     }
 
     /// Two logical terms the kernel converts to each other.
@@ -2128,14 +2437,13 @@ impl<'p> Kernel<'p> {
         if t == u {
             return true;
         }
-        let l = [self.scope_context(), l.to_vec()].concat();
-        let (names, types) = telescope(&self.program.inductives, &l);
-        let lowered = |t| lower(&self.program.inductives, &l, &names, &[], t);
-        let (Ok(t), Ok(u)) = (lowered(t), lowered(u)) else {
-            return false;
-        };
-        self.with_env(|env| env.equal_in_context(&types, &t, &u))
-            .unwrap_or(false)
+        let inds = &self.program.inductives;
+        self.under(l, |l, names, env| {
+            let t = lower(inds, l, names, &[], t)?;
+            let u = lower(inds, l, names, &[], u)?;
+            env.equal_here(&t, &u)
+        })
+        .unwrap_or(false)
     }
 
     /// `t` with its head reduced by beta, let, iota and primitive steps,
@@ -2143,13 +2451,13 @@ impl<'p> Kernel<'p> {
     /// represent it or it is already in that form. A proof-search
     /// convenience: a proof of the result is checked against `t`.
     pub fn reduce_head(&self, l: &[(String, LogicalTy)], t: &Tm) -> Option<Tm> {
-        let l = [self.scope_context(), l.to_vec()].concat();
-        let (names, types) = telescope(&self.program.inductives, &l);
-        let lowered = lower(&self.program.inductives, &l, &names, &[], t).ok()?;
-        let w = self
-            .with_env(|env| env.whnf_opaque_in_context(&types, &lowered))
-            .ok()?;
-        (w != lowered).then(|| embed_named(&w, &names, 0))
+        let inds = &self.program.inductives;
+        self.under(l, |l, names, env| {
+            let lowered = lower(inds, l, names, &[], t)?;
+            let w = env.whnf_opaque_here(&lowered)?;
+            Ok((w != lowered).then(|| embed_named(&w, names, 0)))
+        })
+        .ok()?
     }
 
     /// The standard library's `pow` (language item `logic.pow`), where
@@ -2229,6 +2537,17 @@ impl<'p> Kernel<'p> {
 
     pub fn subst_tm(&self, s: &Inst, t: &Tm) -> Tm {
         t.subst(&self.terms_of(s))
+    }
+
+    /// A bound under an instantiation: its arguments and its logical
+    /// indices, which may name the callee's logical parameters
+    /// (`Logic.substBound`).
+    pub fn subst_bound(&self, s: &Inst, b: &Bound) -> Bound {
+        Bound {
+            r#trait: b.r#trait.clone(),
+            args: b.args.iter().map(|t| self.subst_ty(s, t)).collect(),
+            indices: b.indices.iter().map(|t| self.subst_tm(s, t)).collect(),
+        }
     }
 
     pub fn subst_ty(&self, s: &Inst, t: &Ty) -> Ty {
@@ -2502,7 +2821,12 @@ impl<'p> Kernel<'p> {
     pub fn sig(&self, f: &Callee) -> Option<super::FnSig> {
         let g = match f {
             Callee::Fn { g } => g,
-            Callee::Member { r#trait, args, m } => return self.member_sig(r#trait, args, m),
+            Callee::Member {
+                r#trait,
+                args,
+                m,
+                indices,
+            } => return self.member_sig(r#trait, args, m, indices),
         };
         if let Some(s) = lookup(&self.program.fns, g.as_str()) {
             return Some(s.clone());
@@ -2863,10 +3187,10 @@ fn shape_of(l: &[(String, LogicalTy)], bound: &[Option<Shape>], t: &Tm) -> Resul
             .and_then(|j| bound.len().checked_sub(j))
             .and_then(|j| bound[j].clone())
             .ok_or_else(|| "a bound variable that is not a described runtime value".to_string()),
-        Tm::Var { x } => match lookup(l, x.as_str()) {
-            Some(LogicalTy::Snap { s }) => Ok(s.clone()),
-            _ => Err(format!("{x} is not a described runtime value")),
-        },
+        Tm::Var { x } => lookup(l, x.as_str())
+            .and_then(LogicalTy::shape)
+            .cloned()
+            .ok_or_else(|| format!("{x} is not a described runtime value")),
         Tm::Field { t, f } => {
             let Shape::Record { fields, .. } = shape_of(l, bound, t)? else {
                 return Err(format!("a field {f} of a value that is not a struct"));
@@ -3393,22 +3717,8 @@ fn lower_ty(
         )),
         LogicalTy::Root { .. } => Err("a root permission type is not a type of the kernel".into()),
         LogicalTy::None => Err("a type that is not represented in the kernel logic".into()),
+        LogicalTy::Defined { r#type, .. } => lower_ty(inds, l, names, bound, r#type),
     }
-}
-
-/// The context as a telescope: the names bound, outermost first, and the type
-/// of each under those before it. A variable whose type does not lower is not
-/// bound.
-fn telescope(inds: &[Inductive], l: &[(String, LogicalTy)]) -> (Vec<String>, Vec<Term>) {
-    let mut names = vec![];
-    let mut types = vec![];
-    for (x, a) in l {
-        if let Ok(t) = lower_ty(inds, l, &names, &[], a) {
-            names.push(x.clone());
-            types.push(t);
-        }
-    }
-    (names, types)
 }
 
 /// The record shape of a tuple or a payload: its components named by

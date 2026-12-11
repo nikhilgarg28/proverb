@@ -304,7 +304,7 @@ operation takes the modes it has: `+`, `-`, `*`, `<<`, negation and
 conversion all three; division and remainder only `proved`, since a zero
 divisor has no wrapped result; `&`, `|`, `^` and `>>` only `wrapping`,
 since they never leave the type and their wrapped result is exact. It
-has no `gives`: what it gives is its result's content (`Kernel.primValue`),
+has no `gives`: what it gives is its result's definition (`Kernel.primValue`),
 not a statement taken on trust. -/
 def intrinsicOk (i : Intrinsic) (sig : FnSig Tm LT) : Bool :=
   let proofs (m : OpMode) := if m == .proved then 1 else 0
@@ -401,9 +401,10 @@ def instantiate (L : List (String × LT)) (typeParams : List (TyParam Tm LT))
     (generic : List (String × LT)) (f : Target Tm LT) : Chk (Inst Tm LT) := do
   need (f.types.length == typeParams.length) (err "core.check.call" "the number of type arguments differs")
   let types := (typeParams.map TyParam.name).zip f.types
-  need ((typeParams.zip f.types).all fun e => e.1.bounds.all fun b => O.implements e.2 (b.subst types))
+  let σ ← indices K O L { types, params := typeParams } f.indices generic
+  need ((typeParams.zip f.types).all fun e => e.1.bounds.all fun b => O.implements e.2 (K.substBound σ b))
     (err "core.check.trait" "a type argument does not meet its bound")
-  indices K O L { types, params := typeParams } f.indices generic
+  pure σ
 
 def Operand.isMove : Operand Tm LT → Bool
   | .move _ => true
@@ -768,7 +769,7 @@ def gives (S : State Tm LT) : Inst Tm LT → List String → List (String × LT)
 `core.check.trait`). -/
 def noSig : Callee Tm LT → CoreError
   | .fn _ => (err "core.check.call" "no such function")
-  | .member I _ m => (err "core.check.trait" s!"{I}::{m} has no implementation for this receiver")
+  | .member I _ m _ => (err "core.check.trait" s!"{I}::{m} has no implementation for this receiver")
 
 /-- A call's indices with their holes and current values filled in where
 the call stands (`elab.hole`), each at its parameter's type. -/
@@ -968,8 +969,8 @@ def rval (S : State Tm LT) : RVal Tm LT → M Tm (CTy Tm LT × Tm × State Tm LT
       let .owned R := fs.ret | throw (err "core.check.accessor" "an accessor is called only by hold")
       let S3 ← writesAll K D O S2 ws
       let r ← fresh S3
-      let v := K.callResult fs σ r
-      let (S4, _) ← gives K (S3.addLogic [(r, K.snap (K.substTy σ R))]) (σ.bind fs.result v)
+      let v := K.var r
+      let (S4, _) ← gives K (S3.addLogic [(r, K.resultTy fs σ R)]) (σ.bind fs.result v)
         binds fs.gives
       pure (K.substTy σ R, v, S4.close (closedBinds fs.closed binds fs.gives))
   | .callPtr o as => do

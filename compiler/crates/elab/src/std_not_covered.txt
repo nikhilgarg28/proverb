@@ -11,98 +11,20 @@ impl std::lifetime::State	uses: it uses `std::lifetime::State::end_frame`, which
 impl std::ops::impl#ab6868c8	uses: it uses `std::ops::impl#ab6868c8::fail`, which is not covered
 impl std::ops::impl#a0950f3d	elaboration: a logical member at a type without a model is not supported yet
 impl std::option::Option	uses: it uses `std::option::Option::get`, which is not covered
-impl std::option::impl#2b461ac0	uses: it uses `std::option::impl#2b461ac0::eq`, which is not covered
-impl std::option::impl#f1b69f68	uses: it needs `std::option::impl#2b461ac0`, its type's implementation of a supertrait, which is not covered
-impl std::option::impl#2b489b6c	uses: it needs `std::option::impl#2b461ac0`, its type's implementation of a supertrait, which is not covered
 impl std::option::impl#c52c4bda	uses: it uses `std::option::impl#c52c4bda::cmp`, which is not covered
 impl std::perm::impl#732b7a33	typed trees: a declaration with a logical or const parameter
 impl std::prim::impl#c8a5a79e	uses: it uses `std::prim::impl#c8a5a79e::rotate_left`, which is not covered
-impl std::prim::impl#e7678fea	uses: it uses `std::prim::impl#e7678fea::shr`, which is not covered
-impl std::prim::impl#7df462ea	uses: it uses `std::prim::impl#7df462ea::shr_assign`, which is not covered
-impl std::prim::impl#69b65ad3	uses: it uses `std::prim::impl#69b65ad3::bitand`, which is not covered
-impl std::prim::impl#62d74b1b	uses: it uses `std::prim::impl#62d74b1b::bitand_assign`, which is not covered
-impl std::prim::impl#7175e515	uses: it uses `std::prim::impl#7175e515::bitor`, which is not covered
-impl std::prim::impl#b6c14c69	uses: it uses `std::prim::impl#b6c14c69::bitor_assign`, which is not covered
-impl std::prim::impl#aa212601	uses: it uses `std::prim::impl#aa212601::bitxor`, which is not covered
-impl std::prim::impl#22a5478a	uses: it uses `std::prim::impl#22a5478a::bitxor_assign`, which is not covered
-impl std::prim::impl#58f4d14b	uses: it uses `std::prim::impl#58f4d14b::not`, which is not covered
-impl std::prim::impl#e3995e3d	uses: it uses `std::prim::impl#e3995e3d::shr_ok_eq`, which is not covered
 impl std::prim::impl#8b2e0d11	uses: it uses `std::prim::impl#8b2e0d11::rotate_left`, which is not covered
-impl std::prim::impl#eccb279d	uses: it uses `std::prim::impl#eccb279d::shr`, which is not covered
-impl std::prim::impl#15301946	uses: it uses `std::prim::impl#15301946::shr_assign`, which is not covered
-impl std::prim::impl#25d044b1	uses: it uses `std::prim::impl#25d044b1::bitand`, which is not covered
-impl std::prim::impl#d7950aff	uses: it uses `std::prim::impl#d7950aff::bitand_assign`, which is not covered
-impl std::prim::impl#512f47d4	uses: it uses `std::prim::impl#512f47d4::bitor`, which is not covered
-impl std::prim::impl#7ed70211	uses: it uses `std::prim::impl#7ed70211::bitor_assign`, which is not covered
-impl std::prim::impl#1f43f46b	uses: it uses `std::prim::impl#1f43f46b::bitxor`, which is not covered
-impl std::prim::impl#5b409762	uses: it uses `std::prim::impl#5b409762::bitxor_assign`, which is not covered
-impl std::prim::impl#e633183a	uses: it uses `std::prim::impl#e633183a::not`, which is not covered
-impl std::prim::impl#6899f13d	uses: it uses `std::prim::impl#6899f13d::shr_ok_eq`, which is not covered
 impl std::prim::impl#b1bd2221	uses: it uses `std::prim::impl#b1bd2221::rotate_left`, which is not covered
-impl std::prim::impl#75c62d9a	uses: it uses `std::prim::impl#75c62d9a::shr`, which is not covered
-impl std::prim::impl#58f29e56	uses: it uses `std::prim::impl#58f29e56::shr_assign`, which is not covered
-impl std::prim::impl#7fa1e3b8	uses: it uses `std::prim::impl#7fa1e3b8::bitand`, which is not covered
-impl std::prim::impl#02ad5f1e	uses: it uses `std::prim::impl#02ad5f1e::bitand_assign`, which is not covered
-impl std::prim::impl#f1854a39	uses: it uses `std::prim::impl#f1854a39::bitor`, which is not covered
-impl std::prim::impl#bb569da8	uses: it uses `std::prim::impl#bb569da8::bitor_assign`, which is not covered
-impl std::prim::impl#47c63470	uses: it uses `std::prim::impl#47c63470::bitxor`, which is not covered
-impl std::prim::impl#738f0d50	uses: it uses `std::prim::impl#738f0d50::bitxor_assign`, which is not covered
-impl std::prim::impl#b909c1d3	uses: it uses `std::prim::impl#b909c1d3::not`, which is not covered
-impl std::prim::impl#02ef1279	uses: it uses `std::prim::impl#02ef1279::shr_ok_eq`, which is not covered
 impl std::prim::impl#cfb54e1d	uses: it uses `std::prim::impl#cfb54e1d::rotate_left`, which is not covered
-impl std::prim::impl#66cad2cc	uses: it uses `std::prim::impl#66cad2cc::shr`, which is not covered
-impl std::prim::impl#4b8f60df	uses: it uses `std::prim::impl#4b8f60df::shr_assign`, which is not covered
-impl std::prim::impl#35c7bfbc	uses: it uses `std::prim::impl#35c7bfbc::bitand`, which is not covered
-impl std::prim::impl#870dfec3	uses: it uses `std::prim::impl#870dfec3::bitand_assign`, which is not covered
-impl std::prim::impl#a59cf222	uses: it uses `std::prim::impl#a59cf222::bitor`, which is not covered
-impl std::prim::impl#17398464	uses: it uses `std::prim::impl#17398464::bitor_assign`, which is not covered
-impl std::prim::impl#93bfb1ef	uses: it uses `std::prim::impl#93bfb1ef::bitxor`, which is not covered
-impl std::prim::impl#47351b7d	uses: it uses `std::prim::impl#47351b7d::bitxor_assign`, which is not covered
-impl std::prim::impl#38698f7c	uses: it uses `std::prim::impl#38698f7c::not`, which is not covered
-impl std::prim::impl#df0da5d3	uses: it uses `std::prim::impl#df0da5d3::shr_ok_eq`, which is not covered
 impl std::prim::impl#41477341	uses: it uses `std::prim::impl#41477341::rotate_left`, which is not covered
-impl std::prim::impl#ed667d33	uses: it uses `std::prim::impl#ed667d33::shr`, which is not covered
-impl std::prim::impl#513f59f7	uses: it uses `std::prim::impl#513f59f7::shr_assign`, which is not covered
-impl std::prim::impl#031346e3	uses: it uses `std::prim::impl#031346e3::bitand`, which is not covered
-impl std::prim::impl#6c44b55d	uses: it uses `std::prim::impl#6c44b55d::bitand_assign`, which is not covered
-impl std::prim::impl#a895ba90	uses: it uses `std::prim::impl#a895ba90::bitor`, which is not covered
-impl std::prim::impl#4eaaa79a	uses: it uses `std::prim::impl#4eaaa79a::bitor_assign`, which is not covered
-impl std::prim::impl#2b7fef12	uses: it uses `std::prim::impl#2b7fef12::bitxor`, which is not covered
-impl std::prim::impl#67099066	uses: it uses `std::prim::impl#67099066::bitxor_assign`, which is not covered
-impl std::prim::impl#e97a03c5	uses: it uses `std::prim::impl#e97a03c5::not`, which is not covered
-impl std::prim::impl#a8f2ba05	uses: it uses `std::prim::impl#a8f2ba05::shr_ok_eq`, which is not covered
 impl std::prim::impl#cca9ed02	uses: it uses `std::prim::impl#cca9ed02::rotate_left`, which is not covered
-impl std::prim::impl#9c9264a8	uses: it uses `std::prim::impl#9c9264a8::shr`, which is not covered
-impl std::prim::impl#b9fd5e5f	uses: it uses `std::prim::impl#b9fd5e5f::shr_assign`, which is not covered
-impl std::prim::impl#5b3e77ad	uses: it uses `std::prim::impl#5b3e77ad::bitand`, which is not covered
-impl std::prim::impl#4f4c69c9	uses: it uses `std::prim::impl#4f4c69c9::bitand_assign`, which is not covered
-impl std::prim::impl#867afdc4	uses: it uses `std::prim::impl#867afdc4::bitor`, which is not covered
-impl std::prim::impl#8aceb46f	uses: it uses `std::prim::impl#8aceb46f::bitor_assign`, which is not covered
-impl std::prim::impl#0f3d167f	uses: it uses `std::prim::impl#0f3d167f::bitxor`, which is not covered
-impl std::prim::impl#1f107c5c	uses: it uses `std::prim::impl#1f107c5c::bitxor_assign`, which is not covered
-impl std::prim::impl#bc4db232	uses: it uses `std::prim::impl#bc4db232::not`, which is not covered
-impl std::prim::impl#9ca77572	uses: it uses `std::prim::impl#9ca77572::shr_ok_eq`, which is not covered
 impl std::prim::impl#bdadcb78	uses: it uses `std::prim::impl#bdadcb78::rotate_left`, which is not covered
-impl std::prim::impl#24308430	uses: it uses `std::prim::impl#24308430::not`, which is not covered
-impl std::prim::impl#ee640090	uses: it uses `std::prim::impl#ee640090::not_value_eq`, which is not covered
 impl std::prim::impl#fc05e0b9	uses: it uses `std::prim::impl#fc05e0b9::rotate_left`, which is not covered
-impl std::prim::impl#429d8f65	uses: it uses `std::prim::impl#429d8f65::not`, which is not covered
-impl std::prim::impl#a7c76978	uses: it uses `std::prim::impl#a7c76978::not_value_eq`, which is not covered
 impl std::prim::impl#f1eb9da1	uses: it uses `std::prim::impl#f1eb9da1::rotate_left`, which is not covered
-impl std::prim::impl#d5e49627	uses: it uses `std::prim::impl#d5e49627::not`, which is not covered
-impl std::prim::impl#c6f3fe43	uses: it uses `std::prim::impl#c6f3fe43::not_value_eq`, which is not covered
 impl std::prim::impl#cc8a0676	uses: it uses `std::prim::impl#cc8a0676::rotate_left`, which is not covered
-impl std::prim::impl#ffe26440	uses: it uses `std::prim::impl#ffe26440::not`, which is not covered
-impl std::prim::impl#9644a69c	uses: it uses `std::prim::impl#9644a69c::not_value_eq`, which is not covered
 impl std::prim::impl#3c1b1ee5	uses: it uses `std::prim::impl#3c1b1ee5::rotate_left`, which is not covered
-impl std::prim::impl#f884e0ce	uses: it uses `std::prim::impl#f884e0ce::not`, which is not covered
-impl std::prim::impl#de4daee2	uses: it uses `std::prim::impl#de4daee2::not_value_eq`, which is not covered
 impl std::prim::impl#68b25713	uses: it uses `std::prim::impl#68b25713::rotate_left`, which is not covered
-impl std::prim::impl#e0ac0fc6	uses: it uses `std::prim::impl#e0ac0fc6::not`, which is not covered
-impl std::prim::impl#702bfc04	uses: it uses `std::prim::impl#702bfc04::not_value_eq`, which is not covered
-impl std::result::impl#e3c51575	uses: it uses `std::result::impl#e3c51575::eq`, which is not covered
-impl std::result::impl#e5cb02b8	uses: it needs `std::result::impl#e3c51575`, its type's implementation of a supertrait, which is not covered
-impl std::result::impl#bf4d4965	uses: it needs `std::result::impl#e3c51575`, its type's implementation of a supertrait, which is not covered
 impl std::result::impl#d61a4844	uses: it uses `std::result::impl#d61a4844::cmp`, which is not covered
 fn std::lifetime::read	typed trees: a declaration with a logical or const parameter
 fn std::lifetime::Ref::get	typed trees: a declaration with a logical or const parameter
@@ -118,7 +40,6 @@ fn std::lifetime::new_live	typed trees: a type of the standard library's permiss
 fn std::lifetime::end_live	typed trees: a type of the standard library's permissions
 fn std::lifetime::certify_death	typed trees: a type of the standard library's permissions
 fn std::lifetime::end_with_proof	typed trees: a type of the standard library's permissions
-fn std::logical::bit	elaboration: a logic fn without a body is not supported yet
 fn std::ops::Index::in_bounds	uses: it uses `std::ops::Index`, which is not covered
 fn std::ops::Index::index_value	uses: it uses `std::ops::Index`, which is not covered
 fn std::ops::Index::index	typed trees: an accessor
@@ -128,7 +49,6 @@ fn std::ops::impl#ab6868c8::fail	the chapter 13 checker: std::ops::impl#ab6868c8
 fn std::ops::impl#a0950f3d::weaken	uses: it uses `std::ops::impl#a0950f3d`, which is not covered
 fn std::ops::impl#a0950f3d::fail	uses: it uses `std::ops::impl#a0950f3d`, which is not covered
 fn std::option::Option::get	typed trees: an accessor
-fn std::option::impl#2b461ac0::eq	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::option::impl#c52c4bda::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::perm::impl#732b7a33::create	typed trees: a type this stage does not check yet
 fn std::perm::impl#732b7a33::validate	typed trees: a type of the standard library's permissions
@@ -136,7 +56,6 @@ fn std::perm::impl#732b7a33::split	typed trees: a type of the standard library's
 fn std::perm::impl#732b7a33::join	typed trees: a type of the standard library's permissions
 fn std::perm::impl#732b7a33::update	typed trees: a type of the standard library's permissions
 fn std::perm::impl#732b7a33::validate_two	typed trees: a type of the standard library's permissions
-fn std::prim::impl#c8a5a79e::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#c8a5a79e::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#c8a5a79e::from_le_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#c8a5a79e::from_be_bytes	elaboration: the model of a value of this type is not supported yet
@@ -144,25 +63,6 @@ fn std::prim::impl#c8a5a79e::to_le_bytes	elaboration: the model of a value of th
 fn std::prim::impl#c8a5a79e::to_be_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#c8a5a79e::from_ne_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#c8a5a79e::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#e7678fea::shr	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#7df462ea::shr_assign	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#69b65ad3::bitand	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#62d74b1b::bitand_assign	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#7175e515::bitor	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#b6c14c69::bitor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#aa212601::bitxor	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#22a5478a::bitxor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#58f4d14b::not	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#e3995e3d::shr_ok_eq	uses: it uses `std::prim::impl#e7678fea`, which is not covered
-fn std::prim::impl#e3995e3d::shr_assign_ok_eq	uses: it uses `std::prim::impl#7df462ea`, which is not covered
-fn std::prim::impl#e3995e3d::bitand_ok_eq	uses: it uses `std::prim::impl#69b65ad3`, which is not covered
-fn std::prim::impl#e3995e3d::bitand_assign_ok_eq	uses: it uses `std::prim::impl#62d74b1b`, which is not covered
-fn std::prim::impl#e3995e3d::bitor_ok_eq	uses: it uses `std::prim::impl#7175e515`, which is not covered
-fn std::prim::impl#e3995e3d::bitor_assign_ok_eq	uses: it uses `std::prim::impl#b6c14c69`, which is not covered
-fn std::prim::impl#e3995e3d::bitxor_ok_eq	uses: it uses `std::prim::impl#aa212601`, which is not covered
-fn std::prim::impl#e3995e3d::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#22a5478a`, which is not covered
-fn std::prim::impl#e3995e3d::not_value_eq	uses: it uses `std::prim::impl#58f4d14b`, which is not covered
-fn std::prim::impl#8b2e0d11::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#8b2e0d11::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#8b2e0d11::from_le_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#8b2e0d11::from_be_bytes	elaboration: the model of a value of this type is not supported yet
@@ -170,25 +70,6 @@ fn std::prim::impl#8b2e0d11::to_le_bytes	elaboration: the model of a value of th
 fn std::prim::impl#8b2e0d11::to_be_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#8b2e0d11::from_ne_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#8b2e0d11::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#eccb279d::shr	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#15301946::shr_assign	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#25d044b1::bitand	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#d7950aff::bitand_assign	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#512f47d4::bitor	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#7ed70211::bitor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#1f43f46b::bitxor	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#5b409762::bitxor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#e633183a::not	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#6899f13d::shr_ok_eq	uses: it uses `std::prim::impl#eccb279d`, which is not covered
-fn std::prim::impl#6899f13d::shr_assign_ok_eq	uses: it uses `std::prim::impl#15301946`, which is not covered
-fn std::prim::impl#6899f13d::bitand_ok_eq	uses: it uses `std::prim::impl#25d044b1`, which is not covered
-fn std::prim::impl#6899f13d::bitand_assign_ok_eq	uses: it uses `std::prim::impl#d7950aff`, which is not covered
-fn std::prim::impl#6899f13d::bitor_ok_eq	uses: it uses `std::prim::impl#512f47d4`, which is not covered
-fn std::prim::impl#6899f13d::bitor_assign_ok_eq	uses: it uses `std::prim::impl#7ed70211`, which is not covered
-fn std::prim::impl#6899f13d::bitxor_ok_eq	uses: it uses `std::prim::impl#1f43f46b`, which is not covered
-fn std::prim::impl#6899f13d::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#5b409762`, which is not covered
-fn std::prim::impl#6899f13d::not_value_eq	uses: it uses `std::prim::impl#e633183a`, which is not covered
-fn std::prim::impl#b1bd2221::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#b1bd2221::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#b1bd2221::from_le_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#b1bd2221::from_be_bytes	elaboration: the model of a value of this type is not supported yet
@@ -196,25 +77,6 @@ fn std::prim::impl#b1bd2221::to_le_bytes	elaboration: the model of a value of th
 fn std::prim::impl#b1bd2221::to_be_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#b1bd2221::from_ne_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#b1bd2221::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#75c62d9a::shr	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#58f29e56::shr_assign	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#7fa1e3b8::bitand	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#02ad5f1e::bitand_assign	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#f1854a39::bitor	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#bb569da8::bitor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#47c63470::bitxor	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#738f0d50::bitxor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#b909c1d3::not	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#02ef1279::shr_ok_eq	uses: it uses `std::prim::impl#75c62d9a`, which is not covered
-fn std::prim::impl#02ef1279::shr_assign_ok_eq	uses: it uses `std::prim::impl#58f29e56`, which is not covered
-fn std::prim::impl#02ef1279::bitand_ok_eq	uses: it uses `std::prim::impl#7fa1e3b8`, which is not covered
-fn std::prim::impl#02ef1279::bitand_assign_ok_eq	uses: it uses `std::prim::impl#02ad5f1e`, which is not covered
-fn std::prim::impl#02ef1279::bitor_ok_eq	uses: it uses `std::prim::impl#f1854a39`, which is not covered
-fn std::prim::impl#02ef1279::bitor_assign_ok_eq	uses: it uses `std::prim::impl#bb569da8`, which is not covered
-fn std::prim::impl#02ef1279::bitxor_ok_eq	uses: it uses `std::prim::impl#47c63470`, which is not covered
-fn std::prim::impl#02ef1279::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#738f0d50`, which is not covered
-fn std::prim::impl#02ef1279::not_value_eq	uses: it uses `std::prim::impl#b909c1d3`, which is not covered
-fn std::prim::impl#cfb54e1d::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#cfb54e1d::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#cfb54e1d::from_le_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#cfb54e1d::from_be_bytes	elaboration: the model of a value of this type is not supported yet
@@ -222,25 +84,6 @@ fn std::prim::impl#cfb54e1d::to_le_bytes	elaboration: the model of a value of th
 fn std::prim::impl#cfb54e1d::to_be_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#cfb54e1d::from_ne_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#cfb54e1d::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#66cad2cc::shr	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#4b8f60df::shr_assign	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#35c7bfbc::bitand	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#870dfec3::bitand_assign	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#a59cf222::bitor	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#17398464::bitor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#93bfb1ef::bitxor	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#47351b7d::bitxor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#38698f7c::not	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#df0da5d3::shr_ok_eq	uses: it uses `std::prim::impl#66cad2cc`, which is not covered
-fn std::prim::impl#df0da5d3::shr_assign_ok_eq	uses: it uses `std::prim::impl#4b8f60df`, which is not covered
-fn std::prim::impl#df0da5d3::bitand_ok_eq	uses: it uses `std::prim::impl#35c7bfbc`, which is not covered
-fn std::prim::impl#df0da5d3::bitand_assign_ok_eq	uses: it uses `std::prim::impl#870dfec3`, which is not covered
-fn std::prim::impl#df0da5d3::bitor_ok_eq	uses: it uses `std::prim::impl#a59cf222`, which is not covered
-fn std::prim::impl#df0da5d3::bitor_assign_ok_eq	uses: it uses `std::prim::impl#17398464`, which is not covered
-fn std::prim::impl#df0da5d3::bitxor_ok_eq	uses: it uses `std::prim::impl#93bfb1ef`, which is not covered
-fn std::prim::impl#df0da5d3::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#47351b7d`, which is not covered
-fn std::prim::impl#df0da5d3::not_value_eq	uses: it uses `std::prim::impl#38698f7c`, which is not covered
-fn std::prim::impl#41477341::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#41477341::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#41477341::from_le_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#41477341::from_be_bytes	elaboration: the model of a value of this type is not supported yet
@@ -248,25 +91,6 @@ fn std::prim::impl#41477341::to_le_bytes	elaboration: the model of a value of th
 fn std::prim::impl#41477341::to_be_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#41477341::from_ne_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#41477341::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#ed667d33::shr	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#513f59f7::shr_assign	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#031346e3::bitand	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#6c44b55d::bitand_assign	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#a895ba90::bitor	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#4eaaa79a::bitor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#2b7fef12::bitxor	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#67099066::bitxor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#e97a03c5::not	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#a8f2ba05::shr_ok_eq	uses: it uses `std::prim::impl#ed667d33`, which is not covered
-fn std::prim::impl#a8f2ba05::shr_assign_ok_eq	uses: it uses `std::prim::impl#513f59f7`, which is not covered
-fn std::prim::impl#a8f2ba05::bitand_ok_eq	uses: it uses `std::prim::impl#031346e3`, which is not covered
-fn std::prim::impl#a8f2ba05::bitand_assign_ok_eq	uses: it uses `std::prim::impl#6c44b55d`, which is not covered
-fn std::prim::impl#a8f2ba05::bitor_ok_eq	uses: it uses `std::prim::impl#a895ba90`, which is not covered
-fn std::prim::impl#a8f2ba05::bitor_assign_ok_eq	uses: it uses `std::prim::impl#4eaaa79a`, which is not covered
-fn std::prim::impl#a8f2ba05::bitxor_ok_eq	uses: it uses `std::prim::impl#2b7fef12`, which is not covered
-fn std::prim::impl#a8f2ba05::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#67099066`, which is not covered
-fn std::prim::impl#a8f2ba05::not_value_eq	uses: it uses `std::prim::impl#e97a03c5`, which is not covered
-fn std::prim::impl#cca9ed02::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#cca9ed02::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#cca9ed02::from_le_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#cca9ed02::from_be_bytes	elaboration: the model of a value of this type is not supported yet
@@ -274,26 +98,6 @@ fn std::prim::impl#cca9ed02::to_le_bytes	elaboration: the model of a value of th
 fn std::prim::impl#cca9ed02::to_be_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#cca9ed02::from_ne_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#cca9ed02::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#9c9264a8::shr	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#b9fd5e5f::shr_assign	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#5b3e77ad::bitand	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#4f4c69c9::bitand_assign	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#867afdc4::bitor	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#8aceb46f::bitor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#0f3d167f::bitxor	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#1f107c5c::bitxor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#bc4db232::not	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#9ca77572::shr_ok_eq	uses: it uses `std::prim::impl#9c9264a8`, which is not covered
-fn std::prim::impl#9ca77572::shr_assign_ok_eq	uses: it uses `std::prim::impl#b9fd5e5f`, which is not covered
-fn std::prim::impl#9ca77572::bitand_ok_eq	uses: it uses `std::prim::impl#5b3e77ad`, which is not covered
-fn std::prim::impl#9ca77572::bitand_assign_ok_eq	uses: it uses `std::prim::impl#4f4c69c9`, which is not covered
-fn std::prim::impl#9ca77572::bitor_ok_eq	uses: it uses `std::prim::impl#867afdc4`, which is not covered
-fn std::prim::impl#9ca77572::bitor_assign_ok_eq	uses: it uses `std::prim::impl#8aceb46f`, which is not covered
-fn std::prim::impl#9ca77572::bitxor_ok_eq	uses: it uses `std::prim::impl#0f3d167f`, which is not covered
-fn std::prim::impl#9ca77572::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#1f107c5c`, which is not covered
-fn std::prim::impl#9ca77572::not_value_eq	uses: it uses `std::prim::impl#bc4db232`, which is not covered
-fn std::prim::impl#bdadcb78::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#bdadcb78::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#bdadcb78::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#bdadcb78::from_le_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#bdadcb78::from_be_bytes	elaboration: the model of a value of this type is not supported yet
@@ -301,10 +105,6 @@ fn std::prim::impl#bdadcb78::to_le_bytes	elaboration: the model of a value of th
 fn std::prim::impl#bdadcb78::to_be_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#bdadcb78::from_ne_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#bdadcb78::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#24308430::not	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#ee640090::not_value_eq	uses: it uses `std::prim::impl#24308430`, which is not covered
-fn std::prim::impl#fc05e0b9::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#fc05e0b9::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#fc05e0b9::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#fc05e0b9::from_le_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#fc05e0b9::from_be_bytes	elaboration: the model of a value of this type is not supported yet
@@ -312,10 +112,6 @@ fn std::prim::impl#fc05e0b9::to_le_bytes	elaboration: the model of a value of th
 fn std::prim::impl#fc05e0b9::to_be_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#fc05e0b9::from_ne_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#fc05e0b9::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#429d8f65::not	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#a7c76978::not_value_eq	uses: it uses `std::prim::impl#429d8f65`, which is not covered
-fn std::prim::impl#f1eb9da1::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#f1eb9da1::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#f1eb9da1::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#f1eb9da1::from_le_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#f1eb9da1::from_be_bytes	elaboration: the model of a value of this type is not supported yet
@@ -323,10 +119,6 @@ fn std::prim::impl#f1eb9da1::to_le_bytes	elaboration: the model of a value of th
 fn std::prim::impl#f1eb9da1::to_be_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#f1eb9da1::from_ne_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#f1eb9da1::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#d5e49627::not	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#c6f3fe43::not_value_eq	uses: it uses `std::prim::impl#d5e49627`, which is not covered
-fn std::prim::impl#cc8a0676::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#cc8a0676::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#cc8a0676::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#cc8a0676::from_le_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#cc8a0676::from_be_bytes	elaboration: the model of a value of this type is not supported yet
@@ -334,10 +126,6 @@ fn std::prim::impl#cc8a0676::to_le_bytes	elaboration: the model of a value of th
 fn std::prim::impl#cc8a0676::to_be_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#cc8a0676::from_ne_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#cc8a0676::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#ffe26440::not	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#9644a69c::not_value_eq	uses: it uses `std::prim::impl#ffe26440`, which is not covered
-fn std::prim::impl#3c1b1ee5::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#3c1b1ee5::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#3c1b1ee5::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#3c1b1ee5::from_le_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#3c1b1ee5::from_be_bytes	elaboration: the model of a value of this type is not supported yet
@@ -345,10 +133,6 @@ fn std::prim::impl#3c1b1ee5::to_le_bytes	elaboration: the model of a value of th
 fn std::prim::impl#3c1b1ee5::to_be_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#3c1b1ee5::from_ne_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#3c1b1ee5::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#f884e0ce::not	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#de4daee2::not_value_eq	uses: it uses `std::prim::impl#f884e0ce`, which is not covered
-fn std::prim::impl#68b25713::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#68b25713::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#68b25713::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#68b25713::from_le_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#68b25713::from_be_bytes	elaboration: the model of a value of this type is not supported yet
@@ -356,7 +140,4 @@ fn std::prim::impl#68b25713::to_le_bytes	elaboration: the model of a value of th
 fn std::prim::impl#68b25713::to_be_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#68b25713::from_ne_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#68b25713::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#e0ac0fc6::not	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#702bfc04::not_value_eq	uses: it uses `std::prim::impl#e0ac0fc6`, which is not covered
-fn std::result::impl#e3c51575::eq	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::result::impl#d61a4844::cmp	the chapter 13 checker: no fact in scope proves what the hole needs

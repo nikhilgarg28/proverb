@@ -252,6 +252,9 @@ impl LogicalTy {
                 RootPerm::Globals => "(root globals)".into(),
             },
             LogicalTy::None => "(none)".into(),
+            LogicalTy::Defined { r#type, value } => {
+                format!("(defined {} {})", r#type.key(), value.key())
+            }
         }
     }
 
@@ -430,6 +433,7 @@ pub fn bounds_at(cs: &[Ty], ts: &[Tm], bs: &[(String, Vec<Ty>)]) -> Vec<Bound> {
         .map(|b| Bound {
             r#trait: b.0.clone(),
             args: b.1.iter().map(|t| any_at(cs, ts, t)).collect(),
+            indices: vec![],
         })
         .collect()
 }
@@ -453,6 +457,7 @@ pub fn in_any(scope: &[TyParam], bs: &[AnyBinder]) -> Vec<TyParam> {
                     .map(|(i, args)| Bound {
                         r#trait: i.clone(),
                         args: args.clone(),
+                        indices: vec![],
                     })
                     .collect(),
                 maybe_linear: *maybe_linear,
