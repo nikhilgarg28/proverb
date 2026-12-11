@@ -5,10 +5,10 @@ const PRELUDE: &str = r#"
 logic fn model(n: Nat) -> Nat { n }
 logic fn known(n: Nat) -> Prop { n === n }
 fn keep(n: u32) -> (r: u32) gives(@(r === model(n))) {
-    rewrite model(n) => (n) using unfold!(model(n)); n
+    rewrite model(n) => (n) using prove!(model(n) === unfold!(model(n))); n
 }
 fn learn(n: u32) -> () gives(@(known(n))) {
-    rewrite known(n) => (n === n) using unfold!(known(n));
+    rewrite known(n) => (n === n) using prove!(known(n) === unfold!(known(n)));
 }
 "#;
 

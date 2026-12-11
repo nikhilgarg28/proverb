@@ -18,7 +18,7 @@ impl<R: ?Discard + Charter, key: Asset<R>> Agreement for CapturedRight<R>(key) {
 impl Piece {
     logic fn valid_split() -> @(Piece::valid(Piece::join(Piece::empty(), Piece::empty()))) {
         rewrite Piece::valid(Piece::join(Piece::empty(), Piece::empty())) => (0 === 0)
-            using unfold!(Piece::valid(Piece::join(Piece::empty(), Piece::empty())));
+            using prove!(Piece::valid(Piece::join(Piece::empty(), Piece::empty())) === unfold!(Piece::valid(Piece::join(Piece::empty(), Piece::empty()))));
         _
     }
 }
