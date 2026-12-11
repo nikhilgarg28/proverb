@@ -301,9 +301,22 @@ impl Fx<'_, '_> {
         }
         let l = match t {
             Ty::Tuple { elems } => self.tuple_layout(elems)?,
-            // A pointer's layout does not depend on what it points to.
+            // A pointer's layout depends only on whether its target is
+            // sized: a slice or `str` makes it two words, any other target
+            // (type parameters are sized) one.
             Ty::Ptr { .. } | Ty::FnPtr { .. } => {
-                let id = self.type_id(byte_ptr());
+                let shape = match t {
+                    Ty::Ptr { target } => match &**target {
+                        Ty::Slice { .. } => RTy::Ptr(Box::new(RTy::Slice(Box::new(RTy::Int {
+                            bits: 8,
+                            signed: false,
+                        })))),
+                        Ty::Str => RTy::Ptr(Box::new(RTy::Str)),
+                        _ => byte_ptr(),
+                    },
+                    _ => byte_ptr(),
+                };
+                let id = self.type_id(shape);
                 Layout {
                     size: Operand::SizeOf(id),
                     align: Operand::AlignOf(id),

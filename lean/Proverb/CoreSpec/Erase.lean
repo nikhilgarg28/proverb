@@ -1050,9 +1050,15 @@ partial def layout (t : Kernel.Ty) : FxM DynLayout := do
   if let some l ← layoutOf t then return l
   let l ← match t with
     | .tuple elems => tupleLayout elems
-    -- A pointer's layout does not depend on what it points to.
+    -- A pointer's layout depends only on whether its target is sized: a
+    -- slice or `str` makes it two words, any other target (type parameters
+    -- are sized) one.
     | .ptr _ | .fnPtr .. => do
-      let it ← typeOf P bytePtr
+      let shape := match t with
+        | .ptr (.slice _) => RTy.ptr (.slice (.int 8 false))
+        | .ptr .str => RTy.ptr .str
+        | _ => bytePtr
+      let it ← typeOf P shape
       pure { size := .sizeOf it, align := .alignOf it }
     | .named n _ _ =>
       if P.structs.any (·.name == n) then do

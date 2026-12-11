@@ -182,6 +182,28 @@ def cases : List Case := [
                ("false", none, .break "l" [])])
         (ret "n")
     expect := "ok", result := some 20 },
+  { name := "a return from inside an open in a loop"
+    fns := [mkFn]
+    body :=
+      .var "v" maker <| .assign (loc "v") (.anyMk maker [u8] [] (.fnAddr "mk8" [] [])) <|
+      .var "n" u32 <| .assign (loc "n") (.use (int 0 32 false)) <|
+      .var "go" .bool <| .assign (loc "go") (.use (.const (.bool true))) <|
+      .loop "l" [("n", "vn"), ("go", "vg"), ("v", "vv")] [] [] [("n", "wn")] [] (
+        .openAny (loc "v") maker ["S"] [] <|
+          .var "f" (.fnPtr [] [] (.param "S")) <|
+          .assign (loc "f") (.use (.copy (.anyPayload (loc "v")))) <|
+          .var "w" maker <| .assign (loc "w") (.anyMk maker [.param "S"] [] (.copy (loc "f"))) <|
+          .openAny (loc "w") maker ["R"] [] <|
+            member "a" "Named" "id" (.param "R") <|
+            .pack (loc "w") [] <|
+            add "m" "n" "a" <| .clear (loc "n") <| .assign (loc "n") (.use (.copy (loc "m"))) <|
+            .endE "a" <| .endE "w" <| .endE "f" <|
+            .case (.copy (loc "go")) "h"
+              [("true", none, .endE "m" <| .pack (loc "v") [] <| .clear (loc "go") <|
+                  .assign (loc "go") (.use (.const (.bool false))) <| .continue "l" []),
+               ("false", none, .pack (loc "v") [] <| ret "m")])
+        (ret "n")
+    expect := "ok", result := some 20 },
   { name := "a generic function called at an opened type"
     fns := [idOf]
     body :=
