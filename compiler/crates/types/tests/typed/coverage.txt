@@ -1,7 +1,7 @@
-trees: 294
-33: a type this stage does not check yet
-17: a call this stage did not resolve to a function
-16: a declaration with a logical or const parameter
+trees: 315
+26: a declaration with a logical or const parameter
+26: a type this stage does not check yet
+15: a call this stage did not resolve to a function
 11: an operator on a type that is not primitive
 5: a value whose model is not computed yet
 3: an accessor
