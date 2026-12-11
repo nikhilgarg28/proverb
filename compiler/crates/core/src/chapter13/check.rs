@@ -694,20 +694,23 @@ impl<'k, 'p> Checker<'k, 'p> {
             .map(|q| q.name.clone())
             .zip(f.types.iter().cloned())
             .collect();
-        need!(
-            type_params
-                .iter()
-                .zip(&f.types)
-                .all(|(q, t)| q.bounds.iter().all(|b| self.k.meets(t, &b.subst(&sigma)))),
-            Rule::CheckTrait,
-            "a type argument does not meet its bound"
-        );
         let inst = Inst {
             types: sigma,
             terms: vec![],
             params: type_params.to_vec(),
         };
-        self.indices(l, inst, &f.indices, generic)
+        let inst = self.indices(l, inst, &f.indices, generic)?;
+        // a bound's indices may name the logical parameters, so it is read
+        // under the whole instantiation (`Logic.substBound`)
+        need!(
+            type_params.iter().zip(&f.types).all(|(q, t)| q
+                .bounds
+                .iter()
+                .all(|b| self.k.meets(t, &self.k.subst_bound(&inst, b)))),
+            Rule::CheckTrait,
+            "a type argument does not meet its bound"
+        );
+        Ok(inst)
     }
 
     /// The element type and the length of an array or a slice whose content
@@ -731,8 +734,8 @@ impl<'k, 'p> Checker<'k, 'p> {
         let snap = self.k.snap(r);
         match fs.intrinsic.and_then(|i| prim_value(pow, i, &ins, &proofs)) {
             Some(v) => LogicalTy::Defined {
-                r#type: Box::new(snap),
-                value: self.k.subst_tm(inst, &v),
+                r#type: std::sync::Arc::new(snap),
+                value: std::sync::Arc::new(self.k.subst_tm(inst, &v)),
             },
             None => snap,
         }
@@ -3355,12 +3358,20 @@ pub fn no_sig(f: &super::Callee) -> CoreError {
 /// Each implementation is the unique one for its type and trait arguments,
 /// gives every associated type, and names for each runtime member a function
 /// whose signature is the member's (`Kernel.Program.implsOk`).
-fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
+/// The trait and implementation rules (`core.check.trait`), except for
+/// what a library checked when it was built: a default body or an
+/// implementation whose functions are all the library's (`checked`). An
+/// implementation of the program's own is still checked against every
+/// other, the library's included, for overlap.
+fn impls_ok(k: &Kernel<'_>, checked: &dyn Fn(&str) -> bool) -> Chk<()> {
     let p = k.program;
     // A default body is a function over `Self: I` and the trait's
     // parameters, then the member's own, with the member's signature.
     for t in &p.traits {
         for (m, f) in &t.defaults {
+            if checked(f) {
+                continue;
+            }
             (|| -> Chk<()> {
                 let Some(msig) = lookup(&t.members, m.as_str()) else {
                     fail!(
@@ -3383,8 +3394,12 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
                     FnResult::Owned { ty } => Some(k.norm_ty(ty)),
                     _ => None,
                 };
+                // and the trait's indices first among its logical parameters
+                let n = t.indices.len();
                 let ok = fs.type_params.len() == lead.len() + msig.type_params.len()
                     && fs.type_params[..lead.len()] == lead[..]
+                    && fs.generic.len() == n + msig.generic.len()
+                    && fs.generic[..n] == t.indices[..]
                     && params(&fs) == params(msig)
                     && ret(&fs).is_some()
                     && ret(&fs) == ret(msig)
@@ -3416,6 +3431,9 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
         .map_err(|e| e.or_decl(&t.name))?;
     }
     for i in &p.impls {
+        if !i.members.is_empty() && i.members.iter().all(|(_, f)| checked(f)) {
+            continue;
+        }
         let owner = i
             .members
             .first()
@@ -3436,10 +3454,42 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
                 i.r#trait
             )
         }
+        if i.trait_indices.len() != t.indices.len() {
+            fail!(
+                Rule::CheckTrait,
+                "the implementation of {} gives the wrong number of indices",
+                i.r#trait
+            )
+        }
+        // each index is fixed where the head stands (`kernel::impl_indices`)
+        let mut positions: Vec<Tm> = i.trait_indices.clone();
+        for h in std::iter::once(&i.ty).chain(&i.args) {
+            let mut pairs = vec![];
+            super::kernel::index_pairs(h, h, &mut pairs);
+            positions.extend(pairs.into_iter().map(|(p, _)| p));
+        }
+        if !i.indices.iter().all(|(x, _)| {
+            positions
+                .iter()
+                .any(|p| matches!(p, Tm::Var { x: y } if y == x))
+        }) {
+            fail!(
+                Rule::CheckTrait,
+                "an index of an implementation of {} is not an index of its type, arguments or trait",
+                i.r#trait
+            )
+        }
         if !vars.is_empty() && i.witness.any_var(&|_| true) {
             fail!(
                 Rule::CheckTrait,
                 "a generic implementation of {} gives a witness that mentions a variable",
+                i.r#trait
+            )
+        }
+        if i.witness.any_var(&|v| i.indices.iter().any(|(x, _)| x == v)) {
+            fail!(
+                Rule::CheckTrait,
+                "the witness of the implementation of {} mentions one of its indices; a logical member takes the trait's indices as its own first arguments",
                 i.r#trait
             )
         }
@@ -3461,8 +3511,11 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
             let under = k.scoped(i.type_params.clone());
             let mut sigma = vec![("Self".to_string(), i.ty.clone())];
             sigma.extend(t.params.iter().cloned().zip(i.args.iter().cloned()));
+            let iota = super::kernel::index_names(&t.indices, &i.trait_indices);
             for s in &t.supers {
-                if !under.meets(&i.ty, &s.subst(&sigma)) {
+                let mut s = s.subst(&sigma);
+                s.indices = s.indices.iter().map(|x| x.subst(&iota)).collect();
+                if !under.meets(&i.ty, &s) {
                     fail!(
                         Rule::CheckTrait,
                         "the implementation of {} has no implementation of its supertrait {s}",
@@ -3525,9 +3578,12 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
                 fail!(Rule::CheckTrait, "no function {f}")
             };
             // The function takes the implementation's parameters first, as
-            // it declares them.
+            // it declares them, and its indices first among its logical
+            // parameters.
             if fs.type_params.len() < vars.len()
                 || fs.type_params[..vars.len()] != i.type_params[..]
+                || fs.generic.len() < i.indices.len()
+                || fs.generic[..i.indices.len()] != i.indices[..]
             {
                 fail!(
                     Rule::CheckTrait,
@@ -3535,9 +3591,15 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
                 )
             }
             fs.type_params.drain(..vars.len());
+            fs.generic.drain(..i.indices.len());
             let mut types = vec![("Self".to_string(), i.ty.clone())];
             types.extend(t.params.iter().cloned().zip(i.args.iter().cloned()));
-            let exp = k.subst_sig(&types, &super::kernel::lead(t), msig);
+            let exp = k.subst_sig(
+                &types,
+                &super::kernel::lead(t),
+                msig,
+                &super::kernel::index_names(&t.indices, &i.trait_indices),
+            );
             let tys = |s: &FnSig| -> Vec<(Mode, Ty)> {
                 s.params
                     .iter()
@@ -3556,7 +3618,7 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
             if !(tys(&fs) == tys(&exp)
                 && ret(&fs) == ret(&exp)
                 && fs.type_params.len() == exp.type_params.len()
-                && entries_convert(&under, &fs, &exp))
+                && entries_convert(&under, &i.indices, &fs, &exp))
             {
                 fail!(
                     Rule::CheckTrait,
@@ -3587,7 +3649,7 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
 /// the `gives` entries pairwise, each convertible to the other's under what
 /// comes before it in `sig`, so an implementation may write its contract
 /// with logic fns unfolded (`gen.trait.contract.restate`).
-fn entries_convert(k: &Kernel, sig: &FnSig, other: &FnSig) -> bool {
+fn entries_convert(k: &Kernel, lead: &[(String, LogicalTy)], sig: &FnSig, other: &FnSig) -> bool {
     let entry = |x: &str, a: &LogicalTy| {
         let a = if k.is_perm(a) {
             k.perm_snap(a)
@@ -3602,7 +3664,8 @@ fn entries_convert(k: &Kernel, sig: &FnSig, other: &FnSig) -> bool {
     {
         return false;
     }
-    let mut l: Vec<(String, LogicalTy)> = vec![];
+    // the implementation's indices are in scope
+    let mut l: Vec<(String, LogicalTy)> = lead.to_vec();
     for (g, h) in sig.generic.iter().zip(&other.generic) {
         if !k.conv(&l, &g.1, &h.1) {
             return false;
@@ -4638,8 +4701,10 @@ pub fn check_program_with(p: &Program, search: Option<&dyn Search>) -> Chk<super
 
 /// `check_program_with` on a program that adds declarations to a library
 /// already checked with its own (`core.syntax.decls`): the bodies of the
-/// functions `checked` names are not checked again. Admission, the
-/// implementations and every other body are.
+/// functions `checked` names, the default bodies they are, and the
+/// implementations whose functions they all are, are not checked again.
+/// Admission, the program's own implementations (against every other,
+/// for overlap) and every other body are.
 pub fn check_program_after(
     p: &Program,
     checked: &dyn Fn(&str) -> bool,
@@ -4725,7 +4790,7 @@ fn check_program_bodies(
         erased_bodies.push((name.as_str(), body));
     }
     erase::erased_acyclic(&p.traits, &p.impls, &erased_bodies)?;
-    impls_ok(&k)?;
+    impls_ok(&k, checked)?;
     for (name, (sig, body)) in &p.erased_fns {
         if let Some(body) = body
             && !checked(name)

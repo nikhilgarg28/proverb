@@ -16,69 +16,69 @@ impl u8 {
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.u8" })]
     pub fn wrapping_add(self, b: u8) -> (r: u8)
-        gives(@(r === (self + b) % pow2(8)));
+        gives(@(r === (self + b) % pow(2, 8)));
     pub fn checked_add(self, b: u8) -> (r: Option<u8>)
-        gives(@(match r { Some(v) => v === self + b, None => self + b >= pow2(8) }))
+        gives(@(match r { Some(v) => v === self + b, None => self + b >= pow(2, 8) }))
     { .. }
     #[attr(Lang { item: "intrinsic.add.overflowing.u8" })]
     pub fn overflowing_add(self, b: u8) -> (r: u8, o: bool)
-        gives(@(r === (self + b) % pow2(8) && (o <==> self + b >= pow2(8))));
+        gives(@(r === (self + b) % pow(2, 8) && (o <==> self + b >= pow(2, 8))));
     pub fn saturating_add(self, b: u8) -> (r: u8)
-        gives(@((self + b < pow2(8) ==> r === self + b) && (self + b >= pow2(8) ==> r === 255)))
+        gives(@((self + b < pow(2, 8) ==> r === self + b) && (self + b >= pow(2, 8) ==> r === 255)))
     { .. }
 
     #[attr(Lang { item: "intrinsic.sub.wrapping.u8" })]
     pub fn wrapping_sub(self, b: u8) -> (r: u8)
-        gives(@(r === (self + pow2(8) - b) % pow2(8)));
+        gives(@(r === (self + pow(2, 8) - b) % pow(2, 8)));
     pub fn checked_sub(self, b: u8) -> (r: Option<u8>)
         gives(@(match r { Some(v) => v + b === self, None => self < b }))
     { .. }
     #[attr(Lang { item: "intrinsic.sub.overflowing.u8" })]
     pub fn overflowing_sub(self, b: u8) -> (r: u8, o: bool)
-        gives(@(r === (self + pow2(8) - b) % pow2(8) && (o <==> self < b)));
+        gives(@(r === (self + pow(2, 8) - b) % pow(2, 8) && (o <==> self < b)));
     pub fn saturating_sub(self, b: u8) -> (r: u8)
         gives(@((self >= b ==> r + b === self) && (self < b ==> r === 0)))
     { .. }
 
     #[attr(Lang { item: "intrinsic.mul.wrapping.u8" })]
     pub fn wrapping_mul(self, b: u8) -> (r: u8)
-        gives(@(r === (self * b) % pow2(8)));
+        gives(@(r === (self * b) % pow(2, 8)));
     pub fn checked_mul(self, b: u8) -> (r: Option<u8>)
-        gives(@(match r { Some(v) => v === self * b, None => self * b >= pow2(8) }))
+        gives(@(match r { Some(v) => v === self * b, None => self * b >= pow(2, 8) }))
     { .. }
     #[attr(Lang { item: "intrinsic.mul.overflowing.u8" })]
     pub fn overflowing_mul(self, b: u8) -> (r: u8, o: bool)
-        gives(@(r === (self * b) % pow2(8) && (o <==> self * b >= pow2(8))));
+        gives(@(r === (self * b) % pow(2, 8) && (o <==> self * b >= pow(2, 8))));
     pub fn saturating_mul(self, b: u8) -> (r: u8)
-        gives(@((self * b < pow2(8) ==> r === self * b) && (self * b >= pow2(8) ==> r === 255)))
+        gives(@((self * b < pow(2, 8) ==> r === self * b) && (self * b >= pow(2, 8) ==> r === 255)))
     { .. }
 
     // Powers (`ops.int.variants`): `pow` needs the result to fit, like `*`.
     pub fn pow(self, exp: u32) -> (r: u8)
-        needs(@(pow(self, exp) < pow2(8)))
+        needs(@(pow(self, exp) < pow(2, 8)))
         gives(@(r === pow(self, exp)))
     { .. }
     pub fn wrapping_pow(self, exp: u32) -> (r: u8)
-        gives(@(r === pow(self, exp) % pow2(8)))
+        gives(@(r === pow(self, exp) % pow(2, 8)))
     { .. }
     pub fn checked_pow(self, exp: u32) -> (r: Option<u8>)
-        gives(@(match r { Some(v) => v === pow(self, exp), None => pow(self, exp) >= pow2(8) }))
+        gives(@(match r { Some(v) => v === pow(self, exp), None => pow(self, exp) >= pow(2, 8) }))
     { .. }
     pub fn overflowing_pow(self, exp: u32) -> (r: u8, o: bool)
-        gives(@(r === pow(self, exp) % pow2(8) && (o <==> pow(self, exp) >= pow2(8))))
+        gives(@(r === pow(self, exp) % pow(2, 8) && (o <==> pow(self, exp) >= pow(2, 8))))
     { .. }
     pub fn saturating_pow(self, exp: u32) -> (r: u8)
-        gives(@((pow(self, exp) < pow2(8) ==> r === pow(self, exp)) && (pow(self, exp) >= pow2(8) ==> r === 255)))
+        gives(@((pow(self, exp) < pow(2, 8) ==> r === pow(self, exp)) && (pow(self, exp) >= pow(2, 8) ==> r === 255)))
     { .. }
 
     pub fn wrapping_neg(self) -> (r: u8)
-        gives(@(r === (pow2(8) - self) % pow2(8)))
+        gives(@(r === (pow(2, 8) - self) % pow(2, 8)))
     { .. }
     pub fn checked_neg(self) -> (r: Option<u8>)
         gives(@(match r { Some(v) => self === 0 && v === 0, None => self > 0 }))
     { .. }
     pub fn overflowing_neg(self) -> (r: u8, o: bool)
-        gives(@(r === (pow2(8) - self) % pow2(8) && (o <==> self > 0)))
+        gives(@(r === (pow(2, 8) - self) % pow(2, 8) && (o <==> self > 0)))
     { .. }
     pub fn saturating_neg(self) -> (r: u8)
         gives(@(r === 0))
@@ -89,13 +89,13 @@ impl u8 {
     // shift `floor(self / 2^n)`, for every count; a right shift always fits.
     #[attr(Lang { item: "intrinsic.shl.wrapping.u8" })]
     pub fn wrapping_shl(self, n: u32) -> (r: u8)
-        gives(@(r === shl(self, n) % pow2(8)));
+        gives(@(r === shl(self, n) % pow(2, 8)));
     pub fn checked_shl(self, n: u32) -> (r: Option<u8>)
-        gives(@(match r { Some(v) => v === shl(self, n), None => shl(self, n) >= pow2(8) }))
+        gives(@(match r { Some(v) => v === shl(self, n), None => shl(self, n) >= pow(2, 8) }))
     { .. }
     #[attr(Lang { item: "intrinsic.shl.overflowing.u8" })]
     pub fn overflowing_shl(self, n: u32) -> (r: u8, o: bool)
-        gives(@(r === shl(self, n) % pow2(8) && (o <==> shl(self, n) >= pow2(8))));
+        gives(@(r === shl(self, n) % pow(2, 8) && (o <==> shl(self, n) >= pow(2, 8))));
     #[attr(Lang { item: "intrinsic.shr.wrapping.u8" })]
     pub fn wrapping_shr(self, n: u32) -> (r: u8)
         gives(@(r === shr(self, n)));
@@ -131,7 +131,7 @@ impl u8 {
 
     // The same bits read with the other sign (`ops.int.convert`).
     pub fn cast_signed(self) -> (r: i8)
-        gives(@((self < pow2(7) ==> r === self) && (self >= pow2(7) ==> r === self - pow2(8))))
+        gives(@((self < pow(2, 7) ==> r === self) && (self >= pow(2, 7) ==> r === self - pow(2, 8))))
     { .. }
 
     // Bytes, least significant first or last (`ops.int.bytes`).
@@ -195,7 +195,7 @@ impl Ord for u8 {
 
 impl Add<u8> for u8 {
     type Output = u8;
-    logic fn add_ok(a: Nat, b: Nat) -> Prop { a + b < pow2(8) }
+    logic fn add_ok(a: Nat, b: Nat) -> Prop { a + b < pow(2, 8) }
     fn add<A: Assurance>(self, rhs: u8) -> (r: u8)
         needs(&A::Token, bound: @(A::bound(Self::add_ok(self, rhs))))
         gives(@(Self::add_ok(self, rhs)), @(widen(r) === self + rhs))
@@ -203,7 +203,7 @@ impl Add<u8> for u8 {
 }
 
 impl AddAssign<u8> for u8 {
-    logic fn add_assign_ok(a: Nat, b: Nat) -> Prop { a + b < pow2(8) }
+    logic fn add_assign_ok(a: Nat, b: Nat) -> Prop { a + b < pow(2, 8) }
     fn add_assign<A: Assurance>(&mut self, rhs: u8)
         needs(&A::Token, bound: @(A::bound(Self::add_assign_ok(self, rhs))))
         gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs))
@@ -237,7 +237,7 @@ impl SubAssign<u8> for u8 {
 
 impl Mul<u8> for u8 {
     type Output = u8;
-    logic fn mul_ok(a: Nat, b: Nat) -> Prop { a * b < pow2(8) }
+    logic fn mul_ok(a: Nat, b: Nat) -> Prop { a * b < pow(2, 8) }
     fn mul<A: Assurance>(self, rhs: u8) -> (r: u8)
         needs(&A::Token, bound: @(A::bound(Self::mul_ok(self, rhs))))
         gives(@(Self::mul_ok(self, rhs)), @(widen(r) === self * rhs))
@@ -245,7 +245,7 @@ impl Mul<u8> for u8 {
 }
 
 impl MulAssign<u8> for u8 {
-    logic fn mul_assign_ok(a: Nat, b: Nat) -> Prop { a * b < pow2(8) }
+    logic fn mul_assign_ok(a: Nat, b: Nat) -> Prop { a * b < pow(2, 8) }
     fn mul_assign<A: Assurance>(&mut self, rhs: u8)
         needs(&A::Token, bound: @(A::bound(Self::mul_assign_ok(self, rhs))))
         gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs))
@@ -300,7 +300,7 @@ impl RemAssign<u8> for u8 {
 
 impl Shl<u32> for u8 {
     type Output = u8;
-    logic fn shl_ok(a: Nat, b: Nat) -> Prop { a * pow2(b) < pow2(8) }
+    logic fn shl_ok(a: Nat, b: Nat) -> Prop { a * pow2(b) < pow(2, 8) }
     fn shl<A: Assurance>(self, rhs: u32) -> (r: u8)
         needs(&A::Token, bound: @(A::bound(Self::shl_ok(self, rhs))))
         gives(@(Self::shl_ok(self, rhs)), @(widen(r) === self << rhs))
@@ -308,7 +308,7 @@ impl Shl<u32> for u8 {
 }
 
 impl ShlAssign<u32> for u8 {
-    logic fn shl_assign_ok(a: Nat, b: Nat) -> Prop { a * pow2(b) < pow2(8) }
+    logic fn shl_assign_ok(a: Nat, b: Nat) -> Prop { a * pow2(b) < pow(2, 8) }
     fn shl_assign<A: Assurance>(&mut self, rhs: u32)
         needs(&A::Token, bound: @(A::bound(Self::shl_assign_ok(self, rhs))))
         gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs))
@@ -420,6 +420,7 @@ impl Not for u8 {
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
+        let ok = prove!(Self::not_ok(self) === unfold!(Self::not_ok(self)));
         let value = prove!(Self::not_value(self) === unfold!(Self::not_value(self)));
         !self
     }
@@ -430,10 +431,10 @@ impl Not for u8 {
 // implementation of `u8` in this module shares the trait
 // implementations' context (`logic.unfold.context`), so it may open them.
 impl u8 {
-    pub logic fn add_ok_eq(a: Nat, b: Nat) -> @(Self::add_ok(a, b) === (a + b < pow2(8))) {
+    pub logic fn add_ok_eq(a: Nat, b: Nat) -> @(Self::add_ok(a, b) === (a + b < pow(2, 8))) {
         prove!(Self::add_ok(a, b) === unfold!(Self::add_ok(a, b)))
     }
-    pub logic fn add_assign_ok_eq(a: Nat, b: Nat) -> @(Self::add_assign_ok(a, b) === (a + b < pow2(8))) {
+    pub logic fn add_assign_ok_eq(a: Nat, b: Nat) -> @(Self::add_assign_ok(a, b) === (a + b < pow(2, 8))) {
         prove!(Self::add_assign_ok(a, b) === unfold!(Self::add_assign_ok(a, b)))
     }
     pub logic fn sub_ok_eq(a: Nat, b: Nat) -> @(Self::sub_ok(a, b) === (b <= a)) {
@@ -442,10 +443,10 @@ impl u8 {
     pub logic fn sub_assign_ok_eq(a: Nat, b: Nat) -> @(Self::sub_assign_ok(a, b) === (b <= a)) {
         prove!(Self::sub_assign_ok(a, b) === unfold!(Self::sub_assign_ok(a, b)))
     }
-    pub logic fn mul_ok_eq(a: Nat, b: Nat) -> @(Self::mul_ok(a, b) === (a * b < pow2(8))) {
+    pub logic fn mul_ok_eq(a: Nat, b: Nat) -> @(Self::mul_ok(a, b) === (a * b < pow(2, 8))) {
         prove!(Self::mul_ok(a, b) === unfold!(Self::mul_ok(a, b)))
     }
-    pub logic fn mul_assign_ok_eq(a: Nat, b: Nat) -> @(Self::mul_assign_ok(a, b) === (a * b < pow2(8))) {
+    pub logic fn mul_assign_ok_eq(a: Nat, b: Nat) -> @(Self::mul_assign_ok(a, b) === (a * b < pow(2, 8))) {
         prove!(Self::mul_assign_ok(a, b) === unfold!(Self::mul_assign_ok(a, b)))
     }
     pub logic fn div_ok_eq(a: Nat, b: Nat) -> @(Self::div_ok(a, b) === (b != 0)) {
@@ -460,10 +461,10 @@ impl u8 {
     pub logic fn rem_assign_ok_eq(a: Nat, b: Nat) -> @(Self::rem_assign_ok(a, b) === (b != 0)) {
         prove!(Self::rem_assign_ok(a, b) === unfold!(Self::rem_assign_ok(a, b)))
     }
-    pub logic fn shl_ok_eq(a: Nat, b: Nat) -> @(Self::shl_ok(a, b) === (a * pow2(b) < pow2(8))) {
+    pub logic fn shl_ok_eq(a: Nat, b: Nat) -> @(Self::shl_ok(a, b) === (a * pow2(b) < pow(2, 8))) {
         prove!(Self::shl_ok(a, b) === unfold!(Self::shl_ok(a, b)))
     }
-    pub logic fn shl_assign_ok_eq(a: Nat, b: Nat) -> @(Self::shl_assign_ok(a, b) === (a * pow2(b) < pow2(8))) {
+    pub logic fn shl_assign_ok_eq(a: Nat, b: Nat) -> @(Self::shl_assign_ok(a, b) === (a * pow2(b) < pow(2, 8))) {
         prove!(Self::shl_assign_ok(a, b) === unfold!(Self::shl_assign_ok(a, b)))
     }
     pub logic fn shr_ok_eq(a: Nat, b: Nat) -> @(Self::shr_ok(a, b) === (true)) {

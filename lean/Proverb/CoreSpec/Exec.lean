@@ -366,9 +366,10 @@ def instantiate (L : List (String × LT)) (typeParams : List (TyParam Tm LT))
     (generic : List (String × LT)) (f : Target Tm LT) : Chk (Inst Tm LT) := do
   need (f.types.length == typeParams.length) (err "core.check.call" "the number of type arguments differs")
   let types := (typeParams.map TyParam.name).zip f.types
-  need ((typeParams.zip f.types).all fun e => e.1.bounds.all fun b => O.implements e.2 (b.subst types))
+  let σ ← indices K O L { types, params := typeParams } f.indices generic
+  need ((typeParams.zip f.types).all fun e => e.1.bounds.all fun b => O.implements e.2 (K.substBound σ b))
     (err "core.check.trait" "a type argument does not meet its bound")
-  indices K O L { types, params := typeParams } f.indices generic
+  pure σ
 
 def Operand.isMove : Operand Tm LT → Bool
   | .move _ => true
@@ -727,7 +728,7 @@ def gives (S : State Tm LT) : Inst Tm LT → List String → List (String × LT)
 `core.check.trait`). -/
 def noSig : Callee Tm LT → CoreError
   | .fn _ => (err "core.check.call" "no such function")
-  | .member I _ m => (err "core.check.trait" s!"{I}::{m} has no implementation for this receiver")
+  | .member I _ m _ => (err "core.check.trait" s!"{I}::{m} has no implementation for this receiver")
 
 /-- A call's indices with their holes and current values filled in where
 the call stands (`elab.hole`), each at its parameter's type. -/
