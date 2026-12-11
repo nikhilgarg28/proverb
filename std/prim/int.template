@@ -225,12 +225,12 @@ impl {T} {
             && (o <==> self * pow2(n) < 0 - pow(2, {W1}) || self * pow2(n) >= pow(2, {W1}))));
     #[attr(Lang { item: "intrinsic.shr.wrapping.{T}" })]
     pub fn wrapping_shr(self, n: u32) -> (r: {T})
-        gives(@(r === (self - ((self % pow2(n) + pow2(n)) % pow2(n))) / pow2(n)));
+        gives(@(r === self >> n));
     pub fn checked_shr(self, n: u32) -> (r: Option<{T}>)
-        gives(@(match r { Some(v) => v === (self - ((self % pow2(n) + pow2(n)) % pow2(n))) / pow2(n), None => false }))
+        gives(@(match r { Some(v) => v === self >> n, None => false }))
     { .. }
     pub fn overflowing_shr(self, n: u32) -> (r: {T}, o: bool)
-        gives(@(r === (self - ((self % pow2(n) + pow2(n)) % pow2(n))) / pow2(n) && o === false))
+        gives(@(r === self >> n && o === false))
     { .. }
 #end
 

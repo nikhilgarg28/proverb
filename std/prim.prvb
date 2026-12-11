@@ -123,12 +123,12 @@ impl i128 {
             && (o <==> self * pow2(n) < 0 - pow(2, 127) || self * pow2(n) >= pow(2, 127))));
     #[attr(Lang { item: "intrinsic.shr.wrapping.i128" })]
     pub fn wrapping_shr(self, n: u32) -> (r: i128)
-        gives(@(r === (self - ((self % pow2(n) + pow2(n)) % pow2(n))) / pow2(n)));
+        gives(@(r === self >> n));
     pub fn checked_shr(self, n: u32) -> (r: Option<i128>)
-        gives(@(match r { Some(v) => v === (self - ((self % pow2(n) + pow2(n)) % pow2(n))) / pow2(n), None => false }))
+        gives(@(match r { Some(v) => v === self >> n, None => false }))
     { .. }
     pub fn overflowing_shr(self, n: u32) -> (r: i128, o: bool)
-        gives(@(r === (self - ((self % pow2(n) + pow2(n)) % pow2(n))) / pow2(n) && o === false))
+        gives(@(r === self >> n && o === false))
     { .. }
 
     // Bits (`ops.int.bit-methods`).
@@ -648,12 +648,12 @@ impl i16 {
             && (o <==> self * pow2(n) < 0 - pow(2, 15) || self * pow2(n) >= pow(2, 15))));
     #[attr(Lang { item: "intrinsic.shr.wrapping.i16" })]
     pub fn wrapping_shr(self, n: u32) -> (r: i16)
-        gives(@(r === (self - ((self % pow2(n) + pow2(n)) % pow2(n))) / pow2(n)));
+        gives(@(r === self >> n));
     pub fn checked_shr(self, n: u32) -> (r: Option<i16>)
-        gives(@(match r { Some(v) => v === (self - ((self % pow2(n) + pow2(n)) % pow2(n))) / pow2(n), None => false }))
+        gives(@(match r { Some(v) => v === self >> n, None => false }))
     { .. }
     pub fn overflowing_shr(self, n: u32) -> (r: i16, o: bool)
-        gives(@(r === (self - ((self % pow2(n) + pow2(n)) % pow2(n))) / pow2(n) && o === false))
+        gives(@(r === self >> n && o === false))
     { .. }
 
     // Bits (`ops.int.bit-methods`).
@@ -1173,12 +1173,12 @@ impl i32 {
             && (o <==> self * pow2(n) < 0 - pow(2, 31) || self * pow2(n) >= pow(2, 31))));
     #[attr(Lang { item: "intrinsic.shr.wrapping.i32" })]
     pub fn wrapping_shr(self, n: u32) -> (r: i32)
-        gives(@(r === (self - ((self % pow2(n) + pow2(n)) % pow2(n))) / pow2(n)));
+        gives(@(r === self >> n));
     pub fn checked_shr(self, n: u32) -> (r: Option<i32>)
-        gives(@(match r { Some(v) => v === (self - ((self % pow2(n) + pow2(n)) % pow2(n))) / pow2(n), None => false }))
+        gives(@(match r { Some(v) => v === self >> n, None => false }))
     { .. }
     pub fn overflowing_shr(self, n: u32) -> (r: i32, o: bool)
-        gives(@(r === (self - ((self % pow2(n) + pow2(n)) % pow2(n))) / pow2(n) && o === false))
+        gives(@(r === self >> n && o === false))
     { .. }
 
     // Bits (`ops.int.bit-methods`).
@@ -1698,12 +1698,12 @@ impl i64 {
             && (o <==> self * pow2(n) < 0 - pow(2, 63) || self * pow2(n) >= pow(2, 63))));
     #[attr(Lang { item: "intrinsic.shr.wrapping.i64" })]
     pub fn wrapping_shr(self, n: u32) -> (r: i64)
-        gives(@(r === (self - ((self % pow2(n) + pow2(n)) % pow2(n))) / pow2(n)));
+        gives(@(r === self >> n));
     pub fn checked_shr(self, n: u32) -> (r: Option<i64>)
-        gives(@(match r { Some(v) => v === (self - ((self % pow2(n) + pow2(n)) % pow2(n))) / pow2(n), None => false }))
+        gives(@(match r { Some(v) => v === self >> n, None => false }))
     { .. }
     pub fn overflowing_shr(self, n: u32) -> (r: i64, o: bool)
-        gives(@(r === (self - ((self % pow2(n) + pow2(n)) % pow2(n))) / pow2(n) && o === false))
+        gives(@(r === self >> n && o === false))
     { .. }
 
     // Bits (`ops.int.bit-methods`).
@@ -2223,12 +2223,12 @@ impl i8 {
             && (o <==> self * pow2(n) < 0 - pow(2, 7) || self * pow2(n) >= pow(2, 7))));
     #[attr(Lang { item: "intrinsic.shr.wrapping.i8" })]
     pub fn wrapping_shr(self, n: u32) -> (r: i8)
-        gives(@(r === (self - ((self % pow2(n) + pow2(n)) % pow2(n))) / pow2(n)));
+        gives(@(r === self >> n));
     pub fn checked_shr(self, n: u32) -> (r: Option<i8>)
-        gives(@(match r { Some(v) => v === (self - ((self % pow2(n) + pow2(n)) % pow2(n))) / pow2(n), None => false }))
+        gives(@(match r { Some(v) => v === self >> n, None => false }))
     { .. }
     pub fn overflowing_shr(self, n: u32) -> (r: i8, o: bool)
-        gives(@(r === (self - ((self % pow2(n) + pow2(n)) % pow2(n))) / pow2(n) && o === false))
+        gives(@(r === self >> n && o === false))
     { .. }
 
     // Bits (`ops.int.bit-methods`).
@@ -2748,12 +2748,12 @@ impl isize {
             && (o <==> self * pow2(n) < 0 - pow(2, 63) || self * pow2(n) >= pow(2, 63))));
     #[attr(Lang { item: "intrinsic.shr.wrapping.isize" })]
     pub fn wrapping_shr(self, n: u32) -> (r: isize)
-        gives(@(r === (self - ((self % pow2(n) + pow2(n)) % pow2(n))) / pow2(n)));
+        gives(@(r === self >> n));
     pub fn checked_shr(self, n: u32) -> (r: Option<isize>)
-        gives(@(match r { Some(v) => v === (self - ((self % pow2(n) + pow2(n)) % pow2(n))) / pow2(n), None => false }))
+        gives(@(match r { Some(v) => v === self >> n, None => false }))
     { .. }
     pub fn overflowing_shr(self, n: u32) -> (r: isize, o: bool)
-        gives(@(r === (self - ((self % pow2(n) + pow2(n)) % pow2(n))) / pow2(n) && o === false))
+        gives(@(r === self >> n && o === false))
     { .. }
 
     // Bits (`ops.int.bit-methods`).
