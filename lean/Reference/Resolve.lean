@@ -35,7 +35,7 @@ def builtin : List (String × String) :=
    ("Nat", "logical"), ("Int", "logical"), ("Set", "logical"),
    ("Prop", "logical"), ("Snap", "logical"), ("Held", "logical"),
    ("model", "logical"), ("snap", "logical"), ("final", "logical"),
-   ("Abort", "perm"), ("Heap", "perm"), ("Globals", "perm")]
+   ("Abort", "perm"), ("Heap", "perm"), ("Globals", "perm"), ("Any", "any")]
 
 /-- `mod.prelude`: a name, and the module of `std` that declares it. -/
 def prelude : List (String × String) :=
@@ -51,12 +51,13 @@ def prelude : List (String × String) :=
    ("Nat", "logical"), ("Int", "logical"), ("Seq", "logical"), ("Set", "logical"),
    ("Prop", "logical"), ("Snap", "logical"), ("Held", "logical"), ("Model", "logical"),
    ("model", "logical"), ("snap", "logical"), ("final", "logical"),
-   ("Lifetime", "lifetime"), ("Abort", "perm"), ("Heap", "perm"), ("Globals", "perm")]
+   ("Lifetime", "lifetime"), ("Abort", "perm"), ("Heap", "perm"), ("Globals", "perm"),
+   ("Any", "any")]
 
 /-- The error codes this reference reports. The comparison leaves out the
 others. -/
 def codes : List String :=
-  ["P0100", "P0101", "P0102", "P0103", "P0104", "P0105", "P0106", "P0107", "P0108", "P0109", "P0110", "P0111", "P0112", "P0114", "P0115", "P0116", "P0119", "P0120"]
+  ["P0100", "P0101", "P0102", "P0103", "P0104", "P0105", "P0106", "P0107", "P0108", "P0109", "P0110", "P0111", "P0112", "P0114", "P0115", "P0116", "P0119", "P0120", "P0129", "P0130"]
 
 def itemKinds : List String :=
   ["FnItem", "StructItem", "EnumItem", "UnionItem", "TraitItem", "TypeItem",
@@ -155,7 +156,11 @@ def inNamespace (w : World) (locals : Array (Nat × Bool)) (d : Def) (ty : Bool)
   | .item i => w.items[i]!.inNs ty
   | .variant .. => !ty
   | .module _ | .selfType => ty
+  -- a name in a pattern's `::<..>`: types decide which it is
+  | .loc _ "hidden" => true
   | .loc n _ => (locals.find? (·.1 == n)).map (·.2) |>.getD false |> fun b => b == ty
+  -- `Any` is a type, and its own constructor and pattern
+  | .builtin "any" "Any" => true
   | .builtin _ n | .planned _ n => builtinType n == ty
   | _ => true
 
@@ -381,6 +386,16 @@ def canonical (w : World) (d : Def) (fuel : Nat := w.items.size + 1) : Def :=
         | some target => w.canonical target fuel
   | _, _ => d
 
+/-- Whether a declaration is the prelude's `Any` itself, whose type
+argument is the form of `syntax.any.type`. -/
+def anyBuiltin : Def → Bool
+  | .builtin "any" "Any" => true
+  | _ => false
+
+/-- Whether a declaration names a trait value type: `Any`, or an alias of
+it. -/
+def isAny (w : World) (d : Def) : Bool := anyBuiltin (w.canonical d)
+
 def logicalType (w : World) (d : Def) : Bool :=
   match w.canonical d with
   | .builtin _ n | .planned _ n =>
@@ -407,7 +422,14 @@ def genericType (w : World) (fi g p : Nat) (outer : Array String := #[]) : Bool 
       | _ => ((w.headerName fi words).map w.logicalType).getD false).getD false
 
 def argumentSpaces (w : World) (d : Def) : Array Bool :=
-  match w.canonical d with
+  -- an alias with parameters of its own takes their arguments; one without
+  -- passes its arguments to what it names
+  let own := match d with
+    | .item i =>
+      let it := w.items[i]!
+      it.kind == "TypeItem" && (w.files[it.file]!.src.child it.node "Generics").isSome
+    | _ => false
+  match if own then d else w.canonical d with
   | .item i =>
     let it := w.items[i]!
     let f := w.files[it.file]!.src
@@ -718,14 +740,10 @@ def path (segs : Array Nat) (ty : Bool := false) : M Def := do
 def notModule (d : Def) (tok : Nat) : M Unit := do
   if let .module _ := d then report "P0108" tok
 
-/-- The names of a pattern written as bare tokens: `Shape::Square`. -/
-def patPath (n : Nat) : M Unit := do
-  let f := (← read).f
-  let toks := (f.children n).toList.takeWhile
-    (fun t => ["Ident", "SelfUpper", "ColonColon"].contains (f.kind t))
-  let segs := (toks.filter (fun t => f.kind t != "ColonColon")).toArray
-  if segs.isEmpty then return
-  notModule (← path segs (f.kind n == "StructPat")) segs.back!
+/-- The names of a pattern's path: `Shape::Square`, `Opt<T>::Some`. -/
+def patSegs (f : SFile) (n : Nat) : Array Nat :=
+  ((f.children n).toList.takeWhile (fun t => !["LParen", "LBrace"].contains (f.kind t))
+    |>.filter (fun t => ["Ident", "SelfUpper", "SelfLower"].contains (f.kind t))).toArray
 
 /-- What a single name in a pattern is matched against: a constant or a
 variant (`ops.pat.const`); `none` when the name binds. -/
@@ -740,6 +758,197 @@ def matchedName (tok : Nat) : M (Option Def) := do
     if !c.w.items[i]!.units[v]! then report "P0108" tok
     pure (some (Def.variant i v))
   | _ => pure none
+
+inductive DeclarationOrigin where
+  | source | header | localHeader
+  deriving BEq, Inhabited
+
+/-- The default a generic parameter declares after `=`. -/
+def genericDefault (f : SFile) (p : Nat) : Option Nat :=
+  if f.kind p != "GenericParam" && f.kind p != "ConstParam" then none else
+  let after := (f.children p).toList.dropWhile (fun c => f.kind c != "Eq")
+  after.find? (fun c => !f.isToken c)
+
+/-- `gen.param.default`: a list whose parameters take no default. -/
+def noDefaults (g : Nat) : M Unit := do
+  let f := (← read).f
+  for p in f.nodes g do
+    if let some d := genericDefault f p then report "P0116" d
+
+/-- The paths of the bounds of an entry between a closure type's bars: one
+type alone, or bounds (`syntax.any.type`). -/
+def entryBoundPaths (f : SFile) (p : Nat) : Array Nat :=
+  let listed := match f.child p "Bounds" with
+    | some bs => (f.nodes bs).foldl (fun acc b => acc ++ (f.nodes b).filter (f.kind · == "PathType")) #[]
+    | none => #[]
+  (f.child p "PathType").toArray ++ listed
+
+/-- Whether an entry between a closure type's bars says more than one type:
+a second bound, `?` or `!` before a path, or a binding. -/
+def entryHasBounds (f : SFile) (p : Nat) : Bool :=
+  (f.child p "Bounds").isSome ||
+  ((f.child p "PathType").map fun t => (f.nodes t).any fun seg =>
+    f.kind seg == "PathSeg" && (f.nodes seg).any fun a =>
+      f.kind a == "GenericArgs" && (f.child a "TypeBinding").isSome).getD false
+
+/-- Whether a list of type arguments is the form of a trait value type's. -/
+def closureForm (f : SFile) (n : Nat) : Bool :=
+  let args := f.nodes n
+  args.size == 1 && f.kind args[0]! == "ClosureType"
+
+/-- Whether a parameter with these bound paths is a type: unless one of them
+is a logical type, which makes it a value. -/
+def boundsType (paths : Array Nat) : M Bool := do
+  let c ← read
+  let f := c.f
+  for bound in paths do
+    let segs := (f.nodes bound).filter (fun s => f.kind s == "PathSeg")
+    let heads := segs.filterMap fun s =>
+      (f.children s).find? (fun t => ["Ident", "SelfUpper"].contains (f.kind t))
+    let saved ← get
+    let d ← path heads true
+    set saved
+    if c.w.logicalType d then return false
+  return true
+
+/-- What a path refers to in one namespace, with nothing recorded. -/
+def probe (segs : Array Nat) (ty : Bool) : M Def := do
+  let saved ← get
+  let d ← path segs ty
+  set saved
+  return d
+
+mutual
+
+/-- A path written as `PathSeg` nodes, in an expression or a type. -/
+partial def segPath (n : Nat) (ty : Bool := false) : M Unit := do
+  let f := (← read).f
+  let mut segs := #[]
+  let mut extra := #[]
+  for c in f.children n do
+    if f.kind c == "PathSeg" then
+      for t in f.children c do
+        if ["Ident", "SelfUpper", "SelfLower"].contains (f.kind t) then segs := segs.push t
+        else if !f.isToken t then extra := extra.push t
+    else if !f.isToken c then extra := extra.push c
+  if segs.size == 1 && f.kind segs[0]! == "SelfLower" then
+    match (← lookupLocal "self") with
+    | some d => use segs[0]! d
+    | none =>
+      report "P0100" segs[0]!
+      use segs[0]! .unresolved
+  else if !segs.isEmpty then
+    notModule (← path segs ty) segs.back!
+  for x in extra do
+    if f.kind x == "GenericArgs" then
+      let st ← get
+      let owner := segs.toList.reverse.find? (fun t => t < x)
+      let d := owner.bind (fun t => (st.uses.toList.reverse.find? (·.1 == t)).map (·.2))
+      let c ← read
+      let own := match d, st.container with
+        | some .member, some k =>
+          if segs.size == 2 && f.kind segs[0]! == "SelfUpper" && owner == some segs[1]! then
+            c.w.ownArgumentSpaces c.fi k (f.text segs[1]!)
+          else none
+        | _, _ => none
+      if d.any World.anyBuiltin then anyArgument x
+      else
+        let spaces := own.getD (d.map c.w.argumentSpaces |>.getD #[])
+        genericArguments x spaces
+    else visit x
+
+partial def genericArguments (n : Nat) (spaces : Array Bool) : M Unit := do
+  let f := (← read).f
+  for (arg, index) in (f.nodes n).zipIdx do
+    if f.kind arg == "PathType" then segPath arg (spaces[index]?.getD true)
+    else visit arg
+
+/-- The one type argument of `Any`: `<|S: B, ..| -> Body>`
+(`syntax.any.type`). Its names are in scope in every bound and the body. -/
+partial def anyArgument (n : Nat) : M Unit := do
+  let c ← read
+  let f := c.f
+  if !closureForm f n then
+    report "P0129" n
+    genericArguments n #[]
+    return
+  let form := (f.nodes n)[0]!
+  let ps := (f.nodes form).filter (fun p => f.kind p == "Param")
+  if ps.isEmpty then report "P0129" form
+  if (f.child form "Arrow").isNone then report "P0129" form
+  push
+  let first := (← get).localTypes.size
+  let mut names := #[]
+  for p in ps do
+    match f.child p "Ident" with
+    | some tok =>
+      names := names.push (f.text tok, tok, "binder")
+      typeLocal tok true
+    | none => report "P0129" p
+  declareAll names
+  -- a bound by a logical type makes a logical value
+  let named := ps.filter (fun p => (f.child p "Ident").isSome)
+  for i in [:named.size] do
+    let ty ← boundsType (entryBoundPaths f named[i]!)
+    modify fun s => { s with localTypes := s.localTypes.set! (first + i) (names[i]!.2.1, ty) }
+  for x in f.nodes form do
+    if f.kind x == "Param" then
+      for y in f.nodes x do visit y
+    else visit x
+  pop
+
+/-- The type arguments in a pattern's path, each after its segment
+(`syntax.any.pattern`): never new names. -/
+partial def patternArguments (n : Nat) (last : Def) : M Unit := do
+  let c ← read
+  let f := c.f
+  let mut owner : Option Nat := none
+  for x in f.children n do
+    if ["Ident", "SelfUpper", "SelfLower"].contains (f.kind x) then owner := some x
+    else if f.kind x == "GenericArgs" then
+      let st ← get
+      let d := (owner.bind fun t => (st.uses.toList.reverse.find? (·.1 == t)).map (·.2)).getD last
+      if World.anyBuiltin d then
+        if closureForm f x then anyArgument x else report "P0130" x
+      else genericArguments x (c.w.argumentSpaces d)
+
+/-- The path of a pattern, its type arguments and the names in its
+`::<..>`. An alias of a trait value type is found as a type when no value
+has the name (`gen.any.destructure`). -/
+partial def patternPath (n : Nat) : M (Array (String × Nat × String)) := do
+  let c ← read
+  let f := c.f
+  let segs := patSegs f n
+  if segs.isEmpty then return #[]
+  let saved ← get
+  let mut d ← path segs (f.kind n == "StructPat")
+  if d == .unresolved && f.kind n == "TupleStructPat" then
+    let ty ← probe segs true
+    if c.w.isAny ty || ((f.child n "AnyNames").isSome && ty != .unresolved) then
+      set saved
+      d ← path segs true
+  notModule d segs.back!
+  patternArguments n d
+  let some hidden := f.child n "AnyNames" | return #[]
+  if d != .unresolved && !c.w.isAny d then
+    report "P0130" hidden
+    return #[]
+  let mut out := #[]
+  for tok in f.children hidden do
+    if f.kind tok != "Ident" then continue
+    let name := f.text tok
+    -- a name repeated in the list is declared twice, not a clash
+    if out.any (·.1 == name) then
+      out := out.push (name, tok, "hidden")
+      continue
+    let ty ← probe #[tok] true
+    let value ← probe #[tok] false
+    let logical := match value with
+      | .loc _ "generic" | .loc _ "binder" | .loc _ "hidden" => true
+      | _ => false
+    if ty != .unresolved || logical then report "P0130" tok
+    out := out.push (name, tok, "hidden")
+  return out
 
 /-- A pattern: the names it binds, with their tokens. The names it matches
 against are recorded as uses (choice 4). -/
@@ -828,15 +1037,12 @@ partial def pattern (n : Nat) (kind : String) : M (Array (String × Nat × Strin
       else
         let _ ← pattern e kind
     return #[]
-  | "PathPat" =>
-    patPath n
-    return #[]
+  | "PathPat" => patternPath n
   | "TupleStructPat" =>
-    patPath n
-    sub
+    let hidden ← patternPath n
+    return hidden ++ (← sub)
   | "StructPat" =>
-    patPath n
-    let mut out := #[]
+    let mut out ← patternPath n
     for fp in f.nodes n do
       if f.kind fp == "FieldPat" then
         match (f.nodes fp)[0]? with
@@ -850,65 +1056,6 @@ partial def pattern (n : Nat) (kind : String) : M (Array (String × Nat × Strin
       if f.kind t == "Ident" then out := out.push (f.text t, t, "held")
     return out
   | _ => sub
-
-inductive DeclarationOrigin where
-  | source | header | localHeader
-  deriving BEq, Inhabited
-
-/-- The default a generic parameter declares after `=`. -/
-def genericDefault (f : SFile) (p : Nat) : Option Nat :=
-  if f.kind p != "GenericParam" && f.kind p != "ConstParam" then none else
-  let after := (f.children p).toList.dropWhile (fun c => f.kind c != "Eq")
-  after.find? (fun c => !f.isToken c)
-
-/-- `gen.param.default`: a list whose parameters take no default. -/
-def noDefaults (g : Nat) : M Unit := do
-  let f := (← read).f
-  for p in f.nodes g do
-    if let some d := genericDefault f p then report "P0116" d
-
-mutual
-
-/-- A path written as `PathSeg` nodes, in an expression or a type. -/
-partial def segPath (n : Nat) (ty : Bool := false) : M Unit := do
-  let f := (← read).f
-  let mut segs := #[]
-  let mut extra := #[]
-  for c in f.children n do
-    if f.kind c == "PathSeg" then
-      for t in f.children c do
-        if ["Ident", "SelfUpper", "SelfLower"].contains (f.kind t) then segs := segs.push t
-        else if !f.isToken t then extra := extra.push t
-    else if !f.isToken c then extra := extra.push c
-  if segs.size == 1 && f.kind segs[0]! == "SelfLower" then
-    match (← lookupLocal "self") with
-    | some d => use segs[0]! d
-    | none =>
-      report "P0100" segs[0]!
-      use segs[0]! .unresolved
-  else if !segs.isEmpty then
-    notModule (← path segs ty) segs.back!
-  for x in extra do
-    if f.kind x == "GenericArgs" then
-      let st ← get
-      let owner := segs.toList.reverse.find? (fun t => t < x)
-      let d := owner.bind (fun t => (st.uses.toList.reverse.find? (·.1 == t)).map (·.2))
-      let c ← read
-      let own := match d, st.container with
-        | some .member, some k =>
-          if segs.size == 2 && f.kind segs[0]! == "SelfUpper" && owner == some segs[1]! then
-            c.w.ownArgumentSpaces c.fi k (f.text segs[1]!)
-          else none
-        | _, _ => none
-      let spaces := own.getD (d.map c.w.argumentSpaces |>.getD #[])
-      genericArguments x spaces
-    else visit x
-
-partial def genericArguments (n : Nat) (spaces : Array Bool) : M Unit := do
-  let f := (← read).f
-  for (arg, index) in (f.nodes n).zipIdx do
-    if f.kind arg == "PathType" then segPath arg (spaces[index]?.getD true)
-    else visit arg
 
 /-- The names declared directly in a block: in scope throughout it
 (choice 5). -/
@@ -1407,6 +1554,9 @@ partial def visit (n : Nat) : M Unit := do
     closure n
     modify fun s => { s with trustedBody := owner }
   | "ClosureType" =>
+    -- after any name but `Any`, each entry is one type (`syntax.any.type`)
+    for p in f.nodes n do
+      if f.kind p == "Param" && entryHasBounds f p then report "P0129" p
     push
     params n "param"
     pop

@@ -1,0 +1,51 @@
+// Aliases, logical binders, and names that clash or repeat.
+pub struct Book<a: Nat> {}
+pub struct In<a: Nat, T> { item: T }
+pub type Node<a: Nat> = Any<|S: Show| -> In<a, S>>;
+pub type Again = Shown;
+pub type Counted = Any<|n: Nat, S: Show| -> Box<S>>;
+pub type Ghost = Any<|n: Nat| -> @(n == n)>;
+
+pub fn node<a: Nat>(v: Node<a>) -> u32 {
+    let Node<a>::<S>(b) = v;
+    let c: In<a, S> = b;
+    0
+}
+
+pub fn again(v: Again, w: Again) -> u32 {
+    let Again::<S>(b) = v;
+    let Again(d) = w;
+    0
+}
+
+pub fn counted(v: Counted) -> u32 {
+    let Any::<n, S>(b) = v;
+    let m: Nat = n;
+    0
+}
+
+pub fn logical_clash<n: Nat>(v: Counted) -> u32 {
+    let Any::<n, S>(b) = v;
+    0
+}
+
+pub fn outer_twice<S>(v: Counted) -> u32 {
+    let Any::<S, S>(b) = v;
+    0
+}
+
+pub fn nested(v: Option<Shown>) -> u32 {
+    match v {
+        Some(Any::<S>(b)) => 0,
+        None => 1,
+    }
+}
+
+pub fn closure_binding(f: |Iterator<Item = u32>| -> u32) -> u32 {
+    0
+}
+
+pub fn not_type(v: Shown) -> u32 {
+    let Book::<S>(b) = v;
+    0
+}
