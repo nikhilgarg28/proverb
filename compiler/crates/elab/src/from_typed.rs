@@ -1090,6 +1090,8 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                     .collect(),
             }))
         }
+        // the Core form of a declared proposition is not settled
+        t::DeclKind::Prop { .. } => unsupported(d.node, "a declared proposition"),
         _ => unsupported(d.node, "this kind of declaration"),
     }
 }
