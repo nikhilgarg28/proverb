@@ -1,0 +1,12 @@
+{
+  "question": "May the constructor write its type, with no expected type?",
+  "spec": [
+    "syntax.any.type",
+    "gen.any.construct"
+  ],
+  "rfc": "0057",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nstruct Box<T> { t: T }\nstruct Point { x: u32 }\nimpl Show for Point { fn show(&self) -> u32 { self.x } }\n\nfn wrap(b: Box<Point>) -> u32 {\n    let d = Any<|S: Show| -> Box<S>>(b);\n    let Any(c) = &d;\n    c.t.show()\n}\n"
+  }
+}

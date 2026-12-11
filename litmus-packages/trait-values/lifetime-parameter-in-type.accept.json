@@ -1,0 +1,14 @@
+{
+  "question": "May a generic function hide a type that mentions its lifetime parameter when the trait value type mentions that parameter?",
+  "spec": [
+    "gen.any.keys"
+  ],
+  "rfc": "0053",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::lifetime::{Alive, Lifetime, Ref};\n\ntrait Handler { type Needs; fn handle(&mut self, ev: u32) needs(&Needs); }\n\nstruct Watch<k: Lifetime> { r: Ref<k, Set<u32>>, hits: u32 }\nimpl<k: Lifetime> Handler for Watch<k> {\n    type Needs = Alive(k);\n    fn handle(&mut self, ev: u32) needs(&Alive(k)) { if self.r.contains(&ev) { self.hits = self.hits + 1; } }\n}\n\nfn keep<k: Lifetime>(r: Ref<k, Set<u32>>) -> Any<|S: Handler<Needs = Alive(k)>| -> Box<S>> {\n    Any(Box::new(Watch { r, hits: 0 }))\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| -> Body>`, its constructor and destructuring pattern, tuple-struct construction) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
+  }
+}

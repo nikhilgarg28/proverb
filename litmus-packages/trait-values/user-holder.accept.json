@@ -1,0 +1,11 @@
+{
+  "question": "May a user holder that keeps its parameter behind a pointer, beside other fields, be a body?",
+  "spec": [
+    "gen.any.layout"
+  ],
+  "rfc": "0012",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\n\nstruct Holder<T> { b: Box<T>, tag: u32 }\n\nfn g(d: Any<|S: Show| -> Holder<S>>) {}\n"
+  }
+}
