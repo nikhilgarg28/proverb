@@ -33,7 +33,7 @@ pub use items::{
 pub use queries::{
     class_evidence, class_evidence_in_body, implementation_dependencies, unsupported_supertrait,
 };
-pub use ty::{IntTy, Kind, List, Std, Ty, View};
+pub use ty::{HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOGICAL, IntTy, Kind, List, Std, Ty, View};
 
 use crate::ty::FastMap;
 use items::Reader;

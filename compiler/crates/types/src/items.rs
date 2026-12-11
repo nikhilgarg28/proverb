@@ -5,7 +5,10 @@
 
 use crate::codes;
 use crate::replay::{Reuse, Revisions, SourceCache};
-use crate::ty::{FastMap, IntTy, Interner, Kind, Std, Store, Ty};
+use crate::ty::{
+    FastMap, HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOGICAL, IntTy, Interner, Kind, List, Std, Store,
+    Ty,
+};
 use proverb_resolve::names::{BUILTIN, PLANNED, Standing};
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, LocalKind, Resolved, Vis};
 use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
@@ -748,6 +751,10 @@ pub(crate) struct Lower<'a, 'r, S: Store> {
     pub aliases: &'a crate::record::ItemTable<(FileId, u32)>,
     /// aliases being expanded, against a cycle
     pub expanding: Vec<ItemId>,
+    /// The binders of the trait value types being lowered, innermost
+    /// last: the token that declares each, and its `Hidden` once lowered
+    /// (`gen.any.type`).
+    pub binders: Vec<Vec<(u32, Option<Ty>)>>,
     /// Where a written reference took a default, for the notes of later
     /// diagnostics (`gen.param.default.call`).
     pub filled: Option<&'a mut Vec<Filled>>,
@@ -854,6 +861,155 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             K::FnType | K::ClosureType => self.unknown(),
             _ => self.unknown(),
         }
+    }
+
+    /// `Any<|S: B, ..| -> Body>` (`gen.any.type`): one interned type, whose
+    /// binders are found by position and whose bounds are sorted, so that
+    /// two trait value types equal up to renaming are one type. Name
+    /// resolution has reported a malformed argument (`syntax.any.type`).
+    fn any_type(&mut self, n: Node<'r>) -> Ty {
+        let form = last_args(n).and_then(|a| {
+            let mut args = a.children().filter(|c| !c.is_token());
+            let first = args.next()?;
+            (args.next().is_none() && first.kind() == K::ClosureType).then_some(first)
+        });
+        let Some(form) = form else {
+            self.args(n);
+            return self.unknown();
+        };
+        let params: Vec<Node<'r>> = form.children().filter(|c| c.kind() == K::Param).collect();
+        let names: Option<Vec<Node<'r>>> = params.iter().map(|p| p.child(K::Ident)).collect();
+        let body = form
+            .children()
+            .skip_while(|c| c.kind() != K::Arrow)
+            .find(|c| is_type_node(c.kind()));
+        let (Some(names), Some(body)) = (names, body) else {
+            return self.unknown();
+        };
+        if names.is_empty() {
+            return self.unknown();
+        }
+        let text = self.reader.text(self.file);
+        self.binders
+            .push(names.iter().map(|n| (n.index(), None)).collect());
+        let mut binders = Vec::with_capacity(params.len());
+        for (i, (p, name)) in params.iter().zip(&names).enumerate() {
+            let hidden = self.hidden(*p, i as u32, name.text(text));
+            if let Some(innermost) = self.binders.last_mut() {
+                innermost[i].1 = Some(hidden);
+            }
+            binders.push(hidden);
+        }
+        let body_ty = self.ty(body);
+        self.binders.pop();
+        for (i, (name, &binder)) in names.iter().zip(&binders).enumerate() {
+            if matches!(self.interner.kind(binder), Kind::HiddenValue(_)) {
+                continue;
+            }
+            let (outside, inside, unknown) = occurrences(&*self.interner, body_ty, 0, i as u32);
+            // a part this stage does not know may hold it
+            if !outside && !unknown {
+                let name = name.text(text);
+                let what = if inside {
+                    format!("`{name}` occurs only inside a projection in the body")
+                } else {
+                    format!("`{name}` does not occur in the body")
+                };
+                return self.error(
+                    Diagnostic::new(codes::TRAIT_VALUE_TYPE, what, body.span(), "the body")
+                        .note("a trait value is a value of its body with each hidden type replaced; a type the body does not hold could be anything, so its implementations could not be found")
+                        .help(format!("make the body hold `{name}`, as in `Box<{name}>`")),
+                );
+            }
+        }
+        let l = self.interner.mk_list(&binders);
+        self.mk(Kind::Any(l, body_ty))
+    }
+
+    /// The binder a token declares among those around: how many trait
+    /// value types out, its position, and its `Hidden` once lowered.
+    fn binder(&self, decl: u32) -> Option<(u32, u32, Option<Ty>)> {
+        self.binders
+            .iter()
+            .rev()
+            .enumerate()
+            .find_map(|(depth, names)| {
+                let i = names.iter().position(|&(d, _)| d == decl)?;
+                Some((depth as u32, i as u32, names[i].1))
+            })
+    }
+
+    /// One binder of a trait value type, at position `i`: a `Hidden` type
+    /// with its sorted bound, or a `HiddenValue` when a bound is a logical
+    /// type.
+    fn hidden(&mut self, p: Node<'r>, i: u32, name: &str) -> Ty {
+        let nodes: Vec<u32> = match p.child(K::Bounds) {
+            Some(bounds) => bounds
+                .children()
+                .filter(|b| b.kind() == K::Bound)
+                .map(|b| b.index())
+                .collect(),
+            None => vec![p.index()],
+        };
+        let mut flags = 0u8;
+        for &node in &nodes {
+            let bound = self.reader.node(self.file, node);
+            let Some(path) = bound.child(K::PathType) else {
+                continue;
+            };
+            let def = last_segment(path).and_then(|t| self.reader.def(self.file, t.index()));
+            if logical_std(def) || def.is_some_and(|d| logical_bound(self.reader, d)) {
+                let t = self.ty(path);
+                return self.mk(Kind::HiddenValue(t));
+            }
+            match std_name(def).map(|(name, _, _)| name) {
+                Some("Copy") => flags |= HIDDEN_COPY,
+                Some("Discard") if bound.child(K::Question).is_some() => flags |= HIDDEN_LINEAR,
+                Some("Logical") => flags |= HIDDEN_LOGICAL,
+                _ => {}
+            }
+        }
+        let receiver = self.mk(Kind::BoundVar(0, i));
+        let outer = std::mem::take(&mut self.equalities);
+        let mut traits = self.requirements(receiver, &nodes);
+        let equalities = std::mem::replace(&mut self.equalities, outer);
+        traits.sort_by_key(|t| t.interface);
+        if let Some(twice) = traits.windows(2).find(|w| w[0].interface == w[1].interface) {
+            let tr = self.reader.item(twice[0].interface).name.clone();
+            self.error(
+                Diagnostic::new(
+                    codes::TRAIT_VALUE_TYPE,
+                    format!("the bound of `{name}` names `{tr}` twice"),
+                    p.span(),
+                    "one trait, two times",
+                )
+                .note("a hidden type's bound names each trait once, so each trait has one member table")
+                .help(format!("declare a trait with each use of `{tr}` as a supertrait, and bound `{name}` by it")),
+            );
+        }
+        traits.dedup_by_key(|t| t.interface);
+        let mut entries: Vec<Ty> = traits
+            .iter()
+            .map(|t| {
+                let l = self.interner.mk_list(&t.arguments);
+                self.mk(Kind::Trait(t.interface, l))
+            })
+            .collect();
+        // each equality fixes one associated type of one trait
+        let mut fixed: Vec<(Option<(ItemId, u32)>, Ty)> = equalities
+            .iter()
+            .map(|e| {
+                let key = match self.interner.kind(e.projection) {
+                    Kind::Associated(id, member, _) => Some((id, member)),
+                    _ => None,
+                };
+                (key, self.mk(Kind::Equal(e.projection, e.value)))
+            })
+            .collect();
+        fixed.sort_by_key(|(key, _)| *key);
+        entries.extend(fixed.into_iter().map(|(_, t)| t));
+        let l = self.interner.mk_list(&entries);
+        self.mk(Kind::Hidden(l, flags))
     }
 
     /// `ModelOf<T>`, which std is still to declare as `<T as Model>::M`:
@@ -1016,6 +1172,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 diags: &mut scratch,
                 aliases: self.aliases,
                 expanding: std::mem::take(&mut self.expanding),
+                binders: Vec::new(),
                 trait_context: None,
                 short_queries: vec![],
                 filled: None,
@@ -1501,6 +1658,32 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 applications.extend(self.requirements(receiver, &[node]));
             }
         }
+        // `S::Item` for a hidden type: its bound's traits
+        if names.len() == 2
+            && let Some(Def::Local(local)) = self.reader.def(self.file, names[0].index())
+            && local.kind == LocalKind::Binder
+            && let Some((depth, i, Some(hidden))) = self.binder(local.decl)
+            && let Kind::Hidden(entries, _) = self.interner.kind(hidden)
+        {
+            let receiver = self.mk(Kind::BoundVar(depth, i));
+            for k in 0..self.interner.len(entries) {
+                if let Kind::Trait(interface, args) =
+                    self.interner.kind(self.interner.at(entries, k))
+                {
+                    let arguments = (0..self.interner.len(args))
+                        .map(|j| {
+                            let t = self.interner.at(args, j);
+                            shift(&mut *self.interner, t, depth, 0)
+                        })
+                        .collect();
+                    applications.push(TraitApplication {
+                        interface,
+                        receiver,
+                        arguments,
+                    });
+                }
+            }
+        }
         if names.len() == 2
             && let Some(def) = self.reader.def(self.file, names[0].index())
             && let Some(root) = crate::associated::root(self.reader, def).or_else(|| {
@@ -1791,6 +1974,12 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 let l = self.interner.mk_list(&[]);
                 self.mk(Kind::Std(s, l))
             }
+            Some(Def::Builtin(i))
+                if (BUILTIN[i as usize].0, BUILTIN[i as usize].1)
+                    == proverb_resolve::names::ANY =>
+            {
+                self.any_type(n)
+            }
             Some(Def::Planned(i)) if PLANNED[i as usize].0 == "ModelOf" => self.model_of(n),
             Some(Def::Builtin(_)) | Some(Def::Planned(_)) => {
                 // walk the arguments for their errors
@@ -1831,6 +2020,14 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             }
             Some(Def::Local(local)) if local.kind == LocalKind::Associated => {
                 self.short_associated(n)
+            }
+            // a binder of a trait value type around (`gen.any.type`)
+            Some(Def::Local(local)) if local.kind == LocalKind::Binder => {
+                let found = self.binder(local.decl).map(|(depth, i, _)| (depth, i));
+                match found {
+                    Some((depth, i)) => self.mk(Kind::BoundVar(depth, i)),
+                    None => self.unknown(),
+                }
             }
             Some(Def::Member) => self.short_associated(n),
             Some(Def::SelfType) => self.self_ty.unwrap_or_else(|| self.unknown()),
@@ -1881,6 +2078,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             diags: &mut *self.diags,
             aliases: self.aliases,
             expanding: std::mem::take(&mut self.expanding),
+            binders: Vec::new(),
             trait_context: None,
             short_queries: vec![],
             filled: None,
@@ -2033,6 +2231,7 @@ pub(crate) fn index_parameters<S: Store>(
         diags: &mut scratch,
         aliases: lower.aliases,
         expanding: Vec::new(),
+        binders: Vec::new(),
         trait_context: None,
         short_queries: vec![],
         filled: None,
@@ -2551,6 +2750,7 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
             diags: &mut sigs.diags,
             aliases: &sigs.aliases,
             expanding: Vec::new(),
+            binders: Vec::new(),
             trait_context: None,
             short_queries: vec![],
             filled: None,
@@ -2662,6 +2862,7 @@ pub(crate) fn spec_struct(
         diags: &mut diags,
         aliases: &sigs.aliases,
         expanding: Vec::new(),
+        binders: Vec::new(),
         trait_context: None,
         short_queries: vec![],
         filled: None,
@@ -2716,6 +2917,7 @@ pub(crate) fn lower_in_file(reader: &Reader<'_>, sigs: &mut Sigs, file: FileId, 
         diags: &mut diags,
         aliases: &sigs.aliases,
         expanding: Vec::new(),
+        binders: Vec::new(),
         trait_context: None,
         short_queries: vec![],
         filled: None,
@@ -2782,6 +2984,7 @@ fn collect_file(
             diags: &mut sigs.diags,
             aliases,
             expanding: Vec::new(),
+            binders: Vec::new(),
             trait_context: None,
             short_queries: vec![],
             filled: None,
@@ -2970,6 +3173,7 @@ fn collect_file(
             diags: &mut sigs.diags,
             aliases,
             expanding: vec![],
+            binders: Vec::new(),
             trait_context: None,
             short_queries: vec![],
             filled: None,
@@ -3033,6 +3237,7 @@ fn collect_file(
             diags: &mut sigs.diags,
             aliases,
             expanding: Vec::new(),
+            binders: Vec::new(),
             trait_context: None,
             short_queries: vec![],
             filled: None,
@@ -3401,6 +3606,7 @@ fn implementation(
         diags: &mut sigs.diags,
         aliases,
         expanding: Vec::new(),
+        binders: Vec::new(),
         trait_context: None,
         short_queries: vec![],
         filled: None,
@@ -3611,6 +3817,7 @@ fn function(
         diags: &mut sigs.diags,
         aliases,
         expanding: Vec::new(),
+        binders: Vec::new(),
         trait_context,
         short_queries: vec![],
         filled: Some(&mut filled),
@@ -3853,4 +4060,94 @@ fn function(
         restates: None,
     });
     id
+}
+
+/// Whether the binder at `(depth, i)` occurs in `ty` outside a projection,
+/// whether inside one, and whether `ty` has a part this stage does not know
+/// (`gen.any.type`).
+fn occurrences(store: &impl Store, ty: Ty, depth: u32, i: u32) -> (bool, bool, bool) {
+    let mut found = (false, false, false);
+    occurs(store, ty, depth, i, false, &mut found);
+    found
+}
+
+fn occurs(
+    store: &impl Store,
+    ty: Ty,
+    depth: u32,
+    i: u32,
+    inside: bool,
+    found: &mut (bool, bool, bool),
+) {
+    let list = |l: List, depth: u32, inside: bool, found: &mut (bool, bool, bool)| {
+        for k in 0..store.len(l) {
+            occurs(store, store.at(l, k), depth, i, inside, found);
+        }
+    };
+    match store.kind(ty) {
+        Kind::BoundVar(d, j) if d == depth && j == i => {
+            if inside {
+                found.1 = true;
+            } else {
+                found.0 = true;
+            }
+        }
+        Kind::Tuple(l)
+        | Kind::Adt(_, l)
+        | Kind::Std(_, l)
+        | Kind::Trait(_, l)
+        | Kind::Hidden(l, _) => list(l, depth, inside, found),
+        Kind::Associated(_, _, l) => list(l, depth, true, found),
+        Kind::Array(t, _) | Kind::Slice(t) | Kind::HiddenValue(t) => {
+            occurs(store, t, depth, i, inside, found)
+        }
+        Kind::Arrow(a, b) | Kind::Equal(a, b) => {
+            occurs(store, a, depth, i, inside, found);
+            occurs(store, b, depth, i, inside, found);
+        }
+        Kind::Any(l, body) => {
+            list(l, depth + 1, inside, found);
+            occurs(store, body, depth + 1, i, inside, found);
+        }
+        Kind::Unknown | Kind::Error => found.2 = true,
+        _ => {}
+    }
+}
+
+/// `ty` with each binder that is free in it moved `by` trait value types
+/// further out, for a use inside `by` more of them. `cutoff` counts the
+/// trait value types entered inside `ty`.
+pub(crate) fn shift(store: &mut impl Store, ty: Ty, by: u32, cutoff: u32) -> Ty {
+    if by == 0 {
+        return ty;
+    }
+    fn list(store: &mut impl Store, l: List, by: u32, cutoff: u32) -> List {
+        let parts: Vec<Ty> = (0..store.len(l))
+            .map(|k| {
+                let t = store.at(l, k);
+                shift(store, t, by, cutoff)
+            })
+            .collect();
+        store.mk_list(&parts)
+    }
+    let kind = match store.kind(ty) {
+        Kind::BoundVar(d, i) if d >= cutoff => Kind::BoundVar(d + by, i),
+        Kind::Tuple(l) => Kind::Tuple(list(store, l, by, cutoff)),
+        Kind::Adt(id, l) => Kind::Adt(id, list(store, l, by, cutoff)),
+        Kind::Std(s, l) => Kind::Std(s, list(store, l, by, cutoff)),
+        Kind::Associated(id, m, l) => Kind::Associated(id, m, list(store, l, by, cutoff)),
+        Kind::Trait(id, l) => Kind::Trait(id, list(store, l, by, cutoff)),
+        Kind::Hidden(l, flags) => Kind::Hidden(list(store, l, by, cutoff), flags),
+        Kind::Array(t, n) => Kind::Array(shift(store, t, by, cutoff), n),
+        Kind::Slice(t) => Kind::Slice(shift(store, t, by, cutoff)),
+        Kind::HiddenValue(t) => Kind::HiddenValue(shift(store, t, by, cutoff)),
+        Kind::Arrow(a, b) => Kind::Arrow(shift(store, a, by, cutoff), shift(store, b, by, cutoff)),
+        Kind::Equal(a, b) => Kind::Equal(shift(store, a, by, cutoff), shift(store, b, by, cutoff)),
+        Kind::Any(l, b) => Kind::Any(
+            list(store, l, by, cutoff + 1),
+            shift(store, b, by, cutoff + 1),
+        ),
+        _ => return ty,
+    };
+    store.mk(kind)
 }

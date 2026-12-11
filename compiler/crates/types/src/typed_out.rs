@@ -618,6 +618,12 @@ impl<'a> Emit<'a> {
             Kind::ScopedIndex(..) | Kind::LocalIndex(..) => {
                 return unsupported(at, "a type indexed by a logical value");
             }
+            Kind::Any(..)
+            | Kind::Hidden(..)
+            | Kind::HiddenValue(_)
+            | Kind::Trait(..)
+            | Kind::Equal(..)
+            | Kind::BoundVar(..) => return unsupported(at, "a trait value type"),
             Kind::Var(_) => return unsupported(at, "a type inference could not settle"),
             Kind::Unknown => return unsupported(at, "a type this stage does not check yet"),
             Kind::Error => return unsupported(at, "a type with an error"),

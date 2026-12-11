@@ -224,7 +224,34 @@ pub enum Kind {
     Proof,
     /// `A -> B`, a logical function.
     Arrow(Ty, Ty),
+    /// `Any<|S: B, ..| -> Body>` (`gen.any.type`): its binders, each a
+    /// `Hidden` or a `HiddenValue`, in order, and its body, in which a
+    /// binder is a `BoundVar`. Bounds are sorted, so two equal trait value
+    /// types are one type.
+    Any(List, Ty),
+    /// A type binder of a trait value type: its bound's traits (`Trait`),
+    /// sorted by declaration, then its associated-type equalities
+    /// (`Equal`), and its classes (`HIDDEN_*`).
+    Hidden(List, u8),
+    /// A logical binder of a trait value type, with its type.
+    HiddenValue(Ty),
+    /// A trait of a binder's bound, with its arguments after the receiver,
+    /// which is the binder. Only in a `Hidden`'s list.
+    Trait(ItemId, List),
+    /// `<S as Tr>::N = U` in a binder's bound. Only in a `Hidden`'s list.
+    Equal(Ty, Ty),
+    /// A binder of a trait value type in its body or bounds: how many
+    /// trait value types out from the innermost one around it, and its
+    /// position there.
+    BoundVar(u32, u32),
 }
+
+/// A type binder's bound includes `?Discard`.
+pub const HIDDEN_LINEAR: u8 = 1;
+/// A type binder's bound includes `Copy`.
+pub const HIDDEN_COPY: u8 = 2;
+/// A type binder's bound includes `Logical`.
+pub const HIDDEN_LOGICAL: u8 = 4;
 
 impl Kind {
     /// A type with no runtime values: the logical numbers, propositions,
@@ -340,11 +367,15 @@ impl Interner {
                     .is_some_and(|list| list.iter().all(|ty| in_scope(*ty, i)))
             };
             match *kind {
-                Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) | Kind::Associated(_, _, l) => {
-                    list(l)
-                }
-                Kind::Array(ty, _) | Kind::Slice(ty) => in_scope(ty, i),
-                Kind::Arrow(a, b) => in_scope(a, i) && in_scope(b, i),
+                Kind::Tuple(l)
+                | Kind::Adt(_, l)
+                | Kind::Std(_, l)
+                | Kind::Associated(_, _, l)
+                | Kind::Hidden(l, _)
+                | Kind::Trait(_, l) => list(l),
+                Kind::Any(l, ty) => list(l) && in_scope(ty, i),
+                Kind::Array(ty, _) | Kind::Slice(ty) | Kind::HiddenValue(ty) => in_scope(ty, i),
+                Kind::Arrow(a, b) | Kind::Equal(a, b) => in_scope(a, i) && in_scope(b, i),
                 _ => true,
             }
         })
@@ -363,7 +394,10 @@ impl Interner {
         self.list_map.clear();
         for kind in &mut self.kinds {
             match kind {
-                Kind::Adt(id, _) | Kind::ScopedIndex(_, id) | Kind::LocalIndex(_, id) => {
+                Kind::Adt(id, _)
+                | Kind::ScopedIndex(_, id)
+                | Kind::LocalIndex(_, id)
+                | Kind::Trait(id, _) => {
                     *id = f(*id, None)?;
                 }
                 Kind::Associated(id, token, _) => *id = f(*id, Some(token))?,
@@ -484,6 +518,17 @@ pub(crate) fn import_type(
         Kind::Adt(id, l) => Kind::Adt(id, list(into, from, l, memo)),
         Kind::Std(s, l) => Kind::Std(s, list(into, from, l, memo)),
         Kind::Associated(id, m, l) => Kind::Associated(id, m, list(into, from, l, memo)),
+        Kind::Any(l, body) => Kind::Any(
+            list(into, from, l, memo),
+            import_type(into, from, body, memo),
+        ),
+        Kind::Hidden(l, flags) => Kind::Hidden(list(into, from, l, memo), flags),
+        Kind::HiddenValue(t) => Kind::HiddenValue(import_type(into, from, t, memo)),
+        Kind::Trait(id, l) => Kind::Trait(id, list(into, from, l, memo)),
+        Kind::Equal(a, b) => Kind::Equal(
+            import_type(into, from, a, memo),
+            import_type(into, from, b, memo),
+        ),
         k => k,
     };
     let moved = into.mk(kind);
@@ -552,6 +597,30 @@ pub trait Store {
             Kind::Associated(id, m, l) => {
                 let l = each(self, l);
                 self.mk(Kind::Associated(id, m, l))
+            }
+            // a binder is not a parameter: only the parameters around the
+            // trait value type are replaced
+            Kind::Any(l, body) => {
+                let l = each(self, l);
+                let body = self.subst(body, args);
+                self.mk(Kind::Any(l, body))
+            }
+            Kind::Hidden(l, flags) => {
+                let l = each(self, l);
+                self.mk(Kind::Hidden(l, flags))
+            }
+            Kind::HiddenValue(t) => {
+                let t = self.subst(t, args);
+                self.mk(Kind::HiddenValue(t))
+            }
+            Kind::Trait(id, l) => {
+                let l = each(self, l);
+                self.mk(Kind::Trait(id, l))
+            }
+            Kind::Equal(a, b) => {
+                let a = self.subst(a, args);
+                let b = self.subst(b, args);
+                self.mk(Kind::Equal(a, b))
             }
             _ => ty,
         }
