@@ -8,12 +8,22 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request's branch supersedes the run in progress.
+# Runs on main are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   correctness:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: compiler
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install LLVM
         run: sudo apt-get update && sudo apt-get install -y libllvm19
       - name: Test benchmark tooling and negative controls

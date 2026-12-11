@@ -46,6 +46,13 @@ class ValidationScope(unittest.TestCase):
         self.assertFalse(scope.design_only([]))
         self.assertTrue(scope.design_only(['spec/02-types.md', 'litmus/new.accept.prvb', '.github/workflows/ci.yml']))
 
+    def test_only_design_ranges_that_leave_ci_alone_skip_the_implementation_jobs(self):
+        self.assertTrue(scope.skip_implementation(['spec/02-types.md', 'litmus/new.accept.prvb', 'issues/x.md']))
+        self.assertFalse(scope.skip_implementation(['spec/02-types.md', '.github/workflows/ci.yml']))
+        self.assertFalse(scope.skip_implementation(['spec/02-types.md', 'compiler/crates/types/src/check.rs']))
+        self.assertFalse(scope.skip_implementation(['README.md']))
+        self.assertFalse(scope.skip_implementation([]))
+
     def test_baseline_is_isolated_and_preserves_every_old_fixture(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / 'repo'; root.mkdir()
