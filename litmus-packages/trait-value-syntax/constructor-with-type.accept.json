@@ -1,7 +1,8 @@
 {
   "question": "May the constructor write its type, with no expected type?",
   "spec": [
-    "syntax.any.type"
+    "syntax.any.type",
+    "gen.any.construct"
   ],
   "rfc": "0057",
   "entry": "app",

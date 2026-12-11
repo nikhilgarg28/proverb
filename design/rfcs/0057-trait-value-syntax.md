@@ -165,6 +165,9 @@ that.
 |---|---|
 | `syntax.any.type` | `litmus-packages/trait-value-syntax/arrow-form.accept.json`, `litmus-packages/trait-value-syntax/binding-in-bound.accept.json`, `litmus-packages/trait-value-syntax/closure-type-argument.accept.json`, `litmus-packages/trait-value-syntax/constructor-with-type.accept.json`, `litmus-packages/trait-value-syntax/in-expression-arguments.accept.json`, `litmus-packages/trait-value-syntax/nested-in-argument.accept.json`, `litmus-packages/trait-value-syntax/several-binders.accept.json`, `litmus-packages/trait-value-syntax/trailing-comma.accept.json`, `litmus-packages/trait-value-syntax/any-with-plain-argument.reject.json`, `litmus-packages/trait-value-syntax/attribute-on-binder.reject.json`, `litmus-packages/trait-value-syntax/bounds-in-closure-type.reject.json`, `litmus-packages/trait-value-syntax/constructor-plain-argument.reject.json`, `litmus-packages/trait-value-syntax/entry-without-name.reject.json`, `litmus-packages/trait-value-syntax/no-binders.reject.json`, `litmus-packages/trait-value-syntax/no-result.reject.json`, `litmus-packages/trait-value-syntax/two-arguments.reject.json` |
 | `syntax.any.pattern` | `litmus-packages/trait-value-syntax/alias-own-arguments.accept.json`, `litmus-packages/trait-value-syntax/names-after-alias.accept.json`, `litmus-packages/trait-value-syntax/names-after-any.accept.json`, `litmus-packages/trait-value-syntax/names-in-match-arm.accept.json`, `litmus-packages/trait-value-syntax/underscore-name.accept.json`, `litmus-packages/trait-value-syntax/double-colon-in-expression.reject.json`, `litmus-packages/trait-value-syntax/names-on-other-type.reject.json`, `litmus-packages/trait-value-syntax/names-without-colons.reject.json`, `litmus-packages/trait-value-syntax/type-as-name.reject.json` |
+| `syntax.type` | `litmus-packages/trait-value-syntax/several-binders.accept.json`, `litmus-packages/trait-value-syntax/bounds-in-closure-type.reject.json` |
+| `gen.any.construct` | `litmus-packages/trait-value-syntax/constructor-with-type.accept.json`, `litmus-packages/trait-value-syntax/constructor-plain-argument.reject.json` |
+| `gen.any.destructure` | `litmus-packages/trait-value-syntax/names-after-alias.accept.json`, `litmus-packages/trait-value-syntax/names-on-other-type.reject.json` |
 
 ## Revised rules
 
@@ -189,6 +192,18 @@ not change, `let AnyShow::<S>(b) = d;` in
 `litmus-packages/core-any/rehide-destructured.accept.json` included. No
 verdict or message changes. They are paper source today, and this PR
 leaves them and the accepted chapters as they are.
+
+## Reworded rules
+
+| Rule |
+|---|
+| `gen.no-dyn` |
+| `gen.any.type` |
+| `gen.any.held` |
+| `core.any.kernel` |
+
+These write a surface trait value type and gain the arrow; their meaning
+does not change.
 
 ## Interactions
 

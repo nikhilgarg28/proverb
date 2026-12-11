@@ -1,7 +1,8 @@
 {
   "question": "Is `::<T>` rejected in a pattern whose path is not a trait value type?",
   "spec": [
-    "syntax.any.pattern"
+    "syntax.any.pattern",
+    "gen.any.destructure"
   ],
   "rfc": "0057",
   "entry": "app",
