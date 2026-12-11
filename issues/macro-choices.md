@@ -1085,3 +1085,5 @@ others.
   full inference in the type checker) and kept the rule of B1: the kind is
   read from a written type in result position or a typed `let`. B3
   (`Ok(`..`)`) is still asked on its own.
+- 2026-12-11: B3 settled with it: no exception for `Ok(`..`)`. A fallible
+  macro names its template with a typed `let` and returns `Ok(code)`.
