@@ -1034,6 +1034,7 @@ mod tests {
                 params: vec![],
                 needs: vec![],
                 ret: unit,
+                ret_mode: Mode::Val,
                 result: None,
                 result_parts: Vec::new(),
                 gives: vec![],
