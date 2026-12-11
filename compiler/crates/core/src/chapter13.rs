@@ -294,7 +294,7 @@ pub fn any_logical(d: usize, j: usize) -> String {
 
 /// The level and index a type binder's name writes; none for any other
 /// name.
-fn any_binder_parts(x: &str) -> Option<(usize, usize)> {
+pub fn any_binder_parts(x: &str) -> Option<(usize, usize)> {
     if x.starts_with("%anyl") {
         return None;
     }

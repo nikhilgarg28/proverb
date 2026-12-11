@@ -77,6 +77,17 @@ inductive RTy where
   its alignment, its drop `fn(*u8 record, *u8 value)` and the records of `n`
   type arguments (issues/witness-table-dictionaries.md, R1). -/
   | record (n : Nat)
+  /-- Type binder `i` of the trait value type `d` levels out, inside a
+  trait value type's bounds and body (`anyBinder d i`). The body holds no
+  binder inline (`gen.any.layout`), so its layout does not depend on what
+  the binder stands for: it is laid out as a byte. -/
+  | hidden (d i : Nat)
+  /-- A trait value type (`core.any.dyn`, `gen.any.compile`): its type
+  binders' bounds, the runtime types of its cell, and its body. The cell
+  holds, for each type binder in order, the witness's type record and then
+  a member-table pointer for each trait its bound brings (`cellTraits`),
+  as the shared ABI passes a type parameter's; the body follows it. -/
+  | any (binders : List (List (String × List RTy))) (cell : List RTy) (body : RTy)
   deriving BEq, Inhabited
 
 def RTy.isRuntime : RTy → Bool
@@ -104,8 +115,33 @@ partial def RTy.show : RTy → String
   | .erased => "_"
   | .table t => s!"table {t}"
   | .record n => s!"record {n}"
+  | .hidden d i => s!"%{d}.{i}"
+  | .any bs _ body =>
+    let bound := fun (I, as) => if as.isEmpty then I
+      else I ++ "<" ++ ", ".intercalate (as.map RTy.show) ++ ">"
+    "Any<|" ++ "; ".intercalate (bs.map fun b => " + ".intercalate (b.map bound)) ++ "| "
+      ++ body.show ++ ">"
 
 def unsupported (what : String) : String := s!"the compiler does not support {what} yet"
+
+/-- A byte pointer: a type record's runtime type in the shared ABI. -/
+def bytePtrR : RTy := .ptr (.int 8 false)
+
+/-- The type binder `anyBinder d i` a name writes, as `(d, i)`. -/
+def anyBinderAt? (x : String) : Option (Nat × Nat) :=
+  match anyBinderDepth? x, (x.splitOn ".").getLast?.bind String.toNat? with
+  | some d, some i => some (d, i)
+  | _, _ => none
+
+/-- The bounds a trait value's type binder `i` brings, each trait once,
+its supertraits after it (`broughtAt`): the member tables its cell holds
+for the binder, in order (`core.any.dyn`). The bounds' arguments and the
+binder itself are written as in the type, `anyBinder 0 i`. -/
+def cellBounds (P : Kernel.Program) (bounds : List (String × List Kernel.Ty)) (i : Nat) :
+    List Kernel.Bound :=
+  let q : Kernel.TyParam := { name := anyBinder 0 i
+                              bounds := bounds.map fun (I, args) => { trait := I, args } }
+  broughtAt P q [] (.param q.name)
 
 /-- The runtime type of a closed, normalized core type. -/
 partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
@@ -127,10 +163,16 @@ partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
   | .externFn .. => throw (unsupported "a C function pointer")
   | .assoc .. => throw (unsupported "an associated type with no implementation")
   | .never => pure .never
-  | .param _ => throw (unsupported "an unsubstituted type parameter")
+  | .param x => match anyBinderAt? x with
+    | some (d, i) => pure (.hidden d i)
+    | none => throw (unsupported "an unsubstituted type parameter")
   | .logical _ => pure .erased
-  -- Erasure with member tables (`core.any.dyn`, `gen.any.compile`) is a later slice.
-  | .any .. => throw (unsupported "a trait value")
+  | .any bs _ body => do
+    let binders ← bs.mapM fun (bounds, _) => bounds.mapM fun (I, args) => do
+      pure (I, ← args.mapM (rty P))
+    let cell := (bs.zipIdx.map fun ((bounds, _), i) =>
+      bytePtrR :: (cellBounds P bounds i).map fun b => RTy.ptr (.table b.trait)).flatten
+    return .any binders cell (← rty P body)
 
 /-- The core type of a runtime type: what is needed to lay it out. -/
 partial def RTy.toTy : RTy → Kernel.Ty
@@ -149,6 +191,9 @@ partial def RTy.toTy : RTy → Kernel.Ty
   | .never => .never
   | .erased => .logical .none
   | .table _ | .record _ => panic! "a member table or a record is no type argument"
+  | .hidden d i => .param (anyBinder d i)
+  | .any bs _ body =>
+    .any (bs.map fun b => (b.map fun (I, as) => (I, as.map RTy.toTy), false)) [] body.toTy
 
 /-! ## The IR, as trees -/
 
@@ -456,6 +501,14 @@ structure Shared where
   /-- The runtime result of a body whose result is concrete. -/
   result : RTy
 
+/-- A trait value open in the body being lowered: the place opened (as
+printed), the names its type binders are opened as, and the slot stack's
+top when it was opened, which leaving it restores. -/
+structure OpenAt where
+  place : String
+  names : List String
+  mark : Nat
+
 structure Fx where
   types : List (String × Kernel.Ty)
   locals : Array (String × RTy) := #[]
@@ -470,6 +523,11 @@ structure Fx where
   tables : Array (Table × Kernel.Ty) := #[]
   /-- Runtime types named only by a size, an alignment or a cast. -/
   used : Array RTy := #[]
+  /-- The trait values open where the statement being lowered is, the
+  innermost first (`core.any.open`). -/
+  opens : List OpenAt := []
+  /-- How many trait values were open where each label was made. -/
+  labelOpens : List (String × Nat) := []
 
 /-- Why a function cannot be lowered, and the statement of its body it is
 at, located as the checker's `CoreError.path` locates one: `[n]` is the
@@ -699,7 +757,7 @@ partial def tyKey : Kernel.Ty → String
 
 def u64R : RTy := .int 64 false
 def u64C (n : Nat) : IOperand := .integer 64 false n
-def bytePtr : RTy := .ptr (.int 8 false)
+def bytePtr : RTy := bytePtrR
 
 def traitDecl (I : String) : Except String Kernel.TraitDecl :=
   match P.traits.find? (·.name == I) with
@@ -869,6 +927,17 @@ partial def itype : RTy → RM (Option IType)
       if n > 0 then fields := fields ++ [("args", ← needed (← itype (.array bytePtr n)))]
       setStruct name fields
     pure (some (.struct name))
+  -- Held only behind a pointer (`gen.any.layout`): laid out as a byte.
+  | .hidden .. => pure (some (.int 8 false))
+  | t@(.any _ cell body) => do
+    let name := t.show
+    if !((← get).structs.any (·.1 == name)) then
+      modify fun r => { r with structs := r.structs ++ [(name, [])] }
+      let mut fields := []
+      for (e, i) in (cell ++ [body]).zipIdx do
+        if let some ty ← itype e then fields := fields ++ [(toString i, ty)]
+      setStruct name fields
+    pure (some (.struct name))
 
 partial def setStruct (name : String) (fields : List (String × IType)) : RM Unit :=
   modify fun r => { r with structs := r.structs.map fun e => if e.1 == name then (name, fields) else e }
@@ -981,6 +1050,10 @@ partial def layout (t : Kernel.Ty) : FxM DynLayout := do
   if let some l ← layoutOf t then return l
   let l ← match t with
     | .tuple elems => tupleLayout elems
+    -- A pointer's layout does not depend on what it points to.
+    | .ptr _ | .fnPtr .. => do
+      let it ← typeOf P bytePtr
+      pure { size := .sizeOf it, align := .alignOf it }
     | .named n _ _ =>
       if P.structs.any (·.name == n) then do
         let fs ← liftM (structFields P t)
@@ -1185,6 +1258,26 @@ partial def record (t : Kernel.Ty) : FxM IOperand := do
   modifySh fun s => { s with built := s.built ++ [(tyKey t, o)] }
   pure o
 
+/-- The witnesses in the cell of the trait value at `p`, of type
+`.any bs ..`, bound on entry to the names `names` its type binders are
+opened as: each one's record (its size and alignment loaded from it) and
+member tables, as a shared body binds its type parameters'
+(`core.any.dyn`). -/
+def openCell (p : IPlace) (bs : List (List (String × List Kernel.Ty) × Bool)) (names : List String) :
+    FxM Unit := do
+  let mut c := 0
+  for (((bounds, _), name), i) in (bs.zip names).zipIdx do
+    let r ← newLocal s!"{name}.record" bytePtr
+    entry (.assign ⟨r, []⟩ (.use (.read { p with path := p.path ++ [.field c] })))
+    c := c + 1
+    modifySh fun s => { s with records := s.records ++ [(name, r)] }
+    loadWitness P name r
+    for b in cellBounds P bounds i do
+      let l ← newLocal s!"{name}.{b.trait}" (.ptr (.table b.trait))
+      entry (.assign ⟨l, []⟩ (.use (.read { p with path := p.path ++ [.field c] })))
+      c := c + 1
+      modifySh fun s => { s with tables := s.tables ++ [((name, b.trait), l)] }
+
 end
 
 /-- The statements a lowering step emits before the statement it lowers
@@ -1319,7 +1412,24 @@ partial def place : Place KTm KTy → LM PlaceL
     let some v := vs.findIdx? (·.1 == variant)
       | throwE (unsupported "a variant its enum does not declare")
     pure (.payload path v vs[v]!.2)
-  | .anyPayload _ => throwE (unsupported "a trait value")
+  | .anyPayload q => do
+    -- The body of the trait value open at `q`, its type binders the names
+    -- they were opened as (`core.any.open`): after the cell.
+    let some o := (← getThe Fx).opens.find? (·.place == Print.place q)
+      | throwE "erasure: the payload of a place not open"
+    let .whole path t ← place q
+      | throwE (unsupported "a trait value that is not a whole place")
+    let .any _ _ body := t | throwE "erasure: the payload of a place not a trait value"
+    let .any _ cell bodyR ← liftE (rty P t) | throwE "erasure: a trait value's runtime type"
+    let ty := normTy P (body.instAny 0 (o.names.map .param) (fun _ t => t) (fun _ t => t))
+    let inBody := path.then (.field cell.length)
+    if !(← liftM (isDyn ty)) then return .whole inBody ty
+    let typed ← liftM (temp (.ptr bodyR))
+    emit (.assign ⟨typed, []⟩ (.address inBody.ir))
+    let it ← liftM (typeOf P bytePtr)
+    let l ← liftM (temp bytePtr)
+    emit (.assign ⟨l, []⟩ (.pointerCast (.read ⟨typed, []⟩) it))
+    pure (.dyn l ty)
 
 partial def field (path : Path) (t : Kernel.Ty) (f : String) : LM PlaceL := do
   let (tys, i) ← match t with
@@ -1938,7 +2048,7 @@ def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
       | throwE (unsupported "the length of a place that is not whole")
     let .int w _ _ := t | throwE (unsupported "a length that is not an integer")
     pure (some (.len path.ir w))
-  | .anyMk .. => throwE (unsupported "a trait value")
+  | .anyMk .. => throwE "erasure: a trait value is built by `assign`"
 
 /-- Write operand `o` of type `t` at `off` bytes past the address in `l`. -/
 def writePart (l : Nat) (off : IOperand) (t : Kernel.Ty) (o : Operand KTm KTy) : LM Unit := do
@@ -1987,8 +2097,62 @@ def assignDyn (l : Nat) (t : Kernel.Ty) : RVal KTm KTy → LM Unit
     emit (.assign ⟨unit, []⟩ v)
   | _ => throwE (unsupported "this value of a generic type in a shared body")
 
+/-- The record of the concrete type `t` (a static), as a byte pointer. -/
+def staticRecord (t : Kernel.Ty) : LM IOperand := do
+  let a ← staticTable P .record t (.record 0)
+  let it ← liftM (typeOf P bytePtr)
+  let tmp ← liftM (temp bytePtr)
+  emit (.assign ⟨tmp, []⟩ (.pointerCast a it))
+  pure (.read ⟨tmp, []⟩)
+
+/-- The record of the type `t` for a cell or a call, as a byte pointer: a
+static for a concrete type, else made in the frame (`record`). -/
+def recordOf (t : Kernel.Ty) : LM IOperand := do
+  if mentionsParam t then liftM (record P t) else staticRecord P t
+
+/-- `p := Any<..>[Cs..](o)` (`core.any.construct`): the cell holds each
+witness's record and the member tables its binder's bound brings, at the
+witness (`core.any.dyn`); the body is `o`. -/
+def assignAny (path : Path) (t : Kernel.Ty) (Cs : List Kernel.Ty) (o : Operand KTm KTy) : LM Unit := do
+  let .any bs _ body := t | throwE "erasure: a trait value of another type"
+  let .any _ cell bodyR ← liftE (rty P t) | throwE "erasure: a trait value's runtime type"
+  let Cs ← Cs.mapM fun C => liftM (closeTy P C)
+  let atCs := fun (C : Kernel.Ty) => normTy P (C.instAny 0 Cs (fun _ t => t) (fun _ t => t))
+  let mut c := 0
+  for (((bounds, _), C), i) in (bs.zip Cs).zipIdx do
+    emit (.assign (path.then (.field c)).ir (.use (← recordOf P C)))
+    c := c + 1
+    for b in cellBounds P bounds i do
+      let b : Kernel.Bound := { trait := b.trait, args := b.args.map atCs }
+      emit (.assign (path.then (.field c)).ir (.use (← tableOf P b C)))
+      c := c + 1
+  let ty := atCs body
+  let inBody := path.then (.field cell.length)
+  if ← liftM (isDyn ty) then
+    let src ← dynSource P o
+    let typed ← addressOf inBody.ir bodyR
+    let dst ← byteAddress P typed
+    let (size, _) ← liftM (witness P ty)
+    emit (.copyBytes dst (.read ⟨src, []⟩) size)
+    return
+  let some v ← operand P o | return
+  let rt ← liftE (rty P ty)
+  if rt == bodyR then
+    emit (.assign inBody.ir (.use v))
+    return
+  -- The body at its witnesses is laid out as at the binders
+  -- (`gen.any.layout`): written through a pointer of its own type.
+  let typed ← addressOf inBody.ir bodyR
+  let it ← liftM (typeOf P (.ptr rt))
+  let q ← liftM (temp (.ptr rt))
+  emit (.assign ⟨q, []⟩ (.pointerCast (.read typed) it))
+  emit (.assign ⟨q, [.deref]⟩ (.use v))
+
 def assign (p : Place KTm KTy) (r : RVal KTm KTy) : LM Unit := do
   let dest ← place P p
+  if let .anyMk _ Cs _ o := r then
+    let .whole path t := dest | throwE (unsupported "a trait value built into a place that is not whole")
+    return ← assignAny P path t Cs o
   if let .dyn l t := dest then return ← assignDyn P l t r
   let t ← match dest with
     | .whole _ t | .split _ t | .erased t => pure t
@@ -2025,13 +2189,20 @@ def setName (x : String) (b : Bind) : LM Unit :=
 
 def label (name : String) : LM Nat := do
   let fx ← getThe Fx
-  set { fx with labels := (name, fx.nextLabel) :: fx.labels, nextLabel := fx.nextLabel + 1 }
+  set { fx with labels := (name, fx.nextLabel) :: fx.labels, nextLabel := fx.nextLabel + 1, labelOpens := (name, fx.opens.length) :: fx.labelOpens }
   pure fx.nextLabel
 
+/-- The IR label of a label, and before a jump to it the release of the
+slots made in each trait value open here and not where the label was
+made: back to the mark of the outermost such open. -/
 def findLabel (name : String) : LM Nat := do
-  match (← getThe Fx).labels.lookup name with
-  | some l => pure l
-  | none => throwE (unsupported "a jump to a label not in scope")
+  let fx ← getThe Fx
+  let some l := fx.labels.lookup name | throwE (unsupported "a jump to a label not in scope")
+  let depth := (fx.labelOpens.lookup name).getD 0
+  if fx.opens.length > depth then
+    let some o := fx.opens[fx.opens.length - depth - 1]? | throwE "erasure: an open out of range"
+    emit (.slotRelease (.read ⟨o.mark, []⟩))
+  pure l
 
 /-- An index fixed where it is evaluated: a literal or a fresh temporary. -/
 def fixed : Index → LM Index
@@ -2106,6 +2277,8 @@ def returnPlaces (ps : List (Place KTm KTy)) : LM Unit := do
       let tmp ← liftM (temp rt)
       emit (.assign ⟨tmp, []⟩ (.struct rt.show (addrs.map fun a => .read ⟨a.1, []⟩)))
       pure (.read ⟨tmp, []⟩)
+  -- The places yielded are not in slots (`core.check.return`).
+  if let some s := (← getThe Fx).shared then emit (.slotRelease (.read ⟨s.mark, []⟩))
   emit (.ret o)
 
 /-- `return o` in a shared body: a dynamic result is copied out; the slots
@@ -2130,6 +2303,18 @@ def retShared (o : Operand KTm KTy) : LM Unit := do
       | none => pure .unit
   emit (.slotRelease (.read ⟨s.mark, []⟩))
   emit (.ret result)
+
+/-- Whether a body opens a trait value. -/
+partial def hasOpen : Stmt KTm KTy → Bool
+  | .openAny .. => true
+  | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .take _ _ s | .put _ _ s
+  | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ s | .endE _ s
+  | .clear _ s | .hold _ _ _ _ s | .holdCall _ _ _ _ _ _ s | .release _ _ s
+  | .enter _ _ _ _ _ s | .anyHold _ _ _ _ _ s => hasOpen s
+  | .case _ _ arms => arms.any fun a => hasOpen a.2.2
+  | .casePlace _ _ _ arms => arms.any fun a => hasOpen a.2
+  | .join _ _ _ b s | .loop _ _ _ _ _ _ b s => hasOpen b || hasOpen s
+  | _ => false
 
 /-- The names in scope, kept across a branch. -/
 def names : LM (List (String × Bind)) := do pure (← getThe Fx).names
@@ -2269,7 +2454,27 @@ partial def step : Stmt KTm KTy → LM Unit
   -- Unreachable (its proof of `False`): it runs as an abort would, which
   -- no run reaches.
   | .absurd _ => emit .abort
-  | .openAny .. => throwE (unsupported "a trait value")
+  | .openAny p ty names _ body => do
+    -- `core.any.open`: the opened names are bound to the witnesses in the
+    -- cell, as a shared body's type parameters are; what is computed from
+    -- them, and the slots of the values of their types, are made where the
+    -- open is entered, and freed when it is left (`findLabel`, `retShared`).
+    let T ← liftM (closeTy P ty)
+    let .any bs _ _ := T | throwE "erasure: an open of a place not a trait value"
+    let .whole path _ ← place P p
+      | throwE (unsupported "an open of a trait value that is not a whole place")
+    let saved ← liftM (sh)
+    let mark ← liftM (newLocal "mark" u64R)
+    liftM (modifySh fun s => { s with prologue := #[] })
+    liftM (entry (.assign ⟨mark, []⟩ .slotMark))
+    liftM (openCell P path.ir bs names)
+    modifyThe Fx fun fx => { fx with opens := { place := Print.place p, names, mark } :: fx.opens }
+    let inner ← nested 0 body
+    let opened := (← liftM (sh)).prologue
+    -- What was computed inside is not reused after it.
+    liftM (modifySh fun s => { s with prologue := saved.prologue, params := saved.params, records := saved.records, tables := saved.tables, built := saved.built, layouts := saved.layouts })
+    modifyThe Fx fun fx => { fx with opens := fx.opens.drop 1 }
+    emit (.block (opened.toList ++ [inner]))
   -- a step: nothing at run time
   | .anyHold _ _ _ _ _ rest => chain rest
 
@@ -2383,7 +2588,15 @@ def lowerSpecialized (inst : Instance) : Except EraseError Lowered := do
       out := out ++ (← bindParam P x m t)
     let result ← liftM (resultRty P ret)
     let body ← match P.bodies.lookup inst.name with
-      | some b => do pure (some (← block P b))
+      | some b =>
+        if !hasOpen b then do pure (some (← block P b)) else do
+        -- Opened types are compiled as a shared body's type parameters
+        -- are (`gen.any.compile`), with no parameter of its own.
+        let mark ← newLocal "mark" u64R
+        modify fun fx => { fx with shared := some { params := [], records := [], tables := [], out := none, mark, result } }
+        entry (.assign ⟨mark, []⟩ .slotMark)
+        let body ← block P b
+        pure (some (.block ((← sh).prologue.toList ++ [body])))
       | none => pure none
     pure (out, result, body)
   let ((ps, result, body), fx) ← go.run { types := s }
@@ -2484,14 +2697,6 @@ def typedPointer (l : Nat) (rt : RTy) : LM Nat := do
   let tmp ← liftM (temp (.ptr rt))
   emit (.assign ⟨tmp, []⟩ (.pointerCast (.read ⟨l, []⟩) it))
   pure tmp
-
-/-- The record of the concrete type `t` (a static), as a byte pointer. -/
-def staticRecord (t : Kernel.Ty) : LM IOperand := do
-  let a ← staticTable P .record t (.record 0)
-  let it ← liftM (typeOf P bytePtr)
-  let tmp ← liftM (temp bytePtr)
-  emit (.assign ⟨tmp, []⟩ (.pointerCast a it))
-  pure (.read ⟨tmp, []⟩)
 
 end
 
@@ -2684,10 +2889,41 @@ def lowerThunk (inst : Instance) (I : String) (member : Nat) : Except EraseError
   let (((ps, result), body), fx) ← (go.run #[]).run { types := s }
   pure (finish fx inst.key false ps result (some (.block body.toList)))
 
+/-- The drop glue of a trait value type: its body's drop, at the witnesses
+in its cell, through their records (`gen.any.compile`). The binders stand
+for themselves, as a shared body's type parameters. -/
+def lowerAnyGlue (inst : Instance) (bs : List (List (String × List Kernel.Ty) × Bool))
+    (body : Kernel.Ty) : Except EraseError Lowered := do
+  let [t] := inst.types | throw (EraseError.of (unsupported "drop glue of other than one type"))
+  let go : LM (List (Nat × IMode)) := do
+    let x ← liftM (newLocal "x" (← liftM (rtyM P t)))
+    let .any _ cell bodyR ← liftE (rty P t) | throwE "erasure: a trait value's runtime type"
+    let mark ← liftM (newLocal "mark" u64R)
+    modifyThe Fx fun fx => { fx with shared := some { params := [], records := [], tables := [], out := none, mark, result := .tuple [] } }
+    liftM (entry (.assign ⟨mark, []⟩ .slotMark))
+    liftM (openCell P ⟨.local x, []⟩ bs (bs.zipIdx.map fun (_, i) => anyBinder 0 i))
+    let inBody : IPlace := ⟨.local x, [.field cell.length]⟩
+    let u ← liftM (temp (.tuple []))
+    if ← liftM (isDyn body) then
+      let typed ← addressOf inBody bodyR
+      let it ← liftM (typeOf P bytePtr)
+      let l ← liftM (temp bytePtr)
+      emit (.assign ⟨l, []⟩ (.pointerCast (.read typed) it))
+      emit (.assign ⟨u, []⟩ (← dropDyn P l body))
+    else if ← liftM (cleanup P body) then
+      emit (.assign ⟨u, []⟩ (.call (← liftM (glue P body)) [.mutable inBody]))
+    emit (.slotRelease (.read ⟨mark, []⟩))
+    emit (.ret .unit)
+    pure [(x, IMode.mutable)]
+  let ((ps, body), fx) ← (go.run #[]).run { types := [] }
+  let pro := (fx.shared.map (·.prologue.toList)).getD []
+  pure (finish fx inst.key false ps (.tuple []) (some (.block (pro ++ body.toList))))
+
 /-- The drop glue of a concrete type: `fn(x: &mut T)`, its body
 `glueBody` followed by a return. -/
 def lowerGlue (inst : Instance) : Except EraseError Lowered := do
   let [t] := inst.types | throw (EraseError.of (unsupported "drop glue of other than one type"))
+  if let .any bs _ body := t then return ← lowerAnyGlue P inst bs body
   let go : FxM (List (Nat × IMode) × IStmt) := do
     let x ← newLocal "x" (← rtyM P t)
     let work ← glueBody P ⟨x, []⟩ t
