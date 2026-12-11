@@ -124,6 +124,11 @@ pub struct LogicalParam {
     pub name: String,
     pub ty: TyId,
     pub default: Option<Expr>,
+    /// Typed by an opaque index type (`k: Lifetime`), a type whose
+    /// representation is private (`types.logical.opaque`): elaboration
+    /// chooses how such an index is represented.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub opaque: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -216,8 +221,9 @@ pub struct StructDecl {
     pub fields: Vec<FieldDecl>,
     /// Declared `struct Name(..)` (RFC 0025): fields `0`, `1`, ..
     pub tuple: bool,
-    /// Where a field's type names fields, `small: @(n < 100)`: one local
-    /// per field, in order, which the terms of the field types read.
+    /// One local per index, in order, then, where a field's type names
+    /// fields (`small: @(n < 100)`), one local per field, in order: the
+    /// terms of the field types read them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub locals: Vec<LocalDecl>,
     pub logical: bool,
@@ -305,6 +311,12 @@ pub struct AssocValue {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ImplDecl {
     pub type_params: Vec<TyParam>,
+    /// Its logical index parameters, `impl<k: Lifetime, T> Ref<k, T>`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub indices: Vec<LogicalParam>,
+    /// One local per index, in order, which the terms of its types read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locals: Vec<LocalDecl>,
     /// Its `where` predicates on types other than its parameters.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub wheres: Vec<WhereBound>,
