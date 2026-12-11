@@ -3533,15 +3533,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let ty = match p.children().find(|c| crate::items::is_type_node(c.kind())) {
                 Some(t) => {
                     let written = self.lower(t);
-                    if let Some(a) = given {
-                        let exp = Exp {
-                            ty: a,
-                            why: self
-                                .why(t.span(), Reason::Said("the parameter type expected here")),
-                        };
-                        self.expect(t, written, Some(&exp));
+                    match given {
+                        // a mismatch is reported here once: the closure
+                        // is then of the type expected
+                        Some(a) => {
+                            let exp = Exp {
+                                ty: a,
+                                why: self.why(
+                                    t.span(),
+                                    Reason::Said("the parameter type expected here"),
+                                ),
+                            };
+                            self.expect(t, written, Some(&exp));
+                            a
+                        }
+                        None => written,
                     }
-                    written
                 }
                 None => given.unwrap_or_else(|| self.fresh(VarKind::Any)),
             };
