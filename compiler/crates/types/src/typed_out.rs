@@ -720,8 +720,17 @@ impl<'a> Emit<'a> {
                     indices: vec![index],
                 }
             }
-            Kind::Std(..) => {
-                return unsupported(at, "a type of the standard library's permissions");
+            // `Deed<C>(..)` where the checker infers the type: only
+            // parameters are index terms of its types, so it carries none.
+            // Elaboration takes a permission's Core type from the binding
+            // that introduced it, and refuses to lower this one.
+            Kind::Std(Std::Deed, l) => {
+                let charter = self.view.list(l)[0];
+                t::Ty::Adt {
+                    path: self.path("std::perm::Deed".to_string()),
+                    args: vec![self.ty_in(at, charter, args)?],
+                    indices: Vec::new(),
+                }
             }
             // `<T as Trait<..>>::Name`: the receiver first, then the trait's
             // arguments
@@ -1302,18 +1311,21 @@ impl<'a> Emit<'a> {
     /// found for it.
     fn callee(&mut self, n: Node<'_>) -> R<(&'a FnSig, t::Callee)> {
         let (sig, callee) = self.any_callee(n)?;
-        if sig.logic {
+        if sig.logic && !sig.permission_step {
             return unsupported(n, "a call of a logic function");
         }
         Ok((sig, callee))
     }
 
     /// Whether the call at `n` is of a logic function.
+    /// The call is of a logic fn that is a term or a proof: not of a
+    /// permission step, which is called as a step, with its `needs` and
+    /// `gives` (`fn.erase`).
     fn calls_logic_fn(&self, n: Node<'_>) -> bool {
-        self.body
-            .calls
-            .get(&n.index())
-            .is_some_and(|c| self.sigs.fns[c.function.0 as usize].logic)
+        self.body.calls.get(&n.index()).is_some_and(|c| {
+            let sig = &self.sigs.fns[c.function.0 as usize];
+            sig.logic && !sig.permission_step
+        })
     }
 
     /// The function a call calls, a logic function included.

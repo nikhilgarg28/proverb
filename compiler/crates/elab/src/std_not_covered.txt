@@ -29,10 +29,10 @@ fn std::lifetime::RefMut::deref_mut	elaboration: a logical value of this type is
 fn std::lifetime::begin_mutable	typed trees: a type parameter out of place
 fn std::lifetime::end_mutable	elaboration: a logical value of this type is not supported yet
 fn std::lifetime::State::end_frame	typed trees: a type this stage does not check yet
-fn std::lifetime::new_live	typed trees: a type of the standard library's permissions
-fn std::lifetime::end_live	typed trees: a type of the standard library's permissions
-fn std::lifetime::certify_death	elaboration: an index term that is not a parameter is not supported yet
-fn std::lifetime::end_with_proof	typed trees: a call of a runtime function in logical code
+fn std::lifetime::new_live	typed trees: a proof given to `prove!`
+fn std::lifetime::end_live	elaboration: a permission type is not supported yet
+fn std::lifetime::certify_death	elaboration: a declared proposition is not supported yet
+fn std::lifetime::end_with_proof	elaboration: a declared proposition is not supported yet
 fn std::ops::impl#ab6868c8::weaken	uses: it uses `std::ops::impl#ab6868c8`, which is not covered
 fn std::ops::impl#ab6868c8::fail	the chapter 13 checker: std::ops::impl#ab6868c8::fail does not have the signature of std::ops::Assurance::fail
 fn std::ops::impl#a0950f3d::weaken	uses: it uses `std::ops::impl#a0950f3d`, which is not covered
