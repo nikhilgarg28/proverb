@@ -1080,3 +1080,8 @@ others.
   called macro are written over its own type parameters, and the run
   carries no types, so the value a template yields must also record
   the type arguments of the call that made it.
+- 2026-12-11: the owner was offered two more general rules for a
+  template's kind (expression unless a written type says otherwise, or
+  full inference in the type checker) and kept the rule of B1: the kind is
+  read from a written type in result position or a typed `let`. B3
+  (`Ok(`..`)`) is still asked on its own.
