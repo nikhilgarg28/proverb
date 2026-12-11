@@ -239,3 +239,37 @@ fn decode(bytes: &[u8]) -> Option<Library> {
             .ok()?
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde::Serialize;
+    use serde::de::DeserializeOwned;
+
+    fn round_trip<T: Serialize + DeserializeOwned>(what: &str, value: &T) {
+        let mut bytes = Vec::new();
+        rmp_serde::encode::write_named(&mut bytes, value).unwrap();
+        let mut de = rmp_serde::Deserializer::from_read_ref(&bytes);
+        de.set_max_depth(usize::MAX);
+        if let Err(e) = T::deserialize(&mut de) {
+            panic!("{what} does not read back: {e}");
+        }
+    }
+
+    /// A made library reads back from its stored bytes: otherwise every
+    /// build would make it again.
+    #[test]
+    fn a_stored_library_reads_back() {
+        let library = make(64).expect("the standard library is made");
+        std::thread::scope(|s| {
+            std::thread::Builder::new()
+                .stack_size(1 << 30)
+                .spawn_scoped(s, || {
+                    round_trip("library", &library);
+                })
+                .unwrap()
+                .join()
+                .unwrap()
+        });
+    }
+}
