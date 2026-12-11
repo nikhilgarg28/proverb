@@ -1,0 +1,12 @@
+{
+  "question": "Is a const argument determined by the type of an argument?",
+  "spec": [
+    "types.arg.const.infer"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn len<const N: usize>(a: &[u8; N]) -> (r: usize) gives(@(r === N)) { N }\nfn f(a: &[u8; 3]) -> (r: usize) gives(@(r === 3)) { len(a) }\n"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "question": "Do an implementation for one value and one for every value overlap?",
+  "spec": [
+    "gen.impl.const"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct Tag<const N: u8> {}\ntrait Name { fn name(&self) -> u32; }\n\nimpl Name for Tag<1> { fn name(&self) -> u32 { 10 } }\nimpl<const N: u8> Name for Tag<N> { fn name(&self) -> u32 { 0 } }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "overlap"
+  }
+}

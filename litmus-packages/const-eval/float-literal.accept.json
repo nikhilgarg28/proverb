@@ -1,0 +1,12 @@
+{
+  "question": "Is a float constant written as a literal accepted?",
+  "spec": [
+    "const.eval.code"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "const H: f32 = 1.5;\n"
+  }
+}

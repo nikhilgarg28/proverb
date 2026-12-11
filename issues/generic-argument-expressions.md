@@ -68,3 +68,14 @@ RFC 0003 no longer writes a generic argument anywhere: an index that
 nothing determines is an ordinary argument, where any expression is
 already written. What is left for this issue is const parameters, types,
 and question 6.
+
+### 2026-12-11, RFC 0058
+
+[RFC 0058](../design/rfcs/0058-const-parameters.md), a draft, proposes
+answers to questions 1 to 5 for const parameters (`types.arg.const`). The
+braced form is the form. In it stands a constant expression, which may be
+a block with statements and names no generic parameter. A const parameter
+is written alone, and `<{N + 1}>` is rejected (the owner's decision C2 in
+[const-parameters](const-parameters.md)). No bare form is added beyond a
+name, a literal and a negated number. Logical and permission parameters,
+and question 6, are not addressed by it.

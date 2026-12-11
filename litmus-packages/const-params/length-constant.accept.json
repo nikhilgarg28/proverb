@@ -1,0 +1,12 @@
+{
+  "question": "May an array length be a constant expression over constants?",
+  "spec": [
+    "types.array"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "const BLOCK: usize = 4096;\nstruct Page { bytes: [u8; BLOCK * 2] }\n"
+  }
+}

@@ -1,0 +1,509 @@
+# RFC 0058: Const parameters and constant evaluation
+
+- **Status:** draft
+- **Issue:** issues/const-parameters.md
+- **Supersedes:** none
+
+## Summary
+
+Three things that are one thing: a value the compiler knows.
+
+- **Constant expressions run code.** The initializer of a `const` or a
+  `static`, an array length and a const argument may be any expression,
+  including calls and loops. There is no `const fn`: a constant
+  expression may call any function that needs no permission but `Abort`.
+  It is run by the evaluator built for macros (RFC 0016), under the same
+  bounds.
+- **Const parameters.** `struct Ring<const N: usize>` and
+  `fn sum<const N: usize>(a: &[u32; N])` get rules. A const parameter is
+  a value: usable in runtime code, in contracts and in types. Its
+  declaration is checked once, for every value. Types contain no
+  arithmetic on one; a relation between const parameters is a proposition
+  in `needs`.
+- **One set of rules for code the compiler runs.** What such code may
+  do, how long it may run, what its result means and in what order it is
+  compiled are stated once here, for constants and for macro code.
+
+A constant expression means the value it evaluates to, exactly as if
+that literal had been written. The evaluator is therefore not trusted,
+and the trust model does not change.
+
+This revises `const.expr`, `const.eval`, `types.param.const` and
+`types.array`, and adds the rules listed under [Rules](#rules). It moves
+forward two sections of the unnumbered proposal
+[compile-time.md](../compile-time.md), "Constants" and "Functions
+callable in a constant"; that record stays in place. It answers the first
+half of [constant-functions](../../issues/constant-functions.md) and, for
+const parameters, questions 1 to 5 of
+[generic-argument-expressions](../../issues/generic-argument-expressions.md).
+
+It depends on RFCs that are not on the main branch: 0052 (`Literal`,
+`Structural`, `Static<T>`; accepted), 0028 (the grammar; accepted), 0003
+(`Abort`; accepted) and 0016 (macros; proposed). It changes no grammar.
+
+Nothing here is implemented. The 50 package cases are paper source: the
+repository check parses them and nothing has run them. The evaluator
+exists on the macros build branch (PR 174) and is compared there with its
+Lean model and the backends; it has never evaluated a constant.
+
+## Motivation
+
+```
+struct Ring<const N: usize> {
+    buf: [u8; N],
+    head: usize,
+    len: usize,
+    inv: @(head < N && len <= N),
+}
+
+fn sum<const N: usize>(a: &[u32; N]) -> u32 {
+    let mut total = 0u32;
+    for i in 0..N { total += a[i]; }
+    total
+}
+```
+
+Both are in the litmus examples, and the grammar and name resolution
+accept them. Past that there is one sentence, `types.param.const`: "a
+const parameter is an integer", with arguments that are "operator
+expressions over" constants and other const parameters. It does not say
+whether `N` is a value in `0..N`, what `N` is in `inv`, when `[u8; N]`
+and `[u8; 4]` are the same type, or what a shared generic body does with
+`N`. The typed tree stops at every such declaration: 26 in the tests and
+13 in `std` are reported as "a declaration with a logical or const
+parameter" (the counts include logical parameters).
+
+Constants have the opposite problem: a rule that is clear and too small.
+`const.expr` allows operators on literals and no call. A table needs a
+function:
+
+```
+const CRC: [u32; 256] = crc_table();        // rejected today
+static SLOT: Slot<u32> = Slot::new(0);      // rejected today; issues/constant-functions.md
+```
+
+Meanwhile the macros build wrote an evaluator for ordinary Proverb code,
+with a Lean model and bounds, and `macro.fn.code` says what macro code
+may do. A constant that calls a function needs exactly that machinery.
+Two sets of rules for it would drift.
+
+## Design
+
+The rules are in [chapter 58](../../spec/58-proposed-const-parameters.md).
+This section gives the shape and the reasons. The owner's decisions are
+recorded in [the issue](../../issues/const-parameters.md).
+
+### A constant expression is ordinary code
+
+```
+fn double(n: u32) -> (r: u32) needs(@(n < 1000)) gives(@(r === n * 2)) { n * 2 }
+
+const D: u32 = double(21);
+const P: u32 = { let mut x = 1u32; while x < 100 { x = x.wrapping_mul(2); } x };
+static TABLE: [u32; 4] = squares();
+struct Page { bytes: [u8; BLOCK * 2] }
+```
+
+A constant expression is checked as the body of a function with no
+parameters and `needs(&Abort)` (`const.expr`). Everything follows from
+that sentence:
+
+- It may contain whatever a body may: blocks, loops, local mutation,
+  closures, calls.
+- Its proof obligations are met where it is written, once, like any
+  body's. `double(21)` must show `21 < 1000`.
+- It cannot name a local variable, a parameter or a generic parameter:
+  a function with no parameters has none.
+- It can call a function only if that function needs nothing but
+  `&Abort`. Allocation needs `Heap`, a `static mut` needs `Globals`, and
+  input and output need a root; the constant holds none of them.
+
+There is no `const fn` (owner, 2026-12-11). In Proverb a signature
+already says what a function can touch, because every effect is a
+permission in `needs`. A marker would repeat that, and it would not be
+cheap: `for` is a call of `Iterator::next`, `==` of `PartialEq::eq`, `+`
+on a user type of `Add::add`. Marked functions could call none of them
+until traits had a marked form as well.
+
+What `needs` does not show is whether a function, somewhere below it,
+calls code the compiler cannot run: a C function, or a `trusted` one
+whose contract is assumed. `const.eval.code` forbids those in the code a
+constant expression reaches, and checks it before running anything, over
+the same closure of functions the compiler must compile in order to run
+the expression. So the error is the same on every build and names a call
+chain; it does not depend on which branch an evaluation takes. The cost
+is that the check is conservative (`untaken-branch.reject`), and that a
+function which starts to call C stops being usable in constants with no
+change to its signature. A permission that foreign calls need would make
+that visible in signatures; it is left as a follow-on (see Alternatives).
+
+Floats stay as they are: a float constant is a literal. The compiler
+evaluates no float arithmetic, because what a float operation gives at
+run time is still open
+([floating-point-runtime-semantics](../../issues/floating-point-runtime-semantics.md)).
+
+### What a constant means
+
+```
+const D: u32 = double(21);          // means: const D: u32 = 42;
+```
+
+A constant expression means the value it evaluates to, as if the literal
+were written (`const.eval.value`). This is the rule macros have: a use
+of a macro means its expansion. Three consequences.
+
+**The evaluator is not trusted.** The logic learns "`D` is 42", which is
+a definition, and the compiled program holds 42. The two agree whatever
+the evaluator did. A wrong evaluator gives a program that computes
+something other than its author meant; it cannot make a false statement
+provable.
+
+**A function's contract does not travel with its result.** `double`'s
+`gives` says `r === n * 2`. Inside the initializer that fact is in scope
+as in any body. Of `D` the logic knows only the value. For `D` that is
+the same thing. For a table it is not:
+
+```
+fn crc_table() -> (t: [u32; 256]) gives(@(forall |i: Nat| i < 256 ==> t[i] === crc_spec(i))) { .. }
+const CRC: [u32; 256] = crc_table();
+
+logic fn crc_ok() -> @(forall |i: Nat| i < 256 ==> CRC[i] === crc_spec(i)) { .. }
+```
+
+`crc_ok` is proved as it would be for 256 written literals: the kernel
+computes `crc_spec` at each index, once, and the lemma has a name every
+later proof can use. Giving `CRC` the `gives` fact directly would cost
+nothing at compile time and would put the evaluator in the trust model:
+a wrong table would come with a proof that it is right. A user who wants
+that trade can already make it, visibly, with a `trusted` lemma that the
+trust report lists. The owner chose the value alone (2026-12-11).
+
+**Errors are the evaluation's.** An evaluation that aborts, or that
+passes a bound, is a compile error at the constant expression
+(`const.eval`, `const.eval.bounds`). The bounds are the ones macro code
+has: ten million steps, 256 MiB, 512 nested calls. They are per constant
+expression. A bound is a fact about the build, like a recursion limit;
+no signature can promise to stay within it.
+
+### Order, and what it costs
+
+A type may need a constant's value (`[u8; W]`), and the constant may
+need a function's body (`width()`), which is ordinary code with types of
+its own. `const.eval.order` forbids only the cycle.
+
+This is a real change to how a package is compiled, and macros made the
+same one. Today a package's signature comes from declarations alone
+(`mod.signature`). With this RFC a signature that mentions a computed
+constant waits for the bodies that constant runs, and for nothing else.
+The compiler already has to find and compile that closure first for
+macro code; constant expressions join it. Two rules keep the cost down:
+
+- A constant expression is evaluated once per build, and its result is
+  stored under what it read: its own text and the bodies it reached
+  (RFC 0056's recorded dependencies).
+- Nothing is evaluated per instance of a generic declaration, because no
+  constant expression can mention a generic parameter.
+
+### A const parameter is a value
+
+```
+fn capacity<const N: usize>(r: &Ring<N>) -> (c: usize) gives(@(c === N)) { N }
+```
+
+In its declaration a const parameter is a value of its type
+(`types.param.const.value`). In runtime code `N` gives the value, as a
+constant's name does. In a contract or a proof it is the value's model:
+a `Nat` for `usize`, known to be at most `usize::MAX`. In a type it is
+written alone, as `[u8; N]` or `Ring<N>`.
+
+It is not a logical index. The table shows the three kinds of parameter.
+
+| | Type parameter | Const parameter | Logical parameter |
+|---|---|---|---|
+| Ranges over | Types | Values of a `Literal + Structural` type | Values of an opaque logical type |
+| At run time | A witness, or nothing after specialization | The value | Nothing: erased |
+| Argument | A type | A value, or one const parameter | A variable or a named constant |
+| Two arguments are the same | Same type | Same parameter, or equal values | A proof obligation |
+| Chooses an implementation | Yes | Yes | No |
+
+Its type may be any type that is `Literal` and `Structural` and mentions
+no generic parameter (`types.param.const`): integers, `bool`, `char`,
+tuples and arrays of them, `Static<str>`, and a struct or enum that
+derives both. RFC 0052 defined the two classes with this use in mind.
+`Literal` says the compiler can hold the value; `Structural` says that
+comparing two held values part by part gives the answer `==` gives, which
+is what "the same type" needs. Floats are `Literal` and not `Structural`,
+and are excluded by the rule, not by a list. The owner chose this over
+integers, `bool` and `char` alone (2026-12-11).
+
+### Checked once
+
+```
+fn first<const N: usize>(a: &[u32; N]) -> u32 { a[0] }                    // rejected: 0 < N is not known
+fn head<const N: usize>(a: &[u32; N]) -> u32 needs(@(N > 0)) { a[0] }     // accepted
+fn one(a: &[u32; 4]) -> u32 { head(a) }                                   // 4 > 0, by evaluation
+```
+
+A declaration with a const parameter is checked once, with the parameter
+abstract (`gen.const.once`). A use checks the declaration's bounds and
+`needs` and no body. So what a body needs to know about `N` is stated,
+in `needs` or in a proof field such as `Ring`'s `inv`. Nothing new is
+needed for this: `N` is a value, and propositions about values are what
+`needs` holds. Every such fact has a name the user can write.
+
+### No arithmetic in types
+
+```
+fn concat<const N: usize, const M: usize, const K: usize>(a: [u8; N], b: [u8; M]) -> [u8; K]
+    needs(@(K == N + M));
+
+let c: [u8; 7] = concat(a3, b4);        // K = 7 from the expected type; 7 == 3 + 4 by evaluation
+```
+
+A const argument is a constant expression, which is evaluated to a value
+before any type is compared, or one const parameter written alone
+(`types.arg.const`). `[u8; N + 1]` is not a type. Two const arguments
+are the same when they are the same parameter or equal values, and in no
+other case (`types.arg.const.same`); a proof of `N == 4` does not make
+`[u8; N]` the type `[u8; 4]`. The owner chose this (2026-12-11) over
+types equal when provably equal and over types equal when written alike.
+
+- Comparing types never runs arithmetic or proof search. It is the rule
+  logical arguments already have (`types.param.logical`), and the core
+  already writes an array length as a literal or a parameter.
+- A function has finitely many instances in a program, since a const
+  argument inside generic code is always one of its own parameters.
+- The relation is not lost. It is a proposition, which is where Proverb
+  puts relations between values, and the caller's proof of it has a name.
+
+The cost is one more parameter in signatures like `concat`'s, and that
+`K` must be fixed by a type: nothing infers it from the proposition
+(`types.arg.const.infer`). A conversion between `[T; N]` and `[T; M]`
+given `@(N == M)` is a library function, not a typing rule.
+
+### Implementations
+
+```
+impl Name for Tag<1> { .. }
+impl Name for Tag<2> { .. }                  // accepted
+impl<const N: u8> Name for Tag<N> { .. }     // rejected with either of the above
+```
+
+`Tag<1>` and `Tag<2>` are different types, so const arguments take part
+in finding an implementation, as type arguments do and logical arguments
+do not (`gen.impl.const`). There is no specialization, so a value and a
+parameter in the same position overlap. RFC 0044 already says const
+arguments count nothing toward an implementation's size.
+
+### Compiled both ways
+
+`gen.compile` gives a generic function one meaning under two strategies.
+A const parameter keeps that (`gen.compile.const`).
+
+- **Specialized.** The instance has the value where the parameter was.
+- **Shared.** The shared body takes each const parameter as an argument
+  of the parameter's own type. A const parameter's value is its own
+  witness: wherever the witness of a type parameter is passed or stored,
+  the value of a const parameter is. A type that mentions a const
+  parameter is of a size known only when the body runs, as a type that
+  mentions a type parameter is, and its layout is computed from the value
+  by the same layout arithmetic (the witness-table plan of PR 132,
+  `issues/witness-table-dictionaries.md` on the erasure branch).
+
+For this to hold, a const parameter must never be needed at compile time
+except to write types. That is the rule: `if N == 0 { .. } else { .. }`
+is an ordinary branch, both sides are checked for every `N`, and a
+specialized instance merely lets the optimizer drop one side
+(`branch-both-checked.reject`). This is decision C6. The alternative is
+to always specialize declarations with const parameters; it gives up
+"compiled once" in development builds for exactly the declarations that
+are most numerous in array code, and buys nothing the rule above forbids.
+
+### One notion of compile-time code
+
+| | Constants (this RFC) | Macro code (RFC 0016) |
+|---|---|---|
+| What the code is | Ordinary code with `needs(&Abort)` only | The same (`macro.fn.code`, owner 2026-12-11) |
+| What it may reach | No function with an assumed contract; compiler-supplied primitives excepted | The same, plus the functions of `std::macros` |
+| What runs it | The evaluator of fully specialized erased code, on structured values | The same |
+| Bounds | 10 million steps, 256 MiB, 512 nested calls, per constant expression | The same, per use |
+| A failed run | Compile error at the constant expression | Compile error at the use |
+| What the result means | The literal it evaluates to | The code it expands to |
+| Is the evaluator trusted | No | No |
+| Values that enter the program as constants | `Literal` types; as const arguments, `Literal + Structural` | `Literal + Structural` constant arguments and options |
+| Compiled when | Before what needs the value; no cycles | Before the uses; declaring macros before expression macros |
+
+If both RFCs are accepted, the sentences of `macro.fn.code` about what
+code runs and how far are replaced by a reference to `const.eval.code`
+and `const.eval.bounds`, and a constant argument of a macro use
+(`macro.use.const`) is a constant expression in this RFC's sense with
+that rule's two extra limits. The macros thread agreed to this split on
+2026-12-11. Macro values such as `Expr` and `Type` are compile-time
+values of another kind: they are not `Literal` and enter the program only
+by being placed.
+
+The macros thread has proposed to the owner a move from quoted templates
+to staging, with `comptime` parameters. If that is adopted, a
+`comptime n: T` parameter and a const parameter are the same kind of
+binder: the same types, the same arguments, the same evaluation, both
+checked once with the value abstract. They differ in one way. A function
+with a `comptime` parameter is always expanded at its use, so it may
+choose and repeat code by the value. A declaration with a const parameter
+must also compile as a shared body, so it may not. That difference
+should then be stated as one rule over both; it is decision C9 and waits
+for the owner's choice on macros.
+
+## Rules
+
+Revised: `const.expr`, `const.eval`, `types.param.const`, `types.array`.
+The others are new. All are in
+[chapter 58](../../spec/58-proposed-const-parameters.md). Every example
+is a package case, parsed and never run.
+
+| Rule | Examples |
+|---|---|
+| `const.expr` | `litmus-packages/const-eval/abort-held.accept.json`, `litmus-packages/const-eval/call.accept.json`, `litmus-packages/const-eval/control-flow.accept.json`, `litmus-packages/const-eval/names-generic-parameter.reject.json`, `litmus-packages/const-eval/names-parameter.reject.json`, `litmus-packages/const-eval/needs-heap.reject.json`, `litmus-packages/const-eval/static-initializer.accept.json` |
+| `const.eval` | `litmus-packages/const-eval/abort-held.accept.json`, `litmus-packages/const-eval/aborts.reject.json` |
+| `const.eval.code` | `litmus-packages/const-eval/float-arithmetic.reject.json`, `litmus-packages/const-eval/float-literal.accept.json`, `litmus-packages/const-eval/foreign.reject.json`, `litmus-packages/const-eval/trusted-lemma.accept.json`, `litmus-packages/const-eval/untaken-branch.reject.json` |
+| `const.eval.bounds` | `litmus-packages/const-eval/too-deep.reject.json`, `litmus-packages/const-eval/too-many-steps.reject.json`, `litmus-packages/const-eval/within-bounds.accept.json` |
+| `const.eval.value` | `litmus-packages/const-eval/as-literal.accept.json`, `litmus-packages/const-eval/contract-not-known.reject.json`, `litmus-packages/const-eval/fact-by-lemma.accept.json` |
+| `const.eval.order` | `litmus-packages/const-eval/cycle-through-body.reject.json`, `litmus-packages/const-eval/cycle-through-layout.reject.json`, `litmus-packages/const-eval/order.accept.json` |
+| `types.param.const` | `litmus-packages/const-params/float-type.reject.json`, `litmus-packages/const-params/generic-type.reject.json`, `litmus-packages/const-params/kinds.accept.json` |
+| `types.param.const.value` | `litmus-packages/const-params/assigned.reject.json`, `litmus-packages/const-params/in-constant.reject.json`, `litmus-packages/const-params/value-in-code.accept.json` |
+| `types.arg.const` | `litmus-packages/const-params/argument-forms.accept.json`, `litmus-packages/const-params/argument-type.reject.json`, `litmus-packages/const-params/arithmetic-in-block.reject.json`, `litmus-packages/const-params/arithmetic-in-length.reject.json` |
+| `types.arg.const.same` | `litmus-packages/const-params/different-values.reject.json`, `litmus-packages/const-params/parameter-and-value.reject.json`, `litmus-packages/const-params/same-value.accept.json`, `litmus-packages/const-params/two-parameters.reject.json` |
+| `types.arg.const.infer` | `litmus-packages/const-params/inferred-from-argument.accept.json`, `litmus-packages/const-params/inferred-from-result.accept.json`, `litmus-packages/const-params/undetermined.reject.json` |
+| `types.array` | `litmus-packages/const-params/length-constant.accept.json`, `litmus-packages/const-params/length-not-usize.reject.json` |
+| `types.array.count` | `litmus-packages/const-params/count-local.reject.json`, `litmus-packages/const-params/count-parameter.accept.json` |
+| `gen.const.once` | `litmus-packages/const-params/fact-in-field.accept.json`, `litmus-packages/const-params/fact-stated.accept.json`, `litmus-packages/const-params/fact-unstated.reject.json`, `litmus-packages/const-params/use-fails-needs.reject.json` |
+| `gen.impl.const` | `litmus-packages/const-params/impl-by-value.accept.json`, `litmus-packages/const-params/impl-value-and-parameter.reject.json` |
+| `gen.compile.const` | `litmus-packages/const-params/branch-both-checked.reject.json`, `litmus-packages/const-params/branch-on-parameter.accept.json` |
+| `core.syntax.const` | `litmus-packages/const-params/value-in-code.accept.json` |
+| `core.check.const` | `litmus-packages/const-params/fact-unstated.reject.json`, `litmus-packages/const-params/parameter-and-value.reject.json`, `litmus-packages/const-params/same-value.accept.json`, `litmus-packages/const-params/value-in-code.accept.json` |
+
+`core.syntax.const` has no rejected example: it is syntax of the core,
+which no source program writes, and its rejected side belongs to the
+core examples that the Lean model exports when the rule is built.
+
+## Interactions
+
+| Area | Effect |
+|---|---|
+| Types and interfaces | Const arguments join type identity and the search for implementations. A const parameter's type is `Literal + Structural`. A trait may take a const parameter. Associated constants of traits are not added: `T::LEN` as a const argument would be a third form of argument, neither a value nor a parameter, and is left out (C11). A parameter default (RFC 0027, not accepted) would be a constant expression |
+| Contracts, logic and proofs | A const parameter is a variable of its type's model in every contract of its declaration. A constant is its value's model, as `const.use` says today. No new proof form. The structural model of a type with a const parameter is indexed by it |
+| Ownership and permissions | A constant expression holds `&Abort` and nothing else. A use of a const parameter copies the value, as a use of a constant does. A constant's type is `Literal` (RFC 0052), so no constant holds a permission or a proof |
+| Erasure and runtime behavior | Shared bodies gain one argument per const parameter and treat types that mention one as types of a size known at run time. Whether an instance's layout is too large for the target must be decided when the program is compiled, under both strategies (C7) |
+| Modules, compilation and caching | A signature that mentions a computed constant waits for the bodies that constant reaches. Those functions are compiled in the early pass that macro code already needs. Each constant expression is evaluated once and stored under its recorded dependencies (RFC 0056). Nothing is evaluated per instance. A package must keep, for its dependents, the bodies of functions a dependent's constant may run; it keeps checked core for specialization already |
+| Module specs (RFC 0051, proposed) | A constant written in a spec has its initializer there, and `mod.spec.private` already keeps that initializer from naming what only the implementation declares. A function the initializer calls may be declared in the spec with its body in the implementation; the constant's value, which dependents see, then depends on that body. The value is part of the module's signature like any other constant's, and the dependency is recorded like any other reached body |
+| C interoperability | An imported C function and a `trusted` function are never run by the compiler. An `extern fn` defined in Proverb has a checked body and runs like any function. An imported constant (`trust.import.const`) is unchanged |
+| Diagnostics | A failed evaluation is reported at the constant expression with the calls in progress, in source names: what aborted, which bound, or which function cannot be run and the chain of calls that reaches it. A use of a const parameter in a constant expression says to give the result its own parameter and state the relation in `needs`. Two array types that differ by a parameter and a value say that a proof does not make them one type. The macros build reports its failed runs as P0906; one code should serve both |
+| Trust model and Lean model | No new trust: `design/TRUST.md` is unchanged, by `const.eval.value`. The core's syntax and checker gain const parameters, in the Lean model first. The evaluator's Lean model exists (`TreeRun.lean`). The reach check and the ordering of evaluation are new stages and need Lean references and comparisons like every other stage |
+
+## Alternatives
+
+**A `const fn` marker**, as in Rust. The signature would promise that a
+function can run at compile time, its body would be checked for that
+once, and only marked bodies would be part of what dependents rely on.
+Rejected by the owner (2026-12-11): permissions already state effects in
+the signature, and a marker forces a marked form of trait members before
+`for` or `==` can appear in a marked function.
+
+**A permission for foreign calls.** If every imported C function needed
+a root permission that a constant never holds, "can run at compile time"
+would be visible in a signature with no new kind of function. It would
+make `const.eval.code`'s reach check unnecessary for C functions. It
+touches every import block and the interop RFC, so it is not proposed
+here.
+
+**Finding an unrunnable function when the run arrives at it.** Simpler,
+and accepts `untaken-branch`. Rejected because the same constant could
+then compile or not depending on its inputs, and because a stuck run
+could not be told from a compiler defect (C5).
+
+**Arithmetic in types, equal when provably equal.** `[T; N + M]` would
+be a type, and type equality would call the linear procedure of RFC 0047.
+Type checking would then run proof search, an instance could mention
+`N + 1` and so name unboundedly many instances, and the shared-body
+layout arithmetic would have to evaluate arbitrary expressions.
+
+**Arithmetic in types, equal when written alike.** Simple to state.
+`[T; N + 1]` and `[T; 1 + N]` are then different types with nothing a
+user can do about it.
+
+**Constants carry the contracts of their initializers.** Described
+under "What a constant means". Rejected by the owner (2026-12-11): it
+would put the evaluator in the trust model.
+
+**A function with two readings**, the third design of
+[compile-time.md](../compile-time.md): one function read as runtime code
+and as a logic function. It would let a contract mention `tri(k)`. It is
+a larger feature than this RFC and independent of it: nothing here stops
+it, and functions that need no permission are the ones it would apply
+to. The second half of `constant-functions` stays open for it.
+
+**Keep the current design.** Const parameters stay unspecified and
+unusable past type checking, and tables are generated by a tool or
+filled at startup.
+
+## Prior art
+
+- **Rust.** Const generics are limited on stable to integers, `bool`
+  and `char`, with arguments that are a parameter alone or an expression
+  with no parameter, which is the rule here. Expressions over parameters
+  (`generic_const_exprs`) and parameters of user types
+  (`adt_const_params`) were still project goals for 2026, as was calling
+  trait methods from `const fn`
+  ([const generics](https://rust-lang.github.io/rust-project-goals/2026/const-generics.html),
+  [const traits](https://rust-lang.github.io/rust-project-goals/2026/const-traits.html)).
+  Rust checks a generic body once but reports some errors per instance;
+  here a relation such as `N > 0` is a `needs`.
+- **C++.** A non-type template parameter must have a structural type,
+  the same idea as `Structural`. `constexpr` is a marker; templates are
+  checked per instance.
+- **Zig.** `comptime` runs ordinary code with no marker and finds what
+  cannot run when it gets there. Proverb takes the first and not the
+  second, and unlike Zig checks generic code once.
+- **Swift.** Integer generic parameters are passed to unspecialized
+  generic code as values at run time, as a shared body does here.
+- **Lean.** `decide` is checked by the kernel; `native_decide` trusts
+  the compiler's evaluation. `const.eval.value` keeps Proverb on the
+  first side.
+- **Verus.** A `const` may have an `ensures`, verified against its body
+  and relying on the Rust compiler's evaluation. That is the option
+  the owner rejected in C3.
+
+## Unresolved questions
+
+Decisions are in [const-parameters](../../issues/const-parameters.md).
+C1 to C4 are decided. Open, each with its recommendation there: C5 (reach
+checked before running; blocks `const.eval.code`), C6 (shared bodies and
+no selection of code; blocks `gen.compile.const`), C7 (where an instance
+too large for the target is rejected; blocks the erasure build), C8 (the
+bounds and the definition of bytes; blocks `const.eval.bounds`), C9
+(`comptime` parameters; waits for the macros decision; blocks nothing
+here), C10 (no float arithmetic), C11 (no associated constants of
+traits).
+
+Left open on purpose: a call that writes some generic arguments and not
+others (question 6 of `generic-argument-expressions`), and a function
+with two readings.
+
+Implementation, once accepted, each step with its Lean model first and a
+comparison of the two:
+
+1. The core: const parameters and const arguments in `CoreSpec`, the
+   exported core examples, then the Rust checker (`diff-core`).
+2. Type checking: const parameters, arguments, sameness and inference
+   (`lean-compare types`); the typed tree for the declarations stopped
+   today.
+3. Elaboration of declarations with const parameters.
+4. Erasure under both strategies (`lean-compare erase`, `diff-run`).
+5. Constant evaluation: the reach check, the order of evaluation in the
+   early pass shared with macros, and the evaluator of PR 174 in place of
+   today's folding of operator expressions.
+6. `std`: the array functions that take a length.
+
+Acceptance of the build: the 50 cases give their verdicts; the
+declarations stopped at the typed tree for a const parameter compile and
+run under both strategies with equal results; no measured stage regresses
+past the gate without the label.

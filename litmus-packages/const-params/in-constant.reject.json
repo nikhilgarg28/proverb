@@ -1,0 +1,16 @@
+{
+  "question": "Is a constant expression that names a const parameter rejected?",
+  "spec": [
+    "types.param.const.value"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn twice<const N: usize>() -> usize {\n    const K: usize = N;\n    K\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a constant expression cannot use the const parameter `N`"
+  }
+}

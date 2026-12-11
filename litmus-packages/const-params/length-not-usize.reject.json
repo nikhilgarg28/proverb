@@ -1,0 +1,16 @@
+{
+  "question": "Is an array length of a type other than `usize` rejected?",
+  "spec": [
+    "types.array"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "const W: u32 = 4;\nstruct S { a: [u8; W] }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "expected `usize`"
+  }
+}

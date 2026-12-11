@@ -1,0 +1,12 @@
+{
+  "question": "May a constant expression be a block with a loop and local variables?",
+  "spec": [
+    "const.expr"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "const P: u32 = {\n    let mut x = 1u32;\n    while x < 100 { x = x.wrapping_mul(2); }\n    x\n};\n"
+  }
+}

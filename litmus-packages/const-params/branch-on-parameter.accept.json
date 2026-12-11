@@ -1,0 +1,12 @@
+{
+  "question": "Is a branch on a const parameter an ordinary branch whose condition is known inside it?",
+  "spec": [
+    "gen.compile.const"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn pick<const N: usize>(a: &[u8; N]) -> u8 {\n    if N > 0 { a[0] } else { 0 }\n}\nfn main() -> u8 { pick(&[5u8, 6u8, 7u8]) }\n"
+  }
+}

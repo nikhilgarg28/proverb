@@ -1,0 +1,12 @@
+{
+  "question": "May the initializer of a static call a function?",
+  "spec": [
+    "const.expr"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn squares() -> [u32; 4] { [0, 1, 4, 9] }\nstatic TABLE: [u32; 4] = squares();\n"
+  }
+}
