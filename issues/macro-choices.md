@@ -1039,3 +1039,44 @@ The build of the evaluator (PR #174, `compiler/crates/eval`, reference
 - B4: the owner chose what a step counts (`macro.fn.code`).
 - B5: the author defined the bytes of values as the sizes of the locals
   of the calls in progress; the owner has not confirmed it.
+
+### 2026-12-11, the build of step 3
+
+The build of macros that run code of their own (PR #174) is under way.
+The owner has confirmed none of these yet; the build follows the
+author's choice in each, and each can be changed without touching the
+others.
+
+- B6: a parameter that is not code. A parameter of an integer type,
+  `bool` or `char` takes a constant argument, for now a literal. Other
+  parameter types wait for the macro value types.
+- B7: what a splice places. An `Expr<U>` is placed as code of type `U`;
+  a value of an integer type, `bool` or `char` is placed as the literal
+  that builds it. A variable of the macro's code named in a template
+  without `$`, and a variable a template declares named after `$`, are
+  errors where the macro is declared.
+- B8: what running a macro yields. Each template is a function the
+  compiler supplies; calling it yields a value that records the
+  template and the values placed in it. An argument that is code is a
+  value that records which argument it is. The result of a run is a
+  tree of these, and placing it copies each template once per place,
+  with nothing typed again. The code of a macro is run with every type
+  parameter taken as `()`, since no value of such a type exists while
+  it runs.
+- B9: how often a macro is run. The result depends only on the macro
+  and its constant arguments, because code arguments cannot be looked
+  into, so it is computed once for each distinct list of constant
+  arguments in a package and placed at every use with that list. A
+  macro whose body is one template with parameters placed directly is
+  not run at all.
+- B10: the order of a package's work. The functions the macros of a
+  package reach are elaborated, checked and compiled for the evaluator
+  before the rest of the package; then every use is placed; then the
+  package is elaborated and checked as before. A macro whose own code
+  uses a macro that must be run is refused for now (`macro.fn.tier`
+  orders these, and is built after).
+- Not built, and a gap to design: a `macro fn` called as a function
+  from another `macro fn` with type arguments. The templates of the
+  called macro are written over its own type parameters, and the run
+  carries no types, so the value a template yields must also record
+  the type arguments of the call that made it.
