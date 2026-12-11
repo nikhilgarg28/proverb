@@ -2816,7 +2816,7 @@ impl Types<'_> {
         types && bounds && impls.next().is_none()
     }
 
-    fn generic_args(
+    pub(super) fn generic_args(
         &self,
         node: t::NodeId,
         path: &str,
