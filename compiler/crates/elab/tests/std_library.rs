@@ -4,7 +4,7 @@
 //! its own bodies the proofs, that checking the whole program gives.
 
 use proverb_core::chapter13 as c;
-use proverb_elab::from_source::{chapter13_program, chapter13_program_after, std_library};
+use proverb_elab::from_source::{chapter13_program, chapter13_program_after, std_env, std_library};
 use proverb_elab::from_typed::FactSearch;
 use proverb_resolve::{PackageSource, resolve};
 use proverb_types::check_with_locals;
@@ -33,6 +33,7 @@ fn a_program_checked_against_the_library_is_checked_as_a_whole() {
     let resolved = resolve(PackageSource::from_example("fn main() {}"));
     let checked = check_with_locals(&resolved, 1);
     let library = std_library(&resolved, &checked, 64).expect("the covered library checks");
+    let view = std_env(&resolved, &checked, 64).expect("the covered library elaborates");
     let in_library: BTreeSet<&str> = library.fns.iter().map(|(n, _)| n.as_str()).collect();
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../testkit/tests/source-runs/");
     for name in PROGRAMS {
@@ -43,7 +44,7 @@ fn a_program_checked_against_the_library_is_checked_as_a_whole() {
         let whole = chapter13_program(&resolved, &checked, 64)
             .map(|(p, _)| p.after(c::prelude()))
             .map_err(|s| s.why);
-        let after = chapter13_program_after(&resolved, &checked, 64, &library)
+        let after = chapter13_program_after(&resolved, &checked, &view, &library)
             .map(|(p, _)| p)
             .map_err(|s| s.why);
         let (whole, after) = match (whole, after) {

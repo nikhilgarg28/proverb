@@ -720,16 +720,21 @@ impl<'k, 'p> Checker<'k, 'p> {
         }
     }
 
-    /// The content of the result `r` of a call of `fs`, its parameters
-    /// bound by `inst` (`Logic.callResult`): the value a primitive operation
-    /// computes, where the logic states one, and otherwise `r`.
-    fn call_result(&self, fs: &FnSig, inst: &Inst, r: &str) -> Tm {
+    /// The logical type of the fresh variable that is the content of the
+    /// result, of type `r`, of a call of `fs`, its parameters bound by
+    /// `inst` (`Logic.resultTy`): defined as the value a primitive
+    /// operation computes, where the logic states one (`core.ctx`).
+    fn result_ty(&self, fs: &FnSig, inst: &Inst, r: &Ty) -> LogicalTy {
         let ins: Vec<(&str, &Ty)> = fs.params.iter().map(|p| (p.0.as_str(), &p.1.1)).collect();
         let proofs: Vec<&str> = fs.needs.iter().map(|q| q.name.as_str()).collect();
         let pow = self.k.program.lang.pow_name();
+        let snap = self.k.snap(r);
         match fs.intrinsic.and_then(|i| prim_value(pow, i, &ins, &proofs)) {
-            Some(v) => self.k.subst_tm(inst, &v),
-            None => var(r),
+            Some(v) => LogicalTy::Defined {
+                r#type: std::sync::Arc::new(snap),
+                value: std::sync::Arc::new(self.k.subst_tm(inst, &v)),
+            },
+            None => snap,
         }
     }
 
@@ -1847,8 +1852,8 @@ impl<'k, 'p> Checker<'k, 'p> {
                     let s3 = self.writes_all(s2, &ws)?;
                     let res = self.fresh(&s3)?;
                     let r = k.subst_ty(&inst, r);
-                    let s3 = s3.add_logic([(res.clone(), k.snap(&r))]);
-                    let v = self.call_result(&fs, &inst, &res);
+                    let s3 = s3.add_logic([(res.clone(), self.result_ty(&fs, &inst, &r))]);
+                    let v = var(&res);
                     let (s4, _) =
                         self.gives(s3, inst.bind(&fs.result, v.clone()), binds, &fs.gives)?;
                     Ok((r, v, s4))
@@ -3350,12 +3355,20 @@ pub fn no_sig(f: &super::Callee) -> CoreError {
 /// Each implementation is the unique one for its type and trait arguments,
 /// gives every associated type, and names for each runtime member a function
 /// whose signature is the member's (`Kernel.Program.implsOk`).
-fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
+/// The trait and implementation rules (`core.check.trait`), except for
+/// what a library checked when it was built: a default body or an
+/// implementation whose functions are all the library's (`checked`). An
+/// implementation of the program's own is still checked against every
+/// other, the library's included, for overlap.
+fn impls_ok(k: &Kernel<'_>, checked: &dyn Fn(&str) -> bool) -> Chk<()> {
     let p = k.program;
     // A default body is a function over `Self: I` and the trait's
     // parameters, then the member's own, with the member's signature.
     for t in &p.traits {
         for (m, f) in &t.defaults {
+            if checked(f) {
+                continue;
+            }
             (|| -> Chk<()> {
                 let Some(msig) = lookup(&t.members, m.as_str()) else {
                     fail!(
@@ -3411,6 +3424,9 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
         .map_err(|e| e.or_decl(&t.name))?;
     }
     for i in &p.impls {
+        if !i.members.is_empty() && i.members.iter().all(|(_, f)| checked(f)) {
+            continue;
+        }
         let owner = i
             .members
             .first()
@@ -3810,28 +3826,35 @@ pub fn prim_value(
         ArithOp as A, CmpOp as C, Intrinsic as I, OpMode::Overflowing, OpMode::Proved,
         OpMode::Wrapping,
     };
-    // The value `e` of a `W`-bit unsigned result, from `pf : e + 1 <= 2^W`.
+    // The value `e` of a `W`-bit unsigned result, from `pf : e + 1 <= 2^W`,
+    // `e` bound once by a `let` (its fit mentions it twice more): `pf` has
+    // no loose bound variables.
     let fitting = |w: u32, e: Tm, pf: Tm| -> Option<Tm> {
         let (domain, range) = super::kernel::int_parts(w, false).ok()?;
         let lim = pow2(w);
-        // `2^W - 1`, the largest value of the type.
         let below = nat(u128::MAX >> (128 - w.min(128)));
+        let e0 = Tm::Bound { i: 0 };
         let fits = apps(
             c("Nat.ble.sound", &[]),
             [
-                e.clone(),
+                e0.clone(),
                 below,
                 apps(
                     c("Nat.ble.complete", &[]),
-                    [app(c("Nat.succ", &[]), e.clone()), lim, pf],
+                    [app(c("Nat.succ", &[]), e0.clone()), lim, pf],
                 ),
             ],
         );
-        Some(apps(
-            c("PSigma.mk", &[1, 0]),
-            [embed(&domain), embed(&range), e, fits],
-        ))
+        Some(Tm::LetE {
+            ty: Box::new(c("Nat", &[])),
+            value: Box::new(e),
+            body: Box::new(apps(
+                c("PSigma.mk", &[1, 0]),
+                [embed(&domain), embed(&range), e0, fits],
+            )),
+        })
     };
+
     let exactly = |w: u32, e: Tm, pf: &str| fitting(w, e, var(pf));
     // `s mod 2^W`, which fits by `Nat.mod_lt` at `1 <= 2^W`, decided.
     let wrapped = |w: u32, s: Tm| -> Option<Tm> {
@@ -4500,8 +4523,10 @@ pub fn check_program_with(p: &Program, search: Option<&dyn Search>) -> Chk<super
 
 /// `check_program_with` on a program that adds declarations to a library
 /// already checked with its own (`core.syntax.decls`): the bodies of the
-/// functions `checked` names are not checked again. Admission, the
-/// implementations and every other body are.
+/// functions `checked` names, the default bodies they are, and the
+/// implementations whose functions they all are, are not checked again.
+/// Admission, the program's own implementations (against every other,
+/// for overlap) and every other body are.
 pub fn check_program_after(
     p: &Program,
     checked: &dyn Fn(&str) -> bool,
@@ -4587,7 +4612,7 @@ fn check_program_bodies(
         erased_bodies.push((name.as_str(), body));
     }
     erase::erased_acyclic(&p.traits, &p.impls, &erased_bodies)?;
-    impls_ok(&k)?;
+    impls_ok(&k, checked)?;
     for (name, (sig, body)) in &p.erased_fns {
         if let Some(body) = body
             && !checked(name)

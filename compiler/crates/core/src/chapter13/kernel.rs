@@ -684,6 +684,15 @@ impl Shape {
 }
 
 impl LogicalTy {
+    /// The shape of a snapshot type, also a defined variable's.
+    pub fn shape(&self) -> Option<&Shape> {
+        match self {
+            LogicalTy::Snap { s } => Some(s),
+            LogicalTy::Defined { r#type, .. } => r#type.shape(),
+            _ => None,
+        }
+    }
+
     pub fn subst(&self, s: &[(String, Tm)]) -> LogicalTy {
         match self {
             LogicalTy::Ty { r#type } => LogicalTy::Ty {
@@ -696,6 +705,10 @@ impl LogicalTy {
             },
             LogicalTy::Root { r } => LogicalTy::Root { r: *r },
             LogicalTy::None => LogicalTy::None,
+            LogicalTy::Defined { r#type, value } => LogicalTy::Defined {
+                r#type: std::sync::Arc::new(r#type.subst(s)),
+                value: std::sync::Arc::new(value.subst(s)),
+            },
         }
     }
 
@@ -706,6 +719,7 @@ impl LogicalTy {
             LogicalTy::Perm { indices, .. } => indices.iter().any(|t| t.any_var(p)),
             LogicalTy::Root { .. } => false,
             LogicalTy::None => false,
+            LogicalTy::Defined { r#type, value } => r#type.any_var(p) || value.any_var(p),
         }
     }
 
@@ -720,6 +734,10 @@ impl LogicalTy {
                 name: name.clone(),
                 indices: indices.iter().map(|t| t.fill(fs)).collect(),
             },
+            LogicalTy::Defined { r#type, value } => LogicalTy::Defined {
+                r#type: std::sync::Arc::new(r#type.fill(fs)),
+                value: std::sync::Arc::new(value.fill(fs)),
+            },
             t => t.clone(),
         }
     }
@@ -731,6 +749,10 @@ impl LogicalTy {
             LogicalTy::Ty { r#type } => r#type.holes_into(&mut out),
             LogicalTy::Snap { s } => s.holes_into(&mut out),
             LogicalTy::Perm { indices, .. } => indices.iter().for_each(|t| t.holes_into(&mut out)),
+            LogicalTy::Defined { r#type, value } => {
+                out.extend(r#type.holes());
+                value.holes_into(&mut out);
+            }
             _ => {}
         }
         out
@@ -893,7 +915,28 @@ pub struct Kernel<'p> {
     /// Shared by the kernels [`Kernel::scoped`] makes: the program's
     /// definitions are admitted once.
     env: Rc<RefCell<Result<CheckedLogicEnv, Unadmitted>>>,
+    /// The context of the last judgement, lowered, which `env` keeps
+    /// checked: shared with `env`.
+    tele: Rc<RefCell<Telescope>>,
     pub scope: Vec<TyParam>,
+}
+
+/// The logical context of the last judgement the kernel checked, lowered:
+/// the proof kernel keeps its entries checked
+/// ([`CheckedLogicEnv::set_telescope`]), and a judgement under a context
+/// sharing a prefix with it lowers and checks only the rest. The checker
+/// and the search check many judgements in one context that grows a
+/// variable at a time (each primitive result defined there); without this,
+/// each judgement lowered and checked every definition before it.
+#[derive(Default)]
+struct Telescope {
+    /// The context, entry by entry.
+    full: Vec<(String, LogicalTy)>,
+    /// The names of the entries whose types the kernel represents: those
+    /// it binds, outermost first.
+    names: Vec<String>,
+    /// For each entry of `full`, how many of `names` come before it.
+    before: Vec<usize>,
 }
 
 /// What deciding a type's classes needs: the declarations, the type
@@ -1337,6 +1380,7 @@ impl<'p> Kernel<'p> {
         Kernel {
             program,
             env: Rc::new(RefCell::new(admit(program))),
+            tele: Rc::default(),
             scope: vec![],
         }
     }
@@ -1347,6 +1391,7 @@ impl<'p> Kernel<'p> {
         Kernel {
             program,
             env: Rc::new(RefCell::new(admit_after(program, checked))),
+            tele: Rc::default(),
             scope: vec![],
         }
     }
@@ -1357,6 +1402,7 @@ impl<'p> Kernel<'p> {
         Kernel {
             program: self.program,
             env: Rc::clone(&self.env),
+            tele: Rc::clone(&self.tele),
             scope,
         }
     }
@@ -1967,13 +2013,72 @@ impl<'p> Kernel<'p> {
         }
     }
 
+    /// Run `f` with the proof kernel's kept telescope set to the scope's
+    /// context then `l`, lowered (`Kernel.telescope`): `f` is given that
+    /// context and the names bound, to lower its terms under. The prefix
+    /// shared with the last context is neither lowered nor checked again.
+    fn under<T>(
+        &self,
+        l: &[(String, LogicalTy)],
+        f: impl FnOnce(&[(String, LogicalTy)], &[String], &mut CheckedLogicEnv) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let inds = &self.program.inductives;
+        let scope = self.scope_context();
+        let wanted = scope.iter().chain(l);
+        let mut tele = self.tele.borrow_mut();
+        let tele = &mut *tele;
+        let p = tele
+            .full
+            .iter()
+            .zip(wanted.clone())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let keep = tele.before.get(p).copied().unwrap_or(tele.names.len());
+        tele.full.truncate(p);
+        tele.before.truncate(p);
+        tele.names.truncate(keep);
+        let mut more = vec![];
+        for (x, a) in wanted.skip(p) {
+            tele.before.push(tele.names.len());
+            tele.full.push((x.clone(), a.clone()));
+            // an entry is lowered under those before it, as `telescope`
+            if let Ok(t) = lower_ty(inds, &tele.full, &tele.names, &[], a) {
+                let value = match a {
+                    LogicalTy::Defined { value, .. } => {
+                        lower(inds, &tele.full, &tele.names, &[], value).ok()
+                    }
+                    _ => None,
+                };
+                tele.names.push(x.clone());
+                more.push((t, value));
+            }
+        }
+        let mut bad = false;
+        let result = self.with_env(|env| {
+            if let Err(why) = env.set_telescope(keep, &more) {
+                bad = true;
+                return Err(why);
+            }
+            f(&tele.full, &tele.names, env)
+        });
+        if bad {
+            // forget the context: the kernel kept only part of it
+            tele.full.truncate(p);
+            tele.before.truncate(p);
+            tele.names.truncate(keep);
+            let _ = self.with_env(|env| env.set_telescope(keep, &[]));
+        }
+        result
+    }
+
     /// `L |- t : A`, by the kernel.
     pub fn check(&self, l: &[(String, LogicalTy)], t: &Tm, a: &LogicalTy) -> Result<(), String> {
-        let l = [self.scope_context(), l.to_vec()].concat();
-        let (names, types) = telescope(&self.program.inductives, &l);
-        let term = lower(&self.program.inductives, &l, &names, &[], t)?;
-        let ty = lower_ty(&self.program.inductives, &l, &names, &[], a)?;
-        self.with_env(|env| env.check_in_context(&types, &term, &ty))
+        let inds = &self.program.inductives;
+        self.under(l, |l, names, env| {
+            let term = lower(inds, l, names, &[], t)?;
+            let ty = lower_ty(inds, l, names, &[], a)?;
+            env.check_here(&[], &term, &ty)
+        })
     }
 
     /// Two logical types are equal: permission types of one name whose
@@ -1985,9 +2090,14 @@ impl<'p> Kernel<'p> {
         a: &LogicalTy,
         b: &LogicalTy,
     ) -> Result<(), String> {
-        let l = [self.scope_context(), l.to_vec()].concat();
-        let (names, types) = telescope(&self.program.inductives, &l);
-        match (a, b) {
+        if let (LogicalTy::Root { r }, LogicalTy::Root { r: s }) = (a, b) {
+            if r != s {
+                return Err("different root permission types".into());
+            }
+            return Ok(());
+        }
+        let inds = &self.program.inductives;
+        self.under(l, |l, names, env| match (a, b) {
             (
                 LogicalTy::Perm {
                     name: n,
@@ -2003,37 +2113,29 @@ impl<'p> Kernel<'p> {
                 }
                 let is = is
                     .iter()
-                    .map(|t| lower(&self.program.inductives, &l, &names, &[], t))
+                    .map(|t| lower(inds, l, names, &[], t))
                     .collect::<Result<Vec<_>, _>>()?;
                 let js = js
                     .iter()
-                    .map(|t| lower(&self.program.inductives, &l, &names, &[], t))
+                    .map(|t| lower(inds, l, names, &[], t))
                     .collect::<Result<Vec<_>, _>>()?;
                 if is.len() != js.len() {
                     return Err("permission types with different numbers of indices".into());
                 }
                 for (i, j) in is.iter().zip(&js) {
-                    if i != j && !self.with_env(|env| env.equal_in_context(&types, i, j))? {
+                    if i != j && !env.equal_here(i, j)? {
                         return Err("the indices differ".into());
                     }
                 }
                 Ok(())
             }
-            (LogicalTy::Root { r }, LogicalTy::Root { r: s }) => {
-                if r != s {
-                    return Err("different root permission types".into());
-                }
-                Ok(())
-            }
             _ => {
-                let a = lower_ty(&self.program.inductives, &l, &names, &[], a)?;
-                let b = lower_ty(&self.program.inductives, &l, &names, &[], b)?;
+                let a = lower_ty(inds, l, names, &[], a)?;
+                let b = lower_ty(inds, l, names, &[], b)?;
                 let b = runtime_model::shift(&b, 1, 0)?;
-                let mut domains = types;
-                domains.push(a);
-                self.with_env(|env| env.check_in_context(&domains, &Term::Bound { index: 0 }, &b))
+                env.check_here(&[(a, None)], &Term::Bound { index: 0 }, &b)
             }
-        }
+        })
     }
 
     // -- `Logic` ----------------------------------------------------------
@@ -2057,20 +2159,19 @@ impl<'p> Kernel<'p> {
         if let Some(i) = candidates.iter().position(|u| *u == t) {
             return Some(i);
         }
-        let l = [self.scope_context(), l.to_vec()].concat();
-        let (names, types) = telescope(&self.program.inductives, &l);
-        let lowered = |t| lower(&self.program.inductives, &l, &names, &[], t);
-        let t = lowered(t).ok()?;
-        // a candidate the kernel does not represent is left out, by index
-        let (index, us): (Vec<usize>, Vec<Term>) = candidates
-            .iter()
-            .enumerate()
-            .filter_map(|(i, u)| Some((i, lowered(u).ok()?)))
-            .unzip();
-        let j = self
-            .with_env(|env| env.first_equal_in_context(&types, &t, &us))
-            .ok()??;
-        Some(index[j])
+        let inds = &self.program.inductives;
+        self.under(l, |l, names, env| {
+            let lowered = |t| lower(inds, l, names, &[], t);
+            let t = lowered(t)?;
+            // a candidate the kernel does not represent is left out, by index
+            let (index, us): (Vec<usize>, Vec<Term>) = candidates
+                .iter()
+                .enumerate()
+                .filter_map(|(i, u)| Some((i, lowered(u).ok()?)))
+                .unzip();
+            Ok(env.first_equal_here(&t, &us)?.map(|j| index[j]))
+        })
+        .ok()?
     }
 
     /// Two logical terms the kernel converts to each other.
@@ -2078,14 +2179,13 @@ impl<'p> Kernel<'p> {
         if t == u {
             return true;
         }
-        let l = [self.scope_context(), l.to_vec()].concat();
-        let (names, types) = telescope(&self.program.inductives, &l);
-        let lowered = |t| lower(&self.program.inductives, &l, &names, &[], t);
-        let (Ok(t), Ok(u)) = (lowered(t), lowered(u)) else {
-            return false;
-        };
-        self.with_env(|env| env.equal_in_context(&types, &t, &u))
-            .unwrap_or(false)
+        let inds = &self.program.inductives;
+        self.under(l, |l, names, env| {
+            let t = lower(inds, l, names, &[], t)?;
+            let u = lower(inds, l, names, &[], u)?;
+            env.equal_here(&t, &u)
+        })
+        .unwrap_or(false)
     }
 
     /// `t` with its head reduced by beta, let, iota and primitive steps,
@@ -2093,13 +2193,13 @@ impl<'p> Kernel<'p> {
     /// represent it or it is already in that form. A proof-search
     /// convenience: a proof of the result is checked against `t`.
     pub fn reduce_head(&self, l: &[(String, LogicalTy)], t: &Tm) -> Option<Tm> {
-        let l = [self.scope_context(), l.to_vec()].concat();
-        let (names, types) = telescope(&self.program.inductives, &l);
-        let lowered = lower(&self.program.inductives, &l, &names, &[], t).ok()?;
-        let w = self
-            .with_env(|env| env.whnf_opaque_in_context(&types, &lowered))
-            .ok()?;
-        (w != lowered).then(|| embed_named(&w, &names, 0))
+        let inds = &self.program.inductives;
+        self.under(l, |l, names, env| {
+            let lowered = lower(inds, l, names, &[], t)?;
+            let w = env.whnf_opaque_here(&lowered)?;
+            Ok((w != lowered).then(|| embed_named(&w, names, 0)))
+        })
+        .ok()?
     }
 
     /// The standard library's `pow` (language item `logic.pow`), where
@@ -2806,10 +2906,10 @@ fn shape_of(l: &[(String, LogicalTy)], bound: &[Option<Shape>], t: &Tm) -> Resul
             .and_then(|j| bound.len().checked_sub(j))
             .and_then(|j| bound[j].clone())
             .ok_or_else(|| "a bound variable that is not a described runtime value".to_string()),
-        Tm::Var { x } => match lookup(l, x.as_str()) {
-            Some(LogicalTy::Snap { s }) => Ok(s.clone()),
-            _ => Err(format!("{x} is not a described runtime value")),
-        },
+        Tm::Var { x } => lookup(l, x.as_str())
+            .and_then(LogicalTy::shape)
+            .cloned()
+            .ok_or_else(|| format!("{x} is not a described runtime value")),
         Tm::Field { t, f } => {
             let Shape::Record { fields, .. } = shape_of(l, bound, t)? else {
                 return Err(format!("a field {f} of a value that is not a struct"));
@@ -3336,22 +3436,8 @@ fn lower_ty(
         )),
         LogicalTy::Root { .. } => Err("a root permission type is not a type of the kernel".into()),
         LogicalTy::None => Err("a type that is not represented in the kernel logic".into()),
+        LogicalTy::Defined { r#type, .. } => lower_ty(inds, l, names, bound, r#type),
     }
-}
-
-/// The context as a telescope: the names bound, outermost first, and the type
-/// of each under those before it. A variable whose type does not lower is not
-/// bound.
-fn telescope(inds: &[Inductive], l: &[(String, LogicalTy)]) -> (Vec<String>, Vec<Term>) {
-    let mut names = vec![];
-    let mut types = vec![];
-    for (x, a) in l {
-        if let Ok(t) = lower_ty(inds, l, &names, &[], a) {
-            names.push(x.clone());
-            types.push(t);
-        }
-    }
-    (names, types)
 }
 
 /// The record shape of a tuple or a payload: its components named by

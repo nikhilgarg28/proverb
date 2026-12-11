@@ -167,6 +167,13 @@ pub enum LogicalTy {
         r: RootPerm,
     },
     None,
+    /// A defined variable's type and value, `v : A := t` (`core.ctx`).
+    /// Shared: the checker's state holds one for each primitive result
+    /// and is copied at each step.
+    Defined {
+        r#type: std::sync::Arc<LogicalTy>,
+        value: std::sync::Arc<Tm>,
+    },
 }
 
 /// The root permission types (`perm.root`, RFC 0003).

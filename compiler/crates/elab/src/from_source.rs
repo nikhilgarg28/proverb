@@ -272,8 +272,7 @@ fn made(m: &t::Macro, v: Value) -> Result<t::Made, String> {
 fn load_macro_code(
     macros: &typed_out::Macros,
     before: &[t::TypedDecl],
-    std: &[t::TypedDecl],
-    pointer_width: u32,
+    std_env: &Env,
     library: Option<&c::Program>,
     code: &mut dyn MacroCode,
     unproved: &mut Option<(u32, t::NodeId, String)>,
@@ -305,8 +304,7 @@ fn load_macro_code(
         .into_iter()
         .map(|(_, _, d)| d.map_err(|why| why.what))
         .collect::<Result<_, _>>()?;
-    let all: Vec<_> = program.iter().chain(std).cloned().collect();
-    let env = Env::of(pointer_width, &all);
+    let env = std_env.clone().with(&program);
     let (program, origins) = elaborate_program_after(&env, &program, library)
         .map_err(|e| format!("the code of a macro: {e}"))?;
     code.load(program).map_err(|rejected| {
@@ -327,23 +325,12 @@ fn load_macro_code(
     })
 }
 
-/// The typed trees of a program's own declarations, each use of a macro
-/// placed, and of the standard library's covered ones
+/// The typed trees of the standard library's covered declarations
 /// (`std_not_covered.txt` lists those left out).
-///
-/// A macro that has code of its own is run by `code`, once for each list
-/// of constant arguments its uses give: what it yields depends on nothing
-/// else, since its code cannot look into an argument that is code. The
-/// program run is the macros' own code and the declarations it reaches,
-/// elaborated after `library` the first time a use needs a run; a program
-/// whose macros are each one template runs nothing.
-fn trees(
+fn std_trees(
     resolved: &Resolved,
     checked: &proverb_types::Checked,
-    pointer_width: u32,
-    library: Option<&c::Program>,
-    code: &mut dyn MacroCode,
-) -> Result<(Vec<t::TypedDecl>, Vec<t::TypedDecl>), Stop> {
+) -> Result<Vec<proverb_typed::TypedDecl>, Stop> {
     let mut std = vec![];
     for (_, path, tree) in typed_out::emit_std_named(resolved, checked) {
         if crate::std_coverage::listed(&path).is_some() {
@@ -356,6 +343,38 @@ fn trees(
             stopped: Vec::new(),
         })?);
     }
+    Ok(std)
+}
+
+/// What elaboration knows of the standard library's covered declarations,
+/// built once with the library ([`std_library`]): a build extends it
+/// with its own declarations ([`Env::with`]) instead of building it again.
+pub fn std_env(
+    resolved: &Resolved,
+    checked: &proverb_types::Checked,
+    pointer_width: u32,
+) -> Result<Env, String> {
+    let std = std_trees(resolved, checked).map_err(|s| s.why)?;
+    Ok(Env::of(pointer_width, &std))
+}
+
+/// The typed trees of a program's own declarations, each use of a macro
+/// placed.
+///
+/// A macro that has code of its own is run by `code`, once for each list
+/// of constant arguments its uses give: what it yields depends on nothing
+/// else, since its code cannot look into an argument that is code. The
+/// program run is the macros' own code and the declarations it reaches,
+/// elaborated after `library` in the view `std_env` of the standard
+/// library, the first time a use needs a run; a program whose macros are
+/// each one template runs nothing.
+fn own_trees(
+    resolved: &Resolved,
+    checked: &proverb_types::Checked,
+    std_env: Option<&Env>,
+    library: Option<&c::Program>,
+    code: &mut dyn MacroCode,
+) -> Result<Vec<t::TypedDecl>, Stop> {
     let macros = typed_out::macros(resolved, checked);
     let mut named = typed_out::emit_unplaced(resolved, checked);
     // the declarations the macros' code may reach, as they are before
@@ -386,15 +405,10 @@ fn trees(
         if let Some(done) = &tried {
             return done.clone();
         }
-        let result = load_macro_code(
-            &macros,
-            &before,
-            &std,
-            pointer_width,
-            library,
-            code,
-            unproved,
-        );
+        let Some(std_env) = std_env else {
+            return Err("a macro that runs code of its own, where nothing can run it".into());
+        };
+        let result = load_macro_code(&macros, &before, std_env, library, code, unproved);
         tried = Some(result.clone());
         result
     };
@@ -443,7 +457,6 @@ fn trees(
         result
     };
     let failed = typed_out::place_macros(&macros, &mut named, &mut run);
-    drop(run);
     // every use whose macro's code ended without a result, by its file
     let stopped_uses: Vec<MacroStopped> = failed
         .iter()
@@ -478,7 +491,7 @@ fn trees(
             stopped: Vec::new(),
         });
     }
-    Ok((own, std))
+    Ok(own)
 }
 
 fn elaboration_stop(e: crate::from_typed::Unsupported) -> Stop {
@@ -500,8 +513,7 @@ pub fn std_library(
     checked: &proverb_types::Checked,
     pointer_width: u32,
 ) -> Result<c::Program, String> {
-    let (_, std) =
-        trees(resolved, checked, pointer_width, None, &mut NoMacroCode).map_err(|s| s.why)?;
+    let std = std_trees(resolved, checked).map_err(|s| s.why)?;
     let env = Env::of(pointer_width, &std);
     let (program, _) = elaborate_program_with_origins(&env, &std)
         .map_err(|e| format!("the standard library does not elaborate: {e}"))?;
@@ -512,16 +524,17 @@ pub fn std_library(
 }
 
 /// [`chapter13_program`] against `library`, the standard library as
-/// [`std_library`] made it: only the program's own declarations are
-/// elaborated, and they follow the library. Check the result with
+/// [`std_library`] made it, and `std_env`, its view as [`std_env`] made
+/// it: only the program's own declarations are elaborated, and they
+/// follow the library. Check the result with
 /// [`c::check::check_program_after`], naming the library's functions.
 pub fn chapter13_program_after(
     resolved: &Resolved,
     checked: &proverb_types::Checked,
-    pointer_width: u32,
+    std_env: &Env,
     library: &c::Program,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
-    chapter13_program_running(resolved, checked, pointer_width, library, &mut NoMacroCode)
+    chapter13_program_running(resolved, checked, std_env, library, &mut NoMacroCode)
 }
 
 /// [`chapter13_program_after`], with what runs the code of the program's
@@ -529,13 +542,12 @@ pub fn chapter13_program_after(
 pub fn chapter13_program_running(
     resolved: &Resolved,
     checked: &proverb_types::Checked,
-    pointer_width: u32,
+    std_env: &Env,
     library: &c::Program,
     code: &mut dyn MacroCode,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
-    let (own, std) = trees(resolved, checked, pointer_width, Some(library), code)?;
-    let all: Vec<_> = own.iter().chain(&std).cloned().collect();
-    let env = Env::of(pointer_width, &all);
+    let own = own_trees(resolved, checked, Some(std_env), Some(library), code)?;
+    let env = std_env.clone().with(&own);
     elaborate_program_after(&env, &own, library).map_err(elaboration_stop)
 }
 
@@ -764,6 +776,37 @@ fn uses_only_covered(
         }
         if !changed {
             break;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A library's view extended with a program's declarations is the view
+    /// of both together.
+    #[test]
+    fn the_library_view_extended_is_the_whole_view() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../testkit/tests/source-runs/");
+        for name in [
+            "size-int-impls.prvb",
+            "where-bound-call.prvb",
+            "where-bounds.prvb",
+            "member-models.prvb",
+        ] {
+            let text = std::fs::read_to_string(format!("{dir}{name}")).expect("the program reads");
+            let resolved =
+                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&text));
+            let checked = proverb_types::check_with_locals(&resolved, 1);
+            let own =
+                own_trees(&resolved, &checked, None, None, &mut NoMacroCode).expect("typed trees");
+            let std = std_trees(&resolved, &checked).expect("typed trees");
+            let all: Vec<_> = std.iter().chain(&own).cloned().collect();
+            assert!(
+                Env::of(64, &std).with(&own) == Env::of(64, &all),
+                "{name}: the extended view differs"
+            );
         }
     }
 }

@@ -5,7 +5,9 @@
 //! statement (`Program::stored_library`). A chapter 13 build loads it,
 //! admits its definitions without checking them again and checks only its
 //! own declarations against it, so no build checks the standard library
-//! again.
+//! again. Beside it the library keeps elaboration's view of its
+//! declarations, which a build extends with its own instead of building
+//! it again from the library's source.
 //!
 //! The stored library names the compiler that made it (a digest of the
 //! executable): one made by another compiler is refused, never used.
@@ -45,8 +47,14 @@ fn missing(why: &str) -> Failure {
     )
 }
 
+/// A stored library: the checked program and elaboration's view of it.
+pub struct Library {
+    pub program: c::Program,
+    pub env: proverb_elab::from_typed::Env,
+}
+
 /// The checked standard library for a target with pointers of `width` bits.
-pub fn load(width: u32) -> Result<c::Program> {
+pub fn load(width: u32) -> Result<Library> {
     if !WIDTHS.contains(&width) {
         return Err(Failure::new(
             903,
@@ -67,19 +75,19 @@ pub fn load(width: u32) -> Result<c::Program> {
     read_program(program).ok_or_else(|| missing("is damaged"))
 }
 
-/// A stored program. Proof terms nest far deeper than JSON readers allow by
+/// A stored library. Proof terms nest far deeper than JSON readers allow by
 /// default, so the depth limit is off and the reading thread gets the
 /// stack the nesting needs.
-fn read_program(json: &[u8]) -> Option<c::Program> {
+fn read_program(json: &[u8]) -> Option<Library> {
     std::thread::scope(|s| {
         std::thread::Builder::new()
             .stack_size(1 << 30)
             .spawn_scoped(s, || {
                 let mut de = serde_json::Deserializer::from_slice(json);
                 de.disable_recursion_limit();
-                let program = serde::Deserialize::deserialize(&mut de).ok()?;
+                let (program, env) = serde::Deserialize::deserialize(&mut de).ok()?;
                 de.end().ok()?;
-                Some(program)
+                Some(Library { program, env })
             })
             .ok()?
             .join()
@@ -136,8 +144,15 @@ pub fn command(args: &[String]) -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
+        let env = match proverb_elab::from_source::std_env(&resolved, &checked, width) {
+            Ok(env) => env,
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
         let mut bytes = compiler.to_vec();
-        serde_json::to_writer(&mut bytes, &library).expect("a program serializes");
+        serde_json::to_writer(&mut bytes, &(&library, &env)).expect("a library serializes");
         let path = dir.join(format!("std-{width}.core"));
         // Written whole, then moved in place, so a build never reads half.
         let part = path.with_extension("part");
