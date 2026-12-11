@@ -1,0 +1,15 @@
+{
+  "question": "May the name of a tuple struct with runtime fields only be passed as a function?",
+  "spec": [
+    "types.struct.tuple.constructor"
+  ],
+  "rfc": "0025",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "struct Meters(u32);\n\nfn apply(x: u32, f: fn(u32) -> Meters) -> Meters { f(x) }\n\nfn run() -> Meters { apply(3u32, Meters) }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0025 tuple-struct grammar is not implemented; this is paper source."
+  },
+  "issue": "tuple-structs"
+}

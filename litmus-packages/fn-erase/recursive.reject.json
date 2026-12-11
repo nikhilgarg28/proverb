@@ -1,0 +1,17 @@
+{
+  "question": "Is a marked function that calls itself rejected, so that it cannot mint a deed by never returning?",
+  "spec": [
+    "fn.erase.body",
+    "core.check.erase"
+  ],
+  "rfc": "0023",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::perm::{Asset, Charter, Deed};\n\n#[attr(Erase)]\nfn forge<C: ?Discard + Charter, x: Asset<C>, a: C>()\n    gives(Deed<C>(x, a))\n{\n    forge<C, x, a>()\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "an erased function is not recursive"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "question": "Is a parenthesised list that mixes types and named entries rejected?",
+  "spec": [
+    "types.struct.tuple"
+  ],
+  "rfc": "0025",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "struct Mixed(u32, n: Nat);\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0025 tuple-struct grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "a record with indices is a permission, declared with `perm`"
+  }
+}

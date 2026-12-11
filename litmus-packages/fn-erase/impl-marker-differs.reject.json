@@ -1,0 +1,16 @@
+{
+  "question": "Is an implementation that is not marked rejected when the trait member it implements is marked?",
+  "spec": [
+    "fn.erase"
+  ],
+  "rfc": "0023",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::class::Logical;\n\ntrait Burn: Logical {\n    #[attr(Erase)]\n    fn burn(x: Self);\n}\n\nimpl Burn for () {\n    fn burn(x: Self) {}\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "an implementation of an erased member is erased"
+  }
+}

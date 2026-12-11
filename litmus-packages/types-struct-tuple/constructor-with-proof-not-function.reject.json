@@ -1,0 +1,18 @@
+{
+  "question": "May the name of a tuple struct with a proof field be passed as a function?",
+  "spec": [
+    "types.struct.tuple.constructor"
+  ],
+  "rfc": "0025",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "struct Nonzero<const N: usize>(u32, @(N > 0));\n\nfn apply(x: u32, f: fn(u32) -> Nonzero<4>) -> Nonzero<4> { f(x) }\n\nfn run() -> Nonzero<4> { apply(3u32, Nonzero) }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0025 tuple-struct grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Nonzero` holds a proof in field 1, so it is not a function"
+  }
+}

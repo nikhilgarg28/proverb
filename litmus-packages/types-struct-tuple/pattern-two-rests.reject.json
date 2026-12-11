@@ -1,0 +1,18 @@
+{
+  "question": "May a tuple struct pattern use `..` twice?",
+  "spec": [
+    "types.struct.tuple.pattern"
+  ],
+  "rfc": "0025",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "struct Triple(u16, u16, u16);\n\nfn mid(t: Triple) -> u16 {\n    let Triple(.., b, ..) = t;\n    b\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0025 tuple-struct grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`..` appears once in a pattern"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "question": "May a tuple struct be taken apart by a pattern, in let and in match?",
+  "spec": [
+    "types.struct.tuple.pattern"
+  ],
+  "rfc": "0025",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "struct Pair(u16, bool);\nstruct Wrap<T>(T);\n\nfn first(p: Pair) -> u16 {\n    let Pair(a, _) = p;\n    a\n}\n\nfn unwrap_or_zero(w: Wrap<Option<u32>>) -> u32 {\n    match w {\n        Wrap(Some(n)) => n,\n        Wrap(None) => 0u32,\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0025 tuple-struct grammar is not implemented; this is paper source."
+  }
+}

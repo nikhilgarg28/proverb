@@ -1,0 +1,16 @@
+{
+  "question": "Is a permission record opened twice rejected, since open consumes it?",
+  "spec": [
+    "fn.erase.generated"
+  ],
+  "rfc": "0023",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::perm::{Asset, Charter, Deed};\n\n#[derive(Logical)]\nstruct Credits { n: Nat }\n\nimpl Charter for Credits { .. }\n\nperm Budget(pool: Asset<Credits>) {\n    left: Nat,\n    deed: Deed<Credits>(pool, Credits { n: left }),\n}\n\n#[attr(Erase)]\nfn twice<pool: Asset<Credits>>()\n    needs(Budget(pool))\n{\n    Budget::open();\n    Budget::open();\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "no permission"
+  }
+}

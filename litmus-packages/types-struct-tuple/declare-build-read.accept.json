@@ -1,0 +1,15 @@
+{
+  "question": "May a struct have positional fields, built by its name and read by position?",
+  "spec": [
+    "types.struct.tuple",
+    "types.struct.tuple.literal"
+  ],
+  "rfc": "0025",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "struct Pair(u16, bool);\n\nfn flip(p: Pair) -> Pair {\n    Pair(p.0, !p.1)\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0025 tuple-struct grammar is not implemented; this is paper source."
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "question": "Must a tuple struct pattern name every field or use `..`?",
+  "spec": [
+    "types.struct.tuple.pattern"
+  ],
+  "rfc": "0025",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "struct Pair(u16, bool);\n\nfn first(p: Pair) -> u16 {\n    let Pair(a) = p;\n    a\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0025 tuple-struct grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Pair` has 2 fields; the pattern names 1 and has no `..`"
+  }
+}

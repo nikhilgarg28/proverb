@@ -1,0 +1,13 @@
+{
+  "question": "May a marked function call an erased function declared before it?",
+  "spec": [
+    "fn.erase.body",
+    "core.check.erase"
+  ],
+  "rfc": "0023",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::perm::{Asset, Charter, Deed};\n\n#[attr(Erase)]\nfn halves<C: ?Discard + Charter, x: Asset<C>>(a: C, b: C)\n    needs(Deed<C>(x, C::join(a, b)))\n    gives(Deed<C>(x, a), Deed<C>(x, b))\n{\n    Deed::split(a, b);\n}\n\n#[attr(Erase)]\nfn quarters<C: ?Discard + Charter, x: Asset<C>>(a: C, b: C, c: C, d: C)\n    needs(Deed<C>(x, C::join(C::join(a, b), C::join(c, d))))\n    gives(Deed<C>(x, C::join(a, b)), Deed<C>(x, c), Deed<C>(x, d))\n{\n    halves(C::join(a, b), C::join(c, d));\n    halves(c, d);\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  }
+}

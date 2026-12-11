@@ -1,0 +1,16 @@
+{
+  "question": "Is a marked function whose body loops rejected?",
+  "spec": [
+    "fn.erase.body"
+  ],
+  "rfc": "0023",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::perm::{Asset, Charter, Deed};\n\n#[attr(Erase)]\nfn spin<C: ?Discard + Charter, x: Asset<C>, a: C>()\n    needs(&Deed<C>(x, a))\n{\n    loop {}\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "the body of an erased function has no loop"
+  }
+}

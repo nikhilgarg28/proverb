@@ -1,0 +1,17 @@
+{
+  "question": "Is a struct with named entries in parentheses still a permission record?",
+  "spec": [
+    "types.struct.tuple",
+    "perm.record"
+  ],
+  "rfc": "0025",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "struct Seat(row: Nat) { held: Nat }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "stage": "syntax",
+    "contains": "a record with indices is a permission, declared with `perm`"
+  }
+}
