@@ -3,6 +3,6 @@ use std::lifetime::Lifetime as Key;
 logic fn keep<k: Key>(other: Key) -> Key { k }
 
 logic fn law(k: Key, other: Key) -> @(keep<k>(other) === k) {
-    rewrite keep<k>(other) => k using unfold!(keep<k>(other));
+    rewrite keep<k>(other) => k using prove!(keep<k>(other) === unfold!(keep<k>(other)));
     _
 }

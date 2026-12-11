@@ -23,12 +23,12 @@ impl Charter for Alternate {
     }
     logic fn valid_part(a: Self, b: Self, v: @(Self::valid(Self::join(a, b))))
         -> @(Self::valid(a)) {
-        rewrite Self::valid(Self::join(a, b)) => (1 === 1) using unfold!(Self::valid(Self::join(a, b)));
-        rewrite Self::valid(a) => (1 === 1) using unfold!(Self::valid(a));
+        rewrite Self::valid(Self::join(a, b)) => (1 === 1) using prove!(Self::valid(Self::join(a, b)) === unfold!(Self::valid(Self::join(a, b))));
+        rewrite Self::valid(a) => (1 === 1) using prove!(Self::valid(a) === unfold!(Self::valid(a)));
         v
     }
     logic fn valid_empty() -> @(Self::valid(Self::empty())) {
-        rewrite Self::valid(Self::empty()) => (1 === 1) using unfold!(Self::valid(Self::empty()));
+        rewrite Self::valid(Self::empty()) => (1 === 1) using prove!(Self::valid(Self::empty()) === unfold!(Self::valid(Self::empty())));
         _
     }
 }

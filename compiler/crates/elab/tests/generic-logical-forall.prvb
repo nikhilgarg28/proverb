@@ -10,7 +10,7 @@ logic fn apply_implication(n:Nat,h:@(forall |x:Nat| x === 0 ==> x <= 0))->@(n ==
 logic fn models<T:?Discard>()->@(forall |x:ModelOf<T>| x === x) { |x| _ }
 logic fn pred(n:Nat)->Prop { n === n }
 logic fn export_predicates()->@(forall |x:Nat| pred(x)) {
-    |x| { rewrite pred(x) => (x === x) using unfold!(pred(x)); _ }
+    |x| { rewrite pred(x) => (x === x) using prove!(pred(x) === unfold!(pred(x))); _ }
 }
 logic fn use_pred(n:Nat,h:@(forall |x:Nat| pred(x)))->@(pred(n)) { h(n) }
 #[derive(Copy)] struct Pair { a:u32,b:u32 }
@@ -28,7 +28,7 @@ trait Facts {
 impl Facts for u32 {
     logic fn p(n:Nat)->Prop { n === n }
     logic fn all()->@(forall |i:Nat| Self::p(i)) {
-        |n| { rewrite Self::p(n) => (n === n) using unfold!(Self::p(n)); _ }
+        |n| { rewrite Self::p(n) => (n === n) using prove!(Self::p(n) === unfold!(Self::p(n))); _ }
     }
 }
 logic fn use_all<T:Facts>(n:Nat)->@(T::p(n)) { T::all()(n) }

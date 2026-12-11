@@ -1,14 +1,14 @@
 use std::logical::ModelOf;
 logic fn same<A: Logical + Copy>(a:A,b:A)->Prop { a === b }
 fn identity<T: ?Discard>(x:T)->(r:T) gives(@(same<ModelOf<T>>(x,r))) {
-    rewrite same<ModelOf<T>>(x,x) => (x === x) using unfold!(same<ModelOf<T>>(x,x));
+    rewrite same<ModelOf<T>>(x,x) => (x === x) using prove!(same<ModelOf<T>>(x,x) === unfold!(same<ModelOf<T>>(x,x)));
     x
 }
 fn nested<T: Copy>(x:T,y:T,a:bool,b:bool)->T {
     let first = if a { x } else { y };
     let old = first;
     let h: @(same<ModelOf<T>>(old,old)) = {
-        rewrite same<ModelOf<T>>(old,old) => (old === old) using unfold!(same<ModelOf<T>>(old,old));
+        rewrite same<ModelOf<T>>(old,old) => (old === old) using prove!(same<ModelOf<T>>(old,old) === unfold!(same<ModelOf<T>>(old,old)));
         _
     };
     let second = if b {
