@@ -1,0 +1,17 @@
+{
+  "question": "Is size_of of a tuple whose second wrapper instantiation holds an incomplete module's struct rejected?",
+  "spec": [
+    "mod.spec.complete",
+    "mod.spec.fields"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m { pub struct S { .. } }\npub struct Wrap<T> { pub value: T }\npub const BYTES: usize = size_of<(Wrap<u32>, Wrap<m::S>)>();\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`m` has no implementation"
+  }
+}

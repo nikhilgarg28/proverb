@@ -1,0 +1,16 @@
+{
+  "question": "Is an open struct whose implementation drops the spec's const default rejected?",
+  "spec": [
+    "mod.spec.fields"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m { pub struct S<const N: usize = 4> { .. } }\nimpl mod m { struct S<const N: usize> { value: [u8; N] } }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "the declaration of `S` differs from the spec"
+  }
+}
