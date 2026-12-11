@@ -331,23 +331,41 @@ pub(super) fn quotients(t: &c::Tm) -> Vec<(c::Tm, c::Tm)> {
 }
 
 /// What `a % m` and `a / m` on `Nat` give, as `(proposition, proof)`: the
-/// remainder is below a positive divisor, and `a = (a / m) * m + a % m`,
-/// by the prelude's `Nat.mod_lt` and `Nat.div_mod_eq`.
+/// remainder is below a positive divisor (outright when the divisor is a
+/// positive numeral), and `a = (a / m) * m + a % m`, by the prelude's
+/// `Nat.mod_lt` and `Nat.div_mod_eq`.
 pub(super) fn quotient_gives(a: &c::Tm, m: &c::Tm) -> [(c::Tm, c::Tm); 2] {
     let r = k::nat_op("Nat.mod", a.clone(), m.clone());
     let q = k::nat_op("Nat.div", a.clone(), m.clone());
-    let below = pi(
-        k::nat_le(c::Tm::Nat { n: "1".into() }, m.clone()),
-        k::nat_lt(r.clone(), m.clone()),
-    );
+    let one = c::Tm::Nat { n: "1".into() };
+    // A positive numeral divisor: the fact holds outright, its premise
+    // `1 <= m` decided by the kernel (`Nat.ble.sound 1 m rfl`).
+    let positive = matches!(m, c::Tm::Nat { n } if n.bytes().any(|b| b != b'0'));
+    let below = if positive {
+        k::nat_lt(r.clone(), m.clone())
+    } else {
+        pi(k::nat_le(one.clone(), m.clone()), k::nat_lt(r.clone(), m.clone()))
+    };
     let split = k::eq(
         k::c("Nat", &[]),
         a.clone(),
         k::nat_op("Nat.add", k::nat_op("Nat.mul", q, m.clone()), r),
     );
     let lemma = |name: &str| k::apps(k::c(name, &[]), [a.clone(), m.clone()]);
+    let below_proof = if positive {
+        let decided = k::apps(
+            k::c("Eq.refl", &[1]),
+            [k::bool_ty(), k::c("Bool.true", &[])],
+        );
+        k::app(
+            lemma("Nat.mod_lt"),
+            k::apps(k::c("Nat.ble.sound", &[]), [one, m.clone(), decided]),
+        )
+    } else {
+        lemma("Nat.mod_lt")
+    };
     [
-        (below, lemma("Nat.mod_lt")),
+        (below, below_proof),
         (split, lemma("Nat.div_mod_eq")),
     ]
 }
