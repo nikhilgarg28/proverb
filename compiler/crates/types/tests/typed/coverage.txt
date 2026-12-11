@@ -1,5 +1,5 @@
-trees: 380
-26: a type this stage does not check yet
+trees: 383
+23: a type this stage does not check yet
 11: an operator on a type that is not primitive
 8: a call this stage did not resolve to a function
 5: a value whose model is not computed yet
