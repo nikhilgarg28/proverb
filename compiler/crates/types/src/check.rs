@@ -1444,6 +1444,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
             }
             Kind::Std(s, l) if list(self, l).is_empty() => s.name().to_string(),
+            // a permission, as it is written: `Alive(k)`
+            Kind::Std(Std::Alive, l) => format!("Alive({})", list(self, l).join(", ")),
             Kind::Std(s, l) => format!("{}<{}>", s.name(), list(self, l).join(", ")),
             Kind::Nat => "Nat".to_string(),
             Kind::LogicInt => "Int".to_string(),
