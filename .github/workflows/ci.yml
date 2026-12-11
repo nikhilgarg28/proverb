@@ -79,9 +79,10 @@ jobs:
       - name: The model's litmus and random programs
         working-directory: ${{ steps.validation.outputs.root }}/lean
         run: lake build litmus && ./.lake/build/bin/litmus
-      - name: The chapter 13 checker over the proof kernel
+      # Compiled, built in parallel and cached by lake; listed in lakefile.toml.
+      - name: The model's tests
         working-directory: ${{ steps.validation.outputs.root }}/lean
-        run: lake env lean --run CoreSpecKernelTests.lean
+        run: python3 run-tests.py
       - name: Exported programs are up to date
         working-directory: ${{ steps.validation.outputs.root }}/lean
         run: |
@@ -98,14 +99,7 @@ jobs:
         working-directory: ${{ steps.validation.outputs.root }}
         run: |
           (cd lean && lake build Proverb.ProofLoopSource Proverb.ProofLoopExit)
-          (cd lean && lake build proof-kernel proof-plan proof-control proof-loop source-fact-scope && lake env lean ProofPlanAdapterTests.lean && lake env lean --run TypedPostconditionPlanTests.lean && lake env lean --run ProofControlTests.lean && lake env lean ProofControlAdapterTests.lean && lake build Proverb.ProofCaptured && lake env lean --run ProofJoinTests.lean && lake env lean --run ProofCapturedTests.lean && lake env lean --run ProofConditionalExportTests.lean && lake env lean SourceFactScopeTests.lean && lake env lean SourceFactScopeAdapterTests.lean && lake env lean SourceFactScopeGenericTests.lean)
-          (cd lean && lake env lean --run TypedRequirementTests.lean)
-          (cd lean && lake env lean --run ProofSignedModelTests.lean && lake env lean --run RuntimeModelTests.lean && lake env lean --run RuntimeModelCoreTests.lean && lake env lean --run AggregateModelTests.lean && lake env lean --run EnumModelTests.lean && lake env lean --run EnumModelCoreTests.lean && lake env lean --run EnumBranchTests.lean && lake env lean --run EnumMatchTests.lean && lake env lean --run EnumMatchCoreTests.lean && lake env lean --run BorrowedCaseTests.lean && lake env lean --run EnumMatchGuardTests.lean && lake env lean --run EnumLoopTests.lean && lake env lean --run EnumLoopGuardTests.lean && lake env lean --run EnumArmTransportTests.lean && lake env lean --run EnumJoinTests.lean && lake env lean --run ProofContextTests.lean && lake env lean --run ProofLoopTests.lean && lake env lean --run ProofLoopTraceTests.lean && lake env lean --run ProofLoopSourceTests.lean && lake env lean --run ProofLoopCarryTests.lean && lake env lean --run ProofLoopExitTests.lean && lake build Proverb.ProofLoopHead Proverb.ProofLoopSharedExit Proverb.ProofLoopCondition && lake env lean --run ProofLoopHeadTests.lean && lake env lean --run ProofLoopSharedExitTests.lean && lake env lean --run ProofLoopConditionTests.lean && lake env lean ProofLoopAdapterTests.lean)
-          (cd lean && lake env lean --run LogicalIfTests.lean && lake build Proverb.LogicalEnumElimination && lake env lean --run LogicalEnumTests.lean && lake env lean --run LogicalForallTests.lean && lake env lean --run LogicalDefaultTotalityTests.lean && lake env lean --run LogicalDefaultCyclesTests.lean && lake env lean --run LogicalHelperCyclesTests.lean)
-          (cd lean && lake env lean --run GenericOverwriteTests.lean && lake env lean --run ExplicitModelTests.lean)
-          (cd lean && lake build Proverb.PropCases && lake env lean --run PropCasesTests.lean)
-          (cd lean && lake build Proverb.PropositionFixedPoint && lake env lean PropositionFixedPointTests.lean)
-          (cd lean && lake build Proverb.IntegerSnapshot && lake env lean IntegerSnapshotTests.lean)
+          (cd lean && lake build proof-kernel proof-plan proof-control proof-loop source-fact-scope)
           cd compiler
           cargo xtask diff-proof-loop --fuzz 1200
           cargo xtask diff-proof --fuzz 2000
@@ -116,7 +110,6 @@ jobs:
         working-directory: ${{ steps.validation.outputs.root }}
         run: |
           (cd lean && lake build reference)
-          (cd lean && lake build Reference.TypeDecisionsTests Reference.GenericCallsTests && lake env lean Reference/LetDivergenceTests.lean)
           cd compiler
           cargo xtask lean-compare parse
           cargo xtask lean-compare configuration
