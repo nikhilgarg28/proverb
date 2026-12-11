@@ -1,0 +1,15 @@
+{
+  "question": "Is a trait value rejected where a type implementing its bound is expected?",
+  "spec": [
+    "gen.any.no-impl"
+  ],
+  "rfc": "0012",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\ntype AnyShow = Any<|S: Show| -> Box<S>>;\n\nfn show_all<X: Show>(x: &X) -> u32 { x.show() }\n\nfn bad(d: &AnyShow) -> u32 { show_all(&d) }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "does not implement `Show`"
+  }
+}

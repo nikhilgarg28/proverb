@@ -23,7 +23,7 @@ impl Place {
     fn map(&mut self, m: &Map<'_>) {
         match self {
             Place::Loc { .. } | Place::Stat { .. } => {}
-            Place::Field { p, .. } | Place::Payload { p, .. } => p.map(m),
+            Place::Field { p, .. } | Place::Payload { p, .. } | Place::AnyPayload { p } => p.map(m),
             Place::Elem { p, index, proof } => {
                 p.map(m);
                 index.map(m);
@@ -95,6 +95,10 @@ impl RVal {
                 elems.iter_mut().for_each(|o| o.map(m))
             }
             RVal::Len { p } => p.map(m),
+            RVal::AnyMk { logical, o, .. } => {
+                terms(logical, m);
+                o.map(m)
+            }
         }
     }
 }
@@ -174,6 +178,14 @@ impl Stmt {
                 Stmt::Enter { f, rest, .. } => {
                     terms(&mut f.indices, m);
                     rest
+                }
+                Stmt::AnyHold { logical, rest, .. } => {
+                    terms(logical, m);
+                    rest
+                }
+                Stmt::OpenAny { p, body, .. } => {
+                    p.map(m);
+                    body
                 }
                 Stmt::Join {
                     params, body, rest, ..

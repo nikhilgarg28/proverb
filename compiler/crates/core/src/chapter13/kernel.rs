@@ -812,6 +812,21 @@ impl Ty {
                 .cloned()
                 .unwrap_or_else(|| self.clone()),
             Ty::Logical { ty } => Ty::Logical { ty: ty.subst(s) },
+            Ty::Any {
+                binders,
+                logicals,
+                body,
+            } => Ty::Any {
+                binders: binders
+                    .iter()
+                    .map(|(bounds, d)| {
+                        let bounds = bounds.iter().map(|(i, args)| (i.clone(), all(args)));
+                        (bounds.collect(), *d)
+                    })
+                    .collect(),
+                logicals: logicals.iter().map(|a| a.subst(s)).collect(),
+                body: one(body),
+            },
             _ => self.clone(),
         }
     }
@@ -822,7 +837,12 @@ impl Ty {
 
     /// A value of the type is copied by a read (`core.check.copy`).
     pub fn is_logical(&self) -> bool {
-        matches!(self, Ty::Logical { .. })
+        match self {
+            Ty::Logical { .. } => true,
+            // a logical trait value type (`core.any.held`)
+            Ty::Any { body, .. } => matches!(**body, Ty::Logical { .. }),
+            _ => false,
+        }
     }
 }
 
@@ -920,6 +940,9 @@ pub struct Kernel<'p> {
     /// Shared by the kernels [`Kernel::scoped`] makes: the program's
     /// definitions are admitted once.
     env: Rc<RefCell<Result<CheckedLogicEnv, Unadmitted>>>,
+    /// Which parameters each struct and enum holds inline, found when a
+    /// trait value type first asks (`core.any.type`).
+    held: Rc<std::cell::OnceCell<super::founded::Held>>,
     /// The context of the last judgement, lowered, which `env` keeps
     /// checked: shared with `env`.
     tele: Rc<RefCell<Telescope>>,
@@ -1019,6 +1042,17 @@ fn copy_fuel(c: &Classes, fuel: u32, t: &Ty) -> bool {
         Ty::Tuple { elems } => elems.iter().all(copy),
         Ty::Array { elem, .. } => copy(&elem),
         Ty::Param { name } => c.param_copy(&name),
+        Ty::Any { binders, body, .. } => {
+            let scope = super::any::in_any(c.scope, &binders);
+            copy_fuel(
+                &Classes {
+                    scope: &scope,
+                    ..*c
+                },
+                n,
+                &body,
+            )
+        }
         Ty::Named { name, args, .. } => c
             .parts(&name, &args)
             .is_some_and(|(us, _, declared)| declared && us.iter().all(copy)),
@@ -1047,6 +1081,17 @@ fn plain_fuel(c: &Classes, fuel: u32, t: &Ty) -> bool {
         } => false,
         Ty::Logical { .. } => true,
         Ty::Param { name } => c.param_copy(&name),
+        Ty::Any { binders, body, .. } => {
+            let scope = super::any::in_any(c.scope, &binders);
+            plain_fuel(
+                &Classes {
+                    scope: &scope,
+                    ..*c
+                },
+                n,
+                &body,
+            )
+        }
         Ty::Named { name, args, .. } => c
             .parts(&name, &args)
             .is_some_and(|(us, declared, _)| declared && us.iter().all(plain)),
@@ -1554,6 +1599,7 @@ impl<'p> Kernel<'p> {
         Kernel {
             program,
             env: Rc::new(RefCell::new(admit(program))),
+            held: Rc::default(),
             tele: Rc::default(),
             scope: vec![],
         }
@@ -1565,9 +1611,28 @@ impl<'p> Kernel<'p> {
         Kernel {
             program,
             env: Rc::new(RefCell::new(admit_after(program, checked))),
+            held: Rc::default(),
             tele: Rc::default(),
             scope: vec![],
         }
+    }
+
+    pub(super) fn held_params(&self) -> &super::founded::Held {
+        self.held
+            .get_or_init(|| super::founded::held_params(self.program))
+    }
+
+    /// The logical variables a type parameter of that name with those
+    /// bounds brings into `L` (`core.check.trait`): what `open` adds for
+    /// each type it binds (`core.any.kernel`).
+    pub fn type_var_context(&self, v: &str, bounds: Vec<Bound>) -> Vec<(String, LogicalTy)> {
+        self.scoped(vec![TyParam {
+            name: v.to_string(),
+            bounds,
+            maybe_linear: false,
+            copy: false,
+        }])
+        .scope_context()
     }
 
     /// This kernel under the type parameters `scope`: the same admitted
@@ -1576,6 +1641,7 @@ impl<'p> Kernel<'p> {
         Kernel {
             program: self.program,
             env: Rc::clone(&self.env),
+            held: Rc::clone(&self.held),
             tele: Rc::clone(&self.tele),
             scope,
         }
@@ -1679,6 +1745,15 @@ impl<'p> Kernel<'p> {
             Ty::ExternFn { params, ret } => Ty::ExternFn {
                 params: all(params),
                 ret: Box::new(self.norm_ty(ret)),
+            },
+            Ty::Any {
+                binders,
+                logicals,
+                body,
+            } => Ty::Any {
+                binders: binders.clone(),
+                logicals: logicals.clone(),
+                body: Box::new(self.norm_ty(body)),
             },
             Ty::Assoc {
                 r#trait,
@@ -2003,6 +2078,9 @@ impl<'p> Kernel<'p> {
                 },
                 u => self.shape_of_ty_fuel(fuel - 1, &u),
             },
+            Ty::Any { .. } if t.is_logical() || fuel > 0 => self.any_shape(t, &|h| {
+                Shape::as_type(self.shape_of_ty_fuel(fuel.saturating_sub(1), h))
+            }),
             _ => None,
         }
     }
@@ -2148,7 +2226,7 @@ impl<'p> Kernel<'p> {
     }
 
     /// The logical variables of the type parameters in scope.
-    fn scope_context(&self) -> Vec<(String, LogicalTy)> {
+    pub(super) fn scope_context(&self) -> Vec<(String, LogicalTy)> {
         let mut out = vec![];
         for a in &self.scope {
             out.extend(type_var_context(&a.name));
@@ -2552,6 +2630,9 @@ impl<'p> Kernel<'p> {
             (_, RProj::Payload(_)) => Tm::Unrepresented {
                 what: "the payload of a value whose variant no case has bound".into(),
             },
+            (_, RProj::Any) => Tm::Unrepresented {
+                what: "the payload of a trait value".into(),
+            },
         }
     }
 
@@ -2833,6 +2914,9 @@ impl<'p> Kernel<'p> {
         match self.norm_ty(t) {
             Ty::Tuple { elems } => elems.iter().all(discard),
             Ty::Array { elem, .. } => discard(&elem),
+            Ty::Any { binders, body, .. } => self
+                .scoped(super::any::in_any(&self.scope, &binders))
+                .discard(n, &body),
             Ty::Logical { ty } if matches!(ty, LogicalTy::Perm { .. }) => !self.is_linear(&ty),
             Ty::Param { name } => self.scope.iter().any(|q| q.name == name && !q.maybe_linear),
             Ty::Named { name, args, .. } => {
@@ -2985,12 +3069,13 @@ fn erased_sig(
         drop_def: false,
         erased: true,
         intrinsic: None,
+        closed: vec![],
     }
 }
 
 /// The two erased functions a permission record's declaration gives
 /// (`fn.erase.generated`).
-fn record_fns(r: &PermRecord) -> Vec<(String, super::FnSig)> {
+pub(super) fn record_fns(r: &PermRecord) -> Vec<(String, super::FnSig)> {
     let indices: Vec<Tm> = r
         .indices
         .iter()

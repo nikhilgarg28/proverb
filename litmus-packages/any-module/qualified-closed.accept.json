@@ -1,0 +1,11 @@
+{
+  "question": "May `Closed` be named as `std::marker::Closed`?",
+  "spec": [
+    "mod.std.builtin"
+  ],
+  "rfc": "0059",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::mem::Ptr;\n\npub trait Show { fn show(&self) -> u32; }\npub struct Holder<T> { t: Ptr<T> }\n\npub fn wrap<C: Show + std::marker::Closed>(h: Holder<C>) -> Any<|S: Show| -> Holder<S>> {\n    Any(h)\n}\n"
+  }
+}

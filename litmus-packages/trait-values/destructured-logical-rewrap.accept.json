@@ -1,0 +1,12 @@
+{
+  "question": "May a destructured logical value and type be hidden again by constructing the same trait value type?",
+  "spec": [
+    "gen.any.keys",
+    "gen.any.closed"
+  ],
+  "rfc": "0053",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::alloc::{AllocId, Allocator};\nuse std::vec::{VecIn};\n\ntype Pool = Any<|a: AllocId, A: Allocator<a>| -> (Box<A>, VecIn<a, u32>)>;\n\nfn rewrap(p: Pool) -> Pool {\n    let Any::<b, B>(x) = p;\n    Any(x)\n}\n"
+  }
+}

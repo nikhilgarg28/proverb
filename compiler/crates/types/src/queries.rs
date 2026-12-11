@@ -53,6 +53,12 @@ fn data_name(id: ItemId) -> String {
 }
 /// The trait solver's name for the logical arrow `A -> B`.
 const ARROW: &str = "source arrow";
+/// The trait solver's name for `Alive(k)`, a permission with one index.
+const ALIVE: &str = "source permission Alive";
+/// A lending scope's key `k`, of the opaque logical type `id`, as an index.
+fn scope_term(scope: u32, id: ItemId) -> core::Term {
+    core::Term::Const(format!("source scope {scope} {}", id.0))
+}
 
 /// The atom a logical type is to the trait solver: a logical value is
 /// copied and dropped freely, as a primitive is.
@@ -87,6 +93,7 @@ pub(crate) enum Dependency {
     /// a root permission: neither `Copy` nor `Discard` (`perm.root`)
     Root(&'static str),
     Arrow,
+    Alive,
 }
 impl Dependency {
     /// A total order, for a canonical list of a program's declarations.
@@ -98,6 +105,7 @@ impl Dependency {
             Dependency::Atom(n) => (3, 0, n),
             Dependency::Root(n) => (4, 0, n),
             Dependency::Arrow => (5, 0, ""),
+            Dependency::Alive => (6, 0, ""),
         }
     }
 }
@@ -323,7 +331,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                         indices.push(match self.store.read_kind(argument) {
                             Kind::Param(index) => core::Term::Var(parameter(trait_scope, index)),
                             Kind::ScopedIndex(scope, actual) if opaque == actual => {
-                                core::Term::Const(format!("source scope {scope}"))
+                                scope_term(scope, actual)
                             }
                             _ => return Err("unrepresented source logical index".into()),
                         });
@@ -369,6 +377,16 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             Kind::Std(s @ (Std::Abort | Std::Heap | Std::Globals), _) => {
                 self.require(Dependency::Root(s.name()));
                 core::Ty::Named(root_name(s.name()))
+            }
+            // a permission with one index (`perm Alive(k: Lifetime)`)
+            Kind::Std(Std::Alive, l) if self.store.read_len(l) == 1 => {
+                let key = match self.store.read_kind(self.store.read_at(l, 0)) {
+                    Kind::Param(index) => core::Term::Var(parameter(trait_scope, index)),
+                    Kind::ScopedIndex(scope, id) => scope_term(scope, id),
+                    _ => return Err("unrepresented source logical index".into()),
+                };
+                self.require(Dependency::Alive);
+                core::Ty::Apply(ALIVE.into(), vec![], vec![key])
             }
             Kind::Std(Std::Ptr, l) if self.store.read_len(l) == 1 => core::Ty::Ptr(Box::new(
                 self.encode(self.store.read_at(l, 0), trait_scope)?,
@@ -522,10 +540,24 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 return Err("unrepresented implementation requirements".into());
             }
             self.generic_bounds(imp.file, &imp.generics)?;
-            if imp.generics.iter().any(|p| p.kind != GenericKind::Type) {
+            // an opaque logical parameter, as `k: Lifetime`, is an index of
+            // the implementation, as of a struct; no other logical or
+            // constant parameter is represented
+            if imp
+                .generics
+                .iter()
+                .any(|p| p.kind != GenericKind::Type && p.opaque_index.is_none())
+            {
                 return Err("unrepresented indexed trait declaration".into());
             }
             let ps = parameters(&imp.generics, false)?;
+            let indices = imp
+                .generics
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| p.opaque_index.is_some())
+                .map(|(i, _)| parameter(false, i as u32))
+                .collect();
             let app = imp
                 .application()
                 .ok_or("unrepresented implementation head")?;
@@ -559,7 +591,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 logical_witness: None,
                 name: format!("source implementation {i}"),
                 parameters: ps,
-                indices: vec![],
+                indices,
                 application: app,
                 bounds,
                 equalities: vec![],
@@ -681,6 +713,19 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     .structs
                     .push(structure(root_name(n), vec![], false, true))
             }
+            Dependency::Alive => {
+                self.program
+                    .generics
+                    .permissions
+                    .push(core::GenericPermissionDecl {
+                        name: ALIVE.into(),
+                        parameters: vec![],
+                        indices: vec!["k".into()],
+                        discard: false,
+                        bounds: vec![],
+                        layout: None,
+                    })
+            }
             Dependency::Arrow => self.program.generics.structs.push(core::GenericStructDecl {
                 parameters: (0..2)
                     .map(|i| core::TypeParameter {
@@ -752,6 +797,28 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         Ok(())
     }
 }
+/// A logical index as `encode` writes it: a parameter, or a lending
+/// scope's key (`scope_term`).
+fn decode_index(
+    store: &mut impl Store,
+    sigs: &Sigs,
+    term: &core::Term,
+    trait_scope: bool,
+) -> Result<Ty> {
+    match term {
+        core::Term::Var(n) => decode(store, sigs, &core::Ty::Param(n.clone()), trait_scope),
+        core::Term::Const(c) => {
+            let (scope, id) = c
+                .strip_prefix("source scope ")
+                .and_then(|s| s.split_once(' '))
+                .and_then(|(scope, id)| Some((scope.parse().ok()?, id.parse().ok()?)))
+                .ok_or("unknown source logical index")?;
+            Ok(store.mk(Kind::ScopedIndex(scope, ItemId(id))))
+        }
+        _ => Err("unrepresented source logical index".into()),
+    }
+}
+
 fn decode(store: &mut impl Store, sigs: &Sigs, t: &core::Ty, trait_scope: bool) -> Result<Ty> {
     let kind = match t {
         core::Ty::Named(n) => {
@@ -815,6 +882,47 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &core::Ty, trait_scope: bool) 
             } else {
                 return Err("unknown source constructor".into());
             }
+        }
+        core::Ty::Apply(n, args, indices) if n == ALIVE && args.is_empty() => {
+            let [key] = &indices[..] else {
+                return Err("wrong source arity".into());
+            };
+            let key = decode_index(store, sigs, key, trait_scope)?;
+            Kind::Std(Std::Alive, store.mk_list(&[key]))
+        }
+        // a struct's logical indices go back where its declaration has
+        // them, among its type arguments (`encode`)
+        core::Ty::Apply(n, args, indices) => {
+            let id = ItemId(
+                n.strip_prefix("source data ")
+                    .ok_or("unknown source constructor")?
+                    .parse()
+                    .map_err(|_| "unknown source data")?,
+            );
+            let declaration = sigs.adts.get(&id).ok_or("unknown source data")?;
+            let (mut args, mut indices) = (args.iter(), indices.iter());
+            let mut ts = Vec::with_capacity(declaration.generics.len());
+            for binder in &declaration.generics {
+                let t = match binder.opaque_index {
+                    None => decode(
+                        store,
+                        sigs,
+                        args.next().ok_or("wrong source arity")?,
+                        trait_scope,
+                    )?,
+                    Some(_) => decode_index(
+                        store,
+                        sigs,
+                        indices.next().ok_or("wrong source arity")?,
+                        trait_scope,
+                    )?,
+                };
+                ts.push(t);
+            }
+            if args.next().is_some() || indices.next().is_some() {
+                return Err("wrong source arity".into());
+            }
+            Kind::Adt(id, store.mk_list(&ts))
         }
         core::Ty::Assoc(n, receiver, args, indices, member, own)
             if indices.is_empty() && own.is_empty() =>

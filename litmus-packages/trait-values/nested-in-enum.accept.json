@@ -1,0 +1,11 @@
+{
+  "question": "May the destructuring pattern be nested in an enum pattern inside `match`?",
+  "spec": [
+    "gen.any.destructure"
+  ],
+  "rfc": "0012",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\ntype AnyShow = Any<|S: Show| -> Box<S>>;\n\nenum Shape { Circle(u32), Custom(AnyShow) }\n\nfn size(s: &Shape) -> u32 {\n    match s {\n        Shape::Circle(r) => r,\n        Shape::Custom(Any::<T>(b)) => b.show(),\n    }\n}\n"
+  }
+}

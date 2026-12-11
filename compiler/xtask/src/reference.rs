@@ -203,6 +203,7 @@ fn standing(s: Standing) -> &'static str {
         Standing::Family => "family",
         Standing::Function => "function",
         Standing::Value => "value",
+        Standing::TypeAndConstructor => "type-and-constructor",
     }
 }
 
@@ -337,6 +338,8 @@ fn local_kind(k: LocalKind) -> &'static str {
         LocalKind::Associated => "associated",
         LocalKind::Nested => "nested",
         LocalKind::SelfValue => "self",
+        LocalKind::Binder => "binder",
+        LocalKind::Hidden => "hidden",
     }
 }
 
@@ -464,6 +467,24 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
         Kind::Prop => "Prop".to_string(),
         Kind::Proof => "proof".to_string(),
         Kind::Arrow(a, b) => format!("({} -> {})", ty_text(v, w, a), ty_text(v, w, b)),
+        Kind::Any(l, body) => format!("Any<|{}| -> {}>", list(l).join(", "), ty_text(v, w, body)),
+        Kind::Hidden(l, flags) => {
+            let mut parts = list(l);
+            for (bit, name) in [
+                (proverb_types::HIDDEN_LINEAR, "linear"),
+                (proverb_types::HIDDEN_COPY, "copy"),
+                (proverb_types::HIDDEN_LOGICAL, "logical"),
+            ] {
+                if flags & bit != 0 {
+                    parts.push(name.to_string());
+                }
+            }
+            format!("hidden({})", parts.join(" + "))
+        }
+        Kind::HiddenValue(t) => format!("value {}", ty_text(v, w, t)),
+        Kind::Trait(id, l) => format!("trait {}{}", item_key(w, id), args(l)),
+        Kind::Equal(a, b) => format!("{} = {}", ty_text(v, w, a), ty_text(v, w, b)),
+        Kind::BoundVar(depth, i) => format!("bound {depth}.{i}"),
     }
 }
 

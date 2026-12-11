@@ -46,8 +46,11 @@ predate numbered RFCs without changing their status.
 | [18-proposed-fungible-contracts](18-proposed-fungible-contracts.md) | Accepted by RFC 0003, not yet implemented: contract determination, fungible permissions, root permissions and proved arithmetic |
 | [19-configuration-and-tests](19-configuration-and-tests.md) | Target layout, cfg and testing (RFC 0006) |
 | [20-builtin-forms](20-builtin-forms.md) | Reserved bang syntax and assertion wrappers (RFC 0006) |
+| [23-trait-values](23-trait-values.md) | Trait values: `Any`, its constructor and destructuring (RFC 0012, RFC 0053) |
+| [25-core-trait-values](25-core-trait-values.md) | Trait values in the core calculus (RFC 0022) |
 | [30-proposed-surface-grammar](30-proposed-surface-grammar.md) | The surface grammar, words to declarations (RFC 0028, accepted, partly built) |
 | [31-proposed-patterns-and-matching](31-proposed-patterns-and-matching.md) | Patterns, exhaustiveness, facts per arm, `if let`, `let .. else`, `while let`, named branches (RFC 0029, accepted, not built) |
+| [57-proposed-trait-value-syntax](57-proposed-trait-value-syntax.md) | How trait values are written: the binder form as a type argument, names in the `Any` pattern (RFC 0057, accepted, not built) |
 
 ## Conventions
 

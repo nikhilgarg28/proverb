@@ -151,6 +151,7 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
         bound_nodes: Vec::new(),
         default: None,
         in_contract: false,
+        closed: false,
     }];
     scope.extend(tr.generics.iter().cloned());
     let mut e = Emit::new(resolved, sigs, &empty, &scope, tr.file);
@@ -618,6 +619,12 @@ impl<'a> Emit<'a> {
             Kind::ScopedIndex(..) | Kind::LocalIndex(..) => {
                 return unsupported(at, "a type indexed by a logical value");
             }
+            Kind::Any(..)
+            | Kind::Hidden(..)
+            | Kind::HiddenValue(_)
+            | Kind::Trait(..)
+            | Kind::Equal(..)
+            | Kind::BoundVar(..) => return unsupported(at, "a trait value type"),
             Kind::Var(_) => return unsupported(at, "a type inference could not settle"),
             Kind::Unknown => return unsupported(at, "a type this stage does not check yet"),
             Kind::Error => return unsupported(at, "a type with an error"),

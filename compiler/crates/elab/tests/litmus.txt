@@ -136,6 +136,7 @@ ops-int/shift-by-u32.accept.prvb: 1 left out
 ops-precedence/arithmetic-groups.accept.prvb: core accepts
 ops-precedence/comparisons-joined.accept.prvb: core accepts
 ops-precedence/subtraction-groups-left.reject.prvb: core rejects
+ops-proved/chained-adds.accept.prvb: core accepts
 ops-proved/index-by-test.accept.prvb: core accepts
 ops-split/divide-without-fact.reject.prvb: core rejects
 ops-split/index-without-fact.reject.prvb: core rejects

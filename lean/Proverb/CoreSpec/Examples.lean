@@ -38,6 +38,11 @@ def toy : Logic String LTy where
   subst _ A := A
   substTm _ t := t
   mentionsFinal _ := false
+  occurs x
+    | .perm n | .prop n => n == x
+    | .snap => false
+  occursTm x t := t == x
+  typeVarContext _ _ := []
   conv _ _ A B := A = B
   convTy _ _ T U := T = U
   const
@@ -52,6 +57,7 @@ def toy : Logic String LTy where
     | t, .elem i => t ++ "[" ++ i ++ "]"
     | t, .range lo hi => t ++ "[" ++ lo ++ ".." ++ hi ++ "]"
     | t, .payload v => t ++ "@" ++ v
+    | t, .any => t ++ "@any"
   withPart t _ v := t ++ "{" ++ v ++ "}"
   len t := "len " ++ t
   lenOf
@@ -166,7 +172,7 @@ macro "side" : tactic => `(tactic| first
       State.removePerm, State.removeLocal, State.setContent, State.forget, PermsApart, NoLinear,
       DropSelf, toy, decls, Logic.substTy, Logic.siblings, CTy.subst, CTy.substAll, CTy.unsized,
       CTy.isLogical, RPlace.push, RPlace.prefixOf, Decls.fieldsOf, List.lookup, cell, pair, tok,
-      flags, usize]; done)
+      flags, usize, Content.sharedOpenOn, Content.hasAnyOpen]; done)
   | decide)
 
 example : FnChecks toy decls mainSig useOnce := by
@@ -181,6 +187,8 @@ example : FnChecks toy decls mainSig useOnce := by
     · apply Passes.intro
       · rfl
       · exact ⟨rfl, IndicesOk.nil, by simp [consumeSig]⟩
+      · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
+      · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
       · exact ArgsOk.nil
       · apply LArgsOk.permVal <;> first | exact LArgsOk.nil | side
@@ -210,8 +218,10 @@ example : FnChecks toy decls mainSig useOnce := by
     intro _
     exact Discardable.plain trivial
   · side
+  · side
   · rfl
   · exact JumpArgsOk.nil
+  · intro e he; simp at he
   · side
 
 /-- The second `consume` finds no `k` in `L`: the first took it. -/
@@ -222,7 +232,7 @@ example : ¬ FnChecks toy decls mainSig useTwice := by
   cases h with | var _ _ h =>
   cases h with | assign _ _ _ hr _ hw h =>
   cases hr with | call hp _ _ _ hws _ hg =>
-  cases hp with | intro hf _ _ ha hl _ _ =>
+  cases hp with | intro hf _ _ _ _ ha hl _ _ =>
   simp [decls] at hf; subst hf
   cases ha
   cases hl with | permVal _ _ _ _ _ _ _ hl =>
@@ -233,7 +243,7 @@ example : ¬ FnChecks toy decls mainSig useTwice := by
   cases h with | var _ _ h =>
   cases h with | assign _ _ _ hr _ _ _ =>
   cases hr with | call hp _ _ _ _ _ _ =>
-  cases hp with | intro hf _ _ ha hl _ _ =>
+  cases hp with | intro hf _ _ _ _ ha hl _ _ =>
   simp [decls] at hf; subst hf
   cases ha
   cases hl with | permVal _ _ hk _ _ _ _ _ =>
@@ -247,7 +257,7 @@ example : ¬ FnChecks toy decls mainSig leak := by
   cases h with | var _ _ h =>
   cases h with | assign _ _ _ hr _ hw h =>
   cases hr with | call hp _ _ _ hws _ hg =>
-  cases hp with | intro hf _ _ ha hl _ _ =>
+  cases hp with | intro hf _ _ _ _ ha hl _ _ =>
   simp [decls] at hf; subst hf
   cases ha
   cases hl with | permShr _ _ _ _ _ _ hl =>
@@ -255,7 +265,7 @@ example : ¬ FnChecks toy decls mainSig leak := by
   cases hws
   cases hg
   obtain ⟨_, _, _, _, _, _, rfl⟩ := hw
-  cases h with | ret _ ho _ _ _ _ _ hj hn =>
+  cases h with | ret _ ho _ _ _ _ _ _ hj _ hn =>
   cases ho with | copy _ _ _ _ =>
   cases hj
   have := hn ("k", { ty := .perm "Tok", snap := "k" })
@@ -331,8 +341,10 @@ example : FnChecks toy decls cellSig roundTrip := by
     intro _
     exact Discardable.moved
   · side
+  · side
   · rfl
   · exact JumpArgsOk.nil
+  · intro e he; simp at he
   · side
 
 /-- `pack` finds the field `own` moved-out. -/
@@ -353,7 +365,7 @@ example : ¬ FnChecks toy decls cellSig packWithoutPut := by
   cases hr
   simp [State.lookup] at hl; subst hl
   cases hrep
-  cases h with | take hp _ _ _ hw h =>
+  cases h with | takeAny _ ha => (simp [toy] at ha) | take hp _ _ _ hw h =>
   obtain ⟨_, _, _, hp0, rfl, hcase⟩ := hp.field_inv
   obtain ⟨rfl, _, hl⟩ := hp0.loc_inv
   simp [State.lookup, State.setContent, State.forget] at hl
@@ -363,13 +375,17 @@ example : ¬ FnChecks toy decls cellSig packWithoutPut := by
   simp [State.lookup, State.setContent, State.forget] at hl; subst hl
   cases hrep with | opened hf hrep =>
   cases hrep
-  cases h with | pack hp _ _ hall _ _ _ _ =>
-  obtain ⟨rfl, _, hl⟩ := hp.loc_inv
-  simp [State.lookup, State.setContent, State.forget, RPlace.push, RPlace.prefixOf] at hl
-  obtain ⟨rfl, rfl, rfl, rfl⟩ := hl
-  cases hall with | cons _ hall =>
-  cases hall with | cons hown _ =>
-  simp at hown
+  cases h with
+  | pack hp _ _ hall _ _ _ _ =>
+    obtain ⟨rfl, _, hl⟩ := hp.loc_inv
+    simp [State.lookup, State.setContent, State.forget, RPlace.push, RPlace.prefixOf] at hl
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := hl
+    cases hall with | cons _ hall =>
+    cases hall with | cons hown _ =>
+    simp at hown
+  | packAny hp =>
+    obtain ⟨rfl, _, hl⟩ := hp.loc_inv
+    simp [State.lookup, State.setContent, State.forget, RPlace.push, RPlace.prefixOf] at hl
 
 /-! ## A field of a whole struct is not moved (`core.check.move`,
 `core.check.destruct`, `core.check.end`) -/
@@ -406,6 +422,8 @@ example : FnChecks toy decls pairSig takeApart := by
     · apply Passes.intro
       · rfl
       · exact ⟨rfl, IndicesOk.nil, by simp [sinkSig]⟩
+      · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
+      · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
       · apply ArgsOk.val
         · apply OperandOk.move
@@ -456,8 +474,10 @@ example : FnChecks toy decls pairSig takeApart := by
     simp at he
     rcases he with rfl | rfl <;> exact Discardable.moved
   · side
+  · side
   · rfl
   · exact JumpArgsOk.nil
+  · intro e he; simp at he
   · side
 
 /-- Inside a whole value only a whole part is replaced, so `p.a` cannot
@@ -466,7 +486,7 @@ example : ¬ FnChecks toy decls pairSig moveField := by
   intro h
   unfold FnChecks moveField pairSig at h
   replace h := h.2
-  cases h with | ret _ ho _ _ _ _ _ _ _ =>
+  cases h with | ret _ ho _ _ _ _ _ _ _ _ _ =>
   cases ho with | move hp _ _ _ _ hw =>
   obtain ⟨_, _, _, hp0, rfl, _⟩ := hp.field_inv
   obtain ⟨rfl, _, hl⟩ := hp0.loc_inv
@@ -511,6 +531,8 @@ example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
     · apply Passes.intro
       · rfl
       · exact ⟨rfl, IndicesOk.nil, by simp [bothSig]⟩
+      · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
+      · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
       · apply ArgsOk.mut (v := "x'")
         · apply PlaceOk.elem (PlaceOk.loc rfl) rfl
@@ -559,8 +581,10 @@ example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
     · cases h
     all_goals exact Discardable.plain trivial
   · side
+  · side
   · rfl
   · exact JumpArgsOk.nil
+  · intro e he; simp at he
   · side
 
 /-- Without it, the two elements overlap and neither is passed by `&`. -/
@@ -571,7 +595,7 @@ example : ¬ FnChecks toy decls pickSig (callBoth []) := by
   cases h with | var _ _ h =>
   cases h with | assign _ _ _ hr _ _ _ =>
   cases hr with | call hp _ _ _ _ _ _ =>
-  cases hp with | intro hf _ _ ha hl hap _ =>
+  cases hp with | intro hf _ _ _ _ ha hl hap _ =>
   simp [decls] at hf; subst hf
   cases ha with | «mut» hp1 _ _ _ ha =>
   cases ha with | «mut» hp2 _ _ _ ha =>

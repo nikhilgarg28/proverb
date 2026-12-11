@@ -23,6 +23,12 @@ pub const TRUSTED_DECLARATION: Code = Code(115);
 pub const MISPLACED_DEFAULT: Code = Code(116);
 pub const PATTERN_BINDINGS: Code = Code(119);
 pub const MISPLACED_CONDITION_NAME: Code = Code(120);
+/// A trait value type or a closure's type written wrongly
+/// (`syntax.any.type`).
+pub const TRAIT_VALUE_FORM: Code = Code(129);
+/// Names for hidden types in a pattern written wrongly
+/// (`syntax.any.pattern`, `gen.any.destructure.fresh`).
+pub const HIDDEN_NAMES: Code = Code(130);
 
 /// Module specs (RFC 0051), one code per rule of chapter 51.
 pub const SPEC_ITEMS: Code = Code(121);
@@ -72,6 +78,8 @@ pub const ALL: &[Code] = &[
     SPEC_COMPLETE,
     INCOMPLETE_CRATE,
     MISPLACED_CONDITION_NAME,
+    TRAIT_VALUE_FORM,
+    HIDDEN_NAMES,
     UNUSED_IMPORT,
     INCOMPLETE_MODULE,
 ];

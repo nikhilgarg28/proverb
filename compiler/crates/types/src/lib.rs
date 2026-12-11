@@ -26,14 +26,14 @@ mod specs;
 pub mod ty;
 pub mod typed_out;
 
-pub use check::{Body, BodyCall, BodyLocal, Lending};
+pub use check::{Body, BodyCall, BodyLocal, BodyOpened, Lending};
 pub use items::{
     AdtKind, AdtSig, AssociatedSig, FnId, FnSig, Generic, GenericKind, ImplId, ImplSig, Mode, Sigs,
 };
 pub use queries::{
     class_evidence, class_evidence_in_body, implementation_dependencies, unsupported_supertrait,
 };
-pub use ty::{IntTy, Kind, List, Std, Ty, View};
+pub use ty::{HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOGICAL, IntTy, Kind, List, Std, Ty, View};
 
 use crate::ty::FastMap;
 use items::Reader;
@@ -217,14 +217,30 @@ pub fn check_beside_prefix(
     run(resolved, threads, locals, target, None, false, Some(prefix)).0
 }
 
+/// `check_for_target` for a program resolved after `std`'s prefix: the
+/// library's bodies are checked too, for the stages that lower some of
+/// them from source; its identities and signatures are not found again.
+pub fn check_with_prefix(
+    prefix: &TypesPrefix,
+    resolved: &Resolved,
+    threads: usize,
+    locals: bool,
+    target: proverb_target::Target,
+) -> Checked {
+    run(resolved, threads, locals, target, None, true, Some(prefix)).0
+}
+
 /// Reuse clean declaration shards and body checks. Diagnostics are always
-/// computed for dirty items using their current source locations.
+/// computed for dirty items using their current source locations. With a
+/// `prefix`, the program was resolved after it, and the library's
+/// signatures are not collected again.
 pub fn check_with_cache(
     resolved: &Resolved,
     threads: usize,
     target: proverb_target::Target,
     cache: &dyn replay::SourceCache,
     verify: bool,
+    prefix: Option<&TypesPrefix>,
 ) -> (Checked, SourceReuse) {
     run(
         resolved,
@@ -233,7 +249,7 @@ pub fn check_with_cache(
         target,
         Some((cache, verify)),
         true,
-        None,
+        prefix,
     )
 }
 
@@ -276,21 +292,13 @@ fn run(
     });
     let table = cache.map(|_| replay::Revisions::new(resolved, target, identities.clone()));
     let incremental = cache.zip(table.as_ref());
-    let (mut sigs, signatures, signatures_differ) = if incremental.is_some() {
-        items::collect_with_cache(resolved, threads, incremental, verify)
-    } else if let Some(p) = prefix {
-        (
-            items::collect_after(resolved, threads, &p.merged),
-            replay::Reuse::default(),
-            Vec::new(),
-        )
-    } else {
-        (
-            items::collect(resolved, threads),
-            replay::Reuse::default(),
-            Vec::new(),
-        )
-    };
+    let (mut sigs, signatures, signatures_differ) = items::collect_with_cache(
+        resolved,
+        threads,
+        incremental,
+        verify,
+        prefix.map(|p| &p.merged),
+    );
     sigs.target = target;
     sigs.identities = identities.clone();
     let reader = Reader::new(resolved);
@@ -725,9 +733,23 @@ fn derive(reader: &Reader<'_>, sigs: &mut Sigs) {
     sigs.diags.extend(founded.diags);
     sigs.invalid_associated_traits.extend(founded.rejected);
     sigs.self_requiring_traits = founded.self_requiring;
-    let mut finite = finite::check(reader, sigs);
+    let (mut finite, inline) = finite::check(reader, sigs);
+    let written: Vec<_> = sigs
+        .interner
+        .written
+        .iter()
+        .filter(|(_, file, _)| !sigs.done(*file))
+        .copied()
+        .collect();
+    finite.extend(finite::trait_values(
+        reader,
+        &sigs.interner,
+        &inline,
+        &written,
+    ));
     finite.retain(|(file, _)| !sigs.done(*file));
     sigs.diags.extend(finite);
+    sigs.held_inline = inline;
     implied_equalities(sigs);
     defaults::lower(reader, sigs);
     specs::check(reader, sigs);
@@ -1277,6 +1299,8 @@ pub(crate) fn show_in(
             }
         }
         Kind::Std(s, l) if list(l).is_empty() => s.name().to_string(),
+        // a permission, as it is written: `Alive(k)`
+        Kind::Std(Std::Alive, l) => format!("Alive({})", list(l).join(", ")),
         Kind::Std(s, l) => format!("{}<{}>", s.name(), list(l).join(", ")),
         Kind::Nat => "Nat".to_string(),
         Kind::LogicInt => "Int".to_string(),

@@ -3,7 +3,7 @@
   "paths": [
     "matching::Shape"
   ],
-  "file": 31,
+  "file": 32,
   "node": 1,
   "tys": [
     {
@@ -59,7 +59,7 @@
     "matching::Named",
     "matching::Shape"
   ],
-  "file": 31,
+  "file": 32,
   "node": 32,
   "tys": [
     {
@@ -105,7 +105,7 @@
     "matching::area",
     "matching::Shape"
   ],
-  "file": 31,
+  "file": 32,
   "node": 52,
   "tys": [
     {
@@ -230,7 +230,7 @@
                             "kind": {
                               "bind": {
                                 "local": 1,
-                                "mode": "byValue",
+                                "mode": "byRef",
                                 "sub": null
                               }
                             }
@@ -325,7 +325,7 @@
                             "kind": {
                               "bind": {
                                 "local": 2,
-                                "mode": "byValue",
+                                "mode": "byRef",
                                 "sub": null
                               }
                             }
@@ -336,7 +336,7 @@
                             "kind": {
                               "bind": {
                                 "local": 3,
-                                "mode": "byValue",
+                                "mode": "byRef",
                                 "sub": null
                               }
                             }
@@ -456,7 +456,7 @@
                             "kind": {
                               "bind": {
                                 "local": 4,
-                                "mode": "byValue",
+                                "mode": "byRef",
                                 "sub": null
                               }
                             }
@@ -503,7 +503,7 @@
   "paths": [
     "matching::classify"
   ],
-  "file": 31,
+  "file": 32,
   "node": 162,
   "tys": [
     {
@@ -724,7 +724,7 @@
     "matching::Named",
     "matching::Shape"
   ],
-  "file": 31,
+  "file": 32,
   "node": 238,
   "tys": [
     {
@@ -1088,7 +1088,7 @@
   "paths": [
     "matching::first"
   ],
-  "file": 31,
+  "file": 32,
   "node": 345,
   "tys": [
     {

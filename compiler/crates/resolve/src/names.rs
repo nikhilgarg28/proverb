@@ -25,6 +25,9 @@ pub enum Standing {
     Function,
     /// a constant or static
     Value,
+    /// a type whose name is also its constructor and pattern, as a tuple
+    /// struct's is: `Any` (`gen.any.construct`)
+    TypeAndConstructor,
 }
 
 /// `mod.prelude`: a name, and the module of `std` that declares it.
@@ -45,6 +48,7 @@ pub const PRELUDE: &[(&str, &str)] = &[
     ("Discard", "marker"),
     ("Drop", "marker"),
     ("Logical", "marker"),
+    ("Closed", "marker"),
     ("PartialEq", "cmp"),
     ("Eq", "cmp"),
     ("PartialOrd", "cmp"),
@@ -73,6 +77,7 @@ pub const PRELUDE: &[(&str, &str)] = &[
     ("Abort", "perm"),
     ("Heap", "perm"),
     ("Globals", "perm"),
+    (ANY.0, ANY.1),
 ];
 
 /// `mod.std.builtin`: a name, its module of `std`, and what it is.
@@ -112,7 +117,14 @@ pub const BUILTIN: &[(&str, &str, Standing)] = &[
     ("Abort", "perm", Standing::Family),
     ("Heap", "perm", Standing::Family),
     ("Globals", "perm", Standing::Family),
+    // the trait value type former (`gen.any.type`, `syntax.any.type`)
+    (ANY.0, ANY.1, Standing::TypeAndConstructor),
+    // the class of closed types and values (`gen.any.closed`)
+    ("Closed", "marker", Standing::Trait),
 ];
+
+/// The trait value type former and the module of `std` that declares it.
+pub const ANY: (&str, &str) = ("Any", "any");
 
 /// Provisional: a name the design places in a module of `std`, the module,
 /// and what it is.

@@ -1,0 +1,15 @@
+{
+  "question": "When a file declares its own `Any`, are bounds between the bars still read as hidden types?",
+  "spec": [
+    "mod.std.builtin"
+  ],
+  "rfc": "0059",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\ntrait Send {}\nstruct Any<T> { t: T }\n\nfn total(v: Any<|S: Show + Send| -> Box<S>>) -> u32 {\n    0\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "a closure's parameter has one type"
+  }
+}
