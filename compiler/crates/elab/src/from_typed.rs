@@ -2035,6 +2035,16 @@ fn intrinsic_sig(
     c::check::intrinsic_ok(i, &sig).then_some((name, sig))
 }
 
+/// The Core name of a function's `i`th local, as [`local_names`] names it,
+/// read from the locals before it alone.
+fn local_name(f: &t::FnDecl, i: usize) -> String {
+    let name = &f.locals[i].name;
+    match f.locals[..i].iter().filter(|l| l.name == *name).count() {
+        0 => name.clone(),
+        n => format!("{name}'{n}"),
+    }
+}
+
 /// Core names for the locals of a function: a source name stays as it is
 /// where one local has it, and shadowed names are numbered after it.
 fn local_names(f: &t::FnDecl) -> Vec<String> {
@@ -2114,9 +2124,7 @@ impl Types<'_> {
             return unsupported(node, "an index term that is not a parameter");
         };
         let name = match &self.d.kind {
-            t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f) => {
-                local_names(f).swap_remove(l.0 as usize)
-            }
+            t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f) => local_name(f, l.0 as usize),
             t::DeclKind::Struct(s) => s.locals[l.0 as usize].name.clone(),
             t::DeclKind::Impl(i) => i.locals[l.0 as usize].name.clone(),
             t::DeclKind::Trait(tr) => tr.locals[l.0 as usize].name.clone(),
