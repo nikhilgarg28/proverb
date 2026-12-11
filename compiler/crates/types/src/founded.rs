@@ -202,7 +202,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
     let mut out = Vec::new();
     let mut rejected = HashSet::new();
     let store = &sigs.interner;
-    for imp in &sigs.impls {
+    for imp in sigs.impls.iter().filter(|imp| !sigs.done(imp.file)) {
         let Some((Def::Item(interface), _)) = &imp.interface else {
             continue;
         };
@@ -323,7 +323,8 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
         }
     }
     let (cycles, self_requiring) = acyclic(reader, sigs);
-    out.extend(cycles);
+    // a cycle through a done file's trait is only of done files' traits
+    out.extend(cycles.into_iter().filter(|(file, _)| !sigs.done(*file)));
     Founded {
         diags: out,
         rejected,
@@ -619,6 +620,9 @@ pub(crate) fn path_back(edges: &[Vec<usize>], start: usize) -> Option<Vec<usize>
 pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = Vec::new();
     for (i, imp) in sigs.impls.iter().enumerate() {
+        if sigs.done(imp.file) {
+            continue;
+        }
         let Some(app) = imp.application() else {
             continue;
         };

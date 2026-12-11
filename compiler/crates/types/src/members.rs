@@ -12,6 +12,9 @@ use proverb_syntax::{Diagnostic, Source, Span};
 pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = vec![];
     for (i, imp) in sigs.impls.iter().enumerate() {
+        if sigs.done(imp.file) {
+            continue;
+        }
         let Some((Def::Item(interface), _)) = &imp.interface else {
             continue;
         };
