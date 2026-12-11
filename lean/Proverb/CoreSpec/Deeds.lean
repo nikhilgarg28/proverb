@@ -12,9 +12,9 @@ own.
 
 A charter is its carrier with a witness of `Charter`: `join`, `valid`,
 `empty` and the five laws, as `LogicalWitness.charterInterface` lays them
-out. The deed type is indexed by the carrier, the witness, the asset and
+out, the fields of the interface inductive `Charter.interface`. The deed type is indexed by the carrier, the witness, the asset and
 the stake, so deeds of two witnesses for one carrier are never confused.
-`Asset` is an opaque family, one type per carrier (`perm.asset`).
+`Asset` is a family, one type per carrier (`perm.asset`), whose key no rule reads.
 
 `std/perm/perm.prvb` declares the same six as trusted erased `fn`s of
 `Deed<C>(prior, old)`; these are their signatures after elaboration, with
@@ -27,12 +27,14 @@ private def closed : Except String KTerm → KTm
   | .ok t => embed t
   | .error e => .unrepresented e
 
-/-- `Asset<C>`: opaque, so nothing is known of an asset but its charter. -/
-def assetDefinition : ProofKernel.Definition :=
-  { name := "Asset"
-    type := .pi (.sort 1) (.sort 1)
-    value := .lam (.sort 1) (.constant "Nat" [])
-    opaqueBody := true }
+/-- `Asset<C>`: one type per carrier, with a key no rule reads
+(`perm.asset`). Its shape is `std`'s, so that `std`'s `Asset` binds to it
+by language item; a source program cannot build one, since the key is
+private to `std::perm` and nothing there builds one. -/
+def assetInductive : ProofKernel.Inductive :=
+  { name := "Asset", params := 1, type := .pi (.sort 1) (.sort 1)
+    ctors := [{ name := "Asset.mk"
+                type := .pi (.sort 1) (.pi (.constant "Nat" []) (.app (.constant "Asset" []) (.bound 1))) }] }
 
 def asset (C : KTm) : KTm := .app (c "Asset") C
 /-- A closed term as a definition of the kernel, at the type the kernel
@@ -53,18 +55,52 @@ def named (env : Lean.Environment) (name : String) (value : Except String KTerm)
       | .ok ty => { name, type := ty, value := t }
       | .error _ => rejected
 
-/-- `Charter`, the family of the types of the trait's logical members and
-laws, and its `join` and `valid`, named once so that terms mention them by
-name. -/
-def charterDefinitions (env : Lean.Environment) : List ProofKernel.Definition :=
-  [named env "Charter" (.ok LogicalWitness.charterInterface),
-   named env "Charter.join" LogicalWitness.charterJoin,
-   named env "Charter.valid" LogicalWitness.charterValidity]
+/-- The fields of `Charter`'s interface in order, `join`, `valid`, `empty`
+and the five laws, as `LogicalWitness.charterInterface` lays them out: each
+in the context of the carrier and the fields before it. -/
+def charterFieldTypes : List KTerm :=
+  let rec fields : KTerm → List KTerm
+    | .app (.app (.constant "PSigma" _) domain) (.lam _ rest) => domain :: fields rest
+    | _ => []
+  match LogicalWitness.charterInterface with
+  | .lam _ body => fields body
+  | _ => []
+
+/-- `Charter`'s interface as elaboration builds a trait's (`TraitDecl.dictTy`):
+the one-constructor inductive `Charter.interface C` over the carrier, its
+constructor `mk` taking the fields in order. `std`'s `Charter`, bound to it
+by its language item, must elaborate to this declaration exactly. -/
+def charterInductive : ProofKernel.Inductive :=
+  let result : KTerm := .app (.constant "Charter.interface" []) (.bound charterFieldTypes.length)
+  { name := "Charter.interface", params := 1, type := .pi (.sort 1) (.sort 1)
+    ctors := [{ name := "Charter.interface.mk"
+                type := .pi (.sort 1) (charterFieldTypes.foldr .pi result) }] }
+
+/-- A field type with `C` for the carrier, bound `j` binders out. -/
+private def withCarrier (C : KTm) : Nat → KTerm → KTm
+  | j, .bound i => if i == j then C else .bound i
+  | j, .app f a => .app (withCarrier C j f) (withCarrier C j a)
+  | j, .lam d b => .lam (withCarrier C j d) (withCarrier C (j + 1) b)
+  | j, .pi d b => .pi (withCarrier C j d) (withCarrier C (j + 1) b)
+  | _, t => embed t
+
+/-- Field `k` of `w`, a witness of `Charter` for `C`, by the recursor, as
+elaboration projects a trait member from its interface. `k` is a field
+whose type mentions no field before it (`join`, `valid` or `empty`). -/
+def project (C w : KTm) (k : Nat) : KTm :=
+  let domains := charterFieldTypes.mapIdx fun j t => withCarrier C j t
+  let minor := domains.foldr .lam (.bound (domains.length - 1 - k))
+  let motive := KTm.lam (.app (c "Charter.interface") C) (withCarrier C k (charterFieldTypes[k]!))
+  apps (c "Charter.interface.rec" [1]) [C, motive, minor, w]
 
 /-- The type of a witness of `Charter` for the carrier `C`. -/
-def charter (C : KTm) : KTm := .app (c "Charter") C
-def join (C w a b : KTm) : KTm := apps (c "Charter.join") [C, w, a, b]
-def valid (C w a : KTm) : KTm := apps (c "Charter.valid") [C, w, a]
+def charter (C : KTm) : KTm := .app (c "Charter.interface") C
+def join (C w a b : KTm) : KTm := apps (project C w 0) [a, b]
+def valid (C w a : KTm) : KTm := .app (project C w 1) a
+
+/-- A witness of `Charter` for `C` from its fields, in order. -/
+def charterWitness (C : KTerm) (fields : List KTerm) : KTerm :=
+  (C :: fields).foldl .app (.constant "Charter.interface.mk" [])
 
 /-- `Deed<C>(x, a)` under the witness `w`. -/
 def deed (C w x a : KTm) : KTy := .perm "Deed" (.ofList [C, w, x, a])
@@ -149,8 +185,8 @@ deed is move-only and may be dropped (`perm.value`); `valid_part` is the
 law that keeps `perm.invariant` when one is. -/
 def withDeeds (P : Program) : Program :=
   { P with
-    definitions := assetDefinition :: charterDefinitions P.env ++ P.definitions
-    traits := { name := "Charter", interface := c "Charter" } :: P.traits
+    inductives := assetInductive :: charterInductive :: P.inductives
+    traits := { name := "Charter", interface := .lam (.sort 1) (charter (.bound 0)) } :: P.traits
     perms := ("Deed", false) :: P.perms
     trusted := rules ++ [("Deed::cast", cast)] ++ P.trusted }
 
