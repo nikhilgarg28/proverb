@@ -1566,7 +1566,7 @@ partial def lower (inds : List ProofKernel.Inductive) (L : List (String × KTy))
     EnumModel.cases payloads (← lower inds L names bound R) arms (← lower inds L names bound t)
   -- a tuple's model (`modelOfTy`): the tuple of its components' models,
   -- a component whose model type is its snapshot type kept as it is
-  | .model t (.shapeTy s@(.record n fs)) => do
+  | .model t (.shapeTy s@(.record "()" fs)) => do
     let .record _ sfs ← shapeOf L bound t | throw "the model of a tuple of a value that is not a tuple"
     unless sfs.toList.length == fs.toList.length do throw "the model of a tuple with another number of components"
     let mut values := []
@@ -1575,7 +1575,7 @@ partial def lower (inds : List ProofKernel.Inductive) (L : List (String × KTy))
       let field := KTm.field t f.1
       values := values ++ [if (← lowerShape inds L names bound r.2) == (← lower inds L names bound R)
         then field else .model field R]
-    lower inds L names bound (.record (.record n fs) (.ofList values))
+    lower inds L names bound (.record s (.ofList values))
   | .model t R => do
     let x ← lowered inds L names bound (← shapeOf L bound t)
     EnumModel.modelTerm inds x (← lower inds L names bound t) (← lower inds L names bound R)
