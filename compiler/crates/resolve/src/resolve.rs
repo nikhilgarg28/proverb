@@ -2046,7 +2046,7 @@ impl<'w> R<'w> {
             self.error(
                 Diagnostic::new(
                     codes::HIDDEN_NAMES,
-                    "`::<..>` in a pattern names the hidden types of a trait value",
+                    "`::<..>` names the hidden types of a trait value",
                     hidden.span(),
                     format!("`{head}` is not a trait value type"),
                 )

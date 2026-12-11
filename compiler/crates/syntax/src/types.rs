@@ -136,13 +136,13 @@ impl P<'_> {
             }
             Pipe => {
                 // the type of a closure: `|x: A, B| -> C`
+                // an entry takes no attribute (`syntax.any.type`)
                 self.list_here(
                     Pipe,
                     "the closure's parameter types",
-                    P::at_type_element,
+                    P::at_type_start,
                     |p| {
                         let m = p.open();
-                        p.attributes();
                         if p.at(Ident) && p.nth(1) == Colon {
                             p.bump();
                             p.bump();

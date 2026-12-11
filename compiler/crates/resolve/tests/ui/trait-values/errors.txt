@@ -58,7 +58,7 @@ error[P0130]: names for hidden types are introduced with `::<..>`
    |            ^^^ type arguments, not new names
 help: write `Any::<S>(..)`
 
-error[P0130]: `::<..>` in a pattern names the hidden types of a trait value
+error[P0130]: `::<..>` names the hidden types of a trait value
   --> app/main.prvb:60:15
    |
 60 |         Some::<T>(x) => 0,
@@ -107,7 +107,7 @@ error[P0129]: a closure's parameter has one type
    |                            ^^^^^^^^^^^^^^^^^^^^ bounds, not one type
 help: bounds between bars are the hidden types of a trait value, written `Any<|S: B| -> Body>`
 
-error[P0130]: `::<..>` in a pattern names the hidden types of a trait value
+error[P0130]: `::<..>` names the hidden types of a trait value
   --> app/more.prvb:49:15
    |
 49 |     let Book::<S>(b) = v;
