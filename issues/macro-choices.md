@@ -1087,3 +1087,9 @@ others.
   (`Ok(`..`)`) is still asked on its own.
 - 2026-12-11: B3 settled with it: no exception for `Ok(`..`)`. A fallible
   macro names its template with a typed `let` and returns `Ok(code)`.
+- 2026-12-11: the owner agreed that a `macro fn` may write
+  `needs(&Abort)`, granted at each run; an abort ends the run and the use
+  is P0906. No other permission (no `Heap`, `Globals`, file system, clock
+  or randomness): a macro's result depends only on the macro and its
+  constant arguments. Without the `needs`, `abort`, `assert` and the like
+  are errors in the macro, reported once where it is declared.
