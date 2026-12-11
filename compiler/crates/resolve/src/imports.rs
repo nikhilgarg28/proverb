@@ -1305,10 +1305,7 @@ impl ImportIndex {
                         };
                         let from = m.package;
                         let to = world.module(owned_by).package;
-                        if world
-                            .crate_edges
-                            .get(from.0 as usize)
-                            .is_some_and(|edge| edge.library)
+                        if world.edges(from).is_some_and(|edge| edge.library)
                             && !world.public_path(from, to)
                             && reported.insert((*origin, to))
                         {

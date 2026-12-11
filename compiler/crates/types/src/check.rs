@@ -1659,7 +1659,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let (want, got) = (world.item(*want), world.item(*got));
                 let differing_crates =
                     world.module(want.module).package != world.module(got.module).package;
-                (!world.crate_edges.is_empty() && differing_crates && want.name == got.name)
+                (world.has_manifests() && differing_crates && want.name == got.name)
                     .then_some((want, got))
             }
             _ => None,

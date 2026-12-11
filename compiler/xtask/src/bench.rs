@@ -706,6 +706,7 @@ fn measured_imports(
 ) -> proverb_resolve::Resolved {
     let edges = sources
         .iter()
+        .filter(|s| !s.standard)
         .map(|_| proverb_resolve::CrateEdges::default())
         .collect();
     proverb_resolve::resolve_organized(sources, parsed, organization, edges, threads)
