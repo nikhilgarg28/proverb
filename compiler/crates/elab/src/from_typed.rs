@@ -101,6 +101,11 @@ pub struct Env {
     /// The logic fn that is the language item "logic.pow": the power Core
     /// states shifts with (`Lang.pow`).
     pub pow_fn: Option<String>,
+    /// Std's list, which Core images array and slice contents with
+    /// (`Lang.list`, RFC 0031): the type the language item "list.len"
+    /// takes, its constructors, and that length function.
+    #[serde(default)]
+    pub list: Option<c::LangList>,
     /// The interface of each trait with logical members, by the trait's
     /// path (`core.check.trait`).
     pub interfaces: BTreeMap<String, Interface>,
@@ -276,6 +281,7 @@ impl Env {
             abort_fns: BTreeSet::new(),
             unreachable_fns: BTreeSet::new(),
             pow_fn: None,
+            list: None,
             interfaces: BTreeMap::new(),
             logic_decls: BTreeSet::new(),
             impl_members: BTreeMap::new(),
@@ -312,6 +318,9 @@ impl Env {
                 t::DeclKind::LogicFn(f) => {
                     if f.attrs.lang.as_deref() == Some(POW) {
                         env.pow_fn = Some(path.clone());
+                    }
+                    if f.attrs.lang.as_deref() == Some(LIST_LEN) {
+                        env.list = lang_list(decls, d, f, &path);
                     }
                     let generics = f
                         .type_params
@@ -1308,6 +1317,11 @@ fn elaborate_program_over(
         fill_definitions(&mut p, pending, sigs, true, base, env.pow_fn.as_deref())?;
     }
     p.definitions = in_dependency_order(mem::take(&mut p.definitions));
+    if let Some(l) = &env.list
+        && p.inductives.iter().any(|i| i.name == l.name)
+    {
+        p.lang.list = Some(l.clone());
+    }
     // In the order the trait declares them.
     for d in decls {
         let t::DeclKind::Trait(tr) = &d.kind else {
@@ -2621,9 +2635,43 @@ enum Frame {
     },
 }
 
+/// The list Core images array and slice contents with (`Lang.list`, RFC
+/// 0031): the enum the length function `len` takes, with its two
+/// variants, named as `inductive_from` names its constructors. Core checks
+/// that it is a list and that `len` computes its length
+/// (`core.check.prim`).
+fn lang_list(
+    decls: &[t::TypedDecl],
+    d: &t::TypedDecl,
+    f: &t::FnDecl,
+    len: &str,
+) -> Option<c::LangList> {
+    let t::Ty::Adt { path, .. } = d.ty(f.params.first()?.ty) else {
+        return None;
+    };
+    let name = d.path_of(*path);
+    let e = decls.iter().find_map(|e| match &e.kind {
+        t::DeclKind::Enum(x) if e.path_of(e.path) == name => Some(x),
+        _ => None,
+    })?;
+    let [(nil, _), (cons, _)] = e.variants.as_slice() else {
+        return None;
+    };
+    Some(c::LangList {
+        name: name.to_string(),
+        nil: format!("{name}.{nil}"),
+        cons: format!("{name}.{cons}"),
+        len: len.to_string(),
+    })
+}
+
 /// The language item that is the power on `Nat`, which Core states shifts
 /// with (`Lang.pow`).
 const POW: &str = "logic.pow";
+
+/// The language item that is the length of std's list, whose type names
+/// the list Core images array and slice contents with (`Lang.list`).
+const LIST_LEN: &str = "list.len";
 
 /// The language item that ends the process abnormally (RFC 0018).
 const ABORT: &str = "abort";

@@ -949,11 +949,23 @@ structure LangPow where
   succ : String
   deriving Repr, Inhabited, DecidableEq
 
+/-- The standard library's list (RFC 0031, `types.logical.snapshot`), the
+logical image of array and slice contents: the inductive type of one type
+parameter, its two constructors, and its length function, whose recursion
+equations hold by computation. Its recursor is `name ++ ".rec"`. -/
+structure LangList where
+  name : String
+  nil : String
+  cons : String
+  len : String
+  deriving Repr, Inhabited, DecidableEq
+
 /-- The definitions the core states facts with, which the program names
 (`core.check.prim`): elaboration sets them from the standard library's
 language items. -/
 structure Lang where
   pow : Option LangPow := none
+  list : Option LangList := none
   deriving Repr, Inhabited, DecidableEq
 
 /-- The declarations of a program over the kernel logic. -/
@@ -1313,6 +1325,41 @@ def anyLT (image : Ty → KTm) : Ty → Option KTy
       (.ofList (tys.map image ++ tms)))
   | _ => none
 
+/-! ## Array and slice contents (RFC 0031) -/
+
+/-- `List E`. -/
+def listTy (L : LangList) (E : KTm) : KTm := .app (c L.name) E
+
+/-- `len E l`. -/
+def listLen (L : LangList) (E l : KTm) : KTm := apps (c L.len) [E, l]
+
+/-- An array's length as a term. -/
+def lenTm : Len → KTm
+  | .lit n => .nat n
+  | .param x => .var x
+
+/-- What an array's snapshot proves of its list: `fun l => len E l = n`. -/
+def arrayRange (L : LangList) (E n : KTm) : KTm :=
+  .lam (listTy L E) (apps (c "Eq" [1]) [c "Nat", listLen L E (.bound 0), n])
+
+/-- The snapshot type of an array of `n` elements of snapshot type `E`: its
+list with the proof of its length, as an integer's snapshot is its value
+with the proof of its range. -/
+def arrayTy (L : LangList) (E n : KTm) : KTm :=
+  apps (c "PSigma" [1, 0]) [listTy L E, arrayRange L E n]
+
+/-- The list of an array's snapshot `x`. -/
+def arrayList (L : LangList) (E n x : KTm) : KTm :=
+  apps (c "PSigma.fst" [1, 0]) [listTy L E, arrayRange L E n, x]
+
+/-- `f` applied to each element of `l : List E`, a `List M`, by the list's
+recursor. `E`, `M` and `f` are closed under the binders it adds. -/
+def listMap (L : LangList) (E M f l : KTm) : KTm :=
+  apps (c (L.name ++ ".rec") [1])
+    [E, .lam (listTy L E) (listTy L M), .app (c L.nil) M,
+     .lam E (.lam (listTy L E) (.lam (listTy L M) (apps (c L.cons) [M, .app f (.bound 2), .bound 0]))),
+     l]
+
 /-- The snapshot type of a runtime type, where it is represented. The fuel
 bounds the nesting of structs; a recursive struct has no snapshot type
 here. -/
@@ -1345,6 +1392,16 @@ def shapeOfTy (P : Program) : Nat → Ty → Option Shape
       if implementsTy P (.param a) I args then some (.scalar (.var (assocName a I N))) else none
     | .assoc .. => none
     | T => shapeOfTy P fuel T
+  -- RFC 0031: a slice's contents are a list of its elements' snapshots, an
+  -- array's that list with the proof of its length
+  | fuel + 1, .slice T => do
+    let L ← P.lang.list
+    let s ← shapeOfTy P fuel T
+    some (.scalar (listTy L (Shape.asType (some s))))
+  | fuel + 1, .array T n => do
+    let L ← P.lang.list
+    let s ← shapeOfTy P fuel T
+    some (.scalar (arrayTy L (Shape.asType (some s)) (lenTm n)))
   -- `core.any.held`: a logical trait value is seen as a permission is.
   | _, .any _ _ (.logical _) => some (.scalar unitTy)
   -- `core.any.kernel`: the opaque constant of the skeleton, applied to the
@@ -1381,6 +1438,12 @@ def modelOfTy (P : Program) : Nat → Ty → Option KTm
       if implementsTy P (.param a) I args then some (.var (modelName (assocName a I N))) else none
     | .assoc .. => none
     | T => modelOfTy P fuel T
+  -- an array's or a slice's is the list of its elements' models
+  -- (`types.logical.model.structural`)
+  | fuel + 1, .array T _ | fuel + 1, .slice T => do
+    let L ← P.lang.list
+    let M ← (modelOfTy P fuel T) <|> ((shapeOfTy P fuel T).map fun s => Shape.asType (some s))
+    some (listTy L M)
   | _, _ => none
 
 /-- The model type of a type argument, as a term; a type whose
@@ -1392,11 +1455,20 @@ def modelImage (P : Program) (T : Ty) : KTm :=
 /-- The function from a type argument's snapshots to its models, as a
 term: a type variable's is its model function variable, a type with a
 model `fun x => model x : M`, and any other the identity. -/
-def modelFn (P : Program) (T : Ty) : KTm :=
-  match normTy P T with
-  | .param a => .var (modelFnName a)
-  | .assoc I N (.param a :: _) _ => .var (modelFnName (assocName a I N))
-  | _ =>
+def modelFnF (P : Program) : Nat → Ty → KTm
+  | k, T =>
+  -- an array's or a slice's: its list, each element mapped to its model,
+  -- or the list itself where an element is its own model (RFC 0031)
+  let seq (L : LangList) (U : Ty) (xs : KTm) : KTm :=
+    match k, modelOfTy P fuel U with
+    | k + 1, some M => .lam (image P T) (listMap L (image P U) M (modelFnF P k U) xs)
+    | _, _ => .lam (image P T) xs
+  match normTy P T, P.lang.list with
+  | .param a, _ => .var (modelFnName a)
+  | .assoc I N (.param a :: _) _, _ => .var (modelFnName (assocName a I N))
+  | .array U n, some L => seq L U (arrayList L (image P U) (lenTm n) (.bound 0))
+  | .slice U, some L => seq L U (.bound 0)
+  | _, _ =>
     -- the binder's domain is the snapshot type as a shape, so that the
     -- model reads it (`KTm.shape?`)
     let dom := match shapeOfTy P fuel T with
@@ -1405,6 +1477,8 @@ def modelFn (P : Program) (T : Ty) : KTm :=
     match modelOfTy P fuel T with
     | some R => .lam dom (.model (.bound 0) R)
     | none => .lam dom (.bound 0)
+
+def modelFn (P : Program) (T : Ty) : KTm := modelFnF P fuel T
 
 /-- A type variable's snapshot type, model type and model function, each a
 type in `Type` but the function. -/
@@ -2512,9 +2586,44 @@ def Program.withAnyTypes (P : Program) : Program :=
     | _, _ => acc
   { P with definitions := P.definitions ++ defs, perms := P.perms ++ held }
 
+/-- The list the program names for array and slice contents is an
+inductive type of one type parameter whose constructors are the two it
+names, of the types `List T` and `T -> List T -> List T`, and its length
+function computes `0` and `len l + 1` from them (`types.logical.snapshot`,
+RFC 0031). -/
+def Program.langListOk (P : Program) : Chk Unit := do
+  let some L := P.lang.list | pure ()
+  let fail : Chk Unit :=
+    throw { decl := L.name, rule := "core.check.prim", detail := "it is not the list the program names for array and slice contents" }
+  let some d := P.inductives.find? (·.name == L.name) | fail
+  unless d.params == 1 && d.ctors.map (·.name) == [L.nil, L.cons] do fail
+  let ty : KTerm := .sort 1
+  let list (T : KTerm) : KTerm := .app (kc L.name) T
+  let nat := kc "Nat"
+  let len (T l : KTerm) : KTerm := kapps (kc L.len) [T, l]
+  let eqN (a b : KTerm) := kapps (kc "Eq" [1]) [nat, a, b]
+  let reflN (a : KTerm) := kapps (kc "Eq.refl" [1]) [nat, a]
+  -- `T` is `.bound 0` under one binder; `x`, `l` under three
+  let consLen := kapps (kc "Nat.add") [len (.bound 2) (.bound 0), .nat "1"]
+  let claims : List (KTerm × KTerm) :=
+    [(kc L.name, .pi ty ty),
+     (kc L.nil, .pi ty (list (.bound 0))),
+     (kc L.cons, .pi ty (.pi (.bound 0) (.pi (list (.bound 1)) (list (.bound 2))))),
+     (kc L.len, .pi ty (.pi (list (.bound 0)) nat)),
+     (.lam ty (reflN (.nat "0")),
+      .pi ty (eqN (len (.bound 0) (.app (kc L.nil) (.bound 0))) (.nat "0"))),
+     (.lam ty (.lam (.bound 0) (.lam (list (.bound 1)) (reflN consLen))),
+      .pi ty (.pi (.bound 0) (.pi (list (.bound 1))
+        (eqN (len (.bound 2) (kapps (kc L.cons) [.bound 2, .bound 1, .bound 0])) consLen))))]
+  for (term, type) in claims do
+    if let .error _ := ProofKernel.check P.env
+        { inductives := P.inductives, definitions := P.definitions, term, type } then
+      fail
+
 /-- The power the program names has type `Nat -> Nat -> Nat`, and its two
 theorems are its recursion equations (`core.check.prim`). -/
 def Program.langOk (P : Program) : Chk Unit := do
+  P.langListOk
   let some pw := P.lang.pow | pure ()
   let nat := kc "Nat"
   let pow (b e : KTerm) := kapps (kc pw.name) [b, e]
