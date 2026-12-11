@@ -25,6 +25,7 @@ use std::mem;
 use proverb_core::chapter13 as c;
 use proverb_typed as t;
 
+mod arrays;
 mod fuel;
 mod holes;
 mod linear;
