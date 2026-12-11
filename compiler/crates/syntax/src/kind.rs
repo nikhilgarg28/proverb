@@ -263,6 +263,8 @@ kinds! {
         TuplePat,
         PathPat,
         TupleStructPat,
+        // `<S, _>` after `::` in a pattern (`syntax.any.pattern`)
+        AnyNames,
         StructPat,
         FieldPat,
         RestPat,

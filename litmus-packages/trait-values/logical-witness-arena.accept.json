@@ -9,8 +9,5 @@
   "entry": "app",
   "files": {
     "app/main.prvb": "use std::alloc::{AllocId, Allocator};\nuse std::vec::{VecIn};\n\ntype Pool = Any<|a: AllocId, A: Allocator<a>| -> (Box<A>, VecIn<a, u32>)>;\n\nfn make<a: AllocId + Closed, A: Allocator<a> + Closed>(alloc: A) -> Pool {\n    Any((Box::new(alloc), VecIn::new()))\n}\n\nfn add(p: &mut Pool, x: u32) {\n    let Any::<b, B>((alloc, v)) = p;\n    v.push(&mut *alloc, x);\n}\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| -> Body>`, its constructor and destructuring pattern, tuple-struct construction) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
   }
 }

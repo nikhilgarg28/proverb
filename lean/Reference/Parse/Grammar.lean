@@ -786,16 +786,20 @@ partial def genericDefault : P Unit := do
 partial def bounds : P Unit := do
   let m ← openN
   repeat
-    let b ← openN
-    if !(← eat "Question") then discard <| eat "Bang"
-    -- the trait of a bound may fix its associated types
-    let isPath ← atAny ["Ident", "SelfUpper", "ColonColon"]
-    modify fun s => { s with boundArgs := isPath }
-    discard tyNoArrow
-    modify fun s => { s with boundArgs := false }
-    discard <| close b "Bound"
+    bound
     if !(← eat "Plus") then break
   discard <| close m "Bounds"
+
+/-- One bound: `A`, `?A` or `!A`. -/
+partial def bound : P Unit := do
+  let b ← openN
+  if !(← eat "Question") then discard <| eat "Bang"
+  -- the trait of a bound may fix its associated types
+  let isPath ← atAny ["Ident", "SelfUpper", "ColonColon"]
+  modify fun s => { s with boundArgs := isPath }
+  discard tyNoArrow
+  modify fun s => { s with boundArgs := false }
+  discard <| close b "Bound"
 
 partial def whereClause : P Unit := do
   let m ← openN
@@ -1036,6 +1040,32 @@ partial def ty : P Unit := do
     ty
     discard <| close m "ArrowType"
 
+/-- What stands between a closure type's bars after an entry's name: a
+type, or bounds (`syntax.any.type`). Name resolution tells a trait value's
+hidden types from a closure's parameters. -/
+partial def closureEntry : P Unit := do
+  if (← at_ "Question")
+      || ((← at_ "Bang") && ["Ident", "SelfUpper", "ColonColon"].contains (← nth 1)) then
+    bounds
+    return
+  let start := (← get).pos
+  let isPath ← atAny ["Ident", "SelfUpper", "ColonColon"]
+  modify fun s => { s with boundArgs := isPath }
+  let first ← tyNoArrow
+  modify fun s => { s with boundArgs := false }
+  if (← get).pos == start then return
+  if ← at_ "Arrow" then
+    let m ← openBefore first
+    bump
+    ty
+    discard <| close m "ArrowType"
+  else if ← at_ "Plus" then
+    let b ← openBefore first
+    let b ← close b "Bound"
+    let m ← openBefore b
+    while ← eat "Plus" do bound
+    discard <| close m "Bounds"
+
 partial def tyNoArrow : P Nat := do
   let m ← openN
   let kind ← match ← nth 0 with
@@ -1079,7 +1109,7 @@ partial def tyNoArrow : P Nat := do
         let p ← openN
         attributes
         if (← at_ "Ident") && (← nth 1) == "Colon" then bumpN 2
-        ty
+        closureEntry
         discard <| close p "Param"
       if ← eat "Arrow" then ty
       pure "ClosureType"
@@ -1194,6 +1224,13 @@ partial def patternElement : P Unit := do
     discard <| close a "AttributedForm"
   else patTop
 
+/-- `<S, _>` after `::` in a pattern: a name or `_` for each hidden type
+or logical value of a trait value, in order. -/
+partial def anyNames : P Unit :=
+  list "Gt" "AnyNames" (return (← at_ "Underscore") || (← atTypeStart)) do
+    if (← atAny ["Ident", "Underscore"]) && ["Comma", "Gt"].contains (← nth 1) then bump
+    else expected
+
 /-- `(p, .., q)` or `[p, .., q]`: `..` at most once, and in a slice
 `rest @ ..` binds the parts it stands for. Whether the list is one pattern
 with no `,` and no `..`, which in parentheses is that pattern. -/
@@ -1255,13 +1292,23 @@ partial def patInner : P (Nat × String) := do
       let absolute ← eat "ColonColon"
       -- before the body of a `using`, a `{` is the body's
       let brace := (← nth 1) == "LBrace" && !(← noStruct)
-      let single := !absolute && !["ColonColon", "LParen"].contains (← nth 1) && !brace
+      -- in a pattern `<` after a name always begins its type arguments
+      let single := !absolute && !["ColonColon", "LParen", "Lt"].contains (← nth 1) && !brace
       bump
       if single then pure "IdentPat"
       else
+        if ← at_ "Lt" then genericArgs
+        -- `::<S, _>` names the hidden types of a trait value (`syntax.any.pattern`)
+        let mut names := false
         while ← at_ "ColonColon" do
           bump
+          if ← at_ "Lt" then
+            anyNames
+            names := true
+            break
           expect "Ident"
+          if ← at_ "Lt" then genericArgs
+        if names && !(← at_ "LParen") then expected
         match ← nth 0 with
         | "LParen" => discard <| positionalPatterns "RParen"; pure "TupleStructPat"
         | "LBrace" =>
