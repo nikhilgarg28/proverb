@@ -1,0 +1,73 @@
+// Trait value types and patterns (`syntax.any.type`, `syntax.any.pattern`).
+// The names between the bars are hidden types, in scope in every bound
+// and in the body; a bound by a logical type makes a logical value.
+pub trait Show {
+    fn show(&self) -> u32;
+}
+
+pub trait Pair<T> {}
+
+pub type Shown = Any<|S: Show + ?Discard| -> Box<S>>;
+pub type Linked = Any<|S: Pair<T>, T: Show| -> Box<S>>;
+pub type Sized<n: Nat> = Any<|S: Show, k: Nat| -> Box<S>>;
+
+pub fn make(b: Box<u32>) -> Shown {
+    Any<|S: Show + ?Discard| -> Box<S>>(b)
+}
+
+pub fn open(v: Shown) -> u32 {
+    let Any::<S>(b) = v;
+    let c: Box<S> = b;
+    0
+}
+
+pub fn open_alias(v: Shown) -> u32 {
+    let Shown::<T>(b) = v;
+    let c: Box<T> = b;
+    0
+}
+
+pub fn open_unnamed(v: Shown, w: Shown) -> u32 {
+    let Shown(b) = v;
+    let Any::<_>(d) = w;
+    0
+}
+
+pub fn closure(f: |x: u32, bool| -> u32) -> u32 {
+    0
+}
+
+// errors
+
+pub type NoBody = Any<|S: Show|>;
+pub type NoBinder = Any<Show>;
+pub type Unnamed = Any<|Show| -> u32>;
+pub type Twice = Any<|S: Show, S: Show| -> Box<S>>;
+pub type Escaped = Box<S>;
+pub type Logical = Any<|k: Nat, S: Show| -> Box<k>>;
+
+pub fn bounded(f: |u32 + Send| -> u32) -> u32 {
+    0
+}
+
+pub fn args_not_names(v: Shown) -> u32 {
+    let Any<S>(b) = v;
+    0
+}
+
+pub fn not_a_trait_value(v: Option<u32>) -> u32 {
+    match v {
+        Some::<T>(x) => 0,
+        None => 1,
+    }
+}
+
+pub fn shadow<T>(v: Shown) -> u32 {
+    let Any::<T>(b) = v;
+    0
+}
+
+pub fn repeated(v: Linked) -> u32 {
+    let Linked::<A, A>(b) = v;
+    0
+}
