@@ -7,9 +7,6 @@
   "rfc": "0012",
   "entry": "app",
   "files": {
-    "app/main.prvb": "trait Visitor { fn visit(&mut self, n: u32); }\ntrait Tree { fn walk<V: Visitor>(&self, v: &mut V); }\n\nstruct Count { n: u32 }\nimpl Visitor for Count { fn visit(&mut self, n: u32) { self.n = n; } }\n\nfn last(t: &Any<|S: Tree| Box<S>>) -> u32 {\n    let mut c = Count { n: 0 };\n    {\n        let Any(b) = t;\n        b.walk(&mut c);\n    }\n    c.n\n}\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern, tuple-struct construction) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
+    "app/main.prvb": "trait Visitor { fn visit(&mut self, n: u32); }\ntrait Tree { fn walk<V: Visitor>(&self, v: &mut V); }\n\nstruct Count { n: u32 }\nimpl Visitor for Count { fn visit(&mut self, n: u32) { self.n = n; } }\n\nfn last(t: &Any<|S: Tree| -> Box<S>>) -> u32 {\n    let mut c = Count { n: 0 };\n    {\n        let Any(b) = t;\n        b.walk(&mut c);\n    }\n    c.n\n}\n"
   }
 }

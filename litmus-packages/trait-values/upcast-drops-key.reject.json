@@ -6,10 +6,10 @@
   "rfc": "0012",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::lifetime::{Alive, Lifetime, Ref};\n\ntrait Handler {\n    type Needs;\n    fn handle(&mut self, ev: u32) needs(&Needs);\n}\n\nstruct Peek<k: Lifetime> { r: Ref<k, u32> }\nimpl<k: Lifetime> Handler for Peek<k> {\n    type Needs = Alive(k);\n    fn handle(&mut self, ev: u32) needs(&Alive(k)) { let seen = *self.r; }\n}\ntrait Show { fn show(&self) -> u32; }\n\nimpl<k: Lifetime> Show for Peek<k> { fn show(&self) -> u32 { 0 } }\n\nfn forget(x: &u32) {\n    using (k, r) = x.lend();\n    let d: Any<|S: Handler<Needs = Alive(k)> + Show| Box<S>> = Any(Box::new(Peek { r }));\n    let Any(b) = d;\n    let e: Any<|S: Show| Box<S>> = Any(b);\n}\n"
+    "app/main.prvb": "use std::lifetime::{Alive, Lifetime, Ref};\n\ntrait Handler {\n    type Needs;\n    fn handle(&mut self, ev: u32) needs(&Needs);\n}\n\nstruct Peek<k: Lifetime> { r: Ref<k, u32> }\nimpl<k: Lifetime> Handler for Peek<k> {\n    type Needs = Alive(k);\n    fn handle(&mut self, ev: u32) needs(&Alive(k)) { let seen = *self.r; }\n}\ntrait Show { fn show(&self) -> u32; }\n\nimpl<k: Lifetime> Show for Peek<k> { fn show(&self) -> u32 { 0 } }\n\nfn forget(x: &u32) {\n    using (k, r) = x.lend();\n    let d: Any<|S: Handler<Needs = Alive(k)> + Show| -> Box<S>> = Any(Box::new(Peek { r }));\n    let Any(b) = d;\n    let e: Any<|S: Show| -> Box<S>> = Any(b);\n}\n"
   },
   "unparsed": {
-    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern, tuple-struct construction) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
+    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| -> Body>`, its constructor and destructuring pattern, tuple-struct construction) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
   },
   "error": {
     "path": "app/main.prvb",

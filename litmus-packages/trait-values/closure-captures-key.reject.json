@@ -6,10 +6,10 @@
   "rfc": "0053",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::lifetime::{Alive, Lifetime, Ref};\n\ntrait Handler { type Needs; fn handle(&mut self, ev: u32) needs(&Needs); }\ntype AnyHandler = Any<|S: Handler<Needs = ()>| Box<S>>;\nfn handler<F: Handler<Needs = ()> + Closed>(f: F) -> AnyHandler { AnyHandler(Box::new(f)) }\n\nfn leak(hs: &mut Vec<AnyHandler>, set: &Set<u32>) {\n    using (k, r) = set.lend();\n    hs.push(AnyHandler(Box::new(move |ev| { let _ = r; })));\n}\n"
+    "app/main.prvb": "use std::lifetime::{Alive, Lifetime, Ref};\n\ntrait Handler { type Needs; fn handle(&mut self, ev: u32) needs(&Needs); }\ntype AnyHandler = Any<|S: Handler<Needs = ()>| -> Box<S>>;\nfn handler<F: Handler<Needs = ()> + Closed>(f: F) -> AnyHandler { AnyHandler(Box::new(f)) }\n\nfn leak(hs: &mut Vec<AnyHandler>, set: &Set<u32>) {\n    using (k, r) = set.lend();\n    hs.push(AnyHandler(Box::new(move |ev| { let _ = r; })));\n}\n"
   },
   "unparsed": {
-    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| Body>`, its constructor and destructuring pattern, tuple-struct construction) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
+    "app/main.prvb": "RFC 0012 syntax (`Any<|S: B| -> Body>`, its constructor and destructuring pattern, tuple-struct construction) is not implemented; this is paper source. `Box` is the RFC's assumed declaration."
   },
   "error": {
     "path": "app/main.prvb",
