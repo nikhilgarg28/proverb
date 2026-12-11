@@ -1,43 +1,3 @@
-app/main.prvb:
-  13:14 self: Point
-  13:20 dx: i64
-  14:19 self: Point, held by `&mut`
-  14:25 dy: i64
-  15:15 self: Point, held by `&`
-  19:14 self: Stack<T>, held by `&`
-  22:8 v: i64
-  24:9 s: Shape, held by `&`
-  26:26 r: u32, held by `&`
-  27:21 a: Point, held by `&`
-  27:24 b: Point, held by `&`
-  32:13 s: Stack<T>, held by `&`
-  36:10 limit: u32
-  37:13 n: u32
-  38:13 total: u32
-  44:9 found: u32
-  51:9 flag: bool
-  52:9 small: u8
-  58:13 flag: bool
-  58:25 x: u64
-  58:33 n: u32
-  59:9 small: i32
-  60:9 ratio: f64
-  61:13 seen: bool
-  63:9 packed: u64
-  64:13 acc: u32
-  66:9 later: u8
-  68:9 big: i64
-  73:12 s: Stack<u8>, held by `&`
-  74:13 p: Point
-  76:9 q: Point
-  77:9 shape: Shape
-  78:9 a: u64
-  79:10 left: u64
-  79:16 right: i64
-  80:9 bits: u16
-  81:9 chars: [char; 2]
-  82:9 label: str
-  83:9 neg: i8
 std/cmp/cmp.prvb:
   16:12 self: Self, held by `&`
   16:18 other: Self, held by `&`
@@ -2448,3 +2408,43 @@ std/test/test.prvb:
   50:24 report: Report
   53:24 failure: TestFailure
   58:15 condition: bool
+app/main.prvb:
+  13:14 self: Point
+  13:20 dx: i64
+  14:19 self: Point, held by `&mut`
+  14:25 dy: i64
+  15:15 self: Point, held by `&`
+  19:14 self: Stack<T>, held by `&`
+  22:8 v: i64
+  24:9 s: Shape, held by `&`
+  26:26 r: u32, held by `&`
+  27:21 a: Point, held by `&`
+  27:24 b: Point, held by `&`
+  32:13 s: Stack<T>, held by `&`
+  36:10 limit: u32
+  37:13 n: u32
+  38:13 total: u32
+  44:9 found: u32
+  51:9 flag: bool
+  52:9 small: u8
+  58:13 flag: bool
+  58:25 x: u64
+  58:33 n: u32
+  59:9 small: i32
+  60:9 ratio: f64
+  61:13 seen: bool
+  63:9 packed: u64
+  64:13 acc: u32
+  66:9 later: u8
+  68:9 big: i64
+  73:12 s: Stack<u8>, held by `&`
+  74:13 p: Point
+  76:9 q: Point
+  77:9 shape: Shape
+  78:9 a: u64
+  79:10 left: u64
+  79:16 right: i64
+  80:9 bits: u16
+  81:9 chars: [char; 2]
+  82:9 label: str
+  83:9 neg: i8

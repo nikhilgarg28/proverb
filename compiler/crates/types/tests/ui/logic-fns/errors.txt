@@ -21,3 +21,25 @@ error[P0200]: expected `Prop`, found `Nat`
    |                                      -- the condition of `if` in logical code is a proposition
    |                                         ^ this is `Nat`
 
+error[P0201]: `f` has type `Nat -> Nat` and takes 1 argument, and 2 are given
+  --> app/main.prvb:26:56
+   |
+26 | logic fn too_many(f: Nat -> Nat, x: Nat) -> Nat { f(x, x) }
+   |                                                        ^ one argument too many
+
+warning[W0003]: `y` is never used
+  --> app/main.prvb:27:52
+   |
+27 | logic fn wrong_param(x: Nat) -> Nat { apply_twice(|y: bool| x, x) }
+   |                                                    ^ unused name
+help: begin the name with `_`, or remove it
+   |
+27 | logic fn wrong_param(x: Nat) -> Nat { apply_twice(|_y: bool| x, x) }
+
+error[P0200]: expected `Nat`, found `bool`
+  --> app/main.prvb:27:55
+   |
+27 | logic fn wrong_param(x: Nat) -> Nat { apply_twice(|y: bool| x, x) }
+   |                                                       ^^^^ this is `bool`
+   |                                                       ---- the parameter type expected here
+
