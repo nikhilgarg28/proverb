@@ -580,6 +580,7 @@ dependencies = [
  "blake3",
  "num-bigint",
  "num-traits",
+ "proverb-store",
  "proverb-target",
  "serde",
  "serde_json",
@@ -1006,10 +1007,12 @@ dependencies = [
  "proverb-erase",
  "proverb-resolve",
  "proverb-std",
+ "proverb-store",
  "proverb-syntax",
  "proverb-target",
  "proverb-testkit",
  "proverb-types",
+ "serde",
  "serde_json",
 ]
 

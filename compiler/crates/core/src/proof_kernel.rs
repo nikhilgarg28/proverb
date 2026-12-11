@@ -12,6 +12,7 @@ pub use inductive::{Ctor, Inductive};
 mod prelude;
 pub(crate) use prelude::{charter_interface, charter_join, charter_validity};
 pub mod seal;
+pub mod stored;
 pub mod unfold;
 
 use crate::intern::FxMap as HashMap;
