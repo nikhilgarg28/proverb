@@ -814,9 +814,103 @@ theorem ofBits_fits (h r : Nat) :
       rw [sub_pred', add_sub_cancel_left']
     exact le_trans _ _ _ (sub_le_sub_left' _ _ _ k) (le_of_eq' _ _ e)
 
+/-! ## Signed bit operations
+
+`&`, `|`, `^`, `!` and `>>` on a signed snapshot: the prelude's `Int.land`,
+`Int.lor`, `Int.xor`, `Int.lnot` and `Int.fdivNat` (mirrored below by the
+same recursors) keep the magnitude (`n` for `ofNat n` and `negSucc n`)
+within the bound both operands meet, so the result fits the operands'
+type. -/
+
+/-- The magnitude a signed snapshot bounds. -/
+noncomputable def mag (e : Int) : Nat := Int.rec (motive := fun _ => Nat) (fun n => n) (fun n => n) e
+
+noncomputable def intLand (a b : Int) : Int :=
+  Int.rec (motive := fun _ => Int)
+    (fun m => Int.rec (motive := fun _ => Int) (fun n => Int.ofNat (natLand m n))
+      (fun n => Int.ofNat (Nat.sub m (natLand m n))) b)
+    (fun m => Int.rec (motive := fun _ => Int) (fun n => Int.ofNat (Nat.sub n (natLand n m)))
+      (fun n => Int.negSucc (natLor m n)) b) a
+
+noncomputable def intLor (a b : Int) : Int :=
+  Int.rec (motive := fun _ => Int)
+    (fun m => Int.rec (motive := fun _ => Int) (fun n => Int.ofNat (natLor m n))
+      (fun n => Int.negSucc (Nat.sub n (natLand n m))) b)
+    (fun m => Int.rec (motive := fun _ => Int) (fun n => Int.negSucc (Nat.sub m (natLand m n)))
+      (fun n => Int.negSucc (natLand m n)) b) a
+
+noncomputable def intXor (a b : Int) : Int :=
+  Int.rec (motive := fun _ => Int)
+    (fun m => Int.rec (motive := fun _ => Int) (fun n => Int.ofNat (natXor m n))
+      (fun n => Int.negSucc (natXor m n)) b)
+    (fun m => Int.rec (motive := fun _ => Int) (fun n => Int.negSucc (natXor m n))
+      (fun n => Int.ofNat (natXor m n)) b) a
+
+noncomputable def intLnot (a : Int) : Int :=
+  Int.rec (motive := fun _ => Int) (fun m => Int.negSucc m) (fun m => Int.ofNat m) a
+
+noncomputable def intFdivNat (a : Int) (p : Nat) : Int :=
+  Int.rec (motive := fun _ => Int) (fun m => Int.ofNat (natDiv m p)) (fun m => Int.negSucc (natDiv m p)) a
+
+theorem lt_of_le_pred' (n h : Nat) (h1 : Nat.le 1 h) (k : Nat.le n (Nat.pred h)) : Nat.le (Nat.succ n) h := by
+  cases h with
+  | zero => exact False.elim (not_succ_le_zero' 0 h1)
+  | succ j => exact succ_le_succ' _ _ k
+
+theorem land_fits (k : Nat) (a b : Int) (ha : Nat.le (mag a) (Nat.pred (pow2' k)))
+    (hb : Nat.le (mag b) (Nat.pred (pow2' k))) : Nat.le (mag (intLand a b)) (Nat.pred (pow2' k)) := by
+  have lt (n : Nat) (h : Nat.le n (Nat.pred (pow2' k))) := lt_of_le_pred' n _ (pow2_pos k) h
+  cases a with
+  | ofNat m =>
+    cases b with
+    | ofNat n => exact pred_le_pred' _ _ (land_lt k m n (lt m ha) (lt n hb))
+    | negSucc n => exact le_trans _ _ _ (sub_le m (natLand m n)) ha
+  | negSucc m =>
+    cases b with
+    | ofNat n => exact le_trans _ _ _ (sub_le n (natLand n m)) hb
+    | negSucc n => exact pred_le_pred' _ _ (lor_lt k m n (lt m ha) (lt n hb))
+
+theorem lor_fits (k : Nat) (a b : Int) (ha : Nat.le (mag a) (Nat.pred (pow2' k)))
+    (hb : Nat.le (mag b) (Nat.pred (pow2' k))) : Nat.le (mag (intLor a b)) (Nat.pred (pow2' k)) := by
+  have lt (n : Nat) (h : Nat.le n (Nat.pred (pow2' k))) := lt_of_le_pred' n _ (pow2_pos k) h
+  cases a with
+  | ofNat m =>
+    cases b with
+    | ofNat n => exact pred_le_pred' _ _ (lor_lt k m n (lt m ha) (lt n hb))
+    | negSucc n => exact le_trans _ _ _ (sub_le n (natLand n m)) hb
+  | negSucc m =>
+    cases b with
+    | ofNat n => exact le_trans _ _ _ (sub_le m (natLand m n)) ha
+    | negSucc n => exact pred_le_pred' _ _ (land_lt k m n (lt m ha) (lt n hb))
+
+theorem xor_fits (k : Nat) (a b : Int) (ha : Nat.le (mag a) (Nat.pred (pow2' k)))
+    (hb : Nat.le (mag b) (Nat.pred (pow2' k))) : Nat.le (mag (intXor a b)) (Nat.pred (pow2' k)) := by
+  have lt (n : Nat) (h : Nat.le n (Nat.pred (pow2' k))) := lt_of_le_pred' n _ (pow2_pos k) h
+  cases a with
+  | ofNat m =>
+    cases b with
+    | ofNat n => exact pred_le_pred' _ _ (xor_lt k m n (lt m ha) (lt n hb))
+    | negSucc n => exact pred_le_pred' _ _ (xor_lt k m n (lt m ha) (lt n hb))
+  | negSucc m =>
+    cases b with
+    | ofNat n => exact pred_le_pred' _ _ (xor_lt k m n (lt m ha) (lt n hb))
+    | negSucc n => exact pred_le_pred' _ _ (xor_lt k m n (lt m ha) (lt n hb))
+
+theorem lnot_fits (c : Nat) (a : Int) (ha : Nat.le (mag a) c) : Nat.le (mag (intLnot a)) c := by
+  cases a with
+  | ofNat m => exact ha
+  | negSucc m => exact ha
+
+theorem fdivNat_fits (c p : Nat) (a : Int) (ha : Nat.le (mag a) c) : Nat.le (mag (intFdivNat a p)) c := by
+  cases a with
+  | ofNat m => exact le_trans _ _ _ (div_le m p) ha
+  | negSucc m => exact le_trans _ _ _ (div_le m p) ha
+
 #export_definitions exported [
   "Nat.mod_lt", mod_lt; "Nat.div_mod_eq", div_mod_eq; "Int.ofBits_fits", ofBits_fits; "Nat.div_le", div_le; "Nat.mod_le", mod_le; "Int.fits_of_bounds", fits_of_bounds; "Int.wrap_fits", wrap_fits;
   "Nat.land_lt", land_lt; "Nat.lor_lt", lor_lt; "Nat.xor_lt", xor_lt;
+  "Int.land_fits", land_fits; "Int.lor_fits", lor_fits; "Int.xor_fits", xor_fits; "Int.lnot_fits", lnot_fits;
+  "Int.fdivNat_fits", fdivNat_fits;
 
   "Int.subNatNat_nonneg", subNatNat_nonneg; "Int.mul_ofNat_nonneg", mul_ofNat_nonneg;
   "Int.tmod_nonneg", tmod_nonneg; "Int.subNatNat_ofNat", subNatNat_ofNat; "Int.tmod_ofNat", tmod_ofNat;
