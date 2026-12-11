@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** RFC 0057; trait values in the parser, name resolution, type checking and elaboration (the surface slice of the trait values build)
-- **Rules:** `syntax.any.type`, `syntax.any.pattern`, `gen.any.destructure`, `gen.any.destructure.fresh`, `gen.any.held`
+- **Rules:** `syntax.any.type`, `syntax.any.pattern`, `syntax.type`, `gen.any.type`, `gen.any.construct`, `gen.any.destructure`, `gen.any.destructure.fresh`, `gen.any.held`
 
 ## Scope
 
@@ -100,3 +100,35 @@ The text after these changes has not been reviewed again.
 
 The owner decided G2 (a) on the card: the pattern names hidden types as
 `Any<T>(p)`, with no `::`. G1, G3, G4 and G5 remain open.
+
+### 2026-12-10 (owner's evening), the arrow
+
+The owner accepted G1 and G5 as recommended, was uneasy about G3 and G4,
+and asked whether the type could be written with `->` like a closure. It
+can, and the owner adopted it after asking whether anything else became
+ambiguous: the type is `Any<|S: B| -> Body>`.
+
+This replaces G1 and G3. The argument of `Any` is written as a closure's
+type with a result; the parser does not tell them apart and name
+resolution does. A binder form may be written in an expression's type
+arguments after all, so `Any<|S: Show| -> Box<S>>(e)` is the constructor
+with its type.
+
+Probes against the parser of this branch, all with `proverb parse`:
+
+- parse today: `let d = Any<|S: Show| -> Box<S>>(e);`,
+  `Vec<a, Any<|S: Show| -> Box<S>>>::new(e)`, a type alias of the form,
+  two binders with a tuple body, a closure's type as the body,
+  `g<|x: u32| -> u32>(a)` as a call with type arguments;
+- errors today, so allowing them changes no valid program:
+  `|S: Show + ?Discard| -> ..` and `|S: Handler<Needs = Alive(k)>| -> ..`
+  in a type, and `h(a < b, |x: A + B| -> C > (c))` and the same with a
+  binding in an expression;
+- an attribute on an entry is a parser error today and stays one (G5).
+
+Standing: G1 (superseded by the arrow), G2 (a), G3 (superseded: allowed),
+G5 (a) are decided. G4 is open; the owner asked to revisit it.
+
+The RFC, chapter 57 and the examples were rewritten for the arrow. The
+two fresh reviews above were of the arrowless text; the arrow text has
+not had a fresh review.

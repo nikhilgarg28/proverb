@@ -10,21 +10,24 @@ RFC 0012 chose how trait values look: the type `Any<|S: B| Body>`, the
 constructor `Any(e)` and the pattern `Any::<T>(p)`. It was accepted
 before the surface grammar (RFC 0028) and the pattern chapter (RFC 0029)
 were written, and those give the forms no production. This RFC fits them
-in:
+in, with two changes of spelling that the owner decided on 2026-12-10:
 
-- `|S: B| Body` is a new kind of argument of a type's path, a *binder
-  form*. It is told from a closure's type by what follows the closing
-  bar. It is not read in an expression's type arguments.
-- The pattern names hidden types as `Any<T, _>(p)`. The accepted grammar
-  makes `::<` an error everywhere, so `Any::<T>(p)` is respelled.
+- the type gains an arrow, `Any<|S: B| -> Body>`. Its argument is then
+  written exactly as a closure's type with a result, which the parser
+  already reads in types and in expressions. Name resolution, seeing it
+  under `Any`, reads the entries as hidden types.
+- the pattern names hidden types as `Any<T, _>(p)`. The accepted grammar
+  makes `::<` an error everywhere.
 
-It adds `syntax.any.type` and `syntax.any.pattern`, and respells
-`gen.any.destructure`, `gen.any.destructure.fresh` and the example of
-`gen.any.held`. No rule about what a trait value means changes, and the
-constructor stays as chapter 23 has it. Accepting it authorizes the
-proposed chapter 57, its 24 package examples and the respelling of the 22
-decided examples that write `::<` in a pattern. Nothing has run: five
-examples parse today, and the others are paper source marked `unparsed`.
+It adds `syntax.any.type` and `syntax.any.pattern`, revises the closure
+type's production in `syntax.type`, and respells `gen.any.type`,
+`gen.any.construct`, `gen.any.destructure`, `gen.any.destructure.fresh`,
+the example of `gen.any.held` and the surface types written in chapter
+25. No rule about what a trait value means changes. Accepting it
+authorizes the proposed chapter 57, its 22 package examples and the
+respelling of the 96 decided examples that write a trait value type.
+Nothing has run: 12 examples parse today, and the others are paper
+source marked `unparsed`.
 
 ## Motivation
 
@@ -49,96 +52,64 @@ Under the accepted grammar this program does not parse, twice over:
 
 ## Design
 
-### The binder form
+### The type
 
 ```
-type AnyShow  = Any<|S: Show| Box<S>>;
-type Node<a>  = Any<|S: Show + ?Discard, b: AllocId| (BoxIn<a, S>, BoxIn<b, u8>)>;
-fn all<a: AllocId>(v: &Vec<a, Any<|S: Show| Box<S>>>) -> u32 { .. }
+type AnyShow  = Any<|S: Show| -> Box<S>>;
+type Node<a>  = Any<|S: Show + ?Discard, b: AllocId| -> (BoxIn<a, S>, BoxIn<b, u8>)>;
+fn all(v: &List<Any<|S: Show| -> Box<S>>>) -> u32 { .. }
+let d = Any<|S: Show| -> Box<S>>(Box::new(p));
+let v = Vec<a, Any<|S: Show| -> BoxIn<a, S>>>::new(al);
 ```
 
-```
-type-args   = `<` list(generic-arg | binder-form) `>`     -- on a segment of a path-type
-binder-form = `|` list(binder) `|` type
-binder      = name `:` bounds
-```
+With the arrow, the argument of `Any` has the form of a closure's type
+with a result. It reads as what it is: for a hidden `S: Show`, a
+`Box<S>`. The parser needs no way to tell the two apart, and does not
+try. All of the lines above but the second parse today, in types and in
+the type arguments of an expression, because `g<|x: u32| -> u32>(a)`
+already does.
 
-A binder is written as a generic parameter is, with its `:` and at least
-one bound required (`gen.any.type` asks each hidden type for a trait and
-each logical binder for its type). It takes no attribute (so no `cfg`),
-no default and no `const`. The list is not empty.
-
-**Telling it from a closure's type.** Both begin with `|`, and a closure's
-parameter may also be `name: type`, so the bars' contents do not decide.
-What follows the closing bar does. As an argument of a type's path, a
-closure's type is followed by `->` and its result, by `,`, or by the
-closing `>`. A binder form is followed by its body, a type, and no type
-begins with `->`, `,` or `>`. So the parser reads to the closing bar,
-looks at one token, and chooses the binder form exactly when that token
-can begin a type. There is no backtracking.
-
-Until the closing bar the parser does not know the form, so it reads
-each entry in a way that covers both: attributes, an optional `name :`,
-then bounds, whose paths may end with bindings such as
-`Handler<Needs = Alive(k)>`. A `!` followed by `,` or `|` is the never
-type, as in `|!, u32|` today. Then it checks the entries against the
-form it chose, and a failure is an error, not a reason to read the
-argument the other way:
-
-- a closure's entry is one type: `|x: Show + Send| -> u32` is an error,
-  and so are a `?`, a negative bound and a binding (`P0022`, as today);
-- a binder is `name : bounds` with no attribute. `|S| Box<S>` says that
-  `S` needs a bound; any other entry without `name :` says that a hidden
-  type needs a name.
-
-**Only in the arguments of a type's path.** Elsewhere a type can be
-followed by many things, some of which begin a type: a result type
-`-> |u32|` is followed by `needs`, and a closure's type inside another's
-bars by `|`, as in `|h: |u32|| -> u32`. So everywhere else `|` begins a
-closure's type, which ends exactly as today. The only change there is a
-message: where a type follows the closing bar and nothing can take it,
-which is an error today, the error says that a binder form is the
-argument of `Any`.
-
-**Where a type is read as a type**, a path in it may hold a binder form:
-declarations, annotations, a parameter's default (`T = Any<|..| ..>`),
-after `as`, in a qualified path.
-
-**Not in an expression's type arguments.** The type arguments after a
-name in an expression are found by reading ahead
-(`syntax.expr.generic-args`), and a binder form there would change
-programs that are valid today:
+The one addition to the grammar is what may stand between the bars. A
+closure's parameter is `(name :)? type`; a binder is `name : bounds`,
+with `+`, `?Discard` and bindings such as `Handler<Needs = Alive(k)>`.
+So the entry becomes `(name :)? bounds`:
 
 ```
-h(a < b, |x: u32| x > (c));      // two arguments: a comparison and a closure
+type1 = .. | `|` list((name `:`)? bounds) `|` (`->` type)?
 ```
 
-If the reading ahead took binder forms, `a<b, |x: u32| x>(c)` would be
-a call with type arguments. So it never takes one, as an argument or
-inside the arguments of a type among them, until an expression begins (a
-block, an array's length); a method call's type arguments are the same.
-The cost: `Any<|S: Show| Box<S>>(e)` and
-`Vec<a, Any<|S: Show| Box<S>>>::new(..)` are not written. The first
-reads as comparisons and a closure, as today. The second is a syntax
-error today ("expected `;` after a `let`, found `,`") and stays one
-until a better message is designed. The constructor is `Any(e)` with an
-expected type or an alias, as `gen.any.construct` already says, and a
-generic call takes the type from an annotation or names it through an
-alias:
+A second bound, a `?` and a binding between the bars are parse errors
+today, in a type and in the type arguments of an expression (the
+read-ahead of `syntax.expr.generic-args` stops at them). Allowing them
+therefore changes how no valid program reads. An entry takes no
+attribute, as today; `cfg` must not change a type's shape.
+
+**Name resolution tells the two apart**, by the path before the `<`:
+
+- it resolves to the prelude's `Any`: the one argument has this form
+  with a result. Each entry is a binder with a name and at least one
+  bound; there is at least one. The names are in scope in the bounds and
+  the body. `Any<|S: Show|>`, `Any<|Show| -> Box<u8>>`, `Any<Box<u32>>`
+  and `Any<|| -> Box<u8>>` are rejected.
+- anything else: the form is a closure's type, and each entry is one
+  type. `Wrap<|x: Show + Send| -> u32>` is rejected.
+
+`Any` is a name in the prelude, not a keyword, so resolution is the
+earliest stage that can know. The consequence is that some mistakes a
+parser could have caught are reported one stage later:
+`Any<|x: u32| -> u8>` parses, and resolution says that `u32` is not a
+trait.
+
+### The constructor
 
 ```
-let d: AnyShow = Any(Box::new(p));
-let d = AnyShow(Box::new(p));
-let v: Vec<a, AnyShow> = Vec::new(alloc);
+let d: AnyShow = Any(Box::new(p));                 // expected type
+let d = AnyShow(Box::new(p));                      // alias
+let d = Any<|S: Show| -> Box<S>>(Box::new(p));     // the type, written
 ```
 
-**Only on `Any`.** `Any` is a name in the prelude, not a keyword
-(`gen.any.type`), and a `use` may rename it, so the parser cannot know
-which name a binder form follows. The grammar accepts it as an argument
-of any type path. Name resolution rejects it on every name but the
-prelude's `Any`, rejects `Any` written as a type with any other argument
-list or with none, and rejects type arguments on the constructor,
-`Any<u32>(e)`. (`Any(e)` and `Any(p)` are not `Any` written as a type.)
+The third form falls out of the grammar. `gen.any.construct` gains a
+sentence saying that it needs no expected type.
 
 ### The pattern
 
@@ -158,8 +129,8 @@ pat-args     = `<` list(generic-arg | `_`) `>`
 In a pattern, `<` after a segment always begins its arguments; there is
 no comparison to confuse it with. The parser reads the arguments of the
 last segment as type arguments in which `_` may also stand, whatever
-follows the path. It does not know
-whether the path is `Any`. Name resolution does:
+follows the path. It does not know whether the path is `Any`. Name
+resolution does:
 
 - the path resolves to the prelude's `Any`: each argument is one name or
   `_`, one for each binder in order. The names are introduced
@@ -169,7 +140,7 @@ whether the path is `Any`. Name resolution does:
   as in any path, and a `_` is an error. An alias of a trait value type
   is such a path: `Node<a>(b)` is a pattern of the type `Node<a>` and
   names no hidden type. To name one, write `Any<S>(b)`; the scrutinee
-  gives the type.
+  gives the type. (This is G4, which is open.)
 
 So a user's own type named `Any`, which shadows the prelude's, reads
 `Any<T>(p)` as its own pattern with the type argument `T`.
@@ -184,26 +155,35 @@ pattern parser does not do that yet either.
 
 | Rule | Examples |
 |---|---|
-| `syntax.any.type` | `litmus-packages/trait-value-syntax/binder-form.accept.json`, `litmus-packages/trait-value-syntax/closure-type-argument.accept.json`, `litmus-packages/trait-value-syntax/closure-type-in-closure-type.accept.json`, `litmus-packages/trait-value-syntax/expression-unchanged.accept.json`, `litmus-packages/trait-value-syntax/in-default-and-cast.accept.json`, `litmus-packages/trait-value-syntax/nested-in-argument.accept.json`, `litmus-packages/trait-value-syntax/several-binders.accept.json`, `litmus-packages/trait-value-syntax/trailing-comma.accept.json`, `litmus-packages/trait-value-syntax/any-with-plain-argument.reject.json`, `litmus-packages/trait-value-syntax/arrow-after-bars.reject.json`, `litmus-packages/trait-value-syntax/attribute-on-binder.reject.json`, `litmus-packages/trait-value-syntax/binder-form-on-other-type.reject.json`, `litmus-packages/trait-value-syntax/binder-form-outside-argument.reject.json`, `litmus-packages/trait-value-syntax/binder-without-bound.reject.json`, `litmus-packages/trait-value-syntax/closure-entry-with-bounds.reject.json`, `litmus-packages/trait-value-syntax/constructor-type-arguments.reject.json`, `litmus-packages/trait-value-syntax/no-binders.reject.json`, `litmus-packages/trait-value-syntax/two-binder-forms.reject.json` |
-| `syntax.any.pattern` | `litmus-packages/trait-value-syntax/names-after-any.accept.json`, `litmus-packages/trait-value-syntax/underscore-name.accept.json`, `litmus-packages/trait-value-syntax/alias-own-arguments.accept.json`, `litmus-packages/trait-value-syntax/underscore-after-alias.reject.json`, `litmus-packages/trait-value-syntax/double-colon-before-names.reject.json`, `litmus-packages/trait-value-syntax/type-as-name.reject.json` |
+| `syntax.any.type` | `litmus-packages/trait-value-syntax/arrow-form.accept.json`, `litmus-packages/trait-value-syntax/binding-in-bound.accept.json`, `litmus-packages/trait-value-syntax/closure-type-argument.accept.json`, `litmus-packages/trait-value-syntax/constructor-with-type.accept.json`, `litmus-packages/trait-value-syntax/in-expression-arguments.accept.json`, `litmus-packages/trait-value-syntax/nested-in-argument.accept.json`, `litmus-packages/trait-value-syntax/several-binders.accept.json`, `litmus-packages/trait-value-syntax/trailing-comma.accept.json`, `litmus-packages/trait-value-syntax/any-with-plain-argument.reject.json`, `litmus-packages/trait-value-syntax/attribute-on-binder.reject.json`, `litmus-packages/trait-value-syntax/bounds-in-closure-type.reject.json`, `litmus-packages/trait-value-syntax/constructor-plain-argument.reject.json`, `litmus-packages/trait-value-syntax/entry-without-name.reject.json`, `litmus-packages/trait-value-syntax/no-binders.reject.json`, `litmus-packages/trait-value-syntax/no-result.reject.json`, `litmus-packages/trait-value-syntax/two-arguments.reject.json` |
+| `syntax.any.pattern` | `litmus-packages/trait-value-syntax/alias-own-arguments.accept.json`, `litmus-packages/trait-value-syntax/names-after-any.accept.json`, `litmus-packages/trait-value-syntax/underscore-name.accept.json`, `litmus-packages/trait-value-syntax/double-colon-before-names.reject.json`, `litmus-packages/trait-value-syntax/type-as-name.reject.json`, `litmus-packages/trait-value-syntax/underscore-after-alias.reject.json` |
 
 ## Revised rules
 
 | Rule | Revision |
 |---|---|
+| `syntax.type` | The closure type's production is `\|` list((name `:`)? bounds) `\|` (`->` type)?, with the entries checked by name resolution as `syntax.any.type` says. |
+| `gen.any.type` | "`Any<\|S: B\| Body>`" becomes "`Any<\|S: B\| -> Body>`", and its two examples gain the arrow. |
+| `gen.any.construct` | After "`AnyShow(e)`." add: "`Any` written with its type argument, `Any<\|S: Show\| -> Box<S>>(e)`, is the constructor of that type and needs no expected type." |
 | `gen.any.destructure` | "`Any::<T>(p)`" becomes "`Any<T>(p)`" (`syntax.any.pattern`). |
 | `gen.any.destructure.fresh` | "A name in `Any::<..>`" becomes "A name in `Any<..>`". |
-| `gen.any.held` | Its example writes `let Any<S>(b) = h;`. |
+| `gen.any.held` | Its text and example write `Any<\|S: B\| -> Held<Body>>` and `let Any<S>(b) = h;`. |
 
-The 22 decided examples under `litmus-packages/trait-values/` (13) and
-`litmus-packages/core-any/` (9) that write `::<` in a pattern are
-respelled when this RFC is accepted, with no change of verdict or
-message. They are paper source today, and this PR leaves them and
-chapter 23 as they are. For 21 of them only the `::` goes. The other,
+Every other place chapters 7, 23 and 25 write a surface trait value type
+gains the arrow. The core's own notation in chapters 13 and 25,
+`Any<|S: I + .., a: A| T>` with `open` and `Any<..>[C..; t..](o)`, is
+not surface syntax and does not change; the core printer and its 33
+fixtures stay as they are.
+
+The 96 decided examples under `litmus-packages/trait-values/` (68) and
+`litmus-packages/core-any/` (28) write a trait value type and are
+respelled with the arrow when this RFC is accepted; the 22 of them that
+write `::<` in a pattern lose the `::`. No verdict or message changes.
+They are paper source today, and this PR leaves them and the accepted
+chapters as they are. One of them,
 `litmus-packages/core-any/rehide-destructured.accept.json` (RFC 0022),
-writes the names after an alias, `let AnyShow::<S>(b) = d;`. Under G4 (a)
-its pattern becomes `let Any<S>(b) = d;`; under G4 (b) it becomes
-`let AnyShow<S>(b) = d;`. Either way its verdict stays.
+writes the names after an alias, `let AnyShow::<S>(b) = d;`; what it
+becomes is G4.
 
 ## Interactions
 
@@ -213,62 +193,61 @@ its pattern becomes `let Any<S>(b) = d;`; under G4 (b) it becomes
 | Contracts, logic and proofs | None. |
 | Ownership and permissions | None. |
 | Erasure and runtime behavior | None. |
-| Modules, compilation and caching | The parser decides with one token after the closing bar. Resolution, not the parser, ties the binder form and the pattern's names to `Any`. |
+| Modules, compilation and caching | The parser gains nothing but bounds between a closure type's bars. Resolution ties the form and the pattern's names to `Any`; it resolves the path before its arguments. |
 | C interoperability | None. |
-| Diagnostics | Parser: a binder with no bound, with no name or with an attribute; an empty binder list; a closure's parameter with bounds; a binder form outside the arguments of a type's path; `::<` in a pattern. Resolution: a binder form on a name other than `Any`; `Any` as a type without exactly one; type arguments on the constructor `Any`; something other than a name or `_` after `Any` in a pattern; `_` after another name. Codes are assigned in the build. |
+| Diagnostics | Parser: `::<` in a pattern. Resolution: `Any` without exactly one argument of the form; no result; no entry; an entry without a name; bounds or a binding in a closure's type that is not under `Any` (a parser error today, reported one stage later); something other than a name or `_` after `Any` in a pattern; `_` after another name. Codes are assigned in the build. |
 | Trust model and Lean model | None in the core. The Lean models of the parser and of resolution gain the forms with the build. |
-| Expressions | No expression changes its reading: the reading ahead for type arguments takes no binder form, and a closure's type ends as today. A message that points at the alias or annotation, for a binder form written in an expression's type arguments, is diagnostics work; it has no example here because its text is not designed. |
-| `Some` | The static form RFC 0012 reserves, `Some<\|S: B\| Body>`, would use the same binder form; its own RFC decides. |
+| Expressions | No valid expression changes its reading: the read-ahead for type arguments already takes a closure's type with a result, and the bounds it newly takes between bars are errors today. |
+| `Some` | The static form RFC 0012 reserves would be written `Some<\|S: B\| -> Body>`; its own RFC decides. |
 
 ## Alternatives
 
-- **A mark before the bars**, such as `Any<for |S: Show| Box<S>>`. No
-  lookahead, and it could be read in expressions too, but it changes the
-  spelling the owner chose in RFC 0012.
+- **No arrow**, `Any<|S: Show| Box<S>>`, RFC 0012's spelling and this
+  RFC's first proposal. The parser must tell it from a closure's type by
+  the token after the closing bar, and it cannot be read in an
+  expression's type arguments at all: `h(a < b, |x: u32| x > (c))`, a
+  comparison and a closure today, would become type arguments. So
+  `Any<|..| ..>(e)` and `Vec<a, Any<|..| ..>>::new()` could not be
+  written. The owner chose the arrow for this reason.
+- **A mark before the bars**, such as `Any<for |S: Show| Box<S>>`.
+  Unambiguous, but a new use of a keyword and further from closures.
 - **Decide by the name `Any` in the parser.** Breaks when `Any` is
   renamed or shadowed, and makes the grammar depend on resolution.
-- **Binder forms in expressions too**, so `Any<|S: Show| Box<S>>(e)` is
-  the constructor with its type. It changes how
-  `h(a < b, |x: u32| x > (c))` parses, a valid program today.
-- **Keep `Any::<T>(p)`** as the one place `::<` is legal. Two spellings
-  of type arguments, and the fix-it for `::<` would be wrong here.
-- **Names between bars in the pattern**, `Any<|S, a|>(p)`. It does not
-  look like type application, so the reader is not asked whether `S` is
-  used or introduced, and the parser needs no `_` among type arguments.
-  It is heavier to write and is a third meaning for bars.
+- **Bounds between bars only directly under a type argument**, so that
+  `|x: A + B|` elsewhere stays a parser error. A special case in the
+  grammar to keep one message a stage earlier.
+- **Keep `Any::<T>(p)`** as the one place `::<` is legal. The owner
+  chose `Any<T>(p)`; G4 may revisit it for aliases.
+- **Names between bars in the pattern**, `Any(|S| b)`. Bars in a
+  pattern are alternatives (RFC 0029).
 - **No names in the pattern**, with a separate form to name hidden
   types. New design for something the pattern already does.
-- **Names after an alias**, `AnyShow<T>(p)`, written after the alias's
-  own arguments: `Node<a, S>(b)`. One decided example writes
-  `AnyShow::<S>(b)` today. Without the `::` nothing separates the
-  alias's arguments from the names but their count.
 
 ## Prior art
 
-Rust tells closures from the `|` operators by position and has no binder
-types of this shape; its `for<'a>` binder uses a keyword. Rust decides
-whether a name in a pattern binds or refers to a constant during
-resolution, as this RFC does for the names after `Any`. Swift writes
-`any P` and `some P` with keywords and opens existentials implicitly.
-The closure-like binder is RFC 0012's choice.
+Rust has no binder types of this shape; its `for<'a>` binder uses a
+keyword, and `dyn Trait` hides one type implicitly. Rust decides whether
+a name in a pattern binds or refers to a constant during resolution, as
+this RFC does for the names after `Any`. Swift writes `any P` and
+`some P` with keywords and opens existentials implicitly. Type theory
+writes an existential as a function from the hidden type to the body,
+which is how the arrow form reads.
 
 ## Unresolved questions
 
-The owner's choices are G1 to G5 on
-[trait-value-syntax](../../issues/trait-value-syntax.md); each blocks the
-surface slice of the trait values build. Recommendations: G1 (a) decide
-after the closing bar, in a type's path only; G2 (a) `Any<T, _>(p)`;
-G3 (b) no binder form in an expression; G4 (a) no names after an alias;
-G5 (a) no attribute on a binder.
+Decided by the owner (see the issue log): the arrow (G1 and G3 fall
+away), `Any<T>(p)` (G2), no attribute on a binder (G5). Open: G4, names
+after an alias, on
+[trait-value-syntax](../../issues/trait-value-syntax.md); it blocks the
+pattern half of the surface slice.
 
-Two fresh reviews (2026-12-11) found 15 and then 9 problems; the issue
-log lists them and what changed. The text after the second has not been
-reviewed again.
+Two fresh reviews (2026-12-11) examined the earlier, arrowless text. The
+arrow form has been checked against the parser by hand (the issue log
+lists the probes) but not by a fresh review.
 
 Not covered by an example: `Any` renamed by `use .. as`, a qualified path
 to the prelude's `Any`, and a user's type that shadows `Any`, because how
-the prelude's names are written in a path is not this RFC's; and the
-message for a binder form written in an expression's type arguments.
+the prelude's names are written in a path is not this RFC's.
 
 Three decided examples write `show_all::<T>` in an expression with no
 call after it (`trait-values/fn-address-*`, `core-any/fn-address-at-opened`).
