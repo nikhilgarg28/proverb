@@ -41,18 +41,64 @@ def tagLam : UInt32 := 5
 def tagPi : UInt32 := 6
 def tagLetE : UInt32 := 7
 def tagNat : UInt32 := 8
+-- Core terms
+def tagVar : UInt32 := 32
+def tagField : UInt32 := 33
+def tagSetField : UInt32 := 34
+def tagRecord : UInt32 := 35
+def tagVariant : UInt32 := 36
+def tagIsBool : UInt32 := 37
+def tagShapeTy : UInt32 := 38
+def tagCases : UInt32 := 39
+def tagModel : UInt32 := 40
+def tagUnrepresented : UInt32 := 41
+def tagHole : UInt32 := 42
+def tagNow : UInt32 := 43
+-- shapes, and a shape's named part
+def tagShapeScalar : UInt32 := 48
+def tagShapeRecord : UInt32 := 49
+def tagShapeEnum : UInt32 := 50
+def tagShapePart : UInt32 := 51
 
-/-- What an operand of a node is. -/
+/-- What a node is: a term, a shape, or a shape's named part. -/
+inductive NodeSort where
+  | term | shape | part
+  deriving BEq
+
+def sortOf (tag : UInt32) : Option NodeSort :=
+  if (1 ≤ tag && tag ≤ 8) || (32 ≤ tag && tag ≤ 43) then some .term
+  else if 48 ≤ tag && tag ≤ 50 then some .shape
+  else if tag == 51 then some .part
+  else none
+
+/-- What an operand of a node is: `id s` a node made before it of sort
+`s`, `ids s` a list of such nodes, `list` a list of numbers. -/
 inductive Op where
-  | unused | num | id | sym | list
+  | unused | num | bool | id (s : NodeSort) | sym | list | ids (s : NodeSort)
   deriving BEq
 
 def ops (tag : UInt32) : Option (List Op) :=
+  let T := Op.id .term
+  let S := Op.id .shape
   if tag == tagSort || tag == tagBound then some [.num, .unused, .unused]
   else if tag == tagConstant then some [.sym, .list, .unused]
-  else if tag == tagApp || tag == tagLam || tag == tagPi then some [.id, .id, .unused]
-  else if tag == tagLetE then some [.id, .id, .id]
+  else if tag == tagApp || tag == tagLam || tag == tagPi then some [T, T, .unused]
+  else if tag == tagLetE then some [T, T, T]
   else if tag == tagNat then some [.sym, .unused, .unused]
+  else if tag == tagVar || tag == tagUnrepresented then some [.sym, .unused, .unused]
+  else if tag == tagField then some [T, .sym, .unused]
+  else if tag == tagSetField then some [T, .sym, T]
+  else if tag == tagRecord then some [S, .ids .term, .unused]
+  else if tag == tagVariant then some [S, .sym, .ids .term]
+  else if tag == tagIsBool then some [T, .bool, .unused]
+  else if tag == tagShapeTy then some [S, .unused, .unused]
+  else if tag == tagShapeScalar then some [T, .unused, .unused]
+  else if tag == tagCases then some [S, T, .ids .term]
+  else if tag == tagModel then some [T, T, .unused]
+  else if tag == tagHole then some [.num, .unused, .unused]
+  else if tag == tagNow then some [.num, .sym, .unused]
+  else if tag == tagShapeRecord || tag == tagShapeEnum then some [.sym, .ids .part, .unused]
+  else if tag == tagShapePart then some [.sym, S, .unused]
   else none
 
 structure Node where
@@ -302,15 +348,24 @@ def read (b : ByteArray) : Except String Store := do
     let at_ := p[4]! + 16 * i
     let n : Node := { tag := word at_, a := word (at_ + 4), b := word (at_ + 8), c := word (at_ + 12) }
     let some kinds := ops n.tag | throw "a node has an unknown tag"
+    let below (s : NodeSort) (c : UInt32) : Bool :=
+      c.toNat < i && match nodes[c.toNat]? with
+        | some m => sortOf m.tag == some s
+        | none => false
     for (k, o) in kinds.zip [n.a, n.b, n.c] do
       let ok := match k with
         | .unused => o == 0
         | .num => true
-        | .id => o.toNat < i
+        | .bool => o ≤ 1
+        | .id s => below s o
         | .sym => o.toNat < names.size
         | .list => o.toNat < lists.size
+        | .ids s => match lists[o.toNat]? with
+          | some l => l.all (below s)
+          | none => false
       if !ok then throw "a node's operand is out of range"
     if n.tag == tagNat && !numeral names[n.a.toNat]! then throw "a numeral is not decimal digits"
+    if n.tag == tagCases && (lists[n.c.toNat]!).isEmpty then throw "a case analysis has no type"
     nodes := nodes.push n
   -- indexes
   let hashes := #[nodes.map (fnv ∘ nodeBytes), names.map (fnv ∘ String.toUTF8),

@@ -42,10 +42,11 @@ pub fn intern(s: &mut Store, t: &Term) -> Result<Id, String> {
     })
 }
 
-/// The term `id` names in `s`, as a tree.
-pub fn unfold(s: &Store, id: Id) -> Term {
-    let bx = |i| Box::new(unfold(s, i));
-    match s.view(id) {
+/// The kernel term `id` names in `s`, as a tree, or `None` if it has a
+/// node of a Core term's own.
+pub fn unfold(s: &Store, id: Id) -> Option<Term> {
+    let bx = |i| unfold(s, i).map(Box::new);
+    Some(match s.kernel_view(id)? {
         View::Sort { level } => Term::Sort { level },
         View::Bound { index } => Term::Bound { index },
         View::Constant { name, levels } => Term::Constant {
@@ -53,30 +54,30 @@ pub fn unfold(s: &Store, id: Id) -> Term {
             levels: s.items(levels),
         },
         View::App { r#fn, arg } => Term::App {
-            r#fn: bx(r#fn),
-            arg: bx(arg),
+            r#fn: bx(r#fn)?,
+            arg: bx(arg)?,
         },
         View::Lam { domain, body } => Term::Lam {
-            domain: bx(domain),
-            body: bx(body),
+            domain: bx(domain)?,
+            body: bx(body)?,
         },
         View::Pi { domain, body } => Term::Pi {
-            domain: bx(domain),
-            body: bx(body),
+            domain: bx(domain)?,
+            body: bx(body)?,
         },
         View::LetE {
             r#type,
             value,
             body,
         } => Term::LetE {
-            r#type: bx(r#type),
-            value: bx(value),
-            body: bx(body),
+            r#type: bx(r#type)?,
+            value: bx(value)?,
+            body: bx(body)?,
         },
         View::Nat { value } => Term::Nat {
             value: s.name(value).to_owned(),
         },
-    }
+    })
 }
 
 #[cfg(test)]
@@ -107,7 +108,7 @@ mod tests {
         let f = Arc::new(Frozen::open(Bytes::from(bytes), 0..n).unwrap());
         let back = Store::over(f);
         for (t, id) in terms.iter().zip(ids) {
-            assert_eq!(&unfold(&back, id), t);
+            assert_eq!(unfold(&back, id).as_ref(), Some(t));
         }
     }
 }

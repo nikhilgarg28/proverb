@@ -5,7 +5,9 @@
 //! the id it has, so equal terms have equal ids, every repeated subterm is
 //! held once, and comparing two terms for being the same is comparing two
 //! numbers. Names and numerals are interned strings ([`Sym`]); universe
-//! level lists are interned lists of numbers ([`List`]).
+//! level lists, and the children of Core nodes with many, are interned
+//! lists of numbers ([`List`]). Core terms and the snapshot shapes they
+//! name share the node space with kernel terms (`tag`).
 //!
 //! A store may sit over a frozen one ([`Frozen`]): a store read in place
 //! from a file, shared by every thread. Its ids, names and lists keep their
@@ -32,7 +34,8 @@
 //!
 //! Reading checks the whole form in one pass without allocating per node:
 //! every tag is known and every operand is of its kind and in range, every
-//! child id is below its parent's (so the store is acyclic), names are
+//! child id is below its parent's (so the store is acyclic) and names a
+//! node of the sort the operand takes (a term, a shape or a shape's part), names are
 //! UTF-8 and numerals are decimal digits, padding
 //! is zero, the length is exactly what the header says, and every node,
 //! name and list sits in its index where inserting everything in id order
@@ -56,8 +59,9 @@ pub struct Sym(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct List(pub u32);
 
-/// The node kinds. Kernel terms take the first eight; Core terms will
-/// number theirs from 32.
+/// The node kinds. Kernel terms take the first eight; Core terms (the
+/// kernel's eight and their own) number theirs from 32, and the snapshot
+/// shapes Core terms name from 48.
 pub mod tag {
     pub const SORT: u32 = 1;
     pub const BOUND: u32 = 2;
@@ -67,6 +71,47 @@ pub mod tag {
     pub const PI: u32 = 6;
     pub const LET_E: u32 = 7;
     pub const NAT: u32 = 8;
+    // Core terms
+    pub const VAR: u32 = 32;
+    pub const FIELD: u32 = 33;
+    pub const SET_FIELD: u32 = 34;
+    pub const RECORD: u32 = 35;
+    pub const VARIANT: u32 = 36;
+    pub const IS_BOOL: u32 = 37;
+    pub const SHAPE_TY: u32 = 38;
+    pub const CASES: u32 = 39;
+    pub const MODEL: u32 = 40;
+    pub const UNREPRESENTED: u32 = 41;
+    pub const HOLE: u32 = 42;
+    pub const NOW: u32 = 43;
+    // shapes, and a shape's named part
+    pub const SHAPE_SCALAR: u32 = 48;
+    pub const SHAPE_RECORD: u32 = 49;
+    pub const SHAPE_ENUM: u32 = 50;
+    pub const SHAPE_PART: u32 = 51;
+}
+
+/// What a node is: a term, a shape, or a shape's named part.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sort {
+    Term,
+    Shape,
+    Part,
+}
+
+/// The sort of a node of `tag`, if `tag` is known.
+pub fn sort(tag: u32) -> Option<Sort> {
+    match tag {
+        1..=8 | 32..=43 => Some(Sort::Term),
+        48..=50 => Some(Sort::Shape),
+        51 => Some(Sort::Part),
+        _ => None,
+    }
+}
+
+/// Whether nodes of `tag` are of the kernel's own terms.
+pub fn kernel_tag(tag: u32) -> bool {
+    (1..=8).contains(&tag)
 }
 
 /// What each operand of a node of a tag is.
@@ -74,19 +119,41 @@ pub mod tag {
 enum Op {
     Unused,
     Num,
-    Id,
+    /// 0 or 1.
+    Bool,
+    /// A node made before this one, of this sort.
+    Id(Sort),
     Sym,
+    /// A list of numbers.
     List,
+    /// A list of nodes made before this one, of this sort.
+    Ids(Sort),
 }
 
 fn ops(t: u32) -> Option<[Op; 3]> {
     use Op::*;
+    const T: Op = Id(Sort::Term);
+    const S: Op = Id(Sort::Shape);
     Some(match t {
         tag::SORT | tag::BOUND => [Num, Unused, Unused],
         tag::CONSTANT => [Sym, List, Unused],
-        tag::APP | tag::LAM | tag::PI => [Id, Id, Unused],
-        tag::LET_E => [Id, Id, Id],
+        tag::APP | tag::LAM | tag::PI => [T, T, Unused],
+        tag::LET_E => [T, T, T],
         tag::NAT => [Sym, Unused, Unused],
+        tag::VAR | tag::UNREPRESENTED => [Sym, Unused, Unused],
+        tag::FIELD => [T, Sym, Unused],
+        tag::SET_FIELD => [T, Sym, T],
+        tag::RECORD => [S, Ids(Sort::Term), Unused],
+        tag::VARIANT => [S, Sym, Ids(Sort::Term)],
+        tag::IS_BOOL => [T, Bool, Unused],
+        tag::SHAPE_TY => [S, Unused, Unused],
+        tag::SHAPE_SCALAR => [T, Unused, Unused],
+        tag::CASES => [S, T, Ids(Sort::Term)],
+        tag::MODEL => [T, T, Unused],
+        tag::HOLE => [Num, Unused, Unused],
+        tag::NOW => [Num, Sym, Unused],
+        tag::SHAPE_RECORD | tag::SHAPE_ENUM => [Sym, Ids(Sort::Part), Unused],
+        tag::SHAPE_PART => [Sym, S, Unused],
         _ => return None,
     })
 }
@@ -142,9 +209,9 @@ impl View {
         }
     }
 
-    fn of(n: Node) -> View {
+    fn of(n: Node) -> Option<View> {
         let [a, b, c] = n.ops;
-        match n.tag {
+        Some(match n.tag {
             tag::SORT => View::Sort { level: a },
             tag::BOUND => View::Bound { index: a },
             tag::CONSTANT => View::Constant {
@@ -169,8 +236,8 @@ impl View {
                 body: Id(c),
             },
             tag::NAT => View::Nat { value: Sym(a) },
-            t => unreachable!("a store holds only known tags, not {t}"),
-        }
+            _ => return None,
+        })
     }
 }
 
@@ -455,9 +522,17 @@ impl Frozen {
                 let ok = match k {
                     Op::Unused => o == 0,
                     Op::Num => true,
-                    Op::Id => o < i,
+                    Op::Bool => o <= 1,
+                    Op::Id(s) => o < i && sort(f.node(o).tag) == Some(*s),
                     Op::Sym => (o as usize) < l.names,
                     Op::List => (o as usize) < l.lists,
+                    Op::Ids(s) => {
+                        (o as usize) < l.lists
+                            && f.list_range(o).all(|k| {
+                                let c = f.word(l.list_data + 4 * k);
+                                c < i && sort(f.node(c).tag) == Some(*s)
+                            })
+                    }
                 };
                 if !ok {
                     return Err("a node's operand is out of range".into());
@@ -465,6 +540,9 @@ impl Frozen {
             }
             if n.tag == tag::NAT && !numeral(f.name(n.ops[0])) {
                 return Err("a numeral is not decimal digits".into());
+            }
+            if n.tag == tag::CASES && f.list_range(n.ops[2]).is_empty() {
+                return Err("a case analysis has no type".into());
             }
         }
         // indexes: each entry in range, and each thing where inserting
@@ -596,22 +674,50 @@ impl Store {
     /// When a part of `v` is not in the store: ids are only ever made by
     /// the store they are used with.
     pub fn mk(&mut self, v: View) -> Id {
-        let n = v.node();
-        let (base, names, lists) = self.base_counts();
+        self.mk_node(v.node())
+    }
+
+    /// Whether `n`'s operands are of their kinds and in this store; for a
+    /// list of ids, whether its items are, when `items` is set.
+    fn fits(&self, n: &Node, items: bool) -> bool {
+        let (_, names, lists) = self.base_counts();
         let len = self.len();
-        for (k, o) in ops(n.tag)
-            .expect("a view has a known tag")
-            .iter()
-            .zip(n.ops)
-        {
-            let ok = match k {
-                Op::Id => o < len,
-                Op::Sym => o < names + self.names.len() as u32,
-                Op::List => o < lists + self.lists.len() as u32,
-                Op::Unused | Op::Num => true,
-            };
-            assert!(ok, "a part of a term from another store");
+        let Some(kinds) = ops(n.tag) else {
+            return false;
+        };
+        let names = names + self.names.len() as u32;
+        let lists = lists + self.lists.len() as u32;
+        if n.tag == tag::CASES && n.ops[2] < lists && self.items(List(n.ops[2])).is_empty() {
+            return false;
         }
+        kinds.iter().zip(n.ops).all(|(k, o)| match k {
+            Op::Id(s) => o < len && (!items || sort(self.node(Id(o)).tag) == Some(*s)),
+            Op::Sym => o < names,
+            Op::List => o < lists,
+            Op::Ids(s) => {
+                o < lists
+                    && (!items
+                        || self
+                            .items(List(o))
+                            .iter()
+                            .all(|&c| c < len && sort(self.node(Id(c)).tag) == Some(*s)))
+            }
+            Op::Bool => o <= 1,
+            Op::Unused => o == 0,
+            Op::Num => true,
+        })
+    }
+
+    /// The id of node `n`. Its operands' kinds are checked; the sorts of
+    /// the nodes it names only in debug builds, since the typed views of
+    /// Core and the kernel make only nodes of the right sorts.
+    ///
+    /// # Panics
+    /// When an operand is not of its kind or not in the store.
+    pub fn mk_node(&mut self, n: Node) -> Id {
+        assert!(self.fits(&n, false), "a part of a term from another store");
+        debug_assert!(self.fits(&n, true), "a part of a term of the wrong sort");
+        let (base, _, _) = self.base_counts();
         if let Some(i) = self.base.as_ref().and_then(|b| b.find_node(&n)) {
             return Id(i);
         }
@@ -624,11 +730,21 @@ impl Store {
         Id(i)
     }
 
+    /// The head of kernel term `id`.
+    ///
+    /// # Panics
+    /// When `id` is a Core node: the kernel is only given its own terms.
     pub fn view(&self, id: Id) -> View {
+        self.kernel_view(id).expect("a kernel term")
+    }
+
+    /// The head of `id` if it is a node of a kernel term's tag.
+    pub fn kernel_view(&self, id: Id) -> Option<View> {
         View::of(self.node(id))
     }
 
-    fn node(&self, id: Id) -> Node {
+    /// The node of `id`.
+    pub fn node(&self, id: Id) -> Node {
         let (base, _, _) = self.base_counts();
         match &self.base {
             Some(b) if id.0 < base => b.node(id.0),
@@ -798,6 +914,92 @@ mod tests {
         let mut again = Store::over(f);
         sample(&mut again);
         assert_eq!(again.write(), bytes);
+    }
+
+    /// Core nodes: a struct value of shape `Point { x: Nat }` whose field
+    /// is a variable, then its field.
+    fn core_sample(s: &mut Store) -> Id {
+        let nat = s.constant("Nat", &[]);
+        let scalar = s.mk_node(Node {
+            tag: tag::SHAPE_SCALAR,
+            ops: [nat.0, 0, 0],
+        });
+        let x = s.sym("x");
+        let part = s.mk_node(Node {
+            tag: tag::SHAPE_PART,
+            ops: [x.0, scalar.0, 0],
+        });
+        let (point, parts) = (s.sym("Point"), s.list(&[part.0]));
+        let shape = s.mk_node(Node {
+            tag: tag::SHAPE_RECORD,
+            ops: [point.0, parts.0, 0],
+        });
+        let v = s.sym("v");
+        let var = s.mk_node(Node {
+            tag: tag::VAR,
+            ops: [v.0, 0, 0],
+        });
+        let values = s.list(&[var.0]);
+        let rec = s.mk_node(Node {
+            tag: tag::RECORD,
+            ops: [shape.0, values.0, 0],
+        });
+        s.mk_node(Node {
+            tag: tag::FIELD,
+            ops: [rec.0, x.0, 0],
+        })
+    }
+
+    #[test]
+    fn core_nodes_read_back_and_wrong_sorts_are_refused() {
+        let mut s = Store::new();
+        let a = core_sample(&mut s);
+        let bytes = s.write();
+        let n = bytes.len();
+        let f = Arc::new(Frozen::open(Bytes::from(bytes.clone()), 0..n).unwrap());
+        let mut over = Store::over(f);
+        assert_eq!(core_sample(&mut over), a);
+        assert_eq!(over.len(), s.len());
+        // a record whose shape operand names a term
+        let mut z = Store::new();
+        let nat = z.constant("Nat", &[]);
+        let l = z.list(&[]);
+        z.nodes.push(Node {
+            tag: tag::RECORD,
+            ops: [nat.0, l.0, 0],
+        });
+        let b = z.write();
+        let n = b.len();
+        assert!(Frozen::open(Bytes::from(b), 0..n).is_err());
+        // a record whose values list names a node made after it
+        let mut z = Store::new();
+        let nat = z.constant("Nat", &[]);
+        let sc = z.mk_node(Node {
+            tag: tag::SHAPE_SCALAR,
+            ops: [nat.0, 0, 0],
+        });
+        let l = z.list(&[3]);
+        z.nodes.push(Node {
+            tag: tag::RECORD,
+            ops: [sc.0, l.0, 0],
+        });
+        z.nodes.push(Node {
+            tag: tag::SORT,
+            ops: [0, 0, 0],
+        });
+        let b = z.write();
+        let n = b.len();
+        assert!(Frozen::open(Bytes::from(b), 0..n).is_err());
+        // a boolean that is not 0 or 1
+        let mut z = Store::new();
+        let nat = z.constant("Nat", &[]);
+        z.nodes.push(Node {
+            tag: tag::IS_BOOL,
+            ops: [nat.0, 2, 0],
+        });
+        let b = z.write();
+        let n = b.len();
+        assert!(Frozen::open(Bytes::from(b), 0..n).is_err());
     }
 
     #[test]
