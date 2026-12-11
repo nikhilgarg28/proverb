@@ -159,17 +159,17 @@ pub struct FnSig {
     pub generics: Vec<Generic>,
     /// Opaque logical results of sealed, trusted std declarations.
     pub logical_results: Vec<Generic>,
-    /// `self`, `&self` or `&mut self`, and the token of `self`
+    /// `self`, `&self` or `&mut self`, and the deed of `self`
     pub receiver: Option<(Mode, u32)>,
     /// The argument in an explicit `self: T` receiver. The method owner stays `Self`.
     pub written_receiver: Option<Ty>,
     pub params: Vec<ParamSig>,
     /// Unconditional unit entries in `needs`, in written contract order.
     pub unit_needs: Vec<UnitNeed>,
-    /// Token record entries in `needs`, with types in this signature's scope.
+    /// Deed record entries in `needs`, with types in this signature's scope.
     #[serde(default)]
     pub record_needs: Vec<RecordEntry>,
-    /// Token record outputs, with types in this signature's scope.
+    /// Deed record outputs, with types in this signature's scope.
     #[serde(default)]
     pub record_gives: Vec<RecordEntry>,
     /// the result's type, whatever mode it is returned with: an accessor's
@@ -180,7 +180,7 @@ pub struct FnSig {
     /// where the result type is written
     pub ret_span: Option<Span>,
     pub logic: bool,
-    pub resource_step: bool,
+    pub permission_step: bool,
     pub owner: Option<ImplId>,
     pub self_ty: Option<Ty>,
     pub trait_owner: Option<ItemId>,
@@ -359,7 +359,7 @@ impl Sigs {
             && adt
                 .fields
                 .iter()
-                .any(|f| matches!(self.interner.global_kind(f.ty), Kind::Std(Std::Token, _))))
+                .any(|f| matches!(self.interner.global_kind(f.ty), Kind::Std(Std::Deed, _))))
         {
             return false;
         }
@@ -368,8 +368,8 @@ impl Sigs {
         decl.child(K::WhereClause).is_none()
     }
 
-    /// The current token record schema binds only Resource models and witnesses.
-    pub fn resource_layout_models(&self, resolved: &Resolved, adt: &AdtSig) -> bool {
+    /// The current deed record schema binds only Charter models and witnesses.
+    pub fn charter_layout_models(&self, resolved: &Resolved, adt: &AdtSig) -> bool {
         let mut parameters = std::collections::HashSet::new();
         for bound in &adt.bounds {
             let Kind::Param(parameter) = self.interner.global_kind(bound.receiver) else {
@@ -378,7 +378,7 @@ impl Sigs {
             if !bound.arguments.is_empty()
                 || !resolved
                     .world
-                    .is_std_item(bound.interface, "perm", "Resource")
+                    .is_std_item(bound.interface, "perm", "Charter")
                 || parameter as usize >= adt.generics.len()
             {
                 return false;
@@ -411,7 +411,7 @@ mod local_functions {
 /// The logical types of the standard library: a generic parameter bounded
 /// by one is a logical parameter, and a field of one holds no data.
 const LOGICAL_STD: &[&str] = &[
-    "Nat", "Int", "Prop", "Seq", "Set", "Lifetime", "AllocId", "Addr", "Loc", "Bool",
+    "Nat", "Int", "Prop", "Seq", "Set", "Lifetime", "AllocId", "Addr", "Asset", "Bool",
 ];
 
 /// The name of a name of `std` declared with no source, what it is, and
@@ -1127,7 +1127,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         }
         if let Some(Def::Item(id)) = def
             && self.reader.resolved.world.item(id).kind == ItemKind::Perm
-            && self.reader.resolved.world.is_std_item(id, "perm", "Token")
+            && self.reader.resolved.world.is_std_item(id, "perm", "Deed")
         {
             let args = self.args(n);
             if args.len() != 1
@@ -1136,13 +1136,13 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             {
                 return self.error(Diagnostic::new(
                     codes::WRONG_COUNT,
-                    "`Token` takes one resource type and two value indices",
+                    "`Deed` takes one charter type and two value indices",
                     n.span(),
-                    "write `Token<R>(location, contribution)`",
+                    "write `Deed<R>(asset, stake)`",
                 ));
             }
             let args = self.interner.mk_list(&args);
-            return self.mk(Kind::Std(Std::Token, args));
+            return self.mk(Kind::Std(Std::Deed, args));
         }
         if let Some(arguments) = n.child(K::ValueArgs) {
             let Some(Def::Item(id)) = def else {
@@ -1167,7 +1167,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 ));
             }
             // Keep the declaration and ordinary type arguments here. The
-            // resource ledger checks the actual terms at construction and transfer.
+            // deed ledger checks the actual terms at construction and transfer.
         }
         let text = self.reader.text(self.file);
         match def {
@@ -1446,9 +1446,11 @@ fn generics_of(reader: &Reader<'_>, id: ItemId) -> Vec<Generic> {
 pub(crate) fn declared_class(reader: &Reader<'_>, id: ItemId) -> (bool, bool, bool, Option<Span>) {
     let item = reader.resolved.world.item(id);
     let decl = reader.tree(item.file).node(item.node);
-    let (mut copy, mut not_discard, mut logical) = (false, false, false);
+    // A permission record is logical without saying so.
+    let (mut copy, mut not_discard, mut logical) =
+        (false, false, proverb_resolve::package::is_perm_record(decl));
     let Some(bounds) = decl.child(K::Bounds) else {
-        return (false, false, false, None);
+        return (false, false, logical, None);
     };
     for bound in bounds.children().filter(|b| b.kind() == K::Bound) {
         let bang = bound.child(K::Bang).is_some();
@@ -1645,15 +1647,15 @@ pub(crate) fn collect_with_cache(
     }
     // Classify after merging the signature shards. The logical record may
     // be declared in a different file from the helper which borrows it.
-    let has_token_record = |ty| {
+    let has_deed_record = |ty| {
         matches!(sigs.interner.global_kind(ty), Kind::Adt(item, _)
             if sigs.adts.get(&item).is_some_and(|adt| adt.logical && adt.fields.iter().any(|field|
-                matches!(sigs.interner.global_kind(field.ty), Kind::Std(Std::Token, _)))))
+                matches!(sigs.interner.global_kind(field.ty), Kind::Std(Std::Deed, _)))))
     };
     for f in &mut sigs.fns {
-        f.record_needs.retain(|need| has_token_record(need.ty));
-        f.record_gives.retain(|given| has_token_record(given.ty));
-        if !f.logic || f.resource_step {
+        f.record_needs.retain(|need| has_deed_record(need.ty));
+        f.record_gives.retain(|given| has_deed_record(given.ty));
+        if !f.logic || f.permission_step {
             continue;
         }
         let returns_record = match sigs.interner.global_kind(f.ret) {
@@ -1662,13 +1664,13 @@ pub(crate) fn collect_with_cache(
                 .global_list(items)
                 .iter()
                 .copied()
-                .any(has_token_record),
-            _ => has_token_record(f.ret),
+                .any(has_deed_record),
+            _ => has_deed_record(f.ret),
         };
-        f.resource_step = returns_record
+        f.permission_step = returns_record
             || !f.record_needs.is_empty()
             || !f.record_gives.is_empty()
-            || f.params.iter().any(|p| has_token_record(p.ty));
+            || f.params.iter().any(|p| has_deed_record(p.ty));
     }
     (sigs, reuse)
 }
@@ -2135,10 +2137,10 @@ fn merge(parts: impl IntoIterator<Item = Sigs>, aliases: FastMap<ItemId, (FileId
     }
     for (i, imp) in out.impls.iter().enumerate() {
         let head = out.interner.global_kind(imp.self_ty);
-        // Associated operations on the Token family dispatch by the
+        // Associated operations on the Deed family dispatch by the
         // declaration; inference still checks the member's full signature.
-        let head = if matches!(head, Kind::Std(Std::Token, _)) {
-            Kind::Std(Std::Token, out.interner.mk_list(&[]))
+        let head = if matches!(head, Kind::Std(Std::Deed, _)) {
+            Kind::Std(Std::Deed, out.interner.mk_list(&[]))
         } else {
             head
         };
@@ -2150,7 +2152,7 @@ fn merge(parts: impl IntoIterator<Item = Sigs>, aliases: FastMap<ItemId, (FileId
                 | Kind::Float(_)
                 | Kind::Str
                 | Kind::Never
-                | Kind::Std(Std::Token, _)
+                | Kind::Std(Std::Deed, _)
         ) || matches!(head,Kind::Tuple(l) if out.interner.global_list(l).is_empty());
         if primitive || matches!(head, Kind::Adt(..)) {
             let implementation = ImplId(i as u32);
@@ -2368,7 +2370,7 @@ fn function(
     };
     let name = n.child(K::Ident);
     let logic = n.child(K::Logic).is_some();
-    let resource_step = logic
+    let permission_step = logic
         && [K::Needs, K::Gives]
             .into_iter()
             .filter_map(|clause| n.child(clause))
@@ -2450,7 +2452,7 @@ fn function(
             }
         }
     }
-    let mut returns_named_token = false;
+    let mut returns_named_deed = false;
     let (ret, ret_mode, ret_span) = match n.child(K::Ret) {
         None => {
             let unit = lower.interner.mk_list(&[]);
@@ -2458,9 +2460,9 @@ fn function(
         }
         Some(r) => match r.child(K::NamedRet) {
             Some(named) => {
-                // Retain token carriers and opaque logical result types for
-                // ordinary inference. Resource telescopes check their indices
-                // and contributions.
+                // Retain deed carriers and opaque logical result types for
+                // ordinary inference. Charter telescopes check their indices
+                // and stakes.
                 let mut tys = Vec::new();
                 let mut mode = Mode::Val;
                 for p in named.children().filter(|c| c.kind() == K::Param) {
@@ -2477,11 +2479,11 @@ fn function(
                     } else {
                         None
                     };
-                    let token = matches!(declaration, Some(Def::Item(id))
-                        if reader.resolved.world.is_std_item(id, "perm", "Token"));
-                    returns_named_token |= logic && token;
+                    let deed = matches!(declaration, Some(Def::Item(id))
+                        if reader.resolved.world.is_std_item(id, "perm", "Deed"));
+                    returns_named_deed |= logic && deed;
                     if logical_type_node(lower.reader, file, tnode)
-                        && !token
+                        && !deed
                         && !linear_logical_result(lower.reader, file, tnode)
                         && !(logic
                             && declaration
@@ -2518,16 +2520,16 @@ fn function(
             },
         },
     };
-    let resource_step = resource_step
+    let permission_step = permission_step
         || logic
             && (matches!(
                 lower.interner.global_kind(ret),
-                Kind::Std(Std::Alive | Std::Token, _)
-            ) || returns_named_token
+                Kind::Std(Std::Alive | Std::Deed, _)
+            ) || returns_named_deed
                 || params.iter().any(|p| {
                     matches!(
                         lower.interner.global_kind(p.ty),
-                        Kind::Std(Std::Alive | Std::Token, _)
+                        Kind::Std(Std::Alive | Std::Deed, _)
                     )
                 }));
     let bounds = lower.bounds();
@@ -2591,7 +2593,7 @@ fn function(
         ret_mode,
         ret_span,
         logic,
-        resource_step,
+        permission_step,
         owner,
         self_ty,
         trait_owner: None,

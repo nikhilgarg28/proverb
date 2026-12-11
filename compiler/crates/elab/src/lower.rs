@@ -9,7 +9,7 @@
 
 use crate::Names;
 use crate::codes::not_yet;
-use crate::logic::resource::{self, RuntimeResult};
+use crate::logic::charter::{self, RuntimeResult};
 use proverb_core::{
     Arg, Arm, FnDecl, Ix, Operand, Param, Place, RVal, Root, Stmt, Term, Ty as CTy,
 };
@@ -30,13 +30,13 @@ fn operand_effects(n: Node<'_>) -> bool {
 }
 
 type R<T> = Result<T, Box<Diagnostic>>;
+pub(crate) mod deed_records;
 mod match_arms;
 mod match_enum;
 mod permission_fields;
 mod permission_flow;
 mod proof_exports;
 mod proof_sites;
-pub(crate) mod token_records;
 pub(crate) use proof_sites::Markers as SourceMarkers;
 
 /// Erased source statements are checked at the boundary where runtime lowering
@@ -62,7 +62,7 @@ pub(crate) enum ProofEvent {
     MatchNames(PatternNames),
     Statement(u32),
     CaptureArgument(u32),
-    ResourceRequirement(u32),
+    CharterRequirement(u32),
     CallProofs {
         call: Box<RVal>,
         proofs: CallWitnesses,
@@ -108,21 +108,21 @@ pub(crate) struct ProofSites {
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
-pub(crate) struct ResourceSite {
+pub(crate) struct CharterSite {
     pub marker: String,
     pub source: u32,
     // IDs are private to the lowered body and omit the root scope.
     pub scopes: Vec<u32>,
     #[serde(default)]
-    pub snapshots: Vec<ResourceSnapshot>,
+    pub snapshots: Vec<CharterSnapshot>,
     #[serde(default)]
     pub snapshot_binding: Option<u32>,
     #[serde(default)]
-    pub runtime: Option<RuntimeTokenSite>,
+    pub runtime: Option<RuntimeDeedSite>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
-pub(crate) enum RuntimeTokenSite {
+pub(crate) enum RuntimeDeedSite {
     Call(Place, Vec<Arg>),
     Return,
     RecordConstruct(u32),
@@ -130,12 +130,12 @@ pub(crate) enum RuntimeTokenSite {
     RecordMove { source: u32, destination: u32 },
     RecordAlias { source: u32, destination: u32 },
     LogicalAlias(u32),
-    TokenFieldAlias(u32),
-    ReleaseTokenFieldAlias(u32),
+    DeedFieldAlias(u32),
+    ReleaseDeedFieldAlias(u32),
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
-pub(crate) struct ResourceSnapshot {
+pub(crate) struct CharterSnapshot {
     pub source: u32,
     pub local: String,
     pub ty: CTy,
@@ -151,7 +151,7 @@ pub(crate) struct LoweredFunction {
     pub proofs: ProofSites,
     pub source_scopes: Option<SourceMarkers>,
     #[serde(default)]
-    pub resource_sites: Vec<ResourceSite>,
+    pub charter_sites: Vec<CharterSite>,
 }
 
 /// A construct not elaborated yet, as an error of this module.
@@ -359,6 +359,9 @@ impl Types<'_> {
                     Kind::ScopedIndex(scope, opaque) if parameter.opaque_index == Some(opaque) => {
                         crate::permissions::scope_key(scope)
                     }
+                    Kind::LocalIndex(decl, opaque) if parameter.opaque_index == Some(opaque) => {
+                        charter::local_index_name(decl)
+                    }
                     _ => return None,
                 };
                 indices.push(Term::Var(key));
@@ -447,7 +450,7 @@ impl Types<'_> {
                 ))
             }
             Kind::Adt(id, l) => {
-                if self.names.token_records.contains(&id) {
+                if self.names.deed_records.contains(&id) {
                     return None;
                 }
                 self.adt_core_ty(id, l)
@@ -490,19 +493,19 @@ impl Types<'_> {
         b: &proverb_types::items::TraitApplication,
     ) -> Option<proverb_core::TraitApplication> {
         let declaration = self.sigs.traits.get(&b.interface)?;
-        let (types, indices) = if declaration.generics.iter().any(resource::ledger_generic) {
+        let (types, indices) = if declaration.generics.iter().any(charter::ledger_generic) {
             if b.arguments.len() != declaration.generics.len() {
                 return None;
             }
             let mut types = Vec::new();
             let mut indices = Vec::new();
             for (formal, argument) in declaration.generics.iter().zip(&b.arguments) {
-                if resource::ledger_generic(formal) {
+                if charter::ledger_generic(formal) {
                     let Kind::Param(index) = self.kind(*argument) else {
                         return None;
                     };
                     let parameter = self.parameters.get(index as usize)?;
-                    if !resource::ledger_generic(parameter) {
+                    if !charter::ledger_generic(parameter) {
                         return None;
                     }
                     indices.push(Term::Var(parameter.name.clone()));
@@ -595,7 +598,7 @@ struct Lw<'a> {
     logical_record_scopes: Vec<(usize, u32)>,
     /// each loop being written: its label and how many scopes are outside it
     loops: Vec<(String, usize)>,
-    /// the core name of each local, by its declaring token
+    /// the core name of each local, by its declaring deed
     names: HashMap<u32, String>,
     /// Arm-local copies and shared holds introduced when their guard is reached.
     guard_bindings: HashMap<u32, Vec<match_arms::GuardBinding>>,
@@ -634,12 +637,12 @@ struct Lw<'a> {
     proof_root: Option<u32>,
     typed_proofs: bool,
     proof_origins: Vec<(std::ops::Range<usize>, Span)>,
-    resource_sites: Option<Vec<ResourceSite>>,
-    runtime_token_result: Option<RuntimeResult>,
-    resource_snapshot_uses: FastSet<u32>,
+    charter_sites: Option<Vec<CharterSite>>,
+    runtime_deed_result: Option<RuntimeResult>,
+    charter_snapshot_uses: FastSet<u32>,
     discard_evidence: HashMap<Ty, bool>,
     /// The logical context for source permission transfers.
-    resource_permissions: Vec<Param>,
+    charter_permissions: Vec<Param>,
     tracks_permissions: bool,
     /// Permission operands already evaluated for calls with remaining arguments.
     argument_permissions: Vec<proverb_core::LArg>,
@@ -665,7 +668,7 @@ struct Alias {
     /// the binding
     at: Span,
     lifetime: Option<LifetimeScope>,
-    token_field: Option<(u32, u32)>,
+    deed_field: Option<(u32, u32)>,
     borrowed_permission: Option<String>,
     temporary: bool,
     guard_binding: bool,
@@ -807,11 +810,11 @@ fn exprs(n: Node<'_>) -> Vec<Node<'_>> {
 }
 
 /// The last character of a construct: where its paths meet.
-fn last_token(n: Node<'_>) -> Span {
-    last_token_of(n.span())
+fn last_deed(n: Node<'_>) -> Span {
+    last_deed_of(n.span())
 }
 
-fn last_token_of(s: Span) -> Span {
+fn last_deed_of(s: Span) -> Span {
     Span {
         start: s.end.saturating_sub(1).max(s.start),
         end: s.end,
@@ -878,7 +881,7 @@ pub(crate) fn function(
             || member
             || decl.child(K::Extern).is_some()
             || f.ret_mode != Mode::Val
-            || names.token_steps.contains(&id.0))
+            || names.deed_steps.contains(&id.0))
     {
         return Err(ny(
             decl.span(),
@@ -900,7 +903,7 @@ pub(crate) fn function(
             "ordinary permission arguments or results on a foreign function or method",
         ));
     }
-    if f.resource_step
+    if f.permission_step
         && (f.owner.is_some()
             || f.trait_owner.is_some()
             || ordinary_permissions.inputs != f.params.len()
@@ -912,8 +915,8 @@ pub(crate) fn function(
     {
         return Err(ny(
             decl.span(),
-            "this resource step",
-            "a resource step without a unit result and lifetime keys fixed by its needs",
+            "this permission step",
+            "a permission step without a unit result and lifetime keys fixed by its needs",
         ));
     }
     // Owned permission locals can come from a field or a call result.
@@ -929,14 +932,14 @@ pub(crate) fn function(
                     })
                 }));
     if transfers_permissions && let Some(block) = decl.child(K::Block) {
-        permission_flow::check_control_flow(block, !f.resource_step)?;
+        permission_flow::check_control_flow(block, !f.permission_step)?;
     }
-    let tracks_permissions = f.resource_step || transfers_permissions;
-    let runtime_token_fn = !f.resource_step && names.token_steps.contains(&id.0);
+    let tracks_permissions = f.permission_step || transfers_permissions;
+    let runtime_deed_fn = !f.permission_step && names.deed_steps.contains(&id.0);
     if f.generics.iter().any(|p| {
         p.kind != GenericKind::Type
             && (member || p.opaque_index.is_none())
-            && !(runtime_token_fn && resource::ledger_generic(p))
+            && !(runtime_deed_fn && charter::ledger_generic(p))
     }) {
         return Err(ny(
             f.name_span,
@@ -945,7 +948,7 @@ pub(crate) fn function(
         ));
     }
     if let Some(span) =
-        crate::pending_bounds(resolved, f.file, decl, true, &f.generics, runtime_token_fn)
+        crate::pending_bounds(resolved, f.file, decl, true, &f.generics, runtime_deed_fn)
     {
         return Err(ny(
             span,
@@ -968,12 +971,12 @@ pub(crate) fn function(
     }
     let has_record_contract = !f.record_needs.is_empty() || !f.record_gives.is_empty();
     let has_index_requirement =
-        runtime_token_fn && resource::has_index_requirement(resolved, f, decl);
-    let runtime_token_result = if runtime_token_fn {
+        runtime_deed_fn && charter::has_index_requirement(resolved, f, decl);
+    let runtime_deed_result = if runtime_deed_fn {
         if (f.owner.is_some() && !member)
             || f.generics.iter().any(|p| {
                 p.kind != GenericKind::Type
-                    && !resource::contract_ledger_generic(f, p, has_index_requirement)
+                    && !charter::contract_ledger_generic(f, p, has_index_requirement)
             })
             || decl.child(K::Extern).is_some()
             || f.ret_mode != Mode::Val
@@ -981,14 +984,14 @@ pub(crate) fn function(
             return Err(ny(
                 f.name_span,
                 "this signature",
-                "a runtime token function of this form",
+                "a runtime deed function of this form",
             ));
         }
-        Some(resource::runtime_result(resolved, checked, f)?)
+        Some(charter::runtime_result(resolved, checked, f)?)
     } else {
         None
     };
-    let logical_parameters = if runtime_token_fn && (has_record_contract || has_index_requirement) {
+    let logical_parameters = if runtime_deed_fn && (has_record_contract || has_index_requirement) {
         f.generics
             .iter()
             .filter(|parameter| parameter.kind == GenericKind::Logical)
@@ -997,24 +1000,24 @@ pub(crate) fn function(
     } else {
         crate::logical_parameters(&f.generics)
     };
-    let mut has_resource_sites = runtime_token_result.is_some()
-        || !names.token_records.is_empty() && body.locals.values().any(|local| {
-            matches!(tys.kind(local.ty), Kind::Adt(id, _) if names.token_records.contains(&id))
+    let mut has_charter_sites = runtime_deed_result.is_some()
+        || !names.deed_records.is_empty() && body.locals.values().any(|local| {
+            matches!(tys.kind(local.ty), Kind::Adt(id, _) if names.deed_records.contains(&id))
         });
-    // Only bindings referenced by a resource call need a ledger entry.
-    let mut resource_snapshot_uses = FastSet::default();
-    if !names.token_steps.is_empty() {
+    // Only bindings referenced by a permission step call need a ledger entry.
+    let mut charter_snapshot_uses = FastSet::default();
+    if !names.deed_steps.is_empty() {
         let uses = &resolved.files[f.file.0 as usize].uses;
         for (&position, call) in &body.calls {
-            if !names.token_steps.contains(&call.function.0) {
+            if !names.deed_steps.contains(&call.function.0) {
                 continue;
             }
-            has_resource_sites = true;
+            has_charter_sites = true;
             let end = tree.node(position).end_index();
             let start = uses.partition_point(|usage| usage.at < position);
             for usage in uses[start..].iter().take_while(|usage| usage.at < end) {
                 if let Def::Local(local) = usage.def {
-                    resource_snapshot_uses.insert(local.decl);
+                    charter_snapshot_uses.insert(local.decl);
                 }
             }
         }
@@ -1093,11 +1096,11 @@ pub(crate) fn function(
         pending_call_proofs: None,
         call_unit_temporaries: Vec::new(),
         proof_origins: Vec::new(),
-        resource_sites: has_resource_sites.then(Vec::new),
-        runtime_token_result,
-        resource_snapshot_uses,
+        charter_sites: has_charter_sites.then(Vec::new),
+        runtime_deed_result,
+        charter_snapshot_uses,
         discard_evidence: HashMap::default(),
-        resource_permissions: if tracks_permissions {
+        charter_permissions: if tracks_permissions {
             names.lifetime_needs.get(&id).cloned().unwrap_or_default()
         } else {
             Vec::new()
@@ -1118,7 +1121,7 @@ pub(crate) fn function(
     }
     let mut params = Vec::new();
     if tracks_permissions {
-        lw.bind_resource_inputs(decl);
+        lw.bind_charter_inputs(decl);
     }
     let core_mode = |m: Mode| match m {
         Mode::Val => proverb_core::Mode::Val,
@@ -1151,13 +1154,13 @@ pub(crate) fn function(
         typed_contract && crate::has_proof_inputs(f) && decl.child(K::Block).is_some();
     for p in &f.params {
         if erase_proofs && p.proof_type.is_some()
-            || runtime_token_result.is_some()
-                && !resource::runtime_parameter(resolved, checked, f, p.ty)
+            || runtime_deed_result.is_some()
+                && !charter::runtime_parameter(resolved, checked, f, p.ty)
         {
             continue;
         }
-        let ty = if runtime_token_result.is_some() {
-            lw.runtime_token_ty(p.ty, p.span)?
+        let ty = if runtime_deed_result.is_some() {
+            lw.runtime_deed_ty(p.ty, p.span)?
         } else {
             lw.core_ty(p.ty, p.span)?
         };
@@ -1194,9 +1197,9 @@ pub(crate) fn function(
         });
     }
     let ret_span = f.ret_span.unwrap_or(f.name_span);
-    let ret = if let Some(shape) = runtime_token_result {
+    let ret = if let Some(shape) = runtime_deed_result {
         match shape.data {
-            Some((_, ty)) => lw.runtime_token_ty(ty, ret_span)?,
+            Some((_, ty)) => lw.runtime_deed_ty(ty, ret_span)?,
             None => CTy::Unit,
         }
     } else if ordinary_permissions.output {
@@ -1231,7 +1234,7 @@ pub(crate) fn function(
     let mut gives_p = Vec::new();
     if let Some(n) = decl.child(K::Needs)
         && !typed_contract
-        && runtime_token_result.is_none()
+        && runtime_deed_result.is_none()
     {
         lw.contract(n, &mut needs_p)?;
     }
@@ -1345,8 +1348,8 @@ pub(crate) fn function(
     let definition = FnDecl {
         trusted,
         intrinsic,
-        resource_step: f.resource_step,
-        token_contract: None,
+        permission_step: f.permission_step,
+        deed_contract: None,
         lresults: crate::logical_parameters(&f.logical_results),
         ret_mode: core_mode(f.ret_mode),
         typed_postcondition: None,
@@ -1387,7 +1390,7 @@ pub(crate) fn function(
         proofs,
         literals: literals.into_iter().map(|(_, literal)| literal).collect(),
         source_scopes,
-        resource_sites: lw.resource_sites.unwrap_or_default(),
+        charter_sites: lw.charter_sites.unwrap_or_default(),
     })
 }
 
@@ -1583,7 +1586,7 @@ impl<'a> Lw<'a> {
         {
             self.logical_record_scopes.pop();
             if !ended {
-                stmts.push(resource::end_record(binding));
+                stmts.push(charter::end_record(binding));
             }
         }
         if !ended {
@@ -1607,7 +1610,7 @@ impl<'a> Lw<'a> {
             .map(|&(_, binding)| binding)
             .collect();
         for binding in records {
-            self.emit(resource::end_record(binding));
+            self.emit(charter::end_record(binding));
         }
         let names: Vec<String> = self.scopes[depth..]
             .iter()
@@ -1755,18 +1758,18 @@ impl<'a> Lw<'a> {
             ));
         }
         if requested == Mode::Shr
-            && !self.tys.names.token_records.is_empty()
-            && self.token_record_type(inner).is_some()
+            && !self.tys.names.deed_records.is_empty()
+            && self.deed_record_type(inner).is_some()
             && let Some(source) = self.local_of(inner)
         {
             let core = self.declare(name_tok.index(), name_tok.text(self.text));
-            let place = self.token_record_place(inner)?;
+            let place = self.deed_record_place(inner)?;
             self.hold_source_place(name_tok, init, inner, place, core)?;
-            let marker = self.resource_site(
+            let marker = self.charter_site(
                 init,
                 vec![],
                 None,
-                Some(RuntimeTokenSite::RecordAlias {
+                Some(RuntimeDeedSite::RecordAlias {
                     source,
                     destination: name_tok.index(),
                 }),
@@ -1779,8 +1782,8 @@ impl<'a> Lw<'a> {
         self.hold_source_place(name_tok, init, inner, place, core)
     }
 
-    fn bind_token_field_alias(&mut self, statement: Node<'a>) -> R<bool> {
-        if self.resource_sites.is_none() || statement.kind() != K::LetStmt {
+    fn bind_deed_field_alias(&mut self, statement: Node<'a>) -> R<bool> {
+        if self.charter_sites.is_none() || statement.kind() != K::LetStmt {
             return Ok(false);
         }
         let Some(name_tok) = statement
@@ -1800,18 +1803,18 @@ impl<'a> Lw<'a> {
         let Some(inner) = first_expr(init) else {
             return Ok(false);
         };
-        let Some(place) = self.token_field_alias_place(inner)? else {
+        let Some(place) = self.deed_field_alias_place(inner)? else {
             return Ok(false);
         };
         self.check_use(&place, Use::Read, inner.span())?;
         let binding = name_tok.index();
         let name = name_tok.text(self.text);
         let core = self.declare(binding, name);
-        let marker = self.resource_site(
+        let marker = self.charter_site(
             inner,
             vec![],
             None,
-            Some(RuntimeTokenSite::TokenFieldAlias(binding)),
+            Some(RuntimeDeedSite::DeedFieldAlias(binding)),
         );
         self.emit(Stmt::Var(marker, CTy::Unit));
         // The logical field has no runtime place. Keep its source path
@@ -1826,15 +1829,15 @@ impl<'a> Lw<'a> {
             at: init.span(),
             lifetime: None,
             borrowed_permission: None,
-            token_field: Some((binding, inner.index())),
+            deed_field: Some((binding, inner.index())),
             temporary: false,
             guard_binding: false,
         });
         Ok(true)
     }
 
-    fn token_field_alias_place(&self, expression: Node<'a>) -> R<Option<Place>> {
-        if self.tys.names.token_records.is_empty() {
+    fn deed_field_alias_place(&self, expression: Node<'a>) -> R<Option<Place>> {
+        if self.tys.names.deed_records.is_empty() {
             return Ok(None);
         }
         if expression.kind() == K::PathExpr
@@ -1842,14 +1845,14 @@ impl<'a> Lw<'a> {
             && let Some(name) = self.names.get(&local)
             && self
                 .alias_of(name)
-                .is_some_and(|alias| alias.token_field.is_some())
+                .is_some_and(|alias| alias.deed_field.is_some())
         {
             return Ok(Some(Place::Loc(name.clone())));
         }
         if expression.kind() == K::FieldExpr
             && let Some(base) = first_expr(expression)
             && let Some(local) = self.local_of(base)
-            && let Some(item) = self.token_record_type(base)
+            && let Some(item) = self.deed_record_type(base)
             && let Some(label) = expression
                 .children()
                 .skip_while(|child| child.kind() != K::Dot)
@@ -1858,7 +1861,7 @@ impl<'a> Lw<'a> {
             && self.checked.sigs.adts[&item]
                 .fields
                 .iter()
-                .any(|field| field.name == label && resource::token(self.checked, field.ty))
+                .any(|field| field.name == label && charter::deed(self.checked, field.ty))
         {
             // Logical records have no runtime local. Use their source
             // binding identity for the alias overlap check and loan cleanup.
@@ -1965,7 +1968,7 @@ impl<'a> Lw<'a> {
             at,
             lifetime: None,
             borrowed_permission: None,
-            token_field: None,
+            deed_field: None,
             temporary: false,
             guard_binding: false,
         });
@@ -2165,7 +2168,7 @@ impl<'a> Lw<'a> {
             at: expression.span(),
             lifetime: None,
             borrowed_permission: None,
-            token_field: None,
+            deed_field: None,
             temporary: false,
             guard_binding: false,
         });
@@ -2246,7 +2249,7 @@ impl<'a> Lw<'a> {
             at: expression.span(),
             lifetime: None,
             borrowed_permission,
-            token_field: None,
+            deed_field: None,
             temporary: false,
             guard_binding: false,
         });
@@ -2323,7 +2326,7 @@ impl<'a> Lw<'a> {
                 at: statement.span(),
                 lifetime: None,
                 borrowed_permission: None,
-                token_field: None,
+                deed_field: None,
                 temporary: false,
                 guard_binding: false,
             });
@@ -2369,7 +2372,7 @@ impl<'a> Lw<'a> {
                 exit,
             }),
             borrowed_permission: None,
-            token_field: None,
+            deed_field: None,
             temporary: false,
             guard_binding: false,
         });
@@ -2418,12 +2421,12 @@ impl<'a> Lw<'a> {
     fn release_alias(&mut self, i: usize, at: Span, end: bool) -> R<()> {
         let a = self.aliases[i].clone();
         // every alias made through this one is released by now
-        if let Some((binding, origin)) = a.token_field {
-            let marker = self.resource_site_at(
+        if let Some((binding, origin)) = a.deed_field {
+            let marker = self.charter_site_at(
                 origin,
                 vec![],
                 None,
-                Some(RuntimeTokenSite::ReleaseTokenFieldAlias(binding)),
+                Some(RuntimeDeedSite::ReleaseDeedFieldAlias(binding)),
             );
             self.emit(Stmt::Var(marker, CTy::Unit));
             return Ok(());
@@ -2519,7 +2522,7 @@ impl<'a> Lw<'a> {
     /// out of a field opens the place (`values.open.move`); a move of a
     /// whole alias leaves it moved-out until it is given a value again.
     fn place_operand(&mut self, p: Place, ty: Ty, at: Span) -> R<Operand> {
-        if matches!(self.tys.kind(ty), Kind::Adt(item, _) if self.tys.names.token_records.contains(&item))
+        if matches!(self.tys.kind(ty), Kind::Adt(item, _) if self.tys.names.deed_records.contains(&item))
         {
             return Err(ny(
                 at,
@@ -2618,13 +2621,12 @@ impl<'a> Lw<'a> {
             },
             K::PathExpr => match self.local_of(e) {
                 Some(decl) => {
-                    if !self.tys.names.token_records.is_empty()
-                        && self.token_record_type(e).is_some()
+                    if !self.tys.names.deed_records.is_empty() && self.deed_record_type(e).is_some()
                     {
                         return Err(ny(
                             e.span(),
                             "this struct",
-                            "using a token record as a whole place",
+                            "using a deed record as a whole place",
                         ));
                     }
                     let x = self.name_of(decl, e.span())?;
@@ -2694,8 +2696,8 @@ impl<'a> Lw<'a> {
         base: Node<'a>,
         unsupported: impl FnOnce() -> Box<Diagnostic>,
     ) -> R<String> {
-        if !self.tys.names.token_records.is_empty()
-            && self.token_record_type(base).is_some()
+        if !self.tys.names.deed_records.is_empty()
+            && self.deed_record_type(base).is_some()
             && let Some(local) = self.local_of(base)
         {
             let name = self.name_of(local, base.span())?;
@@ -3204,7 +3206,7 @@ impl<'a> Lw<'a> {
             let dst = Place::Loc(t.clone());
             let before_rhs = self
                 .tracks_permissions
-                .then(|| self.resource_permissions.clone());
+                .then(|| self.charter_permissions.clone());
             self.open();
             let b = self.operand(r)?;
             self.emit(Stmt::Assign(dst.clone(), RVal::Use(b)));
@@ -3410,7 +3412,7 @@ impl<'a> Lw<'a> {
                 let before = self.blocks.last().unwrap().len();
                 if is_permission {
                     let need = needs.next().expect("ordinary permission in the signature");
-                    let permission = self.resource_argument(
+                    let permission = self.charter_argument(
                         need.mode,
                         &need.ty,
                         Some(argument),
@@ -3715,15 +3717,15 @@ impl<'a> Lw<'a> {
             )
         })?;
         self.check_std_source(fid, callee.span())?;
-        if f.resource_step {
-            if self.tys.names.token_steps.contains(&fid.0) {
+        if f.permission_step {
+            if self.tys.names.deed_steps.contains(&fid.0) {
                 return Err(ny(
                     e.span(),
                     "called here",
-                    "a primitive token call in runtime code",
+                    "a primitive deed call in runtime code",
                 ));
             }
-            self.resource_call(
+            self.permission_step_call(
                 fid,
                 e,
                 permission_arguments,
@@ -3732,11 +3734,11 @@ impl<'a> Lw<'a> {
             )?;
             return Ok(RVal::Use(Operand::Unit));
         }
-        if self.checked.sigs.fns[self.current.0 as usize].resource_step {
+        if self.checked.sigs.fns[self.current.0 as usize].permission_step {
             return Err(ny(
                 e.span(),
                 "this runtime call",
-                "a runtime call inside a resource step",
+                "a runtime call inside a permission step",
             ));
         }
         let ordinary_needs = self.ordinary_needs_at_call(fid, e)?;
@@ -3935,13 +3937,13 @@ impl<'a> Lw<'a> {
                         proverb_core::intrinsics::alive(Term::Var(scope.key.clone())) == expected
                     })
                     .map(|scope| &scope.token);
-                let supplied = available.iter().rev().filter(|token| token.ty == expected);
+                let supplied = available.iter().rev().filter(|deed| deed.ty == expected);
                 let candidate = in_scope.or_else(|| {
                     supplied
                         .clone()
-                        .find(|token| token.name.starts_with("$alive "))
+                        .find(|deed| deed.name.starts_with("$alive "))
                         .or_else(|| supplied.clone().next())
-                        .map(|token| &token.name)
+                        .map(|deed| &deed.name)
                 });
                 let Some(candidate) = candidate else {
                     return Err(Box::new(Diagnostic::new(
@@ -4077,11 +4079,11 @@ impl<'a> Lw<'a> {
         let Kind::Adt(id, _) = self.tys.kind(ty) else {
             return Err(ny(e.span(), "here", "this struct"));
         };
-        if self.tys.names.token_records.contains(&id) {
+        if self.tys.names.deed_records.contains(&id) {
             return Err(ny(
                 e.span(),
                 "this struct",
-                "a token record constructor outside a local binding",
+                "a deed record constructor outside a local binding",
             ));
         }
         let name = self
@@ -4315,14 +4317,14 @@ impl<'a> Lw<'a> {
                 let opened = self.opened.clone();
                 let permissions = self
                     .tracks_permissions
-                    .then(|| self.resource_permissions.clone());
+                    .then(|| self.charter_permissions.clone());
                 self.open();
                 self.block_return(yes)?;
                 let yes = self.end_branch(true);
                 self.deferred = deferred.clone();
                 self.opened = opened.clone();
                 if let Some(permissions) = &permissions {
-                    self.resource_permissions.clone_from(permissions);
+                    self.charter_permissions.clone_from(permissions);
                 }
                 self.open();
                 if let Some(no) = no {
@@ -4337,7 +4339,7 @@ impl<'a> Lw<'a> {
                 self.deferred = deferred;
                 self.opened = opened;
                 if let Some(permissions) = permissions {
-                    self.resource_permissions = permissions;
+                    self.charter_permissions = permissions;
                 }
                 self.emit_conditional(test, yes, no, false, value.span())?;
                 Ok(())
@@ -4346,19 +4348,18 @@ impl<'a> Lw<'a> {
                 let ty = self.ty_of(value)?;
                 if matches!(self.tys.kind(ty), Kind::Never) {
                     self.effect(value)
-                } else if let Some(operand) = self.tail_runtime_token_call(value)? {
+                } else if let Some(operand) = self.tail_runtime_deed_call(value)? {
                     self.ret(operand, ty, value.span())?;
                     if self
-                        .runtime_token_result
+                        .runtime_deed_result
                         .is_some_and(|shape| shape.count > 0)
                     {
-                        self.mark_token_return(value);
+                        self.mark_deed_return(value);
                     }
                     Ok(())
-                } else if let Some(shape) =
-                    self.runtime_token_result.filter(|shape| shape.count > 0)
+                } else if let Some(shape) = self.runtime_deed_result.filter(|shape| shape.count > 0)
                 {
-                    self.return_runtime_token(value, shape)
+                    self.return_runtime_deed(value, shape)
                 } else if self
                     .tys
                     .names
@@ -4375,7 +4376,7 @@ impl<'a> Lw<'a> {
         }
     }
 
-    fn return_runtime_token(&mut self, value: Node<'a>, shape: RuntimeResult) -> R<()> {
+    fn return_runtime_deed(&mut self, value: Node<'a>, shape: RuntimeResult) -> R<()> {
         let parts = if shape.count == 1 {
             vec![value]
         } else if value.kind() == K::TupleExpr {
@@ -4384,20 +4385,20 @@ impl<'a> Lw<'a> {
             return Err(ny(
                 value.span(),
                 "this return",
-                "a mixed token return without a tuple expression",
+                "a mixed deed return without a tuple expression",
             ));
         };
         if parts.len() != shape.count {
             return Err(ny(
                 value.span(),
                 "this return",
-                "this runtime token result tuple",
+                "this runtime deed result tuple",
             ));
         }
         let (operand, ty) = if let Some((position, ty)) = shape.data {
             let value = parts[position];
-            let operand = if self.token_record_type(value).is_some() {
-                self.token_record_operand(value)?
+            let operand = if self.deed_record_type(value).is_some() {
+                self.deed_record_operand(value)?
             } else {
                 self.operand(value)?
             };
@@ -4406,15 +4407,15 @@ impl<'a> Lw<'a> {
             (Operand::Unit, self.ty_of(value)?)
         };
         self.ret(operand, ty, value.span())?;
-        self.mark_token_return(value);
+        self.mark_deed_return(value);
         Ok(())
     }
 
-    fn mark_token_return(&mut self, value: Node<'a>) {
-        let marker = self.resource_site(value, Vec::new(), None, Some(RuntimeTokenSite::Return));
+    fn mark_deed_return(&mut self, value: Node<'a>) {
+        let marker = self.charter_site(value, Vec::new(), None, Some(RuntimeDeedSite::Return));
         let Some(Stmt::Ret(_, names)) = self.blocks.last_mut().and_then(|code| code.last_mut())
         else {
-            unreachable!("a runtime token return emitted a return statement");
+            unreachable!("a runtime deed return emitted a return statement");
         };
         names.push(marker);
     }
@@ -4425,7 +4426,7 @@ impl<'a> Lw<'a> {
     fn block_into(&mut self, block: Node<'a>, dst: Place) -> R<bool> {
         let permissions = self
             .tracks_permissions
-            .then(|| self.resource_permissions.clone());
+            .then(|| self.charter_permissions.clone());
         let entered = self.proof_enter(block)?;
         let result = self.block_into_inner(block, dst)?;
         if !result && let Some(permissions) = permissions {
@@ -4488,7 +4489,7 @@ impl<'a> Lw<'a> {
     fn block_value(&mut self, block: Node<'a>) -> R<Option<Operand>> {
         let permissions = self
             .tracks_permissions
-            .then(|| self.resource_permissions.clone());
+            .then(|| self.charter_permissions.clone());
         let entered = self.proof_enter(block)?;
         let result = self.block_value_inner(block)?;
         if result.is_some()
@@ -4573,11 +4574,11 @@ impl<'a> Lw<'a> {
     }
 
     fn statement_inner(&mut self, s: Node<'a>) -> R<bool> {
-        if self.record_token_record_statement(s)? || self.bind_token_field_alias(s)? {
+        if self.record_deed_record_statement(s)? || self.bind_deed_field_alias(s)? {
             return Ok(true);
         }
-        self.record_resource_snapshot_binding(s)?;
-        if self.record_resource_statement(s)? {
+        self.record_charter_snapshot_binding(s)?;
+        if self.record_charter_statement(s)? {
             return Ok(true);
         }
         match s.kind() {
@@ -4626,11 +4627,11 @@ impl<'a> Lw<'a> {
         }
     }
 
-    /// Delay erased resource calls until the checked logical environment is
+    /// Delay erased permission step calls until the checked logical environment is
     /// available. The private marker preserves their position among runtime
     /// statements and is replaced before Core checking.
-    fn record_resource_statement(&mut self, statement: Node<'a>) -> R<bool> {
-        if self.resource_sites.is_none() || !matches!(statement.kind(), K::ExprStmt | K::LetStmt) {
+    fn record_charter_statement(&mut self, statement: Node<'a>) -> R<bool> {
+        if self.charter_sites.is_none() || !matches!(statement.kind(), K::ExprStmt | K::LetStmt) {
             return Ok(false);
         }
         let Some(mut call) = statement
@@ -4647,8 +4648,8 @@ impl<'a> Lw<'a> {
             let ty = self.ty_of(call)?;
             let action = if statement
                 .child(K::PathType)
-                .is_some_and(|path| resource::token_path(self.resolved, self.file, path))
-                || resource::token(self.checked, ty)
+                .is_some_and(|path| charter::deed_path(self.resolved, self.file, path))
+                || charter::deed(self.checked, ty)
             {
                 Some(None)
             } else if pattern.child(K::Mut).is_none()
@@ -4658,30 +4659,30 @@ impl<'a> Lw<'a> {
                 && self.checked.sigs.adts[&item].logical
                 && self.checked.sigs.adts[&item].copy
             {
-                Some(Some(RuntimeTokenSite::LogicalAlias(name.index())))
+                Some(Some(RuntimeDeedSite::LogicalAlias(name.index())))
             } else {
                 None
             };
             if let Some(action) = action {
-                let marker = self.resource_site(statement, vec![], None, action);
+                let marker = self.charter_site(statement, vec![], None, action);
                 self.emit(Stmt::Var(marker, CTy::Unit));
                 return Ok(true);
             }
         }
         if call.kind() == K::WithPerms
-            && let Some(inner) = resource::direct_call(call)
+            && let Some(inner) = charter::direct_call(call)
         {
             call = inner;
         }
         let Some(selected) = self.body.calls.get(&call.index()) else {
             return Ok(false);
         };
-        if !self.tys.names.token_steps.contains(&selected.function.0) {
+        if !self.tys.names.deed_steps.contains(&selected.function.0) {
             return Ok(false);
         }
         let callee = &self.checked.sigs.fns[selected.function.0 as usize];
         let signature = &self.checked.sigs.fns[self.current.0 as usize];
-        let caller_uses_token_contract = self.tys.names.token_steps.contains(&self.current.0);
+        let caller_uses_deed_contract = self.tys.names.deed_steps.contains(&self.current.0);
         let declaration = self
             .resolved
             .world
@@ -4689,50 +4690,50 @@ impl<'a> Lw<'a> {
             .parsed
             .tree
             .node(signature.node);
-        if (signature.trait_owner.is_some() && !caller_uses_token_contract)
+        if (signature.trait_owner.is_some() && !caller_uses_deed_contract)
             || signature.generics.iter().any(|p| {
                 p.kind != GenericKind::Type
-                    && !(caller_uses_token_contract
-                        && resource::contract_ledger_generic(
+                    && !(caller_uses_deed_contract
+                        && charter::contract_ledger_generic(
                             signature,
                             p,
-                            resource::has_index_requirement(self.resolved, signature, declaration),
+                            charter::has_index_requirement(self.resolved, signature, declaration),
                         ))
             })
         {
             return Err(ny(
                 statement.span(),
-                "this resource call",
-                "a typed token call in a trait default or a runtime function with logical parameters",
+                "this permission step call",
+                "a typed deed call in a trait default or a runtime function with logical parameters",
             ));
         }
         let mut snapshots = Vec::new();
-        self.resource_snapshots(call, &mut snapshots)?;
-        let runtime = if callee.resource_step {
+        self.charter_snapshots(call, &mut snapshots)?;
+        let runtime = if callee.permission_step {
             None
         } else {
             if !snapshots.is_empty() {
                 return Err(ny(
                     statement.span(),
-                    "this token call",
-                    "an inline snapshot in a runtime token call",
+                    "this deed call",
+                    "an inline snapshot in a runtime deed call",
                 ));
             }
-            let (destination, arguments) = self.runtime_token_call(statement, call, callee)?;
-            Some(RuntimeTokenSite::Call(destination, arguments))
+            let (destination, arguments) = self.runtime_deed_call(statement, call, callee)?;
+            Some(RuntimeDeedSite::Call(destination, arguments))
         };
-        let marker = self.resource_site(statement, snapshots, None, runtime);
+        let marker = self.charter_site(statement, snapshots, None, runtime);
         self.emit(Stmt::Var(marker, CTy::Unit));
         Ok(true)
     }
 
-    fn tail_runtime_token_call(&mut self, value: Node<'a>) -> R<Option<Operand>> {
-        if self.resource_sites.is_none() {
+    fn tail_runtime_deed_call(&mut self, value: Node<'a>) -> R<Option<Operand>> {
+        if self.charter_sites.is_none() {
             return Ok(None);
         }
         let call = match value.kind() {
             K::CallExpr | K::MethodCall => value,
-            K::WithPerms => match resource::direct_call(value) {
+            K::WithPerms => match charter::direct_call(value) {
                 Some(call) => call,
                 None => return Ok(None),
             },
@@ -4741,34 +4742,34 @@ impl<'a> Lw<'a> {
         let Some(target) = self.body.calls.get(&call.index()) else {
             return Ok(None);
         };
-        if !self.tys.names.token_steps.contains(&target.function.0) {
+        if !self.tys.names.deed_steps.contains(&target.function.0) {
             return Ok(None);
         }
         let callee = &self.checked.sigs.fns[target.function.0 as usize];
-        if callee.resource_step {
+        if callee.permission_step {
             return Ok(None);
         }
-        let shape = resource::runtime_result(self.resolved, self.checked, callee)?;
+        let shape = charter::runtime_result(self.resolved, self.checked, callee)?;
         if shape.count != 1 || shape.data.is_none() {
             return Ok(None);
         }
         let ty = self.ty_of(value)?;
         let mut snapshots = Vec::new();
-        self.resource_snapshots(call, &mut snapshots)?;
+        self.charter_snapshots(call, &mut snapshots)?;
         if !snapshots.is_empty() {
             return Err(ny(
                 value.span(),
-                "this token call",
-                "an inline snapshot in a runtime token call",
+                "this deed call",
+                "an inline snapshot in a runtime deed call",
             ));
         }
-        let arguments = self.runtime_token_arguments(call, callee)?;
-        let place = Place::Loc(self.temp(self.runtime_token_ty(ty, value.span())?));
-        let marker = self.resource_site(
+        let arguments = self.runtime_deed_arguments(call, callee)?;
+        let place = Place::Loc(self.temp(self.runtime_deed_ty(ty, value.span())?));
+        let marker = self.charter_site(
             value,
             snapshots,
             None,
-            Some(RuntimeTokenSite::Call(place.clone(), arguments)),
+            Some(RuntimeDeedSite::Call(place.clone(), arguments)),
         );
         self.emit(Stmt::Var(marker, CTy::Unit));
         Ok(Some(if self.tys.copy(ty) {
@@ -4778,15 +4779,15 @@ impl<'a> Lw<'a> {
         }))
     }
 
-    fn runtime_token_arguments(&mut self, call: Node<'a>, callee: &FnSig) -> R<Vec<Arg>> {
+    fn runtime_deed_arguments(&mut self, call: Node<'a>, callee: &FnSig) -> R<Vec<Arg>> {
         let written = call.child(K::Args).map(exprs).unwrap_or_default();
         let explicit_receiver = callee.receiver.is_some() && call.kind() != K::MethodCall;
         let ordinary_count = callee.params.len() + usize::from(explicit_receiver);
         if written.len() != ordinary_count {
             return Err(ny(
                 call.span(),
-                "this token call",
-                "this runtime token argument list",
+                "this deed call",
+                "this runtime deed argument list",
             ));
         }
         let mut written = written.into_iter();
@@ -4802,11 +4803,11 @@ impl<'a> Lw<'a> {
             arguments.push(self.arg(receiver, mode)?);
         }
         for (argument, parameter) in written.zip(&callee.params) {
-            if resource::runtime_parameter(self.resolved, self.checked, callee, parameter.ty) {
-                if self.token_record_type(argument).is_some() && parameter.mode == Mode::Val {
-                    arguments.push(Arg::Val(self.token_record_operand(argument)?));
+            if charter::runtime_parameter(self.resolved, self.checked, callee, parameter.ty) {
+                if self.deed_record_type(argument).is_some() && parameter.mode == Mode::Val {
+                    arguments.push(Arg::Val(self.deed_record_operand(argument)?));
                 } else if parameter.mode == Mode::Shr
-                    && resource::record_item(self.checked, self.tys.names, parameter.ty).is_some()
+                    && charter::record_item(self.checked, self.tys.names, parameter.ty).is_some()
                 {
                     let value = if argument.kind() == K::RefExpr {
                         first_expr(argument)
@@ -4814,7 +4815,7 @@ impl<'a> Lw<'a> {
                     } else {
                         argument
                     };
-                    let place = self.token_record_place(value)?;
+                    let place = self.deed_record_place(value)?;
                     arguments.push(Arg::Shr(self.check_borrowed_argument(
                         value,
                         Mode::Shr,
@@ -4828,14 +4829,14 @@ impl<'a> Lw<'a> {
         Ok(arguments)
     }
 
-    fn runtime_token_call(
+    fn runtime_deed_call(
         &mut self,
         statement: Node<'a>,
         call: Node<'a>,
         callee: &FnSig,
     ) -> R<(Place, Vec<Arg>)> {
-        let shape = resource::runtime_result(self.resolved, self.checked, callee)?;
-        let arguments = self.runtime_token_arguments(call, callee)?;
+        let shape = charter::runtime_result(self.resolved, self.checked, callee)?;
+        let arguments = self.runtime_deed_arguments(call, callee)?;
         let patterns = if let Some(tuple) = statement.child(K::TuplePat) {
             tuple
                 .children()
@@ -4850,7 +4851,7 @@ impl<'a> Lw<'a> {
         {
             if let Some(local) = self.body.locals.get(&binding.index())
                 && let Kind::Adt(item, _) = self.tys.kind(local.ty)
-                && self.tys.names.token_records.contains(&item)
+                && self.tys.names.deed_records.contains(&item)
                 && self.checked.sigs.adts[&item].logical
             {
                 self.logical_record_scopes
@@ -4865,14 +4866,14 @@ impl<'a> Lw<'a> {
                 return Err(ny(
                     statement.span(),
                     "this binding",
-                    "a runtime token result without a data binding",
+                    "a runtime deed result without a data binding",
                 ));
             };
             if patterns.len() != shape.count {
                 return Err(ny(
                     statement.span(),
                     "this binding",
-                    "this runtime token result pattern",
+                    "this runtime deed result pattern",
                 ));
             }
             let ty = self
@@ -4883,11 +4884,11 @@ impl<'a> Lw<'a> {
                     ny(
                         name.span(),
                         "this result",
-                        "a runtime token result without a checked type",
+                        "a runtime deed result without a checked type",
                     )
                 })?
                 .ty;
-            let core = self.runtime_token_ty(ty, name.span())?;
+            let core = self.runtime_deed_ty(ty, name.span())?;
             let binding = self.declare(name.index(), name.text(self.text));
             self.emit(Stmt::Var(binding.clone(), core));
             self.scopes.last_mut().unwrap().push(binding.clone());
@@ -4898,27 +4899,27 @@ impl<'a> Lw<'a> {
         Ok((Place::Loc(place), arguments))
     }
 
-    fn resource_site(
+    fn charter_site(
         &mut self,
         statement: Node<'a>,
-        snapshots: Vec<ResourceSnapshot>,
+        snapshots: Vec<CharterSnapshot>,
         snapshot_binding: Option<u32>,
-        runtime: Option<RuntimeTokenSite>,
+        runtime: Option<RuntimeDeedSite>,
     ) -> String {
-        self.resource_site_at(statement.index(), snapshots, snapshot_binding, runtime)
+        self.charter_site_at(statement.index(), snapshots, snapshot_binding, runtime)
     }
 
-    fn resource_site_at(
+    fn charter_site_at(
         &mut self,
         source: u32,
-        snapshots: Vec<ResourceSnapshot>,
+        snapshots: Vec<CharterSnapshot>,
         snapshot_binding: Option<u32>,
-        runtime: Option<RuntimeTokenSite>,
+        runtime: Option<RuntimeDeedSite>,
     ) -> String {
-        let sites = self.resource_sites.as_mut().expect("resource caller");
-        let name = format!("$token call {}", sites.len());
+        let sites = self.charter_sites.as_mut().expect("permission step caller");
+        let name = format!("$deed call {}", sites.len());
         assert!(self.taken.insert(name.clone()));
-        sites.push(ResourceSite {
+        sites.push(CharterSite {
             marker: name.clone(),
             source,
             scopes: self.proof_scopes[1..].to_vec(),
@@ -4929,8 +4930,8 @@ impl<'a> Lw<'a> {
         name
     }
 
-    fn record_resource_snapshot_binding(&mut self, statement: Node<'a>) -> R<()> {
-        if self.resource_sites.is_none() || statement.kind() != K::LetStmt {
+    fn record_charter_snapshot_binding(&mut self, statement: Node<'a>) -> R<()> {
+        if self.charter_sites.is_none() || statement.kind() != K::LetStmt {
             return Ok(());
         }
         let Some(binding) = statement
@@ -4939,7 +4940,7 @@ impl<'a> Lw<'a> {
         else {
             return Ok(());
         };
-        let ledger_read = self.resource_snapshot_uses.contains(&binding.index());
+        let ledger_read = self.charter_snapshot_uses.contains(&binding.index());
         let loop_proof_read =
             !self.proof_loops.is_empty() && self.logical_rewrites.contains(&statement.index());
         if !(ledger_read || loop_proof_read)
@@ -4957,20 +4958,16 @@ impl<'a> Lw<'a> {
         }
         if let Some(initializer) = initializer.filter(|e| e.kind() == K::SnapExpr) {
             let mut snapshots = Vec::new();
-            self.resource_snapshots(initializer, &mut snapshots)?;
+            self.charter_snapshots(initializer, &mut snapshots)?;
             if !snapshots.is_empty() {
-                let marker = self.resource_site(statement, snapshots, Some(binding.index()), None);
+                let marker = self.charter_site(statement, snapshots, Some(binding.index()), None);
                 self.emit(Stmt::Var(marker, CTy::Unit));
             }
         }
         Ok(())
     }
 
-    fn resource_snapshots(
-        &mut self,
-        node: Node<'a>,
-        snapshots: &mut Vec<ResourceSnapshot>,
-    ) -> R<()> {
+    fn charter_snapshots(&mut self, node: Node<'a>, snapshots: &mut Vec<CharterSnapshot>) -> R<()> {
         if node.kind() == K::SnapExpr {
             let mut operand = node.children().find(|child| !child.is_token());
             while let Some(inner) = operand.filter(|inner| inner.kind() == K::ParenExpr) {
@@ -4991,7 +4988,7 @@ impl<'a> Lw<'a> {
                 && let Place::Loc(local) = self.place(operand)?
             {
                 self.check_use(&Place::Loc(local.clone()), Use::Read, operand.span())?;
-                snapshots.push(ResourceSnapshot {
+                snapshots.push(CharterSnapshot {
                     source: node.index(),
                     local,
                     ty,
@@ -4999,7 +4996,7 @@ impl<'a> Lw<'a> {
             }
         } else {
             for child in node.children().filter(|child| !child.is_token()) {
-                self.resource_snapshots(child, snapshots)?;
+                self.charter_snapshots(child, snapshots)?;
             }
         }
         Ok(())
@@ -5187,7 +5184,7 @@ impl<'a> Lw<'a> {
             }
             K::ReturnExpr => {
                 if self
-                    .runtime_token_result
+                    .runtime_deed_result
                     .is_some_and(|shape| shape.count > 0)
                     && let Some(value) = first_expr(e)
                 {
@@ -5477,7 +5474,7 @@ impl<'a> Lw<'a> {
                                 .or_else(|| {
                                     declaration
                                         .receiver
-                                        .filter(|(_, token)| *token == l.decl)
+                                        .filter(|(_, deed)| *deed == l.decl)
                                         .and(declaration.self_ty)
                                 });
                             let term = Term::Var(x);
@@ -6052,14 +6049,14 @@ impl<'a> Lw<'a> {
         let opened = self.opened.clone();
         let permissions = self
             .tracks_permissions
-            .then(|| self.resource_permissions.clone());
+            .then(|| self.charter_permissions.clone());
         let (a, a_ended) = self.branch(then, dst.clone())?;
         let permissions_a = if let Some(permissions) = &permissions {
             if !a_ended {
                 self.check_scope_permissions(permissions, then.span())?;
             }
             Some(std::mem::replace(
-                &mut self.resource_permissions,
+                &mut self.charter_permissions,
                 permissions.clone(),
             ))
         } else {
@@ -6090,7 +6087,7 @@ impl<'a> Lw<'a> {
             .filter(|(_, ended)| !ended)
             .map(|(s, _)| s)
             .collect();
-        self.opened = self.agree(last_token(e), open_reaching)?.unwrap_or(opened);
+        self.opened = self.agree(last_deed(e), open_reaching)?.unwrap_or(opened);
         self.emit_conditional(c, a, b, !a_ended || !b_ended, e.span())?;
         Ok(())
     }
@@ -6446,7 +6443,7 @@ impl<'a> Lw<'a> {
         }
         let continuing = !after.is_empty();
         self.deferred = meet(after).unwrap_or(before);
-        self.opened = self.agree(last_token(e), open_after)?.unwrap_or(opened);
+        self.opened = self.agree(last_deed(e), open_after)?.unwrap_or(opened);
         if let Some(permissions) = permissions {
             permissions.finish(self);
         }
@@ -6518,7 +6515,7 @@ impl<'a> Lw<'a> {
         self.settle();
         self.flows.push(LoopFlow {
             opened_at_head: self.opened.clone(),
-            permissions_at_head: self.resource_permissions.clone(),
+            permissions_at_head: self.charter_permissions.clone(),
             ..LoopFlow::default()
         });
         self.loops.push((l.clone(), self.scopes.len()));
@@ -6555,7 +6552,7 @@ impl<'a> Lw<'a> {
                 )?;
             } else {
                 self.flows.last_mut().unwrap().permissions_at_exit =
-                    Some(self.resource_permissions.clone());
+                    Some(self.charter_permissions.clone());
             }
         }
         self.flows
@@ -6575,11 +6572,10 @@ impl<'a> Lw<'a> {
         }
         let flow = self.flows.pop().expect("a loop is open");
         self.opened = self
-            .agree(last_token_of(at), flow.opened_at_exits)?
+            .agree(last_deed_of(at), flow.opened_at_exits)?
             .unwrap_or(flow.opened_at_head);
         if self.tracks_permissions {
-            self.resource_permissions =
-                flow.permissions_at_exit.unwrap_or(flow.permissions_at_head);
+            self.charter_permissions = flow.permissions_at_exit.unwrap_or(flow.permissions_at_head);
         }
         Ok(())
     }

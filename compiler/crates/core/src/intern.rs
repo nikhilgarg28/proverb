@@ -138,7 +138,7 @@ known! {
     TRUE = 21 "true",
     FALSE = 22 "false",
     // the head of the term for a permission or place state that was never
-    // set; the model writes such a term `#token:k` or `#place:p`
+    // set; the model writes such a term `#deed:k` or `#place:p`
     STATE = 23 "#state",
     FINAL_RESULT = 24 "final result",
     MOD = 25 "mod",

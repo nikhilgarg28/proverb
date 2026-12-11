@@ -2107,15 +2107,15 @@ fn warm_source_replay_type_checks_changed_imports_and_function_types() {
 }
 
 #[test]
-fn a_resource_proof_erases_after_specialization() {
+fn a_charter_proof_erases_after_specialization() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
-    w.write("Proverb.toml", "[package]\nname = \"resource_proof\"\n");
+    w.write("Proverb.toml", "[package]\nname = \"charter_proof\"\n");
     w.write(
         "src/main.prvb",
-        include_str!("../../elab/tests/resource-laws.prvb").replace(
+        include_str!("../../elab/tests/charter-laws.prvb").replace(
             "fn main() -> u32 { 42 }",
-            include_str!("../../elab/tests/token-proof-runtime.prvb"),
+            include_str!("../../elab/tests/deed-proof-runtime.prvb"),
         ),
     );
     for profile in ["dev", "release"] {
@@ -2609,7 +2609,7 @@ fn module_imports_preserve_namespaces_and_follow_forward_aliases() {
 }
 
 #[test]
-fn token_records_cross_crates_with_declared_field_visibility() {
+fn deed_records_cross_crates_with_declared_field_visibility() {
     let w = Workspace::new();
     for path in ["app/src", "provider/src"] {
         fs::create_dir_all(w.0.join(path)).unwrap();
@@ -2619,26 +2619,26 @@ fn token_records_cross_crates_with_declared_field_visibility() {
         "[package]\nname = \"app\"\n[dependencies]\nparcel = { path = \"../provider\" }\n",
     );
     w.write("provider/Proverb.toml", "[package]\nname = \"provider\"\n");
-    let provider = include_str!("../../elab/tests/resource-laws.prvb").replace(
+    let provider = include_str!("../../elab/tests/charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        r#"use std::perm::{Loc as Address, Token as Inventory};
+        r#"use std::perm::{Asset as Address, Deed as Inventory};
 
 #[derive(!Discard)]
 pub struct Packet {
     place: Address<Piece>,
-    token: Inventory<Piece>(place, Piece::empty()),
+    deed: Inventory<Piece>(place, Piece::empty()),
     value: u32,
 }
 
 pub fn new(value: u32) -> Packet {
-    let (place, token) = Inventory<Piece>::create(Piece::empty(), Piece::valid_empty());
-    let packet = Packet { place, token, value };
+    let (place, deed) = Inventory<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let packet = Packet { place, deed, value };
     packet
 }
 
 pub fn read(packet: Packet) -> u32 {
-    let Packet { place, token, value } = packet;
-    let permission: Inventory<Piece>(place, Piece::empty()) = token;
+    let Packet { place, deed, value } = packet;
+    let permission: Inventory<Piece>(place, Piece::empty()) = deed;
     let valid = Inventory<Piece>::validate(&permission);
     value
 }"#,
@@ -2658,45 +2658,45 @@ fn main() -> u32 {
 
     let unpacked = client.replace(
         "    read(output)",
-        "    let Renamed { place, token, value } = output;\n    value",
+        "    let Renamed { place, deed, value } = output;\n    value",
     );
     w.write("app/src/main.prvb", &unpacked);
     let rejected = w.run(&["check", "app"]);
     assert!(!rejected.status.success());
     let diagnostic = text(&rejected);
     assert!(
-        diagnostic.contains("P0204") && diagnostic.contains("the field `token` of `Packet`"),
+        diagnostic.contains("P0204") && diagnostic.contains("the field `deed` of `Packet`"),
         "{diagnostic}"
     );
 
     let public_provider = provider
         .replace("enum Piece", "pub enum Piece")
         .replace("    place: Address", "    pub place: Address")
-        .replace("    token: Inventory", "    pub token: Inventory")
+        .replace("    deed: Inventory", "    pub deed: Inventory")
         .replace("    value: u32,", "    pub value: u32,");
     let constructed = unpacked
         .replace(
             "use parcel::{Packet as Renamed, new, read};",
-            "use parcel::{Packet as Renamed, Piece};\nuse std::perm::{Resource, Token};",
+            "use parcel::{Packet as Renamed, Piece};\nuse std::perm::{Charter, Deed};",
         )
         .replace(
             "    let input = new(42);",
-            "    let (place, token) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let input = Renamed { place, token, value: 42 };",
+            "    let (place, deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let input = Renamed { place, deed, value: 42 };",
         );
     w.write("provider/src/lib.prvb", public_provider);
     w.write("app/src/main.prvb", &constructed);
     success(w.run(&["check", "app"]));
 
     let stale = constructed.replace(
-        "    let input = Renamed { place, token, value: 42 };",
-        "    let (other, other_token) = Token<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let input = Renamed { place: other, token, value: 42 };",
+        "    let input = Renamed { place, deed, value: 42 };",
+        "    let (other, other_deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());\n    let input = Renamed { place: other, deed, value: 42 };",
     );
     w.write("app/src/main.prvb", stale);
     let rejected = w.run(&["check", "app"]);
     assert!(!rejected.status.success());
     let diagnostic = text(&rejected);
     assert!(
-        diagnostic.contains("P0312") && diagnostic.contains("the location of `token`"),
+        diagnostic.contains("P0312") && diagnostic.contains("the asset of `deed`"),
         "{diagnostic}"
     );
 }

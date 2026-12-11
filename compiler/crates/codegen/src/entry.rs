@@ -28,7 +28,7 @@ impl<'a, 'p> EntrySource<'a, 'p> {
             .enumerate()
             .find(|(_, f)| f.name == "main")
             .ok_or("an executable needs a defined main function at the package root")?;
-        if f.body.is_none() || !f.linkage.is_internal() || f.resource_step {
+        if f.body.is_none() || !f.linkage.is_internal() || f.permission_step {
             return Err("executable main must be an ordinary function with a checked body".into());
         }
         if !f.params.is_empty()

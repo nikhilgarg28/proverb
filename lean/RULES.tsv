@@ -18,7 +18,7 @@ core.check.prim	modelled	Check.lean evalR
 core.dyn.steps	modelled	Dyn.lean exec
 core.dyn.stuck	modelled	Dyn.lean
 core.dyn.erasure	modelled	Dyn.lean exec
-perm.resource	proved	Ledger.lean Resource
+perm.charter	proved	Ledger.lean Charter
 perm.invariant	proved	Ledger.lean step_inv
 perm.rules	proved	Ledger.lean step_inv, validate
 perm.rules.validate-two	proved	Ledger.lean validate_two
@@ -28,7 +28,7 @@ ops.assert	modelled	Check.lean checkStmt
 logic.prove	modelled	Check.lean checkStmt
 logic.hole.linear	modelled	Syntax.lean Lin.linear
 ops.using	modelled	Check.lean lend, unlend
-ops.using.token	modelled	Check.lean unlend, checkReturn
+ops.using.deed	modelled	Check.lean unlend, checkReturn
 ops.using.key	modelled	Check.lean lend
 life.lend	modelled	Check.lean lend
 life.lend.final	modelled	Check.lean unlend
@@ -37,5 +37,5 @@ core.check.destruct	modelled	Check.lean checkStmt, Litmus.decisionTests
 core.check.literal	modelled	Check.lean evalOp, Litmus.decisionTests
 core.ctx.initialized	modelled	Check.lean pack and operands (represented active fields only)
 mem.cell.identity	modelled	Identity.lean Pointer.slot (ghost fragment; not full memory refinement)
-mem.cell.origin	modelled	Identity.lean Resource.WorldStep, no_reuse (ghost fragment)
+mem.cell.origin	modelled	Identity.lean Charter.WorldStep, no_reuse (ghost fragment)
 types.zero-size	modelled	Litmus.stateTests, runtime IR/C tests (represented types only)

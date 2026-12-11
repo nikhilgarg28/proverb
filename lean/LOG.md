@@ -23,10 +23,10 @@ change before `pack`, and `pack` checks the equality again. The model
 checks a field only at `pack`, and a local of permission type at `put`.
 The rule should say which is meant.
 
-**3. The invariant on tokens needs a base case.** `perm.invariant` says the
-join of all tokens at a location is valid. With no tokens the join is
-`empty`, and `valid(empty)` is not one of the laws of `Resource`. The model
-states the invariant over locations that have at least one token. The
+**3. The invariant on deeds needs a base case.** `perm.invariant` says the
+join of all deeds at an asset is valid. With no deeds the join is
+`empty`, and `valid(empty)` is not one of the laws of `Charter`. The model
+states the invariant over assets that have at least one deed. The
 alternative is a fifth law. (It follows from the other four whenever any
 valid value exists.)
 
@@ -34,7 +34,7 @@ valid value exists.)
 `core.sound.statement` speaks of stuck states and of the ledger. A
 `!Discard` struct with no permission in it (a ticket, a protocol state)
 appears in neither: duplicating or dropping one reaches no stuck state and
-changes no token. The checker does reject both. Of the randomly generated
+changes no deed. The checker does reject both. Of the randomly generated
 programs that the checker rejected, only about a quarter reach a stuck state when run
 anyway; most of the rest are leaks and reuses of such values. Either the theorem
 gains a clause for them (each linear value is consumed exactly once along
@@ -84,9 +84,9 @@ needed no notion of permission state in the checker.
 
 **11. The core chapter has no rules for `using`.** Chapter 6 defines it,
 and chapter 13 was not extended. The model adds two statements: `lend`,
-which makes a fresh lifetime, binds a reference to a local, puts the token
+which makes a fresh lifetime, binds a reference to a local, puts the deed
 `Alive(k)` in `L`, and marks the local as lent; and `unlend`, which
-consumes the token and releases the local. A lent local can be read if lent
+consumes the deed and releases the local. A lent local can be read if lent
 shared and cannot be moved, assigned, borrowed by `&mut`, opened or ended.
 The surface `using` is `lend` at the start of its block and `unlend` before
 each exit. Chapter 13 needs these as rules, and a content form for "lent
@@ -95,7 +95,7 @@ for a lifetime" beside the existing `lent(M)` of parameters.
 **12. A lifetime's key must be new at every entry.** `ops.using.key` says
 the key is local to the block. It must also differ from every key made
 before, including by an earlier pass through the same statement in a loop.
-Otherwise a reference from an ended lifetime could be read with the token
+Otherwise a reference from an ended lifetime could be read with the deed
 of a later one that happens to have the same key. The model takes the key
 from its counter of fresh names. The rule should say "fresh".
 
@@ -128,10 +128,10 @@ sibling field's type mentions the field.
 two: "a release before the scope's exit" and "a scope's enter called as a
 function" each also called `exit` on a place whose scope had not been
 entered properly, so they stayed rejected with the rule removed. Both now
-consume the token with a trusted function instead.
+consume the deed with a trusted function instead.
 
-**16. Accepted core-semantics reconciliation.** The fifth resource law is
-`valid_empty`; the ledger invariant now includes empty locations. An
+**16. Accepted core-semantics reconciliation.** The fifth charter law is
+`valid_empty`; the ledger invariant now includes empty assets. An
 explicit enclosing !Discard obligation survives opening and field writes;
 `destruct` consumes it and leaves each field's obligation. Owned, unheld
 plain locals may lose availability at joins. Typed integer constants carry
@@ -145,13 +145,13 @@ fragment's representation of erased proof-field propositions; packing
 requires their proofs. `Box` retains the same relation between `val` and
 `own.value` without making the stored value an index of PointsTo.
 Accessor holds also retain borrowed permissions, so exit cannot consume a
-token while a dereference accessor still borrows it.
+deed while a dereference accessor still borrows it.
 
 `Identity.lean` separates logical cells from addresses and proves that
 zero-stride slots can share an address while having distinct identities.
 `WorldStep` strengthens the existing ledger projection with an issued-origin
 history; its theorems preserve validity and exclude reusing an origin after
-its tokens are gone. These are ghost definitions, not runtime counters.
+its deeds are gone. These are ghost definitions, not runtime counters.
 They do not constitute a refinement proof for the complete core checker or
 for every retyping, lending and allocator primitive.
 
@@ -219,10 +219,10 @@ Everything below is accepted by Lean's kernel with no `sorry` and no
 | File | Content |
 |---|---|
 | `Syntax.lean` | Types, terms, places, operands, statements, declarations |
-| `Check.lean` | The checker as a total function: `move`, `copy`, assignment, `take`, `put`, `unpack`, `pack`, calls with `&` and `&mut` and permission arguments, `&mut` of a part of a whole place, steps, `case` on enums and on `bool`, loops, `return`, `end`, holds of paths and of accessor calls, `release`, `enter` and the pinned token, element and range places, `len`, function pointers, statics |
+| `Check.lean` | The checker as a total function: `move`, `copy`, assignment, `take`, `put`, `unpack`, `pack`, calls with `&` and `&mut` and permission arguments, `&mut` of a part of a whole place, steps, `case` on enums and on `bool`, loops, `return`, `end`, holds of paths and of accessor calls, `release`, `enter` and the pinned deed, element and range places, `len`, function pointers, statics |
 | `Dyn.lean` | The interpreter as a total function with a step budget; stuck states reported with a reason |
-| `Ledger.lean` | For every `Resource`: Create, Split, Join and Update preserve the token invariant; Validate and Validate-two follow from it; so does any sequence of rules |
-| `AuthSet.lean` | The arena's authoritative-set resource satisfies every law of `Resource`, including associativity; the updates for inserting and removing a key are frame-preserving; a fragment beside the full set proves its key is live |
+| `Ledger.lean` | For every `Charter`: Create, Split, Join and Update preserve the deed invariant; Validate and Validate-two follow from it; so does any sequence of rules |
+| `AuthSet.lean` | The arena's authoritative-set charter satisfies every law of `Charter`, including associativity; the updates for inserting and removing a key are frame-preserving; a fragment beside the full set proves its key is live |
 | `MemSound.lean` | Soundness for a small language of its own: a straight-line program of memory operations that a permission checker accepts is never stuck when run by the interpreter's primitives, and with no permission left at the end nothing is leaked |
 | `Memory.lean` | Each memory primitive of the interpreter, called with the permission its contract needs, is not stuck, and leaves the heap in agreement with the permissions its contract gives |
 | `Litmus.lean` | 158 programs in the core with required verdicts; each accepted one is run |
@@ -243,12 +243,12 @@ tests notice an unsound checker.
 | A precondition is checked at the call | 1 | 0 |
 | A postcondition is checked at `return` | 1 | 0 |
 | A lent local may not go out of scope | 0 at first, 1 after the program was corrected | 2 |
-| Reading through a reference needs its lifetime's token | 2 | 0 |
+| Reading through a reference needs its lifetime's deed | 2 | 0 |
 | A loop is checked knowing nothing of the locals it changes | 0 at first, 1 after a program was added | 0: no random program states a fact about a loop's variable |
 | Nothing overlapping a held place is used against the hold | 6 | 1 |
 | An element place needs its bound | 3 | 19 |
-| The pinned token is passed by value only to its scope's `exit` | 2 | 0 |
-| `release` needs the token to have been passed to `exit` | 0 at first, 1 after the program was corrected | 0 |
+| The pinned deed is passed by value only to its scope's `exit` | 2 | 0 |
+| `release` needs the deed to have been passed to `exit` | 0 at first, 1 after the program was corrected | 0 |
 | Two `&mut` arguments are apart | 3 | 0 |
 | A field a sibling's type mentions is not passed by `&mut` while whole | 1 | 0 |
 | A function implementing `Scope::enter` is called only by `enter` | 0 at first, 1 after the program was corrected | 0 |
@@ -407,7 +407,7 @@ lifetime library, function pointers, fixed-width constants and zero-sized
 payloads. This does not extend source elaboration to every core construct.
 
 Still outside this fragment: proof terms and the independent Rust kernel,
-generic source permissions/resources, nested dependent places, accessor
+generic source permissions/charters, nested dependent places, accessor
 bodies and passing a hold out of an accessor, fractional/region retyping,
 and a whole-core ownership/refinement theorem. Existing small memory
 soundness theorems and the new ghost identity lemmas must not be described
@@ -589,7 +589,7 @@ stale captures, wrong model types, missing bodies, invalid certificates, mixed
 legacy premises and function addresses. The suite passes 289/289 fixtures.
 Omitting certificate checking makes six rejection tests fail; the mutation was
 restored. The existing random generator does not yet produce this metadata.
-Generic/member witnesses, resources and full model construction remain open.
+Generic/member witnesses, charters and full model construction remain open.
 
 
 ## Abstract runtime model certificates
@@ -716,7 +716,7 @@ model/evidence binders, and fresh-read availability. Moves preserve old captures
 while consuming readability. Erasing the plan recovers the original obligation.
 The JSON adapter rejects unsupported metadata rather than dropping it, and its
 comparison checks exact contexts rather than only verdicts. Branch joins,
-nested source scopes, aggregate/resource models and loops remain outside this
+nested source scopes, aggregate/charter models and loops remain outside this
 plan. Seven additional litmus cases and plan/kernel/adapter rejection tests
 cover these boundaries; this is not a source-to-core preservation theorem.
 
@@ -819,7 +819,7 @@ nominal identity or omitting argument Sort checks makes rejection tests fail.
 Ordinary and generic JSON exports preserve model origins through one shared
 serializer, with an adapter round-trip test. The plan adapter now accepts the
 represented struct declarations and constructor rvalues. Enums, associated and
-indexed models, recursive/custom models and partial resource availability remain
+indexed models, recursive/custom models and partial charter availability remain
 unsupported. Fixed helper tests and source-certificate rechecking supplement
 the comparisons; no source-preservation theorem is claimed.
 

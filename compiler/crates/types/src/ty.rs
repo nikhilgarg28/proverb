@@ -140,9 +140,9 @@ pub enum Std {
     Ptr,
     /// The canonical standard lifetime capability, with one logical key.
     Alive,
-    /// The primitive token's carrier. Its value indices are checked by the
-    /// typed resource checker in elaboration.
-    Token,
+    /// The primitive deed's carrier. Its value indices are checked by the
+    /// typed charter checker in elaboration.
+    Deed,
 }
 
 impl Std {
@@ -150,13 +150,13 @@ impl Std {
         match self {
             Std::Ptr => "Ptr",
             Std::Alive => "Alive",
-            Std::Token => "Token",
+            Std::Deed => "Deed",
         }
     }
 
     pub fn params(self) -> usize {
         match self {
-            Std::Ptr | Std::Alive | Std::Token => 1,
+            Std::Ptr | Std::Alive | Std::Deed => 1,
         }
     }
 }
@@ -198,7 +198,7 @@ pub enum Kind {
     /// A type that could not be found; an error has been reported. It
     /// agrees with every type, so that one mistake is reported once.
     Error,
-    /// A local immutable logical binder used by an erased resource call.
+    /// A local immutable logical binder used by an erased permission step call.
     LocalIndex(u32, ItemId),
 }
 

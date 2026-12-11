@@ -9,6 +9,7 @@
 pub mod check;
 pub mod check_memo;
 pub mod decls;
+mod deed_steps;
 pub mod foreign;
 pub mod generics;
 pub mod intern;
@@ -16,32 +17,31 @@ pub mod intrinsics;
 pub mod ir;
 pub mod linear;
 pub mod logical_witness;
+mod permission_steps;
 pub mod proof_kernel;
-mod resource_steps;
 pub mod runtime_model;
 pub mod search;
 pub mod source_fact_scope;
 pub mod store;
 pub mod syntax;
-mod token_steps;
 pub mod typed_postcondition;
 
 pub use check::{check_program, check_program_on};
-pub use syntax::*;
-pub use token_steps::{
-    RecordCallResult, TokenCallInputs, TokenCallResults, TokenCheckError, token_call_argument_type,
-    token_call_needs, token_call_results,
+pub use deed_steps::{
+    DeedCallInputs, DeedCallResults, DeedCheckError, RecordCallResult, deed_call_argument_type,
+    deed_call_needs, deed_call_results,
 };
+pub use syntax::*;
 
-/// Check the typed resource fragment before publishing a source elaboration.
+/// Check the typed charter fragment before publishing a source elaboration.
 /// The ordinary Core entry point independently runs the same checks on input.
-pub fn check_source_token_steps(
+pub fn check_source_deed_steps(
     environment: &mut proof_kernel::CheckedLogicEnv,
     program: &Program,
     runtime_callers: bool,
-) -> Result<(), TokenCheckError> {
-    token_steps::check_selected(environment, program, !runtime_callers)?;
-    resource_steps::check(program).map_err(|message| TokenCheckError {
+) -> Result<(), DeedCheckError> {
+    deed_steps::check_selected(environment, program, !runtime_callers)?;
+    permission_steps::check(program).map_err(|message| DeedCheckError {
         declaration: None,
         message,
     })

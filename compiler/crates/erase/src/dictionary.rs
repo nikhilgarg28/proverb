@@ -1310,17 +1310,17 @@ impl Plan {
                     ),
                 ])
             }
-            c::Stmt::TokenStep(step) => {
+            c::Stmt::DeedStep(step) => {
                 let (destination, args, call) = match step.as_ref() {
-                    c::TokenStep::RuntimeReturn(value, ..) => {
+                    c::DeedStep::RuntimeReturn(value, ..) => {
                         return self.control(&c::Stmt::Ret(value.clone(), vec![]));
                     }
-                    c::TokenStep::RuntimeCall(destination, name, args, ..) => (
+                    c::DeedStep::RuntimeCall(destination, name, args, ..) => (
                         destination,
                         args,
                         c::RVal::Call(name.clone(), args.clone(), vec![], vec![]),
                     ),
-                    c::TokenStep::RuntimeCallInstance(destination, target, args, ..) => (
+                    c::DeedStep::RuntimeCallInstance(destination, target, args, ..) => (
                         destination,
                         args,
                         c::RVal::Instance(target.clone(), args.clone(), vec![], vec![]),
@@ -1361,12 +1361,9 @@ impl<'p> Builder<'p> {
         }
         let t = runtime::template(&mut self.env, target).map_err(err)?;
         let index_only = matches!(target, c::CallTarget::Function(_, types, _) if types.is_empty())
-            && t.definition
-                .token_contract
-                .as_ref()
-                .is_some_and(|contract| {
-                    !t.definition.resource_step && !contract.index_inputs.is_empty()
-                });
+            && t.definition.deed_contract.as_ref().is_some_and(|contract| {
+                !t.definition.permission_step && !contract.index_inputs.is_empty()
+            });
         if t.definition.intrinsic.is_some() || index_only {
             let mut f = t.substitution.signature(t.definition);
             f.name = self.layouts.fresh();
@@ -1516,20 +1513,16 @@ impl<'p> Builder<'p> {
             c::Stmt::Ret(o, gs) => c::Stmt::Ret(self.operand(o)?, gs.clone()),
             c::Stmt::Assert(o) => c::Stmt::Assert(self.operand(o)?),
             c::Stmt::Store(n, o, k) => c::Stmt::Store(n.clone(), self.operand(o)?, k.clone()),
-            c::Stmt::TokenStep(step) => match step.as_ref() {
-                c::TokenStep::RuntimeReturn(value, ..) => {
-                    c::Stmt::Ret(self.operand(value)?, vec![])
-                }
-                c::TokenStep::RuntimeCall(destination, name, args, ..) => c::Stmt::Assign(
+            c::Stmt::DeedStep(step) => match step.as_ref() {
+                c::DeedStep::RuntimeReturn(value, ..) => c::Stmt::Ret(self.operand(value)?, vec![]),
+                c::DeedStep::RuntimeCall(destination, name, args, ..) => c::Stmt::Assign(
                     destination.clone(),
                     c::RVal::Call(name.clone(), self.args(args)?, vec![], vec![]),
                 ),
-                c::TokenStep::RuntimeCallInstance(destination, target, args, ..) => {
-                    c::Stmt::Assign(
-                        destination.clone(),
-                        c::RVal::Call(self.instance(target)?, self.args(args)?, vec![], vec![]),
-                    )
-                }
+                c::DeedStep::RuntimeCallInstance(destination, target, args, ..) => c::Stmt::Assign(
+                    destination.clone(),
+                    c::RVal::Call(self.instance(target)?, self.args(args)?, vec![], vec![]),
+                ),
                 _ => s.clone(),
             },
             // Core has checked the instance already. An erased step does
@@ -1572,14 +1565,14 @@ impl<'p> Builder<'p> {
     }
     fn run(mut self, threads: usize) -> Result<Program> {
         let mut projection_helpers = FxMap::default();
-        // Checked token helpers have no runtime entry. Keep the remaining
+        // Checked deed helpers have no runtime entry. Keep the remaining
         // declarations in order and append instances outside that prefix.
         let roots = self
             .env
             .program
             .fns
             .iter()
-            .filter(|f| !f.resource_step || f.token_contract.is_none());
+            .filter(|f| !f.permission_step || f.deed_contract.is_none());
         self.functions.extend(roots.clone().cloned());
         for (index, f) in roots.enumerate() {
             let mut out = self.signature(f.clone())?;
@@ -1647,8 +1640,8 @@ impl<'p> Builder<'p> {
                 let helper = c::FnDecl {
                     trusted: None,
                     intrinsic: None,
-                    resource_step: false,
-                    token_contract: None,
+                    permission_step: false,
+                    deed_contract: None,
                     name: self.layouts.fresh(),
                     linkage: c::Linkage::Internal,
                     params,

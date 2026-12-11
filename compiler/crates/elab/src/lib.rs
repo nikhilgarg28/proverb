@@ -103,8 +103,8 @@ pub(crate) struct Names {
     lifetime_needs: HashMap<FnId, Vec<proverb_core::Param>>,
     lifetime_gives: HashMap<FnId, Vec<proverb_core::Param>>,
     ordinary_permissions: HashMap<FnId, OrdinaryPermissions>,
-    token_steps: std::collections::BTreeSet<u32>,
-    token_records: std::collections::HashSet<ItemId>,
+    deed_steps: std::collections::BTreeSet<u32>,
+    deed_records: std::collections::HashSet<ItemId>,
     erased_permission_heads: std::collections::HashSet<ItemId>,
     permission_layouts: HashMap<ItemId, Vec<String>>,
     has_permission_fields: bool,
@@ -187,7 +187,7 @@ pub(crate) fn pending_bounds(
             generics.iter().any(|g| {
                 g.decl == name.index()
                     && (g.opaque_index.is_some()
-                        || ledger_generics && logic::resource::ledger_generic(g))
+                        || ledger_generics && logic::charter::ledger_generic(g))
             })
         }) {
             continue;
@@ -254,16 +254,16 @@ fn logical_parameters(ps: &[proverb_types::Generic]) -> Vec<String> {
         .collect()
 }
 
-fn indexed_resource_trait(
+fn indexed_charter_trait(
     checked: &Checked,
     names: &Names,
     tr: &proverb_types::items::TraitSig,
 ) -> bool {
-    tr.generics.iter().any(logic::resource::ledger_generic)
+    tr.generics.iter().any(logic::charter::ledger_generic)
         && tr.associated.is_empty()
         && !tr.methods.is_empty()
         && tr.methods.iter().all(|id| {
-            checked.sigs.fns[id.0 as usize].resource_step && names.token_steps.contains(&id.0)
+            checked.sigs.fns[id.0 as usize].permission_step && names.deed_steps.contains(&id.0)
         })
 }
 
@@ -271,7 +271,7 @@ fn indexed_resource_trait(
 /// requirement. Trait and implementation signatures still use their own ABI.
 fn has_proof_inputs(f: &proverb_types::FnSig) -> bool {
     !f.logic
-        && !f.resource_step
+        && !f.permission_step
         && f.owner.is_none()
         && f.trait_owner.is_none()
         && f.params.iter().any(|p| p.proof_type.is_some())
@@ -354,8 +354,8 @@ fn run(
         lifetime_needs: HashMap::default(),
         lifetime_gives: HashMap::default(),
         ordinary_permissions: HashMap::default(),
-        token_steps: Default::default(),
-        token_records: Default::default(),
+        deed_steps: Default::default(),
+        deed_records: Default::default(),
         erased_permission_heads: Default::default(),
         permission_layouts: Default::default(),
         has_permission_fields: false,
@@ -404,16 +404,16 @@ fn run(
             && adt
                 .fields
                 .iter()
-                .any(|f| logic::resource::token(checked, f.ty))
+                .any(|f| logic::charter::deed(checked, f.ty))
             && adt.fields.iter().all(|f| {
                 !f.logical
-                    || logic::resource::token(checked, f.ty)
+                    || logic::charter::deed(checked, f.ty)
                     || matches!(sigs.interner.global_kind(f.ty), Kind::Unknown)
                     || matches!(sigs.interner.global_kind(f.ty), Kind::Adt(item, _) if
                     sigs.adts.get(&item).is_some_and(|a| a.logical && a.copy && !a.not_discard))
             })
         {
-            names.token_records.insert(**id);
+            names.deed_records.insert(**id);
             if sigs.erased_permission_record(resolved, **id) {
                 let file = resolved.world.file(adt.file);
                 let decl = file.parsed.tree.node(resolved.world.item(**id).node);
@@ -421,7 +421,7 @@ fn run(
                 if params.is_none() {
                     names.erased_permission_heads.insert(**id);
                 }
-                if sigs.resource_layout_models(resolved, adt) {
+                if sigs.charter_layout_models(resolved, adt) {
                     let indices = params
                         .into_iter()
                         .flat_map(|list| list.children())
@@ -433,31 +433,31 @@ fn run(
             }
         }
     }
-    names.token_steps = sigs
+    names.deed_steps = sigs
         .fns
         .iter()
         .enumerate()
         .filter_map(|(i, f)| {
-            (emit_function(i) && logic::resource::has_token_signature(resolved, checked, &names, f))
+            (emit_function(i) && logic::charter::has_deed_signature(resolved, checked, &names, f))
                 .then_some(i as u32)
         })
         .collect();
-    if names.token_steps.iter().any(|&id| {
+    if names.deed_steps.iter().any(|&id| {
         let f = &sigs.fns[id as usize];
         let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
-        logic::resource::has_index_requirement(resolved, f, decl)
-    }) && let Some(&resource) = sigs
+        logic::charter::has_index_requirement(resolved, f, decl)
+    }) && let Some(&charter) = sigs
         .traits
         .keys()
-        .find(|&&id| resolved.world.is_std_item(id, "perm", "Resource"))
+        .find(|&&id| resolved.world.is_std_item(id, "perm", "Charter"))
     {
         // These signatures use the checked logical telescope even when no
-        // source operation needs a Resource implementation.
-        source_std.traits.insert(resource);
-        source_std.logical_traits.insert(resource);
+        // source operation needs a Charter implementation.
+        source_std.traits.insert(charter);
+        source_std.logical_traits.insert(charter);
     }
     let mut logical_definitions = Vec::new();
-    let mut location_representations = Vec::new();
+    let mut asset_representations = Vec::new();
     for (id, adt) in &adts {
         if unlowered_std(adt.file)
             && !source_std.types.contains(id)
@@ -471,13 +471,13 @@ fn run(
                     names.logical_types.insert(**id, definition.name.clone());
                     logical_definitions.extend(logic::opaque_definitions(definition));
                 }
-                logic::OpaqueType::Location(location) => {
-                    names.logical_types.insert(**id, location.name.clone());
+                logic::OpaqueType::Asset(asset) => {
+                    names.logical_types.insert(**id, asset.name.clone());
                     if unlowered_std(adt.file) && !source_std.opaque_representations.contains(id) {
                         names.abstract_logical_types.insert(**id);
-                        logical_definitions.push(location.abstract_type());
+                        logical_definitions.push(asset.abstract_type());
                     } else {
-                        location_representations.push(location);
+                        asset_representations.push(asset);
                     }
                 }
             }
@@ -642,7 +642,7 @@ fn run(
                 ),
             }
         };
-        let name = if f.owner.is_some() && f.resource_step && names.token_steps.contains(&id.0) {
+        let name = if f.owner.is_some() && f.permission_step && names.deed_steps.contains(&id.0) {
             // An erased associated function lowers to a checked Core
             // function. Its declaration remains distinct across impls.
             format!("{name}#{}", id.0)
@@ -691,7 +691,7 @@ fn run(
         {
             Vec::new()
         } else {
-            vec![(permissions::TOKEN.into(), true)]
+            vec![(permissions::DEED.into(), true)]
         },
         fns: Vec::new(),
     };
@@ -734,7 +734,7 @@ fn run(
                 });
             continue;
         }
-        if !names.items.contains_key(id) || (adt.logical && names.token_records.contains(id)) {
+        if !names.items.contains_key(id) || (adt.logical && names.deed_records.contains(id)) {
             continue;
         }
         let at = resolved.world.item(*id).name_span;
@@ -757,20 +757,20 @@ fn run(
         let item = resolved.world.item(*id);
         let decl = resolved.world.file(item.file).parsed.tree.node(item.node);
         let linkage = linkage(decl, item.vis, &item.name);
-        let resource_bounds = names.token_records.contains(id)
+        let charter_bounds = names.deed_records.contains(id)
             && !adt.bounds.is_empty()
             && adt.bounds.iter().all(|bound| {
                 bound.arguments.is_empty()
                     && matches!(sigs.interner.global_kind(bound.receiver), Kind::Param(_))
                     && resolved
                         .world
-                        .is_std_item(bound.interface, "perm", "Resource")
+                        .is_std_item(bound.interface, "perm", "Charter")
             });
         if let Some(span) = pending_bounds(
             resolved,
             adt.file,
             decl,
-            resource_bounds,
+            charter_bounds,
             &adt.generics,
             false,
         ) {
@@ -785,7 +785,7 @@ fn run(
             continue;
         }
         let mut shape_bounds = Vec::new();
-        if resource_bounds {
+        if charter_bounds {
             let Some(bounds) = adt
                 .bounds
                 .iter()
@@ -794,7 +794,7 @@ fn run(
             else {
                 diags.push((
                     adt.file,
-                    codes::not_yet(at, "this token record", "the record's resource bounds"),
+                    codes::not_yet(at, "this deed record", "the record's charter bounds"),
                 ));
                 continue;
             };
@@ -820,7 +820,7 @@ fn run(
                 let mut fields = Vec::new();
                 let mut ok = true;
                 for f in &adt.fields {
-                    if f.logical && names.token_records.contains(id) {
+                    if f.logical && names.deed_records.contains(id) {
                         continue;
                     }
                     let ty = if sealed_reference {
@@ -971,10 +971,10 @@ fn run(
         }
     }
 
-    for location in &location_representations {
-        match location.definitions(resolved, checked, &names, &program) {
+    for asset in &asset_representations {
+        match asset.definitions(resolved, checked, &names, &program) {
             Ok(definitions) => program.logical_definitions.extend(definitions),
-            Err(error) => diags.push((sigs.adts[&location.declaration].file, *error)),
+            Err(error) => diags.push((sigs.adts[&asset.declaration].file, *error)),
         }
     }
 
@@ -1119,7 +1119,7 @@ fn run(
             return (None, None);
         };
         let id = FnId(i as u32);
-        if f.logic && !f.resource_step || f.resource_step && names.token_steps.contains(&id.0) {
+        if f.logic && !f.permission_step || f.permission_step && names.deed_steps.contains(&id.0) {
             return (None, None);
         }
         let empty = proverb_types::Body::default();
@@ -1167,7 +1167,7 @@ fn run(
         HashMap::default();
     let mut proof_sites = HashMap::default();
     let mut source_scopes = Vec::new();
-    let mut resource_sites = Vec::new();
+    let mut charter_sites = Vec::new();
     let mut reuse = Reuse::default();
     let mut uses_guard_storage = false;
     for (i, (f, (r, status))) in sigs.fns.iter().zip(lowered).enumerate() {
@@ -1186,10 +1186,10 @@ fn run(
                 if let Some(markers) = lowered.source_scopes {
                     source_scopes.push((FnId(i as u32), markers));
                 }
-                if !lowered.resource_sites.is_empty()
-                    || !f.resource_step && names.token_steps.contains(&(i as u32))
+                if !lowered.charter_sites.is_empty()
+                    || !f.permission_step && names.deed_steps.contains(&(i as u32))
                 {
-                    resource_sites.push((FnId(i as u32), lowered.resource_sites));
+                    charter_sites.push((FnId(i as u32), lowered.charter_sites));
                 }
                 if !lowered.proofs.events.is_empty() {
                     proof_sites.insert(FnId(i as u32), lowered.proofs);
@@ -1222,10 +1222,10 @@ fn run(
                     bounds,
                     equalities: vec![],
                     definition: decl,
-                    logical: f.logic && !f.resource_step,
+                    logical: f.logic && !f.permission_step,
                 };
                 if let Some((outer, is_trait, id)) =
-                    logic::resource::member_owner(resolved, checked, f)
+                    logic::charter::member_owner(resolved, checked, f)
                 {
                     generic.parameters = generic_parameters(&f.generics[outer..]);
                     generic.bounds=f.bounds.iter().zip(generic.bounds).filter_map(|(b,c)|matches!(sigs.interner.global_kind(b.receiver),Kind::Param(i) if i as usize>=outer).then_some(c)).collect();
@@ -1239,10 +1239,10 @@ fn run(
                             .push(generic);
                     }
                 } else if (f.generics.is_empty()
-                    || names.token_steps.contains(&(i as u32))
+                    || names.deed_steps.contains(&(i as u32))
                         && generic.parameters.is_empty()
                         && generic.definition.lparams.is_empty()
-                    || (f.resource_step && f.generics.iter().all(|g| g.opaque_index.is_some())))
+                    || (f.permission_step && f.generics.iter().all(|g| g.opaque_index.is_some())))
                     && generic.bounds.is_empty()
                 {
                     program.fns.push(generic.definition);
@@ -1251,9 +1251,9 @@ fn run(
                 }
             }
             Some(Err(d)) => diags.push((f.file, *d)),
-            None if f.resource_step && names.token_steps.contains(&(i as u32)) => {
+            None if f.permission_step && names.deed_steps.contains(&(i as u32)) => {
                 if let Some((outer, is_trait, owner)) =
-                    logic::resource::member_owner(resolved, checked, f)
+                    logic::charter::member_owner(resolved, checked, f)
                 {
                     let types = lower::Types {
                         never_type_used: &names.never_type_used,
@@ -1279,7 +1279,7 @@ fn run(
                             codes::not_yet(
                                 f.name_span,
                                 "declared here",
-                                "this resource member's bound",
+                                "this charter member's bound",
                             ),
                         ));
                         continue;
@@ -1289,7 +1289,7 @@ fn run(
                         bounds,
                         equalities: vec![],
                         logical: true,
-                        definition: logic::resource::erased_declaration(f.name.clone()),
+                        definition: logic::charter::erased_declaration(f.name.clone()),
                     };
                     if is_trait {
                         trait_members
@@ -1314,14 +1314,14 @@ fn run(
             continue;
         }
         let decl = resolved.world.file(tr.file).parsed.tree.node(tr.node);
-        let indexed_resources = indexed_resource_trait(checked, &names, tr);
+        let indexed_charters = indexed_charter_trait(checked, &names, tr);
         if let Some(span) = pending_bounds(
             resolved,
             tr.file,
             decl,
             true,
-            if indexed_resources { &tr.generics } else { &[] },
-            indexed_resources,
+            if indexed_charters { &tr.generics } else { &[] },
+            indexed_charters,
         ) {
             diags.push((
                 tr.file,
@@ -1370,7 +1370,7 @@ fn run(
         }
         if tr.generics.iter().any(|p| {
             p.kind != proverb_types::GenericKind::Type
-                && !(indexed_resources && logic::resource::ledger_generic(p))
+                && !(indexed_charters && logic::charter::ledger_generic(p))
         }) {
             diags.push((
                 tr.file,
@@ -1448,20 +1448,20 @@ fn run(
                 bounds,
             });
         }
-        let resource = resolved.world.is_std_item(id, "perm", "Resource");
-        let resource_location = if resource {
+        let charter = resolved.world.is_std_item(id, "perm", "Charter");
+        let charter_asset = if charter {
             names.logical_types.iter().find_map(|(id, name)| {
                 resolved
                     .world
-                    .is_std_item(*id, "perm", "Loc")
+                    .is_std_item(*id, "perm", "Asset")
                     .then(|| name.clone())
             })
         } else {
             None
         };
         program.generics.traits.push(proverb_core::TraitDecl {
-            resource,
-            resource_location,
+            charter,
+            charter_asset,
             logical_interface: None,
             logical_models: vec![],
             logical_self_snapshot: false,
@@ -1470,7 +1470,7 @@ fn run(
             indices: tr
                 .generics
                 .iter()
-                .filter(|p| logic::resource::ledger_generic(p))
+                .filter(|p| logic::charter::ledger_generic(p))
                 .map(|p| p.name.clone())
                 .collect(),
             bounds,
@@ -1490,7 +1490,7 @@ fn run(
             continue;
         };
         if d.methods.iter().any(|id| {
-            logic::resource::concrete_fungible_law(resolved, checked, &sigs.fns[id.0 as usize])
+            logic::charter::concrete_fungible_law(resolved, checked, &sigs.fns[id.0 as usize])
         }) {
             continue;
         }
@@ -1513,15 +1513,15 @@ fn run(
             proverb_resolve::Def::Item(id) => sigs.traits.get(id),
             _ => None,
         };
-        let indexed_resources =
-            declared_trait.is_some_and(|tr| indexed_resource_trait(checked, &names, tr));
+        let indexed_charters =
+            declared_trait.is_some_and(|tr| indexed_charter_trait(checked, &names, tr));
         if let Some(span) = pending_bounds(
             resolved,
             d.file,
             decl,
             true,
-            if indexed_resources { &d.generics } else { &[] },
-            indexed_resources,
+            if indexed_charters { &d.generics } else { &[] },
+            indexed_charters,
         ) {
             diags.push((
                 d.file,
@@ -1546,7 +1546,7 @@ fn run(
             continue;
         };
         // Pure logical calls can use a witness from the logical environment.
-        // Resource-step bounds additionally need the implementation in Core.
+        // Permission-step bounds additionally need the implementation in Core.
         if source_std.logical_traits.contains(tr) && !source_std.traits.contains(tr) {
             continue;
         }
@@ -1590,18 +1590,18 @@ fn run(
         let indices: Vec<_> = d
             .generics
             .iter()
-            .filter(|p| indexed_resources && logic::resource::ledger_generic(p))
+            .filter(|p| indexed_charters && logic::charter::ledger_generic(p))
             .map(|p| p.name.clone())
             .collect();
-        let index_arguments = if indexed_resources {
+        let index_arguments = if indexed_charters {
             let path = decl
                 .child(proverb_syntax::Kind::PathType)
                 .expect("the written trait application");
             let tr = &sigs.traits[tr];
-            logic::resource::trait_arguments(path)
+            logic::charter::trait_arguments(path)
                 .into_iter()
                 .zip(&tr.generics)
-                .filter(|(_, p)| logic::resource::ledger_generic(p))
+                .filter(|(_, p)| logic::charter::ledger_generic(p))
                 .map(|(node, _)| {
                     let name = node
                         .children()
@@ -1616,7 +1616,7 @@ fn run(
                     let parameter = d
                         .generics
                         .iter()
-                        .find(|p| p.decl == local.decl && logic::resource::ledger_generic(p))?;
+                        .find(|p| p.decl == local.decl && logic::charter::ledger_generic(p))?;
                     Some(parameter.name.clone())
                 })
                 .collect::<Option<Vec<_>>>()
@@ -1737,8 +1737,8 @@ fn run(
         logic::BodyInputs {
             proofs: &proof_sites,
             typed_contracts: &typed_contracts,
-            resource_sites: &resource_sites,
-            location_representations: &location_representations,
+            charter_sites: &charter_sites,
+            asset_representations: &asset_representations,
         },
         &mut program,
         &mut diags,
