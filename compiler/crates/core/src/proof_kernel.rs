@@ -1636,6 +1636,20 @@ impl CheckedLogicEnv {
         self.in_telescope(&[], |k, c| whnf_opaque(k, c, term))
     }
 
+    /// `term`, the definition `name` applied, with `name` unfolded once
+    /// and the head then reduced by beta, let, iota and primitive steps,
+    /// unfolding no other definition, under the kept telescope: how proof
+    /// search reads a logic fn's opened form (`logic.unfold`).
+    pub fn whnf_unfolding_here(&mut self, term: &Term, name: &str) -> Result<Term> {
+        self.in_telescope(&[], |k, c| {
+            let value = match k.definitions.get(name) {
+                Some(a) if !a.opaque => k.output(a.value),
+                _ => return Err(format!("`{name}` is not a definition to unfold")),
+            };
+            whnf_opaque(k, c, &with_head(term, name, value)?)
+        })
+    }
+
     /// [`Self::check_in_context`] under a telescope with `let` entries:
     /// each entry a type and, for a defined variable, its value.
     pub fn check_under(
@@ -1773,6 +1787,18 @@ fn first_equal(
         }
     }
     Ok(None)
+}
+
+/// `term`, the constant `name` applied, with `value` in place of `name`.
+fn with_head(term: &Term, name: &str, value: Term) -> Result<Term> {
+    match term {
+        Term::Constant { name: n, .. } if n == name => Ok(value),
+        Term::App { r#fn, arg } => Ok(Term::App {
+            r#fn: Box::new(with_head(r#fn, name, value)?),
+            arg: arg.clone(),
+        }),
+        _ => Err(format!("not an application of `{name}`")),
+    }
 }
 
 /// The head normal form of an open term, unfolding no named definition.

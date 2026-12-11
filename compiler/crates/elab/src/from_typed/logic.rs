@@ -2202,12 +2202,14 @@ impl Types<'_> {
         })
     }
 
-    /// `unfold!(f(args))` (`logic.unfold.application`, RFC 0046): the
-    /// callee's body at the arguments, one layer (`opening::one_layer`).
-    /// It is the call's value by the kernel's conversion, which unfolds
-    /// `f` once, so a proof at the opened form is accepted at the call's
-    /// and back (`logic.unfold.open`); the type checker has already
-    /// checked that this declaration may open `f`.
+    /// `unfold!(f(args))` (`logic.unfold.application`, RFC 0046): `f`'s
+    /// opened form at the arguments, `f.open(args)`
+    /// (`opening::open_definitions`), whose equation with the call is the
+    /// theorem `f.unfold`. Proof search unfolds `f.open` but never `f`, so
+    /// a fn's body reaches a proof only through `unfold!`
+    /// (`logic.unfold`); the type checker has already checked that this
+    /// declaration may open `f`. A lemma opens to its body at the
+    /// arguments, one layer (`opening::one_layer`).
     pub(super) fn unfold(&self, call: &t::Expr, s: &mut Scope) -> R<c::Tm> {
         let t::ExprKind::Call { callee, args, .. } = &call.kind else {
             return unsupported(call.node, "`unfold!` of something other than a call");
@@ -2224,13 +2226,15 @@ impl Types<'_> {
                 .map_or(path, |f| f.as_str()),
             _ => path,
         };
-        let Some(super::LogicDef {
-            value,
-            holes,
-            fuel,
-            elided,
-            ..
-        }) = self.env.logic_fns.get(path)
+        let Some(
+            def @ super::LogicDef {
+                value,
+                holes,
+                fuel,
+                elided,
+                ..
+            },
+        ) = self.env.logic_fns.get(path)
         else {
             return unsupported(
                 call.node,
@@ -2254,6 +2258,17 @@ impl Types<'_> {
         }
         if *elided {
             return unsupported(call.node, "`unfold!` of a logic fn without a body");
+        }
+        if def.opens() {
+            let lhs = self.term(call, s)?;
+            let mut spine = vec![];
+            let mut head = &lhs;
+            while let c::Tm::App { f, a } = head {
+                spine.push((**a).clone());
+                head = f;
+            }
+            spine.reverse();
+            return Ok(k::apps(k::c(&super::opening::open_name(path), &[]), spine));
         }
         if !holes.is_empty() {
             return unsupported(
@@ -3475,6 +3490,7 @@ impl Types<'_> {
             holes,
             fuel,
             elided: with_body && f.body.is_none(),
+            lemma: matches!(self.d.ty(f.ret), t::Ty::Proof(_)),
         })
     }
 

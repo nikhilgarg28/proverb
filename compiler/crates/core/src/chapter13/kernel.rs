@@ -2485,6 +2485,20 @@ impl<'p> Kernel<'p> {
         .ok()?
     }
 
+    /// `t`, the definition `name` applied, with `name` unfolded once and
+    /// its head then reduced as [`Self::reduce_head`] does: proof search
+    /// reads a logic fn's opened form (`f.open`) so (`logic.unfold`).
+    /// `None` when the kernel does not represent it.
+    pub fn unfold_head(&self, l: &[(String, LogicalTy)], t: &Tm, name: &str) -> Option<Tm> {
+        let inds = &self.program.inductives;
+        self.under(l, |l, names, env| {
+            let lowered = lower(inds, l, names, &[], t)?;
+            let w = env.whnf_unfolding_here(&lowered, name)?;
+            Ok(embed_named(&w, names, 0))
+        })
+        .ok()
+    }
+
     /// The standard library's `pow` (language item `logic.pow`), where
     /// the program names one.
     pub fn lang_pow(&self) -> Option<&str> {

@@ -524,9 +524,10 @@ fn reflexivity(
         .then(|| apps(c::kernel::c("Eq.refl", &[1]), [(*ty).clone(), (*x).clone()]))
 }
 
-/// The equation of an opening, `f(xs) = unfold!(f(xs))` for a fn with a
-/// measure: its theorem `f.unfold` at the call's arguments
-/// (`logic.fn.total`). The right side names the fn's functional.
+/// The equation of an opening, `f(xs) = unfold!(f(xs))`: the fn's theorem
+/// `f.unfold` at the call's arguments (`logic.unfold`). The right side
+/// names the fn's opened form `f.open`, or for a fn with a measure its
+/// functional `f.body` (`logic.fn.total`).
 fn opening(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm) -> Option<c::Tm> {
     let ("Eq", _, args) = spine(goal)? else {
         return None;
@@ -536,7 +537,7 @@ fn opening(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], goal: &c::Tm
     };
     let (f, _, xs) = spine(call)?;
     let (body, _, _) = spine(opened)?;
-    if body != super::fuel::body_name(f) {
+    if body != super::fuel::body_name(f) && body != super::opening::open_name(f) {
         return None;
     }
     let proof = apps(
@@ -589,7 +590,113 @@ fn solve_sealed(
         },
         _ => a,
     };
+    // The equation `unfold!` states is proved by the fn's own, before the
+    // opened form it names is read as the body.
+    if let c::LogicalTy::Ty { r#type } = a
+        && let Some(p) = opening(k, l, r#type)
+    {
+        return Some(p);
+    }
+    let (revealed_l, revealed_a);
+    let (l, a) = if mentions_open_ty(a) || l.iter().any(|(_, t)| mentions_open_ty(t)) {
+        revealed_l = l
+            .iter()
+            .map(|(x, t)| (x.clone(), reveal_ty(k, l, t)))
+            .collect::<Vec<_>>();
+        revealed_a = reveal_ty(k, l, a);
+        (&revealed_l[..], &revealed_a)
+    } else {
+        (l, a)
+    };
     derive(k, l, a).or_else(|| forward_step(k, l, a))
+}
+
+/// Whether a type names a logic fn's opened form, `f.open` (`logic.unfold`).
+fn mentions_open_ty(t: &c::LogicalTy) -> bool {
+    matches!(t, c::LogicalTy::Ty { r#type } if mentions_open(r#type))
+}
+
+fn mentions_open(t: &c::Tm) -> bool {
+    match t {
+        c::Tm::Const { name, .. } => name.ends_with(".open"),
+        c::Tm::App { f, a } => mentions_open(f) || mentions_open(a),
+        c::Tm::Lam { domain, body } | c::Tm::Pi { domain, body } => {
+            mentions_open(domain) || mentions_open(body)
+        }
+        c::Tm::LetE { ty, value, body } => {
+            mentions_open(ty) || mentions_open(value) || mentions_open(body)
+        }
+        c::Tm::Field { t, .. } => mentions_open(t),
+        c::Tm::Record { values, .. } | c::Tm::Variant { values, .. } => {
+            values.iter().any(mentions_open)
+        }
+        _ => false,
+    }
+}
+
+fn reveal_ty(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    t: &c::LogicalTy,
+) -> c::LogicalTy {
+    match t {
+        c::LogicalTy::Ty { r#type } if mentions_open(r#type) => c::LogicalTy::Ty {
+            r#type: reveal(k, l, r#type, 0),
+        },
+        t => t.clone(),
+    }
+}
+
+/// `t` with each application of an opened form `f.open` outside any
+/// binder read as `f`'s body at the arguments, its head reduced
+/// ([`c::kernel::Kernel::unfold_head`]): the search reads an opened form
+/// as `unfold!` means it, one layer of the body, so that its arithmetic
+/// and constructors are seen where the arguments are known.
+fn reveal(k: &c::kernel::Kernel<'_>, l: &[(String, c::LogicalTy)], t: &c::Tm, depth: u32) -> c::Tm {
+    if !mentions_open(t) {
+        return t.clone();
+    }
+    // An opened form applied: its arguments read first, then the body.
+    if let Some((head, levels, args)) = spine(t)
+        && head.ends_with(".open")
+    {
+        let t = apps(
+            c::Tm::Const {
+                name: head.to_string(),
+                levels: levels.to_vec(),
+            },
+            args.into_iter().map(|a| reveal(k, l, a, depth)),
+        );
+        if depth == 0
+            && let Some(body) = k.unfold_head(l, &t, head)
+        {
+            return body;
+        }
+        return t;
+    }
+    let go = |u: &c::Tm| Box::new(reveal(k, l, u, depth));
+    let under = |u: &c::Tm| Box::new(reveal(k, l, u, depth + 1));
+    match t {
+        c::Tm::App { f, a } => c::Tm::App { f: go(f), a: go(a) },
+        c::Tm::Lam { domain, body } => c::Tm::Lam {
+            domain: go(domain),
+            body: under(body),
+        },
+        c::Tm::Pi { domain, body } => c::Tm::Pi {
+            domain: go(domain),
+            body: under(body),
+        },
+        c::Tm::LetE { ty, value, body } => c::Tm::LetE {
+            ty: go(ty),
+            value: go(value),
+            body: under(body),
+        },
+        c::Tm::Field { t, f } => c::Tm::Field {
+            t: go(t),
+            f: f.clone(),
+        },
+        t => t.clone(),
+    }
 }
 
 fn has_record_field(t: &c::Tm) -> bool {
