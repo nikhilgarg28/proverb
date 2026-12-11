@@ -1836,8 +1836,44 @@ impl Types<'_> {
             t::Ty::Param(a) if self.direct_bound(node, carrier, charter)? => Ok(c::Tm::Var {
                 x: k::dict_name(a, "Charter"),
             }),
-            _ => unsupported(node, "a deed whose charter is not a type parameter"),
+            t::Ty::Param(_) => unsupported(node, "a deed whose charter is not a type parameter"),
+            // a known carrier: its implementation's witness
+            _ => {
+                let at = self.image(node, carrier)?;
+                match self.witness_at(charter, &at) {
+                    Some(w) => Ok(w),
+                    None => unsupported(node, "a deed whose charter has no known implementation"),
+                }
+            }
         }
+    }
+
+    /// The witness of the implementation of the trait at `tr` whose
+    /// receiver's model is `at`: its witness is the trait's interface built
+    /// at that receiver first.
+    fn witness_at(&self, tr: &str, at: &c::Tm) -> Option<c::Tm> {
+        let iface = self.env.interfaces.get(tr)?;
+        let mk = format!("{}.mk", iface.name);
+        fn receiver<'w>(w: &'w c::Tm, mk: &str) -> Option<&'w c::Tm> {
+            let mut args = vec![];
+            let mut f = w;
+            while let c::Tm::App { f: g, a } = f {
+                args.push(&**a);
+                f = g;
+            }
+            match f {
+                c::Tm::Const { name, .. } if name == mk => args.last().copied(),
+                _ => None,
+            }
+        }
+        let mut found = self
+            .env
+            .witnesses
+            .values()
+            .filter(|(w, _)| receiver(w, &mk) == Some(at));
+        let w = found.next()?;
+        // one implementation per receiver (`gen.coherence`)
+        found.next().is_none().then(|| w.0.clone())
     }
 
     /// The root permission type `ty` is, if it is one (`perm.root`).
@@ -2825,7 +2861,7 @@ impl Types<'_> {
         types && bounds && impls.next().is_none()
     }
 
-    fn generic_args(
+    pub(super) fn generic_args(
         &self,
         node: t::NodeId,
         path: &str,
