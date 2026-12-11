@@ -9109,7 +9109,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     /// What a `match` or a `let` link takes apart: `&e` and `&mut e` hold
-    /// `e` in that mode, anything else is held by value.
+    /// `e` in that mode, a place through a local held by `&` or `&mut` is
+    /// held in that mode, anything else is held by value.
     fn scrutinee(&mut self, scrut: Option<Node<'r>>) -> (Ty, Mode) {
         match scrut {
             Some(s) if s.kind() == K::RefExpr => {
@@ -9128,7 +9129,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 (t, mode)
             }
-            Some(s) => (self.check(s, None), Mode::Val),
+            // a place reached through a local held by `&` or `&mut` is
+            // matched in that mode (`ops.pat.modes`)
+            Some(s) => {
+                let t = self.check(s, None);
+                (t, self.held_mode(Some(s), Mode::Val))
+            }
             None => (self.unknown(), Mode::Val),
         }
     }
