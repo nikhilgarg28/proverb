@@ -632,8 +632,8 @@ trait Source {                                    // contracts left out
     type Item: ?Discard;
     fn try_take(&self) -> Option<Self::Item>;     // take a value if one is ready. Never suspends
     fn register(&self, w: &mut Waiter) -> bool;   // link `w`, and say whether a value is ready now. One step
-    fn unregister(&self, w: &mut Waiter);         // after it returns, no wake touches `w`
-}
+    fn unregister(&self, w: &mut Waiter);         // unlink `w`. If a wake had picked it and a value is still ready,
+}                                                 // wake the next waiter. After it returns, no wake touches `w`
 
 fn select<A: Source, B: Source, k: TaskId>(a: &A, b: &B) -> Result<Either<A::Item, B::Item>, Cancelled>
     needs(task: &mut Suspend(k))
@@ -645,10 +645,13 @@ fn select<A: Source, B: Source, k: TaskId>(a: &A, b: &B) -> Result<Either<A::Ite
         let mut wb = Waiter::new(task.waker());
         let ready = a.register(&mut wa) | b.register(&mut wb);         // register with both
         let woken = if ready { Ok(()) } else { suspend() };            // suspend once, unless one became ready meanwhile
-        a.unregister(&mut wa);
-        b.unregister(&mut wb);
-        woken?;
-    }                                                                  // check again
+        let got = a.try_take().map(Either::A)                          // check again, before leaving either list
+            .or_else(|| b.try_take().map(Either::B));
+        a.unregister(&mut wa);                                         // a source that picked this task and was not
+        b.unregister(&mut wb);                                         // taken from passes its wake to its next waiter
+        if let Some(v) = got { return Ok(v); }                         // a value that is there is taken, cancelled or not
+        woken?;                                                        // cancelled with nothing to take: report it
+    }
 }
 ```
 
@@ -679,7 +682,9 @@ nothing, needs a way for library code to name a job's record bound.
 
 Tasks in a local scope run one at a time on one thread and switch only at
 suspensions. They can share mutable state with no lock, provided no borrow of
-that state is held across a suspension. The checker enforces that.
+that state is held across a suspension. The checker enforces that much. It
+does not yet stop one task from holding two views of the same state at once
+(open problem P9).
 
 ```
 fn record<I: Sleep, t: ThreadId, k: TaskId>(io: &I, stats: &LocalCell<t, Stats>) -> Result<(), Cancelled>
@@ -708,11 +713,16 @@ again after it:
   `core.check.accessor-def` wants a returned place rooted in a parameter or in
   storage reached through a permission, and a `&mut` result wants a `&mut`
   root, while `send` in "How it runs" changes a channel through two shared
-  permissions. So `open` and `state` are trusted declarations. What they trust
-  is a fact about scheduling: between two calls that need `&mut Suspend(k)`,
-  no other task of thread `t` runs, and the cell is reachable only from thread
-  `t`. That is why the cell carries `t` and `open` needs `&Here(t)`. It is new
-  trust, listed as open problem P9.
+  permissions. So `open` and `state` are trusted declarations. One thing they
+  can rest on is a fact about scheduling: between two calls that need
+  `&mut Suspend(k)`, no other task of thread `t` runs, and the cell is
+  reachable only from thread `t`. That is why the cell carries `t` and `open`
+  needs `&Here(t)`. That fact is not enough. It does not stop one task from
+  calling `open` twice on the same cell, in two statements, in one expression
+  or through a callback, and so holding two mutable views of one value with no
+  suspension anywhere. The accessor needs a second guarantee, that a view is
+  exclusive while it lives, and this design does not provide one yet. Open
+  problem P9 lists the candidates.
 - **Facts about shared state do not survive a suspension.** They do not
   survive a second `open` either, since each one yields contents the checker
   knows nothing about. They are re-established from the state's own
@@ -967,8 +977,10 @@ impl<t: ThreadId, T> LocalReceiver<t, T> {
             self.state().waiting.link(&mut w);                  // 2. register
             let woken = suspend();                              // 3. suspend
             self.state().waiting.unlink(&mut w);                //    a no-op if the sender took it off
-            woken?;                                             //    cancelled: report it
-        }                                                       // 4. check again
+            if woken.is_err() && self.state().items.is_empty() {
+                return Err(Cancelled);                          //    cancelled with nothing to take: report it
+            }
+        }                                                       // 4. check again. An item that is there is taken, cancelled or not
     }
 }
 ```
@@ -1025,9 +1037,12 @@ who calls `wake`. The table follows one message through both halves.
   one twice. The waiter's own `unlink` is then a no-op. It still does the work
   on the cancelled path, where nobody took the waiter off.
 - **A woken task that leaves without taking what it was woken for passes the
-  wake on.** A receiver that is cancelled, or that loses a `select`, after a
-  sender picked it wakes the next waiter if an item is still queued. Otherwise
-  that item sits beside a sleeping receiver.
+  wake on.** Otherwise a value sits beside a sleeping waiter. So a wait takes
+  before it leaves. After a wake it tries to take, cancelled or not, and only
+  then unlinks, and it reports a cancellation only when nothing was there to
+  take. `recv` does this. In `select`, the source that loses keeps its value,
+  and its `unregister` wakes that source's next waiter, because a wake was
+  already spent on this task.
 - **Across threads, the register comes before the last check.** On one thread
   nothing can run between the check and the register, so the order in `recv`
   is safe. A source fed from another thread is different. An item can arrive
@@ -1619,7 +1634,7 @@ and the Rust problems that wait on each one.
 | P6 | `Here(t)` means two things | It says "this code runs on thread `t`", and it is also the right to block that thread. The loop needs the second exclusively while its suspended local tasks still hold the first shared, which no borrow expresses. A plain thread whose own task waits for a local child hangs if that suspension blocks the thread. Whether a short OS lock needs the right to block decides problem 16 | Split them: `&Here(t)` shared freely, and a separate linear right to block that the loop holds and never lends. Start a thread's own code as the first task of its loop. Both belong to the `Here(t)` design, which is parked | F9, F14, problems 16 and 19 |
 | P7 | `join` cannot be bounded | `join` ignores cancellation, so a deadline opened around it has no effect, and two tasks that were handed each other's handles wait forever. It returns the child's result bare, so it could not report a cancellation if it saw one | Tie a handle to the task that spawned it, so that joins form a tree. Under a fired scope, `join` cancels that child and keeps waiting for its result | F3, F13 |
 | P8 | A `drop` that suspends | Every block end, `break` and `?` that drops such a value becomes a suspension the reader cannot see. `drop` returns nothing, so it cannot report a cancellation and must shield itself or swallow it | Either a suspending `drop` shields itself with a deadline fixed by its type, or a value whose cleanup suspends is linear and closed by an explicit call, and no `drop` suspends. RFC 0049 allows both | F3, problem 11 |
-| P9 | The accessor for shared state is trusted, not checked | `open()` returns a place that none of its parameters roots, and mutates through shared borrows of the tokens. `core.check.accessor-def` rejects both. What makes it sound is a fact about scheduling: between two calls that need `&mut Suspend`, no other task of that thread runs | Declare it trusted with that fact as its stated condition, and index the cell by its thread. State the condition in the Lean model so that it can be checked later | The shared-state section |
+| P9 | The accessor for shared state is trusted, and its condition is incomplete | `open()` returns a place that none of its parameters roots, and mutates through shared borrows of the tokens. `core.check.accessor-def` rejects both, so it has to be trusted. The fact it would rest on is that no other task of the thread runs between two calls that need `&mut Suspend`. That is not enough. One task can call `open()` twice on the same cell, or reach it again through a callback, and hold two mutable views of one value with no suspension anywhere | Add a guarantee that a view is exclusive while it lives. Three candidates. `open` holds the token exclusively for the life of the view, which also forbids two cells open at once and makes a call that cannot suspend look like one that can, unless the token is split in two parts. Or the cell keeps a run-time flag and refuses a second view, as Rust's `RefCell` does. Or the cell gives no views at all, only take and replace, as Rust's `Cell` does. Index the cell by its thread in each case | The shared-state section, and the channel under "How it runs" |
 | P10 | An early exit with children still running | With a `Join` in hand, `?` does not check. A failed spawn hands back the job, and a closure that owns a linear value can be neither dropped nor taken apart, which is why the first example aborts. Whether a child may capture its scope to spawn siblings is not said | Reserve a child's storage in a step that can fail before anything is moved, and make the spawn itself unable to fail. Let the scope's exit join the handles whose results may be discarded | F13, cost N12 |
 | P11 | Waiters that outlive a migration | A task in a pool scope links a timer entry or an epoll waiter on one thread and may resume on another, where unlinking would touch the first thread's structures. Firing a scope must also reach every task under it, across threads | Keep a task on its thread while it has a waiter linked there, or send the unlink to the owning thread. Keep each scope's children on a list that a fire walks under a lock | F14, F16 |
 | P12 | The name `Scope` is taken | `Scope` is the trait that every `using` target implements (`ops.using`), so the task scope would be an `impl Scope for Scope` | Rename the task scope, for example `Tasks::local(..)`, `TaskScope` or `Nursery` | F13 |
@@ -1706,11 +1721,13 @@ Implementation:
   would allocate on a wait.
 - The wait protocol has no executable model. A small Lean or TLA+ model of the
   state word would check a wake before the register, a wake during a suspend,
-  a repeated wake, a cancellation during `join` and both orders of io_uring's
-  two completions, before any code is written.
-- No litmus cases exist for the open problems. Three would pin the first ones
+  a repeated wake, a cancellation that arrives after a sender has picked the
+  receiver, a cancellation during `join` and both orders of io_uring's two
+  completions, before any code is written.
+- No litmus cases exist for the open problems. Four would pin the first ones
   down: a child that borrows across an early exit, two suspending adapters
-  that share one token, and a scope exit that suspends.
+  that share one token, a scope exit that suspends, and one task that opens
+  the same shared cell twice.
 
 ## Sources
 
