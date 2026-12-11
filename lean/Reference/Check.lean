@@ -4706,7 +4706,12 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
     out := out.modify fi fun r => {r with errors := r.errors.push (code, w.files[fi]!.src.line pos)}
   for (fi, pos) in externTypeErrors w do
     out := out.modify fi fun r => { r with errors := r.errors.push ("P0222", w.files[fi]!.src.line pos) }
+  -- The standard library's own declarations are checked in a case of
+  -- their own (`alone`): in a package's case their results are dropped,
+  -- so they are not checked again (the compiler, too, checks std once).
+  let skipped (fi : Nat) : Bool := !alone && files[fi]!.standard
   for s in w.fns do
+    if skipped s.file then continue
     let f := w.files[s.file]!.src
     let sc : TyScope := {file := s.file,generics := s.generics,selfTy := s.owner,traitContext := s.traitContext}
     if unsupportedShortAssociated w sc s.node then
@@ -4751,6 +4756,7 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
       out := out.modify s.file fun r => { r with uses := r.uses ++ uses, errors := r.errors ++ st.errors, warnings := r.warnings ++ st.warnings }
   -- the logical code of struct field types
   for (_, a) in w.adts.toList do
+    if skipped a.file then continue
     let f := w.files[a.file]!.src
     match checkStruct w a with
     | none => pure ()
@@ -4763,6 +4769,7 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
       out := out.modify a.file fun r => { r with uses := r.uses ++ uses, errors := r.errors ++ st.errors, warnings := r.warnings ++ st.warnings }
   -- the logical code of associated values with indices
   for i in w.instances do
+    if skipped i.file then continue
     let f := w.files[i.file]!.src
     let some items := f.child i.node "ItemList" | continue
     for m in f.nodes items do
