@@ -244,7 +244,7 @@ is a hole.
 
 ```
 self.free.push(idx);
-rewrite model(self.free) => free0.push(idx);                        // a known fact
+rewrite model!(self.free) => free0.push(idx);                        // a known fact
 rewrite free0.push(idx).len() => n + 1 using Seq::push_len(free0, idx);
 rewrite vals1.has(i) => vals0.has(i) && i !== idx using Map::remove_has(vals0, idx, i);
 ```

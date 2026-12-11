@@ -225,22 +225,22 @@ impl<a: ArenaId, T> Arena<a, T> {
         let here = auth_has() # (&self.auth, &h.deed);
         let has = Map::keys_has(self.vals, h.idx, here);                  // vals.has(idx)
         let (inb, some) = self.live(h.idx, has);                          // slots[idx] === Some(vals[idx])
-        rewrite model(self.slots)[h.idx] => Some(self.vals[h.idx]) using some;
+        rewrite model!(self.slots)[h.idx] => Some(self.vals[h.idx]) using some;
         let r = &self.slots[h.idx as usize].get();                        // gives slots[idx] === Some(r)
-        prove(r === self.vals[h.idx]) by Option::some_inj(sym(_));
+        prove!(r === self.vals[h.idx]) by Option::some_inj(sym(_));
         r
     }
 
     // Takes an index out of circulation: in range, not live, and no longer in the free list.
     // The model is unchanged.
     fn fresh_slot(&mut self) -> (idx: u32)
-        gives(@(final(self) === self),
+        gives(@(final!(self) === self),
               @(!self.has(idx)),
-              @(idx < slots_of(snap(final(self))).len()),
-              @(forall |j: Nat| j < free_of(snap(final(self))).len() ==> free_of(snap(final(self)))[j] !== idx))
+              @(idx < slots_of(snap!(final!(self))).len()),
+              @(forall |j: Nat| j < free_of(snap!(final!(self))).len() ==> free_of(snap!(final!(self)))[j] !== idx))
     {
-        let slots0 = model(self.slots);
-        let free0 = model(self.free);
+        let slots0 = model!(self.slots);
+        let free0 = model!(self.free);
         let live0 = self.live;
         let idle0 = self.idle;
         let once0 = self.once;
@@ -248,7 +248,7 @@ impl<a: ArenaId, T> Arena<a, T> {
             Some(i) => {
                 // pop gives: free0.len() > 0, i === free0[n], and the list is now free0.take(n)
                 let n = free0.len() - 1;
-                rewrite model(self.free) => free0.take(n);
+                rewrite model!(self.free) => free0.take(n);
                 rewrite i => free0[n];
                 rewrite free0.take(n).len() => n using Seq::take_len(free0, n, _);
                 let (inb, absent) = idle0(n, _);
@@ -270,10 +270,10 @@ impl<a: ArenaId, T> Arena<a, T> {
             }
             None => {
                 // pop gives: free0.len() === 0 and the list is unchanged
-                rewrite model(self.free) => free0;
+                rewrite model!(self.free) => free0;
                 let k = slots0.len();
                 self.slots.push(None);
-                rewrite model(self.slots) => slots0.push(None);
+                rewrite model!(self.slots) => slots0.push(None);
                 rewrite slots0.push(None).len() => k + 1 using Seq::push_len(slots0, None);
                 self.live = |i, m| {
                     let (b, s) = live0(i, m);                              // i < k and slots0[i] === Some(vals[i])
@@ -293,21 +293,21 @@ impl<a: ArenaId, T> Arena<a, T> {
 
     fn insert(&mut self, x: T) -> (h: Handle<a>)
         gives(@(!self.has(h.idx)),
-              @(final(self) === self.insert(h.idx, x)))
+              @(final!(self) === self.insert(h.idx, x)))
     {
-        let xm = model(x);
+        let xm = model!(x);
         let vals0 = self.vals;
         let idx = self.fresh_slot();                       // absent, in range, not in the free list
         rewrite self.vals => vals0;                        // fresh_slot leaves the model alone
-        let slots0 = model(self.slots);
-        let free0 = model(self.free);
+        let slots0 = model!(self.slots);
+        let free0 = model!(self.free);
         let live0 = self.live;
         let idle0 = self.idle;
         let absent: @(!vals0.has(idx)) = _;
         let unlisted: @(forall |j: Nat| j < free0.len() ==> free0[j] !== idx) = _;
 
         self.slots[idx as usize] = Some(x);
-        rewrite model(self.slots) => slots0.update(idx, Some(xm));
+        rewrite model!(self.slots) => slots0.update(idx, Some(xm));
         rewrite slots0.update(idx, Some(xm)).len() => slots0.len() using Seq::update_len(slots0, idx, Some(xm));
 
         // Update auth(keys) to both(keys + idx, {idx}), then split off the fragment.
@@ -346,11 +346,11 @@ impl<a: ArenaId, T> Arena<a, T> {
     fn remove(&mut self, h: Handle<a>) -> (x: T)
         gives(@(self.has(h.idx)),
               @(x === self[h.idx]),
-              @(final(self) === self.remove(h.idx)))
+              @(final!(self) === self.remove(h.idx)))
     {
         let vals0 = self.vals;
-        let slots0 = model(self.slots);
-        let free0 = model(self.free);
+        let slots0 = model!(self.slots);
+        let free0 = model!(self.free);
         let live0 = self.live;
         let idle0 = self.idle;
         let once0 = self.once;
@@ -360,15 +360,15 @@ impl<a: ArenaId, T> Arena<a, T> {
         let Handle { idx, deed } = h;                                       // the handle is consumed
 
         let old = replace(&mut self.slots[idx as usize], None);            // old === slots0[idx]
-        rewrite model(self.slots) => slots0.update(idx, None);
+        rewrite model!(self.slots) => slots0.update(idx, None);
         rewrite slots0.update(idx, None).len() => slots0.len() using Seq::update_len(slots0, idx, None);
-        rewrite model(old) => Some(vals0[idx]) using trans(_, some);
+        rewrite model!(old) => Some(vals0[idx]) using trans(_, some);
         let x = old.unwrap();                                              // gives old === Some(x)
-        prove(model(x) === vals0[idx]) by Option::some_inj(sym(_));
+        prove!(model!(x) === vals0[idx]) by Option::some_inj(sym(_));
 
         self.free.push(idx);
         let n = free0.len();
-        rewrite model(self.free) => free0.push(idx);
+        rewrite model!(self.free) => free0.push(idx);
         rewrite free0.push(idx).len() => n + 1 using Seq::push_len(free0, idx);
 
         // Join the handle's fragment back, then update both(keys, {idx}) to auth(keys - idx).
@@ -421,31 +421,31 @@ impl<a: ArenaId, T> Arena<a, T> {
 
 // The sequence the design must support, with what a caller can prove from the signatures.
 fn demo<a: ArenaId>(arena: &mut Arena<a, u32>)
-    gives(@(final(arena) === arena))
+    gives(@(final!(arena) === arena))
 {
-    let m0 = model(arena);
+    let m0 = model!(arena);
 
     let h1 = arena.insert(10);                             // gives !m0.has(k1); the model is m0.insert(k1, 10)
     let k1 = h1.idx;
-    rewrite model(arena) => m0.insert(k1, 10);
+    rewrite model!(arena) => m0.insert(k1, 10);
     rewrite m0.insert(k1, 10)[k1] => 10 using Map::insert_get(m0, k1, 10);
 
     let x = arena.get(&h1);
-    prove(x == 10);
+    prove!(x == 10);
 
     let y = arena.remove(h1);                              // h1 is gone
-    prove(y == 10);
-    rewrite model(arena) => m0 using trans(_, Map::remove_insert(m0, k1, 10, _));
+    prove!(y == 10);
+    rewrite model!(arena) => m0 using trans(_, Map::remove_insert(m0, k1, 10, _));
 
     let h2 = arena.insert(20);                             // may reuse the same slot
     let k2 = h2.idx;
-    rewrite model(arena) => m0.insert(k2, 20);
+    rewrite model!(arena) => m0.insert(k2, 20);
     rewrite m0.insert(k2, 20)[k2] => 20 using Map::insert_get(m0, k2, 20);
 
     let z = arena.get(&h2);
-    prove(z == 20);
+    prove!(z == 20);
     // arena.get(&h1);                                     // rejected: h1 was moved into remove
 
     arena.remove(h2);
-    prove(model(arena) === m0) by trans(_, Map::remove_insert(m0, k2, 20, _));
+    prove!(model!(arena) === m0) by trans(_, Map::remove_insert(m0, k2, 20, _));
 }

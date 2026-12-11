@@ -287,25 +287,25 @@ contract that is assumed.
 ```
 fn init<T: ?Discard>(p: Ptr<T>, x: T)
     needs(Uninit<T>(p.addr))
-    gives(filled: PointsTo<T>(p.addr, 1), @(filled.value === snap(x)))
+    gives(filled: PointsTo<T>(p.addr, 1), @(filled.value === snap!(x)))
 fn take<T: ?Discard>(p: Ptr<T>) -> (x: T)
     needs(cell: PointsTo<T>(p.addr, 1))
-    gives(Uninit<T>(p.addr), @(snap(x) === cell.value))
+    gives(Uninit<T>(p.addr), @(snap!(x) === cell.value))
 
 fn cell_ref<T: ?Discard>(p: Ptr<T>) -> (e: &T)
     needs(c: &PointsTo<T>(p.addr, f))
-    gives(@(snap(e) === c.value))
+    gives(@(snap!(e) === c.value))
 fn cell_mut<T: ?Discard>(p: Ptr<T>) -> (e: &mut T)
     needs(c: &mut PointsTo<T>(p.addr, 1))
-    gives(@(snap(e) === c.value), @(final(c).value === snap(final(e))))
+    gives(@(snap!(e) === c.value), @(final!(c).value === snap!(final!(e))))
 
 fn range_at<T: ?Discard>(p: Ptr<T>, i: usize) -> (e: &T)
     needs(r: &Range<T>(p.addr, lo, hi, f), @(lo <= i && i < hi))
-    gives(@(snap(e) === r.values[i - lo]))
+    gives(@(snap!(e) === r.values[i - lo]))
 fn range_at_mut<T: ?Discard>(p: Ptr<T>, i: usize) -> (e: &mut T)
     needs(r: &mut Range<T>(p.addr, lo, hi, 1), @(lo <= i && i < hi))
-    gives(@(snap(e) === r.values[i - lo]),
-          @(final(r).values === r.values.update(i - lo, snap(final(e)))))
+    gives(@(snap!(e) === r.values[i - lo]),
+          @(final!(r).values === r.values.update(i - lo, snap!(final!(e)))))
 fn range_slice, range_slice_mut             // the same, yielding &[T] and &mut [T]
 
 fn move_range<T: ?Discard>(src: Ptr<T>, dst: Ptr<T>, n: usize)
@@ -374,7 +374,7 @@ impl<a: AllocId, T: ?Discard> VecIn<a, T> {
     fn deinit<A: Allocator<a>>(self, alloc: &mut A) needs(@(self.len == 0))
 }
 impl<a: AllocId, T> VecIn<a, T> {
-    fn clear(&mut self) gives(@(final(self).len == 0))
+    fn clear(&mut self) gives(@(final!(self).len == 0))
 }
 ```
 
@@ -409,7 +409,7 @@ allocation, and no code runs. A type offers this by implementing
 trait Dissolve<a: AllocId> {
     logic fn blocks(h: Snap<Self>) -> Nat;                 // how many allocations the value owns
     logic fn dissolve(h: Held<Self>, book: &mut Book<a>)
-        gives(@(final(book).outstanding() + blocks(h) === book.outstanding()));
+        gives(@(final!(book).outstanding() + blocks(h) === book.outstanding()));
 }
 ```
 

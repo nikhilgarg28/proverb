@@ -79,8 +79,8 @@ r[elab.table]
 | A trait | A trait declaration in `D` |
 | An implementation | An implementation declaration in `D`, naming a function or term for each member |
 | An accessor | A core function whose result has a mode |
-| `final(x)` in a `gives` block | `final x` |
-| `snap(x)`, `model(x)`, a place named in logical code | The content term of the place, or its model |
+| `final!(x)` in a `gives` block | `final x` |
+| `snap!(x)`, `model!(x)`, a place named in logical code | The content term of the place, or its model |
 
 ### Recursion with a measure
 
@@ -202,7 +202,7 @@ translation short):
 
 ```
 fn push(&mut self, x: T)
-    gives(@(final(self) === self.push(x)))
+    gives(@(final!(self) === self.push(x)))
 {
     if self.len == self.cap { self.grow(); }
     let n = self.len;
