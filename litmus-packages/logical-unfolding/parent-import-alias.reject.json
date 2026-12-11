@@ -12,6 +12,6 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "neither the defining module nor a descendant"
+    "contains": "an implementation's member may be opened only in the implementation's module and the modules inside it"
   }
 }
