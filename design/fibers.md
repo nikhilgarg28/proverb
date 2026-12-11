@@ -1636,7 +1636,7 @@ and the Rust problems that wait on each one.
 | # | Problem | Why it does not hold today | Candidate fix | Holds up |
 | --- | --- | --- | --- | --- |
 | P1 | A job cannot borrow from its parent | A `move` closure may not capture a place held by `&` or `&mut` (`fn.closure.move.capture`), so the job closures in the examples, which capture `io: &I`, are rejected. The entry traits carry no `Needs`, so a closure that borrows through a lent reference cannot implement them either. Nothing ties what a job borrows to the scope that runs it, so a loan that ends before the scope exits is not caught | Give the entry traits `Needs`. Have the scope hold what its jobs borrow until its exit. Hand shared values to a child as a parameter of its job, as `spawn` does in the async design record, where the runtime passes `io` to the child | F4, F13, problem 13 |
-| P2 | The task index cannot be inferred | A generic parameter that occurs only in a `needs` entry is explicit. The call must write it or pass the entry with `#`, and it is never taken from a permission in scope (`fn.contract.determined`). So `io.read(..)` cannot find `k` from the one `Suspend` in scope, as every call here assumes. `Here(t)` has the same gap wherever no parameter's type names `t` | Three candidates. Make `Suspend` a bare token with no index, which reverses F8. Or keep the index and write it at each call, as a generic argument or by passing the token with `#`. That needs no change of rule, and every direct call of a function that may suspend then carries one more argument, which also marks it for the reader. Or let such a parameter default to the index of the only matching permission in scope, which changes that rule | F8, every signature that suspends |
+| P2 | The task index cannot be inferred | A generic parameter that occurs only in a `needs` entry is explicit. The call must write it or pass the entry with `#`, and it is never taken from a permission in scope (`fn.contract.determined`). So `io.read(..)` cannot find `k` from the one `Suspend` in scope, as every call here assumes. `Here(t)` has the same gap wherever no parameter's type names `t` | Three candidates. Make `Suspend` a bare token with no index, which reverses F8. Or keep the index and write it at each call, as a generic argument or by passing the token with `#`. That needs no change of rule, and every direct call of a function that may suspend then carries one more argument, which also marks it for the reader. It also needs a way to name the index inside a `move` closure, which no rule gives today. Or let such a parameter default to the index of the only matching permission in scope, which changes that rule | F8, every signature that suspends |
 | P3 | One token cannot serve two parts of an adapter | An adapter combines its parts' permissions as a tuple, and a tuple in which two parts borrow one permission exclusively is rejected (`gen.trait.perm.modes` in RFC 0049). A `map` over a suspending iterator with a suspending closure asks for `&mut Suspend(k)` twice | Do not pass the token twice. Give the adapter one requirement that covers both parts' lists, in which a permission that both name appears once. Each call in the body borrows its part out of that one requirement and gives it back, and the hold rule rejects a body that still holds something borrowed through one part when it calls the other. That is not a merging of tuple entries. A tuple's parts are usable at the same time, so they must stay disjoint. How a contract writes such a requirement, as a union of lists or as a bound that one list covers another, is not designed. It changes RFC 0049 | F2, problem 2 |
 | P4 | A scope's exit cannot suspend | `Scope::exit` needs only the scope's own token (`ops.using`). A task scope's exit waits for its children and a deadline's exit unlinks a timer entry, so they need `&mut Suspend(k)` or `&Here(t)`. An exit that suspends also puts a suspension at every `return`, `break` and `?` that leaves the block | Give `Scope` the associated `Needs` and `NeedsMut` that RFC 0049 gives `Drop`, and check each exit as the call it is | F4, F16 |
 | P5 | A driver's effects are missing from its callers' contracts | Two things are missing, and they are separate. Authority: a kernel call needs `&Os` at each operation under `trust.import.roots`, not only when the driver is made, and `Conn::close_now` reaches the kernel with nothing. Effect on the thread: the blocking driver blocks it and needs `&mut Here(t)` at each call, a ring bound to its thread needs `&Here(t)`, and `Sim` needs neither. `fetch` lists only `&mut Suspend(k)`, whatever driver is behind `I` | Both need an answer. For authority, either `Os` is borrowed at each operation as `Heap` is, or the driver value is the authority, which amends `trust.import.roots`. That choice settles nothing about the thread. For the effect on the thread, either each driver states what a call needs as `I::Needs` and `I::NeedsMut` and every generic caller lists them, or the blocking driver hands each call to a worker thread and asks nothing of the caller's thread. A task of a scheduler loop cannot supply `&mut Here(t)` as things stand, so this half waits on P6 | F11, F15, problem 21 |
@@ -1650,9 +1650,325 @@ and the Rust problems that wait on each one.
 
 P1, P2 and P3 come first, because every example in this document depends on
 them. A candidate is not ready to be taken as a decision until it has
-signatures, one case that must check and one that must not. None has them yet,
-so saying yes to a decision in the next table does not settle the open problem
-it waits on.
+signatures, one case that must check and one that must not. The next section
+gives those for P1, P3, P4, P5 and P9, as sketches that no compiler has
+checked. Saying yes to a decision in the Decisions table does not settle the
+open problem it waits on.
+
+### Candidates in code
+
+Five of the open problems have a candidate that can be written down and
+tested: P1, P3, P4, P5 and P9. Each is given here as signatures, a case that
+must check and a case that must not. They are sketches. No compiler has seen
+them, because the chapters they rest on are proposed and not built. Each part
+names the rule it would add or change.
+
+The code uses the one spelling that checks under the contract rules as they
+stand, in which a call writes the task index: `io.connect<k>(addr)`. That is
+P2's second candidate used as a working spelling, and not a choice. Under a
+bare `Suspend` or an inference rule the `<k>` goes away and nothing else
+changes. How a call writes one generic argument out of several is not fixed by
+the specification, so read `f<k>(..)` as naming `k` and no other parameter.
+Two more names are provisional: `Tasks` for the task scope (P12), and `Call`
+for the one-method trait that a closure implements.
+
+That spelling has a limit that shows at once. A `move` closure implements its
+trait's method with its body (`fn.closure.move.trait`), and no rule gives that
+body a name for the method's own generic parameter. A job written as a closure
+therefore cannot write `<k>` for its own task, and the jobs below are named
+structs. The explicit spelling needs a way to name the index inside a closure.
+
+#### P1: a job that borrows from its parent
+
+The scope is told what its jobs share, and holds it until its exit. It takes
+one shared value, which every job receives as a parameter, and one list of
+permissions that jobs may borrow. A job never captures a borrowed place, so
+`fn.closure.move.capture` is not in the way.
+
+```
+trait LocalJob<t: ThreadId, W> {
+    type Out: ?Discard;
+    type Needs: ?Discard + Fungible;                  // the permissions the job borrows, shared
+    fn run<k: TaskId>(self, shared: &W) -> Self::Out
+        needs(&Self::Needs, &Here(t), task: &mut Suspend(k));
+}
+
+impl<t: ThreadId, A: Allocator> Tasks<t, A> {
+    // An accessor. `shared` and `&N` stay borrowed for as long as the place it yields is in use,
+    // and `using` keeps that place in use until the end of the block.
+    fn sharing<W, N: ?Discard + Fungible = ()>(&self, shared: &W) -> &Sharing<t, A, W, N>
+        needs(&N);
+}
+
+impl<t: ThreadId, s: ScopeId, W, N> LocalScope<t, s, W, N> {      // what `using` binds: `Sharing`'s `Inside<s>`
+    fn spawn<J: LocalJob<t, W, Needs = N>, k: TaskId>(&self, job: J) -> Result<Join<s, J::Out>, SpawnFailed<J>>
+        needs(&Suspend(k));
+}
+```
+
+The first case must check. The second must not, and its accepted form follows
+it.
+
+```
+struct Echo { conn: Conn }
+impl<t: ThreadId, I: Net> LocalJob<t, I> for Echo {
+    type Out = ();
+    type Needs = ();
+    fn run<k: TaskId>(self, io: &I) needs(&Self::Needs, &Here(t), task: &mut Suspend(k)) {
+        let _ = echo<k>(io, self.conn);
+    }
+}
+
+fn serve<I: Net, t: ThreadId, k: TaskId>(io: &I, l: &Listener) -> Result<(), IoError>
+    needs(&Abort, &Heap, &Here(t), task: &mut Suspend(k))
+{
+    let tasks = Tasks::local<t>(System);
+    using conns = tasks.sharing(io);                    // holds `io` shared until the block ends
+    loop {
+        let conn = l.accept<k>()?;                      // accept: this `?` exits `conns`, which waits for the children
+        conns.launch<k>(Echo { conn }).or_abort();      //   while `io` is still held. No child outlives what it borrows
+    }
+}
+```
+
+```
+struct Log<a: Lifetime> { line: Ref<a, Buf> }           // its `Needs` is `Alive(a)`
+
+let tasks = Tasks::local<t>(System);
+using conns = tasks.sharing(io);                        // jobs of this scope may borrow no permission
+{
+    using (a, line) = buf.lend();                       // lifetime `a` begins inside the scope
+    conns.launch<k>(Log { line }).or_abort();           // reject: the job's `Needs` is `Alive(a)`, the scope's is `()`
+}                                                       // `a` would end here with the child still running
+
+using (a, line) = buf.lend();                           // accept: lent before the scope is entered,
+using conns = tasks.sharing<Alive(a)>(io);              //   and the scope holds `&Alive(a)` until its own exit
+conns.launch<k>(Log { line }).or_abort();
+```
+
+- **What it rests on.** An accessor's arguments stay borrowed while the place
+  it yields is in use (`core.check.accessor`), `using` holds its place to the
+  end of the block (`ops.using`), and scopes exit in reverse order
+  (`ops.using.order`). `sharing`, `spawn` and the scope's `enter` and `exit`
+  are trusted declarations. Their condition is that a job runs only between
+  `enter` and the return of `exit`.
+- **What it changes.** `fn.closure.move.needs` says that a function which
+  keeps a closure beyond the scope of a permission requires an empty `Needs`.
+  `spawn` keeps the job beyond its own call but not beyond the scope's hold,
+  and the rule would have to allow that.
+- **What is left.** Several shared values go through references lent under one
+  lifetime, as in the last case. A pool scope also needs the bound that says a
+  job is safe on several threads, which is parked with `Here(t)`.
+
+#### P3: one token for two parts of an adapter
+
+The adapter asks for one requirement, written as a union of its parts' lists.
+The spelling `Union<A, B>` is provisional.
+
+```
+impl<I: Iterator, F: Call<I::Item>> Iterator for Map<I, F> {
+    type Item     = F::Out;
+    type Needs    = Union<I::Needs, F::Needs>;
+    type NeedsMut = Union<I::NeedsMut, F::NeedsMut>;      // a permission that both parts name is in it once
+
+    fn next(&mut self) -> Option<F::Out> needs(&Self::Needs, &mut Self::NeedsMut) {
+        let x = self.iter.next()?;      // accept: borrows the iterator's part out of the one requirement
+        Some(self.f.call(x))            // accept: that loan ended when `next` returned
+    }
+}
+
+// `Peek` stands for an iterator that can yield its next item in place, and `Refresh` for an adapter over one.
+impl<I: Peek, F: Call<I::Item, Out = I::Item>> Refresh<I, F> {
+    fn bad(&mut self) needs(&mut Union<I::NeedsMut, F::NeedsMut>) {
+        let slot = self.iter.peek_mut();    // an accessor: the place it yields keeps the requirement borrowed
+        let y = self.f.call(*slot);         // reject: the closure's part may be the same permission, and `slot` holds it
+        *slot = y;
+    }
+}
+```
+
+- **The rule it adds, in two halves.** Where `A` and `B` are known,
+  `Union<A, B>` is the tuple of their parts with a part that both name kept
+  once. `Union<Suspend(k), Suspend(k)>` is `Suspend(k)`, and a caller that
+  holds one token discharges it. Where one of them is not known, as in the
+  bodies above, the union is a single permission. A call that needs one part
+  borrows the whole union for the length of that call, so the hold rule sees
+  one permission and rejects any overlap.
+- **Against a tuple.** With `(I::NeedsMut, F::NeedsMut)` the body holds two
+  separate permissions and `bad` checks. That is sound, because
+  `perm.tuple.parts` has made the caller supply two different permissions, and
+  it is why a caller with one token is turned away. A tuple's parts are usable
+  together and must be disjoint. A union's parts may be the same and are never
+  usable together. An adapter chooses one or the other.
+- **What is left.** A permission that one part reads and the other takes
+  exclusively has to end up in the exclusive list, as `fn.closure.move.needs`
+  does for a closure under RFC 0049. How the two lists say that in a generic
+  body is not worked out.
+
+#### P4: a scope exit that suspends
+
+`Scope` gains the two lists that RFC 0049 gives `Drop`, and `enter` and `exit`
+borrow them.
+
+```
+trait Scope {
+    type Key: Logical;
+    type Inside<k: Key>;
+    type Token<k: Key>;
+    type Needs: ?Discard + Fungible;          // new
+    type NeedsMut: ?Discard + Fungible;       // new
+
+    fn enter(&self) -> (k: Key, x: Inside<k>) needs(&Needs, &mut NeedsMut) gives(Token<k>);
+    fn exit<k: Key>(&self) needs(Token<k>, &Needs, &mut NeedsMut);
+}
+
+impl<t: ThreadId, j: TaskId, A: Allocator, W, N> Scope for Sharing<t, j, A, W, N> {
+    type Needs    = Here(t);
+    type NeedsMut = Suspend(j);               // the exit waits for the children, so it suspends the task that opened it
+    ..
+}
+```
+
+The task scope's type gains the index of the task that opens it, as in
+`Tasks::local<t, k>(System)`, because `NeedsMut` has to name that task's
+token. `Lending<T>` sets both lists to `()`, so lending is unchanged. A
+deadline's scope sets `Needs = Here(t)`, for the timer entry it unlinks.
+
+```
+// accept: `serve` above. The `?` after `accept` exits `conns`, and `&mut Suspend(k)` is in scope for that exit.
+
+fn count<t: ThreadId, k: TaskId>(tasks: &Tasks<t, k, System>, stats: &Stats) -> u32
+    needs(&Here(t), task: &Suspend(k))            // shared: the contract says this function does not suspend
+{
+    using s = tasks.sharing(stats);               // reject: `enter` and `exit` need `&mut Suspend(k)`, held shared here
+    ..
+}
+```
+
+- **The rule it adds.** Each `enter`, and each `exit` that `using` inserts at
+  the end of the block and before a `return`, `break`, `continue` or `?`, is
+  checked as a call written at that point, and its needs are found in scope
+  there. It is the rule RFC 0049 proposes for `drop` (`values.drop.call`),
+  applied to `ops.using`. `core.check.enter` passes the lists.
+- **What follows.** Each of those points is a suspension when the scope's exit
+  suspends. A view of shared state cannot be in use across one, and facts
+  about shared state are dropped there.
+
+#### P5: authority and the thread, in the driver's two lists
+
+A driver states what a call needs in two lists, as an allocator states `Heap`
+(`mem.alloc.heap`). The I/O traits carry the lists through, and every generic
+caller lists them.
+
+```
+trait Complete {
+    type Needs: ?Discard + Fungible;        // what a call reads: the authority, and the thread for a ring bound to it
+    type NeedsMut: ?Discard + Fungible;     // what a call takes exclusively: the thread, for a driver that blocks it
+    fn perform<O: Op, k: TaskId>(&self, op: O) -> O::Out
+        needs(&Self::Needs, &mut Self::NeedsMut, task: &mut Suspend(k));
+}
+
+impl<t: ThreadId> Complete for Ring<t>     { type Needs = (Os, Here(t)); type NeedsMut = ();      .. }
+impl<t: ThreadId> Complete for Blocking<t> { type Needs = Os;            type NeedsMut = Here(t); .. }
+impl              Complete for Sim         { type Needs = ();            type NeedsMut = ();      .. }
+
+fn fetch<I: Net, k: TaskId>(io: &I, addr: Addr) -> Result<Page, IoError>
+    needs(&I::Needs, &mut I::NeedsMut, task: &mut Suspend(k));
+```
+
+```
+// In a task of thread t's loop, which holds `&Os`, `&Here(t)` and `&mut Suspend(k)`:
+fetch<k>(&ring, addr)        // accept: asks for `&(Os, Here(t))` and nothing exclusive
+fetch<k>(&sim, addr)         // accept: asks for nothing
+fetch<k>(&blocking, addr)    // reject: asks for `&mut Here(t)`, and a task of the loop holds `Here(t)` shared
+
+// In the entry of a plain thread, which holds `Here(t)` whole:
+fetch<k>(&blocking, addr)    // accept
+```
+
+- **Authority.** Each kernel call borrows `Os`, so `trust.import.roots` holds
+  with no amendment. `Conn::close_now` needs `&I::Needs` like any other
+  operation, which means a connection's type names its driver. A job's `Needs`
+  (P1) carries the list to the children: `tasks.sharing<I::Needs>(io)`.
+- **The thread.** The blocking driver is rejected inside a scheduler loop by
+  an ordinary missing permission. A driver that hands each call to a worker
+  thread would set `NeedsMut = ()` and be accepted there. Whether a task can
+  ever be lent the right to block is P6.
+- **The other way.** If the driver value is the authority, `Os` leaves the
+  lists, the thread entries stay, and `trust.import.roots` is amended to let a
+  value stand for a root.
+- **What it costs.** Two more entries in the contract of every generic
+  function that does I/O.
+
+#### P9: one view of shared state at a time
+
+Three candidates. Each is trusted code with a condition that is now complete:
+the cell is reached from one thread, no other task runs while a view exists,
+and one task cannot hold two views of one cell.
+
+```
+// (a) Checked at compile time. A view holds the token exclusively.
+impl<t: ThreadId, T> LocalCell<t, T> {
+    fn open<k: TaskId>(&self) -> &mut T                       // a trusted accessor
+        needs(&Here(t), task: &mut Suspend(k));
+}
+
+let s = stats.open<k>();
+s.hits += 1;                          // accept
+let again = stats.open<k>();          // reject: `s` is used below, and it holds the token
+s.last = now;
+
+let a = hits.open<k>();
+let b = misses.open<k>();             // reject as well, though the cells differ. That is this candidate's price
+a.n += b.n;
+```
+
+```
+// (b) Checked at run time, as Rust's `RefCell` is. A view is a `using` block.
+impl<t: ThreadId, T> LocalCell<t, T> {
+    fn view<k: TaskId>(&self) -> &Viewing<t, T>               // an accessor: the token stays borrowed, shared,
+        needs(&Here(t), task: &Suspend(k));                   //   until the block ends, so nothing inside suspends
+}
+impl<t: ThreadId, T> Scope for Viewing<t, T> {
+    type Key = Lifetime;
+    type Inside<a> = Option<RefMut<a, T>>;                    // `None` when a view of this cell is already open
+    type Token<a> = Alive(a);
+    ..                                                        // `enter` tests and sets a flag in the cell. `exit` clears it
+}
+
+using v = stats.view<k>();
+let Some(s) = v else { return Err(Busy) };
+add_hit(s);                           // accept
+using w = stats.view<k>();            // accept, and `w` is `None` when it runs: the cost is one flag test for each view
+io.sleep<k>(TICK)?;                   // reject: the block holds the token shared, and a suspension needs it exclusively
+```
+
+```
+// (c) No views, as Rust's `Cell` has none. Values go in and out whole.
+impl<t: ThreadId, T> LocalCell<t, T> {
+    fn replace(&self, x: T) -> T needs(&Here(t));             // no token: nothing in here suspends or calls back
+    fn get(&self) -> T where T: Copy needs(&Here(t));
+    fn set(&self, x: T) where T: Discard needs(&Here(t));
+}
+
+hits.set(hits.get() + 1);             // accept. There is no view to open twice
+
+// The method this candidate must not offer:
+fn with<R>(&self, f: |&mut T| -> R) -> R needs(&Here(t));    // `f` could reach the same cell while it holds `&mut T`
+```
+
+- **(a)** catches the error at compile time. It also forbids two different
+  cells open at once, and it makes every function that opens a cell look like
+  one that may suspend, so `send` loses the contract that says it cannot. It
+  is usable only if the token is split into a right to suspend and a right to
+  touch shared state, and that split is not designed.
+- **(b)** needs no new rule. It costs a flag in the cell and a test for each
+  view, and the second view shows up when the program runs.
+- **(c)** needs no new rule and no flag. A compound value such as a queue has
+  to be swapped out and put back, and code that reaches the cell in between
+  sees the stand-in, which is a logic error and not an unsound one.
+- **(b) and (c) can both exist**, as `RefCell` and `Cell` do, and (a) can be
+  added later without changing either.
 
 ### Decisions
 
@@ -1737,14 +2053,9 @@ Implementation:
   receiver, a source that gains a value while the loser of a `select`
   unregisters from it, a cancellation during `join` and both orders of
   io_uring's two completions, before any code is written.
-- No litmus cases exist for the open problems, and each candidate needs one
-  case that must check beside one that must not. The first ones to write: a
-  child that borrows across an early exit (P1). A `map` whose iterator and
-  closure both suspend, which must check, and an adapter that keeps a borrow
-  taken through one part while it calls the other, which must not (P3). A
-  scope exit that suspends (P4). A generic caller that is handed the blocking
-  driver inside a scheduler loop (P5). One task that opens the same shared
-  cell twice (P9).
+- The cases under "Candidates in code" are sketches in a document. None is a
+  litmus file yet, because the compiler does not build the proposed chapters
+  they rest on. P6, P7, P8, P10 and P11 have no cases at all.
 
 ## Sources
 
