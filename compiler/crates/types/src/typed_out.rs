@@ -157,6 +157,8 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
     let mut e = Emit::new(resolved, sigs, &empty, &scope, tr.file);
     e.equalities = &tr.equalities;
     let path = e.path(item_path(resolved, id));
+    // its opaque indices: locals, which its bounds name
+    let indices = e.opaque_indices(decl, &tr.generics)?;
     let mut supertraits = Vec::new();
     let mut own = Vec::new();
     for b in &tr.bounds {
@@ -199,8 +201,11 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
         let name = sigs.fns[m.0 as usize].name.clone();
         members.push((name, e.path(fn_path(resolved, sigs, m))));
     }
+    let locals = std::mem::take(&mut e.locals);
     let kind = t::DeclKind::Trait(t::TraitDecl {
         type_params,
+        indices,
+        locals,
         wheres,
         supertraits,
         assocs,
@@ -242,13 +247,14 @@ pub fn emit_impl(
             let Some(arguments) = imp.interface_args.clone() else {
                 return unsupported(decl, "an implementation of a trait with logical arguments");
             };
-            Some(e.trait_ref(
+            Some(e.trait_ref_at(
                 decl,
                 &crate::items::TraitApplication {
                     interface: *interface,
                     receiver: imp.self_ty,
                     arguments,
                 },
+                &imp.interface_indices,
             )?)
         }
         Some(_) => {
@@ -543,7 +549,12 @@ impl<'a> Emit<'a> {
     /// The type of an index typed by the opaque logical type `item`
     /// (`types.logical.opaque`): `Lifetime`, `AllocId`.
     fn opaque_ty(&mut self, at: Node<'_>, item: ItemId) -> R<t::TyId> {
-        if self.sigs.adts.get(&item).is_none_or(|a| !a.generics.is_empty()) {
+        if self
+            .sigs
+            .adts
+            .get(&item)
+            .is_none_or(|a| !a.generics.is_empty())
+        {
             return unsupported(at, "an opaque index type with parameters");
         }
         let path = self.path(item_path(self.resolved, item));
@@ -1139,8 +1150,56 @@ impl<'a> Emit<'a> {
     }
 
     fn trait_ref(&mut self, at: Node<'_>, b: &crate::items::TraitApplication) -> R<t::TraitRef> {
+        self.trait_ref_at(at, b, &[])
+    }
+
+    /// The typed bound `b`. Its arguments at the trait's opaque index
+    /// parameters (`types.logical.opaque`) are its index terms: in place
+    /// in `b`'s arguments when they hold every position, else `indices`
+    /// (an implementation's head, whose arguments omit them).
+    fn trait_ref_at(
+        &mut self,
+        at: Node<'_>,
+        b: &crate::items::TraitApplication,
+        indices: &[Ty],
+    ) -> R<t::TraitRef> {
         let r#trait = self.path(item_path(self.resolved, b.interface));
-        let args = self.ty_list(at, &b.arguments)?;
+        let generics = self
+            .sigs
+            .traits
+            .get(&b.interface)
+            .map_or(&[][..], |tr| &tr.generics[..]);
+        let logical = generics
+            .iter()
+            .filter(|g| g.kind == GenericKind::Logical)
+            .count();
+        let (mut args, mut terms) = (Vec::new(), Vec::new());
+        if logical > 0 && b.arguments.len() == generics.len() {
+            for (g, &a) in generics.iter().zip(&b.arguments) {
+                match (g.kind, g.opaque_index) {
+                    (GenericKind::Logical, Some(_)) => terms.push(self.index_arg(at, a)?),
+                    (GenericKind::Logical, None) => {
+                        return unsupported(at, "a bound with a logical argument");
+                    }
+                    _ => args.push(self.ty(at, a)?),
+                }
+            }
+        } else {
+            args = self.ty_list(at, &b.arguments)?;
+            if indices.len() != logical {
+                return unsupported(at, "a bound with a logical argument");
+            }
+            for (g, &a) in generics
+                .iter()
+                .filter(|g| g.kind == GenericKind::Logical)
+                .zip(indices)
+            {
+                if g.opaque_index.is_none() {
+                    return unsupported(at, "a bound with a logical argument");
+                }
+                terms.push(self.index_arg(at, a)?);
+            }
+        }
         // the bindings written on this bound: equalities whose projection
         // is a member of its trait at its receiver and arguments
         let mut bindings = Vec::new();
@@ -1168,6 +1227,7 @@ impl<'a> Emit<'a> {
         Ok(t::TraitRef {
             r#trait,
             args,
+            indices: terms,
             bindings,
         })
     }
@@ -1179,14 +1239,28 @@ impl<'a> Emit<'a> {
                 let receiver = self.ty(at, b.receiver)?;
                 t::ImplRef::Bound(r, receiver)
             }
-            CallImpl::Impl { id, args, nested } => t::ImplRef::Impl {
-                path: self.path(impl_path(self.resolved, self.sigs, *id)),
-                args: self.ty_list(at, args)?,
-                impls: nested
-                    .iter()
-                    .map(|c| self.impl_ref(at, c))
-                    .collect::<R<Vec<_>>>()?,
-            },
+            CallImpl::Impl { id, args, nested } => {
+                // an opaque index parameter's argument is a term
+                let generics = &self.sigs.impls[id.0 as usize].generics;
+                let (mut types, mut indices) = (Vec::new(), Vec::new());
+                for (i, &a) in args.iter().enumerate() {
+                    match generics.get(i) {
+                        Some(g) if g.kind == GenericKind::Logical && g.opaque_index.is_some() => {
+                            indices.push(self.index_arg(at, a)?);
+                        }
+                        _ => types.push(self.ty(at, a)?),
+                    }
+                }
+                t::ImplRef::Impl {
+                    path: self.path(impl_path(self.resolved, self.sigs, *id)),
+                    args: types,
+                    indices,
+                    impls: nested
+                        .iter()
+                        .map(|c| self.impl_ref(at, c))
+                        .collect::<R<Vec<_>>>()?,
+                }
+            }
         })
     }
 

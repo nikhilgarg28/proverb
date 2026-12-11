@@ -1,10 +1,8 @@
-type std::lifetime::Ref	typed trees: a declaration with a logical or const parameter
-type std::lifetime::RefMut	typed trees: a declaration with a logical or const parameter
 trait std::ops::Index	uses: it uses `std::ops::Index::index`, which is not covered
 trait std::ops::IndexMut	uses: it uses `std::ops::Index`, which is not covered
-impl std::lifetime::Ref	typed trees: a declaration with a logical or const parameter
-impl std::lifetime::Ref	typed trees: a declaration with a logical or const parameter
-impl std::lifetime::RefMut	typed trees: a declaration with a logical or const parameter
+impl std::lifetime::Ref	uses: it uses `std::lifetime::Ref::get`, which is not covered
+impl std::lifetime::Ref	uses: it uses `std::lifetime::Ref::deref`, which is not covered
+impl std::lifetime::RefMut	uses: it uses `std::lifetime::RefMut::deref_mut`, which is not covered
 impl std::lifetime::State	uses: it uses `std::lifetime::State::end_frame`, which is not covered
 impl std::ops::impl#ab6868c8	uses: it uses `std::ops::impl#ab6868c8::fail`, which is not covered
 impl std::ops::impl#a0950f3d	elaboration: a logical member at a type without a model is not supported yet
@@ -24,15 +22,14 @@ impl std::prim::impl#cc8a0676	uses: it uses `std::prim::impl#cc8a0676::rotate_le
 impl std::prim::impl#3c1b1ee5	uses: it uses `std::prim::impl#3c1b1ee5::rotate_left`, which is not covered
 impl std::prim::impl#68b25713	uses: it uses `std::prim::impl#68b25713::rotate_left`, which is not covered
 impl std::result::impl#d61a4844	uses: it uses `std::result::impl#d61a4844::cmp`, which is not covered
-fn std::lifetime::read	typed trees: a declaration with a logical or const parameter
-fn std::lifetime::Ref::get	typed trees: a declaration with a logical or const parameter
-fn std::lifetime::Ref::deref	typed trees: a declaration with a logical or const parameter
+fn std::lifetime::read	typed trees: a type of the standard library's permissions
+fn std::lifetime::Ref::get	typed trees: a type of the standard library's permissions
+fn std::lifetime::Ref::deref	typed trees: a type of the standard library's permissions
 fn std::lifetime::begin_shared	typed trees: a type parameter out of place
-fn std::lifetime::end_shared	typed trees: a declaration with a logical or const parameter
-fn std::lifetime::RefMut::deref_mut	typed trees: a declaration with a logical or const parameter
-fn std::lifetime::RefMut::freeze	typed trees: a declaration with a logical or const parameter
+fn std::lifetime::end_shared	typed trees: a type of the standard library's permissions
+fn std::lifetime::RefMut::deref_mut	typed trees: a type of the standard library's permissions
 fn std::lifetime::begin_mutable	typed trees: a type parameter out of place
-fn std::lifetime::end_mutable	typed trees: a declaration with a logical or const parameter
+fn std::lifetime::end_mutable	typed trees: a type of the standard library's permissions
 fn std::lifetime::State::end_frame	typed trees: a type this stage does not check yet
 fn std::lifetime::new_live	typed trees: a type of the standard library's permissions
 fn std::lifetime::end_live	typed trees: a type of the standard library's permissions
