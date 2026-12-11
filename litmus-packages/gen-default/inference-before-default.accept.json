@@ -1,0 +1,12 @@
+{
+  "question": "Does the calling body's inference fix a parameter before its default is consulted?",
+  "spec": [
+    "gen.param.default.call"
+  ],
+  "rfc": "0027",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub fn none<T = u8>() -> Option<T> { None }\n\npub fn get() -> Option<u16> {\n    let x: Option<u16> = none();\n    x\n}\n"
+  }
+}

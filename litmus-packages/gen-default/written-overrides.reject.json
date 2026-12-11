@@ -1,0 +1,16 @@
+{
+  "question": "Does a written argument override the default?",
+  "spec": [
+    "gen.param.default.call"
+  ],
+  "rfc": "0027",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub fn make<T = u8>() -> Option<T> { None }\n\npub fn get() -> Option<u8> { make<u32>() }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "u32"
+  }
+}

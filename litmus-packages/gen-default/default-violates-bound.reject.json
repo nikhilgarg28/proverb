@@ -1,0 +1,16 @@
+{
+  "question": "Is a default that does not satisfy its bound rejected at the declaration?",
+  "spec": [
+    "gen.param.default.check"
+  ],
+  "rfc": "0027",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub struct Owned { pub v: u32 }\n\npub struct Holder<T: Copy = Owned> { pub t: T }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "Copy"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "question": "May a default mention an earlier parameter?",
+  "spec": [
+    "gen.param.default.order",
+    "gen.param.scope"
+  ],
+  "rfc": "0027",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub struct Same<A, B = A> { pub a: A, pub b: B }\n\npub fn swap(p: Same<u32>) -> u32 { p.b }\n"
+  }
+}

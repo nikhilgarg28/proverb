@@ -1,0 +1,16 @@
+{
+  "question": "May a const parameter declare a default, filled in a type?",
+  "spec": [
+    "gen.param.default",
+    "types.param.const"
+  ],
+  "rfc": "0027",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub struct Buf<const N: usize = 4> { pub items: [u8; N] }\n\npub fn first(b: &Buf) -> u8 { b.items[0] }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0027 value defaults for const and logical parameters are not parsed yet; this is paper source."
+  }
+}

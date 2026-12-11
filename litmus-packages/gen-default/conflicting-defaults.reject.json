@@ -1,0 +1,16 @@
+{
+  "question": "Is a type that two unfixed parameters with different defaults would give rejected?",
+  "spec": [
+    "gen.param.default.call"
+  ],
+  "rfc": "0027",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub fn a<T = u8>() -> Option<T> { None }\npub fn b<T = u16>() -> Option<T> { None }\n\npub fn same() -> bool {\n    let x = a();\n    let y = b();\n    x.is_none() && x == y\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "default"
+  }
+}

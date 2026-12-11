@@ -1,0 +1,17 @@
+{
+  "question": "Is a default that mentions a later parameter rejected?",
+  "spec": [
+    "gen.param.default.order",
+    "gen.param.scope"
+  ],
+  "rfc": "0027",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub struct Bad<A = B, B = u32> { pub a: A, pub b: B }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "later parameter"
+  }
+}

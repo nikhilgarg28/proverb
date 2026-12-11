@@ -3,6 +3,17 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-09
+
+### Defaults for generic parameters (RFC 0027)
+
+- A generic parameter may declare a default (`A = System`,
+  `const N: usize = 4`, `f: Frac = 1`). It fills missing trailing
+  arguments of a type or trait reference; at a call, an explicit
+  parameter that nothing fixes takes it, after inference.
+- Ordinary function inputs have no defaults (D1).
+- The owner accepted the RFC on PR #131 (2026-12-09).
+
 ## 2026-12-05
 
 ### Local proof assumptions (proposed RFC 0011)

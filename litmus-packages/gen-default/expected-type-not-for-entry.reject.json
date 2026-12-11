@@ -1,0 +1,16 @@
+{
+  "question": "Is an explicit parameter that occurs in a contract entry not fixed by an expected type, so that its default is taken?",
+  "spec": [
+    "gen.param.default.call"
+  ],
+  "rfc": "0027",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub trait Mode { logic fn ready() -> bool; }\npub struct Fast {}\nimpl Mode for Fast { logic fn ready() -> bool { true } }\npub struct Slow {}\nimpl Mode for Slow { logic fn ready() -> bool { true } }\npub struct Tag<M> { pub n: u32 }\n\npub fn mk<M: Mode = Fast>() -> Tag<M> gives(@(M::ready())) { Tag { n: 0u32 } }\n\npub fn get() -> Tag<Slow> {\n    let t: Tag<Slow> = mk();\n    t\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "Tag<Fast>"
+  }
+}

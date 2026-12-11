@@ -1,0 +1,19 @@
+{
+  "question": "Is a default on an ordinary logical parameter rejected (D1: defaults only on generic parameters)?",
+  "spec": [
+    "gen.param.default"
+  ],
+  "rfc": "0027",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub fn read<T: Copy>(p: Ptr<T>, f: Frac = 1) -> T needs(&PointsTo<T>(p.addr, f));\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0027 value defaults for const and logical parameters are not parsed yet; this is paper source."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "default"
+  }
+}

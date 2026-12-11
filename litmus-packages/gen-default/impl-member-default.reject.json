@@ -1,0 +1,16 @@
+{
+  "question": "May a trait implementation's member declare its own default?",
+  "spec": [
+    "gen.param.default"
+  ],
+  "rfc": "0027",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub trait Make { fn make<T = u8>() -> Option<T>; }\npub struct S {}\n\nimpl Make for S {\n    fn make<T = u16>() -> Option<T> { None }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "default"
+  }
+}

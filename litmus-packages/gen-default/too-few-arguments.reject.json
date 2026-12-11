@@ -1,0 +1,16 @@
+{
+  "question": "Is a type written with fewer arguments than its parameters without defaults rejected?",
+  "spec": [
+    "gen.param.default.type"
+  ],
+  "rfc": "0027",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub struct Pair<A, B = u32> { pub a: A, pub b: B }\n\npub fn f(p: Pair) -> u32 { p.b }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "argument"
+  }
+}
