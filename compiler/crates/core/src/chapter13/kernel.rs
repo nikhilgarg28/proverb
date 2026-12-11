@@ -684,6 +684,15 @@ impl Shape {
 }
 
 impl LogicalTy {
+    /// The shape of a snapshot type, also a defined variable's.
+    pub fn shape(&self) -> Option<&Shape> {
+        match self {
+            LogicalTy::Snap { s } => Some(s),
+            LogicalTy::Defined { r#type, .. } => r#type.shape(),
+            _ => None,
+        }
+    }
+
     pub fn subst(&self, s: &[(String, Tm)]) -> LogicalTy {
         match self {
             LogicalTy::Ty { r#type } => LogicalTy::Ty {
@@ -696,6 +705,10 @@ impl LogicalTy {
             },
             LogicalTy::Root { r } => LogicalTy::Root { r: *r },
             LogicalTy::None => LogicalTy::None,
+            LogicalTy::Defined { r#type, value } => LogicalTy::Defined {
+                r#type: Box::new(r#type.subst(s)),
+                value: value.subst(s),
+            },
         }
     }
 
@@ -706,6 +719,7 @@ impl LogicalTy {
             LogicalTy::Perm { indices, .. } => indices.iter().any(|t| t.any_var(p)),
             LogicalTy::Root { .. } => false,
             LogicalTy::None => false,
+            LogicalTy::Defined { r#type, value } => r#type.any_var(p) || value.any_var(p),
         }
     }
 
@@ -720,6 +734,10 @@ impl LogicalTy {
                 name: name.clone(),
                 indices: indices.iter().map(|t| t.fill(fs)).collect(),
             },
+            LogicalTy::Defined { r#type, value } => LogicalTy::Defined {
+                r#type: Box::new(r#type.fill(fs)),
+                value: value.fill(fs),
+            },
             t => t.clone(),
         }
     }
@@ -731,6 +749,10 @@ impl LogicalTy {
             LogicalTy::Ty { r#type } => r#type.holes_into(&mut out),
             LogicalTy::Snap { s } => s.holes_into(&mut out),
             LogicalTy::Perm { indices, .. } => indices.iter().for_each(|t| t.holes_into(&mut out)),
+            LogicalTy::Defined { r#type, value } => {
+                out.extend(r#type.holes());
+                value.holes_into(&mut out);
+            }
             _ => {}
         }
         out
@@ -1973,7 +1995,7 @@ impl<'p> Kernel<'p> {
         let (names, types) = telescope(&self.program.inductives, &l);
         let term = lower(&self.program.inductives, &l, &names, &[], t)?;
         let ty = lower_ty(&self.program.inductives, &l, &names, &[], a)?;
-        self.with_env(|env| env.check_in_context(&types, &term, &ty))
+        self.with_env(|env| env.check_under(&types, &term, &ty))
     }
 
     /// Two logical types are equal: permission types of one name whose
@@ -2013,7 +2035,7 @@ impl<'p> Kernel<'p> {
                     return Err("permission types with different numbers of indices".into());
                 }
                 for (i, j) in is.iter().zip(&js) {
-                    if i != j && !self.with_env(|env| env.equal_in_context(&types, i, j))? {
+                    if i != j && !self.with_env(|env| env.equal_under(&types, i, j))? {
                         return Err("the indices differ".into());
                     }
                 }
@@ -2030,8 +2052,8 @@ impl<'p> Kernel<'p> {
                 let b = lower_ty(&self.program.inductives, &l, &names, &[], b)?;
                 let b = runtime_model::shift(&b, 1, 0)?;
                 let mut domains = types;
-                domains.push(a);
-                self.with_env(|env| env.check_in_context(&domains, &Term::Bound { index: 0 }, &b))
+                domains.push((a, None));
+                self.with_env(|env| env.check_under(&domains, &Term::Bound { index: 0 }, &b))
             }
         }
     }
@@ -2068,7 +2090,7 @@ impl<'p> Kernel<'p> {
             .filter_map(|(i, u)| Some((i, lowered(u).ok()?)))
             .unzip();
         let j = self
-            .with_env(|env| env.first_equal_in_context(&types, &t, &us))
+            .with_env(|env| env.first_equal_under(&types, &t, &us))
             .ok()??;
         Some(index[j])
     }
@@ -2084,7 +2106,7 @@ impl<'p> Kernel<'p> {
         let (Ok(t), Ok(u)) = (lowered(t), lowered(u)) else {
             return false;
         };
-        self.with_env(|env| env.equal_in_context(&types, &t, &u))
+        self.with_env(|env| env.equal_under(&types, &t, &u))
             .unwrap_or(false)
     }
 
@@ -2097,7 +2119,7 @@ impl<'p> Kernel<'p> {
         let (names, types) = telescope(&self.program.inductives, &l);
         let lowered = lower(&self.program.inductives, &l, &names, &[], t).ok()?;
         let w = self
-            .with_env(|env| env.whnf_opaque_in_context(&types, &lowered))
+            .with_env(|env| env.whnf_opaque_under(&types, &lowered))
             .ok()?;
         (w != lowered).then(|| embed_named(&w, &names, 0))
     }
@@ -2806,10 +2828,10 @@ fn shape_of(l: &[(String, LogicalTy)], bound: &[Option<Shape>], t: &Tm) -> Resul
             .and_then(|j| bound.len().checked_sub(j))
             .and_then(|j| bound[j].clone())
             .ok_or_else(|| "a bound variable that is not a described runtime value".to_string()),
-        Tm::Var { x } => match lookup(l, x.as_str()) {
-            Some(LogicalTy::Snap { s }) => Ok(s.clone()),
-            _ => Err(format!("{x} is not a described runtime value")),
-        },
+        Tm::Var { x } => lookup(l, x.as_str())
+            .and_then(LogicalTy::shape)
+            .cloned()
+            .ok_or_else(|| format!("{x} is not a described runtime value")),
         Tm::Field { t, f } => {
             let Shape::Record { fields, .. } = shape_of(l, bound, t)? else {
                 return Err(format!("a field {f} of a value that is not a struct"));
@@ -3336,23 +3358,32 @@ fn lower_ty(
         )),
         LogicalTy::Root { .. } => Err("a root permission type is not a type of the kernel".into()),
         LogicalTy::None => Err("a type that is not represented in the kernel logic".into()),
+        LogicalTy::Defined { r#type, .. } => lower_ty(inds, l, names, bound, r#type),
     }
 }
 
 /// The context as a telescope: the names bound, outermost first, and the type
-/// of each under those before it. A variable whose type does not lower is not
+/// of each under those before it, with a defined variable's value where it
+/// lowers. A variable whose type does not lower is not
 /// bound.
-fn telescope(inds: &[Inductive], l: &[(String, LogicalTy)]) -> (Vec<String>, Vec<Term>) {
+fn telescope(inds: &[Inductive], l: &[(String, LogicalTy)]) -> (Vec<String>, Vec<Entry>) {
     let mut names = vec![];
     let mut types = vec![];
     for (x, a) in l {
         if let Ok(t) = lower_ty(inds, l, &names, &[], a) {
+            let value = match a {
+                LogicalTy::Defined { value, .. } => lower(inds, l, &names, &[], value).ok(),
+                _ => None,
+            };
             names.push(x.clone());
-            types.push(t);
+            types.push((t, value));
         }
     }
     (names, types)
 }
+
+/// A telescope entry: a variable's type, and a defined variable's value.
+type Entry = (Term, Option<Term>);
 
 /// The record shape of a tuple or a payload: its components named by
 /// position (`Kernel.positional`).

@@ -67,6 +67,7 @@ def toy : Logic String LTy where
   falseProp := .prop "false"
   indexModel _ i := i
   primValue _ _ _ := none
+  defined A _ := A
   inBounds i n := .prop (i ++ " < " ++ n)
   rangeIn lo hi n := .prop (lo ++ " <= " ++ hi ++ " <= " ++ n)
   ne i j := .prop (i ++ " != " ++ j)

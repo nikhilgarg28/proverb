@@ -167,6 +167,11 @@ pub enum LogicalTy {
         r: RootPerm,
     },
     None,
+    /// A defined variable's type and value, `v : A := t` (`core.ctx`).
+    Defined {
+        r#type: Box<LogicalTy>,
+        value: Tm,
+    },
 }
 
 /// The root permission types (`perm.root`, RFC 0003).

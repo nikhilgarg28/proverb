@@ -297,7 +297,7 @@ operation takes the modes it has: `+`, `-`, `*`, `<<`, negation and
 conversion all three; division and remainder only `proved`, since a zero
 divisor has no wrapped result; `&`, `|`, `^` and `>>` only `wrapping`,
 since they never leave the type and their wrapped result is exact. It
-has no `gives`: what it gives is its result's content (`Kernel.primValue`),
+has no `gives`: what it gives is its result's definition (`Kernel.primValue`),
 not a statement taken on trust. -/
 def intrinsicOk (i : Intrinsic) (sig : FnSig Tm LT) : Bool :=
   let proofs (m : OpMode) := if m == .proved then 1 else 0
@@ -900,8 +900,8 @@ def rval (S : State Tm LT) : RVal Tm LT → M Tm (CTy Tm LT × Tm × State Tm LT
       let .owned R := fs.ret | throw (err "core.check.accessor" "an accessor is called only by hold")
       let S3 ← writesAll K D O S2 ws
       let r ← fresh S3
-      let v := K.callResult fs σ r
-      let (S4, _) ← gives K (S3.addLogic [(r, K.snap (K.substTy σ R))]) (σ.bind fs.result v)
+      let v := K.var r
+      let (S4, _) ← gives K (S3.addLogic [(r, K.resultTy fs σ R)]) (σ.bind fs.result v)
         binds fs.gives
       pure (K.substTy σ R, v, S4)
   | .callPtr o as => do
