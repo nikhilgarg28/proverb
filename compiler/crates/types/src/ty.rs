@@ -284,6 +284,9 @@ pub struct Interner {
     /// whole type that need every declaration (`gen.any.layout`) report
     /// there, with the binders' names.
     pub(crate) written: Vec<(Ty, FileId, u32)>,
+    /// the types in `written`, rebuilt when it was read back
+    #[serde(skip)]
+    written_seen: FastMap<Ty, ()>,
 }
 
 impl Interner {
@@ -655,7 +658,10 @@ impl Store for Interner {
         self.global_list(l)[i]
     }
     fn written(&mut self, ty: Ty, file: FileId, node: u32) {
-        if !self.written.iter().any(|&(t, _, _)| t == ty) {
+        if self.written_seen.len() != self.written.len() {
+            self.written_seen = self.written.iter().map(|&(t, _, _)| (t, ())).collect();
+        }
+        if self.written_seen.insert(ty, ()).is_none() {
             self.written.push((ty, file, node));
         }
     }
@@ -676,8 +682,8 @@ impl Store for Types<'_> {
     }
     fn written(&mut self, ty: Ty, file: FileId, node: u32) {
         // a type the declarations hold was recorded with them
-        if ty.0 & LOCAL != 0 && !self.local.written.iter().any(|&(t, _, _)| t == ty) {
-            self.local.written.push((ty, file, node));
+        if ty.0 & LOCAL != 0 {
+            Store::written(&mut self.local, ty, file, node);
         }
     }
 }
