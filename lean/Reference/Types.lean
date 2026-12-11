@@ -475,6 +475,8 @@ def isModelTrait (w : World) (d : RDef) : Bool := Id.run do
 /-- Logical value indices are not runtime type parameters. The reference's
 current `Ty` representation cannot compare their identities. -/
 partial def hasLogicalIndices (w : World) : Ty → Bool
+  -- the lifetime capability's one argument is its key (`perm Alive(k)`)
+  | .adt "Alive" [_] => true
   | .adt key args =>
     ((w.adts[key]?).map (fun a =>
       let f := w.files[a.file]!.src

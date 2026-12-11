@@ -1299,6 +1299,8 @@ pub(crate) fn show_in(
             }
         }
         Kind::Std(s, l) if list(l).is_empty() => s.name().to_string(),
+        // a permission, as it is written: `Alive(k)`
+        Kind::Std(Std::Alive, l) => format!("Alive({})", list(l).join(", ")),
         Kind::Std(s, l) => format!("{}<{}>", s.name(), list(l).join(", ")),
         Kind::Nat => "Nat".to_string(),
         Kind::LogicInt => "Int".to_string(),

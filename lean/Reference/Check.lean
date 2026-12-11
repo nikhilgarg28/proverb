@@ -5190,6 +5190,14 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
       if !copy && !discard then continue
       let sc : TyScope := {file := i.file, generics := i.generics, selfTy := some i.application.receiver}
       let ty := readTy w sc v
+      -- a value with logical type indices, as `Alive(k)`, is not
+      -- represented here, as a function's signature with one is not
+      if hasLogicalIndices w ty then
+        let stop := f.elems[m]!.next
+        let skipped := (m, stop, f.line m, f.line (stop - 1),
+          "logical type-index identity is not represented by the runtime reference", true)
+        out := out.modify i.file fun r => { r with skipped := r.skipped.push skipped }
+        continue
       match Queries.checkRequirements w sc (boundsOf w sc) [(ty, copy, discard)] #[] with
       | .ok (some (.copy _)) | .ok (some (.discard _)) =>
         out := out.modify i.file fun r => {r with errors := r.errors.push ("P0225", f.line v)}
