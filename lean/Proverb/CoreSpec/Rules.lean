@@ -246,7 +246,7 @@ hold and every lent permission are as at the join statement
 def Arrives (S : State Tm LT) (sig : JoinSig Tm LT) (args : List (LArg Tm LT)) : Prop :=
   ∃ σ S2, ListedWhole S sig.listed {} σ ∧ JumpArgsOk K S σ args sig.params S2 ∧ NoLinear K S2 ∧
     unlisted sig.listed sig.unavailable S = unlisted sig.listed sig.unavailable sig.base ∧
-    (∀ x ∈ sig.moved, ∃ l, S.lookup x = some l ∧ l.content = .moved) ∧
+    (∀ x ∈ sig.moved, ∃ l, S.lookup x = some l ∧ l.content.movedOut = true) ∧
     S.holds = sig.base.holds ∧ lentPerms S2 = lentPerms sig.base
 
 /-- A local that may merge as unavailable: owned, plain and unborrowed

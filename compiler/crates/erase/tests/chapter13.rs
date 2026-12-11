@@ -60,7 +60,7 @@ fn every_accepted_program_erases_to_verified_ir() {
             Err(e) => failures.push(format!("{name}: {e}")),
         }
     }
-    assert_eq!(trait_values, 11, "trait value programs erasure refuses");
+    assert_eq!(trait_values, 12, "trait value programs erasure refuses");
     assert!(
         failures.is_empty(),
         "{} of {} fail:\n{}",

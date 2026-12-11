@@ -877,7 +877,7 @@ def arrives (S : State Tm LT) (j : String) (sig : JoinSig Tm LT) (as : List (LAr
   let S2 ← jumpArgs K O S σ as sig.params
   need (noLinear K S2) (err "core.check.return" "a linear permission is left in L at a jump")
   let d ← differing sig.listed S sig.base
-  let moved := (S.locals.filter fun e => e.2.content == .moved).map Prod.fst
+  let moved := (S.locals.filter fun e => e.2.content.movedOut).map Prod.fst
   need (d.all fun x => mergeable O sig.base x || moved.contains x)
     (err "core.check.join" "a place differs from its state at the join point and is neither moved-out nor a plain unborrowed local")
   need (S.holds == sig.base.holds) (err "core.check.hold.exit" "the holds in force differ from those at the join point")

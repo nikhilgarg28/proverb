@@ -296,6 +296,27 @@ def cases : List Case := [
         .pack (loc "v") [] <|
       dropV "v" guarded <| ret "a"
     expect := "ok", result := some 20 },
+  { name := "a jump out of an open whose payload is moved out leaves the place moved-out"
+    body :=
+      .var "g" guard <| .assign (loc "g") (.struct guard [("n", int 3 32 false)] []) <|
+      .var "v" guarded <| .assign (loc "v") (.anyMk guarded [u64] [] (.move (loc "g"))) <|
+      .var "a" u32 <|
+      .join "j" [("a", "va")] [] (ret "a") <|
+      .openAny (loc "v") guarded ["S"] [] <|
+        .assign (loc "a") (.call { callee := .member "Named" [.param "S"] "id" } [] [] [] []) <|
+        .var "h" guard <| .assign (loc "h") (.use (.move (.anyPayload (loc "v")))) <|
+        dropV "h" guard <| .endE "h_d" <| .endE "h" <| .jump "j" []
+    expect := "ok", result := some 20 },
+  { name := "a jump out of an open whose payload has cleanup, left open"
+    body :=
+      .var "g" guard <| .assign (loc "g") (.struct guard [("n", int 3 32 false)] []) <|
+      .var "v" guarded <| .assign (loc "v") (.anyMk guarded [u64] [] (.move (loc "g"))) <|
+      .var "a" u32 <|
+      .join "j" [("a", "va")] [] (dropV "v" guarded <| ret "a") <|
+      .openAny (loc "v") guarded ["S"] [] <|
+        .assign (loc "a") (.call { callee := .member "Named" [.param "S"] "id" } [] [] [] []) <|
+        .jump "j" []
+    expect := "core.check.join" },
   { name := "a trait value whose body has cleanup, left at a return"
     body :=
       .var "g" guard <| .assign (loc "g") (.struct guard [("n", int 3 32 false)] []) <|
