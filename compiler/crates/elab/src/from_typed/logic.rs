@@ -2406,6 +2406,13 @@ impl Types<'_> {
                     s.goal = Some(super::search::beta_head((**domain).clone()));
                     self.term(a, s)?
                 }
+                // a run-time value at a parameter of run-time type: its
+                // model, which the callee's binder holds (`logic.capture`)
+                _ if matches!(&a.kind, t::ExprKind::Use { place, .. }
+                    if !self.rooted_in_binder(place, s)) =>
+                {
+                    self.model(a, s)?
+                }
                 _ => self.term(a, s)?,
             };
             if let Some(c::Tm::Pi { domain, .. }) = &ty {
@@ -3343,7 +3350,8 @@ impl Types<'_> {
                     (c::LogicalTy::Ty { r#type }, false) => Ok(r#type),
                     _ => unsupported(node, "a logic fn taking a permission"),
                 },
-                _ => self.logical_type(node, l.ty),
+                // a run-time type's binder holds its model (`logic.capture`)
+                _ => self.model_type(node, l.ty),
             })?;
             domains.push(d);
             locals.push(x);
